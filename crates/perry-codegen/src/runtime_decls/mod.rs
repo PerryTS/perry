@@ -50,6 +50,8 @@ pub fn declare_phase1(module: &mut LlModule) {
     // Executable entry metadata: generated `main` seeds the source module path
     // before any module init can observe `process.argv`.
     module.declare_function("js_set_process_entry_path", VOID, &[PTR, I32]);
+    // The C `main`'s argc/argv, which Rust's std cannot see on musl.
+    module.declare_function("js_set_process_args", VOID, &[I32, PTR]);
     // Handle-method dispatcher wiring (issue #86). Stdlib provides the
     // real impl; when only runtime is linked, it's a no-op stub.
     module.declare_function("js_stdlib_init_dispatch", VOID, &[]);
@@ -141,6 +143,14 @@ pub fn declare_phase1(module: &mut LlModule) {
     // Type checks.
     module.declare_function("js_is_truthy", I32, &[DOUBLE]);
     module.declare_function("js_native_abi_check_f64", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_native_abi_check_optional_f64", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_native_abi_bytes_result", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_native_abi_is_bytes_result", I32, &[DOUBLE]);
+    module.declare_function(
+        "js_native_abi_promise_rejects_error",
+        VOID,
+        &[DOUBLE, PTR, I64],
+    );
     module.declare_function("js_typed_f64_arg_guard", I32, &[DOUBLE]);
     module.declare_function("js_typed_f64_arg_to_raw", DOUBLE, &[DOUBLE]);
     module.declare_function("js_typed_i32_arg_guard", I32, &[DOUBLE]);

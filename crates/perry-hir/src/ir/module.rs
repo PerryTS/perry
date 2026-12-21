@@ -313,6 +313,12 @@ pub struct Module {
     /// declaration merges with it. The compile driver decides them once
     /// imports resolve; every other redeclaration is rejected by lowering.
     pub locally_redeclared_imports: Vec<String>,
+    /// The exports TypeScript erases (`TypeExport`), in source order. Only
+    /// the driver's import-to-export check reads them.
+    pub type_exports: Vec<super::decl::TypeExport>,
+    /// The module augmentations this module declares (`TypeAugmentation`),
+    /// in source order. Only the driver's import-to-export check reads them.
+    pub type_augmentations: Vec<super::decl::TypeAugmentation>,
     /// Locals of this module backed by another module's global
     /// (`crate::imported_globals`).
     pub imported_globals: Vec<crate::imported_globals::ImportedGlobal>,
@@ -448,6 +454,8 @@ impl Module {
             gen_param_prologue_len: std::collections::HashMap::new(),
             requested_modules: Vec::new(),
             locally_redeclared_imports: Vec::new(),
+            type_exports: Vec::new(),
+            type_augmentations: Vec::new(),
             imported_globals: Vec::new(),
         }
     }

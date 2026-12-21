@@ -560,6 +560,8 @@ pub(crate) fn collect_type_facts(
     module_global_proven_types: &HashMap<u32, perry_hir::types::Type>,
     proven_int32: &HashSet<u32>,
 ) -> TypeFacts {
+    // Module bindings whose writes `stmts` does not show in full.
+    let written_elsewhere = module_dispatch.globals_written_by_functions(module_globals);
     // #7700: which locals hold a NUMBER, so a `u8[k]` keyed on one is a byte
     // read rather than a property read. Computed once here because
     // `binding_types` covers only params and module globals — the body `let`s,
@@ -568,8 +570,12 @@ pub(crate) fn collect_type_facts(
     let numeric_locals = super::collect_numeric_typed_locals(stmts, params, binding_types);
     // #10418: computed ahead of the integer-local proofs, which may treat a
     // bitwise result as an int32 only when it cannot be a BigInt.
-    let not_bigint =
-        super::not_bigint_locals::NotBigIntFacts::collect(stmts, params, binding_types);
+    let not_bigint = super::not_bigint_locals::NotBigIntFacts::collect(
+        stmts,
+        params,
+        binding_types,
+        written_elsewhere,
+    );
     let (mut integer_locals, overflow_exit_counters) =
         super::integer_locals::collect_integer_locals_and_exits(
             stmts,
@@ -579,6 +585,7 @@ pub(crate) fn collect_type_facts(
             &numeric_locals,
             spec_i32_params,
             &not_bigint,
+            written_elsewhere,
         );
     // Native-i32 residency for integer-valued locals whose init/writes include a
     // possibly-out-of-bounds INT typed-array element read or a numeric-array
@@ -633,12 +640,17 @@ pub(crate) fn collect_type_facts(
             }
         }
     }
-    let unsigned_i32_locals = super::i32_locals::collect_unsigned_i32_locals(stmts);
+    let mut unsigned_i32_locals = super::i32_locals::collect_unsigned_i32_locals(stmts);
+    unsigned_i32_locals.retain(|id| !written_elsewhere.contains(id));
     // #7110: the monotone loop-induction i32 range proof. Skipped entirely when
     // canonical selection is off, so the `PERRY_CANONICAL_I32_LOCALS=0`
     // bisection arm reproduces the pre-phase model with no analysis run at all.
     let loop_bounded_i32_locals = if crate::expr::canonical_i32_locals_enabled() {
-        super::loop_bounded_i32::collect_loop_bounded_i32_locals(stmts, compile_time_constants)
+        super::loop_bounded_i32::collect_loop_bounded_i32_locals(
+            stmts,
+            compile_time_constants,
+            written_elsewhere,
+        )
     } else {
         HashSet::new()
     };
@@ -649,9 +661,13 @@ pub(crate) fn collect_type_facts(
         super::loop_bounded_i32::collect_reassociable_f64_accumulators(
             stmts,
             compile_time_constants,
+            written_elsewhere,
         );
-    let loop_induction =
-        super::loop_bounded_i32::collect_loop_induction_facts(stmts, compile_time_constants);
+    let loop_induction = super::loop_bounded_i32::collect_loop_induction_facts(
+        stmts,
+        compile_time_constants,
+        written_elsewhere,
+    );
     // #7123: this set now includes accumulators whose integer-ness and full
     // range were proved together (for example `sum += i % 1000`). The older
     // integer provenance collector deliberately does not accept bare `%`, so
@@ -826,6 +842,7 @@ pub(crate) fn collect_type_facts(
         module_global_proven_types,
         &nbc_shape_members,
         &nbc_shape_numeric_fields,
+        written_elsewhere,
     );
     // A constructor argument that is never an Object is a LENGTH: the
     // buffer, typed-array and array-like forms of `new TA(x)` all need an
@@ -933,7 +950,9 @@ pub(crate) fn collect_type_facts(
     // i64-range integer-valued locals for the `%` fast path. Independent of
     // `integer_locals` (which is i32-RANGE and drives i32 shadow slots); this
     // one is consumed only by `type_analysis::numeric::integer_magnitude_bits`.
-    let int_valued_i64_locals = super::int_valued_i64_locals::collect_int_valued_i64_locals(stmts);
+    let mut int_valued_i64_locals =
+        super::int_valued_i64_locals::collect_int_valued_i64_locals(stmts);
+    int_valued_i64_locals.retain(|id, _| !written_elsewhere.contains(id));
     let graph = TypeFacts {
         representation: RepresentationFacts {
             integer_locals: integer_locals.clone(),
@@ -3128,6 +3147,7 @@ mod tests {
             &stmts,
             &params,
             &HashMap::new(),
+            &HashSet::new(),
         );
         let empty = HashSet::new();
         let ints = super::super::integer_locals::collect_integer_locals_with_seeds(
@@ -3138,6 +3158,7 @@ mod tests {
             &empty,
             &empty,
             &not_bigint,
+            &HashSet::new(),
         );
         assert!(!ints.contains(&1), "`a & b` may be a BigInt: {ints:?}");
         assert!(ints.contains(&2), "`a & 255` is a Number: {ints:?}");
@@ -3158,6 +3179,7 @@ mod tests {
             &empty,
             &seeds,
             &not_bigint,
+            &HashSet::new(),
         );
         assert!(ints.contains(&1), "an i32 operand proves `a & b`: {ints:?}");
         assert!(ints.contains(&4), "`x ^ b` inherits `x`'s proof: {ints:?}");

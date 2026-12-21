@@ -511,6 +511,8 @@ pub(crate) fn build_from(
                 size = total as u32;
                 let g = bytes.as_mut_ptr() as *mut GcHeader;
                 // SAFETY: the copied header at the start of `bytes`.
+                // GC_STORE_AUDIT(POINTER_FREE): integer header fields of the
+                // image copy in a Rust byte buffer, not a heap slot.
                 unsafe {
                     std::ptr::addr_of_mut!((*g)._reserved).write_unaligned(reserved);
                     std::ptr::addr_of_mut!((*g).size).write_unaligned(size);
@@ -519,7 +521,7 @@ pub(crate) fn build_from(
                 slots.retain(|s| (s.0 as usize) < GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
             }
         }
-        slots.sort_by_key(|s| s.0);
+        crate::cold_sort::sort_by_key(&mut slots, |s| s.0);
         img.cells.push(Cell {
             obj_type: t,
             flags,

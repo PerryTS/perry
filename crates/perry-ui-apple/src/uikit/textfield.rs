@@ -1,23 +1,29 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::HeldCallback;
-use objc2::msg_send;
+use crate::widgets::{graphics, text_input};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
+use objc2::{class, msg_send, sel};
 use objc2_foundation::NSString;
 use objc2_ui_kit::UIView;
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
+
+pub use crate::widgets::text_input::{
+    get_string, set_font_size, set_str as set_text_str, set_string as set_string_value,
+    set_text_color,
+};
 
 /// Call `callback` with the text of `field` each time one of `events` happens.
 ///
 /// # Safety
 /// `field` is a `UITextField`.
-pub(super) unsafe fn on_text(field: &AnyObject, events: usize, label: &'static str, callback: f64) {
-    let callback = HeldCallback::new(callback);
+pub(super) unsafe fn on_text(field: &AnyObject, events: usize, callback: f64) {
+    let callback = Callback::new(callback);
     let run = move |field: &AnyObject| {
-        let text: Retained<NSString> = unsafe { msg_send![field, text] };
-        callback.call(label, Some(perry_ui::js::string(&text.to_string())));
+        let text = unsafe { text_input::read(field) };
+        callback.call(|| perry_ui::js::string(&text));
     };
     unsafe { on_event(field, events, run) };
 }
@@ -34,12 +40,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let _: () = msg_send![&*text_field, setBorderStyle: 3i64]; // UITextBorderStyleRoundedRect = 3
         let _: () = msg_send![&*text_field, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        on_text(
-            &text_field,
-            event::EDITING_CHANGED,
-            "text field onChange",
-            on_change,
-        );
+        on_text(&text_field, event::EDITING_CHANGED, on_change);
 
         let view: Retained<UIView> = Retained::cast_unchecked(text_field);
         let handle = super::register_widget(view);
@@ -63,36 +64,6 @@ pub fn focus(handle: i64) {
     }
 }
 
-/// Set the text of a UITextField from a StringHeader pointer.
-pub fn set_string_value(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { str_from_header(text_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(&text);
-        unsafe {
-            let _: () = msg_send![&*view, setText: &*ns_string];
-        }
-    }
-}
-
-/// Set the text of a UITextField from a Rust string slice.
-pub fn set_text_str(handle: i64, text: &str) {
-    if let Some(view) = super::get_widget(handle) {
-        let ns_string = NSString::from_str(text);
-        unsafe {
-            let _: () = msg_send![&*view, setText: &*ns_string];
-        }
-    }
-}
-
-/// Get the current string value from a UITextField, returns a StringHeader pointer.
-pub fn get_string(handle: i64) -> *const u8 {
-    let text = super::get_widget(handle).map_or_else(String::new, |view| {
-        let text: Retained<NSString> = unsafe { msg_send![&*view, text] };
-        text.to_string()
-    });
-    perry_ui::js::raw_string(&text) as *const u8
-}
-
 /// Set whether the text field is borderless (0 = bordered, 1 = borderless).
 pub fn set_borderless(handle: i64, borderless: f64) {
     if let Some(view) = super::get_widget(handle) {
@@ -112,43 +83,8 @@ pub fn set_borderless(handle: i64, borderless: f64) {
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"UIColor").unwrap();
-            let color: Retained<AnyObject> = msg_send![
-                cls,
-                colorWithRed: r as f64,
-                green: g as f64,
-                blue: b as f64,
-                alpha: a as f64
-            ];
+            let color = graphics::color([r, g, b, a]);
             let _: () = msg_send![&*view, setBackgroundColor: &*color];
-        }
-    }
-}
-
-/// Set the font size of the text field.
-pub fn set_font_size(handle: i64, size: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"UIFont").unwrap();
-            let font: Retained<AnyObject> = msg_send![cls, systemFontOfSize: size as f64];
-            let _: () = msg_send![&*view, setFont: &*font];
-        }
-    }
-}
-
-/// Set the text color of the text field.
-pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let cls = objc2::runtime::AnyClass::get(c"UIColor").unwrap();
-            let color: Retained<AnyObject> = msg_send![
-                cls,
-                colorWithRed: r as f64,
-                green: g as f64,
-                blue: b as f64,
-                alpha: a as f64
-            ];
-            let _: () = msg_send![&*view, setTextColor: &*color];
         }
     }
 }
@@ -157,12 +93,32 @@ pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 pub fn set_on_submit(handle: i64, on_submit: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            on_text(
-                &view,
-                event::EDITING_DID_END_ON_EXIT,
-                "text field onSubmit",
-                on_submit,
-            );
+            on_text(&view, event::EDITING_DID_END_ON_EXIT, on_submit);
         }
+    }
+}
+
+/// Call `on_focus` when the field gets the keyboard.
+pub fn set_on_focus(handle: i64, on_focus: f64) {
+    if let Some(view) = super::get_widget(handle) {
+        let callback = Callback::new(on_focus);
+        let run = move |_: &AnyObject| callback.run();
+        unsafe { on_event(&view, event::EDITING_DID_BEGIN, run) };
+    }
+}
+
+/// Take the keyboard from the field that has it.
+pub fn blur_all() {
+    let nobody = std::ptr::null::<AnyObject>();
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![class!(UIApplication), sharedApplication];
+        // An action without a target goes to the first responder.
+        let _: bool = msg_send![
+            &*app,
+            sendAction: sel!(resignFirstResponder),
+            to: nobody,
+            from: nobody,
+            forEvent: nobody
+        ];
     }
 }

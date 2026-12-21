@@ -189,6 +189,11 @@ pub(crate) fn try_lower_proven_setter(
             emit_nullish_store_test(ctx, object, property, &recv_box, &val_double, strict);
         }
         super::store_census::bump(ctx, super::store_census::CFIELD_SETTER);
+        if crate::verify_facts::enabled() {
+            super::wpfacts_access::witness_proven_accessor(
+                ctx, &recv_box, property, &fn_name, true,
+            );
+        }
         let _ = ctx.block().call(
             DOUBLE,
             &fn_name,
@@ -218,7 +223,7 @@ fn emit_nullish_store_test(
     let obj_bits = ctx.block().bitcast_double_to_i64(recv_box);
     let recv = super::receiver_range::emit_fused_receiver_test(ctx.block(), &obj_bits);
     let hit_idx = ctx.new_block("wpf.set.obj");
-    let miss_idx = ctx.new_block("wpf.set.nullish");
+    let miss_idx = ctx.new_cold_block("wpf.set.nullish");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
     ctx.block()
@@ -1465,7 +1470,7 @@ mod collecting_root_tests;
 fn emit_length_set_admission(ctx: &mut FnCtx<'_>, arr_box: &str, val_double: &str) -> usize {
     let hdr_idx = ctx.new_block("alenset.hdr");
     let array_idx = ctx.new_block("alenset.array");
-    let generic_idx = ctx.new_block("alenset.generic");
+    let generic_idx = ctx.new_cold_block("alenset.generic");
     let done_idx = ctx.new_block("alenset.done");
     let (hdr_label, array_label, generic_label, done_label) = (
         ctx.block_label(hdr_idx),

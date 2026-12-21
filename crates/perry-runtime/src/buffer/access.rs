@@ -132,12 +132,10 @@ unsafe fn buffer_set_source_len(source: BufferSetSource) -> usize {
             if ptr.is_null() {
                 0
             } else {
-                super::store::length(ptr as usize)
+                super::store::validated_length(ptr as usize)
             }
         }
-        BufferSetSource::TypedArray(ptr) => {
-            crate::typedarray_hook_slots::js_typed_array_length(ptr).max(0) as usize
-        }
+        BufferSetSource::TypedArray(ptr) => super::store::validated_length(ptr as usize),
         BufferSetSource::Array(ptr) => crate::array::js_array_length(ptr) as usize,
         BufferSetSource::Object(ptr) => array_like_object_length(ptr),
         BufferSetSource::String | BufferSetSource::Empty => 0,
@@ -338,7 +336,7 @@ pub extern "C" fn js_buffer_set_from(
     source: *const BufferHeader,
     offset: i32,
 ) {
-    if target.is_null() || source.is_null() || offset < 0 {
+    if target.is_null() || source.is_null() {
         return;
     }
     // Strip NaN-boxing tags
@@ -397,7 +395,10 @@ pub extern "C" fn js_buffer_set_from_value(
     let source = decode_buffer_set_source(f64::from_bits(source_root.get_nanbox_u64()));
 
     unsafe {
-        let target_len = (super::store::length(target as usize) as u32) as usize;
+        if offset < 0 {
+            super::numeric::throw_out_of_range();
+        }
+        let target_len = super::store::validated_length(target as usize);
         let units = match source {
             BufferSetSource::String => crate::string::with_string_value_bytes(
                 f64::from_bits(source_root.get_nanbox_u64()),
@@ -407,9 +408,6 @@ pub extern "C" fn js_buffer_set_from_value(
             _ => Vec::new(),
         };
         let source_len = units.len() + buffer_set_source_len(source);
-        if offset < 0 {
-            super::numeric::throw_out_of_range();
-        }
         let offset = offset as usize;
         if offset
             .checked_add(source_len)
@@ -524,6 +522,21 @@ pub extern "C" fn js_buffer_set_from_value(
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
+/// The index is relative to the original length. The indexed read observes
+/// any detach or resize performed by the operand's valueOf.
+pub(crate) unsafe fn buffer_at(addr: usize, index: f64) -> f64 {
+    let len = super::store::validated_length(addr) as i64;
+    let (index, buf) = crate::array::index_operand_across(addr as *const ArrayHeader, index);
+    let mut idx = index as i64;
+    if idx < 0 {
+        idx += len;
+    }
+    if idx < 0 || idx >= len {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    js_buffer_index_get_value(buf.cast(), idx as i32)
+}
+
 /// Create a shared Buffer slice / Uint8Array subarray in constant space.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_slice(
@@ -534,7 +547,8 @@ pub extern "C" fn js_buffer_slice(
     if buf_ptr.is_null() {
         return buffer_alloc(0);
     }
-    let (start, length) = slice_bounds(buf_ptr, start, end);
+    let len = unsafe { super::store::subarray_length(buf_ptr as usize) };
+    let (start, length) = slice_bounds(len as i64, start, end);
     let brand = if is_uint8array_buffer(buf_ptr as usize) {
         crate::gc::GC_TYPE_BUFFER_UINT8ARRAY
     } else {
@@ -544,8 +558,7 @@ pub extern "C" fn js_buffer_slice(
     result
 }
 
-fn slice_bounds(buf: *const BufferHeader, start: i32, end: i32) -> (u32, u32) {
-    let len = unsafe { (super::store::length(buf as usize) as u32) as i64 };
+fn slice_bounds(len: i64, start: i32, end: i32) -> (u32, u32) {
     let bound = |index: i32| {
         if index < 0 {
             (len + index as i64).max(0)
@@ -564,7 +577,18 @@ pub(crate) fn buffer_slice_copy(
     start: i32,
     end: i32,
 ) -> *mut BufferHeader {
-    let (start, length) = slice_bounds(buf, start, end);
+    let len = unsafe { super::store::validated_length(buf as usize) };
+    let (start, length) = slice_bounds(len as i64, start, end);
+    copy_byte_range(buf, start, length)
+}
+
+/// The receiver length is captured before index conversion and species lookup.
+/// A length-tracking view can shrink before we borrow its bytes.
+pub(crate) fn copy_byte_range(
+    buf: *const BufferHeader,
+    start: u32,
+    length: u32,
+) -> *mut BufferHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_const_ptr(buf);
     let brand = if is_array_buffer(buf as usize) {
@@ -585,13 +609,16 @@ pub(crate) fn buffer_slice_copy(
                     crate::value::js_nanbox_pointer(source_ptr as i64)
                 }),
                 scope,
-            )
-            .unwrap();
+            )?;
             let dst =
-                super::bytes::bytes_mut(crate::value::js_nanbox_pointer(result as i64), scope)
-                    .unwrap();
-            dst.copy_from_slice(&src[start as usize..start as usize + length as usize]);
-        });
+                super::bytes::bytes_mut(crate::value::js_nanbox_pointer(result as i64), scope)?;
+            let src = src.get(start as usize..).unwrap_or_default();
+            let count = src.len().min(dst.len());
+            dst[..count].copy_from_slice(&src[..count]);
+            dst[count..].fill(0);
+            Ok::<_, super::bytes::NotBytes>(())
+        })
+        .unwrap_or_else(|_| super::store::invalid_view());
     }
     result
 }

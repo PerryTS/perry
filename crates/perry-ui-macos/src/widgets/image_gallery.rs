@@ -3,8 +3,7 @@
 //! macOS doesn't have a native page-view controller in AppKit (NSPageController
 //! comes close but its API requires identifier-based content lookup which
 //! makes a flat URL list awkward). Here we build the gallery as a horizontal
-//! NSScrollView containing an NSStackView of NSImageViews, with snap-to-page
-//! enabled. The user swipes with two fingers on a trackpad or scrolls with
+//! NSScrollView containing an NSStackView of NSImageViews. The user swipes with two fingers on a trackpad or scrolls with
 //! a mouse wheel; programmatic page jumps are supported via `set_index`.
 //!
 //! Image source: local path or remote URL. Local paths load synchronously
@@ -14,72 +13,13 @@
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{define_class, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
-use objc2_core_foundation::{CGPoint, CGRect};
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use objc2_core_foundation::CGPoint;
+use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::gallery;
+use perry_ui_apple::callbacks::action::on_notification;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-struct GalleryState {
-    scroll_view: Retained<NSView>,
-    stack: Retained<AnyObject>,
-    image_views: Vec<Retained<AnyObject>>,
-    on_index_change: f64,
-    current_index: i64,
-}
-
-thread_local! {
-    static GALLERIES: RefCell<HashMap<i64, GalleryState>> = RefCell::new(HashMap::new());
-    static OBSERVER_TO_HANDLE: RefCell<HashMap<usize, i64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_image_gallery_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    GALLERIES.with(|galleries| {
-        for gallery in galleries.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(&mut gallery.on_index_change);
-        }
-    });
-}
-
-pub struct PerryGalleryObserverIvars {
-    key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryGalleryObserver"]
-    #[ivars = PerryGalleryObserverIvars]
-    pub struct PerryGalleryObserver;
-
-    impl PerryGalleryObserver {
-        #[unsafe(method(boundsChanged:))]
-        fn bounds_changed(&self, _notification: &AnyObject) {
-            let key = self.ivars().key.get();
-            let handle = OBSERVER_TO_HANDLE.with(|m| m.borrow().get(&key).copied().unwrap_or(0));
-            if handle == 0 {
-                return;
-            }
-            recompute_index(handle);
-        }
-    }
-);
-
-impl PerryGalleryObserver {
-    fn new(key: usize) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryGalleryObserverIvars {
-            key: std::cell::Cell::new(key),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
 
 const PAGE_WIDTH: f64 = 320.0;
 const PAGE_HEIGHT: f64 = 320.0;
@@ -116,46 +56,12 @@ pub fn create(on_index_change: f64) -> i64 {
 
         let _: () = msg_send![&*scroll, setDocumentView: &*stack];
 
-        // Listen to clip-view bounds changes so we can fire onIndexChange
-        // and update current_index when the user pages.
-        let clip: Retained<AnyObject> = msg_send![&*scroll, contentView];
-        let _: () = msg_send![&*clip, setPostsBoundsChangedNotifications: true];
-
-        let observer = PerryGalleryObserver::new(0);
-        let observer_addr = Retained::as_ptr(&observer) as usize;
-        observer.ivars().key.set(observer_addr);
-
-        let nc_cls = AnyClass::get(c"NSNotificationCenter").unwrap();
-        let nc: Retained<AnyObject> = msg_send![nc_cls, defaultCenter];
-        let name = NSString::from_str("NSViewBoundsDidChangeNotification");
-        let sel = objc2::runtime::Sel::register(c"boundsChanged:");
-        let _: () = msg_send![
-            &*nc,
-            addObserver: &*observer,
-            selector: sel,
-            name: &*name,
-            object: &*clip,
-        ];
-
         let view: Retained<NSView> = Retained::cast_unchecked(scroll);
         let handle = super::register_widget(view.clone());
-
-        OBSERVER_TO_HANDLE.with(|m| {
-            m.borrow_mut().insert(observer_addr, handle);
-        });
-        std::mem::forget(observer);
-
-        GALLERIES.with(|g| {
-            g.borrow_mut().insert(
-                handle,
-                GalleryState {
-                    scroll_view: view,
-                    stack,
-                    image_views: Vec::new(),
-                    on_index_change,
-                    current_index: 0,
-                },
-            );
+        gallery::open(handle, on_index_change);
+        // Only a scroll of the user: the animation of `set_index` passes over other pages.
+        on_notification(&view, "NSScrollViewDidLiveScrollNotification", move |_| {
+            turn_to_visible_page(handle);
         });
         handle
     }
@@ -166,7 +72,12 @@ pub fn create(on_index_change: f64) -> i64 {
 pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
     let alt = unsafe { str_from_header(alt_ptr) };
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
+    let Some(stack) = stack(handle) else {
+        return;
+    };
+    if gallery::add(handle).is_none() {
+        return;
+    }
 
     unsafe {
         let iv_cls = AnyClass::get(c"NSImageView").unwrap();
@@ -188,11 +99,11 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
                 load_remote(&url, image_view.clone());
             } else {
                 let img_cls = AnyClass::get(c"NSImage").unwrap();
-                let ns_path = NSString::from_str(&url);
-                let image: *mut AnyObject = msg_send![img_cls, alloc];
-                let image: *mut AnyObject = msg_send![image, initWithContentsOfFile: &*ns_path];
-                if !image.is_null() {
-                    let _: () = msg_send![&*image_view, setImage: image];
+                let ns_path = NSString::from_str(&perry_ui_apple::assets::resolve(&url));
+                let image: Option<Retained<AnyObject>> =
+                    msg_send![msg_send![img_cls, alloc], initWithContentsOfFile: &*ns_path];
+                if let Some(image) = image {
+                    let _: () = msg_send![&*image_view, setImage: &*image];
                 }
             }
         }
@@ -203,84 +114,45 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
             msg_send![&*w_anchor, constraintEqualToConstant: PAGE_WIDTH];
         let _: () = msg_send![&*constraint, setActive: true];
 
-        GALLERIES.with(|g| {
-            if let Some(state) = g.borrow_mut().get_mut(&handle) {
-                let _: () = msg_send![&*state.stack, addArrangedSubview: &*image_view];
-                state.image_views.push(image_view);
-            }
-        });
+        let _: () = msg_send![&*stack, addArrangedSubview: &*image_view];
     }
 }
 
-/// Programmatically jump to a given image index. Animated.
+/// The view that holds the pages of a gallery.
+fn stack(handle: i64) -> Option<Retained<NSView>> {
+    let scroll = super::get_widget(handle)?;
+    unsafe { msg_send![&*scroll, documentView] }
+}
+
+/// Jump to a page, with an animation.
 pub fn set_index(handle: i64, index: i64) {
-    let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
-    GALLERIES.with(|g| {
-        let mut galleries = g.borrow_mut();
-        let Some(state) = galleries.get_mut(&handle) else {
-            return;
-        };
-        if (index as usize) >= state.image_views.len() {
-            return;
-        }
-        state.current_index = index;
-        unsafe {
-            let scroll = &state.scroll_view;
-            let clip: Retained<AnyObject> = msg_send![&**scroll, contentView];
-            let target_x = index as f64 * PAGE_WIDTH;
-
-            // animator() form so the jump is animated.
-            let animator: Retained<AnyObject> = msg_send![&*clip, animator];
-            let point = CGPoint::new(target_x, 0.0);
-            let _: () = msg_send![&*animator, setBoundsOrigin: point];
-            let _: () = msg_send![&**scroll, reflectScrolledClipView: &*clip];
-        }
+    let Some(scroll) = super::get_widget(handle) else {
+        return;
+    };
+    gallery::turn(handle, index, || unsafe {
+        let clip: Retained<NSView> = msg_send![&*scroll, contentView];
+        let animator: Retained<AnyObject> = msg_send![&*clip, animator];
+        let page = CGPoint::new(index as f64 * PAGE_WIDTH, 0.0);
+        let _: () = msg_send![&*animator, setBoundsOrigin: page];
+        let _: () = msg_send![&*scroll, reflectScrolledClipView: &*clip];
     });
 }
 
-fn recompute_index(handle: i64) {
-    let (closure, new_index) = GALLERIES.with(|g| {
-        let mut galleries = g.borrow_mut();
-        let Some(state) = galleries.get_mut(&handle) else {
-            return (0.0, -1i64);
-        };
-        unsafe {
-            let scroll = &state.scroll_view;
-            let clip: Retained<AnyObject> = msg_send![&**scroll, contentView];
-            let bounds: CGRect = msg_send![&*clip, bounds];
-            let center_x = bounds.origin.x + bounds.size.width / 2.0;
-            let new_index = (center_x / PAGE_WIDTH).floor() as i64;
-            let new_index = new_index
-                .max(0)
-                .min((state.image_views.len() as i64).saturating_sub(1));
-            if new_index != state.current_index {
-                state.current_index = new_index;
-                (state.on_index_change, new_index)
-            } else {
-                (0.0, -1)
-            }
-        }
-    });
-    if new_index >= 0 && closure != 0.0 {
-        unsafe {
-            let closure_ptr = js_nanbox_get_pointer(closure) as *const u8;
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, new_index as f64);
-        }
-    }
+fn turn_to_visible_page(handle: i64) {
+    let Some(scroll) = super::get_widget(handle) else {
+        return;
+    };
+    let clip: Retained<NSView> = unsafe { msg_send![&*scroll, contentView] };
+    let visible = clip.bounds();
+    let center = visible.origin.x + visible.size.width / 2.0;
+    gallery::turn(handle, (center / PAGE_WIDTH).floor() as i64, || ());
 }
 
 /// Load a remote image on the shared worker pool and set it on the main thread.
 fn load_remote(url: &str, image_view: Retained<AnyObject>) {
-    struct View(Retained<AnyObject>);
-    // Only dereferenced on the main thread, where it was created.
-    unsafe impl Send for View {}
-    let view = View(image_view);
+    // Only the main thread, where it was created, uses it.
+    let view = unsafe { perry_ui_apple::queue::Carried::new(image_view) };
     super::image::fetch::load(url.to_string(), move |img| unsafe {
-        let view = view;
-        let _: () = msg_send![&*view.0, setImage: img];
+        let _: () = msg_send![&*view.open(), setImage: img];
     });
-}
-
-fn _touch(state: &GalleryState) -> *const AnyObject {
-    Retained::as_ptr(&state.scroll_view) as *const AnyObject
 }

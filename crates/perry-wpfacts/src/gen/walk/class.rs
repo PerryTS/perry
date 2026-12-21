@@ -55,6 +55,7 @@ impl<'a> Gen<'a> {
         let ffx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f: fi,
             this: fthis,
@@ -181,6 +182,7 @@ impl<'a> Gen<'a> {
         let sfx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f: si,
             this: self.m.funcs[si as usize].this,

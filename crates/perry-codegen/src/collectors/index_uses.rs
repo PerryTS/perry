@@ -339,7 +339,7 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             walk_index_uses_in_expr(object, out);
             walk_index_uses_in_expr(index, out);
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             collect_index_refs(index, out);
             walk_index_uses_in_expr(buffer, out);
             walk_index_uses_in_expr(index, out);
@@ -348,6 +348,7 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             buffer,
             index,
             value,
+            ..
         } => {
             collect_index_refs(index, out);
             // (Issue #436) Also seed locals appearing in the stored
@@ -372,7 +373,7 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             walk_index_uses_in_expr(index, out);
             walk_index_uses_in_expr(value, out);
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             collect_index_refs(index, out);
             walk_index_uses_in_expr(array, out);
             walk_index_uses_in_expr(index, out);
@@ -381,6 +382,7 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             array,
             index,
             value,
+            ..
         } => {
             collect_index_refs(index, out);
             // (Issue #436) See the matching comment on `BufferIndexSet`

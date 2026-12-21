@@ -47,7 +47,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::local_occurrences::{bump, count_module, count_module_occurrences};
 use perry_hir::crypto_chain::{CHAIN_DIGEST, CHAIN_INIT_HASH, CHAIN_INIT_HMAC, CHAIN_UPDATE};
-use perry_hir::types::{LocalId, Type};
+use perry_hir::types::{FuncId, LocalId, Type};
 use perry_hir::walker::{walk_expr_children, walk_expr_children_mut};
 use perry_hir::{Expr, Function, Module, Stmt};
 
@@ -498,53 +498,118 @@ fn count_placeholder_lets(module: &Module) -> Counts {
     c
 }
 
-/// CommonJS `var crypto = require('crypto')` bindings that provably hold the
-/// `node:crypto` namespace whenever they hold anything but their hoisting
-/// placeholder.
-///
-/// `require` must be the binding perry's CJS wrapper declares
-/// (`crates/perry/src/commands/compile/cjs_wrap`): a `const require =
-/// function(specifier) { .. }` directly in the body of the closure bound to
-/// `__perry_cjs_factory`, which no user code can name. Its builtin arm
-/// returns `js_create_native_module_namespace("crypto")`. The alias must have
-/// exactly one value-carrying definition — that `require('crypto')` call —
-/// and otherwise only `undefined` placeholder declarations: no other `Let`,
-/// no `LocalSet`, no `++`/`--`.
-fn cjs_crypto_aliases(module: &Module) -> HashSet<LocalId> {
-    let mut requires: HashSet<LocalId> = HashSet::new();
-    for_each_let(module, &mut |s, _| {
+enum Require {
+    Local(LocalId),
+    Function(FuncId),
+}
+
+/// The wrapper emits `function require(specifier)` in the preamble shared
+/// by the factory and flat forms. Only a nested declaration lowers to a
+/// closure local. At module scope it normally lives in `module.functions`.
+fn cjs_require(module: &Module) -> Option<Require> {
+    if !module.is_commonjs_wrap() {
+        return None;
+    }
+    let factory = module.init.iter().find_map(|stmt| {
         let Stmt::Let {
             name,
-            init: Some(Expr::Closure { body, .. }),
+            init: Some(Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }),
             ..
-        } = s
+        } = stmt
         else {
-            return;
+            return None;
         };
-        if name != "__perry_cjs_factory" {
-            return;
+        let Expr::Closure { body, .. } = callee.as_ref() else {
+            return None;
+        };
+        if name != "_cjs" {
+            return None;
         }
-        for inner in body {
-            if let Stmt::Let {
-                id,
+        body.iter().find_map(|s| match s {
+            Stmt::Let {
                 name,
-                mutable: false,
-                init: Some(Expr::Closure { params, .. }),
+                init: Some(Expr::Closure { body, .. }),
                 ..
-            } = inner
-            {
-                if name == "require" && params.len() == 1 && params[0].name == "specifier" {
-                    requires.insert(*id);
-                }
-            }
-        }
+            } if name == "__perry_cjs_factory" => Some(body.as_slice()),
+            _ => None,
+        })
     });
-    if requires.is_empty() {
-        return HashSet::new();
+    let scope = factory.unwrap_or(&module.init);
+    // In particular, a body-level `function require(specifier)` can replace
+    // the wrapper function entirely. Hoisting changes statement order, so
+    // use declaration positions in the wrapped source (cjs_wrap/wrap.rs).
+    let position = |binding: &str| {
+        scope.iter().find_map(|s| match s {
+            Stmt::Let {
+                name, byte_offset, ..
+            } if name == binding => Some(*byte_offset),
+            _ => None,
+        })
+    };
+    let start = position("__cjs_module")?;
+    let end = position("__perry_cjs_resolve")?;
+    let in_preamble = |offset, params: &[perry_hir::Param]| {
+        start < offset && offset < end && matches!(params, [p] if p.name == "specifier")
+    };
+
+    let mut binding = None;
+    if factory.is_none() {
+        for f in module.functions.iter().filter(|f| f.name == "require") {
+            if binding.is_some() || !in_preamble(f.byte_offset, &f.params) {
+                return None;
+            }
+            binding = Some(Require::Function(f.id));
+        }
     }
+    // A flat `var require` or assignment materializes a mutable local
+    // initialized from the function. Reject it and any redeclaration.
+    for stmt in scope {
+        let Stmt::Let {
+            id,
+            name,
+            mutable,
+            init,
+            ..
+        } = stmt
+        else {
+            continue;
+        };
+        if name != "require" {
+            continue;
+        }
+        let Some(Expr::Closure {
+            params,
+            byte_offset,
+            ..
+        }) = init
+        else {
+            return None;
+        };
+        if *mutable || binding.is_some() || !in_preamble(*byte_offset, params) {
+            return None;
+        }
+        binding = Some(Require::Local(*id));
+    }
+    binding
+}
+
+/// CommonJS `var crypto = require('crypto')` bindings that provably hold the
+/// `node:crypto` namespace whenever they hold anything but their hoisting
+/// placeholder. The alias must have exactly one value-carrying definition —
+/// the wrapper's `require('crypto')` call — and otherwise only `undefined`
+/// placeholder declarations: no other `Let`, no `LocalSet`, no `++`/`--`.
+fn cjs_crypto_aliases(module: &Module) -> HashSet<LocalId> {
+    let Some(require) = cjs_require(module) else {
+        return HashSet::new();
+    };
+    let is_require = |callee: &Expr| match (&require, callee) {
+        (Require::Local(id), Expr::LocalGet(r)) => id == r,
+        (Require::Function(id), Expr::FuncRef(r)) => id == r,
+        _ => false,
+    };
     let is_require_crypto = |e: &Expr| {
         matches!(e, Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
-            if matches!(callee.as_ref(), Expr::LocalGet(r) if requires.contains(r))
+            if is_require(callee)
                 && args.len() == 1
                 && matches!(&args[0], Expr::String(sp) if sp == "crypto" || sp == "node:crypto"))
     };

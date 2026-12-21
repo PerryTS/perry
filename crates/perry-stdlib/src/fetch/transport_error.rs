@@ -164,15 +164,9 @@ impl Rejection {
                     };
                     Rejection::Failure(FetchFailure::refused(cause, None))
                 }
-                "URL contains credentials" => Rejection::TypeError(format!(
-                    "Request cannot be constructed from a URL that includes credentials: {url}"
-                )),
-                "invalid method" => {
-                    Rejection::TypeError(format!("'{method}' is not a valid HTTP method."))
-                }
-                "forbidden fetch method" => {
-                    Rejection::TypeError(format!("'{method}' HTTP method is unsupported."))
-                }
+                "URL contains credentials" => Rejection::credentials(url),
+                "invalid method" => Rejection::invalid_method(method),
+                "forbidden fetch method" => Rejection::forbidden_method(method),
                 other => Rejection::Failure(FetchFailure::refused(other, Some(error.code))),
             },
             Declined::Proxy(error) => {
@@ -187,6 +181,23 @@ impl Rejection {
                 None,
             )),
         }
+    }
+
+    /// `new Request()` refuses a URL that carries a username or password.
+    pub(crate) fn credentials(url: &str) -> Self {
+        Rejection::TypeError(format!(
+            "Request cannot be constructed from a URL that includes credentials: {url}"
+        ))
+    }
+
+    /// `new Request()` refuses a method that is not an HTTP token.
+    pub(crate) fn invalid_method(method: &str) -> Self {
+        Rejection::TypeError(format!("'{method}' is not a valid HTTP method."))
+    }
+
+    /// `new Request()` refuses the forbidden methods (CONNECT, TRACE, TRACK).
+    pub(crate) fn forbidden_method(method: &str) -> Self {
+        Rejection::TypeError(format!("'{method}' HTTP method is unsupported."))
     }
 
     /// The one-line text the non-`Response` surfaces (the SSE stream poller)

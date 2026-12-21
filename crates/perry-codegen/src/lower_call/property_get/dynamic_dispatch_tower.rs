@@ -197,7 +197,7 @@ pub(super) fn emit_tower_pshape_call(
         };
 
     let proven_idx = ctx.new_block(&format!("idispatch.case{}.pshape", case_no));
-    let generic_idx = ctx.new_block(&format!("idispatch.case{}.generic", case_no));
+    let generic_idx = ctx.new_cold_block(&format!("idispatch.case{}.generic", case_no));
     let join_idx = ctx.new_block(&format!("idispatch.case{}.join", case_no));
     let proven_label = ctx.block_label(proven_idx);
     let generic_label = ctx.block_label(generic_idx);

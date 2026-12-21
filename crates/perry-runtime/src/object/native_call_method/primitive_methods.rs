@@ -19,12 +19,13 @@ pub(crate) unsafe fn class_value_method_call(
     let method_name = std::str::from_utf8(name).ok()?;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
-    let original_args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
-    } else {
-        Vec::new()
-    };
-    let arg_handles = root_scope.root_nanbox_f64_slice(&original_args);
+    // Declared after `root_scope` on purpose: locals drop in reverse order, so the cells are
+    // dropped first and their root slots are truncated right after, with no collection in
+    // between (a throw truncates them in the landing pad). Do not move it above `root_scope`,
+    // shadow it, or drop it early.
+    let arg_cells = crate::object::arg_cells::ArgCells::copy(args_ptr, args_len);
+    let arg_handles = root_scope.root_arg_cells(arg_cells.cells()).handles();
+    let (args_ptr, args_len) = (arg_cells.as_ptr(), arg_cells.len());
     let class_id = crate::object::class_value::class_value_id(object)?;
     if let Some(r) = class_receiver_arm(
         class_id,
@@ -872,7 +873,8 @@ pub(super) unsafe fn dispatch_primitive(
             let addr = raw_bits as usize;
             if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
                 let ta = addr as *mut crate::typedarray_hook_slots::TypedArrayHeader;
-                if let Some(r) = dispatch_typed_array_method(ta, method_name, args_ptr, args_len) {
+                let call_args = crate::gc::RootedArgs::of(arg_handles);
+                if let Some(r) = dispatch_typed_array_method(ta, method_name, call_args) {
                     return Some(r);
                 }
                 if typed_array_lacks_array_method(method_name) {

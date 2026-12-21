@@ -21,7 +21,60 @@
 //! sound for the interval: a Number in a proper interval is an integer, never
 //! NaN, so `!(x < b)` is `x >= b` for it; a ⊤ host or bound clips nothing.
 //! Only a local of the body being walked that no closure captures mutably
-//! (and no hoisted box holds) is narrowed (`scope_locals`).
+//! (and no hoisted box holds) is narrowed (`scope_locals`), and the cells of
+//! rule R-CELL-GUARD below.
+//!
+//! Rule R-CELL-GUARD: a cell of the body being walked (a binding it
+//! captures, or one it declares that a closure writes or a hoisted box
+//! holds) is narrowed by a test `x OP literal` alone (under any `!`), as a
+//! local is, **up to the first interleaving point**: the first expression
+//! whose own step may run code outside the body's text (a call, `new`, a
+//! property read or write, `await`/`yield`, a ToPrimitive of a value that may
+//! be an object, every kind `pure_step` does not list), and the entry of a
+//! nested loop (a later run follows the calls of the one before). Until
+//! then no code but the body's own has run since the test (one thread: a
+//! scope object reaches a worker as a copy), so only the body's own writes
+//! can change the cell, and they join the end node as a local's do. The
+//! test runs no code between its read and the branch but the cell's own
+//! ToPrimitive, and a cell that may hold an object has a ⊤ interval (no
+//! clip, `range_input`). A module's top-level body has no cells.
+//! `PERRY_FACTS_CELL_GUARD=0` turns it off; `PERRY_FACTS_SABOTAGE=cellguard`
+//! narrows past every interleaving point.
+//!
+//! Rule R-SUM-GUARD (the stream-base guard `if (next + n > C) { ..; next =
+//! K; } base = next;` of a module binding `next`). Three extensions of
+//! R-CELL-GUARD, each under its argument:
+//! - **Module bindings are cells.** A binding the module's top-level body
+//!   declares is a cell of every function body of the module that names it
+//!   (`Gen::module_bindings`). R-CELL-GUARD's argument does not ask who else
+//!   may write the binding: up to the first interleaving point no code but
+//!   the body's own text has run since the test (one thread; an importer
+//!   cannot write an imported binding, and no perry API shares one across
+//!   threads). The top-level body itself is unchanged (its bindings are its
+//!   scope locals where no function writes them).
+//! - **The test `x + e OP c`** (`x - e`, `e + x`; under any `!`), `e` a
+//!   Number literal or another local and `c` Number literals and locals
+//!   under `+` and `-` (`0x7fffffff - WINDOW`), is a cell test of `x` (`cell_test`),
+//!   with rule R-OFFSET-CLIP's bound (`Bound::Offset`: exact only while the
+//!   sum is inside ±2^53, else no clip). ECMA-262 13.8.1 / 13.15.3
+//!   ApplyStringOrNumericBinaryOperator: both operands are read, then
+//!   converted (ToPrimitive of `x`, then of `e`), then added; 13.10.1: the
+//!   literal converts nothing. Code runs between the read of `x` and the
+//!   branch only when `x` or `e` may hold an object, and then that operand's
+//!   interval is ⊤ (`range_input`: only a node of Numbers alone has one), so
+//!   the bound is ⊤ and nothing is clipped; the same for a String operand
+//!   (the `+` concatenates). The bound takes `e`'s interval as it is (a
+//!   negative `e` moves the bound up).
+//! - **Rule DA-G for a cell** (`typeof_da::cell_half`): `if (test) { ..; x =
+//!   v; }` with no `else`, `test` a cell test of `x` that does not write it,
+//!   the arm's **last statement** the write `x = v;` and every other write
+//!   of `x` in the arm a statement of the arm's own list. After the `if`
+//!   `x` holds what the false test leaves it (nothing ran since the test) or
+//!   a `v` (the arm's last step stored it: 13.15.2 evaluates `v` before
+//!   PutValue, and nothing runs after it). That version is a cell narrowing:
+//!   it ends at the first interleaving point after the `if`.
+//! `PERRY_FACTS_SUM_GUARD=0` turns the three off; the `cellguard` sabotage
+//! is their negative control too.
 //!
 //! The same conditions narrow a local by presence (`Implied::Present`): a
 //! truthy test of it (`x`, `!x` false), `x != null` true or `x == null`
@@ -69,6 +122,49 @@
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
 //!
+//! ## The arm that completes (rule EXIT-ARM)
+//!
+//! After `if (c) A else B` with exactly one arm that always leaves, the
+//! statements that follow run when the test selected the other arm, after
+//! that arm ran (ECMA-262 14.6.2: the test is evaluated once, then the
+//! selected arm; 14.2.2: the next statement of the list runs when it
+//! completes normally). A local that arm does not write still holds the
+//! value the test saw: the early-exit narrowing's start. A local it may
+//! write holds that value or a value one of its writes produced: its
+//! narrowing is pushed already written, so every read after the `if` sees
+//! the end node, the clipped value joined with the writes the `if` made (a
+//! collector registered before the `if` is walked, as rule DA's;
+//! `Gen::exit_arm_begin`). The test's bound says nothing of a written
+//! value, so such a narrowing carries no `below_length`/`below_local`
+//! use (`Narrow::unwritten`). `PERRY_FACTS_SABOTAGE=exitnarrow` pushes the
+//! narrowing unwritten again (the negative control).
+//!
+//! A cell the guard narrows (rules R-CELL-GUARD, R-SUM-GUARD: a captured
+//! local or a module binding) takes the same collector for the arm's own
+//! writes. Code the arm runs outside the body's text (a call, a getter, a
+//! `valueOf`) may write any cell, and no collector sees that write: when
+//! some step of the arm is not one `pure_step` admits (the step test rule
+//! R-CELL-GUARD applies while a cell narrowing is live), the guard narrows
+//! no cell but one every step is pure for (`arm_cells_kept`). The
+//! `exitnarrow` control drops this too.
+//!
+//! ## Writes in an argument list (rule ARG-WRITE)
+//!
+//! A call evaluates its callee, then its arguments left to right, then
+//! runs the body (ECMA-262 13.3.6.1 EvaluateCall, 13.3.8.1
+//! ArgumentListEvaluation). What an asserting call (rule ASSERT-CALL) or a
+//! predicate call implies, it implies of the values the arguments had
+//! when each was evaluated. A local that a later argument writes no longer
+//! holds that value when the call completes: after `chk(i, i = i + 1000)`
+//! the guard `x >= 10` of `chk` was false of the old `i`, and `i` holds
+//! the new one. So a fact of the call is kept only where the argument
+//! list writes neither its local nor a local its bound reads
+//! (`holds_past_args`; every form of a write, `written_local`). The
+//! callee of such a call is a function reference: it writes nothing, and
+//! a callee expression that could write runs before every argument.
+//! `PERRY_FACTS_SABOTAGE=assertw` keeps those facts again (the negative
+//! control).
+//!
 //! ## Writes on a leaving path
 //!
 //! A write ends the start reads for the code it can reach, not for the
@@ -95,6 +191,21 @@
 //! A nested loop that writes `i` ends the start reads before it (its body
 //! reads may run after its own write). Reads in another function body
 //! (a closure walked meanwhile) are never substituted.
+//!
+//! ## Arms that run instead of each other
+//!
+//! The branches of an `if`, of `?:` and the cases of a `switch` that no
+//! case falls into are walked one after the other, but at run time one runs
+//! instead of the other. The arm walked second starts from the `written`
+//! flags as they were before the first (`narrow_arm_start`): a write in the
+//! then branch (`pos = end`) does not make the else branch's read (`pos++`)
+//! read the end node, which would join the else branch's own write into a
+//! cycle the loop test does not clip. After the statement a narrowing is
+//! written when any arm wrote it (`narrow_arms_join`), each arm after its own
+//! leaving rule (`narrow_leave`). A case entered by falling through from the
+//! one before it (one that does not always exit) also starts from that
+//! case's state. `PERRY_FACTS_SABOTAGE=narrowelse` keeps only the last
+//! arm's flags after the statement (the negative control).
 
 use super::*;
 use perry_hir::{CompareOp, Expr, Stmt};
@@ -139,6 +250,12 @@ pub(crate) struct Narrow {
     /// read of another web reads that web's node, which holds every def
     /// reaching the read (a def of another web does not reach it).
     web: Option<u32>,
+    /// Rule R-CELL-GUARD: the narrowed binding is a cell (captured, or
+    /// declared here and written by a closure); the narrowing ends at the
+    /// first interleaving point (`dead`).
+    cell: bool,
+    /// A cell narrowing past an interleaving point: it narrows nothing more.
+    dead: bool,
 }
 
 impl Narrow {
@@ -149,7 +266,7 @@ impl Narrow {
 
     /// The local still holds the value the test saw.
     pub(crate) fn unwritten(&self) -> bool {
-        !self.written && !self.assigned
+        !self.written && !self.assigned && !self.dead
     }
 
     pub(crate) fn below_length_of(&self) -> Option<u32> {
@@ -194,8 +311,136 @@ fn stmt_has(s: &Stmt, p: &mut impl FnMut(&Expr) -> bool) -> bool {
     perry_hir::walker::stmt_any_expr(s, &mut |e| expr_has(e, p))
 }
 
+/// What `Gen::exit_arm_begin` started for one `if` (`Gen::exit_arm_end`):
+/// `k` collectors, and the cells the completing arm leaves narrowable
+/// (`arm_cells_kept`; `None`: all of them).
+pub(crate) struct ExitArm {
+    k: usize,
+    cells: Option<Vec<u32>>,
+}
+
+/// Rule EXIT-ARM for cells (module docs, "The arm that completes"): `None`
+/// when every step of the completing arm `arm` runs no code outside the
+/// body's text (`pure_step`), so only the arm's own writes change a cell
+/// and they reach its collector. Otherwise some step may run other code (a
+/// call, a getter, a `valueOf`), which may write any cell where no
+/// collector sees it: `Some(kept)`, the cells `x` for which every step is
+/// pure with `only = x` (its own ToNumeric, as in rule R-CELL-GUARD).
+/// Fail-closed: a step `pure_step` does not list is such code.
+fn arm_cells_kept(arm: &[Stmt]) -> Option<Vec<u32>> {
+    let mut cand: Option<Vec<u32>> = None;
+    for s in arm {
+        stmt_has(s, &mut |e| {
+            if !pure_step(e, None) {
+                // Only a cell the step reads or updates can make it pure
+                // (`pure_step` with `only`).
+                let mut ids = Vec::new();
+                expr_has(e, &mut |c| {
+                    if let Expr::LocalGet(x) | Expr::Update { id: x, .. } = c {
+                        ids.push(*x);
+                    }
+                    false
+                });
+                cand = Some(ids);
+            }
+            cand.is_some()
+        });
+        if cand.is_some() {
+            break;
+        }
+    }
+    let mut kept = cand?;
+    kept.sort_unstable();
+    kept.dedup();
+    kept.retain(|&x| {
+        !arm.iter()
+            .any(|s| stmt_has(s, &mut |e| !pure_step(e, Some(x))))
+    });
+    Some(kept)
+}
+
+/// The write scan of this module: every test for "writes a local" goes
+/// through it. The local the expression `e` itself writes (its operands not
+/// looked at), in every form a write of a local has in the HIR: `LocalSet`
+/// (assignment; the compound and logical assignments, destructuring
+/// targets and `for-in` / `for-of` heads lower to it), `Update`, and the
+/// local a `with` statement's assignment falls back to when the object has
+/// no such property (`WithSet`).
+pub(crate) fn written_local(e: &Expr) -> Option<u32> {
+    match e {
+        Expr::LocalSet(l, _) | Expr::Update { id: l, .. } => Some(*l),
+        Expr::WithSet {
+            fallback:
+                perry_hir::WithSetFallback::Local(l) | perry_hir::WithSetFallback::SloppyImplicit(l),
+            ..
+        } => Some(*l),
+        _ => None,
+    }
+}
+
 fn writes(e: &Expr, id: u32) -> bool {
-    matches!(e, Expr::LocalSet(l, _) | Expr::Update { id: l, .. } if *l == id)
+    written_local(e) == Some(id)
+}
+
+/// Rule ARG-WRITE (module docs, "Writes in an argument list"): whether
+/// the fact `f` a call implies of its arguments' values still holds when
+/// the call has completed: no argument writes the fact's local, nor a
+/// local its bound reads (closure bodies not entered: a local a closure
+/// writes is outside the narrowing scope, `scope_locals`).
+pub(crate) fn holds_past_args(f: &Implied, args: &[Expr]) -> bool {
+    !args.iter().any(|a| {
+        expr_has(a, &mut |e| {
+            written_local(e).is_some_and(|w| match f {
+                Implied::Present(id, _) => w == *id,
+                Implied::Clip(id, _, b) => w == *id || b.reads(w),
+            })
+        })
+    })
+}
+
+/// Whether running `s` may write local `id` (closure bodies not entered):
+/// an assignment, an update or a `with` fallback write in one of its
+/// expressions (`writes`), or a
+/// declaration of `id` in it or in a statement nested in it. A function's
+/// `var` is one binding for the whole body (ECMA-262 10.2.11
+/// FunctionDeclarationInstantiation: `undefined` at entry); the HIR
+/// declares it once more where each declarator stands, as a `Stmt::Let`
+/// of the same local, and that declarator stores its initializer into the
+/// existing binding (14.3.2.1 `VariableDeclaration : BindingIdentifier
+/// Initializer`: PutValue), a write like `x = e`. A `Let` without an
+/// initializer and a `catch` parameter bind the local afresh: counted too.
+pub(crate) fn stmt_writes(s: &Stmt, id: u32) -> bool {
+    fn declares(s: &Stmt, id: u32) -> bool {
+        let own = match s {
+            Stmt::Let { id: l, .. } => *l == id,
+            Stmt::Try { catch: Some(c), .. } => c.param.as_ref().is_some_and(|(l, _)| *l == id),
+            _ => false,
+        };
+        let mut hit = own;
+        perry_hir::walker::stmt_for_each_child(s, &mut |c| hit = hit || declares(c, id));
+        hit
+    }
+    declares(s, id) || stmt_has(s, &mut |e| writes(e, id))
+}
+
+/// The locals running `s` may write (closure bodies not entered): the
+/// ones `stmt_writes` holds of, a write in one of its expressions
+/// (`written_local`) or a declaration in it or in a statement nested in
+/// it.
+pub(crate) fn written_locals(s: &Stmt, out: &mut Vec<u32>) {
+    fn declared(s: &Stmt, out: &mut Vec<u32>) {
+        match s {
+            Stmt::Let { id, .. } => out.push(*id),
+            Stmt::Try { catch: Some(c), .. } => out.extend(c.param.as_ref().map(|(l, _)| *l)),
+            _ => {}
+        }
+        perry_hir::walker::stmt_for_each_child(s, &mut |c| declared(c, out));
+    }
+    declared(s, out);
+    stmt_has(s, &mut |e| {
+        out.extend(written_local(e));
+        false
+    });
 }
 
 /// Rule FOR-ASSIGN on (`PERRY_FACTS_FOR_ASSIGN=0`: a counter its `for` init
@@ -342,6 +587,7 @@ impl<'a> Gen<'a> {
         let end = self.tmp("narrow-end");
         self.zs_carrier(end);
         self.m.edge(start, end);
+        self.end_relay_of(end);
         self.named_reads(i, &[start, end]);
         self.narrow.push(Narrow {
             mi,
@@ -358,6 +604,8 @@ impl<'a> Gen<'a> {
             assigned: false,
             head,
             web,
+            cell: false,
+            dead: false,
         });
         Some(id)
     }
@@ -374,6 +622,35 @@ impl<'a> Gen<'a> {
 
     pub(crate) fn narrow_end(&mut self) {
         self.narrow.pop();
+    }
+
+    /// Rule R-END-RELAY: the `end` node of a narrowing no write of the
+    /// narrowed code reaches is a relay of its `start` (`Node::relay`).
+    ///
+    /// Until `narrowed_write_web` adds a write, `start -> end` is the one
+    /// edge into `end` (this module makes no other; a summary instance
+    /// copies the node with its edges), so `end` holds exactly its start's
+    /// values and its interval is its start's, not that interval widened a
+    /// second time. The second widening is what cost a rung: below a uint32
+    /// length the clip leaves `[0, 2^32 - 2]`, no ladder threshold, so the
+    /// copy target `end` jumped to `2^32 - 1`, the update's `+ 1` gave
+    /// `2^32`, and the counter climbed to the next rung (`2^33 - 1`; `2^32 -
+    /// 1` below an int32 bound, where the exact `2^31 - 1` is an int32).
+    ///
+    /// Sound: a relay holds the join of every interval delivered to it
+    /// (`solve::grow_rule_range`), which covers every value it holds;
+    /// widening only ever added to that join. Termination is unchanged:
+    /// every cycle through such an `end` enters it from `start`, and no
+    /// cycle is cut at `end` alone, since `end` adds no value of its own
+    /// (R-GATE-RANGE's argument for a one-source relay); the first write
+    /// that reaches `end` makes it a widening copy target again, because
+    /// `end -> write -> end` is then a cycle that may pass no other one.
+    /// `PERRY_FACTS_END_RELAY=0` turns the rule off;
+    /// `PERRY_FACTS_SABOTAGE=endrelay` keeps the write out of `end`.
+    fn end_relay_of(&mut self, end: NodeId) {
+        if self.end_relay {
+            self.m.nodes[end as usize].set_relay(true);
+        }
     }
 
     /// `reads` are what narrowed reads of the local with node `local` see
@@ -405,7 +682,11 @@ impl<'a> Gen<'a> {
             .iter()
             .rev()
             .find(|n| {
-                n.mi == mi && n.id == id && fs.contains(&n.f) && (web.is_none() || n.web == web)
+                !n.dead
+                    && n.mi == mi
+                    && n.id == id
+                    && fs.contains(&n.f)
+                    && (web.is_none() || n.web == web)
             })
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
@@ -423,17 +704,39 @@ impl<'a> Gen<'a> {
     /// too, as a capture of their nodes (the body's runs copy them per run
     /// of the enclosing function, as they do the local's node).
     pub(crate) fn narrowed_write(&mut self, mi: u32, id: u32, vn: NodeId) {
+        self.narrowed_write_web(mi, id, vn, None);
+    }
+
+    /// `narrowed_write` of a def whose web (rule WEB) is `web`: a
+    /// narrowing of another web is read only by reads of that web, which
+    /// this def does not reach (each read's web holds every def reaching
+    /// it), so the def neither reaches its end node nor ends its start
+    /// reads (rule R-GUARD-BACKEDGE needs it: a loop's raw def stays out
+    /// of the loop-head web's version). A narrowing of no one web
+    /// (`Narrow::web` `None`) still takes it.
+    pub(crate) fn narrowed_write_web(&mut self, mi: u32, id: u32, vn: NodeId, web: Option<u32>) {
         let cur = self.m.cur_fn;
         let fs = self.write_fns(cur);
         let ends: Vec<NodeId> = self
             .narrow
             .iter_mut()
             .filter(|n| n.mi == mi && n.id == id && fs.contains(&n.f) && !n.in_update)
+            .filter(|n| web.is_none() || n.web.is_none() || n.web == web)
             .map(|n| {
                 n.written = true;
                 n.end
             })
             .collect();
+        // R-END-RELAY: an end a write reaches joins and widens again. The
+        // negative control keeps the write out and the end a relay.
+        let ends = if self.end_relay_sabotage {
+            Vec::new()
+        } else {
+            ends
+        };
+        for &e in &ends {
+            self.m.nodes[e as usize].set_relay(false);
+        }
         // Rule FOR-ASSIGN: a write in the loop of a counter its init assigns
         // (the update's too) reaches the loop head.
         let heads: Vec<NodeId> = self
@@ -500,6 +803,44 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// Exclusive arms (the branches of an `if`, of `?:`, the cases of a
+    /// `switch` one reaches only by its own test): every narrowing's
+    /// `written` now, whatever the leaving-write knob.
+    pub(crate) fn narrow_written_all(&self) -> Vec<bool> {
+        self.narrow.iter().map(|n| n.written).collect()
+    }
+
+    /// An arm that runs instead of the one walked before it starts from
+    /// `start` (taken before that arm), not from the state it left. A
+    /// narrowing pushed or popped since (`len` differs) leaves the state
+    /// as it is: the walk then keeps the arms in sequence, as before.
+    pub(crate) fn narrow_arm_start(&mut self, start: &[bool]) {
+        if start.len() != self.narrow.len() {
+            return;
+        }
+        for (n, &w) in self.narrow.iter_mut().zip(start) {
+            n.written = w;
+        }
+    }
+
+    /// After exclusive arms: a narrowing is written when any arm wrote it
+    /// (`arms` are the states the arms ended in, each after its own
+    /// `narrow_leave`). The sabotage `narrowelse` keeps the last arm only.
+    pub(crate) fn narrow_arms_join(&mut self, arms: &[Vec<bool>]) {
+        let n = self.narrow.len();
+        if arms.iter().any(|a| a.len() != n) {
+            return;
+        }
+        let arms = if self.narrow_else_sabotage {
+            &arms[arms.len() - 1..]
+        } else {
+            arms
+        };
+        for (i, x) in self.narrow.iter_mut().enumerate() {
+            x.written = arms.iter().any(|a| a[i]);
+        }
+    }
+
     /// Before walking a branch of an `if`: each narrowing's `written`.
     pub(crate) fn narrow_snapshot(&self) -> Vec<bool> {
         if !self.leaving_writes {
@@ -541,16 +882,106 @@ impl<'a> Gen<'a> {
         !self.leaving_write_sabotage && !(always_exits(branch) && jumps_leave(branch))
     }
 
-    /// Before walking a nested loop: a narrowed counter it writes is read
-    /// through the end node inside it (a read there may follow the write).
+    /// Rule EXIT-ARM (module docs, "The arm that completes"). Before the
+    /// statement `s` of a list is walked: when `s` is an `if` with exactly
+    /// one arm that always leaves, one collector per local of the body
+    /// (`scope_locals`) that the other arm may write (`stmt_writes`: an
+    /// assignment, an update or a `var` declarator anywhere in it, nested
+    /// statements and loops included; no closure writes such a local).
+    /// Every write of the local while the `if` is walked reaches its
+    /// collector (`narrowed_write`); the test's and the leaving arm's
+    /// writes reach it too, which only widens it. A cell of the body
+    /// (`Gen::narrow_cells`) the arm may write takes a collector too, and
+    /// `arm_cells_kept` says which cells the arm's other code leaves
+    /// narrowable. What it pushed (`exit_arm_end`).
+    pub(crate) fn exit_arm_begin(&mut self, fx: &Fx, s: &Stmt) -> ExitArm {
+        let none = ExitArm { k: 0, cells: None };
+        let Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } = s
+        else {
+            return none;
+        };
+        if self.exit_narrow_sabotage || !self.narrow_scope_covers(fx.f) {
+            return none;
+        }
+        let then_exits = always_exits(then_branch);
+        let else_exits = else_branch.as_deref().is_some_and(always_exits);
+        let arm: &[Stmt] = match (then_exits, else_exits) {
+            (true, false) => else_branch.as_deref().unwrap_or(&[]),
+            (false, true) => then_branch,
+            _ => return none,
+        };
+        let Some((_, scope)) = self.narrow_scope.as_ref() else {
+            return none;
+        };
+        // Rule R-CELL-GUARD's cells of this body (`narrow_guard_facts`
+        // narrows only those).
+        let cells = self
+            .narrow_cells
+            .as_ref()
+            .filter(|(cf, _)| *cf == fx.f)
+            .map(|(_, cs)| cs);
+        let mut ids: Vec<u32> = Vec::new();
+        for a in arm {
+            written_locals(a, &mut ids);
+        }
+        ids.retain(|x| scope.contains(x) || cells.is_some_and(|cs| cs.contains(x)));
+        let cells = cells.and_then(|_| arm_cells_kept(arm));
+        ids.sort_unstable();
+        ids.dedup();
+        let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
+        for &x in &ids {
+            let c = self.tmp("exit-arm");
+            self.zs_carrier(c);
+            self.def_collect.push((fx.module, x, fx.f, c));
+            self.def_collect_web.push(None);
+        }
+        self.m.cur_fn = prev;
+        ExitArm {
+            k: ids.len(),
+            cells,
+        }
+    }
+
+    /// After the `if` (`exit_arm_begin`): the written locals and cells
+    /// with their collectors, and the cells the arm leaves narrowable, for
+    /// the early-exit guard's narrowings (`Gen::exit_arm_written`,
+    /// `Gen::exit_arm_cells`, `narrow_guard_facts`).
+    pub(crate) fn exit_arm_end(&mut self, a: ExitArm) -> (Vec<(u32, NodeId)>, Option<Vec<u32>>) {
+        let at = self.def_collect.len() - a.k;
+        self.def_collect_web.truncate(at);
+        let written = self
+            .def_collect
+            .drain(at..)
+            .map(|(_, id, _, c)| (id, c))
+            .collect();
+        (written, a.cells)
+    }
+
+    /// Before walking a loop: a narrowed local it writes is read through the
+    /// end node inside it (a read there may follow the write: in the next
+    /// iteration, through the back edge). Every write counts, a `var`
+    /// declarator included (`stmt_writes`).
     pub(crate) fn narrow_enter_loop(&mut self, s: &Stmt) {
         if self.narrow.is_empty() {
             return;
         }
+        // R-CELL-GUARD: a later run of the loop body follows whatever the
+        // run before it called, so a cell narrowing ends at the loop.
+        self.cell_kill();
         let fs = self.loop_fns(self.m.cur_fn);
+        let sabotage = self.var_decl_write_sabotage;
         for i in 0..self.narrow.len() {
             let n = self.narrow[i];
-            if fs.contains(&n.f) && !n.written && stmt_has(s, &mut |e| writes(e, n.id)) {
+            let w = if sabotage {
+                stmt_has(s, &mut |e| writes(e, n.id))
+            } else {
+                stmt_writes(s, n.id)
+            };
+            if fs.contains(&n.f) && !n.written && w {
                 self.narrow[i].written = true;
             }
         }
@@ -795,11 +1226,14 @@ fn own_consts(ss: &[Stmt], out: &mut Vec<u32>) {
 /// captures (`Gen::narrow_consts`). `exit` restores the walk's state.
 pub(crate) struct Scope {
     saved: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    saved_cells: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     saved_mapped: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
     mi: u32,
     own: Vec<u32>,
     /// The parameters' entry versions it pushed (rule PARAM-ENTRY).
     entry: usize,
+    /// The enclosing body's capped increments (R-TRIP-BOUND).
+    saved_caps: super::trip_bound::TripCaps,
     /// The enclosing body's in-bounds state (`gen/in_bounds.rs`).
     in_bounds: (
         Option<super::in_bounds::BodyLocals>,
@@ -815,8 +1249,9 @@ impl<'a> Gen<'a> {
         params: &[perry_hir::Param],
         body: &[Stmt],
         captures: &[u32],
+        resumable: bool,
     ) -> Scope {
-        self.narrow_enter(mi, f, params, body, captures, None)
+        self.narrow_enter(mi, f, params, body, captures, None, resumable)
     }
 
     /// A module's top-level body (`init_fn`): its locals are the top-level
@@ -826,9 +1261,7 @@ impl<'a> Gen<'a> {
         let m = self.modules[mi as usize].1;
         let mut outside = crate::pts::FxHashSet::default();
         let mut note = |e: &Expr| {
-            if let Expr::LocalSet(l, _) | Expr::Update { id: l, .. } = e {
-                outside.insert(*l);
-            }
+            outside.extend(written_local(e));
         };
         for func in &m.functions {
             perry_hir::tdz_check::for_each_function_expr(func, &mut note);
@@ -836,7 +1269,7 @@ impl<'a> Gen<'a> {
         for c in &m.classes {
             perry_hir::tdz_check::for_each_class_expr(c, &mut note);
         }
-        self.narrow_enter(mi, f, &[], &m.init, &[], Some(&outside))
+        self.narrow_enter(mi, f, &[], &m.init, &[], Some(&outside), true)
     }
 
     fn narrow_enter(
@@ -847,6 +1280,7 @@ impl<'a> Gen<'a> {
         body: &[Stmt],
         captures: &[u32],
         outside: Option<&crate::pts::FxHashSet<u32>>,
+        resumable: bool,
     ) -> Scope {
         let mut own = Vec::new();
         let scope = (self.int_ranges || self.guard_presence).then(|| {
@@ -874,6 +1308,35 @@ impl<'a> Gen<'a> {
             (f, ls)
         });
         let in_bounds = self.in_bounds_enter_body(f, params, body);
+        // Rule R-CELL-GUARD: the cells of the body (a module's top-level
+        // body has none: its bindings are the module's).
+        let cells = (self.cell_guard_on && outside.is_none() && scope.is_some()).then(|| {
+            let ls = &scope.as_ref().expect("scope").1;
+            let mut cs: crate::pts::FxHashSet<u32> = captures.iter().copied().collect();
+            let mut decl = crate::pts::FxHashSet::default();
+            let mut excl = crate::pts::FxHashSet::default();
+            scan_stmts(body, &mut decl, &mut excl);
+            cs.extend(decl);
+            cs.extend(params.iter().map(|p| p.id));
+            // Rule R-SUM-GUARD: the module's top-level bindings.
+            if self.sum_guard_on {
+                cs.extend(self.module_bindings(mi).iter().copied());
+            }
+            for id in mapped_params(params) {
+                cs.remove(&id);
+            }
+            cs.retain(|id| !ls.contains(id) && *id != THIS_LOCAL && *id != GLOBAL_LOCAL);
+            (f, cs)
+        });
+        let saved_cells = std::mem::replace(&mut self.narrow_cells, cells);
+        // Rule R-TRIP-BOUND: the body's capped increments.
+        let caps = match &scope {
+            Some((_, ls)) if self.int_ranges && self.trip_bound => {
+                super::trip_bound::trip_caps(body, ls, resumable)
+            }
+            _ => Default::default(),
+        };
+        let saved_caps = std::mem::replace(&mut self.trip_caps, caps);
         let saved = std::mem::replace(&mut self.narrow_scope, scope);
         let mapped: crate::pts::FxHashSet<u32> = if params
             .iter()
@@ -907,12 +1370,29 @@ impl<'a> Gen<'a> {
         }
         Scope {
             saved,
+            saved_cells,
             saved_mapped,
             mi,
             own,
             entry,
+            saved_caps,
             in_bounds,
         }
+    }
+
+    /// Rule R-SUM-GUARD: the bindings module `mi`'s top-level body declares
+    /// (every `let` outside nested function bodies), cells of the module's
+    /// function bodies.
+    fn module_bindings(&mut self, mi: u32) -> std::rc::Rc<crate::pts::FxHashSet<u32>> {
+        if let Some(s) = self.module_lets.get(&mi) {
+            return s.clone();
+        }
+        let mut decl = crate::pts::FxHashSet::default();
+        let mut excl = crate::pts::FxHashSet::default();
+        scan_stmts(&self.modules[mi as usize].1.init, &mut decl, &mut excl);
+        let s = std::rc::Rc::new(decl);
+        self.module_lets.insert(mi, s.clone());
+        s
     }
 
     pub(crate) fn narrow_exit_body(&mut self, s: Scope) {
@@ -922,7 +1402,9 @@ impl<'a> Gen<'a> {
             self.narrow_consts.remove(&(s.mi, id));
         }
         self.narrow_scope = s.saved;
+        self.narrow_cells = s.saved_cells;
         self.mapped_params = s.saved_mapped;
+        self.trip_caps = s.saved_caps;
     }
 }
 
@@ -1017,9 +1499,76 @@ pub(crate) fn may_complete(ss: &[Stmt]) -> bool {
     })
 }
 
+/// Rule R-SWITCH-TOTAL: the `switch` a body `ss` that may complete
+/// normally (`may_complete`) completes only by leaving unmatched: its last
+/// statement, so nothing runs after it, and
+/// (i) without a `default` clause;
+/// (ii) every case test a String, Boolean, `null` or `undefined` literal
+///      (a Number test is `===` over Numbers, not this rule's test);
+/// (iii) no clause leaves it but by `return` or `throw`: none breaks out
+///      (`breaks_out`: its own `break`, any labeled `break`) or continues
+///      an outer statement, none holds a `finally` that may complete
+///      normally (a `return` under it is then decided by that block), and
+///      the last clause cannot complete normally, so every clause entered
+///      falls through to one that returns or throws (ECMA-262 14.12.2).
+/// Then the body completes normally exactly when no clause is selected.
+pub(crate) fn completes_only_past_switch(ss: &[Stmt]) -> Option<&Stmt> {
+    // A `continue` that leaves `ss` (any labeled one counts), or a
+    // `finally` in it that may complete normally.
+    fn leaves(ss: &[Stmt], in_loop: bool) -> bool {
+        ss.iter().any(|s| match s {
+            Stmt::Continue => !in_loop,
+            Stmt::LabeledContinue(_) => true,
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                leaves(then_branch, in_loop)
+                    || else_branch.as_deref().is_some_and(|e| leaves(e, in_loop))
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+                leaves(body, true)
+            }
+            Stmt::Switch { cases, .. } => cases.iter().any(|c| leaves(&c.body, in_loop)),
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                finally
+                    .as_deref()
+                    .is_some_and(|f| may_complete(f) || leaves(f, in_loop))
+                    || leaves(body, in_loop)
+                    || catch.as_ref().is_some_and(|c| leaves(&c.body, in_loop))
+            }
+            Stmt::Labeled { body, .. } => leaves(std::slice::from_ref(body), in_loop),
+            _ => false,
+        })
+    }
+    let w = ss.last()?;
+    let Stmt::Switch { cases, .. } = w else {
+        return None;
+    };
+    let literal = |c: &perry_hir::SwitchCase| {
+        matches!(
+            c.test,
+            Some(Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::String(_))
+        )
+    };
+    (cases.iter().all(literal)
+        && !cases
+            .iter()
+            .any(|c| breaks_out(&c.body) || leaves(&c.body, false))
+        && cases.last().is_some_and(|c| !may_complete(&c.body))
+        && may_complete(ss))
+    .then_some(w)
+}
+
 /// Whether `ss` may leave the loop or `switch` it is the body of by a
 /// `break` (any labeled `break` counts, wherever it is).
-fn breaks_out(ss: &[Stmt]) -> bool {
+pub(crate) fn breaks_out(ss: &[Stmt]) -> bool {
     fn labeled(ss: &[Stmt]) -> bool {
         ss.iter().any(|s| match s {
             Stmt::LabeledBreak(_) => true,
@@ -1181,6 +1730,50 @@ fn record_presence(needs: bool) -> Presence {
     }
 }
 
+/// The source of a record's mode local: `arrayRecordNeedsIterator(s = s)`
+/// (`perry-hir` `IteratorRecord::new`; a counted consumer adds a second,
+/// Boolean argument), the private source local `s`.
+pub(crate) fn needs_iterator_source(e: &Expr) -> Option<u32> {
+    let Expr::NativeMethodCall {
+        module,
+        method,
+        object: None,
+        args,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if module != "__perry_runtime" || method != "arrayRecordNeedsIterator" {
+        return None;
+    }
+    match args.first()? {
+        Expr::LocalSet(s, v) if matches!(v.as_ref(), Expr::LocalGet(x) if x == s) => Some(*s),
+        _ => None,
+    }
+}
+
+/// A test of a record's mode local `u`: `u == b`, `u != b` or a bare `u`,
+/// and the `arrayRecordNeedsIterator` answer it decides when it is
+/// `positive`ly true (false).
+fn needs_local_test(c: &Expr, positive: bool) -> Option<(u32, bool)> {
+    match c {
+        Expr::LocalGet(u) => Some((*u, positive)),
+        Expr::Compare {
+            op: op @ (CompareOp::Eq | CompareOp::Ne),
+            left,
+            right,
+            ..
+        } => match (left.as_ref(), right.as_ref()) {
+            (Expr::LocalGet(u), Expr::Bool(b)) => {
+                Some((*u, *b == ((*op == CompareOp::Eq) == positive)))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The source local of `arrayRecordNeedsIterator(t)`: the test of a guarded
 /// for-of (`perry-hir` `lower/for_of_guard.rs` `source_for_of`), whose
 /// IteratorRecord arm runs only when it is true.
@@ -1217,6 +1810,21 @@ fn implied<'p>(
     depth: u8,
     out: &mut Vec<Implied>,
 ) {
+    implied_w(c, positive, subst, pred, depth, true, out)
+}
+
+/// `implied`; `arg_writes` off is the negative control of rule ARG-WRITE
+/// (`Gen::arg_write_sabotage`): a predicate call's facts are kept past the
+/// writes of its argument list.
+fn implied_w<'p>(
+    c: &Expr,
+    positive: bool,
+    subst: &dyn Fn(u32) -> Option<Bound>,
+    pred: &dyn Fn(u32) -> Option<Predicate<'p>>,
+    depth: u8,
+    arg_writes: bool,
+    out: &mut Vec<Implied>,
+) {
     use crate::model::range::{CLIP_GE, CLIP_GT, CLIP_LE, CLIP_LT};
     use perry_hir::{LogicalOp, UnaryOp};
     match c {
@@ -1227,9 +1835,9 @@ fn implied<'p>(
             ..
         } if positive => {
             let mut l = Vec::new();
-            implied(left, true, subst, pred, depth, &mut l);
+            implied_w(left, true, subst, pred, depth, arg_writes, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied(right, true, subst, pred, depth, out);
+            implied_w(right, true, subst, pred, depth, arg_writes, out);
         }
         Expr::Logical {
             op: LogicalOp::Or,
@@ -1238,14 +1846,14 @@ fn implied<'p>(
             ..
         } if !positive => {
             let mut l = Vec::new();
-            implied(left, false, subst, pred, depth, &mut l);
+            implied_w(left, false, subst, pred, depth, arg_writes, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied(right, false, subst, pred, depth, out);
+            implied_w(right, false, subst, pred, depth, arg_writes, out);
         }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,
-        } => implied(operand, !positive, subst, pred, depth, out),
+        } => implied_w(operand, !positive, subst, pred, depth, arg_writes, out),
         // A predicate's result is its body's: what the body implies of its
         // parameters, it implies of the arguments that are locals.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } if depth < 2 => {
@@ -1266,8 +1874,21 @@ fn implied<'p>(
                     .and_then(|i| actual[i].clone())
             };
             let mut found = Vec::new();
-            implied(body, positive, &inner, pred, depth + 1, &mut found);
+            implied_w(
+                body,
+                positive,
+                &inner,
+                pred,
+                depth + 1,
+                arg_writes,
+                &mut found,
+            );
             // Only a fact of a parameter that the call binds to a local.
+            // Rule ARG-WRITE: and of a local that still holds the value
+            // the call saw.
+            if arg_writes {
+                found.retain(|f| holds_past_args(f, args));
+            }
             out.extend(found);
         }
         // Rule RP2: `arrayRecordNeedsIterator(t)` decided true, bare or
@@ -1750,7 +2371,8 @@ impl<'a> Gen<'a> {
     /// it, each argument that is a local as `if (C) throw` written here
     /// would, for every leading guard `C` of `f` (`asserts_of`): the code
     /// after the statement runs only when each `C` was false of the
-    /// argument values. How many narrowings to pop after the block.
+    /// argument values. A local the argument list writes is not narrowed
+    /// (rule ARG-WRITE). How many narrowings to pop after the block.
     pub(crate) fn narrow_asserts(&mut self, fx: &Fx, e: &Expr) -> usize {
         if !self.guard_ranges && !self.guard_presence {
             return 0;
@@ -1797,6 +2419,12 @@ impl<'a> Gen<'a> {
                 .iter()
                 .any(|a| matches!(a, Some(Bound::Local(l)) if l == id))
         });
+        // Rule ARG-WRITE: an argument evaluated after the local was passed
+        // may have written it (or a local the bound reads); the guards
+        // held of the values passed.
+        if !self.arg_write_sabotage {
+            facts.retain(|f| holds_past_args(f, args));
+        }
         let webs = self.webs_read_in(fx.module, e);
         self.narrow_facts_apply(fx, facts, None, &webs)
     }
@@ -1899,14 +2527,26 @@ impl<'a> Gen<'a> {
                 .find(|f| f.id == fid)
                 .and_then(predicate_of)
         };
-        implied(
+        implied_w(
             cond,
             positive,
             &|l| Some(Bound::Local(l)),
             &pred,
             0,
+            !self.arg_write_sabotage,
             &mut facts,
         );
+        // Rule RP2 / RP2-false through the record's mode local: `use == b`
+        // (or a bare `use`) decides `arrayRecordNeedsIterator(s)` of the
+        // source `s` it was computed from. Both locals are the record's
+        // own (`perry-hir` `IteratorRecord`): `use` is immutable and `s` is
+        // written only by the payload step after the record's last test of
+        // the entry, so the value tested is the value each arm reads.
+        if let Some((u, needs)) = needs_local_test(cond, positive) {
+            if let Some(&s) = self.needs_iter_locals.get(&(fx.module, u)) {
+                facts.push(Implied::Present(s, record_presence(needs)));
+            }
+        }
         // Rule ALIAS-GUARD (`guard_aliases`): a fact of `v` holds of `x`,
         // through a chain of such lets too.
         let mut k = 0;
@@ -1927,7 +2567,15 @@ impl<'a> Gen<'a> {
             k += 1;
         }
         let webs = self.webs_read_in(fx.module, cond);
-        self.narrow_facts_apply(fx, facts, skip, &webs)
+        let prev = std::mem::replace(
+            &mut self.cell_guard,
+            self.cell_guard_on
+                .then(|| cell_test(cond, self.sum_guard_on))
+                .flatten(),
+        );
+        let pushed = self.narrow_facts_apply(fx, facts, skip, &webs);
+        self.cell_guard = prev;
+        pushed
     }
 
     /// Push the narrowings of `facts` (`narrow_guard`, `narrow_asserts`)
@@ -1977,11 +2625,50 @@ impl<'a> Gen<'a> {
             let id = match &fact {
                 Implied::Clip(id, ..) | Implied::Present(id, _) => *id,
             };
-            if id != GLOBAL_LOCAL
+            // Rule R-CELL-GUARD: a cell of this body, narrowed by a test
+            // `x OP literal` alone (`Gen::cell_guard`), or (rule
+            // R-SUM-GUARD) `x ± e OP literal`.
+            let cell = id != GLOBAL_LOCAL
                 && !self
                     .narrow_scope
                     .as_ref()
-                    .is_some_and(|(_, ls)| ls.contains(&id))
+                    .is_some_and(|(_, ls)| ls.contains(&id));
+            fn fixed(b: &Bound) -> bool {
+                match b {
+                    Bound::Lit(_) | Bound::Local(_) => true,
+                    Bound::Op(crate::model::RangeOp::Add | crate::model::RangeOp::Sub, ab) => {
+                        fixed(&ab.0) && ab.1.as_ref().is_some_and(fixed)
+                    }
+                    _ => false,
+                }
+            }
+            let cell_bound = |b: &Bound| match b {
+                Bound::Lit(_) => true,
+                Bound::Offset { x, ey, .. } => {
+                    self.sum_guard_on
+                        && *x == id
+                        && matches!(ey.0, Bound::Lit(_) | Bound::Local(_))
+                        && fixed(&ey.1)
+                }
+                _ => false,
+            };
+            // Rule EXIT-ARM for cells: code the completing arm ran may
+            // have written the cell (`arm_cells_kept`).
+            if cell
+                && self
+                    .exit_arm_cells
+                    .as_ref()
+                    .is_some_and(|kept| !kept.contains(&id))
+            {
+                continue;
+            }
+            if cell
+                && !(self.cell_guard == Some(id)
+                    && matches!(&fact, Implied::Clip(_, _, b) if cell_bound(b))
+                    && self
+                        .narrow_cells
+                        .as_ref()
+                        .is_some_and(|(cf, cs)| *cf == f && cs.contains(&id)))
             {
                 continue;
             }
@@ -2189,6 +2876,22 @@ impl<'a> Gen<'a> {
             let end = self.tmp("guard-end");
             self.zs_carrier(end);
             self.m.edge(start, end);
+            // Rule EXIT-ARM: the arm that completed may have written the
+            // local since the test: the reads see the end, which holds the
+            // writes the `if` made.
+            let arm_writes = self
+                .exit_arm_written
+                .iter()
+                .find(|w| w.0 == id)
+                .map(|w| w.1);
+            // R-END-RELAY: `end` is a relay of `start` only while
+            // `start -> end` is its one edge; a write of the completing arm
+            // makes it a widening copy target again (`c -> end -> .. -> c`
+            // may be a cycle through no other one).
+            match arm_writes {
+                Some(c) => self.m.edge(c, end),
+                None => self.end_relay_of(end),
+            }
             if self.m.named_lengths {
                 let local = self.local(mi, id);
                 self.named_reads(local, &[start, end]);
@@ -2199,7 +2902,7 @@ impl<'a> Gen<'a> {
                 f,
                 start,
                 end,
-                written: false,
+                written: arm_writes.is_some(),
                 in_update: false,
                 jumps: self.jumps,
                 tries: self.tries,
@@ -2208,6 +2911,8 @@ impl<'a> Gen<'a> {
                 assigned: false,
                 head: NO_NODE,
                 web,
+                cell,
+                dead: false,
             });
             pushed += 1;
         }
@@ -2347,6 +3052,31 @@ impl<'a> Gen<'a> {
     /// A version of local `id` of body `f` holding `vn` (through `guard`):
     /// the reads that follow see it until the next write of the local on
     /// the way, then the end node. Whether it pushed one.
+    ///
+    /// Rule R-WEB-DERIVED: the start is a relay (`Node::relay`, the flag of
+    /// R-GATE-RANGE). Its input here is the written value `vn` (an edge or
+    /// one `Cons::Guard`); a read returns `start` itself, so a call's
+    /// binding may add inputs to it later (instance slots that write back
+    /// into an argument's node), as it does to a gate relay. A relay keeps
+    /// every value that arrives (only its interval's widening changes), so
+    /// its interval is the join of what arrives, not that join widened.
+    ///
+    /// Termination. A cycle through `start` may consist of relays only: the
+    /// instance slots of a called summary write back into `start`, and an
+    /// instance of a relay is a relay (`summary/bind.rs`, R-GATE-RANGE), so
+    /// nothing guarantees a widening copy target on the cycle. It needs none:
+    /// a cycle of copies (edges, guards) only moves intervals that are
+    /// already there, and each relay keeps the join of its inputs, so such a
+    /// cycle reaches its join in finitely many steps and cannot grow it.
+    /// Growth past every input needs a `Range` rule on the cycle (a step, an
+    /// arithmetic result); a rule's result goes through `grow_rule_range`,
+    /// which counts its growths and past `WIDEN_LIMIT` (80) widens it up the
+    /// finite threshold ladder to ⊤. So every cycle settles, at the cost of
+    /// up to `WIDEN_LIMIT` rounds per rule node on it where a copy target
+    /// would widen after a few. Which reads see the version is unchanged
+    /// (R-ASSIGNED); only how its interval is computed. The `end` node and
+    /// the local's node stay copy targets. `PERRY_FACTS_VERSION_RELAY=0`
+    /// turns it off.
     fn push_version(
         &mut self,
         mi: u32,
@@ -2367,6 +3097,9 @@ impl<'a> Gen<'a> {
         let prev = std::mem::replace(&mut self.m.cur_fn, f);
         let start = self.tmp("assigned");
         self.zs_carrier(start);
+        if self.version_relay {
+            self.m.nodes[start as usize].set_relay(true);
+        }
         match guard {
             None => self.m.edge(vn, start),
             Some((t, test)) => self.m.cons(
@@ -2381,6 +3114,7 @@ impl<'a> Gen<'a> {
         let end = self.tmp("assigned-end");
         self.zs_carrier(end);
         self.m.edge(start, end);
+        self.end_relay_of(end);
         let i = self.local(mi, id);
         self.named_reads(i, &[start, end]);
         // U8: a local holding a ToPropertyKey result holds its key
@@ -2405,6 +3139,8 @@ impl<'a> Gen<'a> {
             assigned: true,
             head: NO_NODE,
             web,
+            cell: false,
+            dead: false,
         });
         1
     }
@@ -2413,5 +3149,157 @@ impl<'a> Gen<'a> {
         for _ in 0..k {
             self.narrow.pop();
         }
+    }
+
+    /// Rule R-CELL-GUARD: every live cell narrowing ends here.
+    pub(crate) fn cell_kill(&mut self) {
+        if self.cell_guard_sabotage {
+            return;
+        }
+        for n in &mut self.narrow {
+            if n.cell {
+                n.dead = true;
+            }
+        }
+    }
+
+    /// Rule R-CELL-GUARD: after `e` is walked (its operands first), end the
+    /// live cell narrowings unless `e`'s own step runs no code outside the
+    /// body's text (`pure_step`). Fail-closed: every kind not listed there
+    /// is an interleaving point.
+    pub(crate) fn cell_step(&mut self, e: &Expr) {
+        let mut live = self
+            .narrow
+            .iter()
+            .filter(|n| n.cell && !n.dead)
+            .map(|n| n.id);
+        let Some(first) = live.next() else {
+            return;
+        };
+        let only = live.all(|id| id == first).then_some(first);
+        if !pure_step(e, only) {
+            self.cell_kill();
+        }
+    }
+}
+
+/// Rule R-CELL-GUARD: the local `x` a test `x OP literal` (or `literal OP
+/// x`, under any `!`) reads, a Number literal on the other side: such a test
+/// runs no code between its read of `x` and the branch but `x`'s own
+/// ToPrimitive, and an `x` that may hold an object is not clipped (its
+/// interval is ⊤, `range_input`).
+///
+/// Rule R-SUM-GUARD (`sum`): also the `x` of `x + e OP c`, `x - e OP c` or
+/// `e + x OP c` (`c`: `fixed` below; the local rule R-OFFSET-CLIP bounds,
+/// `offset_of`: the left operand of a sum of two locals), `e` a Number
+/// literal or another local. Such a test runs code between its read of `x`
+/// and the branch only in the ToPrimitive of `x` or `e`, and an operand
+/// that may hold anything but a Number has a ⊤ interval: no clip.
+pub(crate) fn cell_test(cond: &Expr, sum: bool) -> Option<u32> {
+    use perry_hir::BinaryOp;
+    let lit = |e: &Expr| matches!(e, Expr::Integer(_) | Expr::Number(_));
+    let summed = |e: &Expr| -> Option<u32> {
+        let Expr::Binary {
+            op: op @ (BinaryOp::Add | BinaryOp::Sub),
+            left,
+            right,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        match (left.as_ref(), right.as_ref()) {
+            (Expr::LocalGet(x), Expr::LocalGet(l)) if x != l => Some(*x),
+            (Expr::LocalGet(x), e) if lit(e) => Some(*x),
+            (e, Expr::LocalGet(x)) if lit(e) && matches!(op, BinaryOp::Add) => Some(*x),
+            _ => None,
+        }
+    };
+    // The other side of a sum test: Number literals and locals under `+`
+    // and `-` (`0x7fffffff - WINDOW`). It is evaluated after the sum; it
+    // runs code only in the ToPrimitive of a local that may hold an object,
+    // whose interval is then ⊤ (no clip), and it writes nothing.
+    fn fixed(e: &Expr) -> bool {
+        match e {
+            Expr::Integer(_) | Expr::Number(_) | Expr::LocalGet(_) => true,
+            Expr::Binary {
+                op: BinaryOp::Add | BinaryOp::Sub,
+                left,
+                right,
+                ..
+            } => fixed(left) && fixed(right),
+            _ => false,
+        }
+    }
+    match cond {
+        Expr::Unary {
+            op: perry_hir::UnaryOp::Not,
+            operand,
+        } => cell_test(operand, sum),
+        Expr::Compare { left, right, .. } => match (left.as_ref(), right.as_ref()) {
+            (Expr::LocalGet(id), l) | (l, Expr::LocalGet(id)) if lit(l) => Some(*id),
+            (s, l) | (l, s) if sum && fixed(l) => summed(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Rule R-CELL-GUARD: `e`'s own step (its operands already evaluated) runs
+/// no code outside the body's text. `only`: the one cell every live cell
+/// narrowing is of, if they are all of one: its own ToNumeric (`x--`,
+/// `x >> 1`) may run an object's `valueOf`, which can write only cells, and
+/// a cell that may hold an object has no clip to lose.
+fn pure_step(e: &Expr, only: Option<u32>) -> bool {
+    match e {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::LocalGet(_)
+        | Expr::LocalSet(..)
+        | Expr::TypeOf(_)
+        | Expr::Void(_)
+        | Expr::Logical { .. }
+        | Expr::Conditional { .. }
+        | Expr::Unary {
+            op: perry_hir::UnaryOp::Not,
+            ..
+        } => true,
+        Expr::Update { id, .. } => only == Some(*id),
+        Expr::Unary { operand, .. } => prim_valued(operand, only),
+        Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
+            prim_valued(left, only) && prim_valued(right, only)
+        }
+        _ => false,
+    }
+}
+
+/// `e`'s value is never an object (so its ToPrimitive runs no code), or it
+/// is a read of cell `only` (see `pure_step`).
+fn prim_valued(e: &Expr, only: Option<u32>) -> bool {
+    match e {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::Binary { .. }
+        | Expr::Compare { .. }
+        | Expr::Unary { .. }
+        | Expr::Update { .. }
+        | Expr::TypeOf(_)
+        | Expr::Void(_) => true,
+        Expr::LocalGet(id) => only == Some(*id),
+        Expr::Logical { left, right, .. } => prim_valued(left, only) && prim_valued(right, only),
+        Expr::Conditional {
+            then_expr,
+            else_expr,
+            ..
+        } => prim_valued(then_expr, only) && prim_valued(else_expr, only),
+        _ => false,
     }
 }

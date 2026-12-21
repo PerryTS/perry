@@ -390,6 +390,13 @@ pub fn string_arg_ptr(value: f64) -> *const StringHeader {
     unsafe { js_ffi_arg_ptr(value) as *const StringHeader }
 }
 
+/// A manifest `number?` argument: `None` for `undefined`, else the number.
+/// The call site's guard lets nothing else through.
+#[inline]
+pub fn optional_number(value: f64) -> Option<f64> {
+    (value.to_bits() != TAG_UNDEFINED).then_some(value)
+}
+
 // ── object / array allocation primitives ─────────────────────────
 
 unsafe extern "C" {

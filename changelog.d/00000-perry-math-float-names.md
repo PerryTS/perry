@@ -1,0 +1,3 @@
+### Fixed
+
+- A native library that calls single-precision C math functions (`@perryts/webgpu` through naga and hexf-parse) links on glibc Linux again. perry's runtime defines the C math names itself so a program does not load `libm.so`; it now also defines `exp2` (glibc's algorithm: the same bits as glibc on x86-64) and the float names `acosf`, `acoshf`, `asinf`, `asinhf`, `atanf`, `atanhf`, `cosf`, `coshf`, `exp2f`, `expm1f`, `hypotf`, `log10f`, `log1pf`, `sinhf`, `tanf` and `tanhf`. Each float function is perry's double function rounded once to float, so it is correctly rounded but for inputs whose result lies next to a halfway point between two floats.

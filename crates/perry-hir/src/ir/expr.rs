@@ -1435,6 +1435,15 @@ pub enum Expr {
     /// `AsyncStepResumeNow`. Only emitted by `build_async_step_driver_direct`.
     AsyncStepDeclined(Box<Expr>),
 
+    /// Identity at runtime. Both ends of a plain-async suspension name the
+    /// same fresh logical local. The operand runs at suspension only, and
+    /// the continuation reads the shared sent slot only on normal resume.
+    AwaitSite {
+        site: LocalId,
+        resume: bool,
+        value: Box<Expr>,
+    },
+
     /// The await result of an admitted `AsyncStepResumeNow`: `resumed` (the
     /// probe's result, which `AsyncStepDeclined` found no decline) as itself.
     /// `awaited` is the probe's operand; no lowering reads it. It names the
@@ -1716,12 +1725,18 @@ pub enum Expr {
         // buffer[i] -> number
         buffer: Box<Expr>,
         index: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
     BufferIndexSet {
         // buffer[i] = value
         buffer: Box<Expr>,
         index: Box<Expr>,
         value: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
 
     // Typed array operations
@@ -1732,12 +1747,18 @@ pub enum Expr {
         // uint8array[i] -> number
         array: Box<Expr>,
         index: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
     Uint8ArraySet {
         // uint8array[i] = value
         array: Box<Expr>,
         index: Box<Expr>,
         value: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
 
     /// Generic typed array constructor: `new Int32Array([1, 2, 3])` etc.
@@ -1848,28 +1869,6 @@ pub enum Expr {
     ChildProcessKillProcess(Box<Expr>),      // child_process.killProcess(handleId) -> void
 
     // Fetch operations
-    FetchWithOptions {
-        // fetch(url, {method, body, headers}) -> Promise<Response>
-        url: Box<Expr>,
-        method: Box<Expr>,
-        body: Box<Expr>,
-        // Statically-extracted headers from an object *literal* whose keys are
-        // all plain (non-computed) string/ident keys: `{ "k": v, ... }`.
-        headers: Vec<(String, Expr)>,
-        // A dynamically-built headers value (a variable, a spread literal, a
-        // call like `Object.assign`/`new Headers`, etc.) that can only be
-        // serialized at runtime. When `Some`, it takes precedence over the
-        // static `headers` pairs above. See #4932.
-        headers_dynamic: Option<Box<Expr>>,
-        // The `init.signal` AbortSignal, when present, so the request can be
-        // aborted (`controller.abort()` / `AbortSignal.timeout`). Lowered to a
-        // `js_fetch_set_pending_signal` call emitted just before the fetch.
-        signal: Option<Box<Expr>>,
-        // The `init.redirect` mode, when present. Lowered to the pending-mode
-        // bridge immediately before `js_fetch_with_options`, whose ABI predates
-        // RequestInit redirect support.
-        redirect: Option<Box<Expr>>,
-    },
     FetchGetWithAuth {
         // fetchWithAuth(url, authHeader) -> Promise<Response>
         url: Box<Expr>,
@@ -2289,12 +2288,20 @@ pub enum Expr {
     DateToJSON(Box<Expr>),       // date.toJSON() -> string
 
     // Error operations
-    ErrorNew(Option<Box<Expr>>), // new Error() or new Error(message) -> Error object
-    ErrorMessage(Box<Expr>),     // error.message -> string
+    //
+    // ERRLINE1: the last field of every `*ErrorNew*` construct below is the
+    // source byte offset (`span.lo.0`) of the `new` (or call) expression that
+    // builds the error, like `New::byte_offset`. `--debug-symbols` builds mark
+    // that line at the construct site, so the error's `.stack` names the line
+    // the error was created on, as node does. `0` when synthesized. Excluded
+    // from stable-hashing.
+    ErrorNew(Option<Box<Expr>>, u32), // new Error() or new Error(message) -> Error object
+    ErrorMessage(Box<Expr>),          // error.message -> string
     /// new Error(message, { cause })
     ErrorNewWithCause {
         message: Box<Expr>,
         cause: Box<Expr>,
+        byte_offset: u32,
     },
     /// #2836: `new <Error-kind>(message, options)` where `options` is an
     /// arbitrary runtime value (variable, dynamic object, or literal) whose
@@ -2306,15 +2313,16 @@ pub enum Expr {
         kind: u32,
         message: Box<Expr>,
         options: Box<Expr>,
+        byte_offset: u32,
     },
     /// new TypeError(message)
-    TypeErrorNew(Box<Expr>),
+    TypeErrorNew(Box<Expr>, u32),
     /// new RangeError(message)
-    RangeErrorNew(Box<Expr>),
+    RangeErrorNew(Box<Expr>, u32),
     /// new ReferenceError(message)
-    ReferenceErrorNew(Box<Expr>),
+    ReferenceErrorNew(Box<Expr>, u32),
     /// new SyntaxError(message)
-    SyntaxErrorNew(Box<Expr>),
+    SyntaxErrorNew(Box<Expr>, u32),
     /// new AggregateError(errors, message?, options?)
     ///
     /// #2838: `errors` is passed through as a raw runtime value (NOT
@@ -2325,6 +2333,7 @@ pub enum Expr {
         errors: Box<Expr>,
         message: Box<Expr>,
         options: Option<Box<Expr>>,
+        byte_offset: u32,
     },
 
     // URL operations
@@ -2758,10 +2767,6 @@ pub enum Expr {
     /// isNaN(value) -> boolean
     /// Check if value is NaN
     IsNaN(Box<Expr>),
-    /// Internal: check if a value is TAG_UNDEFINED or a bare IEEE NaN
-    /// (emitted by the lowerer for destructuring defaults). Returns a
-    /// NaN-boxed boolean.
-    IsUndefinedOrBareNan(Box<Expr>),
     /// isFinite(value) -> boolean
     /// Check if value is finite
     IsFinite(Box<Expr>),

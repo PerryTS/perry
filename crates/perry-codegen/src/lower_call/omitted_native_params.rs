@@ -78,7 +78,7 @@ pub(super) fn pad_omitted_native_params(
                 lowered,
                 arg_types,
             )?,
-            NativeAbiType::BufferAndLen { .. } => lower_buffer_and_len_param(
+            NativeAbiType::BufferAndLen { .. } | NativeAbiType::Bytes => lower_buffer_and_len_param(
                 ctx,
                 descriptor,
                 *idx,
@@ -128,7 +128,10 @@ pub(super) fn pad_omitted_native_params(
             }
             // JsValue / F64 / Void all occupy a NaN-boxed `double` slot;
             // `undefined` is the natural empty.
-            NativeAbiType::JsValue | NativeAbiType::F64 | NativeAbiType::Void => {
+            NativeAbiType::JsValue
+            | NativeAbiType::F64
+            | NativeAbiType::OptionalF64
+            | NativeAbiType::Void => {
                 lowered.push(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
                 arg_types.push(DOUBLE);
             }

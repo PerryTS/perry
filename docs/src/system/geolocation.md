@@ -54,7 +54,8 @@ Cancel a watch started by `geolocationWatch`. No-op on unknown ids.
 Request location permission. Calls `callback(status)` where status is
 one of `"granted"`, `"denied"`, `"restricted"`, or
 `"unsupported-platform"`. Safe to call repeatedly — already-granted
-permissions return immediately.
+permissions return immediately. While the system asks the user, the
+callback waits for the answer.
 
 ### Required configuration
 

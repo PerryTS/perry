@@ -1,407 +1,408 @@
-//! Continuous pointer events for perry/ui (issue #1868).
+//! `onMouseDown`, `onMouseUp`, `onMouseMove`, `onHover`, the wheel, `onPointerDelta` and pointer
+//! lock on macOS. One monitor watches the events of the application and finds the widgets under
+//! the pointer, because most widgets are stock controls that cannot receive these events for the
+//! program. It consumes nothing.
 //!
-//! Wires `onMouseDown`, `onMouseUp`, `onMouseMove` for any widget on
-//! macOS, using a single lazily-installed `NSEvent` local monitor that
-//! hit-tests against the registered widget set. The monitor returns the
-//! event unconsumed, so normal click / drag handling in underlying
-//! widgets continues to work alongside our callbacks.
-//!
-//! Why a global monitor instead of a per-widget overlay or NSView
-//! subclass: Perry's widgets are stock `NSButton` / `NSTextField` / etc.
-//! that we don't own and don't want to subclass. Overlays would have to
-//! pierce hit-testing to forward clicks back to the underlying control,
-//! and per-event responder-chain forwarding gets fiddly. A single local
-//! monitor cleanly observes events and is the supported macOS API for
-//! this exact case (NSEvent class reference).
-//!
-//! Callbacks receive a `PointerEvent { x, y, button, pointerType }`
-//! object built by `js_pointer_event_new` (perry-runtime).
-//! Coordinates are widget-local points with top-left origin (NSView's
-//! bottom-left y is flipped here).
+//! A widget that got a button press keeps getting the moves and the release until the button goes
+//! up, also outside it, as a browser captures a drag.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
+use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
-use objc2_app_kit::NSView;
+use objc2_app_kit::{NSView, NSWindow};
 use objc2_core_foundation::{CGPoint, CGRect};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use perry_ui::pointer::{self, Device, Event, Pointer};
 
 use crate::widgets::get_widget;
 
+/// The values of `NSEventType`, with the event of each.
+const EVENT_TYPES: [(u64, Event); 10] = [
+    (LEFT_DOWN, Event::Down),
+    (LEFT_UP, Event::Up),
+    (RIGHT_DOWN, Event::Down),
+    (RIGHT_UP, Event::Up),
+    (MOVED, Event::Move),
+    (LEFT_DRAGGED, Event::Move),
+    (RIGHT_DRAGGED, Event::Move),
+    (OTHER_DOWN, Event::Down),
+    (OTHER_UP, Event::Up),
+    (OTHER_DRAGGED, Event::Move),
+];
+const LEFT_DOWN: u64 = 1;
+const LEFT_UP: u64 = 2;
+const RIGHT_DOWN: u64 = 3;
+const RIGHT_UP: u64 = 4;
+const MOVED: u64 = 5;
+const LEFT_DRAGGED: u64 = 6;
+const RIGHT_DRAGGED: u64 = 7;
+const OTHER_DOWN: u64 = 25;
+const OTHER_UP: u64 = 26;
+const OTHER_DRAGGED: u64 = 27;
+const SCROLL_WHEEL: u64 = 22;
+/// Points per line of a wheel that scrolls by lines, as Chrome counts them on macOS.
+const LINE: f64 = 40.0;
+
 unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_pointer_event_new(x: f64, y: f64, button: u32, pointer_type: u32) -> f64;
+    fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
+    fn CGWarpMouseCursorPosition(point: CGPoint) -> i32;
 }
-
-const POINTER_TYPE_MOUSE: u32 = 0;
-
-/// Boolean NaN-box payloads — perry-runtime/value/tags.rs holds these
-/// crate-internal, so we mirror the bit patterns here for hover dispatch.
-
-// ---------------------------------------------------------------------------
-// NSEventType values we care about. From Apple's NSEvent.h.
-// ---------------------------------------------------------------------------
-const NS_EVENT_TYPE_LEFT_MOUSE_DOWN: u64 = 1;
-const NS_EVENT_TYPE_LEFT_MOUSE_UP: u64 = 2;
-const NS_EVENT_TYPE_RIGHT_MOUSE_DOWN: u64 = 3;
-const NS_EVENT_TYPE_RIGHT_MOUSE_UP: u64 = 4;
-const NS_EVENT_TYPE_MOUSE_MOVED: u64 = 5;
-const NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED: u64 = 6;
-const NS_EVENT_TYPE_RIGHT_MOUSE_DRAGGED: u64 = 7;
-const NS_EVENT_TYPE_OTHER_MOUSE_DOWN: u64 = 25;
-const NS_EVENT_TYPE_OTHER_MOUSE_UP: u64 = 26;
-const NS_EVENT_TYPE_OTHER_MOUSE_DRAGGED: u64 = 27;
-
-/// NSEventMask = `1 << NSEventType`. We listen to every mouse event
-/// type that can possibly trigger one of our three callbacks.
-const NS_EVENT_MASK: u64 = (1 << NS_EVENT_TYPE_LEFT_MOUSE_DOWN)
-    | (1 << NS_EVENT_TYPE_LEFT_MOUSE_UP)
-    | (1 << NS_EVENT_TYPE_RIGHT_MOUSE_DOWN)
-    | (1 << NS_EVENT_TYPE_RIGHT_MOUSE_UP)
-    | (1 << NS_EVENT_TYPE_MOUSE_MOVED)
-    | (1 << NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED)
-    | (1 << NS_EVENT_TYPE_RIGHT_MOUSE_DRAGGED)
-    | (1 << NS_EVENT_TYPE_OTHER_MOUSE_DOWN)
-    | (1 << NS_EVENT_TYPE_OTHER_MOUSE_UP)
-    | (1 << NS_EVENT_TYPE_OTHER_MOUSE_DRAGGED);
 
 thread_local! {
-    static MOUSE_DOWN_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static MOUSE_UP_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static MOUSE_MOVE_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    /// Hover callbacks delivered with `(isHovering: boolean)` — issue
-    /// #1868 reworked the API from enter-only to enter+leave through a
-    /// single callback. Implemented by tracking per-widget hover state
-    /// inside the same NSEvent monitor: a widget transitions in when a
-    /// mouse-moved event lands inside its bounds and was previously out,
-    /// and vice-versa.
-    static HOVER_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    /// `true` if the cursor was inside the widget on the last move
-    /// event we processed.
-    static HOVER_STATE: RefCell<HashMap<i64, bool>> = RefCell::new(HashMap::new());
-    /// Per-widget last (x,y) sent to the move callback within the current
-    /// frame. Used to coalesce duplicate mouse-moved events: if AppKit
-    /// emits 4 moves for the same window pos (resize + tracking-area
-    /// updates can do this), we collapse them to one callback per frame.
-    /// Cleared by the monitor block opportunistically.
-    static MOVE_DEDUP: RefCell<HashMap<i64, (f64, f64)>> = RefCell::new(HashMap::new());
-    static MONITOR_INSTALLED: RefCell<bool> = const { RefCell::new(false) };
-    /// Window's `acceptsMouseMovedEvents` is required for AppKit to
-    /// emit `NSEventTypeMouseMoved` at all. We flip it on for every
-    /// window we observe lazily.
-    static WINDOWS_PRIMED: RefCell<std::collections::HashSet<usize>> =
-        RefCell::new(std::collections::HashSet::new());
+    static MONITORED: Cell<bool> = const { Cell::new(false) };
+    /// Where each widget last saw the pointer: AppKit can send the same place twice.
+    static LAST_PLACES: RefCell<HashMap<i64, (f64, f64)>> = RefCell::default();
 }
 
-pub(crate) fn scan_macos_pointer_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for callbacks in [&MOUSE_DOWN_CB, &MOUSE_UP_CB, &MOUSE_MOVE_CB, &HOVER_CB] {
-        callbacks.with(|callbacks| {
-            for callback in callbacks.borrow_mut().values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-}
-
-/// Install the single global NSEvent local monitor on first use. The
-/// monitor block is leaked intentionally (lives for the app's lifetime)
-/// — `addLocalMonitorForEventsMatchingMask:handler:` retains the block
-/// internally too, but we forget our `RcBlock` to make the lifetime
-/// clear at the call site.
 fn install_monitor_once() {
-    let already = MONITOR_INSTALLED.with(|m| *m.borrow());
-    if already {
+    if MONITORED.replace(true) {
         return;
     }
-    MONITOR_INSTALLED.with(|m| *m.borrow_mut() = true);
-
-    use block2::RcBlock;
-
-    let block = RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+    let monitor = block2::RcBlock::new(|event: *mut AnyObject| -> *mut AnyObject {
         if !event.is_null() {
-            crate::catch_callback_panic(
-                "pointer event monitor",
-                std::panic::AssertUnwindSafe(|| unsafe {
-                    handle_event(event);
-                }),
-            );
+            unsafe { handle_event(event) };
         }
-        // Return the event so AppKit keeps dispatching it normally.
         event
     });
-
+    let mask = EVENT_TYPES
+        .iter()
+        .fold(1u64 << SCROLL_WHEEL, |mask, (number, _)| mask | 1 << number);
     unsafe {
-        let ns_event_cls = class!(NSEvent);
         let _: *mut AnyObject = msg_send![
-            ns_event_cls,
-            addLocalMonitorForEventsMatchingMask: NS_EVENT_MASK,
-            handler: &*block
+            class!(NSEvent),
+            addLocalMonitorForEventsMatchingMask: mask,
+            handler: &*monitor
         ];
     }
-    std::mem::forget(block);
 }
 
-/// Ensure the window hosting `view` is set to deliver mouse-moved events.
-/// AppKit gates `NSEventTypeMouseMoved` on `[NSWindow acceptsMouseMovedEvents]`
-/// being true; otherwise our monitor never sees the event at all.
-fn prime_window_for_view(view: &NSView) {
-    unsafe {
-        let window: *mut AnyObject = msg_send![view, window];
-        if window.is_null() {
-            // Will be primed lazily once the view enters a window —
-            // the monitor still sees down/up events even without this.
-            return;
-        }
-        let already = WINDOWS_PRIMED.with(|s| s.borrow().contains(&(window as usize)));
-        if !already {
-            let _: () = msg_send![window, setAcceptsMouseMovedEvents: true];
-            WINDOWS_PRIMED.with(|s| {
-                s.borrow_mut().insert(window as usize);
-            });
-        }
+/// A window sends no `mouseMoved` until someone asks for it. Call it for each window that opens.
+pub(crate) fn follow_moves(window: &NSWindow) {
+    if pointer::has_listeners() || pointer::has_delta_listener() {
+        window.setAcceptsMouseMovedEvents(true);
     }
 }
 
-/// Read the JS button index (0=Left, 1=Middle, 2=Right, 3=Back, 4=Forward)
-/// from an NSEvent. macOS gives us `[NSEvent buttonNumber]` (0=left, 1=right,
-/// 2=middle, 3+=other) — we remap to the web convention to match the
-/// public API.
-unsafe fn js_button_from_event(event: *mut AnyObject, event_type: u64) -> u32 {
+unsafe fn web_button(event: *mut AnyObject, event_type: u64) -> u32 {
     match event_type {
-        NS_EVENT_TYPE_LEFT_MOUSE_DOWN
-        | NS_EVENT_TYPE_LEFT_MOUSE_UP
-        | NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED => 0,
-        NS_EVENT_TYPE_RIGHT_MOUSE_DOWN
-        | NS_EVENT_TYPE_RIGHT_MOUSE_UP
-        | NS_EVENT_TYPE_RIGHT_MOUSE_DRAGGED => 2,
-        NS_EVENT_TYPE_OTHER_MOUSE_DOWN
-        | NS_EVENT_TYPE_OTHER_MOUSE_UP
-        | NS_EVENT_TYPE_OTHER_MOUSE_DRAGGED => {
-            let n: i64 = msg_send![event, buttonNumber];
-            // macOS "other" buttonNumber: 2=middle, 3=back, 4=forward, ...
-            match n {
-                2 => 1, // middle
-                3 => 3, // back
-                4 => 4, // forward
-                _ => n.max(0) as u32,
+        RIGHT_DOWN | RIGHT_UP | RIGHT_DRAGGED => 2,
+        OTHER_DOWN | OTHER_UP | OTHER_DRAGGED => {
+            let number: isize = msg_send![event, buttonNumber];
+            match number {
+                2 => 1,
+                other => other.max(0) as u32,
             }
         }
-        // mouseMoved with no buttons pressed: report 0 (web parity).
         _ => 0,
     }
 }
 
-/// Per-event dispatch entry point. Walks the registered-widget set,
-/// hit-tests the event's window location against each widget's bounds,
-/// and fires the matching callback(s).
+/// Where `place`, a point of `window`, is in the widget, from its top left. `None` outside it.
+unsafe fn place_in(widget: i64, window: *mut AnyObject, place: CGPoint) -> Option<(f64, f64)> {
+    let (x, y, inside) = place_of(widget, window, place)?;
+    inside.then_some((x, y))
+}
+
+/// Where `place` is in the widget, from its top left, and whether that is inside it. `None` when
+/// the widget is gone or in another window.
+unsafe fn place_of(
+    widget: i64,
+    window: *mut AnyObject,
+    place: CGPoint,
+) -> Option<(f64, f64, bool)> {
+    let view: Retained<NSView> = get_widget(widget)?;
+    let own_window: *mut AnyObject = msg_send![&*view, window];
+    if own_window != window {
+        return None;
+    }
+    let local: CGPoint =
+        msg_send![&*view, convertPoint: place, fromView: std::ptr::null::<AnyObject>()];
+    let bounds: CGRect = view.bounds();
+    let x = local.x - bounds.origin.x;
+    let y = local.y - bounds.origin.y;
+    let inside = (0.0..=bounds.size.width).contains(&x) && (0.0..=bounds.size.height).contains(&y);
+    let y = if view.isFlipped() {
+        y
+    } else {
+        bounds.size.height - y
+    };
+    Some((x, y, inside))
+}
+
+/// Our window at `screen` (a point on the screen), and the point in it. Off our windows, the
+/// window of the widget that has the drag or the lock, as AppKit gives a drag its window.
+unsafe fn window_at(screen: CGPoint) -> Option<(*mut AnyObject, CGPoint)> {
+    let number: isize = msg_send![class!(NSWindow), windowNumberAtPoint: screen, belowWindowWithWindowNumber: 0isize];
+    let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+    let mut window: *mut AnyObject = msg_send![app, windowWithWindowNumber: number];
+    if window.is_null() {
+        let holder = pointer::captured().or(pointer::locked());
+        if let Some(view) = holder.and_then(get_widget) {
+            window = msg_send![&*view, window];
+        }
+    }
+    if window.is_null() {
+        return None;
+    }
+    let place: CGPoint = msg_send![window, convertPointFromScreen: screen];
+    Some((window, place))
+}
+
+/// A wheel scroll, as the web's `deltaX`/`deltaY`: points, positive right and down.
+unsafe fn wheel(event: *mut AnyObject, window: *mut AnyObject, place: CGPoint) {
+    let precise: bool = msg_send![event, hasPreciseScrollingDeltas];
+    let scroll_x: f64 = msg_send![event, scrollingDeltaX];
+    let scroll_y: f64 = msg_send![event, scrollingDeltaY];
+    let unit = if precise { 1.0 } else { LINE };
+    let (dx, dy) = (-scroll_x * unit, -scroll_y * unit);
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    for widget in pointer::widgets(Event::Wheel) {
+        // a locked pointer scrolls the widget that holds it
+        let place = if pointer::locked() == Some(widget) {
+            place_of(widget, window, place).map(|(x, y, _)| (x, y))
+        } else {
+            place_in(widget, window, place)
+        };
+        if let Some((x, y)) = place {
+            pointer::fire_wheel(widget, dx, dy, x, y);
+        }
+    }
+}
+
 unsafe fn handle_event(event: *mut AnyObject) {
     let event_type: u64 = msg_send![event, type];
     let window: *mut AnyObject = msg_send![event, window];
-    if window.is_null() {
-        return;
-    }
-    let win_loc: CGPoint = msg_send![event, locationInWindow];
-    let button = js_button_from_event(event, event_type);
-
-    // Pick which registry to dispatch to. Drag events are routed to
-    // onMouseMove (drawing apps want a continuous stream during drag),
-    // matching the issue's "coordinates as it moves within a widget"
-    // language.
-    let registry: fn() -> Vec<(i64, f64)> = match event_type {
-        NS_EVENT_TYPE_LEFT_MOUSE_DOWN
-        | NS_EVENT_TYPE_RIGHT_MOUSE_DOWN
-        | NS_EVENT_TYPE_OTHER_MOUSE_DOWN => snapshot_down,
-        NS_EVENT_TYPE_LEFT_MOUSE_UP
-        | NS_EVENT_TYPE_RIGHT_MOUSE_UP
-        | NS_EVENT_TYPE_OTHER_MOUSE_UP => snapshot_up,
-        NS_EVENT_TYPE_MOUSE_MOVED
-        | NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED
-        | NS_EVENT_TYPE_RIGHT_MOUSE_DRAGGED
-        | NS_EVENT_TYPE_OTHER_MOUSE_DRAGGED => snapshot_move,
-        _ => return,
+    let place: CGPoint = msg_send![event, locationInWindow];
+    // An event can come without a window (a move while the app is not active, or one posted to
+    // the process): then its place is on the screen, and the window is ours under it, if any.
+    let (window, place) = if window.is_null() {
+        match window_at(place) {
+            Some(found) => found,
+            None => return,
+        }
+    } else {
+        (window, place)
     };
-
-    let entries = registry();
-    if entries.is_empty() {
+    if event_type == SCROLL_WHEEL {
+        wheel(event, window, place);
         return;
     }
-
-    let is_move = matches!(
-        event_type,
-        NS_EVENT_TYPE_MOUSE_MOVED
-            | NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED
-            | NS_EVENT_TYPE_RIGHT_MOUSE_DRAGGED
-            | NS_EVENT_TYPE_OTHER_MOUSE_DRAGGED
-    );
-
-    // On any move event, also drive `onHover(isHovering)` transitions
-    // — we re-use the same hit-test the move callback runs. Walking
-    // HOVER_CB once per move keeps the work O(n_hover_widgets), which
-    // is typically a handful even in big UIs.
-    if is_move {
-        dispatch_hover_transitions(window, win_loc);
+    let Some((_, kind)) = EVENT_TYPES.iter().find(|(number, _)| *number == event_type) else {
+        return;
+    };
+    let moved = matches!(kind, Event::Move);
+    if moved {
+        let dx: f64 = msg_send![event, deltaX];
+        let dy: f64 = msg_send![event, deltaY];
+        if dx != 0.0 || dy != 0.0 {
+            pointer::fire_delta(dx, dy);
+        }
     }
-
-    for (handle, closure_f64) in entries {
-        let Some(view) = get_widget(handle) else {
+    if moved {
+        for widget in pointer::widgets(Event::Hover) {
+            pointer::hover(widget, place_in(widget, window, place).is_some());
+        }
+    }
+    let button = web_button(event, event_type);
+    let dragging = matches!(event_type, LEFT_DRAGGED | RIGHT_DRAGGED | OTHER_DRAGGED);
+    let captured = pointer::captured().filter(|_| dragging || matches!(kind, Event::Up));
+    let mut pressed = None;
+    for widget in pointer::widgets(*kind) {
+        let Some((x, y, inside)) = place_of(widget, window, place) else {
             continue;
         };
-        // Only fire for widgets that live in the event's window.
-        let view_window: *mut AnyObject = msg_send![&*view, window];
-        if view_window != window {
+        // outside, only the widget that has the drag hears it
+        if !inside && captured != Some(widget) {
             continue;
         }
-        // Convert window-coords → view-local (NSView's `convertPoint:fromView:`
-        // with `fromView: nil` interprets the source as window coordinates).
-        let local: CGPoint = msg_send![
-            &*view,
-            convertPoint: win_loc,
-            fromView: std::ptr::null::<AnyObject>()
-        ];
-        let bounds: CGRect = msg_send![&*view, bounds];
-        if local.x < bounds.origin.x
-            || local.y < bounds.origin.y
-            || local.x > bounds.origin.x + bounds.size.width
-            || local.y > bounds.origin.y + bounds.size.height
-        {
-            continue;
+        if matches!(kind, Event::Down) && pressed.is_none() {
+            pressed = Some(widget);
         }
-        // Flip y: NSView's origin is bottom-left; PointerEvent's is top-left.
-        let local_x = local.x - bounds.origin.x;
-        let local_y = bounds.size.height - (local.y - bounds.origin.y);
-
-        // Coalesce move events that report the same (x, y) for the same
-        // widget — AppKit can emit duplicates on tracking-area refresh.
-        if is_move {
-            let dedup_hit = MOVE_DEDUP.with(|m| {
-                let mut b = m.borrow_mut();
-                match b.get(&handle) {
-                    Some(&(px, py)) if px == local_x && py == local_y => true,
-                    _ => {
-                        b.insert(handle, (local_x, local_y));
-                        false
-                    }
-                }
-            });
-            if dedup_hit {
-                continue;
+        let last = moved
+            .then(|| LAST_PLACES.with_borrow_mut(|places| places.insert(widget, (x, y))))
+            .flatten();
+        if last != Some((x, y)) {
+            let device = Device::Mouse;
+            let pointer = Pointer {
+                x,
+                y,
+                button,
+                device,
+            };
+            pointer::fire(widget, *kind, pointer);
+        }
+    }
+    match kind {
+        Event::Down => {
+            if let Some(widget) = pressed.or(captured_on_down(window, place)) {
+                pointer::capture(widget);
             }
         }
-
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        if closure_ptr == 0 {
-            continue;
-        }
-        let pe = js_pointer_event_new(local_x, local_y, button, POINTER_TYPE_MOUSE);
-        js_closure_call1(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED, pe);
+        Event::Up => pointer::end_capture(),
+        _ => {}
     }
 }
 
-/// Walk every hover-registered widget, hit-test the current event
-/// location, and emit a `(isHovering)` callback whenever the widget's
-/// containment state changed since the previous move. Tracking is
-/// purely state-machine based — we do not install any per-view
-/// NSTrackingArea, so it doesn't matter whether the widget is a
-/// Perry-owned subclass or a stock NSButton/NSTextField.
-unsafe fn dispatch_hover_transitions(event_window: *mut AnyObject, win_loc: CGPoint) {
-    let entries: Vec<(i64, f64)> =
-        HOVER_CB.with(|c| c.borrow().iter().map(|(k, v)| (*k, *v)).collect());
-    for (handle, closure_f64) in entries {
-        let Some(view) = get_widget(handle) else {
-            continue;
-        };
-        let view_window: *mut AnyObject = msg_send![&*view, window];
-        let inside = if view_window == event_window && !event_window.is_null() {
-            let local: CGPoint = msg_send![
-                &*view,
-                convertPoint: win_loc,
-                fromView: std::ptr::null::<AnyObject>()
-            ];
-            let bounds: CGRect = msg_send![&*view, bounds];
-            local.x >= bounds.origin.x
-                && local.y >= bounds.origin.y
-                && local.x <= bounds.origin.x + bounds.size.width
-                && local.y <= bounds.origin.y + bounds.size.height
-        } else {
-            false
-        };
-        let was_inside = HOVER_STATE.with(|s| s.borrow().get(&handle).copied().unwrap_or(false));
-        if inside == was_inside {
-            continue;
+/// The widget a press lands on when none listens to presses but one listens to moves or the
+/// release, so that its drag is captured too.
+unsafe fn captured_on_down(window: *mut AnyObject, place: CGPoint) -> Option<i64> {
+    let listening = pointer::widgets(Event::Move)
+        .into_iter()
+        .chain(pointer::widgets(Event::Up));
+    listening
+        .into_iter()
+        .find(|widget| place_in(*widget, window, place).is_some())
+}
+
+fn listen(widget: i64, event: Event, callback: f64) {
+    pointer::listen(widget, event, callback);
+    install_monitor_once();
+    if let Some(window) = get_widget(widget).and_then(|view| view.window()) {
+        follow_moves(&window);
+    }
+}
+
+pub fn set_on_mouse_down(widget: i64, callback: f64) {
+    listen(widget, Event::Down, callback);
+}
+
+pub fn set_on_mouse_up(widget: i64, callback: f64) {
+    listen(widget, Event::Up, callback);
+}
+
+pub fn set_on_mouse_move(widget: i64, callback: f64) {
+    listen(widget, Event::Move, callback);
+}
+
+pub fn set_on_hover(widget: i64, callback: f64) {
+    listen(widget, Event::Hover, callback);
+}
+
+pub fn set_on_wheel(widget: i64, callback: f64) {
+    listen(widget, Event::Wheel, callback);
+}
+
+pub fn set_on_pointer_delta(callback: f64) {
+    pointer::set_on_delta(callback);
+    install_monitor_once();
+    let app: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
+    let windows: Retained<objc2_foundation::NSArray<NSWindow>> = unsafe { msg_send![app, windows] };
+    for window in windows.iter() {
+        follow_moves(&window);
+    }
+}
+
+thread_local! {
+    /// The windows and the application whose loss of focus ends a lock, observed once each.
+    static OBSERVED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+fn observe_once(sender: &AnyObject, name: &'static str) {
+    let key = sender as *const AnyObject as usize;
+    let first = OBSERVED.with_borrow_mut(|seen| {
+        let first = !seen.contains(&key);
+        if first {
+            seen.push(key);
         }
-        HOVER_STATE.with(|s| {
-            s.borrow_mut().insert(handle, inside);
+        first
+    });
+    if first {
+        perry_ui_apple::callbacks::action::on_notification(sender, name, |_| {
+            if pointer::locked().is_some() {
+                release_cursor();
+                pointer::lock_lost();
+            }
         });
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        if closure_ptr == 0 {
-            continue;
-        }
-        js_closure_call1(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            perry_ui::js::boolean(inside),
+    }
+}
+
+/// Hide the cursor and hold it in the middle of the widget, as `requestPointerLock` does. Moves
+/// still arrive (through `onPointerDelta`); where the pointer is stays put. `false` when the
+/// widget has no window, or its window is not the key window.
+pub fn lock_pointer(widget: i64) -> bool {
+    if pointer::locked() == Some(widget) {
+        return true;
+    }
+    let Some(view) = get_widget(widget) else {
+        return false;
+    };
+    let Some(window) = view.window() else {
+        return false;
+    };
+    if !window.isKeyWindow() {
+        return false;
+    }
+    unsafe {
+        // the middle of the view, in the global display space (origin top left of the main screen)
+        let bounds: CGRect = view.bounds();
+        let middle = CGPoint::new(
+            bounds.origin.x + bounds.size.width / 2.0,
+            bounds.origin.y + bounds.size.height / 2.0,
         );
+        let in_window: CGPoint =
+            msg_send![&*view, convertPoint: middle, toView: std::ptr::null::<AnyObject>()];
+        let on_screen: CGPoint = msg_send![&*window, convertPointToScreen: in_window];
+        let screens: Retained<objc2_foundation::NSArray<AnyObject>> =
+            msg_send![class!(NSScreen), screens];
+        let main_height = screens.firstObject().map(|screen| {
+            let frame: CGRect = msg_send![&*screen, frame];
+            frame.size.height
+        });
+        if pointer::locked().is_some() {
+            release_cursor();
+        }
+        let _: () = msg_send![class!(NSCursor), hide];
+        CGAssociateMouseAndMouseCursorPosition(0);
+        if let Some(height) = main_height {
+            CGWarpMouseCursorPosition(CGPoint::new(on_screen.x, height - on_screen.y));
+        }
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        observe_once(&*app, "NSApplicationDidResignActiveNotification");
+    }
+    observe_once(&window, "NSWindowDidResignKeyNotification");
+    pointer::set_locked(Some(widget));
+    true
+}
+
+fn release_cursor() {
+    unsafe {
+        CGAssociateMouseAndMouseCursorPosition(1);
+        let _: () = msg_send![class!(NSCursor), unhide];
     }
 }
 
-fn snapshot_down() -> Vec<(i64, f64)> {
-    MOUSE_DOWN_CB.with(|c| c.borrow().iter().map(|(k, v)| (*k, *v)).collect())
-}
-fn snapshot_up() -> Vec<(i64, f64)> {
-    MOUSE_UP_CB.with(|c| c.borrow().iter().map(|(k, v)| (*k, *v)).collect())
-}
-fn snapshot_move() -> Vec<(i64, f64)> {
-    MOUSE_MOVE_CB.with(|c| c.borrow().iter().map(|(k, v)| (*k, *v)).collect())
-}
-
-// ---------------------------------------------------------------------------
-// Public registration API. Called by FFI wrappers in lib_ffi/.
-// ---------------------------------------------------------------------------
-
-pub fn set_on_mouse_down(handle: i64, callback: f64) {
-    MOUSE_DOWN_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_monitor_once();
-    if let Some(view) = get_widget(handle) {
-        prime_window_for_view(&view);
+/// End the lock: the cursor shows and moves again.
+pub fn unlock_pointer() {
+    if pointer::locked().is_some() {
+        release_cursor();
+        pointer::set_locked(None);
     }
 }
 
-pub fn set_on_mouse_up(handle: i64, callback: f64) {
-    MOUSE_UP_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_monitor_once();
-    if let Some(view) = get_widget(handle) {
-        prime_window_for_view(&view);
+/// Tell the program the size `widget` has now, if it is new.
+fn report_size(widget: i64) {
+    if let Some(view) = get_widget(widget) {
+        let frame: CGRect = unsafe { msg_send![&*view, frame] };
+        perry_ui::resize::resized(widget, frame.size.width, frame.size.height);
     }
 }
 
-pub fn set_on_mouse_move(handle: i64, callback: f64) {
-    MOUSE_MOVE_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    install_monitor_once();
-    if let Some(view) = get_widget(handle) {
-        prime_window_for_view(&view);
+/// `callback` gets `(width, height)` in points: once with the size the widget has (after the
+/// current event, so the layout has run), then each time its frame changes size.
+pub fn set_on_resize(widget: i64, callback: f64) {
+    if perry_ui::resize::listen(widget, callback) {
+        if let Some(view) = get_widget(widget) {
+            let _: () = unsafe { msg_send![&*view, setPostsFrameChangedNotifications: true] };
+            perry_ui_apple::callbacks::action::on_notification(
+                &view,
+                "NSViewFrameDidChangeNotification",
+                move |_| report_size(widget),
+            );
+        }
     }
-}
-
-/// Set the `(isHovering: boolean)`-style hover callback (issue #1868).
-/// Replaces the prior enter-only `set_on_hover` in `widgets/mod.rs`, which
-/// now delegates to this entry. The callback fires on both enter and
-/// leave with the new state.
-pub fn set_on_hover_v2(handle: i64, callback: f64) {
-    HOVER_CB.with(|c| {
-        c.borrow_mut().insert(handle, callback);
-    });
-    HOVER_STATE.with(|s| {
-        s.borrow_mut().insert(handle, false);
-    });
-    install_monitor_once();
-    if let Some(view) = get_widget(handle) {
-        prime_window_for_view(&view);
-    }
+    perry_ui_apple::queue::later_on_main(move || report_size(widget));
 }

@@ -1,6 +1,7 @@
 //! The exhaustive remainder of `Expr`, part: builtin objects (dates, sets, math, strings, regexps and the web algorithms).
 
 use super::*;
+use crate::r#gen::StepSlot;
 
 impl<'a> Gen<'a> {
     /// The other half of a fold HIR chose by the receiver's bare NAME
@@ -181,7 +182,23 @@ impl<'a> Gen<'a> {
                         region: ext,
                     },
                 );
-                let key = self.const_key(mi, k);
+                // Rule R-NUM-KEY: DefinePropertyOrThrow's key is
+                // ToPropertyKey(k) (ECMA-262 20.1.2.4 step 2, 7.1.19): a
+                // constant Number is the name its ToString spells
+                // (6.1.6.1.20: 3 -> "3", -0 -> "0", 1.5 -> "1.5"), the
+                // receiver deciding as for that String key.
+                let key = match self.m.numkey_sabotage {
+                    false => self.const_property_key(mi, k),
+                    true => self.const_key(mi, k),
+                };
+                // The wrong-fact control: a Number names a non-numeric key.
+                let key = match self.m.numkey_wrong {
+                    true => key.map(|s| match s.parse::<f64>() {
+                        Ok(_) => format!("n{s}"),
+                        Err(_) => s,
+                    }),
+                    false => key,
+                };
                 let accessor = self.accessor_descriptor(mi, d);
                 // An accessor literal's own `get` / `set` is its constructor
                 // argument: each define installs its own, whatever its key.
@@ -250,11 +267,16 @@ impl<'a> Gen<'a> {
             }
             Expr::ObjectGetOwnPropertyDescriptors(o) => {
                 let on = self.expr(fx, o);
-                let d = self.descriptor_of(mi, on, NO_NODE);
-                let (t, n) = self.bobj(mi, "descriptors");
+                // Rule R-DESCS-KEYED (`Cons::OwnDescs`): the merged
+                // descriptor is of the values whose names are not known.
+                let rest = self.tmp("descriptors-rest");
+                let d = self.descriptor_of(mi, rest, NO_NODE);
+                let (t, map) = self.bobj(mi, "descriptors");
                 let fa = self.m.field_any(t);
                 self.m.edge(d, fa);
-                n
+                let dst = self.tmp("descriptors");
+                self.m.cons(on, Cons::OwnDescs { map, rest, dst });
+                dst
             }
             Expr::ObjectCreate(proto, props) => {
                 let p = self.expr(fx, proto);
@@ -458,7 +480,15 @@ impl<'a> Gen<'a> {
                     }
                     self.m.add_tok(ctx, t);
                 }
-                let ret = self.call_value(rv, ThisArg::Node(holder), vec![s, vals, ctx], vec![]);
+                // InternalizeJSONProperty on the tree's object values
+                // (`json_reviver_walk`): each walked object is a holder too.
+                let revived = self.tmp("json-revived");
+                let walked = crate::builtins::json_reviver_walk(&mut self.m, vals, revived);
+                let this = self.tmp("json-holder");
+                self.m.edge(holder, this);
+                self.m.edge(walked, this);
+                let ret = self.call_value(rv, ThisArg::Node(this), vec![s, vals, ctx], vec![]);
+                self.m.edge(ret, revived);
                 // Stored under its key (`json_reviver_calls`).
                 self.json_reviver_calls(v, ret, born);
                 // The reviver's results replace values in the parsed tree.
@@ -610,7 +640,7 @@ impl<'a> Gen<'a> {
                 }
                 let owner = self.begin_indexed_owner(mi, t, e);
                 let mut first = born.is_none();
-                for k in ks {
+                for (i, k) in ks.into_iter().enumerate() {
                     let v = self.expr(fx, k);
                     if std::mem::take(&mut first) {
                         self.m.cons(
@@ -622,7 +652,9 @@ impl<'a> Gen<'a> {
                             },
                         );
                     }
-                    if owner {
+                    // The birth input is `size`, the first operand
+                    // (`fill` and `encoding` only fill the bytes).
+                    if owner && i == 0 {
                         if let TokKind::Obj(tm, _) = self.m.toks[t as usize] {
                             self.m.ta_birth_input.insert(tm, v);
                         }
@@ -703,8 +735,11 @@ impl<'a> Gen<'a> {
                 );
                 let o = self.expr(fx, options);
                 let rb = self.m.reason("B3 transfer list");
-                let tl = self.load(o, Key::any());
-                let items = self.load(tl, Key::any());
+                // Web IDL sequence<object> consumes the transfer iterator,
+                // including a replacement on an Array.
+                let transfer = self.m.atom("transfer");
+                let tl = self.load(o, Key::Named(transfer));
+                let items = self.iterate(tl);
                 self.m.cons(
                     items,
                     Cons::Hard {
@@ -797,6 +832,28 @@ impl<'a> Gen<'a> {
                 }
                 o
             }
+            Expr::AwaitSite {
+                site,
+                resume,
+                value,
+            } => {
+                let v = self.expr(fx, value);
+                let result = self.local(mi, *site);
+                if *resume {
+                    self.region_read(fx, result)
+                } else {
+                    // Await (27.7.5.3): only this operand's fulfillment
+                    // reaches the normal continuation. The step driver
+                    // still observes the operand and routes rejections.
+                    let (fulfilled, rejected) = self.awaited_r(v);
+                    self.m.edge(fulfilled, result);
+                    let normal = self.step_slot(fx, StepSlot::Fulfilled);
+                    let error = self.step_slot(fx, StepSlot::Rejected);
+                    self.m.edge(fulfilled, normal);
+                    self.m.edge(rejected, error);
+                    v
+                }
+            }
             Expr::IterResultSet(v, done) => {
                 let vn = self.expr(fx, v);
                 let r = self.iter_res_node(fx, *done);
@@ -816,9 +873,6 @@ impl<'a> Gen<'a> {
                 // R-JOBTHROW: the error resume carries the awaited
                 // promise's reason (and `thrown`, the rejections no promise
                 // holds), not an unrelated promise's.
-                let (aw, rj) = self.awaited_r(v);
-                let arg = self.tmp("step-arg");
-                self.m.edge(aw, arg);
                 // A plain-async step resumes with the value as a normal
                 // completion and the reason as a throw completion, each
                 // through its own carrier (`StepSplits`); any other step
@@ -826,6 +880,16 @@ impl<'a> Gen<'a> {
                 let err = match step_closure.as_ref() {
                     Expr::LocalGet(id) => self.step.by_self.get(&(mi, *id)).copied(),
                     _ => None,
+                };
+                // Plain steps settle each AwaitSite once, before the
+                // operand join. Other generators chain the operand here.
+                let (arg, rj) = if err.is_some() {
+                    (
+                        self.step_slot(fx, StepSlot::Fulfilled),
+                        self.step_slot(fx, StepSlot::Rejected),
+                    )
+                } else {
+                    self.awaited_r(v)
                 };
                 let err = err.unwrap_or(arg);
                 self.m.edge(rj, err);
@@ -867,13 +931,19 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, awaited);
                 self.settled_now(v)
             }
+            // `Promise.resolve(value)` where the step ends (the HIR's
+            // definition): the activation's result promise settles with the
+            // iterator result. An async generator's `next()` returns it (the
+            // generator object is its step closure), so a `.then` handler
+            // receives `{ value, done }`; a plain async function's first
+            // call adopts it (`AsyncFirstCall`).
             Expr::AsyncStepDone {
                 value,
                 step_closure,
             } => {
                 let v = self.expr(fx, value);
                 let _ = self.expr(fx, step_closure);
-                v
+                self.promise_of(mi, v)
             }
             Expr::CurrentStepClosure => {
                 let t = self.m.funcs[fx.f as usize].token;
@@ -929,7 +999,6 @@ impl<'a> Gen<'a> {
             | Expr::ChildProcessExecFile { .. }
             | Expr::ChildProcessExecFileSync { .. }
             | Expr::ChildProcessSpawnBackground { .. }
-            | Expr::FetchWithOptions { .. }
             | Expr::FetchGetWithAuth { .. }
             | Expr::FetchPostWithAuth { .. }
             | Expr::NetCreateServer { .. }
@@ -1095,7 +1164,7 @@ impl<'a> Gen<'a> {
                 let _ = self.prim_kids(fx, e, prim::ALL, "Error message", Protocol::ToPrimitive);
                 self.error_obj(mi, None)
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 let _ = self.prim_op(
                     fx,
                     &[message],
@@ -1118,6 +1187,16 @@ impl<'a> Gen<'a> {
                 );
                 let o = self.expr(fx, options);
                 let ca = self.m.atom("cause");
+                // InstallErrorCause (20.5.8.1): HasProperty(options,
+                // "cause") (a Proxy's `has` trap), then Get when present.
+                self.m.cons(
+                    o,
+                    Cons::HasProp {
+                        key: Key::Named(ca),
+                        idx: NO_NODE,
+                        dst: NO_NODE,
+                    },
+                );
                 let c = self.load(o, Key::Named(ca));
                 self.error_obj(mi, Some(c))
             }
@@ -1125,6 +1204,7 @@ impl<'a> Gen<'a> {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 let es = self.expr(fx, errors);
                 let it = self.iterate(es);
@@ -1139,6 +1219,15 @@ impl<'a> Gen<'a> {
                 let c = options.as_ref().map(|o| {
                     let on = self.expr(fx, o);
                     let ca = self.m.atom("cause");
+                    // InstallErrorCause (20.5.8.1): HasProperty, then Get.
+                    self.m.cons(
+                        on,
+                        Cons::HasProp {
+                            key: Key::Named(ca),
+                            idx: NO_NODE,
+                            dst: NO_NODE,
+                        },
+                    );
                     self.load(on, Key::Named(ca))
                 });
                 let n = self.error_obj(mi, c);

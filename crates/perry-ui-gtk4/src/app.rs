@@ -1,8 +1,17 @@
+mod main_window;
+
+pub use main_window::*;
+
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Application, ApplicationWindow, EventControllerKey};
+use perry_ui::frame::WindowState;
+use perry_ui::main_window::{ActivationPolicy, WindowLevel};
+use perry_ui::pump;
+use perry_ui::slots::Slots;
+use perry_ui::test_mode;
 
 use perry_ui::callback::Callback;
 use std::cell::RefCell;
@@ -20,11 +29,7 @@ pub(crate) fn ensure_gtk_init() {
 }
 
 thread_local! {
-    static APPS: RefCell<Vec<AppEntry>> = RefCell::new(Vec::new());
-    /// Activation policy set (via `appSetActivationPolicy`) before `App()`
-    /// builds the AppEntry. Handle-agnostic, mirroring the macOS backend, so
-    /// the synthetic 0 app-handle from the 1-arg TS form still works.
-    static PENDING_ACTIVATION_POLICY: RefCell<Option<String>> = const { RefCell::new(None) };
+    static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
     /// Buffered keyboard shortcuts registered before the app is running.
     static PENDING_SHORTCUTS: RefCell<Vec<PendingShortcut>> = RefCell::new(Vec::new());
     /// Reference to the GTK Application (public for sheet/toolbar/window/system access).
@@ -56,26 +61,11 @@ struct AppEntry {
     min_size: Option<(f64, f64)>,
     max_size: Option<(f64, f64)>,
     frameless: bool,
-    level: Option<String>,
+    level: WindowLevel,
     transparent: bool,
-    vibrancy: Option<String>,
-    activation_policy: Option<String>,
-    /// Issue #1280 — "maximized" | "fullscreen" | None (= "normal").
-    window_state: Option<String>,
+    translucent: bool,
+    window_state: WindowState,
     frame_autosave_name: Option<String>,
-}
-
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_callback_timer_tick() -> i32;
-    fn js_interval_timer_tick() -> i32;
-    fn js_run_ext_pump();
-    fn js_frame_pump_default() -> i32;
-    // perry-runtime's embedder GC stepper: spends up to `budget_us`
-    // advancing an ACTIVE budgeted collection in bounded work units; a
-    // cheap status probe when no cycle is active (out=null is allowed).
-    fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
 }
 
 /// Extract a &str from a *const StringHeader pointer.
@@ -95,9 +85,8 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let w = if width > 0.0 { width } else { 400.0 };
     let h = if height > 0.0 { height } else { 300.0 };
 
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        apps.push(AppEntry {
+    APPS.with_borrow_mut(|apps| {
+        apps.insert(AppEntry {
             title,
             width: w,
             height: h,
@@ -105,26 +94,13 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
             min_size: None,
             max_size: None,
             frameless: false,
-            level: None,
+            level: WindowLevel::Normal,
             transparent: false,
-            vibrancy: None,
-            activation_policy: PENDING_ACTIVATION_POLICY.with(|p| p.borrow().clone()),
-            window_state: None,
+            translucent: false,
+            window_state: WindowState::Normal,
             frame_autosave_name: None,
-        });
-        apps.len() as i64 // 1-based handle
+        })
     })
-}
-
-/// Set the root widget (body) of the app.
-pub fn app_set_body(app_handle: i64, root_handle: i64) {
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].root_handle = Some(root_handle);
-        }
-    });
 }
 
 /// Run the application event loop (blocks).
@@ -166,7 +142,7 @@ pub fn app_run(_app_handle: i64) {
 
         APPS.with(|a| {
             let apps = a.borrow();
-            for entry in apps.iter() {
+            for (_, entry) in apps.iter() {
                 let window = ApplicationWindow::builder()
                     .application(app)
                     .title(&entry.title)
@@ -182,6 +158,8 @@ pub fn app_run(_app_handle: i64) {
                     }
                 });
 
+                crate::toolbar::attach_waiting(&window);
+
                 // Set min/max size hints via GDK geometry
                 if let Some((min_w, min_h)) = entry.min_size {
                     window.set_size_request(min_w as i32, min_h as i32);
@@ -194,13 +172,8 @@ pub fn app_run(_app_handle: i64) {
                 // Apply window level (always on top).
                 // GTK4 removed set_keep_above; best-effort via focus-on-map
                 // and modal behavior which most compositors keep above.
-                if let Some(ref level) = entry.level {
-                    match level.as_str() {
-                        "floating" | "statusBar" | "modal" => {
-                            window.set_modal(true);
-                        }
-                        _ => {}
-                    }
+                if entry.level != WindowLevel::Normal {
+                    window.set_modal(true);
                 }
 
                 // Apply transparency via CSS
@@ -215,7 +188,7 @@ pub fn app_run(_app_handle: i64) {
                 }
 
                 // Apply vibrancy (best-effort: semi-transparent background via CSS)
-                if let Some(ref _vibrancy) = entry.vibrancy {
+                if entry.translucent {
                     let css_provider = gtk4::CssProvider::new();
                     css_provider.load_from_data(
                         "window { background-color: alpha(@window_bg_color, 0.85); }",
@@ -227,16 +200,8 @@ pub fn app_run(_app_handle: i64) {
                     );
                 }
 
-                // Accessory/background apps skip the taskbar. GTK4 has no
-                // skip_taskbar_hint; best-effort via deletable=false, which
-                // some compositors interpret as a utility window.
-                let suppress_window = matches!(
-                    entry.activation_policy.as_deref(),
-                    Some("accessory") | Some("background")
-                );
-                if suppress_window {
-                    window.set_deletable(false);
-                }
+                let policy = ActivationPolicy::current();
+                main_window::apply_policy(&window, policy);
 
                 if let Some(root_handle) = entry.root_handle {
                     if let Some(widget) = widgets::get_widget(root_handle) {
@@ -254,7 +219,7 @@ pub fn app_run(_app_handle: i64) {
                         overlay.set_halign(gtk4::Align::Fill);
                         overlay.set_valign(gtk4::Align::Fill);
                         window.set_child(Some(&overlay));
-                        crate::widgets::toast::set_toast_overlay(&overlay);
+                        crate::widgets::toast::set_overlay(&overlay);
                     }
                 }
 
@@ -277,18 +242,13 @@ pub fn app_run(_app_handle: i64) {
                     .frame_autosave_name
                     .as_deref()
                     .and_then(|name| crate::frame_persistence::install(&window, app, name));
-                if let Some(state) = restored_state.or(entry.window_state.as_deref()) {
-                    match state {
-                        "maximized" => window.maximize(),
-                        "fullscreen" => window.fullscreen(),
-                        _ => {}
-                    }
+                match restored_state.unwrap_or(entry.window_state) {
+                    WindowState::Normal => {}
+                    WindowState::Maximized => window.maximize(),
+                    WindowState::Fullscreen => window.fullscreen(),
                 }
 
-                // Accessory/background apps stay window-less at launch (the
-                // tray / status notifier owns presentation); open windows on
-                // demand instead. Mirrors the macOS backend.
-                if !suppress_window {
+                if !policy.hides_main_window() {
                     window.present();
                 }
             }
@@ -304,57 +264,18 @@ pub fn app_run(_app_handle: i64) {
             }
         });
 
-        // Start the timer pump to drive setInterval/setTimeout callbacks (~120Hz)
-        // This mirrors the implementation on other platforms (macOS, Windows, etc.)
-        glib::timeout_add_local(std::time::Duration::from_millis(8), move || {
-            unsafe {
-                js_callback_timer_tick();
-                js_interval_timer_tick();
-                // Issue #1865: perry/ui `onFrame` display-link callbacks.
-                // Real gtk_widget_add_tick_callback wiring is a follow-up.
-                js_frame_pump_default();
-                js_run_ext_pump();
-                js_run_stdlib_pump();
-                // Turn this thread's turnloop: fetch / node:http progress only on a turn.
-                {
-                    unsafe extern "C" {
-                        fn js_loop_turn_nonblocking();
-                    }
-                    js_loop_turn_nonblocking();
-                }
-                js_promise_run_microtasks();
-                // #6183 (2026-07-09 GC audit): spend a bounded idle budget
-                // on any active budgeted GC cycle at the pump boundary — the
-                // JS stack is fully unwound here, so this is a precise-root
-                // safepoint. A 2 ms slice per tick drains collection debt
-                // incrementally instead of letting an alloc-point collection
-                // land unbounded on this (main/UI) thread mid-interaction.
-                js_gc_step_us(2_000, std::ptr::null_mut());
-            }
+        glib::timeout_add_local(pump::INTERVAL, || {
+            pump::turn(pump::frames);
             glib::ControlFlow::Continue
         });
 
         // Call on_activate callback
         run(&ON_ACTIVATE_CALLBACK);
 
-        // If PERRY_UI_TEST_MODE is set, schedule an automatic exit so doc-example
-        // programs can be verified in CI without a human.
-        if perry_ui::test_mode::is_test_mode() {
-            let delay =
-                std::time::Duration::from_millis(perry_ui::test_mode::exit_delay_ms() as u64);
+        if let Some(delay) = test_mode::exit_delay() {
             let app_clone = app.clone();
             glib::timeout_add_local_once(delay, move || {
-                if let Some(path) = perry_ui::test_mode::screenshot_path() {
-                    let mut len: usize = 0;
-                    let ptr =
-                        crate::screenshot::perry_ui_screenshot_capture(&mut len as *mut usize);
-                    if !ptr.is_null() && len > 0 {
-                        perry_ui::test_mode::write_screenshot_bytes(&path, ptr, len);
-                        unsafe {
-                            libc::free(ptr as *mut libc::c_void);
-                        }
-                    }
-                }
+                test_mode::save_screenshot(crate::screenshot::perry_ui_screenshot_capture);
                 app_clone.quit();
             });
         }
@@ -367,174 +288,12 @@ pub fn app_run(_app_handle: i64) {
 
     perry_ui::geisterhand::install(None);
 
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
 
     // GTK Application::run() blocks like NSApplication.run()
     // Pass empty args since we handle our own argument parsing
     let empty: Vec<String> = vec![];
     app.run_with_args(&empty);
-}
-
-/// Set the minimum window size.
-pub fn set_min_size(app_handle: i64, w: f64, h: f64) {
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].min_size = Some((w, h));
-        }
-    });
-}
-
-/// Set the maximum window size.
-pub fn set_max_size(app_handle: i64, w: f64, h: f64) {
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].max_size = Some((w, h));
-        }
-    });
-}
-
-/// Resize the main app window dynamically.
-/// Stores the size and applies if the window exists (realized via connect_activate).
-pub fn app_set_size(app_handle: i64, width: f64, height: f64) {
-    // On GTK4, the window is realized during app_run. If we're called after that,
-    // we need to resize the actual window. Try the stored APP_WINDOW first.
-    APP_WINDOW.with(|aw| {
-        if let Some(ref window) = *aw.borrow() {
-            window.set_default_size(width as i32, height as i32);
-            // queue_resize ensures the window manager processes the change
-            window.queue_resize();
-            return;
-        }
-    });
-    // If window not yet realized, update the stored dimensions
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].width = width;
-            apps[idx].height = height;
-        }
-    });
-}
-
-/// Set frameless window mode (no titlebar/decorations).
-/// `value` is a NaN-boxed boolean — TAG_TRUE = 0x7FFC_0000_0000_0004.
-pub fn app_set_frameless(app_handle: i64, value: f64) {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    if value.to_bits() != TAG_TRUE {
-        return;
-    }
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].frameless = true;
-        }
-    });
-}
-
-/// Set window level: "floating", "statusBar", "modal", or "normal".
-pub fn app_set_level(app_handle: i64, value_ptr: *const u8) {
-    let level_str = unsafe { str_from_header(value_ptr) };
-    if level_str.is_empty() {
-        return;
-    }
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].level = Some(level_str.to_string());
-        }
-    });
-}
-
-/// Set window transparency.
-/// `value` is a NaN-boxed boolean.
-pub fn app_set_transparent(app_handle: i64, value: f64) {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    if value.to_bits() != TAG_TRUE {
-        return;
-    }
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].transparent = true;
-        }
-    });
-}
-
-/// Set vibrancy material. On GTK4 this is a best-effort CSS opacity effect
-/// since true vibrancy depends on the compositor.
-pub fn app_set_vibrancy(app_handle: i64, value_ptr: *const u8) {
-    let material_str = unsafe { str_from_header(value_ptr) };
-    if material_str.is_empty() {
-        return;
-    }
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].vibrancy = Some(material_str.to_string());
-        }
-    });
-}
-
-/// Set activation policy: "regular", "accessory", or "background".
-/// On Linux: "accessory"/"background" skips the taskbar.
-pub fn app_set_activation_policy(app_handle: i64, value_ptr: *const u8) {
-    let policy_str = unsafe { str_from_header(value_ptr) };
-    if policy_str.is_empty() {
-        return;
-    }
-    // Stash handle-agnostically (mirrors macOS): `App()` reads this when it
-    // builds the AppEntry. Also set it on an existing entry if one is already
-    // registered, so a post-create call still takes effect.
-    PENDING_ACTIVATION_POLICY.with(|p| *p.borrow_mut() = Some(policy_str.to_string()));
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].activation_policy = Some(policy_str.to_string());
-        }
-    });
-}
-
-/// Record the stable name; restore after window setup and before presentation.
-pub fn set_frame_autosave_name(app_handle: i64, value_ptr: *const u8) {
-    let name = unsafe { str_from_header(value_ptr) };
-    APPS.with(|apps| {
-        if let Some(entry) = apps
-            .borrow_mut()
-            .get_mut(app_handle.saturating_sub(1) as usize)
-        {
-            entry.frame_autosave_name = (!name.is_empty()).then_some(name);
-        }
-    });
-}
-
-/// Issue #1280 — initial window state. value_ptr points at a StringHeader
-/// for one of "normal" | "maximized" | "fullscreen". Anything else is
-/// silently ignored; the state is applied just before `window.present()`.
-pub fn set_window_state(app_handle: i64, value_ptr: *const u8) {
-    let state_str = unsafe { str_from_header(value_ptr) };
-    if state_str.is_empty() {
-        return;
-    }
-    APPS.with(|a| {
-        let mut apps = a.borrow_mut();
-        let idx = (app_handle - 1) as usize;
-        if idx < apps.len() {
-            apps[idx].window_state = match state_str.as_str() {
-                "maximized" | "fullscreen" => Some(state_str.to_string()),
-                _ => None,
-            };
-        }
-    });
 }
 
 /// Install keyboard shortcuts on a window using EventControllerKey.
@@ -608,18 +367,13 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
     });
 }
 
-/// Install a recurring glib timeout that drains the stdlib pump + microtasks, invokes
-/// the JS callback, and (with `geisterhand`) ticks the geisterhand pump. Must run on
-/// the GTK main thread after the GLib MainContext is active.
+/// Install a recurring glib timeout that drains the stdlib pump + microtasks and invokes
+/// the JS callback. Must run on the GTK main thread after the GLib MainContext is active.
 fn install_timer(interval_ms: f64, callback: Callback) {
     let ms = interval_ms as u64;
     glib::timeout_add_local(std::time::Duration::from_millis(ms), move || {
-        unsafe {
-            js_run_stdlib_pump();
-            js_promise_run_microtasks();
-        }
+        perry_ui::js::pump();
         callback.run();
-        perry_ui::geisterhand::pump();
         glib::ControlFlow::Continue
     });
 }

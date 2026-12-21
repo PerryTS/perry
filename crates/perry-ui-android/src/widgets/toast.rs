@@ -1,34 +1,14 @@
-//! Android toast presenter for `showToast(msg)` (Phase 2 v3.3).
-//!
-//! Bridges the cross-platform `perry_arkts_show_toast` handler registry
-//! (perry-runtime/src/ui_text_registry.rs) to Android's one-shot
-//! `android.widget.Toast`. Toast sequencing on Android is handled natively
-//! by the system; no per-process FIFO queue is needed here.
-//!
-//! `Toast.show()` must be called on the UI thread. The call is posted via
-//! `PerryBridge.showToast(String)`, whose Kotlin implementation posts to
-//! the UI thread's `Handler(Looper.getMainLooper())`.
+//! A toast is an `android.widget.Toast`, which the system shows one after another.
 
 use jni::JValue;
 
 use crate::jni_bridge;
 
-/// Cross-platform handler entry point. Registered with
-/// `js_register_show_toast_handler` at app startup.
-/// Forwards the message to `PerryBridge.showToast(String)` on the UI thread.
-pub extern "C" fn show_toast_handler(msg_ptr: *const u8, msg_len: usize) {
-    if msg_ptr.is_null() {
-        return;
-    }
-    let msg = unsafe {
-        let bytes = std::slice::from_raw_parts(msg_ptr, msg_len);
-        String::from_utf8_lossy(bytes).into_owned()
-    };
-
+pub fn show(message: String) {
     crate::jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 8);
 
-        if let Ok(jstr) = env.new_string(&msg) {
+        if let Ok(jstr) = env.new_string(&message) {
             let bridge_class = crate::jni_bridge::with_cache(|c| {
                 env.new_local_ref(&c.perry_bridge_class).unwrap()
             });

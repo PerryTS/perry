@@ -242,6 +242,12 @@ pub(crate) unsafe fn params_from_array(
             } else {
                 params.push(Box::new(rusqlite::types::Null));
             }
+        } else if JSValue::from_bits(bits).is_short_string() {
+            // An inline (SSO) string carries its characters in the value; its
+            // NaN bits are not a number.
+            let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
+            let n = JSValue::from_bits(bits).short_string_to_buf(&mut buf);
+            params.push(Box::new(String::from_utf8_lossy(&buf[..n]).into_owned()));
         } else {
             // Regular f64 number
             if val.fract() == 0.0 && val >= i64::MIN as f64 && val <= i64::MAX as f64 {

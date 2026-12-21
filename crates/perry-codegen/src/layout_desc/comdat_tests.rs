@@ -103,3 +103,123 @@ fn coff_comdat_atom_retention_survives_object_emission() {
         .windows(b" /INCLUDE:iteration_atom".len())
         .any(|bytes| bytes == b" /INCLUDE:iteration_atom"));
 }
+
+/// A namespace layout is one descriptor per content. Two modules with
+/// equal (name, attributes) lists name and define the same descriptor, its
+/// key and index arrays and its image key list, each `weak_odr` in a COMDAT
+/// (none on Mach-O): the arrays in their own, the list in the descriptor's,
+/// before its ELF `!associated` tie. A different list is another descriptor.
+#[test]
+fn equal_namespace_layouts_coalesce_into_one_descriptor() {
+    let keys = |attrs: u8| vec![("count".to_string(), attrs), ("label".to_string(), 0u8)];
+    let desc = namespace_desc_symbol(&keys(0));
+    assert_eq!(desc, namespace_desc_symbol(&keys(0)));
+    assert_ne!(desc, namespace_desc_symbol(&keys(1)));
+    assert_ne!(desc, namespace_desc_symbol(&[("count".to_string(), 0)]));
+    for target in [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+        "aarch64-apple-darwin",
+    ] {
+        let mut irs = Vec::new();
+        for module in ["a", "b"] {
+            COLOURS.with(|c| c.borrow_mut().clear());
+            crate::layout_ordinals::begin_module(module, Default::default(), true);
+            let mut m = LlModule::new(target);
+            let mut strings = StringPool::with_prefix(module.into());
+            let mut emitted = BTreeMap::new();
+            let image_keys: Vec<(String, u64, u8)> = keys(0)
+                .iter()
+                .map(|(k, attrs)| {
+                    let a = atom(&mut m, &mut strings, &mut emitted, k).unwrap();
+                    (a, fnv1a(k.as_bytes()), *attrs)
+                })
+                .collect();
+            let sect = section(
+                target,
+                "perry_layouts",
+                "__DATA,__perry_layouts",
+                ".perrylay$m",
+            );
+            emit_image_descriptor(
+                &mut m,
+                &sect,
+                &desc,
+                &image_keys,
+                (fnv1a(desc.as_bytes()) as u32) & 0x7FFF_FFFF,
+                "1",
+                crate::runtime_abi::LAYOUT_VARIANT_NAMESPACE,
+                crate::runtime_abi::LAYOUT_INTEGRITY_NON_EXTENSIBLE,
+                true,
+            );
+            let inputs = crate::layout_ordinals::take_module_layout_inputs();
+            assert_eq!(inputs.len(), 1);
+            irs.push((inputs, m.to_ir()));
+        }
+        assert_eq!(irs[0].0, irs[1].0, "one plan key in both modules");
+        for (_, ir) in &irs {
+            for name in [
+                desc.clone(),
+                format!("perry_layout_keys_{desc}"),
+                format!("perry_layout_index_{desc}"),
+                format!("{desc}_image_keys"),
+            ] {
+                let line = ir
+                    .lines()
+                    .find(|l| l.starts_with(&format!("@{name} = ")))
+                    .unwrap_or_else(|| panic!("{target}: no @{name}"));
+                assert!(line.contains(" = weak_odr "), "{line}");
+                // The image key list is tied to its descriptor (`!associated`)
+                // and shares its COMDAT, so a link keeps both or neither.
+                let leader = if name.ends_with("_image_keys") {
+                    &desc
+                } else {
+                    &name
+                };
+                let comdat = format!("comdat(${leader})");
+                assert_eq!(line.contains(&comdat), !target.contains("apple"), "{line}");
+                assert_eq!(
+                    ir.contains(&format!("${name} = comdat any")),
+                    !target.contains("apple") && leader == &name
+                );
+                assert_eq!(
+                    crate::module::comdat_leader(line),
+                    (leader != &name && !target.contains("apple")).then(|| format!("@{desc}"))
+                );
+                if let Some(at) = line.find(", !associated") {
+                    assert!(target.contains("linux"));
+                    assert!(line.find(&comdat).unwrap() < at, "{line}");
+                }
+            }
+        }
+        #[cfg(feature = "llvm-inprocess")]
+        if !target.contains("windows") {
+            // Image literals are defined by the linked image; a module only
+            // declares them.
+            let mut ir = irs[0].1.clone();
+            let literals: std::collections::BTreeSet<String> = ir
+                .match_indices("@perry_image_literal_")
+                .map(|(at, _)| {
+                    ir[at + 1..]
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                        .collect()
+                })
+                .collect();
+            for name in literals {
+                if !ir.contains(&format!("@{name} = ")) {
+                    ir.push_str(&format!("@{name} = external global i8\n"));
+                }
+            }
+            let objects = crate::inprocess::compile_ll_to_object_inprocess(
+                ir,
+                target,
+                &["-O2".into()],
+                "namespace-coalesce-test",
+                false,
+            )
+            .expect("a coalesced namespace descriptor must assemble");
+            assert_eq!(objects.len(), 1);
+        }
+    }
+}

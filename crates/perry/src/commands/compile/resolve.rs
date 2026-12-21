@@ -52,7 +52,7 @@ pub(super) use native_library::{
     parse_native_library_manifest, validate_abi_version,
 };
 #[cfg(test)]
-use native_library::{split_module_spec, PERRY_FFI_ABI_VERSION};
+use native_library::split_module_spec;
 
 /// True when `dir` is the root of the Perry workspace (carries the
 /// marker crates the auto-optimize relink reaches for).

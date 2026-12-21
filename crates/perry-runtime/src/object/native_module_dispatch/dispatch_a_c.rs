@@ -523,21 +523,16 @@ pub(crate) unsafe fn nm_dispatch_child_process(
     match (module_name, method_name) {
         ("child_process", "spawn") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
-            let args_p = optional_ptr_addr(arg(1)) as i64;
-            let opts_p = optional_ptr_addr(arg(2)) as i64;
-            crate::child_process::reactor::js_child_process_spawn_streams(cmd, args_p, opts_p)
+            crate::child_process::reactor::js_child_process_spawn_streams(cmd, arg(1), arg(2))
         }
         ("child_process", "spawnSync") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
-            let args_p = optional_ptr_addr(arg(1)) as *const crate::array::ArrayHeader;
-            let opts_p = optional_ptr_addr(arg(2)) as *const ObjectHeader;
-            let result = crate::child_process::js_child_process_spawn_sync(cmd, args_p, opts_p);
+            let result = crate::child_process::js_child_process_spawn_sync(cmd, arg(1), arg(2));
             ptr_to_f64(result as *const u8)
         }
         ("child_process", "execSync") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
-            let opts_p = optional_ptr_addr(arg(1)) as *const ObjectHeader;
-            crate::child_process::js_child_process_exec_sync(cmd, opts_p)
+            crate::child_process::js_child_process_exec_sync(cmd, arg(1))
         }
         ("child_process", "exec") => {
             let cmd = crate::string::js_string_materialize_to_heap(arg(0));
@@ -554,9 +549,7 @@ pub(crate) unsafe fn nm_dispatch_child_process(
         ("child_process", "_forkChild") => crate::child_process::js_fork_child(args_len),
         ("child_process", "fork") => {
             let module = crate::string::js_string_materialize_to_heap(arg(0)) as i64;
-            let args_p = optional_ptr_addr(arg(1)) as i64;
-            let opts_p = optional_ptr_addr(arg(2)) as i64;
-            crate::child_process::fork::js_child_process_fork(module, args_p, opts_p)
+            crate::child_process::fork::js_child_process_fork(module, arg(1), arg(2))
         }
         _ => f64::from_bits(JSValue::undefined().bits()),
     }
@@ -770,6 +763,24 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
     }
 }
 
+// Certificate is callable with or without new. Both entries create
+// a stateless object inheriting the current constructor prototype.
+unsafe fn certificate_instance() -> f64 {
+    let constructor = crate::object::bound_native_callable_export_value("crypto", "Certificate");
+    let prototype = crate::object::js_function_prototype_value_for_read(constructor);
+    crate::object::js_object_create(prototype)
+}
+
+#[inline(always)]
+pub(crate) unsafe fn nm_ctor_crypto(
+    module: &str,
+    method: &str,
+    _args: *const f64,
+    _len: usize,
+) -> Option<f64> {
+    (module == "crypto" && method == "Certificate").then(|| certificate_instance())
+}
+
 #[allow(
     unused_variables,
     unused_mut,
@@ -820,11 +831,7 @@ pub(crate) unsafe fn nm_dispatch_crypto(ctx: &NmCtx, module_name: &str, method_n
             "Class constructor X509Certificate cannot be invoked without 'new'",
             "ERR_CONSTRUCT_CALL_REQUIRED",
         ),
-        // Node's legacy `Certificate` returns an instance with or without
-        // `new`; its instances are the same stateless SPKAC namespace.
-        ("crypto", "Certificate") => {
-            crate::object::native_module::create_sub_namespace("crypto.Certificate")
-        }
+        ("crypto", "Certificate") => certificate_instance(),
         ("crypto.KeyObject", "from") => {
             super::native_module_crypto_key_object::key_object_from(arg(0))
         }

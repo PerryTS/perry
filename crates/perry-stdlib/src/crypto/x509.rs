@@ -763,19 +763,6 @@ unsafe fn x509_to_legacy_object(handle: &X509Handle) -> f64 {
     nanbox_ptr(obj.get_raw_mut_ptr::<ObjectHeader>())
 }
 
-unsafe fn x509_asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
-    let bits = value.to_bits();
-    let js = JSValue::from_bits(bits);
-    if !js.is_any_string() || (bits >> 48) as u16 != 0x7FFF {
-        return None;
-    }
-    let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
-    if ptr.is_null() || (ptr as usize) < 0x1000 {
-        return None;
-    }
-    perry_runtime::buffer::asymmetric_key_meta(ptr as usize)
-}
-
 enum X509PkeyKind {
     Public,
     Private(u8),
@@ -785,19 +772,12 @@ enum X509PkeyKind {
 unsafe fn x509_pkey_kind(value: f64) -> Option<X509PkeyKind> {
     let bits = value.to_bits();
     let js = JSValue::from_bits(bits);
-    if js.is_any_string() && (bits >> 48) as u16 == 0x7FFF {
-        let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
-        if !ptr.is_null() && (ptr as usize) >= 0x1000 {
-            return perry_runtime::buffer::asymmetric_key_meta(ptr as usize).map(
-                |(kind, asym_type)| {
-                    if kind == 2 {
-                        X509PkeyKind::Private(asym_type)
-                    } else {
-                        X509PkeyKind::Public
-                    }
-                },
-            );
-        }
+    if let Some((kind, asym_type)) = perry_runtime::string::asymmetric_key_meta(value) {
+        return Some(if kind == 2 {
+            X509PkeyKind::Private(asym_type)
+        } else {
+            X509PkeyKind::Public
+        });
     }
     if js.is_pointer() {
         let addr = bits & 0x0000_FFFF_FFFF_FFFF;
@@ -843,7 +823,7 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         .first()
         .copied()
         .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-    let Some((kind, _asym_type)) = x509_asymmetric_key_meta(key_value) else {
+    let Some((kind, _asym_type)) = perry_runtime::string::asymmetric_key_meta(key_value) else {
         throw_x509_pkey_type_error(key_value);
     };
     if kind != 1 {

@@ -31,8 +31,8 @@ fn element_read(e: &Expr) -> Option<(&Expr, &Expr)> {
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             Some((object, index))
         }
-        Expr::Uint8ArrayGet { array, index } => Some((array, index)),
-        Expr::BufferIndexGet { buffer, index } => Some((buffer, index)),
+        Expr::Uint8ArrayGet { array, index, .. } => Some((array, index)),
+        Expr::BufferIndexGet { buffer, index, .. } => Some((buffer, index)),
         _ => None,
     }
 }
@@ -69,7 +69,15 @@ fn read_parts(e: &Expr) -> Option<([Option<&Expr>; 2], &Expr, &Expr)> {
 }
 
 fn is_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
-    read_parts(e).is_some_and(|(_, object, index)| ta_element_read::applies(ctx, object, index))
+    read_parts(e).is_some_and(|(_, object, index)| {
+        ta_element_read::applies(ctx, object, index, read_offset(e))
+    })
+}
+
+/// The element-fact site of the read `e` (under its dead-zone check).
+fn read_offset(e: &Expr) -> u32 {
+    let inner = tdz_guarded(e).map_or(e, |(_, inner)| inner);
+    ta_element_read::element_offset_of(inner)
 }
 
 /// The element read `e` (any receiver, any HIR spelling) may yield
@@ -153,7 +161,8 @@ enum Side {
 /// A Number operand whose evaluation has no effect: a literal, or a local
 /// that is a canonical Number.
 fn pure_number(ctx: &FnCtx<'_>, e: &Expr) -> bool {
-    matches!(e, Expr::Number(_) | Expr::Integer(_) | Expr::LocalGet(_)) && side(ctx, e) == Some(Side::Number)
+    matches!(e, Expr::Number(_) | Expr::Integer(_) | Expr::LocalGet(_))
+        && side(ctx, e) == Some(Side::Number)
 }
 
 fn side(ctx: &FnCtx<'_>, e: &Expr) -> Option<Side> {
@@ -192,8 +201,14 @@ fn lower_side(ctx: &mut FnCtx<'_>, e: &Expr, side: Side) -> Result<(String, (Str
             for check in checks.into_iter().flatten() {
                 super::lower_expr(ctx, check)?;
             }
-            let read = ta_element_read::try_lower_want(ctx, object, index, Want::NumberRead)?
-                .ok_or_else(|| anyhow!("R-OOB-NAN: element read declined after applies()"))?;
+            let read = ta_element_read::try_lower_want(
+                ctx,
+                object,
+                index,
+                read_offset(e),
+                Want::NumberRead,
+            )?
+            .ok_or_else(|| anyhow!("R-OOB-NAN: element read declined after applies()"))?;
             Ok((read.raw, (read.num, read.exotic)))
         }
         Side::Number => {
@@ -212,17 +227,20 @@ fn lower_side(ctx: &mut FnCtx<'_>, e: &Expr, side: Side) -> Result<(String, (Str
                 truthy_num
             } else {
                 let hot_end = ctx.block().label.clone();
-                let cold_b = ctx.new_block("oobnan.or.cold");
+                let cold_b = ctx.new_cold_block("oobnan.or.cold");
                 let join_b = ctx.new_block("oobnan.or.join");
                 let (cold_l, join_l) = (ctx.block_label(cold_b), ctx.block_label(join_b));
                 ctx.block().cond_br(&exotic, &cold_l, &join_l);
                 ctx.current_block = cold_b;
-                let t = ctx.block().call(crate::types::I32, "js_is_truthy", &[(DOUBLE, &raw)]);
+                let t = ctx
+                    .block()
+                    .call(crate::types::I32, "js_is_truthy", &[(DOUBLE, &raw)]);
                 let truthy_raw = ctx.block().icmp_ne(crate::types::I32, &t, "0");
                 let cold_end = ctx.block().label.clone();
                 ctx.block().br(&join_l);
                 ctx.current_block = join_b;
-                ctx.block().phi(I1, &[(&truthy_num, &hot_end), (&truthy_raw, &cold_end)])
+                ctx.block()
+                    .phi(I1, &[(&truthy_num, &hot_end), (&truthy_raw, &cold_end)])
             };
             let num = ctx.block().select(I1, &truthy, DOUBLE, &num, &b);
             let raw = ctx.block().select(I1, &truthy, DOUBLE, &raw, &b);
@@ -263,7 +281,7 @@ fn lower_split(
                 ("false", x) | (x, "false") => x.to_owned(),
                 (a, b) => ctx.block().or(I1, a, b),
             };
-            let generic_b = ctx.new_block("oobnan.generic");
+            let generic_b = ctx.new_cold_block("oobnan.generic");
             let fast_b = ctx.new_block("oobnan.fast");
             let done_b = ctx.new_block("oobnan.done");
             let (generic_l, fast_l, done_l) = (
@@ -289,7 +307,11 @@ fn lower_split(
 }
 
 /// `a + b` over element reads and Numbers: one `fadd`.
-pub(crate) fn try_lower_add(ctx: &mut FnCtx<'_>, left: &Expr, right: &Expr) -> Result<Option<String>> {
+pub(crate) fn try_lower_add(
+    ctx: &mut FnCtx<'_>,
+    left: &Expr,
+    right: &Expr,
+) -> Result<Option<String>> {
     let Some(sides) = sides(ctx, left, right) else {
         return Ok(None);
     };
@@ -335,12 +357,18 @@ pub(crate) fn try_lower_arith(
         right,
         sides,
         DOUBLE,
-        move |ctx, l, r| match op {
-            BinaryOp::Sub => ctx.block().fsub(l, r),
-            BinaryOp::Mul => ctx.block().fmul(l, r),
-            _ => ctx.block().fdiv(l, r),
+        move |ctx, l, r| {
+            crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, l, r);
+            match op {
+                BinaryOp::Sub => ctx.block().fsub(l, r),
+                BinaryOp::Mul => ctx.block().fmul(l, r),
+                _ => ctx.block().fdiv(l, r),
+            }
         },
-        move |ctx, l, r| ctx.block().call(DOUBLE, helper, &[(DOUBLE, l), (DOUBLE, r)]),
+        move |ctx, l, r| {
+            ctx.block()
+                .call(DOUBLE, helper, &[(DOUBLE, l), (DOUBLE, r)])
+        },
     )
     .map(Some)
 }
@@ -365,7 +393,9 @@ pub(crate) fn try_lower_relational(
         I1,
         |ctx, l, r| ctx.block().fcmp(pred, l, r),
         |ctx, l, r| {
-            let result = ctx.block().call(DOUBLE, helper, &[(DOUBLE, l), (DOUBLE, r)]);
+            let result = ctx
+                .block()
+                .call(DOUBLE, helper, &[(DOUBLE, l), (DOUBLE, r)]);
             let bits = ctx.block().bitcast_double_to_i64(&result);
             ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
         },
@@ -385,15 +415,21 @@ pub(crate) fn arith_operand(
 ) -> Result<(String, bool)> {
     if let (
         false,
-        Expr::Uint8ArrayGet { array: object, index }
+        Expr::Uint8ArrayGet {
+            array: object,
+            index,
+            ..
+        }
         | Expr::BufferIndexGet {
             buffer: object,
             index,
+            ..
         },
     ) = (matches!(op, BinaryOp::Add), e)
     {
-        if ta_element_read::applies(ctx, object, index) {
-            if let Some(v) = ta_element_read::try_lower(ctx, object, index, true)? {
+        let offset = ta_element_read::element_offset_of(e);
+        if ta_element_read::applies(ctx, object, index, offset) {
+            if let Some(v) = ta_element_read::try_lower(ctx, object, index, offset, true)? {
                 return Ok((v, true));
             }
         }

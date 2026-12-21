@@ -1829,7 +1829,10 @@ fn decl_prototype_parent_bits(class_id: u32) -> Option<u64> {
             } else {
                 let parent = JSValue::from_bits(parent_value.to_bits());
                 if parent.is_pointer()
-                    && crate::closure::is_closure_ptr(parent.as_pointer::<u8>() as usize)
+                    && (crate::closure::is_closure_ptr(parent.as_pointer::<u8>() as usize)
+                        || crate::value::addr_class::is_proxy_cell(
+                            parent.as_pointer::<u8>() as usize
+                        ))
                 {
                     Some(evaluated_superclass_prototype(parent_value).to_bits())
                 } else {

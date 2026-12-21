@@ -44,8 +44,14 @@ pub fn app_run(_app_handle: i64) {
     // instead of parking on live timers — otherwise perry_main_init never
     // returns and SwiftUI never renders (the shell drives timer ticks).
     unsafe { js_set_event_loop_host_driven(1) };
-    crate::state::install_runtime_hooks(crate::widgets::toast::show_toast_handler);
-    install_test_mode_exit_timer();
+    crate::state::install_runtime_hooks(crate::widgets::toast::show);
+    if let Some(delay) = perry_ui::test_mode::exit_delay() {
+        // A thread, because the Swift shell does not run its run loop yet. There is no screenshot.
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            perry_ui::test_mode::exit();
+        });
+    }
 }
 
 unsafe extern "C" {
@@ -54,25 +60,8 @@ unsafe extern "C" {
     fn js_set_event_loop_host_driven(v: i32);
 }
 
-/// If `PERRY_UI_TEST_MODE=1`, schedule a background thread that exits the
-/// process cleanly after the configured delay. watchOS has no
-/// screenshot-capable runtime yet (no `screenshot.rs` in this crate), so the
-/// test-mode here is purely a "did the program launch without crashing?"
-/// signal. Useful for CI smoke-checks against `--target watchos[-simulator]`
-/// builds under `xcrun simctl launch --console`.
-///
-/// Uses a plain thread::sleep rather than NSTimer because the main runloop on
-/// watchOS is Swift's, and scheduling onto it from Rust early-init is fragile.
-fn install_test_mode_exit_timer() {
-    if !perry_ui::test_mode::is_test_mode() {
-        return;
-    }
-    let delay_ms = perry_ui::test_mode::exit_delay_ms();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-        let _ = std::io::stderr().flush();
-        std::process::exit(0);
-    });
+/// A turn of the program, from the timer of the Swift shell.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_watchos_pump() {
+    perry_ui::pump::turn(perry_ui::pump::frames);
 }

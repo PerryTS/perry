@@ -1,9 +1,5 @@
 //! Win32 clipboard — read/write text via OpenClipboard/GetClipboardData/SetClipboardData
 
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
 use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::*;
@@ -44,11 +40,7 @@ pub fn read() -> f64 {
         let _ = GlobalUnlock(HGLOBAL(handle.0));
         let _ = CloseClipboard();
 
-        // Create a Perry string
-        let bytes = text.as_bytes();
-        let str_ptr =
-            perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        js_nanbox_string(str_ptr as i64)
+        perry_ui::js::string(&text)
     }
 }
 

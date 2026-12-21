@@ -2,15 +2,11 @@
 //! pre-registered bold / italic / underline tags applied to the
 //! current selection (issue #478 / Linux parity work).
 //!
-//! GTK4 has no built-in HTML round-trip for `GtkTextBuffer` (unlike
-//! NSAttributedString's `NSHTMLTextDocumentType`). For v1 the
-//! `set_html` path strips tags via a coarse heuristic and stores the
-//! result as plain text; `get_html` returns the buffer's plain text
-//! wrapped in `<p>...</p>`. A proper round-trip would need
-//! Pango-Markup ↔ HTML conversion; tracked as a #478 follow-up.
+//! `GtkTextBuffer` reads and writes no HTML, so only the text goes through it
+//! (`perry_ui::rich_text`).
 
 use gtk4::prelude::*;
-use perry_ui::js;
+use perry_ui::{js, rich_text};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -107,51 +103,18 @@ pub fn get_string(handle: i64) -> f64 {
     js::string(&editor_text(handle))
 }
 
-/// `set_html` v1 — strips tags via a coarse regex-free pass and stores
-/// the textual content as plain text. Returns 1 if any text landed,
-/// 0 otherwise. Proper HTML → Pango Markup conversion is a follow-up.
+/// Returns 1, or 0 when there is no such editor.
 pub fn set_html(handle: i64, html_ptr: *const u8) -> i64 {
-    let html = unsafe { str_from_header(html_ptr) };
-    if html.is_empty() {
-        return 0;
-    }
-    let plain = strip_html_tags(&html);
-    EDITORS.with(|m| {
-        if let Some(entry) = m.borrow().get(&handle) {
-            quietly(|| entry.buffer.set_text(&plain));
-        }
-    });
-    if plain.is_empty() {
-        0
-    } else {
-        1
-    }
+    let text = rich_text::text_of(&unsafe { str_from_header(html_ptr) });
+    EDITORS.with_borrow(|editors| {
+        let editor = editors.get(&handle);
+        editor.inspect(|editor| quietly(|| editor.buffer.set_text(&text)));
+        i64::from(editor.is_some())
+    })
 }
 
-fn strip_html_tags(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_tag = false;
-    for ch in input.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
-
-/// `get_html` v1 — wraps the buffer's plain text in `<p>...</p>` with
-/// minimal HTML escaping. Pango-Markup ↔ HTML conversion is a
-/// follow-up.
 pub fn get_html(handle: i64) -> f64 {
-    let plain = editor_text(handle);
-    let escaped = plain
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    js::string(&format!("<p>{escaped}</p>"))
+    js::string(&rich_text::html_of(&editor_text(handle)))
 }
 
 fn apply_or_remove_tag(handle: i64, tag_kind: TagKind) {

@@ -25,7 +25,7 @@ const CASES: &[(&str, &str)] = &[
 
 unsafe fn render(value: JSValue) -> String {
     let output = crate::json::js_json_stringify(f64::from_bits(value.bits()), 0);
-    crate::string::string_as_str(output).to_owned()
+    crate::string::string_as_str(output).into_owned()
 }
 
 #[test]

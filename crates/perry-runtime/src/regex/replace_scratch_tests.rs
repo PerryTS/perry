@@ -14,7 +14,7 @@ fn regexp(pattern: &str, flags: &str) -> f64 {
 
 fn replace(subject: f64, re: f64, replacement: f64) -> String {
     let out = super::perex_replace::js_string_replace_js(subject, re, replacement);
-    string_as_str(crate::value::js_nanbox_get_pointer(out) as *const StringHeader).to_owned()
+    string_as_str(crate::value::js_nanbox_get_pointer(out) as *const StringHeader).into_owned()
 }
 
 fn string(s: &str) -> f64 {

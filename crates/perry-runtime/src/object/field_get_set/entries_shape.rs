@@ -302,7 +302,9 @@ pub(super) unsafe fn array_own_enumerable(
         crate::array::array_named_property_enumeration_names(arr, true, dense)
             .into_iter()
             .partition(|name| crate::object::canonical_array_index(name).is_some());
-    far.sort_by_key(|name| crate::object::canonical_array_index(name));
+    crate::cold_sort::sort_by_dyn(&mut far, &mut |a, b| {
+        crate::object::canonical_array_index(a).cmp(&crate::object::canonical_array_index(b))
+    });
     let push = |value: f64| {
         let grown = result.with_mut_ptr(|out| crate::array::js_array_push_f64(out, value));
         result.set_raw_mut_ptr(grown);

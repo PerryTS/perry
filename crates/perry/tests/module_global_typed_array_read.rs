@@ -148,7 +148,7 @@ fn module_global_int32array_read_is_inlined_and_bit_exact() {
         .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
         .collect();
     assert!(
-        ir.contains("js_typed_array_read_int32"),
+        ir.contains("cta.get.load"),
         "the inline checked-i32 load must fire for the module-global Int32Array read"
     );
     assert!(

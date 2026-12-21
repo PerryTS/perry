@@ -501,10 +501,31 @@ fn plain_let(id: u32, name: &str, mutable: bool, init: Expr) -> Stmt {
     }
 }
 
-/// The jwa module as perry's CJS wrapper lowers it:
-/// `var crypto = require('crypto')` inside `__perry_cjs_factory`, and a
-/// signer closure with a hoisted `var hmac`.
-fn cjs_module(factory_name: &str, extra: Vec<Stmt>) -> Vec<Stmt> {
+fn wrapped_module() -> Module {
+    let mut m = Module::new("m");
+    m.imports.push(perry_hir::Import {
+        source: "perry:cjs".into(),
+        specifiers: vec![perry_hir::ImportSpecifier::Named {
+            imported: "cache".into(),
+            local: "__perry_cjs_cache".into(),
+        }],
+        module_kind: Default::default(),
+        is_native: false,
+        resolved_path: None,
+        type_only: false,
+        runtime_erased: false,
+        is_dynamic: false,
+        is_deferred: false,
+        is_dynamic_target: false,
+        is_deferred_require: false,
+        is_adopted_require: false,
+    });
+    m
+}
+
+// The same preamble, crypto alias and signer in a flat module or factory.
+// The loader is declared at 20, between the record (10) and resolver (30).
+fn cjs_body(m: &mut Module, flat: bool) -> Vec<Stmt> {
     let require_param = Param {
         byte_offset: 0,
         id: 30,
@@ -534,13 +555,33 @@ fn cjs_module(factory_name: &str, extra: Vec<Stmt>) -> Vec<Stmt> {
         ),
         Stmt::Return(Some(h(48)), 0),
     ];
-    let mut factory_body = vec![
-        plain_let(
-            8,
-            "require",
-            false,
-            closure(7, vec![require_param], vec![], vec![]),
-        ),
+    let at = |id, name: &str, offset, init| {
+        let mut stmt = plain_let(id, name, false, init);
+        if let Stmt::Let { byte_offset, .. } = &mut stmt {
+            *byte_offset = offset;
+        }
+        stmt
+    };
+    let mut body = vec![at(3, "__cjs_module", 10, Expr::Null)];
+    let callee = if flat {
+        let mut loader = function(vec![], false);
+        loader.id = 7;
+        loader.name = "require".into();
+        loader.params = vec![require_param];
+        loader.byte_offset = 20;
+        loader.is_exported = false;
+        m.functions.push(loader);
+        Expr::FuncRef(7)
+    } else {
+        let mut loader = closure(7, vec![require_param], vec![], vec![]);
+        if let Expr::Closure { byte_offset, .. } = &mut loader {
+            *byte_offset = 20;
+        }
+        body.push(at(8, "require", 20, loader));
+        h(8)
+    };
+    body.extend([
+        at(4, "__perry_cjs_resolve", 30, Expr::Null),
         plain_let(2, "crypto", true, Expr::Undefined),
         plain_let(
             2,
@@ -548,7 +589,7 @@ fn cjs_module(factory_name: &str, extra: Vec<Stmt>) -> Vec<Stmt> {
             true,
             Expr::Call {
                 byte_end: 0,
-                callee: Box::new(h(8)),
+                callee: Box::new(callee),
                 args: vec![s("crypto")],
                 type_args: vec![],
                 byte_offset: 0,
@@ -556,19 +597,48 @@ fn cjs_module(factory_name: &str, extra: Vec<Stmt>) -> Vec<Stmt> {
             },
         ),
         plain_let(10, "sign", false, closure(9, vec![], signer_body, vec![2])),
-    ];
-    factory_body.extend(extra);
-    vec![plain_let(
-        1,
-        factory_name,
+    ]);
+    body
+}
+
+fn flat_module() -> Module {
+    let mut m = wrapped_module();
+    m.init = cjs_body(&mut m, true);
+    m
+}
+
+fn cjs_module(factory_name: &str, extra: Vec<Stmt>) -> Module {
+    let mut m = wrapped_module();
+    let mut body = cjs_body(&mut m, false);
+    body.extend(extra);
+    let factory = plain_let(1, factory_name, false, closure(5, vec![], body, vec![]));
+    m.init = vec![plain_let(
+        0,
+        "_cjs",
         false,
-        closure(5, vec![], factory_body, vec![]),
-    )]
+        Expr::Call {
+            callee: Box::new(closure(6, vec![], vec![factory], vec![])),
+            args: vec![],
+            type_args: vec![],
+            byte_offset: 0,
+            byte_end: 0,
+            callee_text: None,
+        },
+    )];
+    m
+}
+
+fn unchanged(mut m: Module) {
+    let before = dbg(&m.init);
+    run(&mut m);
+    assert_eq!(dbg(&m.init), before);
 }
 
 #[test]
 fn cjs_require_crypto_alias_with_hoisted_var_is_rewritten() {
-    let out = dbg(&run_init(cjs_module("__perry_cjs_factory", vec![])));
+    let mut m = cjs_module("__perry_cjs_factory", vec![]);
+    run(&mut m);
+    let out = dbg(&m.init);
     assert!(
         out.contains(CHAIN_INIT_HMAC) && out.contains(CHAIN_DIGEST),
         "{out}"
@@ -588,14 +658,68 @@ fn cjs_alias_that_is_reassigned_keeps_the_handle() {
         "__perry_cjs_factory",
         vec![Stmt::Expr(Expr::LocalSet(2, Box::new(Expr::Null)))],
     );
-    let d = dbg(&before);
-    assert_eq!(dbg(&run_init(before)), d);
+    unchanged(before);
 }
 
 #[test]
 fn require_outside_the_cjs_wrapper_is_not_trusted() {
     // A user function named `require` proves nothing about what it returns.
     let before = cjs_module("user_factory", vec![]);
-    let d = dbg(&before);
-    assert_eq!(dbg(&run_init(before)), d);
+    unchanged(before);
+}
+
+#[test]
+fn flat_cjs_uses_the_module_function() {
+    let mut m = flat_module();
+    run(&mut m);
+    let out = dbg(&m.init);
+    assert!(
+        out.contains(CHAIN_INIT_HMAC) && out.contains(CHAIN_DIGEST),
+        "{out}"
+    );
+}
+
+#[test]
+fn esm_require_closure_is_not_the_wrapper() {
+    let mut m = Module::new("m");
+    m.init = cjs_body(&mut m, false);
+    unchanged(m);
+}
+
+#[test]
+fn flat_cjs_body_function_can_replace_require() {
+    let mut m = flat_module();
+    // Only the last declaration survives, even with the same parameter name.
+    m.functions[0].byte_offset = 40;
+    unchanged(m);
+}
+
+#[test]
+fn flat_cjs_var_require_is_not_the_wrapper() {
+    let mut m = flat_module();
+    m.init.push(plain_let(8, "require", true, Expr::FuncRef(7)));
+    unchanged(m);
+}
+
+#[test]
+fn flat_cjs_reassigned_alias_keeps_the_handle() {
+    let mut m = flat_module();
+    m.init
+        .push(Stmt::Expr(Expr::LocalSet(2, Box::new(Expr::Null))));
+    unchanged(m);
+}
+
+#[test]
+fn flat_cjs_accepts_a_direct_preamble_closure() {
+    let mut m = wrapped_module();
+    m.init = cjs_body(&mut m, false);
+    run(&mut m);
+    assert!(dbg(&m.init).contains(CHAIN_INIT_HMAC));
+}
+
+#[test]
+fn flat_cjs_requires_the_exact_function_id() {
+    let mut m = flat_module();
+    m.functions[0].id = 8;
+    unchanged(m);
 }

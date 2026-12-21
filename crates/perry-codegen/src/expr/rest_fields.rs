@@ -761,7 +761,7 @@ fn class_guard(ctx: &FnCtx<'_>, property: &str) -> Option<(Vec<u32>, u32)> {
 fn guard(ctx: &mut FnCtx<'_>, recv: &str, cids: &[u32], slot: u32) -> (usize, usize, String) {
     let chk = ctx.new_block("rest_field.guard_cid");
     let hit = ctx.new_block("rest_field.guard_hit");
-    let miss = ctx.new_block("rest_field.guard_miss");
+    let miss = ctx.new_cold_block("rest_field.guard_miss");
     let (chk_l, hit_l, miss_l) = (
         ctx.block_label(chk),
         ctx.block_label(hit),
@@ -1105,7 +1105,7 @@ fn witness_value(ctx: &mut FnCtx<'_>, val: &str, zero_ok: bool, property: &str) 
 /// Report a false proof (exit 86) unless `ok`.
 fn miss_unless(ctx: &mut FnCtx<'_>, ok: &str, value: &str, what: &str) {
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("rest_field.verify_miss");
+    let miss = ctx.new_cold_block("rest_field.verify_miss");
     let next = ctx.new_block("rest_field.verify_ok");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(ok, &next_l, &miss_l);

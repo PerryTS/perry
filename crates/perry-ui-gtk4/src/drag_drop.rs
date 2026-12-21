@@ -1,72 +1,14 @@
-//! GTK4 drag & drop FFI (issue #4773).
+//! Drag and drop on GTK4, with a `GtkDropTarget` and a `GtkDragSource` for each widget.
 //!
-//! Widget-level drag/drop setters exported by every `perry-ui-*` backend so
-//! that `widgetOnDrop` / `widgetSetDrag*` compile and link on every
-//! `--target`: codegen emits a single symbol name regardless of platform (see
-//! `crates/perry-dispatch/src/ui_table.rs`), so the symbol must exist in each
-//! platform's static library or the link fails.
-//!
-//! This is the GTK4 implementation, mirroring the AppKit backend's JS-side
-//! marshalling (`crates/perry-ui-macos/src/drag_drop.rs`):
-//!
-//! * Drop destination: a `GtkDropTarget` accepting `String` / `GdkFileList` /
-//!   `GFile` / uri-list types is attached to the widget. The `"drop"` signal
-//!   reads the dropped `GValue`, builds a `{ text?, files?, urls? }` object,
-//!   and invokes the registered callback. A plain string that parses as a
-//!   `file://` / `http(s)://` URI is routed to `files` / `urls` respectively,
-//!   matching the AppKit behavior where the pasteboard carries typed reps.
-//!
-//! * Drag source: a `GtkDragSource` is attached and its `"prepare"` signal
-//!   calls whichever `widgetSetDrag*` provider closures were registered at
-//!   drag-start time, building a `GdkContentProvider` from the returned
-//!   strings (text -> `String`, file -> `GFile`, url -> uri string). Multiple
-//!   `widgetSetDrag*` calls on one widget are unioned via a single
-//!   `ContentProvider::new_union`.
-//!
-//! State lives in thread-local side tables keyed by widget handle (the GTK
-//! objects are not `Send`/`Sync` and run on the GTK main loop, exactly like
-//! the per-widget callback tables in `widgets/button.rs`).
-//!
-//! NOTE: this module is **compile-unverified in this environment and in PR
-//! CI** — the cross-host UI crates (including `perry-ui-gtk4`) are not built by
-//! `cargo test` on macOS and are excluded from PR CI; there are no GTK4 system
-//! libraries / pkg-config here. It needs a Linux/GTK build and manual testing
-//! to confirm the `GdkContentProvider` / `GdkFileList` / `GValue` round-trips.
+//! A dropped string that is a `file://` or an `http(s)://` address counts as a file or a URL, as
+//! on the systems that give each its own type.
 
 use gtk4::gdk;
 use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{DragSource, DropTarget};
-use perry_ui::drag_drop::Dropped;
-
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-
-thread_local! {
-    /// Drop callback (NaN-boxed closure) per droppable widget handle.
-    static DROP_CB: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    /// Drag-source providers (NaN-boxed closures) per source widget handle.
-    static DRAG_TEXT: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static DRAG_FILE: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    static DRAG_URL: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-    /// Widgets that already have a `GtkDragSource` attached, so repeated
-    /// `widgetSetDrag*` calls add to the side tables instead of stacking
-    /// controllers.
-    static DRAG_SOURCE_ATTACHED: RefCell<HashMap<i64, ()>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_gtk4_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for callbacks in [&DROP_CB, &DRAG_TEXT, &DRAG_FILE, &DRAG_URL] {
-        callbacks.with(|callbacks| {
-            for callback in callbacks.borrow_mut().values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-}
+use perry_ui::drag_drop::{self, Dropped, Offer};
 
 // --- drop destination --------------------------------------------------------
 
@@ -109,11 +51,6 @@ fn classify_text(s: &str) -> DroppedText {
 /// the registered drop callback. Runs on the GTK main loop inside the `"drop"`
 /// signal handler.
 fn deliver_drop(handle: i64, value: &glib::Value) {
-    let cb = match DROP_CB.with(|m| m.borrow().get(&handle).copied()) {
-        Some(cb) => cb,
-        None => return,
-    };
-
     let mut dropped = Dropped::default();
 
     // `GdkFileList` (multi-file drag) — preferred file representation.
@@ -143,7 +80,7 @@ fn deliver_drop(handle: i64, value: &glib::Value) {
         }
     }
 
-    dropped.deliver(cb);
+    drag_drop::deliver(handle, &dropped);
 }
 
 // --- drag source -------------------------------------------------------------
@@ -152,124 +89,54 @@ fn deliver_drop(handle: i64, value: &glib::Value) {
 /// `handle`, calling each provider closure at drag-start time. Returns `None`
 /// when nothing was produced (the drag is then cancelled by GTK).
 fn build_content_provider(handle: i64) -> Option<gdk::ContentProvider> {
-    let mut providers: Vec<gdk::ContentProvider> = Vec::new();
-
-    unsafe {
-        if let Some(cb) = DRAG_TEXT.with(|m| m.borrow().get(&handle).copied()) {
-            if let Some(s) = perry_ui::js::call_for_string(cb) {
-                let v = s.to_value();
-                providers.push(gdk::ContentProvider::for_value(&v));
-            }
-        }
-        if let Some(cb) = DRAG_FILE.with(|m| m.borrow().get(&handle).copied()) {
-            if let Some(path) = perry_ui::js::call_for_string(cb) {
-                let file = gio::File::for_path(&path);
-                let v = file.to_value();
-                providers.push(gdk::ContentProvider::for_value(&v));
-            }
-        }
-        if let Some(cb) = DRAG_URL.with(|m| m.borrow().get(&handle).copied()) {
-            if let Some(s) = perry_ui::js::call_for_string(cb) {
-                // A web URL is carried as a plain string so text-accepting
-                // targets (browsers, editors, address bars) take it; GTK has
-                // no distinct "url" content type the way AppKit's pasteboard
-                // does, so the string representation is the portable choice.
-                let v = s.to_value();
-                providers.push(gdk::ContentProvider::for_value(&v));
-            }
-        }
-    }
-
-    match providers.len() {
-        0 => None,
-        1 => providers.into_iter().next(),
-        _ => Some(gdk::ContentProvider::new_union(&providers)),
-    }
+    let dragged = drag_drop::dragged(handle)?;
+    let file = dragged.file.map(gio::File::for_path);
+    // GTK has no type for a web address, and a text goes to browsers and editors.
+    let values = [
+        dragged.text.map(|text| text.to_value()),
+        file.map(|file| file.to_value()),
+        dragged.url.map(|url| url.to_value()),
+    ];
+    let providers: Vec<_> = values
+        .iter()
+        .flatten()
+        .map(gdk::ContentProvider::for_value)
+        .collect();
+    Some(gdk::ContentProvider::new_union(&providers))
 }
 
-/// Attach a single `GtkDragSource` to `widget` whose `"prepare"` handler builds
-/// content from the registered providers. Idempotent per handle.
-fn ensure_drag_source(handle: i64, widget: &gtk4::Widget) {
-    let already = DRAG_SOURCE_ATTACHED.with(|m| m.borrow().contains_key(&handle));
-    if already {
-        return;
-    }
-    DRAG_SOURCE_ATTACHED.with(|m| {
-        m.borrow_mut().insert(handle, ());
-    });
+// --- registration ------------------------------------------------------------
 
-    let source = DragSource::new();
-    source.set_actions(gdk::DragAction::COPY);
-    source.connect_prepare(move |_src, _x, _y| build_content_provider(handle));
-    widget.add_controller(source);
-}
+perry_ui::export_drag_drop!(crate::drag_drop);
 
-// --- FFI ---------------------------------------------------------------------
-
-/// Register `widget` as a drop destination. `callback` (a NaN-boxed closure)
-/// is invoked with a `{ text?, files?, urls? }` object describing the payload
-/// when text, files, or URLs are dropped onto the widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
-    if callback.to_bits() == TAG_UNDEFINED {
-        return;
-    }
-    let Some(w) = crate::widgets::get_widget(widget) else {
+pub fn on_drop(widget: i64, callback: f64) {
+    let Some(view) = crate::widgets::get_widget(widget) else {
         return;
     };
-    DROP_CB.with(|m| {
-        m.borrow_mut().insert(widget, callback);
-    });
-
-    // Accept files (GdkFileList / GFile), plain text, and uri-list strings.
-    let drop_target = DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
-    drop_target.set_types(&[
+    if !drag_drop::accept(widget, callback) {
+        return;
+    }
+    let target = DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
+    target.set_types(&[
         gdk::FileList::static_type(),
         gio::File::static_type(),
         String::static_type(),
     ]);
-    drop_target.connect_drop(move |_target, value, _x, _y| {
+    target.connect_drop(move |_, value, _, _| {
         deliver_drop(widget, value);
         true
     });
-    w.add_controller(drop_target);
+    view.add_controller(target);
 }
 
-/// Register `widget` as a drag source offering plain text. `provider` (a
-/// NaN-boxed closure) returns the text payload when a drag begins.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
-    let Some(w) = crate::widgets::get_widget(widget) else {
+pub fn offer(widget: i64, offer: Offer, provider: f64) {
+    let Some(view) = crate::widgets::get_widget(widget) else {
         return;
     };
-    DRAG_TEXT.with(|m| {
-        m.borrow_mut().insert(widget, provider);
-    });
-    ensure_drag_source(widget, &w);
-}
-
-/// Register `widget` as a drag source offering a file. `provider` returns the
-/// absolute path of the file to carry.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
-    let Some(w) = crate::widgets::get_widget(widget) else {
-        return;
-    };
-    DRAG_FILE.with(|m| {
-        m.borrow_mut().insert(widget, provider);
-    });
-    ensure_drag_source(widget, &w);
-}
-
-/// Register `widget` as a drag source offering a web URL. `provider` returns
-/// the URL string to carry.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
-    let Some(w) = crate::widgets::get_widget(widget) else {
-        return;
-    };
-    DRAG_URL.with(|m| {
-        m.borrow_mut().insert(widget, provider);
-    });
-    ensure_drag_source(widget, &w);
+    if drag_drop::offer(widget, offer, provider) {
+        let source = DragSource::new();
+        source.set_actions(gdk::DragAction::COPY);
+        source.connect_prepare(move |_, _, _| build_content_provider(widget));
+        view.add_controller(source);
+    }
 }

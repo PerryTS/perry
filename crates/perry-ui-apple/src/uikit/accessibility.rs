@@ -1,6 +1,7 @@
 //! VoiceOver properties: role, value, hint, hidden, identifier, announcements.
 
 use super::*;
+use crate::widgets::accessibility as shared;
 use objc2::msg_send;
 use objc2::rc::Weak;
 use objc2_foundation::NSString;
@@ -73,18 +74,14 @@ pub fn set_role(handle: i64, role: &str) {
 }
 
 pub fn set_value(handle: i64, text: &str) {
-    let Some(view) = target(handle) else { return };
-    let text = NSString::from_str(text);
-    unsafe {
-        let _: () = msg_send![&*view, setAccessibilityValue: &*text];
+    if let Some(view) = target(handle) {
+        shared::set_value(&view, text);
     }
 }
 
 pub fn set_hint(handle: i64, text: &str) {
-    let Some(view) = target(handle) else { return };
-    let text = NSString::from_str(text);
-    unsafe {
-        let _: () = msg_send![&*view, setAccessibilityHint: &*text];
+    if let Some(view) = target(handle) {
+        shared::set_hint(&view, text);
     }
 }
 
@@ -99,10 +96,8 @@ pub fn set_hidden(handle: i64, hidden: bool) {
 }
 
 pub fn set_identifier(handle: i64, id: &str) {
-    let Some(view) = target(handle) else { return };
-    let id = NSString::from_str(id);
-    unsafe {
-        let _: () = msg_send![&*view, setAccessibilityIdentifier: &*id];
+    if let Some(view) = target(handle) {
+        shared::set_identifier(&view, id);
     }
 }
 

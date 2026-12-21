@@ -184,5 +184,6 @@ pub(in crate::stmt::loops) fn lower_numeric_bulk_fill_loop(
     if let Some(i32_slot) = ctx.i32_counter_slots.get(&matched.counter_id).cloned() {
         ctx.block().store(I32, &bound_i32, &i32_slot);
     }
+    crate::expr::int64_local::store_int(ctx, matched.counter_id, I32, &bound_i32);
     Ok(true)
 }

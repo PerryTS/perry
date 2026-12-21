@@ -126,6 +126,10 @@ macro_rules! cteval_callee {
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]
 pub mod per_test_global;
+/// The realm declaration guard, for this crate's tests and for test crates
+/// that link providers of its hooks.
+#[cfg(any(test, feature = "declaration-guard"))]
+pub mod declaration_guard;
 #[cfg(test)]
 pub(crate) mod test_isolation;
 
@@ -148,6 +152,14 @@ pub mod alloc_census;
     not(feature = "alloc-census")
 ))]
 mod alloc_tls_tests;
+#[cfg(all(
+    test,
+    target_pointer_width = "64",
+    feature = "alloc-mimalloc",
+    not(feature = "alloc-census"),
+    not(sanitize = "address")
+))]
+mod alloc_arena_tests;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
 /// under an external GC host, Perry's own GC census (which dumps it) never runs.
 /// Returns 1 when the census is compiled in (it then appends one document if
@@ -579,35 +591,6 @@ pub use value::{
     js_set_native_zlib_dispatch, js_set_new_from_handle_v8,
 };
 
-// Extension pump registration — allows extensions to register pump functions
-// that run on each timer tick without hard-link dependencies.
-mod ext_pump {
-    use std::ptr::null_mut;
-    use std::sync::atomic::{AtomicPtr, Ordering};
-
-    static EXT_PUMP_FN: AtomicPtr<()> = AtomicPtr::new(null_mut());
-
-    /// Register an extension's process_pending function pointer.
-    /// Called by extensions during initialization.
-    #[unsafe(no_mangle)]
-    pub extern "C" fn js_register_ext_pump(f: extern "C" fn() -> i32) {
-        EXT_PUMP_FN.store(f as *mut (), Ordering::Release);
-    }
-
-    /// Run the registered extension pump if available. Safe to call even if no
-    /// extension is linked (no-op in that case).
-    #[unsafe(no_mangle)]
-    pub extern "C" fn js_run_ext_pump() {
-        let f = EXT_PUMP_FN.load(Ordering::Acquire);
-        if !f.is_null() {
-            unsafe {
-                let func: extern "C" fn() -> i32 = std::mem::transmute(f);
-                func();
-            }
-        }
-    }
-}
-
 // Stdlib pump registration — allows perry-ui-macos pump timer to call
 // js_stdlib_process_pending without a hard link dependency on perry-stdlib.
 pub(crate) mod stdlib_pump {
@@ -840,6 +823,12 @@ pub(crate) mod stdlib_pump {
                 pumps.push(f);
             }
         }
+    }
+
+    /// The same registration under the name that extensions outside of this repository call.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_register_ext_pump(f: extern "C" fn() -> i32) {
+        js_register_aux_pump(f);
     }
 
     /// Register an auxiliary pump that drains only the calling agent's events
@@ -1578,15 +1567,22 @@ mod interp_proto_guard;
 mod family_never;
 pub(crate) mod proto_key_guard;
 
-/// The Rust stack for a diagnostic report. wasm32 has no unwinder, and naming
-/// `Backtrace` there still links the symbol demangler into every module; the
-/// wasm arm is the text std prints for a backtrace it cannot capture.
-#[cfg(not(target_family = "wasm"))]
+/// The native stack for a diagnostic report. std's `Backtrace` has no
+/// symbolizer in this workspace's std on unix (`.cargo/config.toml`), so it
+/// prints `<unknown>` for every frame there, and its capture and formatting
+/// code is linked into every program.
+#[cfg(unix)]
+pub(crate) use error::native_stack as diagnostic_backtrace;
+
+/// Windows: std symbolizes through dbghelp.
+#[cfg(not(any(unix, target_family = "wasm")))]
 #[inline(always)]
 pub(crate) fn diagnostic_backtrace() -> std::backtrace::Backtrace {
     std::backtrace::Backtrace::force_capture()
 }
 
+/// wasm32 has no unwinder; this is the text std prints for a backtrace it
+/// cannot capture.
 #[cfg(target_family = "wasm")]
 pub(crate) fn diagnostic_backtrace() -> &'static str {
     "unsupported backtrace"

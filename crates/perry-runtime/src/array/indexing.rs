@@ -1220,6 +1220,9 @@ pub(crate) unsafe fn try_strict_dense_number_store(
     {
         return None;
     }
+    // An UNKNOWN (tag-scanned) layout may hold a pointer in this slot: log the
+    // word the store drops (SATB) while a cycle marks; one byte load otherwise.
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(POINTER_FREE): a number never holds a heap pointer, and
     // the receiver's layout was proved pointer-free or tag-scanned above.
     ptr::write(slot, store_bits);

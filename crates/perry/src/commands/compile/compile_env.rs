@@ -7,6 +7,7 @@
 /// The object key hashes the tools PATH resolves to instead of PATH itself
 /// (`object_cache::compute_object_cache_key`).
 pub(super) const COMPILE_ENV_VARS: &[&str] = &[
+    "PERRY_BS3_OWNER",
     "ANDROID_NDK_HOME",
     "DYLD_LIBRARY_PATH",
     "HARMONYOS_SDK_HOME",
@@ -46,6 +47,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_CODEGEN_UNIT_LOCALITY",
     "PERRY_CODEGEN_UNIT_SIZE",
     "PERRY_COLD_PATHS",
+    "PERRY_COLD_ARM_SABOTAGE",
     "PERRY_COLLECTION_RECEIVER_TESTS",
     "PERRY_COLLECTION_UNFOLDED_TESTS",
     "PERRY_CONCAT_SITE_CACHE",
@@ -140,6 +142,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_FROMARGS",
     "PERRY_FACTS_GENERATOR_SOURCES",
     "PERRY_FACTS_GIVENOP",
+    "PERRY_FACTS_GUARD_BACKEDGE",
     "PERRY_FACTS_GUARD_PRESENCE",
     "PERRY_FACTS_GUARD_RANGES",
     "PERRY_FACTS_GUARD_REGIONS",
@@ -161,6 +164,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_LAZYDST",
     "PERRY_FACTS_LEAVING_WRITES",
     "PERRY_FACTS_LEDGER_DROP",
+    "PERRY_FACTS_LEN_U32",
     "PERRY_FACTS_LITACCKEY",
     "PERRY_FACTS_LITERAL_STRINGS",
     "PERRY_FACTS_LITPOS",
@@ -169,6 +173,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_MAP_VALUES",
     "PERRY_FACTS_MAX_PTS",
     "PERRY_FACTS_MAX_WORK",
+    "PERRY_FACTS_MODE",
     "PERRY_FACTS_NAMED_LENGTHS",
     "PERRY_FACTS_NATIVE_EXTERN",
     "PERRY_FACTS_NEWTFN",
@@ -200,6 +205,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_RXMATCHALL",
     "PERRY_FACTS_SABOTAGE",
     "PERRY_FACTS_SITE_ARGS",
+    "PERRY_FACTS_SITE_ARR_REPS",
     "PERRY_FACTS_SLICE_BIRTHS",
     "PERRY_FACTS_SPAWN",
     "PERRY_FACTS_STDOUTCHAIN",
@@ -208,6 +214,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_STOP_SOLVE",
     "PERRY_FACTS_STRING_CALL",
     "PERRY_FACTS_STRRX",
+    "PERRY_FACTS_SUM_GUARD",
     "PERRY_FACTS_SUPPRESS_BIRTH",
     "PERRY_FACTS_SYMCHAIN",
     "PERRY_FACTS_SYMDEF",
@@ -217,6 +224,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_TYPED_ARRAY_SITES",
     "PERRY_FACTS_TYPED_SIGNATURES",
     "PERRY_FACTS_TYPEOF_CALL",
+    "PERRY_FACTS_TYPEOF_KINDS",
     "PERRY_FACTS_TYPEOF_OBJECT",
     "PERRY_FACTS_U8OWN",
     "PERRY_FACTS_URLFRESH",
@@ -226,6 +234,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_WEBS_SABOTAGE",
     "PERRY_FACTS_WIDEN",
     "PERRY_FACTS_WIDE_KEYS",
+    "PERRY_FACTS_WIDE_RUNGS",
     "PERRY_FACTS_WORKERVAL",
     "PERRY_FACTS_WRAPPROTO",
     "PERRY_FACTS_WRAP_GETTER",
@@ -273,6 +282,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_INLINE_PURE_ARGS",
     "PERRY_INT32_OPERANDS",
     "PERRY_INT32_SHADOWS",
+    "PERRY_INT_CMP_SABOTAGE",
     "PERRY_INT_PRODUCTS",
     "PERRY_INT_RANGE_EXACT",
     "PERRY_INT_VALUED_LOCALS",
@@ -408,6 +418,8 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_STORE_CENSUS",
     "PERRY_STRING_INIT_CHUNK_SIZE",
     "PERRY_TARGET_CPU",
+    "PERRY_TA_HOLD",
+    "PERRY_TA_HOLD_SABOTAGE",
     "PERRY_TA_PARAM_F64_READ",
     "PERRY_TRANSITION_IC_PROBE",
     "PERRY_TREE_SHAKE",
@@ -449,7 +461,11 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
 /// Some("") denotes a present empty value (var_os presence gates distinguish it).
 pub(super) fn compile_env_value(name: &str) -> Option<String> {
     use std::fmt::Write;
-    std::env::var_os(name).map(|value| {
+    let value = match name {
+        "PERRY_BS3_OWNER" => perry_hir::bs3_owner().then(|| std::ffi::OsString::from("1")),
+        _ => std::env::var_os(name),
+    };
+    value.map(|value| {
         let bytes = value.as_encoded_bytes();
         let mut encoded = String::with_capacity(bytes.len() * 2);
         for byte in bytes {
@@ -482,6 +498,8 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ("PERRY_FACTS_STOP_ON_TOP", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
     ("PERRY_FACTS_STOP_ON_TOP_CLASS", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
     ("PERRY_FACTS_STOP_ON_TOP_SKIP", "Facts-solver diagnostic: prints one ⊤-creation block to stderr and exits the process; no lowering decision or emitted byte depends on it."),
+    ("PERRY_FACTS_STOP_AT_UNKNOWN", "Facts-solver diagnostic: prints the n-th unknown seed to stderr and exits the process; no lowering decision or emitted byte depends on it."),
+    ("PERRY_FACTS_UNKNOWN_SEEDS", "Facts-solver diagnostic: lists the unknown seeds on stderr; no lowering decision or emitted byte depends on it."),
     ("PERRY_HIRPOS_SAMPLE", "Facts-solver diagnostic print only, read under PERRY_FACTS_STOP_ON_TOP; stderr output, no emitted byte depends on it."),
     ("PERRY_FACTS_ARR_WHY", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
     ("PERRY_FACTS_FORIN_PATH_COUNT", "Facts-solver diagnostic print or check only; stderr or dump output, no lowering decision or emitted byte depends on it."),
@@ -1046,6 +1064,18 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_ZERO_SIGN_WHY",
         "Prints why one node's zero sign is unknown; the trace reads the solved facts and changes none.",
+    ),
+    (
+        "PERRY_FACTS_ZERO_ABSORB_WHY",
+        "Prints each zero-sign absorb claim's pairs; the trace reads the solved facts and changes none.",
+    ),
+    (
+        "PERRY_VERIFY_ZERO_SIGN_REPORT",
+        "Prints the zero-sign claim totals of a verify build to stderr; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_TA_HOLD_DIAG",
+        "Prints the held typed-array verdicts to stderr; no emitted instructions depend on the report.",
     ),
     (
         "PERRY_METHOD_SITE_DIAG",

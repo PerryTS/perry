@@ -38,10 +38,10 @@ impl<'a> Gen<'a> {
         let modules = self.modules.clone();
         // RPG1b: the once closures and the evaluation order (`derive`'s
         // ordered writers).
-        self.once_ids = modules
+        (self.once_ids, self.exports_keys) = modules
             .iter()
-            .map(|(_, m)| once::once_closures(m))
-            .collect();
+            .map(|(_, m)| once::once_closures(m, !self.exportskey_sabotage))
+            .unzip();
         // Rule ONCE: the declared functions are registered already
         // (`Gen::new`); closures take theirs in `register_fn`.
         for mi in 0..self.once_ids.len() {
@@ -167,7 +167,7 @@ impl<'a> Gen<'a> {
         }
         for mi in 0..modules.len() {
             // Over a bound: the program gets no facts; stop generating.
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
             let mi = mi as u32;
@@ -187,7 +187,7 @@ impl<'a> Gen<'a> {
                 continue;
             }
             self.walk_module(mi, init_fn);
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
         }
@@ -493,6 +493,7 @@ impl<'a> Gen<'a> {
         let fx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f: init_fn,
             this,
@@ -539,14 +540,14 @@ impl<'a> Gen<'a> {
             }
         }
         for f in self.functions_of(mi as usize) {
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
             let fxi = self.mods[mi as usize].funcs[&f.id];
             self.walk_fn(mi, fxi, f, None, None);
         }
         for c in self.classes_of(mi as usize) {
-            if self.m.aborted {
+            if self.m.past_work_bound() || self.m.aborted {
                 return;
             }
             self.walk_class(mi, c, &fx);

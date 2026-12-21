@@ -178,7 +178,7 @@ pub(super) fn try_lower_private_method_call(
         // template's own compiled body, which nothing can replace, so it is
         // called directly; otherwise the runtime resolves the evaluation's.
         let direct_idx = ctx.new_block("pmcall.direct");
-        let slow_idx = ctx.new_block("pmcall.runtime");
+        let slow_idx = ctx.new_cold_block("pmcall.runtime");
         let join_idx = ctx.new_block("pmcall.join");
         let direct_l = ctx.block_label(direct_idx);
         let slow_l = ctx.block_label(slow_idx);

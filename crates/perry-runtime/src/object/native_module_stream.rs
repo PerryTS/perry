@@ -81,12 +81,9 @@ pub(crate) fn attach_stream_legacy_prototype(constructor_value: f64) {
     for &name in STREAM_MODULE_EXPORT_KEYS {
         let value = match name {
             "Stream" => constructor.get_nanbox_f64(),
-            // The cached `stream/promises` namespace — the object
-            // `require('stream/promises')` and `import * as` hand out.
-            "promises" => {
-                let module = "stream/promises";
-                super::js_create_native_module_namespace(module.as_ptr(), module.len())
-            }
+            // The constructor and the named export share the CommonJS
+            // object, including its registry-backed pipeline and finished.
+            "promises" => crate::node_submodules::commonjs_value("stream_promises"),
             _ => super::native_module::stream_export_value(name),
         };
         if JSValue::from_bits(value.to_bits()).is_undefined() {

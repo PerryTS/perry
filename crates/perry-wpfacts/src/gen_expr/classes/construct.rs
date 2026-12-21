@@ -59,7 +59,31 @@ impl<'a> Gen<'a> {
                 };
                 self.new_array_elem =
                     class_name == "Array" && args.len() == 1 && never_number(&args[0]);
+                let mi = fx.module as usize;
+                if self
+                    .exports_keys
+                    .get(mi)
+                    .is_some_and(|x| x.literals.contains(&(e as *const Expr as usize)))
+                {
+                    if let Some(&tm) = self.mods[mi].classes.get(class_name) {
+                        self.m.exports_tmpls.insert(tm);
+                    }
+                }
+                // R-DV-READONLY: `new DataView(x.buffer, ..)` (`dv_watch`):
+                // `new_builtin` takes the read node when the callee is the
+                // intrinsic by name.
+                self.dv_buf_arg = match args.first() {
+                    Some(Expr::PropertyGet {
+                        property,
+                        byte_offset,
+                        ..
+                    }) if class_name == "DataView" && property == "buffer" && caps > 0 => {
+                        a.first().map(|&n| (n, *byte_offset))
+                    }
+                    _ => None,
+                };
                 let born = self.new_named(fx, class_name, a, vec![]);
+                self.dv_buf_arg = None;
                 self.new_array_elem = false;
                 if let Some(x) = x {
                     self.m.edge(born, x);

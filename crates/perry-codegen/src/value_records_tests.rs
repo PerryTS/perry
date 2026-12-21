@@ -248,7 +248,8 @@ fn with_signature(
                 FactsRep::F64
             },
             this_class: None,
-            zero_ok: false,
+            zero_tol: Vec::new(),
+            ret_zero_tol: false,
             record_params: params.iter().map(|p| p.map(rec)).collect(),
             record_ret: ret.map(rec),
         },

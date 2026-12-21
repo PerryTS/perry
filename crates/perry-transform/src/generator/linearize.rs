@@ -212,9 +212,10 @@ fn delegate_result_object_check(result_id: LocalId, byte_offset: u32) -> Vec<Stm
     };
     vec![Stmt::If {
         condition: not_object,
-        then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(
-            "Iterator result is not an object".to_string(),
-        ))))],
+        then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
+            Box::new(Expr::String("Iterator result is not an object".to_string())),
+            0,
+        ))],
         else_branch: None,
     }]
 }
@@ -684,6 +685,46 @@ fn normalize_loop_header_stmts(stmts: &mut Vec<Stmt>, next_local_id: &mut u32) {
     hoist_yields_in_stmts(stmts, next_local_id);
     if linearize_async_generator() {
         super::lower::await_async_generator_yield_operands(stmts, next_local_id);
+    }
+}
+
+/// A plain-async yield suspends at exactly one continuation. Pair it before
+/// hoisting rewrites the receiving declaration. Allocate outside the frame's
+/// extra-local range: these IDs name facts, never runtime storage.
+pub(super) fn pair_await_sites(states: &mut [State], sent: LocalId, next_id: &mut u32) {
+    for index in 0..states.len() {
+        let StateExit::Yield {
+            value, next_state, ..
+        } = &mut states[index].exit
+        else {
+            continue;
+        };
+        let site = alloc_local(next_id);
+        let target = *next_state;
+        *value = Expr::AwaitSite {
+            site,
+            resume: false,
+            value: Box::new(std::mem::replace(value, Expr::Undefined)),
+        };
+        let continuation = &mut states[target as usize];
+        assert_eq!(continuation.num, target);
+        let read = Expr::AwaitSite {
+            site,
+            resume: true,
+            value: Box::new(Expr::LocalGet(sent)),
+        };
+        // Linearize emits a declaration, a return of make_iter_result,
+        // or a discarded result (which still has a verification point).
+        let body = &mut continuation.body;
+        let result = match body.first_mut() {
+            Some(Stmt::Let { init, .. }) => init.as_mut(),
+            Some(Stmt::Return(Some(Expr::Object(fields)), _)) => fields.first_mut().map(|(_, v)| v),
+            _ => None,
+        };
+        match result {
+            Some(v) if matches!(&*v, Expr::LocalGet(id) if *id == sent) => *v = read,
+            _ => body.insert(0, Stmt::Expr(read)),
+        }
     }
 }
 

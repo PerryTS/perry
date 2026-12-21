@@ -11,20 +11,20 @@ const PASSPHRASE: &str =
 
 /// node's argument validation: the bundle bytes and the passphrase (`''`
 /// when omitted).
-unsafe fn validated_arguments(bundle: f64, options: f64) -> (Vec<u8>, Vec<u8>) {
+unsafe fn validated_arguments(bundle: f64, options: f64) -> (Vec<u8>, Zeroizing<Vec<u8>>) {
     let Some(der) = buffer_source_bytes(bundle) else {
         perry_runtime::validators::throw_invalid_arg_type("bundle", BUNDLE, bundle);
     };
     if JSValue::from_bits(options.to_bits()).is_undefined() {
-        return (der, Vec::new());
+        return (der, Zeroizing::default());
     }
     perry_runtime::validators::validate_object(options, "options");
     let passphrase = match object_field_bits(options.to_bits(), b"passphrase") {
-        None => Vec::new(),
-        Some(bits) if JSValue::from_bits(bits).is_undefined() => Vec::new(),
+        None => Zeroizing::default(),
+        Some(bits) if JSValue::from_bits(bits).is_undefined() => Zeroizing::default(),
         Some(bits) => {
             let value = f64::from_bits(bits);
-            let bytes = match string_from_jsvalue(bits) {
+            let bytes = Zeroizing::new(match string_from_jsvalue(bits) {
                 Some(text) => text.into_bytes(),
                 None => buffer_source_bytes(value).unwrap_or_else(|| {
                     perry_runtime::validators::throw_invalid_arg_type(
@@ -33,7 +33,7 @@ unsafe fn validated_arguments(bundle: f64, options: f64) -> (Vec<u8>, Vec<u8>) {
                         value,
                     )
                 }),
-            };
+            });
             // OpenSSL reads the passphrase as a C string.
             if bytes.contains(&0) {
                 perry_runtime::validators::throw_invalid_arg_value(
@@ -52,7 +52,7 @@ unsafe fn validated_arguments(bundle: f64, options: f64) -> (Vec<u8>, Vec<u8>) {
 /// are built from: the private key as the string `createPrivateKey` returns
 /// for it, the certificates as DER.
 struct Parts {
-    private_key: Option<String>,
+    private_key: Option<Zeroizing<String>>,
     certificate_der: Option<Vec<u8>>,
     additional_der: Vec<Vec<u8>>,
 }
@@ -71,6 +71,7 @@ use openssl_backend::parse;
 #[cfg(not(target_os = "wasi"))]
 mod openssl_backend {
     use super::Parts;
+    use crate::crypto::util::Zeroizing;
 
     unsafe extern "C" {
         fn ERR_peek_error() -> std::ffi::c_ulong;
@@ -90,27 +91,29 @@ mod openssl_backend {
 
     /// Ed25519 and X25519 keys use Perry's surrogate encodings; every other
     /// key its PKCS#8 PEM.
-    unsafe fn private_key_text(key: *mut ffi::EVP_PKEY) -> Option<String> {
+    unsafe fn private_key_text(key: *mut ffi::EVP_PKEY) -> Option<Zeroizing<String>> {
         let id = ffi::EVP_PKEY_get_id(key);
         if id == ffi::EVP_PKEY_ED25519 || id == ffi::EVP_PKEY_X25519 {
-            let mut raw = [0u8; 32];
+            let mut raw = Zeroizing::new([0u8; 32]);
             let mut len = raw.len();
             if ffi::EVP_PKEY_get_raw_private_key(key, raw.as_mut_ptr(), &mut len) != 1 || len != 32
             {
                 return None;
             }
-            return Some(if id == ffi::EVP_PKEY_ED25519 {
+            return Some(Zeroizing::new(if id == ffi::EVP_PKEY_ED25519 {
                 crate::crypto::util::ed25519_private_surrogate(
                     &ed25519_dalek::SigningKey::from_bytes(&raw),
                 )
             } else {
                 crate::crypto::util::x25519_private_surrogate(&raw)
-            });
+            }));
         }
         private_key_pem(key)
     }
 
-    unsafe fn private_key_pem(key: *mut ffi::EVP_PKEY) -> Option<String> {
+    /// The PEM text is copied out of a memory BIO, whose `BUF_MEM_free`
+    /// already clears the OpenSSL-side buffer.
+    unsafe fn private_key_pem(key: *mut ffi::EVP_PKEY) -> Option<Zeroizing<String>> {
         let bio = ffi::BIO_new(ffi::BIO_s_mem());
         if bio.is_null() {
             return None;
@@ -128,8 +131,13 @@ mod openssl_backend {
         // BIO_get_mem_data: BIO_ctrl(bio, BIO_CTRL_INFO, 0, &data).
         let len = ffi::BIO_ctrl(bio, 3, 0, (&mut data as *mut *mut c_char).cast::<c_void>());
         let pem = (written == 1 && !data.is_null()).then(|| {
-            String::from_utf8_lossy(std::slice::from_raw_parts(data.cast::<u8>(), len as usize))
-                .into_owned()
+            Zeroizing::new(
+                String::from_utf8_lossy(std::slice::from_raw_parts(
+                    data.cast::<u8>(),
+                    len as usize,
+                ))
+                .into_owned(),
+            )
         });
         ffi::BIO_free_all(bio);
         pem
@@ -145,7 +153,10 @@ mod openssl_backend {
                 "ERR_CRYPTO_OPERATION_FAILED",
             );
         }
-        let mut pass = passphrase.to_vec();
+        // Sized for the terminator up front: a growing push would leave the
+        // first allocation behind uncleared.
+        let mut pass = Zeroizing::new(Vec::with_capacity(passphrase.len() + 1));
+        pass.extend_from_slice(passphrase);
         pass.push(0);
         let mut key: *mut ffi::EVP_PKEY = std::ptr::null_mut();
         let mut cert: *mut ffi::X509 = std::ptr::null_mut();
@@ -266,4 +277,16 @@ pub unsafe extern "C" fn js_crypto_parse_pkcs12(bundle: f64, options: f64) -> f6
         perry_runtime::value::js_nanbox_pointer(additional.get_raw_mut_ptr::<u8>() as i64),
     );
     nanbox_pointer(result.get_raw_mut_ptr())
+}
+
+#[cfg(test)]
+mod zeroize_tests {
+    use super::*;
+
+    /// #15740: the passphrase and the exported private key text clear on drop.
+    #[test]
+    fn passphrase_and_private_key_text_are_cleared_on_drop() {
+        let _: unsafe fn(f64, f64) -> (Vec<u8>, Zeroizing<Vec<u8>>) = validated_arguments;
+        let _: fn(&Parts) -> Option<&Zeroizing<String>> = |parts| parts.private_key.as_ref();
+    }
 }

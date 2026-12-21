@@ -15,11 +15,6 @@
 
 use super::*;
 
-/// `AsyncModule.status` in the runtime's `async_module.rs`: its byte offset
-/// and the value of a module whose evaluation finished.
-const STATUS_OFFSET: &str = "32";
-const EVALUATED: &str = "3";
-
 /// Defines the check and returns its name; `None` for a module that folded
 /// no read.
 ///
@@ -61,10 +56,11 @@ pub(super) fn define(
         let block = check.block_mut(current).unwrap();
         let unfinished = if has_tla {
             let record = block.call(I64, &format!("{owner}__async_record"), &[]);
-            let address = block.add(I64, &record, STATUS_OFFSET);
+            let offset = perry_abi::ASYNC_MODULE_STATUS_OFFSET.to_string();
+            let address = block.add(I64, &record, &offset);
             let status = block.inttoptr(I64, &address);
             let status = block.load(I64, &status);
-            block.icmp_ne(I64, &status, EVALUATED)
+            block.icmp_ne(I64, &status, &perry_abi::ASYNC_MODULE_EVALUATED.to_string())
         } else {
             let state = block.load(I8, &format!("@__perry_init_done_{owner}"));
             block.icmp_eq(I8, &state, "1")

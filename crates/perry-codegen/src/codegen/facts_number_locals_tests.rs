@@ -8,7 +8,7 @@ use crate::testing::root_slots::{function_slice, value_slot_binds};
 use crate::testing::NativeRootsPin;
 use crate::{compile_module, CompileOptions};
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
+use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
 
 fn param(id: u32) -> Param {
     Param {
@@ -86,11 +86,15 @@ fn module() -> Module {
 }
 
 fn ir_with(numbers: &[u32]) -> String {
+    ir_of(&module(), numbers)
+}
+
+fn ir_of(module: &Module, numbers: &[u32]) -> String {
     let mut facts = crate::codegen::ElisionFacts::default();
     facts.number_inputs.extend(numbers.iter().copied());
     String::from_utf8(
         compile_module(
-            &module(),
+            module,
             CompileOptions {
                 emit_ir_only: true,
                 is_entry_module: false,
@@ -163,4 +167,178 @@ fn a_partially_proven_operation_stays_guarded() {
         body.contains("@js_dynamic_string_or_number_add") || body.contains("guarded_add"),
         "`a + b` with an unproven `b` keeps its guard:\n{body}"
     );
+}
+
+fn function(name: &str, params: Vec<Param>, body: Vec<Stmt>) -> Function {
+    Function {
+        byte_offset: 0,
+        id: 1,
+        name: name.into(),
+        type_params: vec![],
+        params,
+        return_type: Type::Any,
+        body,
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: true,
+        captures: vec![],
+        decorators: vec![],
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    }
+}
+
+fn step(id: u32) -> Stmt {
+    Stmt::Expr(Expr::Update {
+        id,
+        op: UpdateOp::Increment,
+        prefix: false,
+    })
+}
+
+/// `walk(p, s) { while (p < s) p++; p = p + s; return p }`: `p` is written.
+fn written_body() -> Vec<Stmt> {
+    vec![
+        Stmt::While {
+            condition: Expr::Compare {
+                byte_offset: 0,
+                op: CompareOp::Lt,
+                left: Box::new(Expr::LocalGet(1)),
+                right: Box::new(Expr::LocalGet(2)),
+            },
+            body: vec![step(1)],
+        },
+        Stmt::Expr(Expr::LocalSet(
+            1,
+            Box::new(bin(BinaryOp::Add, Expr::LocalGet(1), Expr::LocalGet(2))),
+        )),
+        Stmt::Return(Some(Expr::LocalGet(1)), 0),
+    ]
+}
+
+fn written_ir(numbers: &[u32]) -> String {
+    let mut m = Module::new("facts_num.ts");
+    m.functions
+        .push(function("walk", vec![param(1), param(2)], written_body()));
+    ir_of(&m, numbers)
+}
+
+/// R-WRITTEN-PARAM: a parameter the body steps and assigns keeps the facts'
+/// Number proof: raw-double compare and step, no root slot.
+#[test]
+fn a_written_parameter_proven_number_is_a_raw_double_without_a_root_slot() {
+    let _pin = NativeRootsPin::shadow();
+    let ir = written_ir(&[1, 2]);
+    let body = function_slice(&ir, "perry_fn_facts_num_ts__walk");
+    assert_eq!(
+        dynamic_calls(body),
+        0,
+        "a proven written parameter needs no dynamic arm:\n{body}"
+    );
+    assert!(
+        !body.contains("update.num"),
+        "`p++` of a proven Number is one add:\n{body}"
+    );
+    assert_eq!(
+        value_slot_binds(body),
+        0,
+        "a proven written parameter never holds a pointer:\n{body}"
+    );
+}
+
+/// Without the fact (a caller may pass a string, or call short) the written
+/// parameter keeps its root slot and the guarded step.
+#[test]
+fn a_written_parameter_without_the_fact_keeps_its_root_slot() {
+    let _pin = NativeRootsPin::shadow();
+    let ir = written_ir(&[2]);
+    let body = function_slice(&ir, "perry_fn_facts_num_ts__walk");
+    assert!(
+        body.contains("update.num"),
+        "an unproven `p++` keeps ToNumeric:\n{body}"
+    );
+    assert!(
+        value_slot_binds(body) > 0,
+        "an unproven written parameter stays rooted:\n{body}"
+    );
+}
+
+fn written_set(params: &[Param], body: &[Stmt], boxed: &[u32], resumable: bool) -> Vec<u32> {
+    let mut facts = crate::codegen::ElisionFacts::default();
+    facts.number_inputs.extend([1, 2, 3]);
+    let boxed = boxed.iter().copied().collect();
+    let mut ids: Vec<u32> = crate::codegen::facts_number_locals::facts_number_written_params(
+        &facts, params, body, &boxed, resumable,
+    )
+    .into_iter()
+    .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// The shapes the rule leaves alone, each on the same body.
+#[test]
+fn written_parameter_set_admits_by_shape() {
+    let body = written_body();
+    let plain = [param(1), param(2)];
+    // Written and proven: `p`; `s` is only read and stays with the entry proof.
+    assert_eq!(written_set(&plain, &body, &[], false), vec![1]);
+    assert!(
+        crate::codegen::facts_number_locals::facts_number_params(
+            &{
+                let mut f = crate::codegen::ElisionFacts::default();
+                f.number_inputs.extend([1, 2]);
+                f
+            },
+            &plain,
+            &body,
+            &Default::default()
+        )
+        .into_iter()
+        .eq([2]),
+        "the unwritten set is unchanged"
+    );
+    // A cell (captured and written), a generator or async body.
+    assert!(written_set(&plain, &body, &[1], false).is_empty());
+    assert!(written_set(&plain, &body, &[], true).is_empty());
+    // Rest and default parameters.
+    let mut rest = param(1);
+    rest.is_rest = true;
+    assert!(written_set(&[rest, param(2)], &body, &[], false).is_empty());
+    let mut defaulted = param(1);
+    defaulted.default = Some(Expr::Integer(0));
+    assert!(written_set(&[defaulted, param(2)], &body, &[], false).is_empty());
+    // A sloppy body with a mapped `arguments` object: no parameter of it,
+    // aliased or not.
+    let mut arguments = param(3);
+    arguments.is_rest = true;
+    arguments.arguments_object = Some(perry_hir::ArgumentsObjectMeta {
+        strict: false,
+        simple_parameters: true,
+        mapped_parameter_ids: vec![(1, 2)],
+        restricted_callee: false,
+    });
+    assert!(written_set(&[param(1), param(2), arguments.clone()], &body, &[], false).is_empty());
+    // An unmapped (strict) `arguments` object aliases nothing.
+    arguments.arguments_object = Some(perry_hir::ArgumentsObjectMeta {
+        strict: true,
+        simple_parameters: true,
+        mapped_parameter_ids: vec![],
+        restricted_callee: true,
+    });
+    assert_eq!(
+        written_set(&[param(1), param(2), arguments], &body, &[], false),
+        vec![1]
+    );
+    // `var p` in the body declares the parameter again.
+    let mut redeclared = written_body();
+    redeclared.insert(0, let_(1, Expr::Integer(0)));
+    assert!(written_set(&plain, &redeclared, &[], false).is_empty());
+    // A destructuring parameter's hidden binding stays out by the filter,
+    // even on a body that writes it.
+    let mut pattern = param(1);
+    pattern.name = format!("{}0", perry_hir::OBJECT_PATTERN_PARAM_PREFIX);
+    assert!(written_set(&[pattern, param(2)], &body, &[], false).is_empty());
 }

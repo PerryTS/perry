@@ -55,7 +55,7 @@ pub(super) fn try_lower(
             if ctx.block().is_terminated() {
                 return Ok(stored.clone());
             }
-            let slow_idx = ctx.new_block("append.slow");
+            let slow_idx = ctx.new_cold_block("append.slow");
             let done_idx = ctx.new_block("append.done");
             let slow = ctx.block_label(slow_idx);
             let done = ctx.block_label(done_idx);
@@ -166,7 +166,7 @@ pub(super) fn try_lower(
                 // old or large source, and never collects, runs JavaScript or
                 // throws. Null takes the runtime append, as before.
                 let full_idx = ctx.new_block("append.full");
-                let call_idx = ctx.new_block("append.grow");
+                let call_idx = ctx.new_cold_block("append.grow");
                 let grown_idx = ctx.new_block("append.grown");
                 let full = ctx.block_label(full_idx);
                 let call = ctx.block_label(call_idx);

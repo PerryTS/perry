@@ -21,7 +21,7 @@ fn parts(array: *const crate::array::ArrayHeader) -> Vec<String> {
         .map(|i| {
             let bits = crate::array::js_array_get_f64(array, i).to_bits();
             let part = (bits & crate::value::POINTER_MASK) as *const StringHeader;
-            string_as_str(part).to_owned()
+            string_as_str(part).into_owned()
         })
         .collect()
 }

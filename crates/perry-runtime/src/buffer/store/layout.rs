@@ -400,19 +400,7 @@ crate::perry_thread_local! {
     /// usages: bitset matching WebCrypto usage names
     static CRYPTO_KEY_META_REGISTRY: RefCell<PtrHashMap<usize, CryptoKeyMeta>> =
         RefCell::new(new_ptr_hash_map());
-    /// String-backed asymmetric KeyObject surrogates returned by crypto
-    /// helpers. They intentionally keep PEM/internal-string storage so the
-    /// stdlib crypto routines can parse/read them directly, while runtime
-    /// property dispatch can expose Node's KeyObject metadata surface. A string
-    /// has no buffer brand to carry this; it goes when KeyObject becomes an
-    /// ordinary object (#11919).
-    static ASYMMETRIC_KEY_REGISTRY: RefCell<PtrHashMap<usize, (u8, u8)>> =
-        RefCell::new(new_ptr_hash_map());
 }
-
-use crate::registry_latch::RegistryLatch;
-
-static ASYMMETRIC_KEY_EVER_MARKED: RegistryLatch = RegistryLatch::new();
 
 #[inline]
 pub fn is_array_buffer(addr: usize) -> bool {
@@ -642,25 +630,6 @@ fn default_crypto_key_usages(algo: u8, kind: u8) -> u32 {
         (30..=32, 3) => ENCAPSULATE_BITS | ENCAPSULATE_KEY,
         _ => 0,
     }
-}
-
-/// `kind`: 1 public, 2 private. `asym_type`: 1 rsa, 2 ec (P-256), 3 ed25519,
-/// 4 x25519, 5 ec (P-384), 6 ec (P-521), 7/8/9 ML-KEM-512/768/1024,
-/// 10/11/12 ML-DSA-44/65/87.
-pub fn mark_as_asymmetric_key(addr: usize, kind: u8, asym_type: u8) {
-    // A non-byte-view brand revokes inline element admission (#10515).
-    ASYMMETRIC_KEY_EVER_MARKED.arm();
-    ASYMMETRIC_KEY_REGISTRY.with(|r| {
-        r.borrow_mut().insert(addr, (kind, asym_type));
-    });
-}
-
-#[inline]
-pub fn asymmetric_key_meta(addr: usize) -> Option<(u8, u8)> {
-    if ASYMMETRIC_KEY_EVER_MARKED.is_idle() {
-        return None;
-    }
-    ASYMMETRIC_KEY_REGISTRY.with(|r| r.borrow().get(&addr).copied())
 }
 
 /// Is `addr` Uint8Array-backed storage whose JS value is not a Node

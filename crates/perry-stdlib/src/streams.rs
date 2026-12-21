@@ -436,7 +436,6 @@ pub use self::strategy::{
     js_byte_length_queuing_strategy_new, js_count_queuing_strategy_new,
     js_streams_strategy_high_water_mark,
 };
-use self::strategy::{read_high_water_mark, read_queuing_strategy_size};
 
 pub(crate) use self::expando::stream_expando_get;
 #[cfg(test)]
@@ -863,13 +862,7 @@ fn readable_high_water_mark(hwm: f64, is_byte_stream: bool) -> f64 {
     }
 }
 
-/// `super(source)` of `class X extends ReadableStream`: `this` itself becomes
-/// the stream. 0 when `this` cannot carry it.
-fn attach_readable(this: f64, start_cb: i64, pull_cb: i64, cancel_cb: i64, hwm: f64) -> usize {
-    let data = ReadableStreamData::new(readable_high_water_mark(hwm, false), false);
-    attach_rs_to(this, data, [start_cb, pull_cb, cancel_cb, 0]).0
-}
-
+#[cfg(test)]
 fn alloc_writable(write_cb: i64, close_cb: i64, abort_cb: i64, hwm: f64) -> usize {
     alloc_writable_with_strategy(write_cb, close_cb, abort_cb, hwm, 0)
 }
@@ -881,10 +874,15 @@ fn alloc_writable_with_strategy(
     hwm: f64,
     strategy_size_cb: i64,
 ) -> usize {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let callbacks = [write_cb, close_cb, abort_cb, strategy_size_cb]
+        .map(|cb| scope.root_raw_mut_ptr(cb as *mut ClosureHeader));
     let id = next_stream_id();
-    let ready = internal_promise();
-    let closed = internal_promise();
-    js_promise_resolve(ready, f64::from_bits(TAG_UNDEFINED));
+    let ready = scope.root_raw_mut_ptr(internal_promise());
+    let closed = scope.root_raw_mut_ptr(internal_promise());
+    js_promise_resolve(ready.get_raw_mut_ptr(), f64::from_bits(TAG_UNDEFINED));
+    let [write_cb, close_cb, abort_cb, strategy_size_cb] =
+        callbacks.map(|cb| cb.get_raw_mut_ptr::<ClosureHeader>() as i64);
     let high_water_mark = if hwm.is_nan() || hwm <= 0.0 { 1.0 } else { hwm };
     insert_ws(
         WsRef(id),
@@ -894,8 +892,8 @@ fn alloc_writable_with_strategy(
             abort_cb,
             strategy_size_cb,
             high_water_mark,
-            ready,
-            closed,
+            ready.get_raw_mut_ptr(),
+            closed.get_raw_mut_ptr(),
         ),
     );
     id

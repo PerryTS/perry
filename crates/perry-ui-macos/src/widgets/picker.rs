@@ -1,11 +1,12 @@
 use objc2::rc::Retained;
 use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::{NSPopUpButton, NSView};
-use objc2_foundation::{MainThreadMarker, NSString};
+use objc2_foundation::MainThreadMarker;
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
-
-use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui_apple::callbacks::action::on_action;
+use perry_ui_apple::widgets::picker::selected;
+pub use perry_ui_apple::widgets::picker::{add_item, get_selected, set_selected};
 
 /// Create an NSPopUpButton (dropdown picker) with an onChange callback.
 /// `_label_ptr` is a StringHeader pointer (unused for NSPopUpButton title).
@@ -22,10 +23,9 @@ pub fn create(_label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
             ), pullsDown: false
         ];
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         on_action(&popup, move |popup| {
-            let index: i64 = unsafe { msg_send![popup, indexOfSelectedItem] };
-            changed.call("picker onChange", Some(index as f64));
+            changed.call(|| selected(popup) as f64);
         });
 
         let view: Retained<NSView> = Retained::cast_unchecked(popup);
@@ -43,31 +43,35 @@ pub fn create(_label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
     }
 }
 
-/// Add an item to the popup button's menu.
-pub fn add_item(handle: i64, title_ptr: *const u8) {
-    let title = unsafe { str_from_header(title_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_title = NSString::from_str(&title);
-        unsafe {
-            let _: () = msg_send![&*view, addItemWithTitle: &*ns_title];
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use objc2_app_kit::NSApplication;
 
-/// Set the selected item by index.
-pub fn set_selected(handle: i64, index: i64) {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let _: () = msg_send![&*view, selectItemAtIndex: index];
+    #[test]
+    fn the_index_follows_the_items_that_were_added() {
+        let mtm = MainThreadMarker::new().expect("tests run on the main thread");
+        let _app = NSApplication::sharedApplication(mtm);
+        let picker = create(std::ptr::null(), 0.0, 0);
+        assert_eq!(get_selected(picker), -1);
+        set_selected(picker, 2);
+        for title in ["a", "b", "a"] {
+            add_item(picker, perry_ffi::alloc_string(title).as_raw() as *const u8);
         }
-    }
-}
+        assert_eq!(get_selected(picker), 0);
+        set_selected(picker, 2);
+        assert_eq!(get_selected(picker), 2, "a repeated title is one more item");
+        let view = super::super::get_widget(picker).unwrap();
+        let popup = view.downcast_ref::<NSPopUpButton>().unwrap();
+        assert_eq!(popup.numberOfItems(), 3);
+        set_selected(picker, 3);
+        assert_eq!(get_selected(picker), 2, "there is no such item");
+        set_selected(picker, -1);
+        assert_eq!((get_selected(picker), get_selected(i64::MAX)), (-1, -1));
 
-/// Get the index of the currently selected item.
-pub fn get_selected(handle: i64) -> i64 {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe { msg_send![&*view, indexOfSelectedItem] }
-    } else {
-        -1
+        let spacer = crate::widgets::spacer::create();
+        add_item(spacer, std::ptr::null());
+        set_selected(spacer, -1);
+        assert_eq!(get_selected(spacer), -1, "another widget is not a picker");
     }
 }

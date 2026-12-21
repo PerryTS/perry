@@ -91,9 +91,10 @@ pub(super) fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: 
 }
 
 /// `value === undefined` — the spec check that gates a destructuring default
-/// (`[a = d]`, `{a = d}`). Distinct from `IsUndefinedOrBareNan`: a genuine NaN
-/// element/property must NOT trigger the default (`let [a = 1] = [NaN]` → NaN).
-pub(super) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
+/// (`[a = d]`, `{a = d}`) in declarations, parameters and assignments: only
+/// `undefined` takes the initializer, a NaN element/property keeps its value
+/// (`let [a = 1] = [NaN]` → NaN).
+pub(crate) fn is_strictly_undefined(value: Expr, byte_offset: u32) -> Expr {
     Expr::Compare {
         byte_offset,
         op: CompareOp::Eq,
@@ -587,19 +588,7 @@ pub(crate) fn lower_pattern_binding_into(
                     // this exact name qualifies, so a shadowing `let`/`const` or
                     // catch param (never in `var_hoisted_ids`) still gets a fresh
                     // binding.
-                    let reuse = {
-                        let hoisted = &ctx.var_hoisted_ids;
-                        ctx.locals
-                            .iter_named(&name)
-                            .find(|(_, (_, lid, _))| hoisted.contains(lid))
-                            .map(|(pos, (_, lid, _))| (pos, *lid))
-                    };
-                    if let Some((reuse_pos, lid)) = reuse {
-                        *ctx.locals.type_mut_at(reuse_pos) = ty.clone();
-                        lid
-                    } else {
-                        ctx.define_local(name.clone(), ty.clone())
-                    }
+                    ctx.var_declarator_target(&name, ty.clone())
                 }
                 // `let`/`const` destructuring leaf: always a fresh lexical
                 // binding so it shadows (never aliases) an outer hoisted `var`.

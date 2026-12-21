@@ -1,0 +1,1 @@
+- test(codegen): the provider tests compile with the `native-frontend-host` feature.

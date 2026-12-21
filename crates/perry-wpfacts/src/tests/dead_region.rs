@@ -617,17 +617,21 @@ console.log(transport({ targets: [{ target: "a" }], levels: { x: 1 }, dedupe: tr
     }
 }
 
-/// Left out: a test of a parameter, a local or a closure variable decides
-/// nothing (`bool_value::context_free`): its values differ per run and
+/// Left out: (A) and (B) take no test of a parameter, a local or a closure
+/// variable (`bool_value::context_free`): its values differ per run and
 /// closure context, and a per-run gate on the rest merged keyed require runs
 /// and per-context births (`require_literal_runs::keyed_run_*`,
-/// `decls::decls_filter_result_is_one_object_per_closure_context`).
+/// `decls::decls_filter_result_is_one_object_per_closure_context`). Such an
+/// arm is decided per run by the values of its operand (R-TYPEOF-STR with
+/// R-PRIM-EQ, `tests/typeof_str.rs`): here one call passes a value that may
+/// be anything, so the arm stays live; the rest after an exiting `if` on a
+/// parameter stays live whatever the parameter holds.
 #[test]
 fn a_parameter_test_leaves_its_regions_live() {
     runs(
         r#"
 function f(x: any) { if (typeof x === "function") { holder.hit = { h: 1 }; } }
-f({ a: 1 });
+f({ a: 1 }); f((globalThis as any)[process.argv[2]]());
 "#,
     );
     runs(

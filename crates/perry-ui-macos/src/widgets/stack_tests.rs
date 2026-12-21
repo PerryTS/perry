@@ -1,5 +1,5 @@
 use super::*;
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSLayoutAttribute, NSLayoutRelation};
 use objc2_foundation::MainThreadMarker;
 use perry_runtime as _;
 use std::cell::Cell;
@@ -84,15 +84,7 @@ fn stack_registry_preserves_moves_hidden_positions_and_cleanup() {
     add_child_at(other, b, 0);
     assert_children(parent, &[c, a]);
     assert_children(other, &[b]);
-    WIDTH_CONSTRAINTS.with(|constraints| {
-        let constraints = constraints.borrow();
-        let constraint = constraints.get(&b).unwrap();
-        let active: bool = unsafe { msg_send![&**constraint, isActive] };
-        assert!(
-            active,
-            "moving a child must not dispose its layout metadata"
-        );
-    });
+    assert_eq!(fixed(b, WIDTH), [80.0], "a moved child keeps its width");
     add_child_at(parent, b, -1);
     assert_children(parent, &[b, c, a]);
     assert_children(other, &[]);
@@ -123,13 +115,53 @@ fn stack_registry_preserves_moves_hidden_positions_and_cleanup() {
     clear_children(parent);
     assert_children(parent, &[]);
     PARENT_MAP.with(|parents| {
-        for handle in [a, b, nested, descendant] {
+        for handle in [a, b, nested] {
             assert!(!parents.borrow().contains_key(&handle));
         }
     });
-    WIDTH_CONSTRAINTS.with(|constraints| assert!(!constraints.borrow().contains_key(&b)));
-    HEIGHT_CONSTRAINTS.with(|constraints| assert!(!constraints.borrow().contains_key(&descendant)));
-    BG_COLOR_MAP.with(|colors| assert!(!colors.borrow().contains_key(&descendant)));
+
+    // A cleared child can be added again, so it keeps its size and its own children.
+    add_child(parent, b);
+    add_child(parent, nested);
+    remove_child(parent, nested);
+    add_child(parent, nested);
+    assert_children(parent, &[b, nested]);
+    assert_children(nested, &[descendant]);
+    assert_eq!(fixed(b, WIDTH), [80.0]);
+    assert_eq!(fixed(descendant, HEIGHT), [25.0]);
+    BG_COLOR_MAP.with(|colors| assert!(colors.borrow().contains_key(&descendant)));
+}
+
+#[test]
+fn a_widget_has_one_fixed_size() {
+    let mtm = MainThreadMarker::new().expect("panic-abort tests run on the process main thread");
+    let _app = NSApplication::sharedApplication(mtm);
+    let widget = spacer::create();
+    set_width(widget, 80.0);
+    set_height(widget, 20.0);
+    set_width(widget, 90.0);
+    set_height(widget, 30.0);
+    assert_eq!(fixed(widget, WIDTH), [90.0]);
+    assert_eq!(fixed(widget, HEIGHT), [30.0]);
+    set_max_width(widget, 200.0);
+    let left = fixed(widget, WIDTH);
+    assert!(left.is_empty(), "a maximum replaces the fixed width");
+}
+
+const WIDTH: NSLayoutAttribute = NSLayoutAttribute::Width;
+const HEIGHT: NSLayoutAttribute = NSLayoutAttribute::Height;
+
+/// The constants of the active `attribute == constant` constraints of a widget.
+fn fixed(handle: i64, attribute: NSLayoutAttribute) -> Vec<f64> {
+    let constraints = get_widget(handle).unwrap().constraints();
+    let fixed = constraints.iter().filter(|constraint| {
+        constraint.firstAttribute() == attribute
+            && constraint.secondAttribute() == NSLayoutAttribute::NotAnAttribute
+            && constraint.relation() == NSLayoutRelation::Equal
+            && constraint.priority() == 1000.0
+            && constraint.isActive()
+    });
+    fixed.map(|constraint| constraint.constant()).collect()
 }
 
 #[test]

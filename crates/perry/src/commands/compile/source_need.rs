@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
-use object::{Object, ObjectSection};
+use anyhow::{bail, Context, Result};
+mod linked;
 use perry_codegen::codegen::source_need::flow::{
     category_mask, Category, Class3, Ent, Need, Reason,
 };
@@ -32,6 +32,7 @@ pub(super) struct Session {
     path: PathBuf,
     need: Need,
     _scope: source_need::Scope,
+    inputs: Result<Vec<(String, Vec<u8>)>>,
 }
 
 /// The configurations the summary reports: reason bits treated as harmless.
@@ -146,6 +147,7 @@ pub(super) fn start(need: Need, dropped: &Dropped, seconds: f64) -> Result<Optio
         path,
         need,
         _scope: source_need::install(),
+        inputs: Ok(Vec::new()),
     }))
 }
 
@@ -163,23 +165,37 @@ pub(super) fn tiny(binary: &Path) -> Result<()> {
     Ok(())
 }
 
-fn perry_src_bytes(binary: &Path) -> Result<Option<u64>> {
-    let bytes = std::fs::read(binary)?;
-    let object = object::File::parse(&*bytes)?;
-    let total: u64 = object
-        .sections()
-        .filter(|s| {
-            matches!(s.name(), Ok(".perry_src" | "__perry_src"))
-                || s.name().is_ok_and(|n| n.ends_with("$perry_src"))
-        })
-        .map(|s| s.size())
-        .sum();
-    Ok((total > 0).then_some(total))
-}
-
 impl Session {
-    pub fn finish(&self, binary: &Path) -> Result<()> {
-        let stored = source_need::take_stored();
+    pub(super) fn capture(
+        &mut self,
+        ctx: &CompilationContext,
+        paths: &[PathBuf],
+        results: &[Result<super::NativeObjectArtifact, String>],
+    ) {
+        self.inputs = paths
+            .iter()
+            .zip(results)
+            .filter_map(|(path, result)| {
+                let artifact = result.as_ref().ok()?;
+                let prefix =
+                    perry_codegen::symbol_names::module_prefix(&ctx.native_modules[path].name);
+                Some(
+                    artifact
+                        .bytes
+                        .as_deref()
+                        .context("missing module object for source census")
+                        .and_then(linked::section)
+                        .map(|data| (prefix, data)),
+                )
+            })
+            .collect();
+    }
+
+    pub fn finish(self, binary: &Path) -> Result<()> {
+        let mut stored = source_need::take_stored();
+        let data = linked::section(&std::fs::read(binary)?)?;
+        linked::reconcile(&mut stored, &self.inputs?, &data)?;
+        let section = data.len();
         let need = &self.need;
         let mut by_name: HashMap<&str, usize> = HashMap::new();
         let mut duplicate_names = 0usize;
@@ -197,7 +213,7 @@ impl Session {
         let mut mods = BufWriter::new(std::fs::File::create(
             self.path.with_extension("modules.tsv"),
         )?);
-        writeln!(mods, "prefix\tmodule\tblob_bytes\tentries")?;
+        writeln!(mods, "prefix\tmodule\tblob_bytes\tentries\tphysical_bytes")?;
         // config -> [a, b, c, uncovered]
         let mut totals: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
         let mut counts: BTreeMap<(&str, &str), u64> = BTreeMap::new();
@@ -210,11 +226,12 @@ impl Session {
             physical_total += m.physical_len as u64;
             writeln!(
                 mods,
-                "{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}",
                 cell(prefix),
                 cell(&m.module_name),
                 m.blob_len,
-                m.entries.len()
+                m.entries.len(),
+                m.physical_len
             )?;
             let mi = by_name.get(m.module_name.as_str()).copied();
             if mi.is_none() {
@@ -296,7 +313,6 @@ impl Session {
         }
         out.flush()?;
         mods.flush()?;
-        let section = perry_src_bytes(binary)?;
         let mut summary = String::from("config\tclass\tbytes\tentries\n");
         for (name, t) in &totals {
             for (k, letter) in ["a", "b", "c", "uncovered"].iter().enumerate() {
@@ -312,10 +328,7 @@ impl Session {
             "all\tpools_physical\t{physical_total}\t{}\n",
             stored.len()
         ));
-        summary.push_str(&format!(
-            "all\tperry_src_section\t{}\t0\n",
-            section.unwrap_or(0)
-        ));
+        summary.push_str(&format!("all\tperry_src_section\t{}\t0\n", section));
         summary.push_str(&format!("all\tunclassified_entries\t0\t{unclassified}\n"));
         summary.push_str(&format!("all\tunjoined_modules\t0\t{unjoined_modules}\n"));
         summary.push_str(&format!(
@@ -326,24 +339,17 @@ impl Session {
         eprintln!(
             "[source-need] stored {blob_total} B decoded, {physical_total} B physical, in {} modules (.perry_src {}); strict a={} b={} c={}; unclassified entries {unclassified}; report {}",
             stored.len(),
-            section.map_or("absent".to_string(), |s| s.to_string()),
+            section,
             strict[0],
             strict[1],
             strict[2],
             self.path.display()
         );
-        // Self-checks: every stored byte is covered by an owner, and the pools
-        // this census saw fit the section the linker kept.
         if strict[3] != 0 {
             bail!(
                 "source-need: {} stored bytes have no recorded owner",
                 strict[3]
             );
-        }
-        if let Some(s) = section {
-            if s < physical_total {
-                bail!("source-need: recorded pools ({physical_total} B) exceed the linked .perry_src ({s} B)");
-            }
         }
         Ok(())
     }

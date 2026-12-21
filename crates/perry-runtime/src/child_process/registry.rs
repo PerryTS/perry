@@ -59,14 +59,14 @@ pub(crate) unsafe fn make_two_field_object(
 
 /// Spawn a process in the background (non-blocking).
 /// cmd_val: NaN-boxed string (command path)
-/// args_ptr: raw pointer to ArrayHeader of string args (0 = none)
+/// args: JS value, an array of string args (anything else = none)
 /// log_file_val: NaN-boxed string (path to redirect stdout+stderr)
 /// env_json_val: NaN-boxed string (JSON {"KEY":"VAL"}) or null/undefined
 /// Returns: object {pid: number, handleId: number} or null on error
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn_background(
     cmd_val: f64,
-    args_ptr: i64,
+    args: f64,
     log_file_val: f64,
     env_json_val: f64,
 ) -> *mut ObjectHeader {
@@ -132,15 +132,9 @@ pub extern "C" fn js_child_process_spawn_background(
         };
 
         // Add arguments if provided
-        if args_ptr != 0 {
-            // The args list may have grown after it was handed over, leaving
-            // this pointer on a forwarding stub; resolve it first.
-            let arr_ptr = crate::array::clean_arr_ptr(args_ptr as *const crate::array::ArrayHeader);
-            let args_len = if arr_ptr.is_null() {
-                0
-            } else {
-                (*arr_ptr).length as usize
-            };
+        // `cp_array_ptr` resolves a forwarding stub left by a grown list.
+        if let Some(arr_ptr) = cp_array_ptr(args) {
+            let args_len = (*arr_ptr).length as usize;
             for i in 0..args_len {
                 let arg_val = crate::array::js_array_get_f64(arr_ptr, i as u32);
                 if let Some(arg_str) = extract_string_from_nanboxed(arg_val) {

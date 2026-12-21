@@ -9,6 +9,7 @@ pub mod appstore;
 pub mod attest;
 pub mod audit;
 pub mod cache;
+mod cargo_paths;
 pub mod check;
 pub mod compile;
 pub mod deps;

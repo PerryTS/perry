@@ -25,11 +25,7 @@ pub(super) unsafe fn call(
         method_name.as_bytes(),
     ));
     let value = function.get_nanbox_f64();
-    let bits = value.to_bits();
-    let is_noop_builtin = bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
-        && crate::closure::is_closure_ptr((bits & crate::value::POINTER_MASK) as usize)
-        && super::proto_dispatch::is_self_redispatching_proto_method(value, method_name);
-    if is_noop_builtin || !crate::collection_iter::is_callable(value) {
+    if !crate::collection_iter::is_callable(value) {
         return None;
     }
     let args = refreshed_args();

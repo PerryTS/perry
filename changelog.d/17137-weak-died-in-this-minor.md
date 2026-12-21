@@ -1,0 +1,1 @@
+A WeakRef, FinalizationRegistry, WeakMap/WeakSet key or Node-API weak reference whose target dies in a copying minor that promotes its young blocks in place is cleared by that minor; before, `deref()` could return the dead object after the same minor had freed its large children.

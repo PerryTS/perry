@@ -56,6 +56,19 @@ pub struct ProgramLayoutOrdinals {
     /// layout's facts: they name the native row and get no static row, so no
     /// image record with those facts is published in front of the seed.
     pub empty_ordinary: Vec<u32>,
+    /// R-CLASS-ROW: the classes (ids, sorted) whose birth records the seed
+    /// unit may publish: one module defines the class, and its instances'
+    /// prototype identity is the class's own (a specialization shares its
+    /// generic's, which only module init registers).
+    pub class_rows: Vec<u32>,
+    /// R-CLASS-DECL-IMAGE: the compiled classes (ids below 2^16, sorted)
+    /// whose declaration constant the program table's declaration array
+    /// names; module init registers none of them. Empty for a catalog-only
+    /// (`dynamic_layouts`) image, whose modules keep the registration call.
+    pub class_decls: Vec<u32>,
+    /// The ids of `class_decls` (sorted) whose declaration publishes an
+    /// unbuilt holder word (a declared class: [`declaration_surfaced`]).
+    pub surfaced_classes: Vec<u32>,
     /// `--native-dynamic-layouts`: a catalog-only image (a native host's
     /// classic Script or worker image, run on an agent whose program image is
     /// the application's) whose class layouts are published dynamically; not
@@ -183,6 +196,9 @@ impl ProgramLayoutOrdinals {
             family_count,
             prototype_serial_end: perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
             empty_ordinary,
+            class_rows: Vec::new(),
+            class_decls: Vec::new(),
+            surfaced_classes: Vec::new(),
             dynamic_layouts: false,
             reserved: WorkerReservation::default(),
         })
@@ -293,6 +309,58 @@ impl ProgramLayoutOrdinals {
         self.entries.len() as u32 + self.reserved.rows
     }
 
+    /// The static rows by kind, one line (`PERRY_LAYOUT_REPORT`): what each
+    /// row of the image is for, so a new kind of row shows as a new count.
+    pub fn row_report(&self) -> String {
+        use crate::BirthProto;
+        let (mut native, mut family, mut desc, mut literal) = (0, 0, 0, 0);
+        let (mut class, mut empty, mut completed, mut prototype) = (0, 0, 0, 0);
+        for e in &self.entries {
+            match (&e.key, e.role) {
+                (LayoutKey::Native(_), _) => native += 1,
+                (_, LayoutRole::ClassFamily) => family += 1,
+                (LayoutKey::Descriptor { .. }, _) => desc += 1,
+                (LayoutKey::Identity(_, shape), _) => match shape.proto {
+                    BirthProto::Prototype(..) => prototype += 1,
+                    _ if shape.is_completed() => completed += 1,
+                    BirthProto::Literal => literal += 1,
+                    BirthProto::Class(_) if shape.key_count == 0 => empty += 1,
+                    BirthProto::Class(_) => class += 1,
+                },
+            }
+        }
+        format!(
+            "static rows {}: native {native}, family {family}, descriptor {desc}, \
+             literal birth {literal}, class birth {class}, empty-key birth {empty}, \
+             completed {completed}, prototype {prototype}, reserved {}",
+            self.static_rows(),
+            self.reserved.rows
+        )
+    }
+
+    /// Refuse an image whose static rows the runtime of `target_triple`
+    /// (`None` is the host) does not accept: it would panic when its first
+    /// agent starts. A worker image's rows lie in the application's row
+    /// space, so the last row it names counts too.
+    pub fn check_static_rows(&self, target_triple: Option<&str>) -> Result<(), String> {
+        let triple = target_triple.map_or_else(
+            crate::codegen::helpers::default_target_triple,
+            str::to_string,
+        );
+        let limit =
+            perry_abi::static_layout_rows_limit(crate::target_layout::target_is_ilp32(&triple));
+        let named = self.entries.iter().map(|e| e.ordinal + 1).max();
+        let rows = self.static_rows().max(named.unwrap_or(0));
+        if rows <= limit {
+            return Ok(());
+        }
+        Err(format!(
+            "this program needs {rows} static shape rows, but target `{triple}` accepts at most \
+             {limit}. Each distinct object shape in the program takes a row, so it has too many \
+             of them to run on this target."
+        ))
+    }
+
     pub fn entry(&self, key: &LayoutKey) -> Option<&OrdinalEntry> {
         self.entries.iter().find(|entry| &entry.key == key)
     }
@@ -370,19 +438,88 @@ impl ProgramLayoutOrdinals {
         }
     }
 
-    /// The program table's lazy span fields after `count`
-    /// (`PerryProgramTableV1`): count, first row, padding, prototype serial
-    /// end, span.
+    /// The program table's header fields after `count`
+    /// (`PerryProgramTableV1`): lazy count, first row, class declaration
+    /// end, prototype serial end, span, declaration array, surfaced ids,
+    /// their count, padding.
     pub fn table_span_initializer(&self) -> String {
         let lazy = if self.lazy_count == 0 {
             "null"
         } else {
             "@perry_lazy_layouts"
         };
+        let (decls, surfaced) = (
+            if self.class_decls.is_empty() {
+                "null"
+            } else {
+                CLASS_DECLARATIONS_SYMBOL
+            },
+            if self.surfaced_classes.is_empty() {
+                "null"
+            } else {
+                SURFACED_CLASSES_SYMBOL
+            },
+        );
         format!(
-            "i32 {}, i32 {}, i32 0, i64 {}, ptr {lazy}",
-            self.lazy_count, self.lazy_first, self.prototype_serial_end,
+            "i32 {}, i32 {}, i32 {}, i64 {}, ptr {lazy}, ptr {decls}, ptr {surfaced}, i32 {}, i32 0",
+            self.lazy_count,
+            self.lazy_first,
+            self.class_decl_end(),
+            self.prototype_serial_end,
+            self.surfaced_classes.len(),
         )
+    }
+
+    /// The length of the program's declaration array: one past its highest
+    /// imaged class id.
+    pub fn class_decl_end(&self) -> u32 {
+        self.class_decls.last().map_or(0, |cid| cid + 1)
+    }
+
+    /// The globals the table names for its declaration array and surfaced
+    /// ids (empty without imaged classes). Each array element is the class's
+    /// hidden declaration constant, defined by the class's module.
+    pub fn class_declaration_globals(&self) -> Vec<String> {
+        if self.class_decls.is_empty() {
+            return Vec::new();
+        }
+        let mut out: Vec<String> = self
+            .class_decls
+            .iter()
+            .map(|cid| {
+                format!(
+                    "@{} = external hidden constant i8",
+                    class_declaration_symbol(*cid)
+                )
+            })
+            .collect();
+        let mut slots = vec!["ptr null".to_owned(); self.class_decl_end() as usize];
+        for cid in &self.class_decls {
+            slots[*cid as usize] = format!("ptr @{}", class_declaration_symbol(*cid));
+        }
+        out.push(format!(
+            "{CLASS_DECLARATIONS_SYMBOL} = constant [{} x ptr] [{}], align 8",
+            slots.len(),
+            slots.join(", ")
+        ));
+        if !self.surfaced_classes.is_empty() {
+            out.push(format!(
+                "{SURFACED_CLASSES_SYMBOL} = constant [{} x i32] [{}], align 4",
+                self.surfaced_classes.len(),
+                self.surfaced_classes
+                    .iter()
+                    .map(|cid| format!("i32 {cid}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        out
+    }
+
+    /// R-CLASS-DECL-IMAGE: does the program table name class `cid`'s
+    /// declaration (so its module registers none at init)?
+    pub fn class_decl_imaged(&self, cid: u32) -> bool {
+        self.class_decls.binary_search(&cid).is_ok()
     }
 }
 
@@ -564,6 +701,57 @@ mod tests {
         assert!(unsafe { header.valid() });
     }
 
+    /// An application plan of exactly `rows` static rows: the reservation
+    /// counts like any other row.
+    fn plan_of(rows: u32) -> ProgramLayoutOrdinals {
+        let plain = ProgramLayoutOrdinals::assign(native_inputs(), app_inputs()).unwrap();
+        let reserved = WorkerReservation {
+            rows: rows - plain.static_rows(),
+            families: 0,
+        };
+        let plan = ProgramLayoutOrdinals::assign_reserved(native_inputs(), app_inputs(), reserved)
+            .unwrap();
+        assert_eq!(plan.static_rows(), rows);
+        plan
+    }
+
+    #[test]
+    fn an_image_over_the_targets_static_rows_fails_at_compile_time() {
+        for (target, ilp32) in [
+            ("wasm32-unknown-wasip1", true),
+            ("arm64_32-apple-watchos10.0", true),
+            ("x86_64-unknown-linux-gnu", false),
+            ("arm64-apple-watchos26.0", false),
+        ] {
+            let limit = perry_abi::static_layout_rows_limit(ilp32);
+            assert_eq!(plan_of(limit).check_static_rows(Some(target)), Ok(()));
+            let err = plan_of(limit + 1)
+                .check_static_rows(Some(target))
+                .unwrap_err();
+            for part in [&(limit + 1).to_string(), &limit.to_string(), target] {
+                assert!(err.contains(part), "{err}");
+            }
+        }
+    }
+
+    /// A worker image owns few rows, but names them in the application's space.
+    #[test]
+    fn a_worker_image_naming_rows_over_the_limit_fails_at_compile_time() {
+        let limit = perry_abi::static_layout_rows_limit(true);
+        let worker = |app_rows| {
+            let inputs = [input("w", LayoutRole::OtherStatic, 0)];
+            let bands = LayoutBands {
+                worker_other_first: app_rows - 1,
+                worker_other_count: 1,
+                ..plan_of(app_rows).bands()
+            };
+            ProgramLayoutOrdinals::assign_in_bands(native_inputs(), inputs, bands).unwrap()
+        };
+        let target = Some("wasm32-unknown-wasip1");
+        assert_eq!(worker(limit).check_static_rows(target), Ok(()));
+        assert!(worker(limit + 1).check_static_rows(target).is_err());
+    }
+
     #[test]
     fn a_worker_image_over_its_band_fails_at_compile_time() {
         let app = ProgramLayoutOrdinals::assign_reserved(
@@ -657,12 +845,12 @@ mod tests {
         assert_eq!(plan.entries[first as usize + 1].proto_kind, 2);
         assert!(plan
             .table_span_initializer()
-            .ends_with("ptr @perry_lazy_layouts"));
+            .contains("ptr @perry_lazy_layouts, ptr null, ptr null, i32 0, i32 0"));
         assert!(ProgramLayoutOrdinals::assign(native_inputs(), [])
             .unwrap()
             .table_span_initializer()
             .ends_with(&format!(
-                "i32 0, i32 {}, i32 0, i64 {}, ptr null",
+                "i32 0, i32 {}, i32 0, i64 {}, ptr null, ptr null, ptr null, i32 0, i32 0",
                 perry_abi::NATIVE_LAYOUT_ROWS,
                 perry_abi::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL
             )));
@@ -819,11 +1007,27 @@ pub(crate) fn descriptor_word(
     carried: bool,
     identity: u32,
 ) -> u32 {
+    descriptor_word_in(None, symbol, content, kind, family, carried, identity)
+}
+
+/// [`descriptor_word`] keyed under `module` instead of the module being
+/// compiled: `Some("")` for a descriptor that is one definition per program
+/// (a namespace layout named by its content), so every module that emits
+/// it reports one key and the plan gives it one row.
+pub(crate) fn descriptor_word_in(
+    module: Option<&str>,
+    symbol: &str,
+    content: String,
+    kind: u8,
+    family: bool,
+    carried: bool,
+    identity: u32,
+) -> u32 {
     MODULE.with(|m| {
         let mut m = m.borrow_mut();
         let input = OrdinalInput {
             key: LayoutKey::Descriptor {
-                module: m.module.clone(),
+                module: module.map_or_else(|| m.module.clone(), str::to_owned),
                 symbol: symbol.into(),
                 content: content.into_bytes(),
             },
@@ -836,11 +1040,14 @@ pub(crate) fn descriptor_word(
                 LayoutRole::OtherStatic
             },
         };
-        if m.collecting {
-            m.inputs.push(input);
+        // A descriptor that carries no word (`carried` false: its layout id
+        // is 0, which the runtime walk skips) is no row of the image: it is
+        // not an input of the plan, so it takes no static row.
+        if !carried {
             return 0;
         }
-        if !carried {
+        if m.collecting {
+            m.inputs.push(input);
             return 0;
         }
         if identity != 0 {
@@ -917,13 +1124,51 @@ pub(crate) fn emit_requests(
     }
 }
 
-pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+const CLASS_DECLARATIONS_SYMBOL: &str = "@perry_program_class_declarations";
+const SURFACED_CLASSES_SYMBOL: &str = "@perry_program_surfaced_classes";
+
+/// Class `cid`'s declaration constant: hidden, so the seed unit's
+/// declaration array names it across modules.
+pub fn class_declaration_symbol(cid: u32) -> String {
+    format!("__perry_class_decl_{cid}")
+}
+
+/// R-CLASS-DECL-IMAGE: the one rule for a compiled class's surface: its
+/// declaration publishes an unbuilt holder word exactly when it is a
+/// declared class (codegen sets `CLASS_DECL_DECLARED` for every class that
+/// is not an object-literal shape, and the runtime's publish rule then
+/// writes the word: `declarations::declaration_surfaced`).
+pub fn declaration_surfaced(class: &perry_hir::Class) -> bool {
+    !class.name.starts_with("__AnonShape_")
+}
+
+/// R-CLASS-DECL-IMAGE: does the current plan's table name class `cid`'s
+/// declaration?
+pub(crate) fn class_decl_imaged(cid: u32) -> bool {
+    current_plan().class_decl_imaged(cid)
+}
+
+/// R-CLASS-ROW: does the seed unit publish the records of `shape`, a class
+/// content, so that module init mints nothing for it?
+pub(crate) fn class_row_published(shape: &crate::BirthShape) -> bool {
+    matches!(shape.proto, crate::BirthProto::Class(cid)
+        if current_plan().class_rows.binary_search(&cid).is_ok())
+}
+
+/// The content a class of birth content `birth` is born on before its
+/// constructor adds the fields: no key, `live` inline slots.
+pub(crate) fn deferred_content(birth: &crate::BirthShape, live: u32) -> crate::BirthShape {
     let mut content = birth.clone();
     content.keys.clear();
     content.key_count = 0;
     content.live = live;
     content.rep = 0;
     content.typed = None;
+    content
+}
+
+pub(crate) fn deferred_word(birth: &crate::BirthShape, live: u32) -> (u32, u32) {
+    let content = deferred_content(birth, live);
     let plan = current_plan();
     if content.is_empty_ordinary() {
         if let (Some(&id), Some(word)) = (
@@ -1005,6 +1250,53 @@ mod empty_ordinary_tests {
 }
 
 #[cfg(test)]
+mod descriptor_input_tests {
+    use super::*;
+
+    fn collect(module: &str, f: impl FnOnce()) -> Vec<OrdinalInput> {
+        begin_module(module, Default::default(), true);
+        f();
+        take_module_layout_inputs()
+    }
+
+    /// A descriptor whose word is not carried (layout id 0, which the
+    /// startup walk skips) is no input of the plan, so it takes no row.
+    #[test]
+    fn a_descriptor_without_a_carried_word_takes_no_row() {
+        let inputs = collect("m", || {
+            assert_eq!(descriptor_word("dead", "k".into(), 0, false, false, 0), 0);
+            assert_eq!(descriptor_word("live", "k".into(), 0, false, true, 0), 0);
+        });
+        assert_eq!(inputs.len(), 1);
+        assert!(matches!(&inputs[0].key, LayoutKey::Descriptor { symbol, .. } if symbol == "live"));
+    }
+
+    /// A descriptor keyed program-wide (`descriptor_word_in(Some(""))`)
+    /// reported by two modules is one row; a module-keyed one is two.
+    #[test]
+    fn a_program_wide_descriptor_reported_by_two_modules_is_one_row() {
+        let mut inputs = Vec::new();
+        for module in ["a", "b"] {
+            inputs.extend(collect(module, || {
+                descriptor_word_in(Some(""), "shared", "k".into(), 2, false, true, 0);
+                descriptor_word("own", "k".into(), 2, false, true, 0);
+            }));
+        }
+        let plan = ProgramLayoutOrdinals::assign([], inputs).unwrap();
+        let symbols: Vec<_> = plan
+            .entries
+            .iter()
+            .map(|e| match &e.key {
+                LayoutKey::Descriptor { module, symbol, .. } => format!("{module}:{symbol}"),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(symbols.len(), 3, "{symbols:?}");
+        assert_eq!(symbols.iter().filter(|s| *s == ":shared").count(), 1);
+    }
+}
+
+#[cfg(test)]
 mod template_word_tests {
     use super::*;
 
@@ -1071,4 +1363,40 @@ pub(crate) fn take_callable_requests() -> std::collections::BTreeSet<u32> {
 }
 pub(crate) fn merge_callable_requests(requests: std::collections::BTreeSet<u32>) {
     MODULE.with(|m| m.borrow_mut().emitted_requests.extend(requests));
+}
+
+#[cfg(test)]
+mod class_decl_tests {
+    use super::*;
+
+    /// R-CLASS-DECL-IMAGE: the table names the declaration array (one slot
+    /// per id up to the highest imaged class, null holes) and the surfaced ids.
+    #[test]
+    fn the_table_names_the_imaged_declarations_and_the_surfaced_ids() {
+        let mut plan = ProgramLayoutOrdinals::assign(native_inputs(), []).unwrap();
+        assert!(plan.class_declaration_globals().is_empty());
+        plan.class_decls = vec![2, 5];
+        plan.surfaced_classes = vec![5];
+        assert!(plan.class_decl_imaged(5) && !plan.class_decl_imaged(3));
+        let init = plan.table_span_initializer();
+        assert!(
+            init.starts_with(&format!(
+                "i32 0, i32 {}, i32 6, i64 ",
+                perry_abi::NATIVE_LAYOUT_ROWS
+            )),
+            "{init}"
+        );
+        assert!(init.ends_with("ptr null, ptr @perry_program_class_declarations, ptr @perry_program_surfaced_classes, i32 1, i32 0"), "{init}");
+        let globals = plan.class_declaration_globals().join("\n");
+        assert!(
+            globals.contains("@__perry_class_decl_2 = external hidden constant i8"),
+            "{globals}"
+        );
+        assert!(globals.contains("@perry_program_class_declarations = constant [6 x ptr] [ptr null, ptr null, ptr @__perry_class_decl_2, ptr null, ptr null, ptr @__perry_class_decl_5], align 8"), "{globals}");
+        assert!(
+            globals
+                .contains("@perry_program_surfaced_classes = constant [1 x i32] [i32 5], align 4"),
+            "{globals}"
+        );
+    }
 }

@@ -124,3 +124,100 @@ fn the_sabotage_drops_the_division_seed() {
         .unwrap_or_default();
     assert!(l.contains("range=[-3,3]"), "{l}");
 }
+
+/// `name -> int_range` of every `let`/`const` of the program (function
+/// bodies included) under `cfg`.
+fn local_ranges(src: &str, cfg: FactsConfig) -> std::collections::HashMap<String, Option<(i64, i64)>> {
+    let mut cfg = cfg;
+    cfg.max_work.get_or_insert(50_000_000);
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
+    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let mb = pf.bindings_for("t.ts").expect("module bindings");
+    let text = format!("{hir:?}");
+    let mut names: std::collections::HashMap<u32, String> = Default::default();
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find("Let { id: ") {
+        rest = &rest[i + "Let { id: ".len()..];
+        let num: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let (Ok(id), Some(j)) = (num.parse::<u32>(), rest.find("name: \"")) {
+            let name: String = rest[j + 7..].chars().take_while(|c| *c != '"').collect();
+            names.entry(id).or_insert(name);
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for (id, b) in &mb.locals {
+        if let Some(name) = names.get(id) {
+            out.entry(name.clone()).or_insert(b.int_range);
+        }
+    }
+    out
+}
+
+/// `v` is `i * -1` of a loop counter from 0: `-0` at `i == 0`. `body`
+/// computes `r`, whose sign of zero is printed (`Object.is(r, -0)`); `pre`
+/// declares helpers and module globals.
+fn neg_zero_program(pre: &str, body: &str) -> String {
+    format!(
+        r#"
+{pre}
+let out = "";
+for (let i = 0; i < 3; i++) {{
+  const v = i * -1;
+  {body}
+  out += Object.is(r, -0) + " ";
+}}
+console.log(out);
+"#
+    )
+}
+
+/// NEGZERO1: the sign of a zero reaches a ⊤ result (`x * 0.5`): the
+/// result's uses decide, and an observed one makes the operand ⊤. Each case
+/// names the bindings that must have no interval: a local, a module global,
+/// a captured local, a value through a field, an element, a typed-array
+/// element, a call's argument and result.
+#[test]
+fn a_top_result_passes_zero_sign_demand_to_its_operand() {
+    let g = "function g(y: number): number { return y; }";
+    for (pre, body, names) in [
+        ("", "const r = (v | 0) === 7 ? 1 : v * 0.5;", &["v"][..]),
+        ("", "const r = v * 0.5;", &["v"]),
+        ("", "const w = v; const r = w * 0.5;", &["v", "w"]),
+        ("", "const r = 1 / v;", &["v"]),
+        ("", "const r = -v;", &["v"]),
+        ("", "const r = v + -0;", &["v"]),
+        ("", "const r = Math.max(v, -0);", &["v"]),
+        ("", "const r = Object.is(v, -0) ? -0 : 1;", &["v"]),
+        ("", "const r = Math.floor(v * 0.5);", &["v"]),
+        ("let G = 1;", "G = v; const r = G * 0.5;", &["v", "G"]),
+        ("", "let c = 1; const set = () => { c = v; }; set(); const r = c * 0.5;", &["v", "c"]),
+        ("", "const o = { p: 1 }; o.p = v; const r = o.p * 0.5;", &["v"]),
+        ("", "const a = [1]; a[0] = v * 0.5; const r = a[0];", &["v"]),
+        ("", "const t = new Float32Array(1); t[0] = v; const r = t[0];", &["v"]),
+        ("", "const t = new Float64Array(1); t[0] = v * 0.5; const r = t[0];", &["v"]),
+        (g, "const r = g(v * 0.5);", &["v"]),
+        (g, "const r = g(g(v)) * 0.5;", &["v"]),
+        ("", "const w = v % 2; const r = w * 0.5;", &["v", "w"]),
+        ("", "const z = 0 * -1; const r = z * 0.5 + (v | 0);", &["z"]),
+    ] {
+        let src = neg_zero_program(pre, body);
+        let r = local_ranges(&src, FactsConfig::default());
+        for n in names {
+            assert_eq!(r.get(*n), Some(&None), "{body}: {n} keeps an interval: {r:?}");
+        }
+    }
+}
+
+/// A gate (R-OFFSET-CLIP) holds its left operand's values: their `-0` keeps
+/// the bit.
+#[test]
+fn a_gate_keeps_the_negative_zero_bit() {
+    use crate::model::range::{eval_with, Iv};
+    use crate::model::RangeOp;
+    let l = Iv::int(-2, 0).with_nz(true);
+    let g = eval_with(RangeOp::Gate, l, Iv::int(0, 9), true);
+    assert!(g.nz, "{g:?}");
+    let s = eval_with(RangeOp::Gate, Iv::int(-2, 0), Iv::int(0, 9), true);
+    assert!(!s.nz, "{s:?}");
+}

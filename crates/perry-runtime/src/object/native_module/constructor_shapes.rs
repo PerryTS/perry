@@ -205,7 +205,7 @@ fn prototype(constructor: f64) -> f64 {
         1,
         b"constructor\0".as_ptr(),
         12,
-    ); realm { "node:readline/promises.Interface.prototype.<prototype>", extends = "node:readline/promises.Interface.prototype.<prototype>.<prototype>", members = { constructor = ref("node:readline/promises.Interface.<prototype>"); }; "node:readline/promises.Interface.prototype.<prototype>.<prototype>", extends = "node:events.EventEmitter.prototype", members = { constructor = ref("node:readline/promises.Interface.<prototype>.<prototype>"); }; "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:crypto.Cipheriv.<prototype>"); _readableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<set>"); _writableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<set>"); }; "node:crypto.Hash.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hash.prototype.constructor"); copy; update; digest; }; "node:crypto.Hmac.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hmac.prototype.constructor"); update; digest; }; "node:repl.REPLServer.prototype.<prototype>", extends = "node:readline/promises.Interface.prototype.<prototype>", members = { constructor = ref("node:repl.REPLServer.<prototype>"); }; "node:zlib.BrotliCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>", members = { constructor = ref("node:zlib.BrotliCompress.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.Deflate.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:zlib.Deflate.<prototype>.<prototype>"); _closed = accessor(get = "node:zlib.Deflate.prototype.<prototype>.<prototype>._closed.<get>"), attrs = enumerable | configurable; }; "node:zlib.ZstdCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.ZstdCompress.<prototype>"); }; "node:http2.Http2ServerRequest.prototype", extends = "node:stream.Readable.prototype", members = { constructor; }; "node:http2.Http2ServerResponse.prototype", extends = "node:stream.Stream.prototype", members = { constructor; }; } });
+    ); realm { "node:readline/promises.Interface.prototype.<prototype>", extends = "node:readline/promises.Interface.prototype.<prototype>.<prototype>", members = { constructor = ref("node:readline/promises.Interface.<prototype>"); }; "node:readline/promises.Interface.prototype.<prototype>.<prototype>", extends = "node:events.EventEmitter.prototype", members = { constructor = ref("node:readline/promises.Interface.<prototype>.<prototype>"); }; "node:crypto.Cipheriv.prototype.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:crypto.Cipheriv.<prototype>"); _readableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._readableState.<set>"); _writableState = accessor(get = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<get>", set = "node:crypto.Cipheriv.prototype.<prototype>._writableState.<set>"); }; "node:crypto.Hash.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hash.prototype.constructor"); copy, attrs = writable | enumerable | configurable; _transform, attrs = writable | enumerable | configurable; _flush, attrs = writable | enumerable | configurable; update, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; }; "node:crypto.Hmac.prototype", extends = "node:crypto.Cipheriv.prototype.<prototype>", members = { constructor = ref("node:crypto.Hmac.prototype.constructor"); update, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; _flush, attrs = writable | enumerable | configurable; _transform = ref("node:crypto.Hash.prototype._transform"), attrs = writable | enumerable | configurable; }; "node:repl.REPLServer.prototype.<prototype>", extends = "node:readline/promises.Interface.prototype.<prototype>", members = { constructor = ref("node:repl.REPLServer.<prototype>"); }; "node:zlib.BrotliCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>", members = { constructor = ref("node:zlib.BrotliCompress.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.Deflate.<prototype>"); }; "node:zlib.Deflate.prototype.<prototype>.<prototype>", extends = "node:stream.Transform.prototype", members = { constructor = ref("node:zlib.Deflate.<prototype>.<prototype>"); _closed = accessor(get = "node:zlib.Deflate.prototype.<prototype>.<prototype>._closed.<get>"), attrs = enumerable | configurable; }; "node:zlib.ZstdCompress.prototype.<prototype>", extends = "node:zlib.Deflate.prototype.<prototype>.<prototype>", members = { constructor = ref("node:zlib.ZstdCompress.<prototype>"); }; "node:http2.Http2ServerRequest.prototype", extends = "node:stream.Readable.prototype", members = { constructor; }; "node:http2.Http2ServerResponse.prototype", extends = "node:stream.Stream.prototype", members = { constructor; }; } });
     proto.with_mut_ptr(|p| js_object_set_field(p, 0, JSValue::from_bits(ctor.get_nanbox_u64())));
     let value =
         proto.with_mut_ptr(|p: *mut ObjectHeader| crate::value::js_nanbox_pointer(p as i64));
@@ -326,6 +326,11 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
                 _ => b"__adopt_mac_prototype",
             };
             dispatch(method.as_ptr(), method.len(), args.as_ptr(), args.len());
+            // Hmac copies the original stream functions before either
+            // prototype is observable. A recursive visit reuses the export.
+            if name == "#Hash" {
+                private_parent_value(module, "#Hmac");
+            }
         }
     }
     if (module, name) == ("worker_threads", "Worker") {
@@ -399,9 +404,31 @@ attach_handler!(nm_attach_fs, "fs");
 #[inline(always)]
 pub(crate) unsafe fn nm_attach_inspector(name: &str, value: f64, _addr: usize) -> f64 {
     let (module, _) = callable_exports::bound_native_callable_module_and_method(value).unwrap();
-    attach(&module, name, value)
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = scope.root_nanbox_f64(attach(&module, name, value));
+    if name == "Session" {
+        crate::node_inspector::install_session_prototype(
+            prototype(ctor.get_nanbox_f64()),
+            module == "inspector/promises",
+        );
+    }
+    ctor.get_nanbox_f64()
 }
-attach_handler!(nm_attach_net, "net");
+
+#[inline(always)]
+pub(crate) unsafe fn nm_attach_net(name: &str, value: f64, _addr: usize) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor = scope.root_nanbox_f64(attach("net", name, value));
+    // The constructor is already published. Adoption therefore finds this
+    // exact prototype, even when the first read precedes any allocation.
+    if let Some(class) = crate::native_payload::export_class_id("net", name) {
+        crate::object::native_module_dispatch::net_provider_call(
+            "adoptPrototype",
+            &[f64::from(class)],
+        );
+    }
+    ctor.get_nanbox_f64()
+}
 attach_handler!(nm_attach_readline, "readline");
 attach_handler!(nm_attach_repl, "repl");
 attach_handler!(nm_attach_zlib, "zlib");

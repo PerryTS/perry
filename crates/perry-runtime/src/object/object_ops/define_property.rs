@@ -1092,6 +1092,20 @@ pub(crate) unsafe fn apply_property_descriptor(
         if let Some(ok) = array_outcome {
             return ok;
         }
+        // A namespace's read-only constant: its module's table, not a stored key,
+        // is the current property, and a compatible definition changes nothing.
+        if let Some(enumerable) = super::super::nm_namespace_hooks::nm_readonly_constant(
+            obj,
+            f64::from_bits(crate::value::JSValue::string_ptr(key_str).bits()),
+        ) {
+            let current = across!(js_object_get_field_by_name(obj, key_str));
+            return nonconfigurable_redefine_allowed(
+                PropertyAttrs::new(false, enumerable, false),
+                None,
+                f64::from_bits(current.bits()),
+                descriptor,
+            );
+        }
         // #2843: validate frozen / sealed / non-extensible invariants BEFORE
         // any mutation, so a rejected definition leaves the object untouched.
         if let Some(ref k) = key_rust {

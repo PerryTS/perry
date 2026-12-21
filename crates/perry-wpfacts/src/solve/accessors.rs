@@ -4,9 +4,62 @@
 use crate::builtins;
 use crate::model::*;
 
+/// The sub-group key of the accesses by unknown code (`group_hit`): no
+/// receiver layout sets bit 31 (`recv_lay` kinds stop at 7 << 28).
+const LAY_ESC: u32 = u32::MAX;
+
 impl Model {
     fn numeric_accessor_key(&self, a: Atom) -> bool {
-        self.atoms[a as usize] == crate::STAR_KEY || self.atoms[a as usize].parse::<f64>().is_ok()
+        let s = &self.atoms[a as usize];
+        s == crate::STAR_KEY || s == NUM_KEY || s.parse::<f64>().is_ok()
+    }
+
+    /// Rule R-MAP-KEYS: a holder whose accessors and definitions under the
+    /// numeric class (`NUM_KEY`) stay that class: a program prototype, or
+    /// an ordinary program object (a literal, a class instance) that is no
+    /// other unit's value. On any other holder (⊤, a marker, a realm or
+    /// shared object, an Array, an arguments object, a typed array) the
+    /// class is a computed key, as before the rule.
+    pub(crate) fn num_class_holder(&self, t: Tok) -> bool {
+        if t == TOP || self.is_marker(t) || self.shared_of(t).is_some() {
+            return false;
+        }
+        match self.toks[t as usize] {
+            TokKind::Proto(_) => builtins::realm_proto_of(self, t).is_none(),
+            TokKind::Obj(tm, _) => matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Lit { .. } | TmplKind::Class { .. } | TmplKind::ObjCreate { .. }
+            ),
+            _ => false,
+        }
+    }
+
+    /// `a` is among accessor keys `keys`: listed, or a numeric name while
+    /// the numeric class (`NUM_KEY`, rule R-MAP-KEYS) is listed.
+    pub(crate) fn accessor_key_in(&self, keys: &[Atom], a: Atom) -> bool {
+        keys.contains(&a)
+            || self
+                .atom_index
+                .get(NUM_KEY)
+                .is_some_and(|n| keys.contains(n))
+                && crate::solve::numeric_key(&self.atoms[a as usize])
+    }
+
+    /// Accessor key `a` may answer a lookup under `key`: the key may name
+    /// it, or `a` is the numeric class (`NUM_KEY`, rule R-MAP-KEYS) and the
+    /// key may be a canonical numeric name (`numeric_key`: every ToString
+    /// of a Number is one, ECMA-262 6.1.6.1.20).
+    pub(crate) fn acc_key_admits(&self, key: Key, a: Atom) -> bool {
+        if self.key_may_name(key, a) {
+            return true;
+        }
+        if self.atoms[a as usize] != NUM_KEY {
+            return false;
+        }
+        match key {
+            Key::Named(b) => crate::solve::numeric_key(&self.atoms[b as usize]),
+            Key::Any(s) => self.key_shapes[s as usize].may_be_numeric(),
+        }
     }
 
     /// A key becomes an accessor key: generation names an accessor under it,
@@ -19,13 +72,20 @@ impl Model {
         if !self.accessor_atoms.insert(a) {
             return;
         }
+        // R-EXPORTS-KEY: an accessor under the key may intercept the store.
+        self.recheck_exports();
         // Rule I: a class whose construction read `a` (or any key: STAR)
         // through the chain no longer knows its inert keys present.
         let star = self.atoms[a as usize] == crate::STAR_KEY;
+        // R-MAP-KEYS: the numeric class answers every numeric name.
+        let num = self.atoms[a as usize] == NUM_KEY;
         let hit: Vec<TmplId> = (0..self.tmpls.len() as TmplId)
             .filter(|&tm| {
                 let r = &self.tmpls[tm as usize].inert_reads;
-                !r.is_empty() && (star || r.contains(&a))
+                !r.is_empty()
+                    && (star
+                        || r.contains(&a)
+                        || num && r.iter().any(|&k| crate::solve::numeric_key(&self.atoms[k as usize])))
             })
             .collect();
         for &tm in &hit {
@@ -135,7 +195,7 @@ impl Model {
             let star = self.atom(crate::STAR_KEY);
             let names = self.accessor_keys.get(&holder).cloned().unwrap_or_default();
             for a in names {
-                if (a == star || self.key_may_name(key, a))
+                if (a == star || self.acc_key_admits(key, a))
                     && self.accessors.contains_key(&(holder, a))
                 {
                     let k = Key::Named(a);
@@ -153,6 +213,17 @@ impl Model {
                 let wildcard = Key::Named(star);
                 self.acc_group(holder, wildcard);
                 self.group_hit(origin, holder, wildcard, act);
+            }
+            // R-MAP-KEYS: a numeric name meets the numeric class's
+            // accessors (`NUM_KEY`), a non-numeric one never does.
+            let num = self.atom(NUM_KEY);
+            if a != num
+                && self.accessors.contains_key(&(holder, num))
+                && crate::solve::numeric_key(&self.atoms[a as usize])
+            {
+                let class = Key::Named(num);
+                self.acc_group(holder, class);
+                self.group_hit(origin, holder, class, act);
             }
         }
         let has = match key {
@@ -211,7 +282,7 @@ impl Model {
     /// One lookup from `origin` reaches group (holder, key).
     pub(super) fn group_hit(&mut self, origin: Tok, holder: Tok, key: Key, act: ChainAct) {
         let g = &self.acc_groups[&(holder, key)];
-        let (gt, ar, st, sp, rg, rs, live) = (g.gt, g.ar, g.st, g.sp, g.rg, g.rs, g.has_setter);
+        let (rg, rs, live) = (g.rg, g.rs, g.has_setter);
         // ACCREGION: an accessor runs inside the [[Get]]/[[Set]] of the
         // access (ECMA-262 10.1.8.1 step 7, 10.1.9.2 step 7): what it
         // throws completes that access, in the access's region.
@@ -222,29 +293,51 @@ impl Model {
             ChainAct::Lookup { .. } => unreachable!("descriptor queries never invoke a group"),
         };
         self.edge(raise, region);
+        // An access by unknown code (the escape walks of an escaped
+        // object, `esc_walk_nodes`) binds no receiver layout: its group
+        // runs it in the one sub-group of every escaped receiver
+        // (`LAY_ESC`), whose calls run only accessor values that are no
+        // function (`sub_bind`).
+        let esc = match act {
+            ChainAct::Load(n, _) | ChainAct::Store(n, _) => self.esc_walk_nodes.contains(&n),
+            _ => false,
+        };
+        let lay = match esc {
+            true => LAY_ESC,
+            false => self.acc_lay(origin),
+        };
         match act {
             ChainAct::Lookup { .. } => unreachable!("descriptor queries never invoke a group"),
             ChainAct::Load(dst, _) => {
-                self.add_tok(gt, origin);
+                // Rule R-ACC-RECV: the read is the getter's call on this
+                // receiver; it gets the result of its own layout's call.
+                let s = self.acc_sub(holder, key, lay);
+                self.add_tok(s.gt, origin);
+                let ar = self.acc_result(holder, key, s);
                 self.edge(ar, dst);
             }
             ChainAct::Call(call) => {
                 // `o.k()` where k is a getter: the getter runs, then its
                 // result is called with `o` as `this`.
-                self.add_tok(gt, origin);
+                let s = self.acc_sub(holder, key, self.acc_lay(origin));
+                self.add_tok(s.gt, origin);
+                let ar = self.acc_result(holder, key, s);
                 self.bind_via(ar, call, origin);
             }
             ChainAct::Store(src, _) => {
-                self.add_tok(st, origin);
+                // The store is the setter's call on this receiver, with
+                // the stored value as its argument.
+                let s = self.acc_sub(holder, key, lay);
+                self.add_tok(s.st, origin);
                 if live {
                     self.store_live(src);
-                    self.edge(src, sp);
+                    self.edge(src, s.sp);
                 } else {
                     self.acc_groups
                         .get_mut(&(holder, key))
                         .unwrap()
                         .pending
-                        .push(src);
+                        .push((lay, src));
                 }
             }
         }
@@ -257,23 +350,22 @@ impl Model {
         if self.acc_groups.contains_key(&(holder, key)) {
             return;
         }
-        let gt = self.node_l("acc-this");
-        let ar = self.node_l("acc-ret");
-        let st = self.node_l("acc-setthis");
-        let sp = self.node_l("acc-setarg");
+        let ar = self.node_l("acc-ret-any");
         let rg = self.node_l("acc-get-raise");
         let rs = self.node_l("acc-set-raise");
         self.acc_groups.insert(
             (holder, key),
             AccGroup {
-                gt,
                 ar,
-                st,
-                sp,
                 rg,
                 rs,
                 has_setter: false,
                 pending: Vec::new(),
+                subs: Default::default(),
+                lays: Vec::new(),
+                getters: Vec::new(),
+                setters: Vec::new(),
+                linked: Vec::new(),
             },
         );
         match key {
@@ -310,194 +402,292 @@ impl Model {
 
     /// Link named group (holder, a) under the holder's Any group.
     pub(super) fn group_link(&mut self, holder: Tok, a: Atom) {
-        let any = self.acc_groups[&(holder, Key::any())].clone();
-        let g = self.acc_groups[&(holder, Key::Named(a))].clone();
-        self.edge_quiet(any.gt, g.gt);
-        self.edge_quiet(g.ar, any.ar);
-        self.edge_quiet(g.rg, any.rg);
-        self.edge_quiet(g.rs, any.rs);
-        self.edge_quiet(any.st, g.st);
-        self.edge_quiet(any.sp, g.sp);
-        if g.has_setter {
+        let any = self.acc_groups.get_mut(&(holder, Key::any())).unwrap();
+        if !any.linked.contains(&a) {
+            any.linked.push(a);
+        }
+        let (any_rg, any_rs) = (any.rg, any.rs);
+        let lays = any.lays.clone();
+        let g = &self.acc_groups[&(holder, Key::Named(a))];
+        let (rg, rs, live) = (g.rg, g.rs, g.has_setter);
+        // A computed-key access may run this accessor: on its own
+        // receiver, so each sub-group of the Any group is the named
+        // group's sub-group of the same layout.
+        for lay in lays {
+            self.sub_link(holder, a, lay);
+        }
+        self.edge_quiet(rg, any_rg);
+        self.edge_quiet(rs, any_rs);
+        if live {
             self.group_live(holder, Key::any());
         }
     }
 
+    /// The sub-group key of a hit from `origin`: the key its getter's run
+    /// has (`bind_layout`); one per group in the finite fallback domain.
+    fn acc_lay(&self, origin: Tok) -> u32 {
+        match self.finite_fallback {
+            true => crate::summary::LAY_NONE,
+            false => self.recv_lay(origin),
+        }
+    }
+
+    /// What a [[Get]] of `key` on `holder` itself returns (ECMA-262
+    /// 10.1.8.1 step 7 with the holder as Receiver): the result of the
+    /// holder's own sub-group, the holder its receiver. The field an
+    /// accessor of unknown function value is kept in holds it
+    /// (`Cons::AccessorInstall`, ⊤): a read that finds the field runs no
+    /// group hit of its own.
+    pub(crate) fn group_own_result(&mut self, holder: Tok, key: Key) -> NodeId {
+        let s = self.acc_sub(holder, key, self.acc_lay(holder));
+        self.add_tok(s.gt, holder);
+        self.acc_result(holder, key, s)
+    }
+
+    /// The result node a hit of sub-group `s` reads.
+    fn acc_result(&self, holder: Tok, key: Key, s: AccSub) -> NodeId {
+        if self.accrecv_sabotage {
+            // Negative control (`PERRY_FACTS_SABOTAGE=accrecv`): every read
+            // gets the result of the group's first layout's call.
+            let g = &self.acc_groups[&(holder, key)];
+            let first = g.lays.iter().find(|&&l| l != LAY_ESC).map_or(s, |l| g.subs[l]);
+            return first.ar;
+        }
+        s.ar
+    }
+
+    /// A solver-made call an accessor group runs.
+    fn acc_call(&mut self, this: NodeId, args: Vec<NodeId>, ret: NodeId, region: NodeId) -> CallId {
+        let call = self.calls.len() as CallId;
+        self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Node(this),
+            args,
+            spread: vec![],
+            ret,
+            site: 0,
+            region,
+            fwd_of: None,
+            top_recv: false,
+        });
+        self.why_mint(call, None, u32::MAX);
+        call
+    }
+
+    /// Rule R-ACC-RECV: sub-group `lay` of group (holder, key), made with
+    /// its calls bound to every getter and setter of the group so far, and
+    /// joined to the same layout's sub-group on the other side of the
+    /// holder's Any group.
+    pub(super) fn acc_sub(&mut self, holder: Tok, key: Key, lay: u32) -> AccSub {
+        let g = &self.acc_groups[&(holder, key)];
+        if let Some(&s) = g.subs.get(&lay) {
+            return s;
+        }
+        let (rg, rs, any_ar) = (g.rg, g.rs, g.ar);
+        let gt = self.node_l("acc-this");
+        let ar = self.node_l("acc-ret");
+        let getc = self.acc_call(gt, vec![], ar, rg);
+        let st = self.node_l("acc-setthis");
+        let sp = self.node_l("acc-setarg");
+        let sr = self.node_l("acc-setret");
+        let setc = self.acc_call(st, vec![sp], sr, rs);
+        let s = AccSub {
+            gt,
+            ar,
+            getc,
+            st,
+            sp,
+            setc,
+        };
+        let g = self.acc_groups.get_mut(&(holder, key)).unwrap();
+        g.subs.insert(lay, s);
+        g.lays.push(lay);
+        let (getters, setters) = (g.getters.clone(), g.setters.clone());
+        self.edge_quiet(any_ar, ar);
+        for f in getters {
+            self.sub_bind(holder, lay, s, f, false);
+        }
+        for f in setters {
+            self.sub_bind(holder, lay, s, f, true);
+        }
+        match key {
+            Key::Named(a) => {
+                // Only a named group linked under the Any group
+                // (`group_link`) runs for its computed-key hits.
+                let linked = self
+                    .acc_groups
+                    .get(&(holder, Key::any()))
+                    .is_some_and(|any| any.linked.contains(&a) && any.subs.contains_key(&lay));
+                if linked {
+                    self.sub_link(holder, a, lay);
+                }
+            }
+            Key::Any(_) => {
+                // The named groups linked under this group, no other: a
+                // named group made before it for an accessor of unknown
+                // function value alone (`Cons::AccessorInstall`, ⊤) is not
+                // linked; the field of the holder under the key holds
+                // that ⊤.
+                let linked = self.acc_groups[&(holder, key)].linked.clone();
+                for a in linked {
+                    self.sub_link(holder, a, lay);
+                }
+            }
+        }
+        s
+    }
+
+    /// Sub-group `lay` of the holder's Any group runs named group `a` on
+    /// the same receivers.
+    fn sub_link(&mut self, holder: Tok, a: Atom, lay: u32) {
+        let any = self.acc_groups[&(holder, Key::any())].subs[&lay];
+        let g = self.acc_sub(holder, Key::Named(a), lay);
+        self.edge_quiet(any.gt, g.gt);
+        self.edge_quiet(g.ar, any.ar);
+        self.edge_quiet(any.st, g.st);
+        self.edge_quiet(any.sp, g.sp);
+    }
+
+    /// Getter or setter value `f` runs for every receiver of the group:
+    /// each sub-group's call is bound to it, now and when a sub-group is
+    /// made.
+    fn group_value(&mut self, holder: Tok, key: Key, f: Tok, setter: bool) {
+        let g = self.acc_groups.get_mut(&(holder, key)).unwrap();
+        let vs = match setter {
+            true => &mut g.setters,
+            false => &mut g.getters,
+        };
+        if vs.contains(&f) {
+            return;
+        }
+        vs.push(f);
+        let lays = g.lays.clone();
+        for lay in lays {
+            let s = self.acc_groups[&(holder, key)].subs[&lay];
+            self.sub_bind(holder, lay, s, f, setter);
+        }
+    }
+
+    /// Bind sub-group `s`'s getter or setter call to accessor value `f`. A
+    /// function is called as by any call with a receiver operand
+    /// (`call_tok`: arguments and result per run, each receiver its
+    /// layout's run through `this_into`; an arrow binds no receiver). A
+    /// class, a builtin or a bound function (B.2.2.2-3
+    /// `__defineGetter__(k, Object)`, a descriptor `get: C`) runs its
+    /// ordinary call on each receiver (`Cons::NativeThis`): a class throws
+    /// a TypeError before it reads `this` (nothing flows), `Object()` is a
+    /// fresh object, an `Object.prototype` method runs on the receiver, a
+    /// bound function calls its target. What either throws reaches the
+    /// group's raise node through the call's region.
+    ///
+    /// The sub-group of the accesses by unknown code (`LAY_ESC`) runs no
+    /// function: unknown code calls it in its unknown-code instance, with
+    /// `this` = ⊤ (`escaped_accessor_runs` escapes it), as every function
+    /// it reaches (`escape_inner`). An accessor value that is no function
+    /// runs its ordinary call once for all escaped receivers.
+    fn sub_bind(&mut self, holder: Tok, lay: u32, s: AccSub, f: Tok, setter: bool) {
+        let (call, recv) = match setter {
+            true => (s.setc, s.st),
+            false => (s.getc, s.gt),
+        };
+        if matches!(self.toks[f as usize], TokKind::Func(..)) {
+            if lay == LAY_ESC {
+                return;
+            }
+            return self.call_tok(call, f, None);
+        }
+        if self.finite_fallback {
+            // One call per (value, setter), not per sub-group x value
+            // (DESIGN WIDEN24 section 2, residual obligations: accessor
+            // groups): each sub-group's receivers and stored values flow
+            // into it, its result and throws into each sub-group's. A join
+            // of the per-sub-group calls (sound).
+            let (frecv, farg, fret, fregion) = self.fallback_group_call(holder, f, setter);
+            let region = self.calls[call as usize].region;
+            self.edge(recv, frecv);
+            if setter {
+                self.edge(s.sp, farg);
+            } else {
+                self.edge(fret, s.ar);
+            }
+            self.edge(fregion, region);
+            return;
+        }
+        self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));
+        self.cons(recv, Cons::NativeThis { call, f });
+    }
+
     /// Accessor `f` hangs off group (holder, key).
     pub(super) fn group_connect(&mut self, holder: Tok, key: Key, f: Tok, setter: bool) {
-        let func = matches!(self.toks[f as usize], TokKind::Func(..));
         // DECISIONS 225: a lookup reached the accessor's group.
-        if self.act.is_some() && func {
+        if self.act.is_some() && matches!(self.toks[f as usize], TokKind::Func(..)) {
             let g = self.tok_fn(f);
             self.activate(g, "accessor");
         }
-        let g = self.acc_groups[&(holder, key)].clone();
-        // An accessor with a lexical `this` (arrow) never sees the
-        // receiver, as for a call (`call_tok`). A class or builtin
-        // accessor gets its receivers through its call (`group_call`).
-        let this =
-            (func && !self.funcs[self.tok_fn(f) as usize].lexical_this).then(|| self.this_any(f));
+        self.group_bind(holder, key, f, setter);
         if setter {
-            if let Some(this) = this {
-                self.edge_quiet(g.st, this);
-            }
-            self.group_bind(holder, key, f, true);
             self.group_live(holder, key);
             if self.acc_groups.contains_key(&(holder, Key::any())) {
                 self.group_live(holder, Key::any());
             }
-        } else {
-            if let Some(this) = this {
-                self.edge_quiet(g.gt, this);
-            }
-            self.group_bind(holder, key, f, false);
         }
     }
 
-    /// The parameter/result half of `group_connect`.
+    /// Accessor value `f` of group (holder, key) becomes a callee of the
+    /// group's calls (rule R-ACC-RECV, `group_value`), once summaries
+    /// exist.
     pub(crate) fn group_bind(&mut self, holder: Tok, key: Key, ft: Tok, setter: bool) {
-        if !matches!(self.toks[ft as usize], TokKind::Func(..)) {
-            if !self.sum.ready {
-                self.defer(crate::summary::Deferred::Group(holder, key, ft, setter));
-                return;
+        if let TokKind::Func(..) = self.toks[ft as usize] {
+            let f = self.tok_fn(ft);
+            self.activate(f, "accessor");
+            if self.diagnostic.is_some() {
+                self.diagnostic_reach(f, "accessor", u32::MAX);
             }
-            return self.group_call(holder, key, ft, setter);
+            // What the accessor throws reaches the group's getter or setter
+            // raise node, which feeds the region of every access that runs
+            // it (`group_hit`).
+            let raise = self.raise_of(f);
+            let g = &self.acc_groups[&(holder, key)];
+            let rs = if setter { g.rs } else { g.rg };
+            self.edge(raise, rs);
         }
-        let f = self.tok_fn(ft);
-        self.activate(f, "accessor");
-        if self.diagnostic.is_some() {
-            self.diagnostic_reach(f, "accessor", u32::MAX);
-        }
-        // What the accessor throws reaches the group's getter or setter
-        // raise node, which feeds the region of every access that runs it
-        // (`group_hit`).
-        let raise = self.raise_of(f);
-        let g = &self.acc_groups[&(holder, key)];
-        let rs = if setter { g.rs } else { g.rg };
-        self.edge(raise, rs);
         if !self.sum.ready {
             self.defer(crate::summary::Deferred::Group(holder, key, ft, setter));
             return;
         }
-        let (sp, ar, this) = {
-            let g = &self.acc_groups[&(holder, key)];
-            (g.sp, g.ar, if setter { g.st } else { g.gt })
-        };
-        if self.summarized(f) {
-            // The group's receivers are the instance's `this`, as they are
-            // the shared `this` in `group_connect` (none for a lexical one).
-            let this = (!self.funcs[f as usize].lexical_this).then_some(this);
-            self.group_summarized(ft, this, sp, ar, setter);
-            return;
-        }
-        // A getter has no arguments; a setter has exactly its stored value.
-        // Missing arguments are undefined, including for default parameters.
-        for i in usize::from(setter)..self.funcs[f as usize].params.len() {
-            let p = self.funcs[f as usize].params[i];
-            self.add_prim(p, prim::UNDEF);
-        }
-        if setter {
-            if let Some(&p0) = self.funcs[f as usize].params.first() {
-                self.edge_quiet(sp, p0);
-            }
-        } else {
-            let ret = self.funcs[f as usize].ret;
-            self.edge_quiet(ret, ar);
-        }
+        self.group_value(holder, key, ft, setter);
     }
 
-    /// An accessor whose function is a class, a builtin or a bound function
-    /// (B.2.2.2-3 `__defineGetter__(k, Object)`, a descriptor `get: C`):
-    /// [[Get]] runs `Call(getter, receiver)`, [[Set]] runs
-    /// `Call(setter, receiver, « v »)`, as for a program accessor. The
-    /// group's call of `f`, with each receiver of the group as `this`
-    /// (`Cons::NativeThis`), runs that value's ordinary call: a class
-    /// throws a TypeError before it reads `this` (nothing flows), `Object()`
-    /// is a fresh object, an `Object.prototype` method runs on the receiver,
-    /// a bound function calls its target. What it throws reaches the
-    /// groups raise node, as a program accessors does (`group_bind`).
-    fn group_call(&mut self, holder: Tok, key: Key, f: Tok, setter: bool) {
-        let g = self.acc_groups[&(holder, key)].clone();
-        if self.finite_fallback {
-            // One call per (value, setter), not per group x value (DESIGN
-            // WIDEN24 section 2, residual obligations: accessor groups):
-            // each group's receivers and stored values flow into it, its
-            // result and throws into each group's. A join of the per-group
-            // calls (sound); a value hung off one group calls as before.
-            let (recv, arg, ret, region) = match self.fallback_group_calls.get(&(f, setter)) {
-                Some(&v) => v,
-                None => {
-                    let recv = self.node_l("acc-call-this");
-                    let arg = self.node_l("acc-call-arg");
-                    let ret = self.node_l(if setter {
-                        "acc-call-setret"
-                    } else {
-                        "acc-call-ret"
-                    });
-                    let region = self.node_l("acc-call-raise");
-                    let call = self.calls.len() as CallId;
-                    self.calls.push(CallSite {
-                        ordered_spreads: Vec::new(),
-                        first_arg_fixed: false,
-                        spread_pos: None,
-                        this: ThisArg::Node(recv),
-                        args: if setter { vec![arg] } else { vec![] },
-                        spread: vec![],
-                        ret,
-                        site: 0,
-                        region,
-                        fwd_of: None,
-                        top_recv: false,
-                    });
-                    self.why_mint(call, None, u32::MAX);
-                    self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));
-                    self.cons(recv, Cons::NativeThis { call, f });
-                    let v = (recv, arg, ret, region);
-                    self.fallback_group_calls.insert((f, setter), v);
-                    v
-                }
-            };
-            if setter {
-                self.edge(g.st, recv);
-                self.edge(g.sp, arg);
-                self.edge(region, g.rs);
-            } else {
-                self.edge(g.gt, recv);
-                self.edge(ret, g.ar);
-                self.edge(region, g.rg);
-            }
-            return;
+    /// The finite fallback domain's one call of accessor value `f` as a
+    /// getter or as a setter: receiver, stored value, result and throw
+    /// region.
+    fn fallback_group_call(
+        &mut self,
+        holder: Tok,
+        f: Tok,
+        setter: bool,
+    ) -> (NodeId, NodeId, NodeId, NodeId) {
+        if let Some(&v) = self.fallback_group_calls.get(&(f, setter)) {
+            return v;
         }
+        let recv = self.node_l("acc-call-this");
+        let arg = self.node_l("acc-call-arg");
         let ret = self.node_l(if setter {
             "acc-call-setret"
         } else {
             "acc-call-ret"
         });
-        if !setter {
-            self.edge(ret, g.ar);
-        }
-        let (recv, args) = if setter {
-            (g.st, vec![g.sp])
-        } else {
-            (g.gt, vec![])
-        };
-        let call = self.calls.len() as CallId;
-        self.calls.push(CallSite {
-            ordered_spreads: Vec::new(),
-            first_arg_fixed: false,
-            spread_pos: None,
-            this: ThisArg::Node(recv),
-            args,
-            spread: vec![],
-            ret,
-            site: 0,
-            region: if setter { g.rs } else { g.rg },
-            fwd_of: None,
-            top_recv: false,
-        });
-        self.why_mint(call, None, u32::MAX);
+        let region = self.node_l("acc-call-raise");
+        let args = if setter { vec![arg] } else { vec![] };
+        let call = self.acc_call(recv, args, ret, region);
         self.rel(|| format!("accessorcall {call} {holder} {f} {}", setter as u8));
         self.cons(recv, Cons::NativeThis { call, f });
+        let v = (recv, arg, ret, region);
+        self.fallback_group_calls.insert((f, setter), v);
+        v
     }
 
     /// A group has a setter: its waiting store sources flow from now on.
@@ -508,8 +698,8 @@ impl Model {
         }
         g.has_setter = true;
         let pending = std::mem::take(&mut g.pending);
-        let sp = g.sp;
-        for src in pending {
+        for (lay, src) in pending {
+            let sp = self.acc_groups[&(holder, key)].subs[&lay].sp;
             self.store_live(src);
             self.edge(src, sp);
         }
@@ -645,13 +835,19 @@ impl Model {
     fn visits_of_key(&self, holder: Tok, key: Atom) -> Vec<(Tok, Key, ChainAct)> {
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
+        // R-MAP-KEYS: the numeric class's walks are those under a numeric
+        // name.
+        let class = self.atoms[key as usize] == NUM_KEY;
         self.visits
             .get(&holder)
             .map(|v| {
                 v.iter()
                     .copied()
                     .filter(|&(_, kk, _)| {
-                        wildcard || kk == k || (kk.is_any() && self.shape_admits(holder, kk, key))
+                        wildcard
+                            || kk == k
+                            || (class && !kk.is_any() && self.acc_key_admits(kk, key))
+                            || (kk.is_any() && self.shape_admits(holder, kk, key))
                     })
                     .collect()
             })
@@ -672,7 +868,7 @@ impl Model {
                 setter: wanted,
             } = act
             {
-                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
+                if wanted == setter && (wildcard || self.acc_key_admits(query, key)) {
                     self.add_tok(dst, f);
                 }
             }
@@ -732,7 +928,7 @@ impl Model {
                 .unwrap_or_default();
             for (origin, wk, act) in walks {
                 if self.shape_splits(holder, wk).is_some() {
-                    if wildcard || self.key_may_name(wk, key) {
+                    if wildcard || self.acc_key_admits(wk, key) {
                         self.acc_group(holder, k);
                         self.group_hit(origin, holder, k, act);
                     }
@@ -747,7 +943,7 @@ impl Model {
     /// A computed-key lookup `kk` that reached `holder` may name accessor
     /// key `a`: always, unless its shape splits the holder and excludes `a`.
     fn shape_admits(&self, holder: Tok, kk: Key, a: Atom) -> bool {
-        self.shape_splits(holder, kk).is_none() || self.key_may_name(kk, a)
+        self.shape_splits(holder, kk).is_none() || self.acc_key_admits(kk, a)
     }
 
     /// Reuse recorded visits and leave nodes to start the walks that were
@@ -788,6 +984,15 @@ impl Model {
             {
                 if let Some(v) = self.visits_named.get(&a) {
                     take(a, v);
+                }
+            }
+            // R-MAP-KEYS: the numeric class answers the walks under every
+            // numeric name (each under its own name).
+            if key == num {
+                for (&a, v) in &self.visits_named {
+                    if a != num && crate::solve::numeric_key(&self.atoms[a as usize]) {
+                        take(a, v);
+                    }
                 }
             }
         }

@@ -9,8 +9,10 @@ fn archive_name(
     target: Option<&str>,
     instrumented: bool,
 ) -> String {
-    let plain =
-        super::super::well_known::ext_staticlib_filename(&binding.lib, rust_target_triple(target));
+    let plain = super::super::well_known::ext_staticlib_filename(
+        &binding.archive,
+        rust_target_triple(target),
+    );
     super::features::variant_archive_name_for(&plain, instrumented)
 }
 
@@ -28,8 +30,10 @@ pub(crate) fn links_better_sqlite3(libs: &[PathBuf], target: Option<&str>) -> bo
 /// #2532 / #3954 — the prebuilt `perry-ext-*` wrapper archives a program's
 /// routed modules link (its `routed_modules`).
 ///
-/// The wrappers are built with the runtime and stdlib archives, in one Cargo
-/// graph, when perry is built (they are workspace default members); perry
+/// A wrapper compiled into the stdlib archive (`in_stdlib_archive`: the Node
+/// builtins and bcrypt) adds no archive. The others are built with the runtime
+/// and stdlib archives, in one Cargo graph, when perry is built (they are
+/// workspace default members); perry
 /// never builds one while compiling a program. The prebuilt stdlib carries the
 /// `external-*` adapters each wrapper needs, installed by the generated
 /// installer, and the link places the wrappers before the stdlib so their
@@ -48,15 +52,14 @@ pub(crate) fn resolve_prebuilt_ext_libs(
     format: OutputFormat,
 ) -> Vec<PathBuf> {
     let mut libs: Vec<PathBuf> = Vec::new();
-    // Dedup by lib basename — http / https / http2 all map to
-    // `perry_ext_http`, so without this the same `.a` would be added three
-    // times.
+    // Dedup by archive basename: several specifiers name one wrapper
+    // (`@parcel/watcher` and its platform packages).
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for module in iteration_set {
         let Some(binding) = super::super::well_known::lookup_well_known(module) else {
             continue;
         };
-        if !seen.insert(binding.lib.clone()) {
+        if binding.in_stdlib_archive() || !seen.insert(binding.archive.clone()) {
             continue;
         }
         let filename = archive_name(binding, target, super::instrumented_variant_requested());

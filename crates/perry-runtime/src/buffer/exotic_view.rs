@@ -107,10 +107,7 @@ impl BufferBrand {
 }
 
 /// The [`BufferBrand`] of `addr`, or `None` when it is not a buffer-family
-/// cell. One header read: the brand IS the cell's GC type (#10694). The one
-/// brand that does not live in the type byte is a string-backed asymmetric
-/// KeyObject's, whose table a test can also point at a buffer cell, so a byte
-/// view still consults it (latch-guarded: free until an asymmetric key exists).
+/// cell. One header read: the brand IS the cell's GC type (#10694).
 #[inline]
 pub fn buffer_brand(addr: usize) -> Option<BufferBrand> {
     Some(match super::header::buffer_family_type(addr)? {
@@ -119,7 +116,6 @@ pub fn buffer_brand(addr: usize) -> Option<BufferBrand> {
         }
         GC_TYPE_BUFFER_DATA_VIEW => BufferBrand::DataView,
         GC_TYPE_BUFFER_SECRET_KEY | GC_TYPE_BUFFER_CRYPTO_KEY => BufferBrand::KeyMaterial,
-        _ if super::asymmetric_key_meta(addr).is_some() => BufferBrand::KeyMaterial,
         GC_TYPE_BUFFER_UINT8ARRAY => BufferBrand::Uint8Array,
         GC_TYPE_BUFFER => BufferBrand::NodeBuffer,
         other => unreachable!("buffer_family_type answered non-flavor {other}"),

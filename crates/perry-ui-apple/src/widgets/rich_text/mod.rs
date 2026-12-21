@@ -15,12 +15,12 @@ use objc2_foundation::{NSObject, NSString};
 use perry_ui::js;
 
 use super::{get_widget, register_widget, NativeView};
-use crate::callbacks::HeldCallback;
+use perry_ui::callback::Callback;
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[name = "PerryRichTextDelegate"]
-    #[ivars = HeldCallback]
+    #[ivars = Callback]
     struct RichTextDelegate;
 
     impl RichTextDelegate {
@@ -40,15 +40,14 @@ define_class!(
 
 impl RichTextDelegate {
     fn changed(&self, view: &NativeView) {
-        self.ivars()
-            .call("rich text onChange", Some(js::string(&text(view))));
+        self.ivars().call(|| js::string(&text(view)));
     }
 }
 
 pub fn create(width: f64, height: f64, on_change: f64) -> i64 {
     let frame = super::frame(width.max(40.0), height.max(40.0));
     let (outer, view) = unsafe { build(frame) };
-    let delegate = RichTextDelegate::alloc().set_ivars(HeldCallback::new(on_change));
+    let delegate = RichTextDelegate::alloc().set_ivars(Callback::new(on_change));
     let delegate: Retained<RichTextDelegate> = unsafe { msg_send![super(delegate), init] };
     let _: () = unsafe { msg_send![&*view, setDelegate: &*delegate] };
     super::keep_alive(&view, &delegate);

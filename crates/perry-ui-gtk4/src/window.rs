@@ -39,6 +39,11 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     id
 }
 
+/// `None` when `window_handle` is not a window.
+pub(crate) fn get(window_handle: i64) -> Option<gtk4::Window> {
+    WINDOWS.with_borrow(|windows| windows.get(&window_handle).cloned())
+}
+
 /// Set the body (root widget) of a window.
 pub extern "C" fn set_body(window_handle: i64, widget_handle: i64) {
     WINDOWS.with(|w| {

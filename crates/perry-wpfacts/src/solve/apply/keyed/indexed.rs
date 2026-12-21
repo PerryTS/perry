@@ -86,7 +86,45 @@ impl Model {
                         );
                     }
                 }
-                if index && self.index_store_done.insert((n, o, src, site, 1)) {
+                // Rule R-NUM-KEY: a constant index is one property key,
+                // whatever type it was written with (ECMA-262 7.1.19: the
+                // index string "3" and the Number 3 are the key "3"): each
+                // index string of the key and the key's one Number store
+                // under that index (`[[Index i]]`, decided per receiver by
+                // `store_into`: an ordinary object's own property "i", any
+                // other holder's elements); a Number of any other value is
+                // the element store below.
+                let num_one = match prim & prim::NUM != 0 {
+                    true => self.num_literal_index(n).or_else(|| self.num_run_key(n)),
+                    false => None,
+                };
+                let consts = !self.numkey_sabotage && (num_one.is_some() || !index_strs.is_empty());
+                if consts {
+                    let ixs: Vec<u32> = index_strs
+                        .iter()
+                        .map(|&v| v as u32)
+                        .chain(num_one)
+                        .collect();
+                    for i in ixs {
+                        if self.const_index_done.insert((n, o, src, site, i)) {
+                            let ek = Key::Named(self.internal_atom(&format!("[[Index{i}]]")));
+                            self.cons(
+                                o,
+                                Cons::Store {
+                                    key: ek,
+                                    src,
+                                    site,
+                                    region,
+                                },
+                            );
+                        }
+                    }
+                }
+                let elem_index = match consts {
+                    true => prim & prim::NUM != 0 && num_one.is_none(),
+                    false => index,
+                };
+                if elem_index && self.index_store_done.insert((n, o, src, site, 1)) {
                     // A key that is one numeric literal and nothing else
                     // writes that index alone: a rest array's index slot
                     // (`store_into`), an ordinary object's own property of

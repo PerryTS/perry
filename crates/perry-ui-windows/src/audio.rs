@@ -6,10 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-}
-
 pub fn start() -> i64 {
     use windows::core::*;
     use windows::Win32::Media::Audio::*;
@@ -190,5 +186,5 @@ pub fn stop() {
 pub fn get_device_model() -> i64 {
     // Get computer name via environment variable (avoids Windows API versioning issues)
     let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".to_string());
-    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as i32) }
+    perry_ui::js::raw_string(&name)
 }

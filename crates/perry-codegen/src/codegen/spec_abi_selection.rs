@@ -323,6 +323,7 @@ pub(super) fn select_spec_abi_entries(
         &llmod.target_triple,
     );
     signature_entry::select_methods(hir, cross_module, &class_ids);
+    signature_entry::select_closures(hir, cross_module);
 
     // The descriptor is immutable rodata, not a GC object. Emit in HIR
     // order (never HashMap order) so cache/object bytes stay deterministic.

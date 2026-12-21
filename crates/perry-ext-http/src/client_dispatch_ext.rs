@@ -21,6 +21,7 @@ use std::sync::Once;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
+const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
 unsafe extern "C" {
@@ -151,28 +152,56 @@ fn is_client_request_property(name: &str) -> bool {
         )
 }
 
+/// The client `IncomingMessage` methods [`incoming_message_method`] answers.
+/// A property read of any of them yields a bound method, so `typeof res.pipe`,
+/// `"pipe" in res` and a detached `res.pipe` agree with what a call reaches.
+const INCOMING_MESSAGE_METHODS: &[&str] = &[
+    "setEncoding",
+    "on",
+    "once",
+    "addListener",
+    "prependListener",
+    "prependOnceListener",
+    "removeAllListeners",
+    "listenerCount",
+    "listeners",
+    "rawListeners",
+    "eventNames",
+    "setMaxListeners",
+    "getMaxListeners",
+    "isPaused",
+    "unshift",
+    "emit",
+    "pipe",
+    "unpipe",
+    "pause",
+    "resume",
+    "read",
+    "destroy",
+    "removeListener",
+    "off",
+];
+
+fn is_incoming_message_method(name: &str) -> bool {
+    INCOMING_MESSAGE_METHODS.contains(&name)
+}
+
 fn is_incoming_message_property(name: &str) -> bool {
-    matches!(
-        name,
-        "statusCode"
-            | "statusMessage"
-            | "headers"
-            | "trailers"
-            | "setEncoding"
-            | "socket"
-            | "connection"
-            | "req"
-            | "read"
-            | "pause"
-            | "resume"
-            | "destroy"
-            | "removeListener"
-            | "off"
-            | "readable"
-            | "readableEnded"
-            | "closed"
-            | "destroyed"
-    )
+    is_incoming_message_method(name)
+        || matches!(
+            name,
+            "statusCode"
+                | "statusMessage"
+                | "headers"
+                | "trailers"
+                | "socket"
+                | "connection"
+                | "req"
+                | "readable"
+                | "readableEnded"
+                | "closed"
+                | "destroyed"
+        )
 }
 
 #[inline]
@@ -196,24 +225,13 @@ unsafe fn claim(out: *mut f64, value: f64) -> i32 {
     }
 }
 
-/// Mirrors perry-stdlib's `dispatch_client_incoming_method` plus the
-/// Readable surface (`read`, `pause`, `resume`, `destroy`, `removeListener`).
+/// Mirrors perry-stdlib's `dispatch_client_incoming_method` plus the rest of
+/// the Readable and EventEmitter surface. `wrap` and `setTimeout` are absent:
+/// see `docs/src/stdlib/http.md`.
 unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
     unsafe {
-        if !matches!(
-            name,
-            "setEncoding"
-                | "on"
-                | "once"
-                | "addListener"
-                | "pipe"
-                | "pause"
-                | "resume"
-                | "read"
-                | "destroy"
-                | "removeListener"
-                | "off"
-        ) || crate::client_surface::js_http_is_incoming_message(handle) == 0
+        if !is_incoming_message_method(name)
+            || crate::client_surface::js_http_is_incoming_message(handle) == 0
         {
             return None;
         }
@@ -262,6 +280,25 @@ unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Opti
             "pipe" if !args.is_empty() => {
                 crate::client_surface::js_http_incoming_message_pipe(handle, args[0])
             }
+            "unpipe" => crate::client_incoming_read::unpipe(handle, args.first().copied()),
+            "prependListener" => crate::client_incoming_emitter::prepend(handle, args, false),
+            "prependOnceListener" => crate::client_incoming_emitter::prepend(handle, args, true),
+            "removeAllListeners" => crate::client_incoming_emitter::remove_all(handle, args),
+            "listenerCount" => crate::client_incoming_emitter::listener_count(handle, args),
+            "listeners" => crate::client_incoming_emitter::listeners(handle, args, false),
+            "rawListeners" => crate::client_incoming_emitter::listeners(handle, args, true),
+            "eventNames" => crate::client_incoming_emitter::event_names(handle),
+            "setMaxListeners" => crate::client_incoming_emitter::set_max_listeners(handle, args),
+            "getMaxListeners" => crate::client_incoming_emitter::get_max_listeners(handle),
+            "isPaused" => crate::client_incoming_read::is_paused(handle),
+            "unshift" => crate::client_incoming_read::unshift(handle, args),
+            "emit" if !args.is_empty() => {
+                let event = perry_ffi::JsValue::from_bits(args[0].to_bits())
+                    .to_owned_string()
+                    .unwrap_or_default();
+                crate::client_incoming_read::emit(handle, &event, &args[1..])
+            }
+            "emit" => f64::from_bits(TAG_FALSE),
             _ => f64::from_bits(TAG_UNDEFINED),
         })
     }
@@ -338,9 +375,13 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
         }
         use crate::client_surface as im;
         let v = match name {
-            "setEncoding" | "read" | "pause" | "resume" | "destroy" | "removeListener" | "off" => {
-                // Same bound-method value perry-stdlib's arm produces.
-                js_class_method_bind(handle as f64, name.as_ptr(), name.len())
+            _ if is_incoming_message_method(name) => {
+                // The receiver is the boxed handle a call returns as `this`, not
+                // the bare id: the bound method dispatches on what it captured.
+                let receiver = f64::from_bits(
+                    perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
+                );
+                js_class_method_bind(receiver, name.as_ptr(), name.len())
             }
             "readable" | "readableEnded" | "closed" | "destroyed" => {
                 crate::client_incoming_read::state_property(handle, name)
@@ -376,5 +417,615 @@ unsafe extern "C" fn http_client_property_set_dispatch_ext(
         }
         crate::js_ext_http_agent_dispatch_property_set(handle, property_ptr, property_len, value);
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
+    use crate::{with_handle_mut, IncomingMessageHandle};
+    use std::collections::HashMap;
+
+    fn incoming_message() -> i64 {
+        perry_ffi::register_handle(IncomingMessageHandle {
+            owner_agent: perry_ffi::agent_post::current_agent(),
+            status_code: 200,
+            status_message: "OK".to_string(),
+            headers: Vec::new(),
+            trailers: HashMap::new(),
+            body: Vec::new(),
+            listeners: HashMap::new(),
+            encoding: None,
+            decoder_pending: Vec::new(),
+            pipes: Vec::new(),
+            socket_handle: 0,
+            request_handle: 0,
+            http_version: (1, 1),
+            complete: false,
+            read: Default::default(),
+        })
+    }
+
+    fn read_property(handle: i64, name: &str) -> Option<f64> {
+        let mut out = f64::from_bits(TAG_UNDEFINED);
+        let claimed = unsafe {
+            http_client_property_dispatch_ext(handle, name.as_ptr(), name.len(), &mut out)
+        };
+        (claimed == 1).then_some(out)
+    }
+
+    fn call(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
+        let mut out = f64::from_bits(TAG_UNDEFINED);
+        let claimed = unsafe {
+            http_client_method_dispatch_ext(
+                handle,
+                name.as_ptr(),
+                name.len(),
+                args.as_ptr(),
+                args.len(),
+                &mut out,
+            )
+        };
+        (claimed == 1).then_some(out)
+    }
+
+    #[test]
+    fn every_callable_readable_method_reads_as_a_bound_method() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let event = roots.root_nanbox(string("x"));
+        let cb = roots.root_nanbox(listener(&roots, 1));
+        for name in [
+            "on",
+            "once",
+            "addListener",
+            "off",
+            "removeListener",
+            "emit",
+            "pipe",
+            "unpipe",
+            "read",
+            "pause",
+            "resume",
+            "setEncoding",
+            "destroy",
+            "prependListener",
+            "prependOnceListener",
+            "removeAllListeners",
+            "listenerCount",
+            "listeners",
+            "rawListeners",
+            "eventNames",
+            "setMaxListeners",
+            "getMaxListeners",
+            "isPaused",
+            "unshift",
+        ] {
+            let value = read_property(handle, name)
+                .unwrap_or_else(|| panic!("res.{name} is not claimed by the property dispatch"));
+            assert_eq!(
+                value.to_bits() >> 48,
+                0x7FFD,
+                "res.{name} must read as a function, got {:#x}",
+                value.to_bits()
+            );
+            let args: Vec<f64> = match name {
+                "setMaxListeners" => vec![10.0],
+                "prependListener" | "prependOnceListener" => vec![event.get(), cb.get()],
+                _ => Vec::new(),
+            };
+            assert!(
+                call(handle, name, &args).is_some(),
+                "res.{name}() must be claimed by the method dispatch"
+            );
+        }
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn a_detached_method_runs_on_the_message_it_was_read_from() {
+        perry_ffi::initialize_runtime_fixture();
+        ensure_registered();
+        let handle = incoming_message();
+        let pause = read_property(handle, "pause").unwrap();
+        unsafe {
+            perry_ffi::call_value(pause, perry_ffi::JsThis::UNDEFINED, &[]);
+        }
+        assert_eq!(
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.read.paused),
+            Some(true),
+            "const p = res.pause; p() must pause res"
+        );
+        perry_ffi::drop_handle(handle);
+    }
+
+    thread_local! {
+        static UNPIPED: std::cell::RefCell<Vec<(String, u64, u64)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    extern "C" fn record_emit(
+        _: *const perry_ffi::RawClosureHeader,
+        this: perry_ffi::JsThis,
+        event: f64,
+        source: f64,
+        _info: f64,
+    ) -> f64 {
+        let event = perry_ffi::JsValue::from_bits(event.to_bits())
+            .to_owned_string()
+            .unwrap_or_default();
+        UNPIPED.with(|seen| {
+            seen.borrow_mut()
+                .push((event, this.bits(), source.to_bits()))
+        });
+        f64::from_bits(TAG_UNDEFINED)
+    }
+
+    /// A destination whose `emit` records `(event, this, args[1])`.
+    fn recording_destination(roots: &perry_ffi::TransientRootScope) -> f64 {
+        unsafe extern "C" {
+            fn js_object_set_field_by_name(
+                object: *mut perry_ffi::ObjectHeader,
+                key: *const perry_ffi::StringHeader,
+                value: f64,
+            );
+        }
+        let dest = roots.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+        let emit = roots
+            .root_addr(
+                perry_ffi::alloc_closure(perry_ffi::js_function_info!(record_emit, 3), 0) as i64,
+            );
+        let key = roots.root_addr(crate::alloc_string("emit").as_raw() as i64);
+        unsafe {
+            js_object_set_field_by_name(
+                perry_ffi::JsValue::from_bits(dest.get().to_bits()).as_pointer(),
+                key.get() as *const perry_ffi::StringHeader,
+                f64::from_bits(
+                    perry_ffi::JsValue::from_object_ptr(emit.get() as usize as *mut u8).bits(),
+                ),
+            );
+        }
+        dest.get()
+    }
+
+    #[test]
+    fn unpipe_tells_each_dropped_destination() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let a = roots.root_nanbox(recording_destination(&roots));
+        let b = roots.root_nanbox(recording_destination(&roots));
+        let c = roots.root_nanbox(recording_destination(&roots));
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+            im.pipes = vec![a.get().to_bits(), b.get().to_bits(), c.get().to_bits()];
+        });
+        let take = || UNPIPED.with(|seen| std::mem::take(&mut *seen.borrow_mut()));
+        take();
+
+        call(handle, "unpipe", &[b.get()]).unwrap();
+        assert_eq!(
+            take(),
+            vec![(
+                "unpipe".to_string(),
+                b.get().to_bits(),
+                response_value(handle)
+            )]
+        );
+        call(handle, "unpipe", &[b.get()]).unwrap();
+        assert!(take().is_empty(), "a destination not piped hears nothing");
+        call(handle, "unpipe", &[]).unwrap();
+        let rest = take();
+        assert_eq!(
+            rest.iter().map(|(_, this, _)| *this).collect::<Vec<_>>(),
+            vec![a.get().to_bits(), c.get().to_bits()]
+        );
+        assert!(rest
+            .iter()
+            .all(|(event, _, src)| event == "unpipe" && *src == response_value(handle)));
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn unpipe_pauses_when_none_remain_and_pipe_resumes() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let a = roots.root_nanbox(recording_destination(&roots));
+        let b = roots.root_nanbox(recording_destination(&roots));
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+            im.pipes = vec![a.get().to_bits(), b.get().to_bits()];
+        });
+        let pipes_and_paused = || {
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+                (im.pipes.clone(), im.read.paused)
+            })
+            .unwrap()
+        };
+
+        call(handle, "unpipe", &[a.get()]).unwrap();
+        assert_eq!(pipes_and_paused(), (vec![b.get().to_bits()], false));
+        call(handle, "unpipe", &[a.get()]).unwrap();
+        assert_eq!(pipes_and_paused(), (vec![b.get().to_bits()], false));
+        call(handle, "unpipe", &[]).unwrap();
+        assert_eq!(pipes_and_paused(), (Vec::new(), true));
+        call(handle, "pipe", &[a.get()]).unwrap();
+        assert_eq!(pipes_and_paused(), (vec![a.get().to_bits()], false));
+        perry_ffi::drop_handle(handle);
+    }
+
+    fn string(value: &str) -> f64 {
+        f64::from_bits(
+            perry_ffi::JsValue::from_string_ptr(crate::alloc_string(value).as_raw()).bits(),
+        )
+    }
+
+    fn response_value(handle: i64) -> u64 {
+        perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits()
+    }
+
+    thread_local! {
+        static SEEN_THIS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    extern "C" fn record_this(
+        _: *const perry_ffi::RawClosureHeader,
+        this: perry_ffi::JsThis,
+    ) -> f64 {
+        SEEN_THIS.with(|seen| seen.set(this.bits()));
+        f64::from_bits(TAG_UNDEFINED)
+    }
+
+    fn this_recorder() -> i64 {
+        perry_ffi::alloc_closure(perry_ffi::js_function_info!(record_this, 0), 0) as i64
+    }
+
+    fn seen_this() -> u64 {
+        SEEN_THIS.with(|seen| seen.replace(0))
+    }
+
+    #[test]
+    fn emit_without_listeners_reports_false() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let event = roots.root_nanbox(string("custom"));
+        assert_eq!(
+            call(handle, "emit", &[event.get()]).unwrap().to_bits(),
+            TAG_FALSE
+        );
+        perry_ffi::drop_handle(handle);
+    }
+
+    fn thrown_by(f: impl FnOnce()) -> Option<f64> {
+        perry_runtime::exception::catch_js_throw(f).err()
+    }
+
+    #[test]
+    fn an_error_emit_without_a_listener_throws_as_node_does() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let event = roots.root_nanbox(string("error"));
+        let error = roots.root_nanbox(f64::from_bits(
+            perry_ffi::error_value_with_code("boom", "E_TEST", perry_ffi::ErrorKind::Error).bits(),
+        ));
+
+        let thrown = thrown_by(|| {
+            call(handle, "emit", &[event.get(), error.get()]);
+        })
+        .expect("emit('error', err) with no listener must throw");
+        assert_eq!(thrown.to_bits(), error.get().to_bits(), "the Error itself");
+
+        let detail = roots.root_nanbox(string("str"));
+        let thrown = thrown_by(|| {
+            call(handle, "emit", &[event.get(), detail.get()]);
+        })
+        .expect("emit('error', 'str') with no listener must throw");
+        let field = |name: &str| {
+            perry_ffi::object_field_by_name(perry_ffi::JsValue::from_bits(thrown.to_bits()), name)
+                .to_owned_string()
+        };
+        assert_eq!(field("code").as_deref(), Some("ERR_UNHANDLED_ERROR"));
+        assert_eq!(
+            field("message").as_deref(),
+            Some("Unhandled error. ('str')")
+        );
+
+        let listener = roots.root_addr(this_recorder());
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+            im.listeners
+                .insert("error".to_string(), vec![listener.get()]);
+        });
+        assert!(thrown_by(|| {
+            call(handle, "emit", &[event.get(), error.get()]);
+        })
+        .is_none());
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn listeners_run_with_this_set_to_the_response() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let listener = roots.root_addr(this_recorder());
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+            im.listeners.insert("x".to_string(), vec![listener.get()]);
+            im.listeners
+                .insert("data".to_string(), vec![listener.get()]);
+        });
+        seen_this();
+
+        unsafe { crate::client_events::fire_incoming_event(handle, "x", None) };
+        assert_eq!(seen_this(), response_value(handle), "a native event");
+
+        let event = roots.root_nanbox(string("x"));
+        call(handle, "emit", &[event.get()]).unwrap();
+        assert_eq!(seen_this(), response_value(handle), "res.emit");
+
+        unsafe { crate::client_incoming_read::deliver_to_consumers(handle, b"chunk", false) };
+        assert_eq!(seen_this(), response_value(handle), "a 'data' chunk");
+        perry_ffi::drop_handle(handle);
+    }
+
+    thread_local! {
+        static CALLED: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    extern "C" fn record_id(
+        closure: *const perry_ffi::RawClosureHeader,
+        _: perry_ffi::JsThis,
+    ) -> f64 {
+        let id = unsafe { perry_ffi::closure_capture_f64(closure, 0) } as u32;
+        CALLED.with(|called| called.borrow_mut().push(id));
+        f64::from_bits(TAG_UNDEFINED)
+    }
+
+    /// A listener that records `id` when it runs.
+    fn listener(roots: &perry_ffi::TransientRootScope, id: u32) -> f64 {
+        let closure = roots
+            .root_addr(
+                perry_ffi::alloc_closure(perry_ffi::js_function_info!(record_id, 0), 1) as i64,
+            );
+        unsafe {
+            perry_ffi::set_closure_capture_f64(
+                closure.get() as *mut perry_ffi::RawClosureHeader,
+                0,
+                id as f64,
+            );
+        }
+        f64::from_bits(
+            perry_ffi::JsValue::from_object_ptr(closure.get() as usize as *mut u8).bits(),
+        )
+    }
+
+    fn called() -> Vec<u32> {
+        CALLED.with(|called| std::mem::take(&mut *called.borrow_mut()))
+    }
+
+    fn array_bits(value: f64) -> Vec<u64> {
+        let array =
+            perry_ffi::JsValue::from_bits(value.to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
+        let len = unsafe { perry_ffi::js_array_length(array) };
+        (0..len)
+            .map(|i| unsafe { perry_ffi::js_array_get(array, i) }.bits())
+            .collect()
+    }
+
+    fn array_strings(value: f64) -> Vec<String> {
+        array_bits(value)
+            .into_iter()
+            .map(|bits| {
+                perry_ffi::JsValue::from_bits(bits)
+                    .to_owned_string()
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn prepended_and_once_listeners_keep_node_order_and_introspection() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let roots = perry_ffi::TransientRootScope::enter();
+        let x = roots.root_nanbox(string("x"));
+        let y = roots.root_nanbox(string("y"));
+        let a = roots.root_nanbox(listener(&roots, 1));
+        let b = roots.root_nanbox(listener(&roots, 2));
+        let c = roots.root_nanbox(listener(&roots, 3));
+        call(handle, "on", &[x.get(), a.get()]).unwrap();
+        call(handle, "prependListener", &[x.get(), b.get()]).unwrap();
+        call(handle, "prependOnceListener", &[x.get(), c.get()]).unwrap();
+        call(handle, "on", &[y.get(), b.get()]).unwrap();
+
+        assert_eq!(call(handle, "listenerCount", &[x.get()]), Some(3.0));
+        assert_eq!(
+            call(handle, "listenerCount", &[x.get(), c.get()]),
+            Some(1.0)
+        );
+        assert_eq!(
+            array_bits(call(handle, "listeners", &[x.get()]).unwrap()),
+            vec![c.get().to_bits(), b.get().to_bits(), a.get().to_bits()]
+        );
+        let raw = array_bits(call(handle, "rawListeners", &[x.get()]).unwrap());
+        assert_ne!(
+            raw[0],
+            c.get().to_bits(),
+            "a once listener is listed raw as its wrapper"
+        );
+        assert_eq!(&raw[1..], &[b.get().to_bits(), a.get().to_bits()]);
+        assert_eq!(
+            call(handle, "listenerCount", &[x.get(), f64::from_bits(raw[0])]),
+            Some(1.0),
+            "the once wrapper counts as its own listener"
+        );
+        let not_callable = thrown_by(|| {
+            call(handle, "prependListener", &[x.get(), 42.0]);
+        })
+        .expect("a non-function listener is refused at registration");
+        assert_eq!(
+            perry_ffi::object_field_by_name(
+                perry_ffi::JsValue::from_bits(not_callable.to_bits()),
+                "code"
+            )
+            .to_owned_string()
+            .as_deref(),
+            Some("ERR_INVALID_ARG_TYPE")
+        );
+        assert_eq!(call(handle, "listenerCount", &[x.get()]), Some(3.0));
+        assert_eq!(
+            array_strings(call(handle, "eventNames", &[]).unwrap()),
+            vec!["x", "y"]
+        );
+
+        called();
+        call(handle, "emit", &[x.get()]).unwrap();
+        call(handle, "emit", &[x.get()]).unwrap();
+        assert_eq!(called(), vec![3, 2, 1, 2, 1]);
+
+        call(handle, "removeAllListeners", &[y.get()]).unwrap();
+        assert_eq!(call(handle, "listenerCount", &[y.get()]), Some(0.0));
+        assert_eq!(
+            array_strings(call(handle, "eventNames", &[]).unwrap()),
+            vec!["x"]
+        );
+        call(handle, "on", &[y.get(), a.get()]).unwrap();
+        call(
+            handle,
+            "removeAllListeners",
+            &[f64::from_bits(TAG_UNDEFINED)],
+        )
+        .unwrap();
+        assert_eq!(
+            array_strings(call(handle, "eventNames", &[]).unwrap()),
+            vec!["x", "y"],
+            "an explicit undefined names one key, not every event"
+        );
+        call(handle, "removeAllListeners", &[]).unwrap();
+        assert!(array_strings(call(handle, "eventNames", &[]).unwrap()).is_empty());
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn the_client_installed_end_listener_counts_until_removed() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        crate::client_incoming_emitter::install_response_on_end(handle);
+        let roots = perry_ffi::TransientRootScope::enter();
+        let end = roots.root_nanbox(string("end"));
+        let x = roots.root_nanbox(string("x"));
+        let a = roots.root_nanbox(listener(&roots, 1));
+        call(handle, "on", &[x.get(), a.get()]).unwrap();
+        call(handle, "on", &[end.get(), a.get()]).unwrap();
+        assert_eq!(
+            array_strings(call(handle, "eventNames", &[]).unwrap()),
+            vec!["end", "x"]
+        );
+        assert_eq!(call(handle, "listenerCount", &[end.get()]), Some(2.0));
+        let listed = array_bits(call(handle, "listeners", &[end.get()]).unwrap());
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            listed[0] >> 48,
+            0x7FFD,
+            "the internal listener is a function"
+        );
+        assert_eq!(listed[1], a.get().to_bits());
+
+        call(handle, "removeAllListeners", &[end.get()]).unwrap();
+        assert_eq!(call(handle, "listenerCount", &[end.get()]), Some(0.0));
+        assert_eq!(
+            array_strings(call(handle, "eventNames", &[]).unwrap()),
+            vec!["x"]
+        );
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn max_listeners_default_set_and_validation() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        assert_eq!(call(handle, "getMaxListeners", &[]), Some(10.0));
+        call(handle, "setMaxListeners", &[3.0]).unwrap();
+        assert_eq!(call(handle, "getMaxListeners", &[]), Some(3.0));
+        let code_of = |thrown: f64| {
+            perry_ffi::object_field_by_name(perry_ffi::JsValue::from_bits(thrown.to_bits()), "code")
+                .to_owned_string()
+        };
+        let negative = thrown_by(|| {
+            call(handle, "setMaxListeners", &[-1.0]);
+        })
+        .expect("a negative count throws");
+        assert_eq!(code_of(negative).as_deref(), Some("ERR_OUT_OF_RANGE"));
+        let roots = perry_ffi::TransientRootScope::enter();
+        let text = roots.root_nanbox(string("3"));
+        let wrong_type = thrown_by(|| {
+            call(handle, "setMaxListeners", &[text.get()]);
+        })
+        .expect("a string count throws");
+        assert_eq!(code_of(wrong_type).as_deref(), Some("ERR_INVALID_ARG_TYPE"));
+        assert_eq!(call(handle, "getMaxListeners", &[]), Some(3.0));
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn is_paused_follows_pause_resume_and_readable() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        let paused = || call(handle, "isPaused", &[]).unwrap().to_bits() == TAG_TRUE;
+        assert!(!paused());
+        call(handle, "pause", &[]).unwrap();
+        assert!(paused());
+        call(handle, "resume", &[]).unwrap();
+        assert!(!paused());
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
+            im.read.readable_listening = true
+        });
+        assert!(paused(), "a 'readable' listener sets flowing to false");
+        perry_ffi::drop_handle(handle);
+    }
+
+    #[test]
+    fn unshift_puts_bytes_back_in_front_and_refuses_after_end() {
+        perry_ffi::initialize_runtime_fixture();
+        let handle = incoming_message();
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.body = b"body".to_vec());
+        let roots = perry_ffi::TransientRootScope::enter();
+        let a = roots.root_nanbox(string("a"));
+        let hex = roots.root_nanbox(string("6869"));
+        let hex_name = roots.root_nanbox(string("hex"));
+        let base64 = roots.root_nanbox(string("YR"));
+        let base64_name = roots.root_nanbox(string("base64"));
+        assert_eq!(
+            call(handle, "unshift", &[a.get()]).unwrap().to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(
+            call(handle, "unshift", &[hex.get(), hex_name.get()])
+                .unwrap()
+                .to_bits(),
+            TAG_TRUE
+        );
+        call(handle, "unshift", &[base64.get(), base64_name.get()]).unwrap();
+        assert_eq!(
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.body.clone()).unwrap(),
+            b"ahiabody".to_vec(),
+            "base64 decodes as Buffer.from does, trailing bits included"
+        );
+
+        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.read.ended = true);
+        assert_eq!(
+            call(handle, "unshift", &[a.get()]).unwrap().to_bits(),
+            TAG_FALSE
+        );
+        assert!(
+            with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.read.destroyed
+                && im.read.pending_error != 0)
+            .unwrap(),
+            "unshift after 'end' destroys the message with an error"
+        );
+        perry_ffi::drop_handle(handle);
     }
 }

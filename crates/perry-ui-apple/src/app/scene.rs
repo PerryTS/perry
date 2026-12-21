@@ -10,7 +10,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIView, UIViewController, UIWindow};
 
-use super::{keyboard_avoidance, pump, test_exit};
+use super::{keyboard_avoidance, pump};
 use crate::ffi::{
     class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
     sel_registerName,
@@ -98,7 +98,7 @@ pub unsafe fn connect_scene(scene: *mut AnyObject) {
     keyboard_avoidance::set_view(vc_view);
     keyboard_avoidance::register_observers();
     pump::start();
-    test_exit::install_timer();
+    perry_ui::toast::resume();
 }
 
 /// Register the PerrySceneDelegate class dynamically at runtime.

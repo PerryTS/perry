@@ -277,3 +277,67 @@ fn sabotaged_discovery_leaves_the_dead_pair_in_grown_storage() {
         "without discovery the grown table is never processed"
     );
 }
+
+/// The strict element store's number lane admits a tag-scanned (UNKNOWN
+/// layout) array, whose slot may hold a pointer: a number over it drops that
+/// pointer, so the lane logs it before the write.
+#[test]
+fn a_strict_number_store_over_a_pointer_element_logs_the_dropped_word() {
+    let _guard = GcTestIsolationGuard::new();
+    incremental_mark_barrier_disable();
+    unsafe {
+        let (child, _) = alloc_old_test_object(0);
+        let child_bits = ptr_bits(child as usize);
+        let mut arr = crate::array::js_array_alloc(4);
+        arr = crate::array::js_array_push_f64(arr, 1.0);
+        arr = crate::array::js_array_push_f64(arr, f64::from_bits(child_bits));
+        let valid_ptrs = ValidPointerSet::new();
+        let _marking = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
+        assert!(
+            crate::array::test_strict_dense_number_store(arr, 1, 42.0),
+            "the lane admits the pointer slot"
+        );
+        assert_eq!(crate::array::js_array_get_f64(arr, 1), 42.0);
+        assert_eq!(satb_logged_for_tests(), vec![child_bits]);
+    }
+}
+
+/// A class identity word names its prototype holder; a full mark reaches the
+/// holder through it only when it traces a carrier. Replacing the word
+/// (`write_identity_word`) or forgetting it (`clear_class_identity_word`)
+/// while the mark is open logs the holder it drops.
+#[test]
+fn replacing_or_clearing_a_class_identity_word_logs_the_old_holder() {
+    let _guard = GcTestIsolationGuard::new();
+    incremental_mark_barrier_disable();
+    let class_id = 4093u32;
+    let proto_id = crate::object::shapes::PROTO_ID_CLASS | u64::from(class_id);
+    unsafe {
+        let (a, _) = alloc_old_test_object(0);
+        let (b, _) = alloc_old_test_object(0);
+        let (a, b) = (ptr_bits(a as usize), ptr_bits(b as usize));
+        crate::object::shapes::write_identity_word(proto_id, a);
+        assert_eq!(
+            crate::object::shapes::identity_word_slot(proto_id).map(|s| *s),
+            Some(a),
+            "fixture: the word names the first holder"
+        );
+        let valid_ptrs = ValidPointerSet::new();
+        {
+            let _marking = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
+            crate::object::shapes::write_identity_word(proto_id, b);
+            assert_eq!(
+                satb_logged_for_tests(),
+                vec![a],
+                "replacement logs the old holder"
+            );
+            crate::object::clear_class_identity_word(class_id);
+            assert_eq!(
+                satb_logged_for_tests(),
+                vec![a, b],
+                "clearing logs the holder"
+            );
+        }
+        crate::object::shapes::write_identity_word(proto_id, 0);
+    }
+}

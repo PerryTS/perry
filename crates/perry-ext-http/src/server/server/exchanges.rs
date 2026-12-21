@@ -48,7 +48,10 @@ pub(in crate::server) fn finish(owner: f64) {
         return;
     }
     if with_base_server(object_handle(owner), |s| {
-        s.pending.is_empty() && s.in_flight.is_empty() && s.pending_client_errors.is_empty()
+        s.pending.is_empty()
+            && s.in_flight.is_empty()
+            && s.pending_client_errors.is_empty()
+            && !s.body_ready
     }) == Some(true)
     {
         READY.with_borrow_mut(|ready| ready.retain(|entry| entry.to_bits() != owner.to_bits()));

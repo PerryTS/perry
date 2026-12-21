@@ -425,9 +425,8 @@ pub struct LoweringContext {
     /// back to the declaration arm so it can become the `ClassExprFresh`
     /// evaluation owner.
     pub(crate) class_decl_self_binding: Option<LocalId>,
-    /// #11157: template names of class DECLARATIONS that lowered to a
-    /// per-evaluation `ClassExprFresh` binding. A static write through such a
-    /// class's name must reach the evaluated object, not the template.
+    /// Declarations whose source-name local holds the current class value,
+    /// whether by per-evaluation creation or reassignment.
     pub(crate) per_evaluation_class_decls: HashSet<String>,
     /// #11759 (c′): locals that hold an evaluation of a class declaration
     /// whose later evaluations are fresh (the declaration's binding and its
@@ -1237,27 +1236,8 @@ pub struct LoweringContext {
     /// finishes (test262 `language/global-code/decl-func.js`,
     /// `language/global-code/decl-var.js`).
     pub(crate) saw_global_this_expr: bool,
-    /// #5833: names assigned by a **direct top-level** `name = ...`/`name++`
-    /// expression statement — see
-    /// `collect_direct_top_level_reassigned_identifiers`, which deliberately
-    /// does NOT use the function-binding scan (`module_assigned_bindings`).
-    /// Consulted when lowering a top-level `class` declaration: a class name
-    /// is normally
-    /// resolved purely through the class registry (`ctx.lookup_class` /
-    /// `Expr::ClassRef`), with no backing local variable, so every read
-    /// re-derives the same class-id value and every write is a silent no-op
-    /// special-cased in `expr_assign.rs` (the class binding is otherwise
-    /// treated as immutable). GlobalDeclarationInstantiation says a class
-    /// declaration creates a MUTABLE binding, so `Foo = 5` must actually take
-    /// (test262 `language/global-code/decl-lex.js`). Giving *every* class a
-    /// real local would fix that, but it also makes plain reads of the name
-    /// resolve to `Expr::LocalGet` instead of `Expr::ClassRef` everywhere —
-    /// breaking call sites that pattern-match `Expr::ClassRef` after lowering
-    /// a bare class-name identifier (e.g. `export default Widget;`, #665).
-    /// Only seeding a local for names already known to be reassigned keeps
-    /// the overwhelmingly common (never-reassigned) case byte-for-byte
-    /// unchanged.
-    pub(crate) reassigned_top_level_identifiers: HashSet<String>,
+    /// Only written class declarations need a mutable outer binding.
+    pub(crate) assigned_bindings: super::module_assigned_bindings::AssignedBindings,
     /// Strictness inherited from the module/script directive prologue or from
     /// ECMAScript module syntax. Function lowering consults this before
     /// deciding whether its `arguments` object should be mapped.

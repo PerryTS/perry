@@ -15,6 +15,7 @@ pub(super) struct SessionKnobs {
 }
 
 pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<SessionKnobs> {
+    super::super::program_facts::configure(args)?;
     if perry_codegen::verify_facts::enabled() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
         perry_codegen::verify_facts::reset();

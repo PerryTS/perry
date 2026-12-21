@@ -164,7 +164,7 @@ pub(crate) fn emit_brand_branch(
     if check {
         crate::verify_facts::tick(ctx);
     }
-    let report = check.then(|| ctx.new_block("collbrand.verify_miss"));
+    let report = check.then(|| ctx.new_cold_block("collbrand.verify_miss"));
     let miss_label = match report {
         Some(idx) => ctx.block_label(idx),
         None => miss_label.to_string(),

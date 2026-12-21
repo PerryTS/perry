@@ -111,7 +111,7 @@ pub fn apply_control_theme(hwnd: HWND) {
 /// Forward control notifications through lightweight Perry containers.
 ///
 /// Win32 sends `WM_CTLCOLOR*`, `WM_COMMAND`, and `WM_DRAWITEM` only to a
-/// control's immediate parent. Form/NavStack/ZStack therefore need to relay
+/// control's immediate parent. Form/ZStack therefore need to relay
 /// them until the top-level Perry window can apply widget-specific styling.
 pub unsafe fn handle_container_message(
     hwnd: HWND,

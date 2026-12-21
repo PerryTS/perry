@@ -154,7 +154,7 @@ const DIRECT_CALL_STUBS: &[DirectCallStub] = &[
     ),
     (
         "perry_ui_button_create",
-        &[ArgKind::Str, ArgKind::Closure],
+        &[ArgKind::Str, perry_dispatch::Callback::with(&[])],
         ReturnKind::Widget,
         Some("Button"),
         "perry/ui",

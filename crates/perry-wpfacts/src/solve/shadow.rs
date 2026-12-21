@@ -342,6 +342,7 @@ impl Model {
     pub(crate) fn note_objproto_accessor(&mut self) {
         if !std::mem::replace(&mut self.objproto_accessor, true) {
             self.flush_shadowed(None);
+            self.recheck_exports();
         }
     }
 
@@ -452,6 +453,7 @@ impl Model {
                 }
             }
         }
+        self.recheck_exports();
     }
 
     /// DECISIONS 234: key `key` (`None`: any key) of an object ⊤ denotes,
@@ -470,6 +472,7 @@ impl Model {
                 }
             }
         }
+        self.recheck_exports();
         crate::host::legacy::replay_hidden(self);
     }
 
@@ -511,6 +514,9 @@ impl Model {
             }
         }
         self.json_reviver_flush(&fresh);
+        if fresh.iter().any(|c| self.exports_tmpls.contains(c)) {
+            self.recheck_exports();
+        }
         // An escape revokes `surely_own_data` on the objects of these
         // classes; `shadows` only once a key may be redefined through ⊤.
         if !fresh.is_empty() {

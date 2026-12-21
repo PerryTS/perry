@@ -461,28 +461,6 @@ pub(super) unsafe fn construct(
                 return Some(value);
             }
         }
-        BuiltinConstructorIdentity::CompressionStream => {
-            let format = args
-                .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            validate_web_compression_stream_format(format);
-            return Some(text_encoding_stream_new_with_constructor(
-                func_value,
-                CLASS_ID_COMPRESSION_STREAM,
-            ));
-        }
-        BuiltinConstructorIdentity::DecompressionStream => {
-            let format = args
-                .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            validate_web_compression_stream_format(format);
-            return Some(text_encoding_stream_new_with_constructor(
-                func_value,
-                CLASS_ID_DECOMPRESSION_STREAM,
-            ));
-        }
         // #4950 (secondary note): react-reconciler captures the global
         // `AbortController` into a local (`AbortControllerLocal = typeof
         // AbortController !== "undefined" ? AbortController : <shim>`) and
@@ -605,7 +583,9 @@ pub(super) unsafe fn construct(
         // never ran the source's `start`.
         BuiltinConstructorIdentity::ReadableStream
         | BuiltinConstructorIdentity::WritableStream
-        | BuiltinConstructorIdentity::TransformStream => {
+        | BuiltinConstructorIdentity::TransformStream
+        | BuiltinConstructorIdentity::CompressionStream
+        | BuiltinConstructorIdentity::DecompressionStream => {
             if let Some(stream) = crate::node_stream::construct_web_stream(name, args) {
                 return Some(stream);
             }

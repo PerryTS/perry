@@ -1,0 +1,1 @@
+- Perf: reading a `Buffer.prototype` method off a Buffer (`buf.readUInt8`, `buf[name]`, `typeof buf[op]`) returns the function installed on `Buffer.prototype` instead of allocating a fresh bound closure per read, so `buf.readUInt8 === Buffer.prototype.readUInt8` holds as in Node and mysql2's `Packet.MockBuffer()` probe loop no longer allocates per method.

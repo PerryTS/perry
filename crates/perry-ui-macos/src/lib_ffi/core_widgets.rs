@@ -1,4 +1,3 @@
-use crate::ffi::js_string_from_bytes;
 use crate::*;
 
 /// Opt in to quitting when the final application window closes.
@@ -17,13 +16,7 @@ pub extern "C" fn perry_ui_app_set_icon(path_ptr: i64) {
 /// Returns a StringHeader pointer (empty string if none pending).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    let path = app::poll_open_file();
-    if path.is_empty() {
-        // Return empty string
-        unsafe { js_string_from_bytes(std::ptr::null(), 0) as i64 }
-    } else {
-        unsafe { js_string_from_bytes(path.as_ptr(), path.len() as u32) as i64 }
-    }
+    perry_ui::js::raw_string(&app::poll_open_file())
 }
 
 /// Register an external NSView (from a native library) as a Perry widget.
@@ -56,15 +49,6 @@ pub extern "C" fn perry_ui_widget_add_overlay(parent_handle: i64, child_handle: 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_overlay_frame(handle: i64, x: f64, y: f64, w: f64, h: f64) {
     widgets::set_overlay_frame(handle, x, y, w, h);
-}
-
-/// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
-/// headers (ad unit id + size key). On macOS this is a layout-only
-/// placeholder — Google Mobile Ads ships no macOS SDK — sized to match
-/// the real banner slot on iOS/Android. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i64 {
-    widgets::adbanner::create(unit_id_ptr as *const u8, size_ptr as *const u8)
 }
 
 #[unsafe(no_mangle)]

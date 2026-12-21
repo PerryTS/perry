@@ -152,7 +152,7 @@ fn live_head(ctx: &mut FnCtx<'_>, handle: &str) -> String {
     let word = super::guarded_array::emit_array_guard_word(ctx.block(), handle);
     let moved = ctx.block().and(I32, &word, FORWARDED_I32);
     let stub = ctx.block().icmp_ne(I32, &moved, "0");
-    let follow = ctx.new_block("abase.follow");
+    let follow = ctx.new_cold_block("abase.follow");
     let live = ctx.new_block("abase.live");
     let (follow_l, live_l) = (ctx.block_label(follow), ctx.block_label(live));
     let from = ctx.block().label.clone();
@@ -294,7 +294,7 @@ fn witness(
         .call(I64, "js_array_forwarded_head", &[(I64, &handle)]);
     let held = ctx.block().load(I64, &base.base_slot);
     let same = ctx.block().icmp_eq(I64, &live, &held);
-    let miss = ctx.new_block("abase.verify_miss");
+    let miss = ctx.new_cold_block("abase.verify_miss");
     let next = ctx.new_block("abase.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);
@@ -319,6 +319,7 @@ fn witness(
     ctx.block().unreachable();
     ctx.current_block = next;
     let read = super::proven_array::RepRead {
+        nullish: false,
         rep: base.rep,
         in_floor: call_floor.is_some(),
         key_floor: call_floor.unwrap_or(base.rep.floor),

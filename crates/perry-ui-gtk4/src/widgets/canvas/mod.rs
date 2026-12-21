@@ -25,8 +25,9 @@ pub fn create(width: f64, height: f64) -> i64 {
     area.set_content_height(height as i32);
     let recording = Rc::<RefCell<Recording>>::default();
     let drawn = recording.clone();
-    area.set_draw_func(move |_, cr, _, _| {
-        draw::draw(cr, drawn.borrow_mut().next_frame(), (width, height));
+    area.set_draw_func(move |_, cr, w, h| {
+        let size = (w as f64, h as f64);
+        draw::draw(cr, drawn.borrow_mut().next_frame(size), size);
     });
     let handle = register_widget(area.upcast());
     RECORDINGS.with(|all| all.borrow_mut().insert(handle, recording));

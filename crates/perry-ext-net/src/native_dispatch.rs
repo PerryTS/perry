@@ -117,6 +117,15 @@ unsafe extern "C" fn js_ext_net_native_dispatch(
             }
         };
         match method {
+            "adoptPrototype" => {
+                use crate::payload_transport::{SERVER, SERVER_CLASS_ID, SOCKET, SOCKET_CLASS_ID};
+                let family = match arg(0) as u32 {
+                    SOCKET_CLASS_ID => &SOCKET,
+                    SERVER_CLASS_ID => &SERVER,
+                    _ => return undefined,
+                };
+                perry_ffi::native_payload::prototype(family, "net")
+            }
             "Socket.init" => crate::payload_socket::initialize_socket(
                 crate::payload_io::ROUTE,
                 arg(1),

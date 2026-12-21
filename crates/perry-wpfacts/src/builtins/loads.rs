@@ -139,7 +139,7 @@ pub(super) fn family_load(
     family_member(m, Some(t), fam, what, a, dst);
     // Described or not, a key a store into ⊤ may have written onto the
     // chain reads what was stored, unless the read is final (DEC 250).
-    if !intrinsic_unwritten(m, fam, what, a, NativeMiss::Load(dst)) {
+    if !super::intrinsic_unwritten_for(m, Some(t), fam, what, a, NativeMiss::Load(dst)) {
         opaque_member(m, dst);
     }
 }
@@ -901,6 +901,16 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
 /// `module_cjs_extensions_value`, which the CommonJS support module's
 /// install replaces): what the program's require reaches there.
 pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
+    if let BuiltinNs::Module(display) = ns {
+        if m.declarations
+            .named(display, m)
+            .is_some_and(|i| m.declarations.shape(i).string_array)
+        {
+            let array = m.declared_string_array(display);
+            m.edge(array, dst);
+            return;
+        }
+    }
     match ns {
         BuiltinNs::Module("node:module._cache") => {
             let _ = require_parts(m);
@@ -975,6 +985,12 @@ pub(crate) fn declared_own_values(m: &mut Model, t: Tok, dst: NodeId) {
 
 /// OrdinaryGetOwnProperty inspects only the holder. Its parent's family
 /// and the completeness of the inherited chain do not affect its own keys.
+/// A native prototype token is its realm declaration under the name the
+/// realm gives it: `<name>.prototype`, the declaration a summarized parent
+/// is merged with (`merged_realm_proto`), an intrinsic's own name
+/// (`%GeneratorPrototype%`), or, for the prototype object of a builtin
+/// family itself (`family_prototype_entry`: `Iterator.prototype`), the
+/// declaration every member read of that family resolves in.
 pub(crate) fn descriptor_prototype(
     m: &Model,
     t: Tok,
@@ -985,12 +1001,36 @@ pub(crate) fn descriptor_prototype(
     }
     let entry = match &m.toks[t as usize] {
         TokKind::ObjectProto => members::realm_entry("Object.prototype"),
-        TokKind::NativeProto(name, _) => members::realm_entry(&format!("{name}.prototype"))
+        TokKind::NativeProto(name, ns) => members::realm_entry(&format!("{name}.prototype"))
             .or_else(|| super::merged_realm_proto(name))
-            .or_else(|| members::realm_entry(name)),
+            .or_else(|| members::realm_entry(name))
+            .filter(|e| e.kind == RealmKind::Prototype)
+            .or_else(|| family_prototype_entry(m, name, *ns)),
         _ => None,
     };
     entry.filter(|e| e.kind == RealmKind::Prototype)
+}
+
+/// The realm declaration of the prototype object of builtin family `ns`
+/// itself, when `name` is that builtin's global (`proto_family`: no kind
+/// under the family, so the token is the family's one prototype) and the
+/// realm declares it under an intrinsic name: the declaration the family's
+/// member reads resolve in (`member_native::realm_holder`;
+/// `Iterator.prototype` is the intrinsic `%Iterator.prototype%`, which the
+/// realm declares as `%IteratorPrototype%`).
+fn family_prototype_entry(
+    m: &Model,
+    name: &str,
+    ns: Option<BuiltinNs>,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let (family, None, global) = proto_family(ns?)? else {
+        return None;
+    };
+    if global != name {
+        return None;
+    }
+    let shape = super::intrinsic::member_native::realm_holder(m, family, None)?;
+    members::realm_entry(m.declarations.shape(shape).name)
 }
 
 pub(super) fn descriptor_key_matches(
@@ -1229,6 +1269,27 @@ fn bobj_declared_getter(
     let holder = super::realm_holder(m, members::bobj_family(what), Some(what))?;
     let e = super::effects::declared_getter(m.declarations.shape(holder).name, n)?;
     super::locked_chain_read(m, t, a).then_some(e)
+}
+
+/// Rule R-ISET: the native function `ns_load` reads under static `name` of
+/// namespace `t` when that read is exactly one `BuiltinFn` value of the
+/// realm: no receiver getter (`namespace_getter_load`), no stdio layout
+/// union, a declared native (`namespace_native`) whose value token is that
+/// native itself (`canonical_native`). `None` for every other static (data,
+/// a constructor, an accessor), which stays exact.
+fn ns_static_native(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> Option<Native> {
+    if m.unit_mode
+        || ns == BuiltinNs::GlobalThis
+        || members::stdio_layouts(ns, name).is_some()
+        || namespace_receiver_getter(m, t, name)
+    {
+        return None;
+    }
+    let n = namespace_native(m, t, ns, name)?;
+    match canonical_native(TokKind::BuiltinFn(n), true) {
+        TokKind::BuiltinFn(Native::Member { .. }) => Some(n),
+        _ => None,
+    }
 }
 
 pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId) {
@@ -1785,6 +1846,33 @@ fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
 
 /// `tok_load`'s rule for one destination.
 fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    // R-TA-VIEW (`Model::ta_buffer_seen`): a read that may name the buffer
+    // or the offset of a view observes its memory.
+    if let TokKind::Obj(tm, _) = m.toks[t as usize] {
+        if matches!(
+            m.tmpls[tm as usize].kind,
+            TmplKind::BObj {
+                what: "TypedArray" | "Buffer" | "DataView",
+                ..
+            }
+        ) {
+            // R-DV-READONLY (b): a DataView of a watch read under a key
+            // other than its read-only members opens the watch.
+            crate::dv_watch::key_read(m, t, key);
+            // A named `byteOffset` (Buffer: `offset`) read is a Number from
+            // an internal slot (23.2.3.4, 25.3.4.2; Node's `offset`): it keeps
+            // no memory. `buffer` and Node's `parent` give the ArrayBuffer.
+            if !m.ta_buffer_seen.contains(&tm)
+                && ["buffer", "parent"]
+                    .iter()
+                    .any(|n| m.key_may_name_str(key, n))
+                && !(m.key_may_name_str(key, "buffer")
+                    && crate::dv_watch::buffer_read(m, tm, key, dst))
+            {
+                m.ta_buffer_seen.insert(tm);
+            }
+        }
+    }
     // An internal slot (`effects::internal_atom`) is no property of a realm
     // object: no declaration has it, so its realm read is nothing; the slot is
     // an own field, read by `load_from` (as `family_load`).
@@ -2070,6 +2158,11 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             }
         },
         TokKind::Builtin(BuiltinNs::Process) => {
+            // IPC bootstrap may supply a native closure. Keep the ordinary
+            // lookup below too: a process without a channel lacks the key.
+            if !m.unit_mode && !m.process_ipc_sabotage {
+                process_ipc_load(m, key, dst);
+            }
             // `process.mainModule` is the CommonJS main record the support
             // module installed (or `undefined`); a computed key may name it.
             if m.key_may_name_str(key, "mainModule") {
@@ -2169,6 +2262,23 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
                 super::effects::getter_load(m, e, t, a, dst);
             }
+            // A key the realm declares as a host array of strings held by
+            // reference (`tls.rootCertificates`): the one array the runtime
+            // made, or what the program stored there.
+            Some(n)
+                if !m.unit_mode
+                    && m.namespace_string_array(BuiltinNs::Module(module), n)
+                        .is_some() =>
+            {
+                let Key::Named(a) = key else { unreachable!() };
+                if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                    return opaque_member(m, dst);
+                }
+                let arr = m
+                    .namespace_string_array(BuiltinNs::Module(module), n)
+                    .expect("guarded");
+                m.edge(arr, dst);
+            }
             _ if hostval_load(m, t, module, key, name.as_deref(), dst) => {}
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: as `require` above, for the module's namespace
@@ -2236,11 +2346,35 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // its named read finds it, then its chain's members. Not
             // `prototype` (`Model::proto_link`, DECISIONS 217).
             None if members::ns_static_names(ns).is_some() => {
+                // Rule R-ISET (R-FAM's shape on a namespace): under a key with
+                // no finite name set the static functions are one summary
+                // value (`Native::Family`), not one token each; each name's
+                // own write check stays, as its named read has it.
+                let summary = !m.rfam_off && !m.iset_off && m.finite_key_names(key).is_none();
+                let mut summarized: Vec<Native> = Vec::new();
                 for n in members::ns_static_names(ns).unwrap() {
                     if !Model::proto_link(&n) && m.key_may_name_str(key, &n) {
                         let a = m.atom(&n);
+                        if let Some(native) =
+                            summary.then(|| ns_static_native(m, t, ns, &n)).flatten()
+                        {
+                            m.census_native_read(t, a, NativeMiss::Load(dst));
+                            if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+                                opaque_member(m, dst);
+                            } else if !summarized.contains(&native) {
+                                summarized.push(native);
+                            }
+                            continue;
+                        }
                         ns_load(m, t, ns, a, dst);
                     }
+                }
+                if !summarized.is_empty() {
+                    if m.explain {
+                        *m.bf_mints.entry("namespace summary (R-ISET)").or_insert(0) += 1;
+                    }
+                    let f = super::proto_chain::family_any::family_summary(m, summarized);
+                    m.add_tok(dst, f);
                 }
                 let star = m.atom(crate::STAR_KEY);
                 if opaque_written(m, t, star, NativeMiss::Load(dst)) {
@@ -2417,7 +2551,13 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                             m.add_tok(dst, ctor);
                         }
                         let Key::Named(a) = key else { unreachable!() };
-                        if !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
+                        if !super::intrinsic_miss_for(
+                            m,
+                            Some(t),
+                            Some(what),
+                            a,
+                            NativeMiss::Load(dst),
+                        ) {
                             opaque_member(m, dst);
                         }
                     }

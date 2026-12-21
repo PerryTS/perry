@@ -46,6 +46,7 @@ fn unbox_buffer_ptr(value: f64) -> *mut BufferHeader {
 
 unsafe fn alloc_iterator(buf_ptr: *mut BufferHeader, kind: i32) -> f64 {
     let handles = crate::gc::RuntimeHandleScope::new();
+    super::store::validated_length(buf_ptr as usize);
     let buffer = handles.root_raw_mut_ptr(buf_ptr);
     let obj = handles.root_raw_mut_ptr(js_object_alloc(BUFFER_ITERATOR_CLASS_ID, 3));
     let obj_ptr = || obj.with_mut_ptr::<ObjectHeader, _>(|obj_ptr| obj_ptr);
@@ -169,7 +170,7 @@ unsafe fn dispatch_buffer_iterator_method_inner(
             let len = if buf_ptr.is_null() {
                 0u32
             } else {
-                super::store::length(buf_ptr as usize) as u32
+                super::store::validated_length(buf_ptr as usize) as u32
             };
 
             if idx >= len {

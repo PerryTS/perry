@@ -257,6 +257,8 @@ pub extern "C" fn js_array_flat_depth(arr: *const ArrayHeader, depth: f64) -> *m
     if arr.is_null() {
         return js_array_alloc(0);
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr_handle = scope.root_raw_mut_ptr(arr as *mut ArrayHeader);
     // ToIntegerOrInfinity(depth): `flat("2")` spreads two levels, and an
     // explicit `undefined` is the default of one.
     let depth = if depth.to_bits() == crate::value::TAG_UNDEFINED {
@@ -265,6 +267,7 @@ pub extern "C" fn js_array_flat_depth(arr: *const ArrayHeader, depth: f64) -> *m
         crate::builtins::js_number_coerce(depth)
     };
     let levels = flat_levels(depth);
+    let arr = arr_handle.with_mut_ptr::<ArrayHeader, _>(|arr| arr as *const ArrayHeader);
     let recv_value = f64::from_bits(crate::value::JSValue::pointer(arr as *const u8).bits());
     if !unsafe { crate::array::species::default_species_is_certain(recv_value) } {
         // An own `constructor`, a recorded prototype or a `constructor`
@@ -273,8 +276,6 @@ pub extern "C" fn js_array_flat_depth(arr: *const ArrayHeader, depth: f64) -> *m
         let result = super::generic::flat_with_species(recv_value, levels);
         return crate::value::js_nanbox_get_pointer(result) as *mut ArrayHeader;
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let arr_handle = scope.root_raw_mut_ptr(arr as *mut ArrayHeader);
     let result = js_array_alloc(0);
     unsafe {
         arr_handle.with_mut_ptr::<ArrayHeader, _>(|arr_handle_ptr| {
@@ -474,31 +475,8 @@ pub extern "C" fn js_array_clone(src: *const ArrayHeader) -> *mut ArrayHeader {
         return unsafe { js_array_from_string_codepoints(s_ptr) };
     }
 
-    // Small native handles (Fetch Headers, streams, timers, etc.) are NaN-boxed
-    // as pointer-shaped ids. `Array.from(handle)` / `[...handle]` reach this
-    // helper after codegen strips the tag, so ask the generic iterator resolver
-    // before treating the id as a non-array and returning [].
+    // The handle iterator was tried above. A remaining id has no heap header.
     if crate::value::addr_class::is_small_handle(raw_addr) {
-        if let Some(dispatch) = crate::object::handle_property_dispatch() {
-            let method = b"@@iterator";
-            let iter_fn = unsafe { dispatch(raw_addr as i64, method.as_ptr(), method.len()) };
-            let fn_raw = crate::value::js_nanbox_get_pointer(iter_fn) as usize;
-            if iter_fn.to_bits() != crate::value::TAG_UNDEFINED
-                && fn_raw >= 0x10000
-                && crate::closure::is_closure_ptr(fn_raw)
-            {
-                let fn_ptr = fn_raw as *const crate::closure::ClosureHeader;
-                let iter =
-                    crate::closure::js_closure_call0(fn_ptr, crate::closure::plain_call_receiver());
-                if js_array_is_array(iter).to_bits() == crate::value::TAG_TRUE {
-                    let ptr = crate::value::js_nanbox_get_pointer(iter) as *mut ArrayHeader;
-                    if !ptr.is_null() {
-                        return ptr;
-                    }
-                }
-                return js_iterator_to_array(iter);
-            }
-        }
         return js_array_alloc(0);
     }
 

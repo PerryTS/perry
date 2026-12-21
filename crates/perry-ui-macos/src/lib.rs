@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
-pub use perry_ui_apple::crash_log::{self, catch_callback_panic};
-pub use perry_ui_apple::system::{geolocation, location, network};
+pub use perry_ui_apple::crash_log;
+pub use perry_ui_apple::system::{location, network};
 
 pub mod app;
 pub mod background;
@@ -11,7 +11,6 @@ mod display_link;
 pub mod drag_drop;
 pub mod ffi;
 pub mod file_dialog;
-mod gc;
 pub mod image_picker;
 pub mod memory_pressure;
 pub mod menu;

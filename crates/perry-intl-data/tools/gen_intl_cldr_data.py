@@ -287,6 +287,14 @@ for loc in intervals:
         "calendars"]["gregorian"]["dateFormats"]
     for length in ["full", "long", "medium", "short"]:
         intervals[loc][f"dateFormat/{length}"] = check(gregorian[length])
+# `available/<skeleton>`: the Gregorian availableFormats of a weekday with a time, which ICU's
+# pattern generator matches for `{weekday, hour, minute}` (de `E, HH:mm`, ja `H:mm (E)`) where
+# ICU4X joins a weekday and a time with the date-time glue.
+for loc in intervals:
+    available = calendar_dtf("cldr-dates-full", loc, "gregorian")["availableFormats"]
+    for skeleton in ["Ehm", "EHm", "Ehms", "EHms"]:
+        if skeleton in available:
+            intervals[loc][f"available/{skeleton}"] = check(available[skeleton])
 
 # Other calendars: `<calendar>/<key>`, resolved by the runtime as the chain's `<calendar>/<key>`,
 # else its `generic/<key>`, else the Gregorian `<key>`. An entry is written only where that

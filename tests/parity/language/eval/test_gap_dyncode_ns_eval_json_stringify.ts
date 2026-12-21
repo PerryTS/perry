@@ -1,3 +1,4 @@
+// parity-skip: owner rule 2026-11-29: interpreted code writes no builtin namespace member; this program has an indirect eval write one
 // Indirect eval of runtime source replaces JSON.stringify; direct calls must
 // call the replacement and JSON.parse must stay the builtin.
 const value = { a: 1, b: [true, null] };

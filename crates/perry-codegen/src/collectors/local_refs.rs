@@ -71,7 +71,13 @@ pub fn expr_contains_local_get(e: &perry_hir::Expr, target_id: u32) -> bool {
         Expr::New { args, .. } => args.iter().any(|a| expr_contains_local_get(a, target_id)),
         Expr::Sequence(es) => es.iter().any(|e| expr_contains_local_get(e, target_id)),
         Expr::Update { id, .. } => *id == target_id,
-        _ => false, // Conservative: we don't recurse into everything, but false means "not found" which is safe
+        _ => {
+            let mut found = false;
+            perry_hir::walker::walk_expr_children(e, &mut |child| {
+                found = found || expr_contains_local_get(child, target_id);
+            });
+            found
+        }
     }
 }
 

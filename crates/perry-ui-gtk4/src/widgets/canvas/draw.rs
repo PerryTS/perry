@@ -4,7 +4,7 @@ use super::images;
 use gtk4::cairo::{Context, FontSlant, FontWeight, LineCap, LineJoin, LinearGradient, Operator};
 use perry_ui::canvas::font::CanvasFont;
 use perry_ui::canvas::path::{clockwise_sweep, Point};
-use perry_ui::canvas::{Area, Color, DrawCommand, DrawState};
+use perry_ui::canvas::{centered_start, Area, Color, DrawCommand, DrawState};
 
 pub(super) fn draw(cr: &Context, commands: &[DrawCommand], (width, height): (f64, f64)) {
     let mut state = DrawState::default();
@@ -69,13 +69,25 @@ pub(super) fn draw(cr: &Context, commands: &[DrawCommand], (width, height): (f64
                 rectangle(cr, area);
                 cr.fill().ok();
             }
-            DrawCommand::FillText { text, x, y } => {
+            DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered,
+            } => {
                 set_color(cr, state.fill);
                 set_font(cr, &state.font);
                 // show_text starts at the current point, on the alphabetic baseline, and
                 // panics on a NUL.
-                cr.move_to(*x, *y);
-                cr.show_text(&text.replace('\0', "")).ok();
+                let text = text.replace('\0', "");
+                let x = if *centered {
+                    let width = cr.text_extents(&text).map_or(0.0, |size| size.x_advance());
+                    centered_start(*x, width)
+                } else {
+                    *x
+                };
+                cr.move_to(x, *y);
+                cr.show_text(&text).ok();
             }
             DrawCommand::DrawImage {
                 image,

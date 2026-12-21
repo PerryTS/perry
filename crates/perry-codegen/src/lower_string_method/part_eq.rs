@@ -168,7 +168,7 @@ fn try_range(
         None => lower_expr(ctx, other)?,
     };
 
-    let slow = ctx.new_block("parteq.slow");
+    let slow = ctx.new_cold_block("parteq.slow");
     let merge = ctx.new_block("parteq.merge");
     let slow_label = ctx.block_label(slow);
     let merge_label = ctx.block_label(merge);

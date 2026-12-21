@@ -1,7 +1,5 @@
 //! Hardware identification (`perry/system`).
 
-use crate::ffi::runtime_string;
-
 /// macOS names the machine in `hw.model` (`MacBookPro18,3`); there `hw.machine`
 /// is only the CPU architecture. The other systems name it in `hw.machine`
 /// (`iPhone15,2`).
@@ -39,5 +37,5 @@ fn model() -> String {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
-    runtime_string(&model())
+    perry_ui::js::raw_string(&model())
 }

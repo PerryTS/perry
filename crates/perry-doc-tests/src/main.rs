@@ -4,6 +4,8 @@
 //! runs the resulting binary (with `PERRY_UI_TEST_MODE=1` for UI examples),
 //! and reports pass/fail. Optionally diffs stdout against `_expected/*.stdout`.
 
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

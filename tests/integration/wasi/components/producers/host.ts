@@ -104,7 +104,8 @@ async function resources(): Promise<void> {
   if (pair.kind !== "future") throw new Error("wrong resource future");
   const owned = await (await data.make()).read();
   const pending = pair.writer.write(owned);
-  await delay();
+  // A synchronous call drains the driver queue in order, so the write is lowered before cancel.
+  check(data.drops() === 0, "owned payload is live while its write is pending");
   gc();
   pair.writer.cancel();
   const cancelled = await pending;

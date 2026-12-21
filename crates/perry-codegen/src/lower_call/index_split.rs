@@ -173,7 +173,7 @@ fn witness_nonneg(ctx: &mut FnCtx<'_>, value: &str, proof: Proof) {
     let nonnegative = blk.icmp_sge(I32, &int, "0");
     let ok = blk.and(I1, &exact, &nonnegative);
     crate::verify_facts::tick(ctx);
-    let miss = ctx.new_block("index.arg.verify_miss");
+    let miss = ctx.new_cold_block("index.arg.verify_miss");
     let next = ctx.new_block("index.arg.admitted");
     let miss_l = ctx.block_label(miss);
     let next_l = ctx.block_label(next);
@@ -272,7 +272,7 @@ pub(crate) fn emit_number_index_split(
     };
     let generic_fn = crate::codegen::generic_method_body_name(target);
     let fast_idx = ctx.new_block("number_index.fast");
-    let generic_idx = ctx.new_block("number_index.generic");
+    let generic_idx = ctx.new_cold_block("number_index.generic");
     let merge_idx = ctx.new_block("number_index.merge");
     let fast_label = ctx.block_label(fast_idx);
     let generic_label = ctx.block_label(generic_idx);

@@ -698,9 +698,6 @@ impl LlModule {
         for (ordinal, body) in bodies.iter().enumerate() {
             self.note_fn_info(body, |f| f.metadata = Some((owner.clone(), ordinal as u32)));
             self.add_raw_global(crate::fn_record::record_line(format, body));
-            if format == crate::fn_record::RecordFormat::Wasm {
-                self.add_used_global(&format!("{body}$fnrec"));
-            }
         }
         if !bodies.is_empty() {
             for (name, line) in crate::fn_record::image_lines(format) {
@@ -1065,7 +1062,36 @@ impl LlModule {
     /// bytes. Mach-O already coalesces weak symbols at subsection boundaries;
     /// ELF, COFF and Wasm need a COMDAT: resolving weak symbol references
     /// alone leaves duplicate bytes in a mixed live section.
-    pub(crate) fn add_coalesced_global(&mut self, name: &str, mut line: String) {
+    pub(crate) fn add_coalesced_global(&mut self, name: &str, line: String) {
+        let mark = self.global_mark();
+        self.insert_coalesced_global(mark, name, line);
+    }
+
+    /// [`Self::add_coalesced_global`] in the COMDAT of coalesced global
+    /// `leader` instead of its own: a cell tied to `leader` (`!associated`)
+    /// is kept or discarded with it. In its own COMDAT a linker could keep
+    /// one object's cell and another object's leader, and the cell's linked
+    /// section would be gone (GNU ld: "sh_link ... points to discarded
+    /// section"). Codegen units place the member with its leader.
+    pub(crate) fn add_coalesced_global_in(&mut self, name: &str, line: String, leader: &str) {
+        let mark = self.global_mark();
+        self.insert_coalesced_global_in(mark, name, line, leader);
+    }
+
+    /// [`Self::add_coalesced_global`] at `mark` (see [`Self::insert_raw_global`]).
+    /// A trailing `!associated` attachment stays last: the
+    /// COMDAT goes before it.
+    pub(crate) fn insert_coalesced_global(&mut self, mark: usize, name: &str, line: String) {
+        self.insert_coalesced_global_in(mark, name, line, name);
+    }
+
+    fn insert_coalesced_global_in(
+        &mut self,
+        mark: usize,
+        name: &str,
+        mut line: String,
+        leader: &str,
+    ) {
         if let Some(defined) = self.coalesced_definitions.get(name) {
             assert_eq!(
                 defined, &line,
@@ -1076,13 +1102,28 @@ impl LlModule {
         self.coalesced_definitions
             .insert(name.to_string(), line.clone());
         let declaration = format!("@{name} = external ");
+        let before = self.globals[..mark]
+            .iter()
+            .filter(|existing| existing.starts_with(&declaration))
+            .count();
         self.globals
             .retain(|existing| !existing.starts_with(&declaration));
         if !self.target_triple.contains("apple") {
-            self.comdat_globals.insert(format!("@{name}"));
-            line.push_str(&format!(", comdat(${name})"));
+            if leader == name {
+                self.comdat_globals.insert(format!("@{name}"));
+            }
+            let comdat = format!(", comdat(${leader})");
+            // Only a trailing attachment: a literal initializer may spell
+            // the same bytes, but never ends the line after its quote.
+            let attachment = line
+                .rfind(", !associated !{")
+                .filter(|&at| line.ends_with('}') && !line[at..].contains('"'));
+            match attachment {
+                Some(at) => line.insert_str(at, &comdat),
+                None => line.push_str(&comdat),
+            }
         }
-        self.add_raw_global(line);
+        self.insert_raw_global(mark - before, line);
     }
 
     fn push_global_definition(&self, ir: &mut String, line: &str) {
@@ -1767,6 +1808,17 @@ impl LlModule {
             if let Some(aliasee) = alias_target(all_globals[gi]) {
                 if let Some(&ai) = global_index.get(aliasee) {
                     global_owners[gi] = global_owners[ai];
+                }
+            }
+        }
+        // A global in another global's COMDAT
+        // (`LlModule::add_coalesced_global_in`) is one group with it: both
+        // must be in one object, or each object would hold a different group
+        // of the same name and the linker would keep only one of them.
+        for gi in 0..all_globals.len() {
+            if let Some(leader) = comdat_leader(all_globals[gi]) {
+                if let Some(&li) = global_index.get(leader.as_str()) {
+                    global_owners[gi] = global_owners[li];
                 }
             }
         }

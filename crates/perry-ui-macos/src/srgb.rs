@@ -4,53 +4,11 @@
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSColor;
-use perry_ui_apple::widgets::graphics::color_space;
-use std::ffi::c_void;
-
-/// CoreGraphics' opaque colour. A typed pointer encodes as `^{CGColor=}`, the
-/// type CALayer's colour properties declare. If the pointer were `c_void`, it
-/// would encode as `^v`, and a debug build's message check would reject the send.
-#[repr(C)]
-pub struct CGColor {
-    _private: [u8; 0],
-}
-
-unsafe impl objc2::encode::RefEncode for CGColor {
-    const ENCODING_REF: objc2::encode::Encoding =
-        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGColor", &[]));
-}
-
-type CGColorRef = *mut CGColor;
-type CGColorSpaceRef = *mut c_void;
-
-unsafe extern "C" {
-    fn CGColorCreate(space: CGColorSpaceRef, components: *const f64) -> CGColorRef;
-    fn CGColorRelease(color: CGColorRef);
-}
+pub use perry_ui_apple::widgets::graphics::{CGColor, CgColor};
 
 /// An sRGB `NSColor`.
 pub fn ns_color(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
     NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
-}
-
-/// An owned sRGB `CGColor`, released on drop.
-pub struct CgColor(CGColorRef);
-
-impl CgColor {
-    pub fn new(r: f64, g: f64, b: f64, a: f64) -> Self {
-        let components = [r, g, b, a];
-        Self(unsafe { CGColorCreate(color_space(), components.as_ptr()) })
-    }
-
-    pub fn as_ptr(&self) -> CGColorRef {
-        self.0
-    }
-}
-
-impl Drop for CgColor {
-    fn drop(&mut self) {
-        unsafe { CGColorRelease(self.0) }
-    }
 }
 
 #[cfg(test)]
@@ -58,6 +16,10 @@ mod tests {
     use super::*;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use perry_ui_apple::widgets::graphics::{set_fill_color, set_stroke_color};
+    use std::ffi::c_void;
+
+    type CGColorRef = *mut CGColor;
+    type CGColorSpaceRef = *mut c_void;
 
     unsafe extern "C" {
         static kCGColorSpaceSRGB: *const c_void;
@@ -124,7 +86,7 @@ mod tests {
     #[test]
     fn constructors_make_srgb_colors() {
         let [r, g, b, a] = CYAN;
-        assert!(is_srgb(CgColor::new(r, g, b, a).as_ptr()));
+        assert!(is_srgb(CgColor::new(CYAN).as_ptr()));
         let ns = ns_color(r, g, b, a).CGColor();
         assert!(is_srgb(&*ns as *const _ as CGColorRef));
     }
@@ -133,7 +95,7 @@ mod tests {
     fn context_setters_paint_srgb() {
         let [r, g, b, a] = CYAN;
         let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1.0, 1.0));
-        let color = CgColor::new(r, g, b, a);
+        let color = CgColor::new(CYAN);
         let expected = paint(|ctx| unsafe {
             CGContextSetFillColorWithColor(ctx, color.as_ptr());
             CGContextFillRect(ctx, rect);

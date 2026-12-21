@@ -430,6 +430,7 @@ fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
                 kind,
                 min_len: 0,
                 exact_len: None,
+                fixed_len: None,
                 allocations: vec!["birth:a".into()],
             },
         );
@@ -476,3 +477,15 @@ mod ta_kind_update;
 
 #[path = "ta_kind_rmw_tests.rs"]
 mod ta_kind_rmw;
+
+#[path = "ta_hold_tests.rs"]
+mod ta_hold;
+
+#[path = "u8_miss_arm_tests.rs"]
+mod u8_miss_arm;
+
+#[path = "ta_store_lane_tests.rs"]
+mod ta_store_lane;
+
+#[path = "int_cmp_declared_tests.rs"]
+mod int_cmp_declared;

@@ -203,33 +203,47 @@ pub(crate) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
     // Witness routes and sabotage can still use lookup elisions, but cannot
     // certify the audited, unguarded route into the exact method body.
     let direct = !cfg.verify_facts && pf.sabotage.is_none();
+    // `PERRY_FACTS_SABOTAGE=methodcall-wrong` (VFRECV1): the wrong-claim
+    // control of the direct method call. A call whose receiver may also be a
+    // primitive, `undefined` or `null`, or whose receiver classes reach more
+    // than one body, is certified for its first class target with no
+    // receiver test; check mode reports the call ("proven method call").
+    let wrong = cfg.sabotage.as_deref() == Some("methodcall-wrong");
     for s in &mut pf.sites {
         if !s.is_call
             || s.top
-            || s.receiver_prims & !(crate::model::prim::NULL | crate::model::prim::UNDEF) != 0
-            || !matches!(s.verdict, Verdict::T0Mono | Verdict::T0Set)
+            || (!wrong
+                && (s.receiver_prims & !(crate::model::prim::NULL | crate::model::prim::UNDEF)
+                    != 0
+                    || !matches!(s.verdict, Verdict::T0Mono | Verdict::T0Set)))
         {
             continue;
         }
-        let (Some(class), [(module, function)]) = (s.holder_class, s.target_fns.as_slice()) else {
+        let (class, module, function) = match (s.holder_class, s.target_fns.as_slice()) {
+            (Some(class), &[(module, function)]) if !wrong || s.class_targets.len() <= 1 => {
+                (class, module, function)
+            }
+            _ => match s.class_targets.first() {
+                Some(t) if wrong => (t.holder, t.module, t.function),
+                _ => continue,
+            },
+        };
+        let Some((_, hir)) = g.modules.get(module as usize) else {
             continue;
         };
-        let Some((_, hir)) = g.modules.get(*module as usize) else {
-            continue;
-        };
-        let Some((c, target)) = perry_hir::method_call::target(hir, class, *function, &s.key)
+        let Some((c, target)) = perry_hir::method_call::target(hir, class, function, &s.key)
         else {
             continue;
         };
         s.method_call = Some(MethodCallCertificate {
-            module: *module,
+            module,
             class,
-            function: *function,
-            nullable: s.receiver_prims != 0,
-            dispatch: if direct && direct_this(s, c, target, *module) {
+            function,
+            nullable: s.receiver_prims != 0 && !wrong,
+            dispatch: if direct && direct_this(s, c, target, module) {
                 Some(Certificate::DirectThisMethod)
             } else if direct
-                && s.module != *module
+                && s.module != module
                 && ordinary(target)
                 && root_class(c)
                 && imported_instance(s, g.modules[s.module as usize].1, c)

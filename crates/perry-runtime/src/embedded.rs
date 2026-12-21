@@ -121,7 +121,7 @@ pub(crate) fn asset_names() -> Vec<String> {
         .into_iter()
         .map(|(name, _)| name)
         .collect::<Vec<_>>();
-    names.sort();
+    crate::cold_sort::sort_by_dyn(&mut names, &mut Ord::cmp);
     names.dedup();
     names
 }

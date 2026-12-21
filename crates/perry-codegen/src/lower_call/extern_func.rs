@@ -290,7 +290,7 @@ pub(super) fn lower_manifest_param(
     arg_types: &mut Vec<crate::types::LlvmType>,
 ) {
     match descriptor {
-        NativeAbiType::JsValue | NativeAbiType::F64 => {
+        NativeAbiType::JsValue | NativeAbiType::F64 | NativeAbiType::OptionalF64 => {
             let (raw, native, guard, note) = match descriptor {
                 NativeAbiType::JsValue => (
                     val.to_string(),
@@ -298,6 +298,20 @@ pub(super) fn lower_manifest_param(
                     None,
                     "direct.double",
                 ),
+                // `number?`: the number, or the `undefined` bits.
+                NativeAbiType::OptionalF64 => {
+                    let raw = ctx.block().call(
+                        DOUBLE,
+                        "js_native_abi_check_optional_f64",
+                        &[(DOUBLE, val)],
+                    );
+                    (
+                        raw.clone(),
+                        LoweredValue::f64(raw),
+                        Some(("js_native_abi_check_optional_f64", "number_or_undefined")),
+                        "f64.checked_optional_number",
+                    )
+                }
                 _ => {
                     let raw = ctx
                         .block()
@@ -611,7 +625,9 @@ pub(super) fn lower_manifest_param(
             lowered.push(raw);
             arg_types.push(I64);
         }
-        NativeAbiType::BufferAndLen { .. } => {
+        // `bytes` passes the strict `buffer+len` window; it differs in what
+        // the callee may do with it (read only), not in the lowering.
+        NativeAbiType::BufferAndLen { .. } | NativeAbiType::Bytes => {
             lower_buffer_and_len_param(
                 ctx,
                 descriptor,
@@ -1373,11 +1389,27 @@ pub fn try_lower_extern_func_call(
             if let Some(descriptor) = manifest_ret {
                 record_native_abi_return(ctx, descriptor, &lowered, name);
             }
-            return Ok(Some(materialize_promise_boundary_to_js_value(
+            let value = materialize_promise_boundary_to_js_value(
                 ctx,
                 lowered,
                 MaterializationReason::ReturnAbi,
-            )));
+            );
+            // `rejects: "error"`: the runtime checks the reason where the
+            // promise is rejected.
+            if matches!(manifest_ret, Some(NativeAbiType::Promise(abi))
+                if abi.rejects == perry_api_manifest::NativePromiseRejects::Error)
+            {
+                let function = crate::expr::emit_string_literal_global(ctx, name);
+                ctx.block().call_void(
+                    "js_native_abi_promise_rejects_error",
+                    &[
+                        (DOUBLE, &value),
+                        (PTR, &function),
+                        (I64, &name.len().to_string()),
+                    ],
+                );
+            }
+            return Ok(Some(value));
         } else {
             // Native library functions (Bloom, etc.) return f64 in
             // the d0 register — they use the Perry double-based ABI,
@@ -1396,12 +1428,22 @@ pub fn try_lower_extern_func_call(
                 raw
             };
             if let Some(descriptor) = manifest_ret {
-                let lowered = if matches!(descriptor, NativeAbiType::JsValue) {
+                let lowered = if matches!(descriptor, NativeAbiType::JsValue | NativeAbiType::Bytes)
+                {
                     LoweredValue::js_value(raw.clone())
                 } else {
                     LoweredValue::f64(raw.clone())
                 };
                 record_native_abi_return(ctx, descriptor, &lowered, name);
+            }
+            // `bytes`: the program gets a fresh copy of the library's
+            // `Uint8Array`; any other value throws a TypeError.
+            if matches!(manifest_ret, Some(NativeAbiType::Bytes)) {
+                return Ok(Some(ctx.block().call(
+                    DOUBLE,
+                    "js_native_abi_bytes_result",
+                    &[(DOUBLE, &raw)],
+                )));
             }
             return Ok(Some(raw));
         }

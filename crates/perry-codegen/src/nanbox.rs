@@ -29,6 +29,9 @@ pub const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 pub const INT32_TAG: u64 = 0x7FFE_0000_0000_0000;
 pub const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 pub const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
+/// A V8-side JavaScript object handle. Must match
+/// `perry-runtime::value::tags::JS_HANDLE_TAG`.
+pub const JS_HANDLE_TAG: u64 = 0x7FFB_0000_0000_0000;
 /// Low end of the Perry-owned qNaN tag band. A NaN-boxed value is a primitive
 /// number iff its `TAG_MASK` bits are NOT in `[SHORT_STRING_TAG, STRING_TAG]`.
 /// Must match `perry-runtime::value::tags::SHORT_STRING_TAG` (used by the

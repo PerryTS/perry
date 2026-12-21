@@ -158,6 +158,55 @@ fn native_abi_descriptors_parse_strings_and_structured_forms() {
     assert!(matches!(parsed.functions[1].returns, NativeAbiType::Void));
 }
 
+/// `rejects` of a promise return: `any` (the default) or `error`. Another
+/// value, or `rejects` on a parameter, is a manifest error naming both.
+#[test]
+fn a_promise_return_declares_what_it_rejects_with() {
+    let parse = |params: serde_json::Value, returns: serde_json::Value| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        parse_manifest_from_functions(
+            dir.path(),
+            serde_json::json!([{ "name": "js_p", "params": params, "returns": returns }]),
+        )
+        .map(|m| m.expect("manifest present").functions[0].returns.clone())
+        .map_err(|e| format!("{e:#}"))
+    };
+    let none = || serde_json::json!([]);
+    for (field, expected) in [
+        (None, perry_api_manifest::NativePromiseRejects::Any),
+        (Some("any"), perry_api_manifest::NativePromiseRejects::Any),
+        (
+            Some("error"),
+            perry_api_manifest::NativePromiseRejects::Error,
+        ),
+    ] {
+        let mut returns = serde_json::json!({ "kind": "promise", "result": "f64" });
+        if let Some(field) = field {
+            returns["rejects"] = field.into();
+        }
+        match parse(none(), returns).expect("parses") {
+            NativeAbiType::Promise(p) => assert_eq!(p.rejects, expected),
+            other => panic!("expected a promise descriptor, got {other:?}"),
+        }
+    }
+    for bad in [
+        serde_json::json!("Error"),
+        serde_json::json!("string"),
+        serde_json::json!(true),
+        serde_json::json!(null),
+    ] {
+        let returns = serde_json::json!({ "kind": "promise", "result": "f64", "rejects": bad });
+        let err = parse(none(), returns).expect_err("refused");
+        assert!(
+            err.contains("js_p") && err.contains("`rejects` must be `any` or `error`"),
+            "{err}"
+        );
+    }
+    let param = serde_json::json!([{ "kind": "promise", "result": "f64", "rejects": "error" }]);
+    let err = parse(param, "void".into()).expect_err("refused");
+    assert!(err.contains("valid only on returns"), "{err}");
+}
+
 #[test]
 fn buffer_len_descriptor_parses_nullable_and_rejects_unknown_fields() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -14,11 +14,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::callback::Callback;
 use perry_ui::js;
-use perry_ui_apple::callbacks::{
-    action::{on_action, on_notification},
-    HeldCallback,
-};
+use perry_ui_apple::callbacks::action::{on_action, on_notification};
+use perry_ui_apple::widgets::text_input;
+
+use perry_ffi::copy_string_from_raw as str_from_header;
+
+pub use perry_ui_apple::widgets::text_input::{get_value, set_string as set_value};
 
 /// Create an `NSComboBox` with completion enabled. `initial_ptr` is a
 /// StringHeader for the starting text (may be empty). `on_change` is a
@@ -48,7 +51,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
             let _: () = msg_send![&*combobox, setStringValue: &*ns_initial];
         }
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         // Choosing an item does not run the action, and the field still has its old text then.
         on_notification(&combobox, "NSComboBoxSelectionDidChangeNotification", {
             let changed = changed.clone();
@@ -58,14 +61,14 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
                     msg_send![&*combobox, objectValueOfSelectedItem]
                 };
                 if let Some(item) = item {
-                    changed.call("combobox onChange", Some(js::string(&item.to_string())));
+                    changed.call(|| js::string(&item.to_string()));
                 }
             }
         });
         // Return.
         on_action(&combobox, move |combobox| {
-            let text: Retained<NSString> = unsafe { msg_send![combobox, stringValue] };
-            changed.call("combobox onChange", Some(js::string(&text.to_string())));
+            let text = text_input::read(combobox);
+            changed.call(|| js::string(&text));
         });
 
         let view: Retained<NSView> = Retained::cast_unchecked(combobox);
@@ -86,26 +89,3 @@ pub fn add_item(handle: i64, value_ptr: *const u8) {
         }
     }
 }
-
-/// Replace the editable text content of the combobox.
-pub fn set_value(handle: i64, value_ptr: *const u8) {
-    let value = unsafe { str_from_header(value_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_val = NSString::from_str(&value);
-        unsafe {
-            let _: () = msg_send![&*view, setStringValue: &*ns_val];
-        }
-    }
-}
-
-/// Get the current editable text content as a NaN-boxed string handle
-/// (`STRING_TAG`-tagged f64).
-pub fn get_value(handle: i64) -> f64 {
-    let text = super::get_widget(handle).map(|view| {
-        let text: Retained<NSString> = unsafe { msg_send![&*view, stringValue] };
-        text.to_string()
-    });
-    js::optional_string(text.as_deref())
-}
-
-use perry_ffi::copy_string_from_raw as str_from_header;

@@ -1,0 +1,1 @@
+`perry/ui` colours are converted in one place for every platform: a component is rounded to its nearest step instead of cut, one above 1 no longer spills into the next one on Android and Windows, GTK4 gradients and image tints keep their alpha, and `textSetColor` on GTK4 keeps the size of the text.

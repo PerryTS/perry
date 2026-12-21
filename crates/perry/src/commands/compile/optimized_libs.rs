@@ -398,14 +398,18 @@ pub(crate) fn wrapper_is_sole_provider(module: &str) -> bool {
 /// and wrapper archives it links.
 pub(crate) fn native_routing() -> perry_codegen::NativeRouting {
     let flip = well_known_flip_enabled();
-    perry_codegen::NativeRouting::new(super::well_known::iter_well_known().map(|binding| {
-        let provider = if flip || wrapper_is_sole_provider(&binding.package) {
-            perry_codegen::NativeProvider::Wrapper(binding.lib.clone())
-        } else {
-            perry_codegen::NativeProvider::Bundled(binding.lib.clone())
-        };
-        (binding.package.clone(), provider)
-    }))
+    perry_codegen::NativeRouting::new(
+        super::well_known::iter_well_known()
+            .filter(|binding| !perry_hir::is_bs3_owner(&binding.package))
+            .map(|binding| {
+                let provider = if flip || wrapper_is_sole_provider(&binding.package) {
+                    perry_codegen::NativeProvider::Wrapper(binding.lib.clone())
+                } else {
+                    perry_codegen::NativeProvider::Bundled(binding.lib.clone())
+                };
+                (binding.package.clone(), provider)
+            }),
+    )
 }
 
 /// The program's native modules ([`well_known_iteration_set`]) that the
@@ -467,7 +471,7 @@ pub(crate) fn missing_ext_archive_diagnostics(
             continue;
         };
         let filename = variant_archive_name(&super::well_known::ext_staticlib_filename(
-            &binding.lib,
+            &binding.archive,
             super::rust_target_triple(target),
         ));
         if resolved_ext_libs
@@ -476,7 +480,12 @@ pub(crate) fn missing_ext_archive_diagnostics(
         {
             continue;
         }
-        missing.entry(filename).or_insert((symbol, &binding.krate));
+        let krate = if binding.in_stdlib_archive() {
+            "perry-stdlib-static"
+        } else {
+            &binding.krate
+        };
+        missing.entry(filename).or_insert((symbol, krate));
     }
     missing
         .into_iter()

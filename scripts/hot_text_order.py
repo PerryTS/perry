@@ -42,7 +42,12 @@ keeps it honest. Linux only: recording uses valgrind's callgrind.
       idle programs (scripts/hot_text_order/*.ts) run: a runtime function
       that every program starts to run after the last recording turns the
       check red instead of silently mapping another 64 KiB window. Exit status 1 = stale list: fix the renamed lines or rebuild
-      the list. --names-only runs (1) alone: it needs only the archives
+      the list. (3) Start-up: a hello-world program is compiled and run, and
+      every runtime function it executes must be listed (--max-start-unlisted,
+      default 0): the start-up path is the one every program runs, so a
+      function added there turns the check red at once instead of mapping
+      another window in every program until the next relist.
+      --names-only runs (1) alone: it needs only the archives
       (`cargo build-perry --release`), no compiler run and no valgrind.
 
       Where it runs (CI, .github/workflows/test.yml): the names half on every
@@ -83,6 +88,11 @@ for (let i = 0; i < 50; i++) m.set("k" + (i % 7), i);
 const text = JSON.stringify({ s, keys: [...m.keys()], words: "a b  c".split(/\s+/) });
 console.log("smoke " + text + " " + process.argv.length);
 """
+
+
+# What every program runs: process start, one line of output, exit. The
+# check's start-up half requires every runtime function it executes listed.
+HELLO = 'console.log("hello " + process.argv.length);\n'
 
 
 def symbol_key(symbol):
@@ -623,11 +633,15 @@ def cmd_check(a):
         return 1 if failed else 0
 
     programs = [(p.split("::")[0], p.split("::")[1].split() if "::" in p else [], None) for p in a.program]
+    listed = set(keys)
     with tempfile.TemporaryDirectory(prefix="perry-hot-text-") as tmp:
+        hello = os.path.join(tmp, "hello.ts")
         if not programs:
+            with open(hello, "w") as o:
+                o.write(HELLO)
             with open(os.path.join(tmp, "smoke.ts"), "w") as o:
                 o.write(SMOKE)
-            programs = [(os.path.join(tmp, "smoke.ts"), [], None)]
+            programs = [(hello, [], None), (os.path.join(tmp, "smoke.ts"), [], None)]
             # The corpus's own start-up and idle programs: what every program
             # runs from process start to its first turn, and while it waits.
             programs += [(source, args, stdin) for _, source, args, stdin in corpus_entries()
@@ -657,11 +671,14 @@ def cmd_check(a):
             js_lo, js_hi = js_text_range(binary)
             inside = outside = 0
             strays = []
+            unlisted = []
             for name, size, address in record(binary, args, os.path.dirname(os.path.abspath(source)), stdin=stdin):
                 # Runtime text only: the program's own code (the JS text and
                 # its native glue, which the start run places) is not listed.
                 if js_lo <= address < js_hi or symbol_key(name) not in arch:
                     continue
+                if symbol_key(name) not in listed:
+                    unlisted.append((size, name))
                 if lo <= address < hi:
                     inside += size
                 else:
@@ -676,6 +693,15 @@ def cmd_check(a):
             if total == 0 or out_pct > a.max_outside_pct:
                 failed = True
                 print(f"FAIL: more than {a.max_outside_pct}% of the executed runtime bytes are outside the hot run: rebuild the list.")
+            if source == hello:
+                print(f"start-up: hello world executes {len(unlisted)} runtime functions ({sum(u[0] for u in unlisted)} B) "
+                      f"that {os.path.relpath(a.order, ROOT)} does not list")
+                for size, name in sorted(unlisted, reverse=True)[:20 if not a.verbose else None]:
+                    print(f"  unlisted: {size:6d} {name}")
+                if len(unlisted) > a.max_start_unlisted:
+                    failed = True
+                    print(f"FAIL: the start-up path runs unlisted functions (allowed {a.max_start_unlisted}): "
+                          f"relist (python3 scripts/hot_text_order.py relist --perry target/release/perry).")
     print("hot-text order:", "STALE" if failed else "ok")
     return 1 if failed else 0
 
@@ -716,6 +742,8 @@ def main():
     c.add_argument("--max-core-missing", type=int, default=0)
     c.add_argument("--max-missing-pct", type=float, default=2.0)
     c.add_argument("--max-outside-pct", type=float, default=5.0)
+    c.add_argument("--max-start-unlisted", type=int, default=0,
+                   help="runtime functions hello world may execute that the list does not name")
     c.add_argument("--require-coverage", action="store_true")
     c.add_argument("-v", "--verbose", action="store_true")
     sub.add_parser("selftest")

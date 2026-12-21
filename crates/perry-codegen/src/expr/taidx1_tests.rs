@@ -82,6 +82,7 @@ fn update(index: Expr) -> Expr {
 #[test]
 fn an_update_keyed_by_a_byte_read_takes_the_typed_array_update() {
     let ir = compile(update(Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(BUF)),
         index: Box::new(Expr::LocalGet(I)),
     }));

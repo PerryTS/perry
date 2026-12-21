@@ -11,6 +11,7 @@ use super::*;
 
 mod closure_ident_scan;
 mod forward_class_bindings;
+mod head_var_capture;
 #[cfg(test)]
 mod hoisting_tests;
 mod switch_case_tdz;
@@ -279,6 +280,17 @@ pub(crate) fn pre_register_forward_captured_lets(
         std::collections::HashSet::new();
     for stmt in stmts {
         cic_stmt(stmt, false, &mut fn_wide_closure_refs);
+    }
+    // A `var` declared in a loop head is that same one binding, which the head
+    // writes each time it runs: a closure created before such a write
+    // captures the cell made at entry (`head_var_capture`).
+    for name in head_var_capture::head_vars_written_after_capture(stmts) {
+        if let Some(id) = ctx.lookup_local(&name) {
+            if !forward_boxed_ids.contains(&id) {
+                ctx.var_hoisted_ids.insert(id);
+                forward_boxed_ids.push(id);
+            }
+        }
     }
     let mut fwd_worklist: std::collections::VecDeque<(&[ast::Stmt], bool)> =
         std::collections::VecDeque::new();

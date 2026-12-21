@@ -59,6 +59,25 @@ impl Flavour {
     }
 }
 
+/// A compiler built without `target-wasi` cannot emit or link a WASI module:
+/// the triple does not resolve, so the driver would compile for the host and
+/// fail at link. Every target [`Flavour::from_target`] names needs the feature,
+/// so this is the one place that says so. Call it with the resolved target.
+pub(crate) fn require_support(target: Option<&str>) -> anyhow::Result<()> {
+    require_support_for(target, cfg!(feature = "target-wasi"))
+}
+
+fn require_support_for(target: Option<&str>, compiled_in: bool) -> anyhow::Result<()> {
+    match target.filter(|_| !compiled_in) {
+        Some(name) if Flavour::from_target(name).is_some() => anyhow::bail!(
+            "--target {name} needs a Perry build with WASI support (the `target-wasi` feature), \
+             and this one has none. Install the npm package (`npm install -g @perryts/perry`), \
+             or rebuild with `cargo build --release -p perry --features target-wasi`."
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// What `--target` and `--wasi-preview` select, as the driver reads it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Resolved {
@@ -129,7 +148,7 @@ pub(crate) fn resolve(target: Option<String>, preview: Option<&str>) -> anyhow::
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve, Flavour, WASIP1_WARNING};
+    use super::{require_support_for, resolve, Flavour, WASIP1_WARNING};
 
     fn got(name: &str, preview: Option<&str>) -> anyhow::Result<(Option<String>, bool)> {
         let r = resolve(Some(name.to_string()), preview)?;
@@ -204,6 +223,24 @@ mod tests {
             err.contains("--wasi-preview") && err.contains("no --target"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_build_without_target_wasi_refuses_every_wasi_target() {
+        for name in ["wasi", "wasip1"] {
+            let err = require_support_for(Some(name), false)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(&format!("--target {name}")) && err.contains("--features target-wasi"),
+                "{err}"
+            );
+            assert!(require_support_for(Some(name), true).is_ok(), "{name}");
+        }
+        for name in ["linux", "web", "ios-simulator"] {
+            assert!(require_support_for(Some(name), false).is_ok(), "{name}");
+        }
+        assert!(require_support_for(None, false).is_ok());
     }
 
     #[test]

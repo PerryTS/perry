@@ -1,21 +1,24 @@
 //! The player registry behind `perry/media`, shared by every native backend.
 //!
-//! A backend keeps one [`Players`] on its UI thread, holding its native player
-//! type, and calls [`Players::poll`] about ten times a second.
+//! A backend keeps one [`Players`] on its UI thread, holding its [`Engine`], and calls
+//! [`Players::poll`] about ten times a second.
+
+mod engine;
+
+pub use engine::{Activity, Engine, Sample};
 
 use std::cell::RefCell;
 
 use perry_ffi::{GcRootVisitor, JsThis};
 
 use crate::slots::Slots;
+use engine::Player;
 
 unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call1(closure: *const u8, this: JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: JsThis, a: f64, b: f64) -> f64;
     fn js_string_new_sso(data: *const u8, len: u32) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -43,63 +46,38 @@ impl MediaState {
     }
 }
 
-pub struct Player<N> {
-    pub native: N,
-    /// As of the last poll.
-    pub state: MediaState,
-    /// Tells a player that is ready from one the program paused.
-    pub has_started: bool,
-    /// 0 while unknown, and always for a live stream.
-    pub duration_seconds: f64,
-    on_state_change: Option<f64>,
-    on_time_update: Option<f64>,
-}
-
-impl<N> Player<N> {
-    /// Whether playback is within the last quarter second, for when the
-    /// system's own end notification does not arrive.
-    pub fn at_end(&self, current_seconds: f64) -> bool {
-        self.has_started
-            && self.duration_seconds > 0.25
-            && current_seconds >= self.duration_seconds - 0.25
-    }
-}
-
 /// Every method releases the registry before it runs JS, so a callback may
 /// call any `perry/media` function and a collection may visit the callbacks.
 pub struct Players<N>(RefCell<Slots<Player<N>>>);
 
-impl<N> Default for Players<N> {
+impl<N: Engine> Default for Players<N> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<N> Players<N> {
+impl<N: Engine> Players<N> {
     pub const fn new() -> Self {
         Self(RefCell::new(Slots::new()))
     }
 
     pub fn insert(&self, native: N) -> i64 {
-        self.0.borrow_mut().insert(Player {
-            native,
-            state: MediaState::Loading,
-            has_started: false,
-            duration_seconds: 0.0,
-            on_state_change: None,
-            on_time_update: None,
-        })
+        self.0.borrow_mut().insert(Player::new(native))
     }
 
     pub fn remove(&self, handle: f64) -> Option<N> {
         Some(self.0.borrow_mut().remove(handle as i64)?.native)
     }
 
-    pub fn with<R>(&self, handle: f64, f: impl FnOnce(&Player<N>) -> R) -> Option<R> {
+    pub fn with<R>(&self, handle: f64, f: impl FnOnce(&mut N) -> R) -> Option<R> {
+        self.with_mut(handle, |player| f(&mut player.native))
+    }
+
+    fn read<R>(&self, handle: f64, f: impl FnOnce(&Player<N>) -> R) -> Option<R> {
         self.0.borrow().get(handle as i64).map(f)
     }
 
-    pub fn with_mut<R>(&self, handle: f64, f: impl FnOnce(&mut Player<N>) -> R) -> Option<R> {
+    fn with_mut<R>(&self, handle: f64, f: impl FnOnce(&mut Player<N>) -> R) -> Option<R> {
         self.0.borrow_mut().get_mut(handle as i64).map(f)
     }
 
@@ -112,14 +90,8 @@ impl<N> Players<N> {
             .map(|(handle, _)| handle as f64)
     }
 
-    pub fn for_each(&self, mut f: impl FnMut(&Player<N>)) {
-        for (_, player) in self.0.borrow().iter() {
-            f(player);
-        }
-    }
-
     pub fn state(&self, handle: f64) -> MediaState {
-        self.with(handle, |p| p.state).unwrap_or(MediaState::Idle)
+        self.read(handle, |p| p.state).unwrap_or(MediaState::Idle)
     }
 
     /// The state's name as a raw runtime string.
@@ -132,8 +104,7 @@ impl<N> Players<N> {
     }
 
     pub fn duration(&self, handle: f64) -> f64 {
-        self.with(handle, |p| p.duration_seconds.max(0.0))
-            .unwrap_or(0.0)
+        self.read(handle, |p| p.duration).unwrap_or(0.0)
     }
 
     pub fn on_state_change(&self, handle: f64, closure: f64) {
@@ -155,20 +126,25 @@ impl<N> Players<N> {
         }
     }
 
-    /// Read each player through `sample`, which returns its state and position
-    /// in seconds, and report the changes to its callbacks. `sample` runs with
-    /// the registry borrowed and `player.state` still holding the old state.
-    pub fn poll(&self, mut sample: impl FnMut(i64, &mut Player<N>) -> (MediaState, f64)) {
+    /// Read each player, show it to `observe`, and report the changes to its callbacks. `observe`
+    /// runs with the registry borrowed.
+    pub fn poll(&self, mut observe: impl FnMut(i64, &mut N, &Sample)) {
         let handles: Vec<i64> = self.0.borrow().iter().map(|(handle, _)| handle).collect();
         for handle in handles {
             let key = handle as f64;
-            let Some((state, changed, current, duration)) = self.with_mut(key, |player| {
-                let (state, current) = sample(handle, player);
-                let changed = std::mem::replace(&mut player.state, state) != state;
-                (state, changed, current, player.duration_seconds)
+            let Some(sample) = self.with_mut(key, |player| {
+                let sample = player.sample();
+                observe(handle, &mut player.native, &sample);
+                sample
             }) else {
                 continue;
             };
+            let Sample {
+                state,
+                changed,
+                position,
+                duration,
+            } = sample;
             if changed && self.pump_for(key, |p| p.on_state_change) {
                 let name = state.as_str();
                 let name = unsafe { js_string_new_sso(name.as_ptr(), name.len() as u32) };
@@ -180,7 +156,7 @@ impl<N> Players<N> {
                 && self.pump_for(key, |p| p.on_time_update)
             {
                 if let Some(closure) = self.closure(key, |p| p.on_time_update) {
-                    unsafe { js_closure_call2(closure, JsThis::UNDEFINED, current, duration) };
+                    unsafe { js_closure_call2(closure, JsThis::UNDEFINED, position, duration) };
                 }
             }
         }
@@ -188,12 +164,9 @@ impl<N> Players<N> {
 
     /// Run the work already queued for JS if the player has the callback.
     fn pump_for(&self, handle: f64, callback: impl FnOnce(&Player<N>) -> Option<f64>) -> bool {
-        let wanted = self.with(handle, callback).flatten().is_some();
+        let wanted = self.read(handle, callback).flatten().is_some();
         if wanted {
-            unsafe {
-                js_run_stdlib_pump();
-                js_promise_run_microtasks();
-            }
+            crate::js::pump();
         }
         wanted
     }
@@ -204,7 +177,7 @@ impl<N> Players<N> {
         handle: f64,
         callback: impl FnOnce(&Player<N>) -> Option<f64>,
     ) -> Option<*const u8> {
-        let callback = self.with(handle, callback).flatten()?;
+        let callback = self.read(handle, callback).flatten()?;
         Some(unsafe { js_nanbox_get_pointer(callback) } as *const u8)
     }
 }

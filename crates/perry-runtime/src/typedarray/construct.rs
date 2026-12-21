@@ -49,7 +49,7 @@ pub extern "C" fn js_typed_array_new(kind: i32, val: f64) -> *mut TypedArrayHead
         let rooted = scope.root_nanbox_f64(val);
         return typed_array_new_from_heap_source(kind, &rooted);
     }
-    if !(0x7FFC..=0x7FFF).contains(&top16) {
+    if crate::value::JSValue::from_bits(bits).is_number() {
         // Issue #654: typed-array sources (`new Float64Array(otherTA)`)
         // arrive as raw `i64 → f64` bitcasts (no NaN-box tag) per the
         // typed-array constructor codegen. Without this arm the address
@@ -128,6 +128,24 @@ fn typed_array_new_from_heap_source(
             kind as u8,
             raw_addr as *const crate::buffer::BufferHeader,
         );
+    }
+    // An Array source ends at `js_typed_array_new_from_array`, which does the
+    // GetMethod(source, @@iterator) step itself (the intrinsic iteration of a
+    // dense Array, a replaced `@@iterator`, or the array-like read). An Array
+    // is no Map, Set, builtin iterator, closure or plain object, so the probes
+    // below only delay it: the generator probe
+    // (`js_util_types_is_generator_object`) looks up `next` / `return` /
+    // `throw` by name through %Array.prototype% on every construction. Test
+    // the header type first.
+    let (val, raw_addr) = {
+        let val = rooted.get_nanbox_f64();
+        let addr = (val.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
+        (val, addr)
+    };
+    if crate::value::addr_class::pointer_value_header(val.to_bits())
+        .is_some_and(|header| crate::gc_type_is_array!(header.obj_type))
+    {
+        return js_typed_array_new_from_array(kind, raw_addr as *const crate::array::ArrayHeader);
     }
     // A plain object that is neither a typed array nor a buffer is consumed
     // per the spec's `new TypedArray(object)` path: if it exposes a
@@ -406,7 +424,7 @@ fn typed_array_copy_from_typed_array(
     }
     unsafe {
         bigint::validate_copy_kinds(dst_kind, crate::typedarray::element_kind(src));
-        let len = crate::typedarray::element_length(src);
+        let len = crate::buffer::store::validated_length(src as usize) as u32;
         let out = typed_array_alloc(dst_kind, len);
         // The kinds are validated: both sides are BigInt or neither is. A lane
         // copy allocates nothing while `out` has no root.

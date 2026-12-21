@@ -3,27 +3,77 @@ use super::CompilationContext;
 use anyhow::{bail, Result};
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{
-    Class, Decorator, Export, Expr, Function, ImportSpecifier, Module, ModuleKind, Stmt,
+    Class, Decorator, Export, Expr, Function, ImportSpecifier, Module, ModuleKind, Stmt, TypeExport,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What `ResolveExport` (ECMA-262 16.2.1.7.2.2) finds for one export name.
+#[derive(Clone, PartialEq, Eq)]
 enum Availability {
-    /// The export binds a value.
-    Present,
+    /// The export binds a value. `Some` names the binding (the declaring
+    /// module and its local name, or a module's namespace object) when the
+    /// export resolves to a declaration perry can see; `None` when it ends in
+    /// an imported binding, whose identity this check does not follow.
+    Present(Option<(PathBuf, String)>),
     /// The export resolves only to an interface or type alias: a TypeScript
     /// importer's specifier for it binds nothing.
     TypeOnly,
     Absent,
+    /// Two `export *` entries resolve the name to different bindings: the
+    /// name is not exported, and importing it is a SyntaxError.
+    Ambiguous,
     // Builtin/runtime-backed exports have no complete HIR export list.
     Unknown,
+}
+
+/// Which exports a lookup may land on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Space {
+    /// What the final (demand-pruned) graph binds at run time: a value
+    /// binding, or a type reported as such. A CommonJS module's named exports
+    /// are its wrap's, as prepared for the importers' demand.
+    Value,
+    /// Module linking over the whole first-walk graph (`enforce_link`): as
+    /// `Value`, but a CommonJS module has no static export list (Node takes
+    /// its named exports from a lexer at load time), so a name it lacks is
+    /// Unknown.
+    Link,
+    /// What tsc sees as well, for a TypeScript importer: exports TypeScript
+    /// erases count as types, and a module whose type exports perry cannot
+    /// read (JavaScript typed by a `.d.ts` sidecar, a declaration file,
+    /// CommonJS, `export =`) is Unknown.
+    Type,
 }
 
 fn availability(
     ctx: &mut CompilationContext,
     path: &Path,
     name: &str,
+    seen: &mut HashSet<(PathBuf, String)>,
+) -> Availability {
+    resolve_export(ctx, path, name, Space::Value, seen)
+}
+
+/// Fold one more finding into a lookup's running result: Unknown outranks
+/// TypeOnly, which outranks Absent. Present and Ambiguous end the lookup.
+fn merge(result: &mut Availability, found: Availability) {
+    match found {
+        Availability::Unknown => *result = Availability::Unknown,
+        Availability::TypeOnly if *result == Availability::Absent => *result = found,
+        _ => {}
+    }
+}
+
+/// `ResolveExport(name)` of the compiled module at `path`: local and indirect
+/// exports first, then every `export *`, which must agree on one binding.
+/// `seen` is the spec's resolveSet: a request already on it is circular and
+/// resolves to nothing.
+fn resolve_export(
+    ctx: &mut CompilationContext,
+    path: &Path,
+    name: &str,
+    space: Space,
     seen: &mut HashSet<(PathBuf, String)>,
 ) -> Availability {
     if !seen.insert((path.to_path_buf(), name.to_owned())) {
@@ -34,42 +84,153 @@ fn availability(
     };
     let exports = module.exports.clone();
     let mut result = Availability::Absent;
-    for export in exports {
-        let (source, imported) = match export {
+    for export in &exports {
+        match export {
             Export::Named { local, exported } if exported == name => {
-                if !ctx.native_modules[path].is_type_only_export_binding(&local) {
-                    return Availability::Present;
+                let module = &ctx.native_modules[path];
+                if module.is_type_only_export_binding(local) {
+                    merge(&mut result, Availability::TypeOnly);
+                    continue;
                 }
-                if result == Availability::Absent {
-                    result = Availability::TypeOnly;
-                }
-                continue;
+                let imported_binding = module.imports.iter().any(|import| {
+                    !import.type_only
+                        && import.specifiers.iter().any(|specifier| match specifier {
+                            ImportSpecifier::Named { local: l, .. }
+                            | ImportSpecifier::Default { local: l }
+                            | ImportSpecifier::Namespace { local: l } => l == local,
+                        })
+                });
+                return Availability::Present(
+                    (!imported_binding).then(|| (path.to_path_buf(), local.clone())),
+                );
             }
-            Export::NamespaceReExport { name: exported, .. } if exported == name => {
-                return Availability::Present;
+            Export::NamespaceReExport {
+                source,
+                name: exported,
+            } if exported == name => {
+                let target = match super::super::cached_resolve_import(source, path, ctx) {
+                    Some((target, ModuleKind::NativeCompiled)) => Some(target),
+                    _ => None,
+                };
+                return Availability::Present(target.map(|t| (t, "*namespace*".to_owned())));
             }
             Export::ReExport {
                 source,
                 imported,
                 exported,
-            } if exported == name => (source, imported),
-            Export::ExportAll { source } if name != "default" => (source, name.to_owned()),
-            _ => continue,
-        };
-        let found = match super::super::cached_resolve_import(&source, path, ctx) {
-            Some((target, ModuleKind::NativeCompiled)) => {
-                availability(ctx, &target, &imported, seen)
+            } if exported == name => match follow(ctx, path, source, imported, space, seen) {
+                found @ (Availability::Present(_) | Availability::Ambiguous) => return found,
+                found => merge(&mut result, found),
+            },
+            _ => {}
+        }
+    }
+    if name != "default" {
+        let mut star: Option<Option<(PathBuf, String)>> = None;
+        for export in &exports {
+            let Export::ExportAll { source } = export else {
+                continue;
+            };
+            match follow(ctx, path, source, name, space, seen) {
+                Availability::Ambiguous => return Availability::Ambiguous,
+                Availability::Present(binding) => match &star {
+                    None => star = Some(binding),
+                    Some(Some(first)) if binding.as_ref().is_some_and(|b| b != first) => {
+                        return Availability::Ambiguous
+                    }
+                    // Agreeing, or one side's identity unknown: not proven ambiguous.
+                    Some(_) => {}
+                },
+                found => merge(&mut result, found),
             }
-            _ => Availability::Unknown,
-        };
-        match found {
-            Availability::Present => return found,
-            Availability::Unknown => result = found,
-            Availability::TypeOnly if result == Availability::Absent => result = found,
-            Availability::TypeOnly | Availability::Absent => {}
+        }
+        if let Some(binding) = star {
+            return Availability::Present(binding);
+        }
+    }
+    if space != Space::Value && result == Availability::Absent {
+        let module = &ctx.native_modules[path];
+        if module.is_commonjs_wrap() {
+            return Availability::Unknown;
+        }
+        if space == Space::Link {
+            return result;
+        }
+        if !is_typescript_importer(path) || is_declaration_file(path) {
+            return Availability::Unknown;
+        }
+        for entry in module.type_exports.clone() {
+            match entry {
+                TypeExport::Name { exported } if exported == name => return Availability::TypeOnly,
+                TypeExport::From {
+                    source,
+                    imported,
+                    exported,
+                } if exported == name => match follow(ctx, path, &source, &imported, space, seen) {
+                    found @ (Availability::Present(_) | Availability::Ambiguous) => return found,
+                    found => merge(&mut result, found),
+                },
+                TypeExport::Assignment => return Availability::Unknown,
+                _ => {}
+            }
+        }
+        if augmented(ctx, path, name) {
+            return Availability::TypeOnly;
         }
     }
     result
+}
+
+/// Whether a module augmentation anywhere in the program (`declare module
+/// "source" { ... }` whose `source` resolves to `path`) declares `name`:
+/// tsc merges it into that module's exports.
+fn augmented(ctx: &mut CompilationContext, path: &Path, name: &str) -> bool {
+    let candidates: Vec<(PathBuf, String)> = ctx
+        .native_modules
+        .iter()
+        .flat_map(|(declaring, module)| {
+            module
+                .type_augmentations
+                .iter()
+                .filter(|augmentation| augmentation.names.iter().any(|n| n == name))
+                .map(move |augmentation| (declaring.clone(), augmentation.source.clone()))
+        })
+        .collect();
+    candidates.into_iter().any(|(declaring, source)| {
+        matches!(
+            super::super::cached_resolve_import(&source, &declaring, ctx),
+            Some((target, _)) if target == path
+        )
+    })
+}
+
+/// `ResolveExport(name)` of the module `source` names from `path`; a target
+/// that is not compiled from source (builtin, native, unresolved) is Unknown.
+fn follow(
+    ctx: &mut CompilationContext,
+    path: &Path,
+    source: &str,
+    name: &str,
+    space: Space,
+    seen: &mut HashSet<(PathBuf, String)>,
+) -> Availability {
+    match super::super::cached_resolve_import(source, path, ctx) {
+        Some((target, ModuleKind::NativeCompiled)) => {
+            resolve_export(ctx, &target, name, space, seen)
+        }
+        _ => Availability::Unknown,
+    }
+}
+
+/// `x.d.ts` / `x.d.mts` / `x.d.cts`: declarations only, read by tsc alone.
+fn is_declaration_file(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            [".d.ts", ".d.mts", ".d.cts"]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+        })
 }
 
 /// `Module::locally_redeclared_imports`: a TypeScript import that a local
@@ -108,7 +269,10 @@ fn enforce_import_redeclarations(ctx: &mut CompilationContext) -> Result<()> {
     }
     edges.sort();
     for (importer, target, imported, local) in edges {
-        if availability(ctx, &target, &imported, &mut HashSet::new()) == Availability::Present {
+        if matches!(
+            availability(ctx, &target, &imported, &mut HashSet::new()),
+            Availability::Present(_)
+        ) {
             bail!(
                 "SyntaxError: Identifier '{}' has already been declared (in {})",
                 local,
@@ -262,38 +426,100 @@ fn package_name(source: &str) -> &str {
 pub(super) fn enforce(ctx: &mut CompilationContext) -> Result<()> {
     enforce_resolved_bare_imports(ctx)?;
     enforce_import_redeclarations(ctx)?;
-    for (importer, source, target, name, local) in static_named_edges(ctx) {
-        if availability(ctx, Path::new(&target), &name, &mut HashSet::new()) == Availability::Absent
-        {
-            // Ambient native-library declarations have no executable HIR export.
-            // The later import router binds manifest symbols (including ergonomic
-            // aliases), rejects ambiguous aliases, and prefers real TS wrappers.
-            // Let that router validate only names actually backed by this import's
-            // manifest; unrelated missing exports must still fail here.
-            let manifest_backed = ctx.native_libraries.iter().any(|library| {
-                library.module == source
-                    && library.functions.iter().any(|function| {
-                        function.name == name
-                            || super::super::resolve::ergonomic_export_alias(
-                                &library.module,
-                                &function.name,
-                            )
-                            .as_deref()
-                                == Some(name.as_str())
-                    })
-            });
-            if manifest_backed {
-                continue;
-            }
-            bail!(
-                "The requested module '{}' does not provide an export named '{}' \
-                 (imported as '{}' in {}). Resolved module: {}. \
-                 For CommonJS properties not exposed as named exports, use a default import and read the property from it.",
-                source, name, local, importer.display(), target
-            );
-        }
+    for edge in static_named_edges(ctx) {
+        check_edge(ctx, edge, Space::Value)?;
     }
     Ok(())
+}
+
+/// ECMA-262 module linking (InitializeEnvironment → ResolveExport) for every
+/// static named import, run on the first collection walk's graph, before
+/// export demand drops the specifiers no kept code reads: an import whose
+/// name the module does not export, or exports ambiguously through `export
+/// *`, is a SyntaxError whether or not the binding is ever used. A
+/// TypeScript importer is held to tsc's rule instead (TS2305), which also
+/// accepts a name exported only as a type (`Space::Type`). Imports the
+/// CommonJS transforms synthesized from `require` are run-time lookups, and
+/// a CommonJS target has no static export list (`Space::Link`).
+pub(super) fn enforce_link(ctx: &mut CompilationContext) -> Result<()> {
+    for (edge, space) in link_edges(ctx) {
+        check_edge(ctx, edge, space)?;
+    }
+    Ok(())
+}
+
+/// Fail an import whose name `space` finds absent or ambiguous.
+fn check_edge(
+    ctx: &mut CompilationContext,
+    (importer, source, target, name, local): (PathBuf, String, String, String, String),
+    space: Space,
+) -> Result<()> {
+    let found = resolve_export(ctx, Path::new(&target), &name, space, &mut HashSet::new());
+    if found == Availability::Ambiguous {
+        bail!(
+            "SyntaxError: The requested module '{}' contains conflicting star exports for name '{}' \
+             (imported as '{}' in {}). Resolved module: {}.",
+            source,
+            name,
+            local,
+            import_site(&importer, &source, &local),
+            target
+        );
+    }
+    if found != Availability::Absent {
+        return Ok(());
+    }
+    // Ambient native-library declarations have no executable HIR export.
+    // The later import router binds manifest symbols (including ergonomic
+    // aliases), rejects ambiguous aliases, and prefers real TS wrappers.
+    // Let that router validate only names actually backed by this import's
+    // manifest; unrelated missing exports must still fail here.
+    let manifest_backed = ctx.native_libraries.iter().any(|library| {
+        library.module == source
+            && library.functions.iter().any(|function| {
+                function.name == name
+                    || super::super::resolve::ergonomic_export_alias(
+                        &library.module,
+                        &function.name,
+                    )
+                    .as_deref()
+                        == Some(name.as_str())
+            })
+    });
+    if manifest_backed {
+        return Ok(());
+    }
+    bail!(
+        "The requested module '{}' does not provide an export named '{}' \
+         (imported as '{}' in {}). Resolved module: {}. \
+         For CommonJS properties not exposed as named exports, use a default import and read the property from it.",
+        source, name, local, import_site(&importer, &source, &local), target
+    );
+}
+
+/// `importer:line` of the import of `local` from `source`: the first line
+/// naming both, else the import statement's line, else the importer alone.
+fn import_site(importer: &Path, source: &str, local: &str) -> String {
+    let Ok(text) = std::fs::read_to_string(importer) else {
+        return importer.display().to_string();
+    };
+    let quoted = [format!("\"{source}\""), format!("'{source}'")];
+    let names_local = |line: &str| {
+        line.match_indices(local).any(|(at, _)| {
+            let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+            !line[..at].chars().next_back().is_some_and(word)
+                && !line[at + local.len()..].chars().next().is_some_and(word)
+        })
+    };
+    let line = text
+        .lines()
+        .position(|line| quoted.iter().any(|q| line.contains(q.as_str())) && names_local(line))
+        .map(|index| index + 1)
+        .or_else(|| super::super::collect_modules::import_line(&text, source));
+    match line {
+        Some(line) => format!("{}:{}", importer.display(), line),
+        None => importer.display().to_string(),
+    }
 }
 
 /// The program-wide names importers ask of a CommonJS module whose
@@ -363,6 +589,60 @@ fn static_named_edges(ctx: &CompilationContext) -> Vec<(PathBuf, String, String,
         }
     }
     edges.sort();
+    edges
+}
+
+/// Every static named import between compiled modules of the walked graph,
+/// sorted, with the space it resolves in: a TypeScript importer's in
+/// `Space::Type` (including `import type` and `import { type X }`, which tsc
+/// checks too), a JavaScript importer's in `Space::Link`. Same tuple shape as
+/// `static_named_edges`. A CommonJS-wrapped importer is skipped: its imports
+/// are the wrap's `require` calls, looked up when they run.
+fn link_edges(ctx: &CompilationContext) -> Vec<((PathBuf, String, String, String, String), Space)> {
+    let mut edges = Vec::new();
+    for (importer, module) in &ctx.native_modules {
+        if module.is_commonjs_wrap() {
+            continue;
+        }
+        let typescript = is_typescript_importer(importer);
+        for import in &module.imports {
+            if import.is_dynamic
+                || import.is_native
+                || import.is_adopted_require
+                || import.is_deferred_require
+                || import.module_kind != ModuleKind::NativeCompiled
+                || (!typescript && (import.type_only || import.runtime_erased))
+            {
+                continue;
+            }
+            let Some(target) = &import.resolved_path else {
+                continue;
+            };
+            for specifier in &import.specifiers {
+                let ImportSpecifier::Named { imported, local } = specifier else {
+                    continue;
+                };
+                if local.starts_with("_lazyreq_")
+                    || local.starts_with("__perry_static_require_")
+                    || local.starts_with("__perry_cjs_rec_")
+                {
+                    continue;
+                }
+                let space = if typescript { Space::Type } else { Space::Link };
+                edges.push((
+                    (
+                        importer.clone(),
+                        import.source.clone(),
+                        target.clone(),
+                        imported.clone(),
+                        local.clone(),
+                    ),
+                    space,
+                ));
+            }
+        }
+    }
+    edges.sort_by(|a, b| a.0.cmp(&b.0));
     edges
 }
 

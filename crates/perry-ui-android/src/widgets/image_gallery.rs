@@ -3,8 +3,8 @@
 //! `smoothScrollTo(pageWidth * index, 0)`; the user's swipe scrolls
 //! freely. Each image fits a fixed `PAGE_PX` square slot.
 //!
-//! Image source: absolute file path (loaded via `BitmapFactory.decodeFile`)
-//! or http(s) URL (loaded on a background thread via `URL.openStream`).
+//! Image source: a local file path, which `BitmapFactory.decodeFile` loads. A remote URL leaves
+//! its page empty, and a swipe does not report the page it ends on.
 
 use crate::callback;
 use crate::jni_bridge;
@@ -197,10 +197,6 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
                 }
             }
         }
-        // Remote URLs are skipped here for simplicity; production code routes
-        // those through the existing perry-stdlib/fetch pipeline + a separate
-        // setImageBitmap once the bytes arrive. Local paths are the common
-        // case (fs.readFileSync followed by image decoding).
 
         // Equal-page LayoutParams.
         let lp = env
@@ -239,37 +235,34 @@ pub fn add_image(handle: i64, url_ptr: *const u8, alt_ptr: *const u8) {
 }
 
 pub fn set_index(handle: i64, index: i64) {
-    let (page_px, valid) = STATES.with(|s| {
-        let map = s.borrow();
-        match map.get(&handle) {
-            Some(st) => (st.page_width_px, (index as usize) < st.image_handles.len()),
-            None => (0, false),
+    // The state of a gallery outlives its widget.
+    let Some(scroll) = super::get_widget(handle) else {
+        return;
+    };
+    let turned = STATES.with_borrow_mut(|states| {
+        let state = states
+            .get_mut(&handle)
+            .filter(|state| (0..state.image_handles.len() as i64).contains(&index))?;
+        let changed = std::mem::replace(&mut state.current_index, index) != index;
+        Some((state.page_width_px, changed.then_some(state.callback_key)))
+    });
+    let Some((page_px, on_index_change)) = turned else {
+        return;
+    };
+    jni_bridge::with_env(|env| {
+        let _ = jni_bridge::push_local_frame(env, 8);
+        let _ = env.call_method(
+            scroll.as_obj(),
+            jni::jni_str!("smoothScrollTo"),
+            jni::jni_sig!("(II)V"),
+            &[JValue::Int(page_px * index as i32), JValue::Int(0)],
+        );
+        unsafe {
+            let _ = jni_bridge::pop_local_frame(env, &JObject::null());
         }
     });
-    if !valid {
-        return;
-    }
-    if let Some(scroll_ref) = super::get_widget(handle) {
-        jni_bridge::with_env(|env| {
-            let _ = jni_bridge::push_local_frame(env, 8);
-            let _ = env.call_method(
-                scroll_ref.as_obj(),
-                jni::jni_str!("smoothScrollTo"),
-                jni::jni_sig!("(II)V"),
-                &[JValue::Int(page_px * index as i32), JValue::Int(0)],
-            );
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-            STATES.with(|s| {
-                if let Some(state) = s.borrow_mut().get_mut(&handle) {
-                    state.current_index = index;
-                    let cb = state.callback_key;
-                    if cb != 0 {
-                        callback::invoke1(cb, index as f64);
-                    }
-                }
-            });
-        })
+    // It can add an image, which borrows the states.
+    if let Some(key) = on_index_change.filter(|key| *key != 0) {
+        callback::invoke1(key, index as f64);
     }
 }

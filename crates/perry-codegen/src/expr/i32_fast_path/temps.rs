@@ -74,7 +74,7 @@ pub(super) fn selection_bits(
 /// under operators, no call, write or property read. A chain is an operand
 /// like any other leaf, and some consumers lower an operand on more than
 /// one path; a test that runs code must not be one of them.
-fn pure_test(e: &Expr) -> bool {
+pub(super) fn pure_test(e: &Expr) -> bool {
     match e {
         Expr::Integer(_) | Expr::Number(_) | Expr::Bool(_) | Expr::LocalGet(_) => true,
         Expr::Compare { left, right, .. }

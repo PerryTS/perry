@@ -320,7 +320,7 @@
   "crates/perry-runtime/src/agent_state/stdio.rs::IN": {
     "claim": "A lexical name collision, not a reader. This IN is the Mutex<Option<File>> holding the installed agent's duplicated stdin, written only by install/uninstall and read by the stdin readers; no test asserts it. The asserted IN is a word inside an assert! message string in timer/store_tests.rs, not an item. Under panic-abort-tests (.cargo/config.toml) each test runs in its own process.",
     "source_sha256": {
-      "crates/perry-runtime/src/agent_state/stdio.rs": "ca43cd5ebbb0ad820af48e1bb202c9bbbd0cdd8a62017784cc9b3837f4aadd3f",
+      "crates/perry-runtime/src/agent_state/stdio.rs": "22466dc74ae69fb404790dd2bfa4031762329bc3383d8730fb372fd46ee44196",
       "crates/perry-runtime/src/timer/store_tests.rs": "56776e0dd81cecfc401334fe9fa3f830cda0d8dd903e019f3820350784216520"
     }
   },

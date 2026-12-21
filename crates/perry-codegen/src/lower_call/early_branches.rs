@@ -530,7 +530,7 @@ pub fn try_lower_closure_typed_local_call(
             {
                 let fast_ok = ctx.block().icmp_ne(PTR, &target, "null");
                 let fast_idx = ctx.new_block("callback_plain_direct.fast");
-                let fallback_idx = ctx.new_block("callback_plain_direct.fallback");
+                let fallback_idx = ctx.new_cold_block("callback_plain_direct.fallback");
                 let merge_idx = ctx.new_block("callback_plain_direct.merge");
                 let fast_label = ctx.block_label(fast_idx);
                 let fallback_label = ctx.block_label(fallback_idx);
@@ -594,7 +594,7 @@ pub fn try_lower_closure_typed_local_call(
                     let expected_arity = declared_count.to_string();
                     let call_arity = lowered_args.len().to_string();
                     let fast_idx = ctx.new_block("closure_direct.fast");
-                    let fallback_idx = ctx.new_block("closure_direct.fallback");
+                    let fallback_idx = ctx.new_cold_block("closure_direct.fallback");
                     let merge_idx = ctx.new_block("closure_direct.merge");
                     let fast_label = ctx.block_label(fast_idx);
                     let fallback_label = ctx.block_label(fallback_idx);
@@ -720,6 +720,23 @@ pub fn try_lower_closure_typed_local_call(
                         &lowered_args,
                         args,
                     );
+                    // R-CLOSURE-INLINE (B): a guard-free binding calls exactly
+                    // this one body, so the call is a closed call of it. A
+                    // typed clone sits behind entry guards and is no such call.
+                    if guard_free
+                        && !ctx.typed_f64_closures.contains(&func_id)
+                        && !ctx.typed_i32_closures.contains(&func_id)
+                        && !ctx.typed_i1_closures.contains(&func_id)
+                        && !ctx.typed_string_closures.contains(&func_id)
+                    {
+                        let target = crate::codegen::signature_entry::closure_call_target(
+                            ctx,
+                            func_id,
+                            &closure_fn,
+                            lowered_args.len(),
+                        );
+                        crate::codegen::closed_targets::note_closed_call(ctx.func, &target, 1);
+                    }
                     let after_fast = ctx.block().label.clone();
                     if !ctx.block().is_terminated() {
                         ctx.block().br(&merge_label);
@@ -848,7 +865,7 @@ pub(crate) fn emit_known_closure_body_call(
         };
         let any_number = guards.iter().any(|g| g.number);
         let typed_idx = ctx.new_block("closure_direct.typed_f64");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -978,7 +995,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
 
         let typed_idx = ctx.new_block("closure_direct.typed_i32");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -1078,7 +1095,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
 
         let typed_idx = ctx.new_block("closure_direct.typed_string");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -1180,7 +1197,7 @@ pub(crate) fn emit_known_closure_body_call(
         }
 
         let typed_idx = ctx.new_block("closure_direct.typed_i1");
-        let generic_idx = ctx.new_block("closure_direct.generic");
+        let generic_idx = ctx.new_cold_block("closure_direct.generic");
         let typed_merge_idx = ctx.new_block("closure_direct.typed_merge");
         let typed_label = ctx.block_label(typed_idx);
         let generic_label = ctx.block_label(generic_idx);
@@ -1258,6 +1275,15 @@ pub(crate) fn emit_known_closure_body_call(
             ],
         );
         result
+    } else if let Some(value) = crate::codegen::signature_entry::try_emit_typed_closure_call(
+        ctx,
+        func_id,
+        closure_fn,
+        closure_handle,
+        direct_this_bits,
+        lowered_args,
+    ) {
+        value
     } else {
         crate::expr::body_call::emit_js_body_call(
             ctx.block(),

@@ -2,8 +2,9 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSSlider, NSView};
 use objc2_foundation::MainThreadMarker;
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::callbacks::action::on_action;
 
 /// Set the value of an existing slider widget.
 pub fn set_value(handle: i64, value: f64) {
@@ -29,10 +30,10 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
         // Continuous mode: fire callback while dragging
         slider.setContinuous(true);
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         on_action(&slider, move |slider| {
             let value: f64 = unsafe { msg_send![slider, doubleValue] };
-            changed.call("slider onChange", Some(value));
+            changed.call(|| value);
         });
 
         let view: Retained<NSView> = Retained::cast_unchecked(slider);

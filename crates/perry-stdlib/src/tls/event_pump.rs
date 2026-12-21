@@ -38,181 +38,44 @@ pub unsafe extern "C" fn js_tls_process_pending() -> i32 {
     let count = events.len() as i32;
     for event in events.drain(..) {
         match event {
-            PendingTlsEvent::ServerListening(server_id) => {
-                let callbacks = {
-                    let mut all = listeners().lock().unwrap();
-                    all.get_mut(&server_id)
-                        .and_then(|per| per.remove("listening"))
-                        .unwrap_or_default()
-                };
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let callbacks: Vec<_> = callbacks
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call0(cb, perry_runtime::closure::plain_call_receiver());
-                    }
-                }
-                drain_once_listeners(server_id, "listening");
+            PendingTlsEvent::ServerListening(id) => {
+                emit(id, &"listening".into(), &[]);
             }
             PendingTlsEvent::ServerSecureConnection(server_id, socket_id) => {
-                let socket = nanbox_handle(socket_id);
-                for event_name in ["secureConnection", "connection"] {
-                    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                    let callbacks: Vec<_> = listeners_for(server_id, event_name)
-                        .into_iter()
-                        .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                        .collect();
-                    for cb in callbacks {
-                        let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                        if !cb.is_null() {
-                            js_closure_call1(
-                                cb,
-                                perry_runtime::closure::plain_call_receiver(),
-                                socket,
-                            );
-                        }
-                    }
-                    drain_once_listeners(server_id, event_name);
+                for name in ["secureConnection", "connection"] {
+                    emit(server_id, &name.into(), &[nanbox_handle(socket_id)]);
                 }
             }
             PendingTlsEvent::ServerClose(server_id) => {
-                let callbacks = {
-                    let mut all = listeners().lock().unwrap();
-                    all.get_mut(&server_id)
-                        .and_then(|per| per.remove("close"))
-                        .unwrap_or_default()
-                };
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let callbacks: Vec<_> = callbacks
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call0(cb, perry_runtime::closure::plain_call_receiver());
-                    }
-                }
+                emit(server_id, &"close".into(), &[]);
                 if let Some(server) = servers().lock().unwrap().remove(&server_id) {
                     liveness::step(liveness::server_keeps_alive(&server), false);
                 }
-                listeners().lock().unwrap().remove(&server_id);
-                once_flags().lock().unwrap().remove(&server_id);
+                clear_listeners(server_id);
             }
-            PendingTlsEvent::ServerError(server_id, msg) => {
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let err = scope.root_nanbox_f64(build_error_object(&msg));
-                let callbacks: Vec<_> = listeners_for(server_id, "error")
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call1(
-                            cb,
-                            perry_runtime::closure::plain_call_receiver(),
-                            err.get_nanbox_f64(),
-                        );
-                    }
-                }
-                drain_once_listeners(server_id, "error");
+            PendingTlsEvent::ServerError(id, msg) | PendingTlsEvent::SocketError(id, msg) => {
+                emit(id, &"error".into(), &[build_error_object(&msg)]);
             }
             PendingTlsEvent::ServerTlsClientError(server_id, socket_id, msg, code) => {
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let err =
-                    scope.root_nanbox_f64(build_error_object_with_code(&msg, code.as_deref()));
-                let socket = scope.root_nanbox_f64(nanbox_handle(socket_id));
-                let callbacks: Vec<_> = listeners_for(server_id, "tlsClientError")
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call2(
-                            cb,
-                            perry_runtime::closure::plain_call_receiver(),
-                            err.get_nanbox_f64(),
-                            socket.get_nanbox_f64(),
-                        );
-                    }
-                }
-                drain_once_listeners(server_id, "tlsClientError");
+                let err = build_error_object_with_code(&msg, code.as_deref());
+                emit(
+                    server_id,
+                    &"tlsClientError".into(),
+                    &[err, nanbox_handle(socket_id)],
+                );
             }
-            PendingTlsEvent::SocketData(socket_id, bytes) => {
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let data = scope.root_nanbox_f64(buffer_from_bytes(&bytes));
-                let callbacks: Vec<_> = listeners_for(socket_id, "data")
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call1(
-                            cb,
-                            perry_runtime::closure::plain_call_receiver(),
-                            data.get_nanbox_f64(),
-                        );
-                    }
-                }
-                drain_once_listeners(socket_id, "data");
+            PendingTlsEvent::SocketData(id, bytes) => {
+                emit(id, &"data".into(), &[buffer_from_bytes(&bytes)]);
             }
-            PendingTlsEvent::SocketEnd(socket_id) => {
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let callbacks: Vec<_> = listeners_for(socket_id, "end")
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call0(cb, perry_runtime::closure::plain_call_receiver());
-                    }
-                }
-                drain_once_listeners(socket_id, "end");
+            PendingTlsEvent::SocketEnd(id) => {
+                emit(id, &"end".into(), &[]);
             }
             PendingTlsEvent::SocketClose(socket_id) => {
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let callbacks: Vec<_> = listeners_for(socket_id, "close")
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call0(cb, perry_runtime::closure::plain_call_receiver());
-                    }
-                }
+                emit(socket_id, &"close".into(), &[]);
                 if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
                     liveness::step(liveness::socket_keeps_alive(&socket), false);
                 }
-                listeners().lock().unwrap().remove(&socket_id);
-                once_flags().lock().unwrap().remove(&socket_id);
-            }
-            PendingTlsEvent::SocketError(socket_id, msg) => {
-                let scope = perry_runtime::gc::RuntimeHandleScope::new();
-                let err = scope.root_nanbox_f64(build_error_object(&msg));
-                let callbacks: Vec<_> = listeners_for(socket_id, "error")
-                    .into_iter()
-                    .map(|cb| scope.root_raw_const_ptr(cb as *const ClosureHeader))
-                    .collect();
-                for cb in callbacks {
-                    let cb = cb.get_raw_const_ptr::<ClosureHeader>();
-                    if !cb.is_null() {
-                        js_closure_call1(
-                            cb,
-                            perry_runtime::closure::plain_call_receiver(),
-                            err.get_nanbox_f64(),
-                        );
-                    }
-                }
-                drain_once_listeners(socket_id, "error");
+                clear_listeners(socket_id);
             }
         }
     }

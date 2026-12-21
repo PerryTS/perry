@@ -188,7 +188,7 @@ pub(super) fn icu_numeric_time_parts(
     {
         return None;
     }
-    let locale = s(KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = super::dtf_format_locale(obj);
     let hour12 = {
         let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
         v.is_bool().then(|| v.as_bool())
@@ -266,4 +266,18 @@ pub(super) fn icu_numeric_time_parts(
     _temporal_kind: Option<crate::temporal::TemporalKind>,
 ) -> Option<Vec<(&'static str, String)>> {
     None
+}
+
+/// The locale a DateTimeFormat formats in: its resolved locale plus the
+/// resolved calendar when that is not the locale's own (#16436).
+pub(super) fn dtf_locale(obj: *const super::ObjectHeader) -> String {
+    use super::*;
+    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    #[cfg(feature = "intl-datetime")]
+    if let Some(with_calendar) = get_string_field(obj, KEY_CALENDAR)
+        .and_then(|calendar| super::super::icu_dtf::locale_with_calendar(&locale, &calendar))
+    {
+        return with_calendar;
+    }
+    locale
 }

@@ -240,7 +240,12 @@ pub(super) fn lower_class_decl_stmt(
             class_decl.class.span.lo.0,
         );
         let template_name = class.name.clone();
-        if fresh_binding {
+        let reassigned = ctx
+            .assigned_bindings
+            .nested_classes
+            .contains(&class_decl.ident.span.lo.0);
+        let local_binding = fresh_binding || reassigned;
+        if local_binding {
             ctx.per_evaluation_class_decls.insert(template_name.clone());
         }
         if shares_first_evaluation {
@@ -250,13 +255,9 @@ pub(super) fn lower_class_decl_stmt(
             ctx.fresh_evaluation_classes.insert(template_name.clone());
         }
         ctx.pending_classes.push(class);
-        // #6465/#5893/#9502 (see `fresh_binding` above): bind the
-        // declared name to a per-evaluation heap class object carrying
-        // its environment, private brand, and evaluated parent.
-        // Because this is a real local rather than an inferred static
-        // class alias, `new C()`
-        // constructs through the evaluated class VALUE.
-        if fresh_binding {
+        // A written declaration needs a lexical local even when the class
+        // itself runs once. Each invocation must start with its own binding.
+        if local_binding {
             // `class_name` is the collision-safe template key (`C$0`),
             // but the lexical binding remains the source identifier
             // (`C`). Binding the local under the template key makes
@@ -275,23 +276,24 @@ pub(super) fn lower_class_decl_stmt(
             if shares_first_evaluation {
                 ctx.shared_first_decl_locals
                     .insert(template_name.clone(), class_local);
-                let statics =
-                    crate::lower_decl::class_decl::declared_static_field_names(&class_decl.class);
-                ctx.shared_first_class_bindings
-                    .insert(class_local, (template_name.clone(), statics));
+                // Only an unwritten outer binding guarantees the template's
+                // heritage. A written one must supply its value even on the
+                // child's first evaluation. The inner self-binding stays fixed.
+                if !reassigned {
+                    let statics = crate::lower_decl::class_decl::declared_static_field_names(
+                        &class_decl.class,
+                    );
+                    ctx.shared_first_class_bindings
+                        .insert(class_local, (template_name.clone(), statics));
+                }
             }
             let evaluated_parent = dynamic_parent.or_else(|| {
                 ctx.evaluated_parent_bindings
                     .get(&template_name)
                     .map(|id| Box::new(Expr::LocalGet(*id)))
             });
-            result.push(Stmt::Let {
-                lexical: false,
-                byte_offset: stmt.span().lo.0,
-                id: class_local,
-                name: binding_name,
-                ty: Type::Any,
-                init: Some(decl_self_binding_init(
+            let init = if fresh_binding {
+                decl_self_binding_init(
                     evaluation_owner,
                     Expr::ClassExprFresh {
                         template: template_name,
@@ -305,15 +307,22 @@ pub(super) fn lower_class_decl_stmt(
                         evaluated_parent,
                         definition_steps,
                     },
-                )),
-                mutable: false,
+                )
+            } else {
+                Expr::ClassRef(template_name)
+            };
+            result.push(Stmt::Let {
+                lexical: false,
+                byte_offset: stmt.span().lo.0,
+                id: class_local,
+                name: binding_name,
+                ty: Type::Any,
+                init: Some(init),
+                mutable: reassigned,
             });
         }
         result.extend(deferred_capture_snapshot);
-        // The class shares its template after all: the forward
-        // binding holds the template class value, and later
-        // references keep resolving to the class itself.
-        if let (false, Some(id)) = (fresh_binding, forward_binding) {
+        if let (false, Some(id)) = (local_binding, forward_binding) {
             result.push(Stmt::Let {
                 lexical: false,
                 byte_offset: stmt.span().lo.0,
@@ -342,7 +351,7 @@ pub(super) fn lower_class_decl_stmt(
         // `local_class_aliases`) so the in-scope read resolves to the
         // class. Gated on a pre-existing outer binding so working
         // packages (no collision) are byte-for-byte unaffected.
-        if !fresh_binding && ctx.lookup_local(&class_name).is_some() {
+        if !local_binding && ctx.lookup_local(&class_name).is_some() {
             let class_local = ctx.define_local(class_name.clone(), Type::Any);
             ctx.record_local_source_span(class_local, class_decl.ident.span);
             result.push(Stmt::Let {

@@ -284,10 +284,7 @@ pub fn set_image_position(handle: i64, position: i64) {
 
 /// Set the text color of a button. Switches to owner-draw mode.
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
-    let r_byte = (r * 255.0).round().min(255.0).max(0.0) as u32;
-    let g_byte = (g * 255.0).round().min(255.0).max(0.0) as u32;
-    let b_byte = (b * 255.0).round().min(255.0).max(0.0) as u32;
-    let color = r_byte | (g_byte << 8) | (b_byte << 16);
+    let color = perry_ui::color::colorref([r, g, b, 1.0]);
 
     BUTTON_TEXT_COLORS.with(|c| c.borrow_mut().insert(handle, color));
 

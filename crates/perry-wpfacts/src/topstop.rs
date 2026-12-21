@@ -100,12 +100,13 @@ pub struct StopTop {
     pub(crate) nopos: FxHashMap<(&'static Location<'static>, &'static str, &'static str), u64>,
     /// The solver line that attached a rule with no position, by (node, index).
     pub(crate) cons_at: FxHashMap<(NodeId, u32), &'static Location<'static>>,
-    /// The program position of each copy edge, keyed `a << 32 | b`.
-    pub(crate) edge_pos: FxHashMap<u64, (u32, u32)>,
+    /// The program position of each copy edge. Keyed by the pair, not `a << 32 | b`:
+    /// FxHasher buckets by the low bits, so every edge into one node collided.
+    pub(crate) edge_pos: FxHashMap<(NodeId, NodeId), (u32, u32)>,
     /// A copy edge made with no program position, keyed as `edge_pos`: the
     /// solver line that made it, the rule being applied and the phase.
     pub(crate) edge_at: FxHashMap<
-        u64,
+        (NodeId, NodeId),
         (
             &'static Location<'static>,
             Option<(NodeId, Cons)>,
@@ -160,6 +161,9 @@ pub struct StopTop {
     /// solve goes on (nothing printed, no exit).
     #[cfg(test)]
     pub(crate) flow: Option<Vec<FlowArrival>>,
+    /// `PERRY_FACTS_STOP_AT_UNKNOWN` / `PERRY_FACTS_UNKNOWN_SEEDS`
+    /// (`unknown_seeds`): where each ⊤ is born and what it reaches.
+    pub(crate) seeds: Option<Box<crate::unknown_seeds::Seeds>>,
 }
 
 /// One ⊤ creation in flow record mode: its class (1 S, 2 A, 4 M), the node
@@ -249,7 +253,8 @@ impl StopTop {
             || std::env::var("PERRY_FACTS_STOP_ON_ANYKEY").ok().as_deref() == Some("1");
         let top = (capture && !anykey_capture)
             || std::env::var("PERRY_FACTS_STOP_ON_TOP").ok().as_deref() == Some("1");
-        if !top && !anykey {
+        let seeds = crate::unknown_seeds::Seeds::from_env();
+        if !top && !anykey && seeds.is_none() {
             return None;
         }
         let anykey_skip = std::env::var("PERRY_FACTS_STOP_ON_ANYKEY_SKIP")
@@ -280,7 +285,7 @@ impl StopTop {
             }
             _ => 7,
         };
-        // Any-key check alone: no ⊤ creation stops.
+        // Any-key check or seeds alone: no ⊤ creation stops here.
         let class = if top { class } else { 0 };
         Some(Box::new(StopTop {
             skip,
@@ -293,6 +298,7 @@ impl StopTop {
             rule_pos: NOPOS,
             topfrom: std::env::var_os("PERRY_TOPSTOP_TOPFROM").is_some(),
             shared_pos: NOPOS,
+            seeds,
             ..Default::default()
         }))
     }
@@ -788,7 +794,7 @@ impl Model {
                 k += 1;
                 let p = s
                     .edge_pos
-                    .get(&((a as u64) << 32 | n as u64))
+                    .get(&(a as NodeId, n))
                     .copied()
                     .unwrap_or(NOPOS);
                 if p == NOPOS {
@@ -819,7 +825,7 @@ impl Model {
         // An edge with no position: where it comes from and the solver
         // line that made it (each one a position bug of that line).
         for &a in nopos.iter().take(5) {
-            let (at, rule, phase) = match s.edge_at.get(&((a as u64) << 32 | n as u64)) {
+            let (at, rule, phase) = match s.edge_at.get(&(a as NodeId, n)) {
                 Some(&(l, r, ph)) => (format!("{}:{}", l.file(), l.line()), r, ph),
                 None => ("(not recorded)".to_string(), None, ""),
             };
@@ -942,6 +948,7 @@ impl Model {
                 }
             } else if src_top {
                 // An edge copy from a node that holds ⊤: propagation.
+                self.seed_copied(n, src);
                 return;
             } else if src == NO_NODE {
                 (1, "direct ⊤ token".into(), None)
@@ -952,6 +959,26 @@ impl Model {
                     Some(format!("sender: {}", self.node_words(src))),
                 )
             };
+        if self.seeds_on() {
+            let st = self.stop_top.as_ref().unwrap();
+            let named = st
+                .topvals
+                .get(&src)
+                .filter(|_| src_ok)
+                .map(|(w, l, p)| (src, *l, *p, w.clone()));
+            let pos = named.as_ref().map_or_else(|| st.cur_pos(), |v| v.2);
+            let why = named.as_ref().map_or(rule_name.as_str(), |v| v.3.as_str());
+            let why = why.to_string();
+            self.seed_made(
+                n,
+                class == 1,
+                named.map(|v| (v.0, v.1)),
+                &why,
+                rule_any,
+                pos,
+                at,
+            );
+        }
         let s = self.stop_top.as_mut().unwrap();
         #[cfg(test)]
         if let Some(f) = s.flow.as_mut() {
@@ -1338,6 +1365,9 @@ impl Model {
         what: &str,
         at: &'static Location<'static>,
     ) {
+        if self.seeds_on() {
+            self.seed_marker(t, what, at);
+        }
         let Some(s) = self.stop_top.as_mut() else {
             return;
         };
@@ -1452,7 +1482,7 @@ impl Model {
             for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
                 let p = s
                     .edge_pos
-                    .get(&((a as u64) << 32 | b as u64))
+                    .get(&(a, b))
                     .copied()
                     .unwrap_or(NOPOS);
                 if p != NOPOS {
@@ -1502,7 +1532,7 @@ impl Model {
         }
     }
 
-    fn source_line(&self, p: (u32, u32)) -> Option<String> {
+    pub(crate) fn source_line(&self, p: (u32, u32)) -> Option<String> {
         let s = self.stop_top.as_ref()?;
         if p == NOPOS || p.0 == SHARED {
             return None;

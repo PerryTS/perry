@@ -63,6 +63,7 @@ impl Model {
     /// (`host::instance_own`); any other keeps the any-key read.
     pub(super) fn json_reads_own(&self, t: Tok) -> bool {
         t != TOP
+            && !self.is_native_value(t)
             && (self.is_callable_tok(t)
                 || self.own_props_modelled(t)
                 || crate::host::instance_own::host_instance(self, t))
@@ -287,6 +288,8 @@ impl Model {
 
     #[track_caller]
     pub(super) fn implicit_touch(&mut self, t: Tok, reason: u32, proto: Protocol, region: NodeId) {
+        // R-BYTES-OPERAND: `Any` on a value that is no byte view.
+        let proto = self.bytes_operand_on(t, proto);
         // A Proxy's ToPrimitive runs its [[Get]]s (`proxy_to_primitive`),
         // the formatter shows it running no trap (`proxy_inspect_shown`),
         // JSON serializes it through its internal methods (`proxy_json`).
@@ -312,7 +315,7 @@ impl Model {
                 if at.depth > INSPECT_HARD_CAP {
                     return;
                 }
-                let next = if t == TOP || self.is_marker(t) {
+                let next = if self.unknown_kind(t) {
                     at.member()
                 } else {
                     match self.inspect_shape(t) {
@@ -383,6 +386,27 @@ impl Model {
         let mut json_own = false;
         if proto == Protocol::Any {
             reads.push(Key::any());
+        }
+        // R-BYTES-OPERAND: node reads `data.byteLength` with a [[Get]]
+        // (writeFileSync `length = data.byteLength`, then writeSync's
+        // validateOffsetLengthWrite): an accessor there runs. The native
+        // copy reads the elements of a typed array or Buffer (a DataView's
+        // bytes are no elements). `byteLength` is a DataView `READS` key
+        // and names no buffer key, so the read observes nothing else.
+        if proto == Protocol::BytesOperand {
+            let bl = Key::Named(self.atom("byteLength"));
+            reads.push(bl);
+            let dv = matches!(
+                self.toks[t as usize],
+                TokKind::Obj(tm, _) if matches!(
+                    self.tmpls[tm as usize].kind,
+                    TmplKind::BObj { what: "DataView", .. }
+                )
+            );
+            if !dv {
+                let ek = self.elem_key();
+                reads.push(ek);
+            }
         }
         if proto.reads_all() {
             if proto == Protocol::Json && self.json_reads_own(t) {
@@ -605,6 +629,7 @@ impl Model {
         let arg = args[0];
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Unstated,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,

@@ -45,6 +45,21 @@ fn sees(pf: &ProgramFacts, key: &str, class: &str) {
 }
 
 #[test]
+fn static_string_array_elements_reach_map() {
+    let pf = facts(
+        r#"
+import http from "node:http";
+const methods = http.METHODS;
+console.log(methods.map(method => method.toLowerCase())[0]);
+"#,
+    );
+    for site in sites(&pf, "toLowerCase") {
+        assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
+        assert_ne!(site.receiver_prims & crate::model::prim::STR, 0);
+    }
+}
+
+#[test]
 fn identity_callers_keep_their_own_class() {
     let pf = facts(&format!(
         "{CLASSES}
@@ -286,7 +301,8 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
         let mut b = BodyInput::new(&[param, constant, ret], &[environment]);
         b.params = vec![Operand::Slot(0)];
         b.ret = Operand::Slot(2);
-        b.seeds.push((1, vec![direct], 0, false));
+        b.seeds
+            .push((1, vec![direct], 0, false, crate::model::STRS_NONE));
         b.edges = vec![
             (Operand::Slot(0), Operand::Slot(2)),
             (Operand::Slot(1), Operand::Slot(2)),
@@ -336,7 +352,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
     let before = snapshot(&m);
     let s = encode_body(input(), &Default::default());
     assert!(
-        !s.seeds.iter().any(|(_, ts, _, _)| ts.contains(&foreign)),
+        !s.seeds.iter().any(|(_, ts, ..)| ts.contains(&foreign)),
         "incoming caller points-to values became direct body seeds"
     );
     assert_eq!(before, snapshot(&m), "encoding changed the live model");
@@ -365,7 +381,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
             n
         }
     };
-    for (i, ts, prim, _) in &s.seeds {
+    for (i, ts, prim, ..) in &s.seeds {
         m.add(nodes[*i as usize], ts, *prim);
     }
     for &(a, b) in &s.edges {
@@ -411,5 +427,24 @@ fn interrupted_solve_exports_incomplete_body_reach() {
             !pf.dead_site("t.ts", s),
             "incomplete reach treats every body as active"
         );
+    }
+}
+
+#[test]
+fn descriptor_births_receive_the_prototypes_getters() {
+    let pf = facts(
+        r#"
+const G: any = globalThis as any;
+function kind(d: any) { return d.get ? d.get.name : "-"; }
+function dump(name: string) {
+  const P = G[name].prototype;
+  for (const k of Reflect.ownKeys(P)) console.log(kind(Object.getOwnPropertyDescriptor(P, k)!));
+}
+for (const n of ["Blob"]) dump(n);
+"#,
+    );
+    for site in sites(&pf, "name") {
+        assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
+        assert!(!site.receiver_values.is_empty(), "{site:?}");
     }
 }

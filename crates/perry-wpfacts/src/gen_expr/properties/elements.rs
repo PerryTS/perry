@@ -18,7 +18,11 @@ impl<'a> Gen<'a> {
             Expr::IndexGet { element_offset, .. }
             | Expr::IndexSet { element_offset, .. }
             | Expr::IndexUpdate { element_offset, .. }
-            | Expr::PutValueSet { element_offset, .. } => *element_offset,
+            | Expr::PutValueSet { element_offset, .. }
+            | Expr::Uint8ArrayGet { element_offset, .. }
+            | Expr::BufferIndexGet { element_offset, .. }
+            | Expr::Uint8ArraySet { element_offset, .. }
+            | Expr::BufferIndexSet { element_offset, .. } => *element_offset,
             _ => 0,
         };
         let site = crate::r#gen::ElementSite {
@@ -53,10 +57,12 @@ impl<'a> Gen<'a> {
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             }
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             } => {
                 // R-B1-CONV: the read is an operand of a numeric operator
                 // (`Gen::conv_here`), taken before the object is walked.
@@ -176,11 +182,13 @@ impl<'a> Gen<'a> {
                 array: object,
                 index,
                 value,
+                ..
             }
             | Expr::BufferIndexSet {
                 buffer: object,
                 index,
                 value,
+                ..
             } => {
                 let o = self.expr(fx, object);
                 let i = self.index_key_node(fx, index);
@@ -192,7 +200,8 @@ impl<'a> Gen<'a> {
                     // rooted as any element store (DECISIONS 149b).
                     let site = self.store_site(fx.module, fx.f, "[]=".into(), None, false);
                     self.mark_rooted(e, site);
-                    if let Some(nm) = self.same_key_proto_src(fx, index, value) {
+                    let named = self.same_key_proto_src(fx, index, value);
+                    if let Some((nm, _)) = named {
                         self.m.stores[site as usize].proto_named = true;
                         let ps = self.store_site(fx.module, fx.f, "[]=-proto".into(), None, false);
                         self.m.stores[ps as usize].proto_of = Some(site);
@@ -208,8 +217,8 @@ impl<'a> Gen<'a> {
                             },
                         );
                     }
-                    let subj = self.enum_key_subject(fx, index);
-                    let copy = self.same_key_copy(fx, index, value);
+                    let mut subj = self.enum_key_subject(fx, index);
+                    let copy = self.same_key_copy(fx, index, value, named, &mut subj);
                     self.m.cons(
                         kp,
                         Cons::StoreKeyed {

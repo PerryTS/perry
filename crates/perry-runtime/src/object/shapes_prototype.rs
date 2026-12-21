@@ -117,7 +117,7 @@ fn word_key(proto_id: u64) -> Option<(usize, usize)> {
 }
 
 /// The agent's published page directory, one per band: read with no
-/// `state()` fetch, as `shapes_store::AGENT_SHAPE_DIR` is.
+/// `state()` fetch, as `shapes_store::AGENT_SHAPE_DIR_TLS` is.
 struct WordDir {
     pages: Cell<*mut Option<Page>>,
     len: Cell<usize>,
@@ -132,8 +132,25 @@ impl WordDir {
     }
 }
 
+///
+/// Named only by [`agent_word_dir`] and [`agent_word_dir_hot_addr`].
 #[thread_local]
-static AGENT_WORD_DIR: [WordDir; 6] = [const { WordDir::empty() }; 6];
+static AGENT_WORD_DIR_TLS: [WordDir; 6] = [const { WordDir::empty() }; 6];
+
+/// THIS thread's identity-word directory ([`AGENT_WORD_DIR_TLS`]), without a
+/// TLV call on Darwin ([`crate::native_tls_addr`]).
+#[inline(always)]
+fn agent_word_dir() -> &'static [WordDir; 6] {
+    let addr = crate::native_tls_addr!(AGENT_WORD_DIR_TLS, [WordDir; 6], |hot| hot.agent_word_dir);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // cache's copy of its address), valid for the thread's life.
+    unsafe { &*addr }
+}
+
+/// [`AGENT_WORD_DIR_TLS`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn agent_word_dir_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(AGENT_WORD_DIR_TLS) as *mut u8
+}
 
 /// The current full trace, counted from 1 (`note_full_trace_begin`). A word
 /// whose edge was emitted in this trace is not emitted again: the first
@@ -194,7 +211,7 @@ impl ProtoWords {
         if !self.agent {
             return;
         }
-        for (band, dir) in AGENT_WORD_DIR.iter().enumerate() {
+        for (band, dir) in agent_word_dir().iter().enumerate() {
             dir.pages.set(self.bands[band].as_mut_ptr());
             dir.len.set(self.bands[band].len());
         }
@@ -204,7 +221,7 @@ impl ProtoWords {
         if !self.agent {
             return;
         }
-        for dir in &AGENT_WORD_DIR {
+        for dir in agent_word_dir() {
             dir.pages.set(std::ptr::null_mut());
             dir.len.set(0);
         }
@@ -230,11 +247,7 @@ impl ProtoWords {
     /// # Safety
     /// `pages` is `count` writable, zero-filled pages that live for the
     /// process and that no other agent adopts.
-    pub(crate) unsafe fn adopt_static_pages(
-        &mut self,
-        pages: *mut PageData,
-        count: usize,
-    ) -> bool {
+    pub(crate) unsafe fn adopt_static_pages(&mut self, pages: *mut PageData, count: usize) -> bool {
         let Some((band, 1)) = word_key(PROTO_ID_CLASS | 1) else {
             return false;
         };
@@ -274,6 +287,21 @@ impl ProtoWords {
     }
 
     /// Visit every word that holds a heap reference.
+    /// [`Self::for_each_word`] with each word's (band, index): band 2..6
+    /// index the class-id bands ([`word_key`]).
+    fn for_each_word_keyed(&mut self, mut f: impl FnMut(usize, usize, *mut u64)) {
+        for (band, pages) in self.bands.iter_mut().enumerate() {
+            for (p, page) in pages.iter_mut().enumerate() {
+                let Some(page) = page else { continue };
+                for (i, word) in page.words.iter_mut().enumerate() {
+                    if crate::value::JSValue::from_bits(*word).is_pointer() {
+                        f(band, (p << PAGE_SHIFT) | i, word);
+                    }
+                }
+            }
+        }
+    }
+
     fn for_each_word(&mut self, mut f: impl FnMut(*mut u64)) {
         for pages in &mut self.bands {
             for page in pages.iter_mut().flatten() {
@@ -315,7 +343,7 @@ pub(crate) fn clear_class_identity_words() {
 /// [`identity_word_slot_in`] (the unknown-receiver probe reads it through
 /// the agent's shape directory instead of a thread-local access).
 pub(crate) fn agent_word_dir_addr() -> *const u8 {
-    AGENT_WORD_DIR.as_ptr() as *const u8
+    agent_word_dir().as_ptr() as *const u8
 }
 
 /// [`identity_word_slot`] through the directory at `word_dir`
@@ -341,7 +369,7 @@ pub(crate) unsafe fn identity_word_slot_in(word_dir: *const u8, proto_id: u64) -
 #[inline]
 pub(crate) fn identity_word_slot(proto_id: u64) -> Option<*mut u64> {
     let (band, index) = word_key(proto_id)?;
-    let dir = &AGENT_WORD_DIR[band];
+    let dir = &agent_word_dir()[band];
     let page = index >> PAGE_SHIFT;
     if page >= dir.len.get() {
         return None;
@@ -364,7 +392,7 @@ pub(crate) fn identity_word_slot(proto_id: u64) -> Option<*mut u64> {
 #[inline]
 pub(crate) fn identity_edge_slot(proto_id: u64, dedupe: bool) -> Option<*mut u64> {
     let (band, index) = word_key(proto_id)?;
-    let dir = &AGENT_WORD_DIR[band];
+    let dir = &agent_word_dir()[band];
     let page = index >> PAGE_SHIFT;
     if page >= dir.len.get() {
         return None;
@@ -434,6 +462,10 @@ pub(crate) fn write_identity_word(proto_id: u64, bits: u64) {
     let slot = words.slot_ensure(band, index);
     // SAFETY: a stable word of this agent's pages.
     unsafe {
+        // A full mark reaches the old holder through this word only when it
+        // traces a carrier (`gc_shape_prototype_edge_slot`): a replacement
+        // while the mark is open logs the word it drops (SATB).
+        crate::gc::satb_pre_store(slot as *const u64);
         // GC_STORE_AUDIT(ROOT): identity word, scanned by
         // scan_shape_prototype_words_mut and traced through its carriers.
         *slot = bits;
@@ -521,6 +553,9 @@ pub(crate) fn prototype_word_rooted_by_minor(slot: *mut u64) -> bool {
 /// and every shape record of that identity retires with it
 /// ([`super::retire_shapes_of_dead_prototypes`]).
 pub(crate) fn prune_dead_shape_prototypes(is_dead_owner: &dyn Fn(usize) -> bool) {
+    // The birth word below reads CLASS_DECLARATIONS (gc review of P3).
+    #[cfg(debug_assertions)]
+    crate::object::class_registry::declarations::debug_assert_declarations_readable();
     let table = &crate::state::state().shapes;
     // The cells this prune clears: a record names its identity's cell by
     // address (`ShapeRecord::proto_cell`).
@@ -528,17 +563,29 @@ pub(crate) fn prune_dead_shape_prototypes(is_dead_owner: &dyn Fn(usize) -> bool)
     {
         // SAFETY: one agent, one thread; no slab reference is held across this.
         let words = unsafe { &mut table.slab_mut().protos };
-        words.for_each_word(|slot| {
+        words.for_each_word_keyed(|band, index, slot| {
             // SAFETY: a stable word of this agent's pages.
             unsafe {
                 let value = crate::value::JSValue::from_bits(*slot);
                 if is_dead_owner(value.as_pointer::<u8>() as usize) {
-                    *slot = 0;
+                    // R-CLASS-DECL-IMAGE: a class word goes back to its birth
+                    // word (an unbuilt holder for a surfaced declaration);
+                    // every other identity's to the empty word.
+                    *slot = if band >= 2 {
+                        crate::object::class_registry::declarations::class_identity_birth_word(
+                            crate::object::class_value::class_id_in_band(band - 2, index as u32),
+                        )
+                    } else {
+                        0
+                    };
                     dead_cells.push(slot as usize as u64);
                 }
             }
         });
-        words.young.retain(|&slot| unsafe { *slot } != 0);
+        // A cleared word holds no pointer (0 or the unbuilt holder).
+        words
+            .young
+            .retain(|&slot| crate::value::JSValue::from_bits(unsafe { *slot }).is_pointer());
     }
     unsafe { crate::object::layout_probe::chain_glue::prune(is_dead_owner) };
     super::retire_shapes_of_dead_prototypes(dead_cells);
@@ -572,7 +619,9 @@ mod static_page_tests {
         let mut words = ProtoWords::default();
         assert!(unsafe { words.adopt_static_pages(pages, 2) });
         let id = PROTO_ID_CLASS | (PAGE_LEN as u64 + 5);
-        let slot = words.identity_slot_ensure(id).expect("a class identity has a word");
+        let slot = words
+            .identity_slot_ensure(id)
+            .expect("a class identity has a word");
         assert_eq!(slot, unsafe { &raw mut (*pages.add(1)).words[5] });
         let (band, _) = word_key(id).unwrap();
         assert_eq!(words.bands[band].len(), 2, "no page past the static ones");
@@ -580,7 +629,10 @@ mod static_page_tests {
         let far = PROTO_ID_CLASS | (2 * PAGE_LEN as u64 + 1);
         let heap = words.identity_slot_ensure(far).unwrap() as usize;
         assert!(!words.static_pages.contains(&heap));
-        assert!(!unsafe { words.adopt_static_pages(pages, 2) }, "adopted once");
+        assert!(
+            !unsafe { words.adopt_static_pages(pages, 2) },
+            "adopted once"
+        );
         drop(words);
         // The static page is still the process's.
         unsafe { (*pages.add(1)).words[5] = 1 };
@@ -599,4 +651,3 @@ mod static_page_tests {
         assert_eq!(unsafe { *slot }, 0x77);
     }
 }
-

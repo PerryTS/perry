@@ -6,8 +6,8 @@ use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSObject, NSString};
+use perry_ui::callback::Callback;
 use perry_ui::{js, tree};
-use perry_ui_apple::callbacks::HeldCallback;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -42,7 +42,7 @@ fn item_of(node: i64) -> Retained<PerryTreeItem> {
 
 struct Source {
     root: i64,
-    on_select: HeldCallback,
+    on_select: Callback,
 }
 
 define_class!(
@@ -91,7 +91,7 @@ define_class!(
             let outline: Retained<AnyObject> = unsafe { msg_send![notification, object] };
             if let Some(id) = selected_id(&outline) {
                 let on_select = &self.ivars().on_select;
-                on_select.call("tree onSelect", Some(js::string(&id)));
+                on_select.call(|| js::string(&id));
             }
         }
     }
@@ -129,7 +129,7 @@ pub fn create(root: i64, on_select: f64) -> i64 {
         let _: () = msg_send![&*scroll, setHasHorizontalScroller: false];
         let _: () = msg_send![&*scroll, setDocumentView: &*outline];
 
-        let on_select = HeldCallback::new(on_select);
+        let on_select = Callback::new(on_select);
         let source = PerryTreeDelegate::alloc().set_ivars(Source { root, on_select });
         let source: Retained<PerryTreeDelegate> = msg_send![super(source), init];
         let _: () = msg_send![&*outline, setDataSource: &*source];

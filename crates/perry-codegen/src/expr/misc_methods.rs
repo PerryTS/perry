@@ -107,7 +107,6 @@ fn is_definite_bool_iter_result_payload(value: &Expr) -> bool {
             | Expr::NumberIsNaN(_)
             | Expr::NumberIsFinite(_)
             | Expr::NumberIsInteger(_)
-            | Expr::IsUndefinedOrBareNan(_)
             | Expr::SetHas { .. }
             | Expr::SetDelete { .. }
             | Expr::MapHas { .. }
@@ -955,6 +954,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // `IterResultGetValue` / `IterResultGetDone`. Eliminates the
         // per-await `{value, done}` heap alloc on the hot path.
         Expr::IterResultSet(value, done) => {
+            let value = match value.as_ref() {
+                Expr::AwaitSite {
+                    value,
+                    resume: false,
+                    ..
+                } => value,
+                _ => value,
+            };
             let done_str = if *done { "1" } else { "0" };
             if let Some(raw) = lower_iter_result_i1_payload(ctx, value)? {
                 let value_i32 = ctx.block().zext(I1, &raw.value, I32);
@@ -1095,6 +1102,17 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // The admitted await result: the probe's result as itself
         // (`awaited` only names the settled value for the facts).
+        Expr::AwaitSite {
+            value,
+            site,
+            resume,
+        } => {
+            let result = lower_expr(ctx, value)?;
+            if *resume && crate::verify_facts::enabled() {
+                super::await_site::witness(ctx, *site, &result);
+            }
+            Ok(result)
+        }
         Expr::AsyncStepAdmitted { resumed, .. } => lower_expr(ctx, resumed),
 
         // -------- Optimized async-step done (perf hot path) --------

@@ -58,6 +58,7 @@ pub(super) fn check() {
     // ASWebAuthenticationSession "white/frozen" case), not just hidden — so
     // recover both here, unconditionally, now that we know a modal was up.
     reassert_root_window();
+    perry_ui::toast::resume();
 }
 
 /// Issue #5203 — re-make the app's window key & visible if a dismissed modal

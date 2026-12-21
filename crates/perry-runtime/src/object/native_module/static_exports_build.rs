@@ -35,13 +35,14 @@ pub fn emit(out: &Path) {
                 }
                 "worker_threads" => "super::constructor_shapes::nm_attach_worker".to_string(),
                 "process" => "super::callable_exports::nm_attach_process".to_string(),
+                "dns" => "crate::dns::resolver::attach".to_string(),
                 "v8" => "crate::node_v8::attach_v8_constructor".to_string(),
                 _ => "no_decoration".to_string(),
             };
             let constructor = match bucket {
                 "fs" | "events" | "stream" | "child_process" | "cluster" | "readline"
                 | "repl" | "tls" | "tty" | "vm" | "wasi" => format!("super::super::class_registry::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"),
-                "net" => format!("super::super::native_module_dispatch::nm_ctor_net({module:?}, {property:?}, args, len)"),
+                "crypto" | "net" => format!("super::super::native_module_dispatch::nm_ctor_{bucket}({module:?}, {property:?}, args, len)"),
                 "assert" => format!("super::super::assert::assert_export_construct({property:?}, args, len)"),
                 _ => "None".to_string(),
             };
@@ -222,10 +223,13 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
         if module == "path" && matches!(property, "posix" | "win32") {
             child_modules.push("path".to_string());
         }
-        // WebCrypto owns SubtleCrypto; the latter's declaration uses the
-        // canonical crypto.subtle name, also exposed directly by node:crypto.
+        // Initialize the child through its own declaration. Prebinding its
+        // methods directly would create a plain namespace before the owner
+        // can give the instance its SubtleCrypto prototype.
         if (module, property) == ("crypto", "webcrypto") {
-            child_modules.push("crypto.subtle".to_string());
+            let child =
+                perry_dispatch::native_callable_exports::constant_value_symbol(module, "subtle");
+            writeln!(children, "{child}(0);").unwrap();
         }
         for candidate in child_modules {
             if let Some((_, properties)) = CALLABLE_EXPORT_TABLE

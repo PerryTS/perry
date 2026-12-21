@@ -404,10 +404,8 @@ pub(crate) fn is_worker_threads_module_name(module_name: &str) -> bool {
 }
 
 pub(crate) fn is_fetch_constructor_name(name: &str) -> bool {
-    matches!(
-        name,
-        "Blob" | "File" | "FormData" | "Headers" | "Request" | "Response"
-    )
+    crate::lower::buffer_constructor_options_index(name).is_some()
+        || matches!(name, "FormData" | "Headers" | "Request" | "Response")
 }
 
 pub(crate) fn is_global_object_expr(ctx: &LoweringContext, expr: &Expr) -> bool {
@@ -444,12 +442,7 @@ pub(crate) fn global_name_has_user_binding(ctx: &LoweringContext, name: &str) ->
         || ctx.class_decl_names_any_depth.contains(name)
 }
 
-/// #10359: `new globalThis.<name>(args)` constructing the global, not a
-/// same-named binding. Codegen's `try_static_class_name` declines to fold this
-/// callee onto a module class, class alias or import of that name, and builds
-/// the intrinsic through its builtin table (`lower_global_intrinsic_new`) —
-/// the construct the unshadowed form reaches. A name the table does not own
-/// reads the property and constructs its runtime value.
+/// Construct the live global property, independent of module bindings.
 pub(crate) fn global_property_new_dynamic(name: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
     Expr::NewDynamic {
         cjs_class_ref: None,

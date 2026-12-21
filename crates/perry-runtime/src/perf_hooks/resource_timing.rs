@@ -71,12 +71,14 @@ pub extern "C" fn js_perf_mark_resource_timing(
     delivery_type: f64,
 ) -> f64 {
     unsafe {
-        let Some(timing_obj) = as_object_ptr(timing_info) else {
+        if as_object_ptr(timing_info).is_none() {
             throw_type_error_with_code(
                 "The \"timingInfo\" argument must be of type object",
                 "ERR_INVALID_ARG_TYPE",
             );
-        };
+        }
+        let scope = RuntimeHandleScope::new();
+        let timing = scope.root_args(&[timing_info]);
         // Node asserts the cache mode is one of the two fetch-spec values
         // before reading anything else, and an assertion failure surfaces as
         // `Error [ERR_INTERNAL_ASSERTION]`, not a TypeError.
@@ -95,27 +97,22 @@ pub extern "C" fn js_perf_mark_resource_timing(
         };
         let name = coerce_to_string(requested_url);
         let initiator = coerce_to_string(initiator_type);
-        let start_time = option_number(timing_obj, "startTime")
-            .or_else(|| option_number(timing_obj, "fetchStart"))
+        let start_time = option_number(timing, "startTime")
+            .or_else(|| option_number(timing, "fetchStart"))
             .unwrap_or(0.0);
-        let end_time = option_number(timing_obj, "endTime");
+        let end_time = option_number(timing, "endTime");
         let duration = end_time.map(|end| end - start_time).unwrap_or(f64::NAN);
-        let encoded_body_size = option_value(timing_obj, "encodedBodySize");
+        let encoded_body_size = option_value(timing, "encodedBodySize");
         let transfer_size = if local_cache {
             JSValue::number(0.0)
         } else {
             // Node adds the fetch spec's fixed 300-byte header allowance.
             JSValue::number(num_of(encoded_body_size).unwrap_or(f64::NAN) + 300.0)
         };
-        let connection = as_object_ptr(f64::from_bits(
-            option_value(timing_obj, "finalConnectionTimingInfo").bits(),
-        ));
-        let connection_field = |key: &str| -> JSValue {
-            match connection {
-                Some(obj) => option_value(obj, key),
-                None => JSValue::undefined(),
-            }
-        };
+        let connection = scope.root_args(&[f64::from_bits(
+            option_value(timing, "finalConnectionTimingInfo").bits(),
+        )]);
+        let connection_field = |key: &str| option_value(connection, key);
         let entry = PerfEntry {
             name: name.clone(),
             entry_type: ENTRY_TYPE_RESOURCE,
@@ -145,21 +142,21 @@ pub extern "C" fn js_perf_mark_resource_timing(
                 JSValue::number(duration),
                 str_value(&initiator),
                 connection_field("ALPNNegotiatedProtocol"),
-                option_value(timing_obj, "finalServiceWorkerStartTime"),
-                option_value(timing_obj, "redirectStartTime"),
-                option_value(timing_obj, "redirectEndTime"),
-                option_value(timing_obj, "postRedirectStartTime"),
+                option_value(timing, "finalServiceWorkerStartTime"),
+                option_value(timing, "redirectStartTime"),
+                option_value(timing, "redirectEndTime"),
+                option_value(timing, "postRedirectStartTime"),
                 connection_field("domainLookupStartTime"),
                 connection_field("domainLookupEndTime"),
                 connection_field("connectionStartTime"),
                 connection_field("connectionEndTime"),
                 connection_field("secureConnectionStartTime"),
-                option_value(timing_obj, "finalNetworkRequestStartTime"),
-                option_value(timing_obj, "finalNetworkResponseStartTime"),
-                option_value(timing_obj, "endTime"),
+                option_value(timing, "finalNetworkRequestStartTime"),
+                option_value(timing, "finalNetworkResponseStartTime"),
+                option_value(timing, "endTime"),
                 transfer_size,
                 encoded_body_size,
-                option_value(timing_obj, "decodedBodySize"),
+                option_value(timing, "decodedBodySize"),
                 JSValue::from_bits(response_status.to_bits()),
                 JSValue::from_bits(delivery_type.to_bits()),
             ];

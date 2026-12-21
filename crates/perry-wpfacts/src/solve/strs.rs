@@ -1388,13 +1388,13 @@ impl Model {
     /// `null` and the booleans, `named_texts`), each pair of texts of
     /// which one is a String gives their concatenation (a pair of no
     /// String adds Numbers, 13.15.3 step 2). Exact: rule M5 for sets.
-    /// Finite by rule M5b's bound (`named_texts` bounded): a set a rule
-    /// made folds as one constant, or when each of its texts is a program
-    /// literal's or one of the four names (a finite set), so each `+` adds
-    /// at most the products of finitely many texts;
-    /// past `PLUS_PREFIXES_K` products the pair is rule M3's (`None`).
-    fn plus_named(&mut self, l: NodeId, r: NodeId) -> Option<StrSet> {
-        let (lt, rt) = (self.named_texts(l, true)?, self.named_texts(r, true)?);
+    /// R-CONCAT: a direct child sum's constant texts may compose again.
+    /// Such edges descend one expression tree. Every other operand keeps
+    /// M5b's bound, including any path back through a binding or field.
+    /// Each step checks the product independently, before deduplication.
+    fn plus_named(&mut self, l: NodeId, r: NodeId, nested: [bool; 2]) -> Option<StrSet> {
+        let lt = self.named_texts(l, !nested[0])?;
+        let rt = self.named_texts(r, !nested[1])?;
         if lt.len().saturating_mul(rt.len()) > PLUS_PREFIXES_K {
             return None;
         }
@@ -1419,7 +1419,12 @@ impl Model {
     ///
     /// `.1`: the result used a text that holds only while no unknown code
     /// exists (rule M8's builtin-function form, `excl_parts`).
-    pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
+    pub(crate) fn plus_strs(
+        &mut self,
+        l: NodeId,
+        r: NodeId,
+        nested: [bool; 2],
+    ) -> (StrSet, bool) {
         if self.finite_fallback {
             let empty = [l, r].into_iter().any(|n| {
                 let v = &self.nodes[n as usize];
@@ -1427,7 +1432,11 @@ impl Model {
             });
             return (if empty { STRS_NONE } else { STRS_ALL }, false);
         }
-        if let Some(s) = self.plus_const(l, r).or_else(|| self.plus_named(l, r)) {
+        if let Some(s) = self.plus_const(l, r).or_else(|| self.plus_named(l, r, nested)) {
+            if self.concat_sabotage && nested.contains(&true) && s != STRS_NONE {
+                let wrong = self.atom("wrong-concat");
+                return (self.str_set(&[wrong]), false);
+            }
             return (s, false);
         }
         if let Some(s) = self

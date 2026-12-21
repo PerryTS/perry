@@ -23,7 +23,7 @@ pub(crate) fn emit_array_length_i32(ctx: &mut FnCtx<'_>, handle: &str) -> String
     let miss = blk.icmp_slt(I64, &leaf, "0");
     let fast_len = blk.trunc(I64, &leaf, I32);
     let fast_end = blk.label.clone();
-    let slow_idx = ctx.new_block("alen.slow");
+    let slow_idx = ctx.new_cold_block("alen.slow");
     let done_idx = ctx.new_block("alen.done");
     let slow_label = ctx.block_label(slow_idx);
     let done_label = ctx.block_label(done_idx);

@@ -20,18 +20,18 @@ pub(super) enum CipherKind {
 impl CipherKind {
     fn parse(alg: &str) -> Option<Self> {
         match alg.to_ascii_lowercase().as_str() {
-            "aes-128-cbc" => Some(Self::Aes128Cbc),
-            "aes-192-cbc" => Some(Self::Aes192Cbc),
-            "aes-256-cbc" => Some(Self::Aes256Cbc),
+            "aes-128-cbc" | "aes128" => Some(Self::Aes128Cbc),
+            "aes-192-cbc" | "aes192" => Some(Self::Aes192Cbc),
+            "aes-256-cbc" | "aes256" => Some(Self::Aes256Cbc),
             "aes-128-ecb" => Some(Self::Aes128Ecb),
             "aes-192-ecb" => Some(Self::Aes192Ecb),
             "aes-256-ecb" => Some(Self::Aes256Ecb),
-            "id-aes128-wrap" | "aes128-wrap" => Some(Self::Aes128Wrap),
-            "id-aes192-wrap" | "aes192-wrap" => Some(Self::Aes192Wrap),
-            "id-aes256-wrap" | "aes256-wrap" => Some(Self::Aes256Wrap),
-            "aes-128-gcm" => Some(Self::Aes128Gcm),
-            "aes-192-gcm" => Some(Self::Aes192Gcm),
-            "aes-256-gcm" => Some(Self::Aes256Gcm),
+            "id-aes128-wrap" | "aes128-wrap" | "aes-128-wrap" => Some(Self::Aes128Wrap),
+            "id-aes192-wrap" | "aes192-wrap" | "aes-192-wrap" => Some(Self::Aes192Wrap),
+            "id-aes256-wrap" | "aes256-wrap" | "aes-256-wrap" => Some(Self::Aes256Wrap),
+            "aes-128-gcm" | "id-aes128-gcm" => Some(Self::Aes128Gcm),
+            "aes-192-gcm" | "id-aes192-gcm" => Some(Self::Aes192Gcm),
+            "aes-256-gcm" | "id-aes256-gcm" => Some(Self::Aes256Gcm),
             "chacha20-poly1305" => Some(Self::ChaCha20Poly1305),
             _ => None,
         }
@@ -738,7 +738,7 @@ fn block_crypt(
 pub struct CipherState {
     kind: CipherKind,
     encrypt: bool,
-    key: Vec<u8>,
+    key: Zeroizing<Vec<u8>>,
     iv: Vec<u8>,
     auth_tag_len: usize,
     buffer: Vec<u8>,
@@ -845,7 +845,7 @@ pub(super) unsafe fn create_cipher_handle(
             "ERR_CRYPTO_UNKNOWN_CIPHER",
         );
     };
-    let key = bytes_from_ptr(key_ptr);
+    let key = secret_bytes_from_ptr(key_ptr);
     let iv = bytes_from_ptr(iv_ptr);
     // node validates the IV before the key. GCM accepts any non-empty IV,
     // ChaCha20-Poly1305 a 96-bit nonce (RFC 8439), ECB none, key wrap 8
@@ -1196,7 +1196,7 @@ fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
         let output = if bytes.is_empty() {
             Vec::new()
         } else {
-            key_wrap(state.kind, state.encrypt, &state.key, bytes)?
+            key_wrap(state.kind, state.encrypt, &state.key, &state.iv, bytes)?
         };
         state.wrapped = true;
         return Some(output);
@@ -1222,29 +1222,67 @@ fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
     Some(output)
 }
 
-/// One AES key wrap (RFC 3394) or unwrap of `input`; `None` when the input
-/// length is invalid or the unwrap integrity check fails.
-fn key_wrap(kind: CipherKind, encrypt: bool, key: &[u8], input: &[u8]) -> Option<Vec<u8>> {
-    use aes_kw::{KeyInit as AesKwKeyInit, KwAes128, KwAes192, KwAes256};
-    macro_rules! run {
-        ($kw:ty) => {{
-            let kw = <$kw>::new_from_slice(key).ok()?;
-            let output = if encrypt {
-                let mut buf = vec![0u8; input.len() + 8];
-                kw.wrap_key(input, &mut buf).ok().map(|ct| ct.to_vec())
-            } else {
-                let mut buf = vec![0u8; input.len().saturating_sub(8)];
-                kw.unwrap_key(input, &mut buf).ok().map(|pt| pt.to_vec())
-            };
-            output
-        }};
-    }
+/// One AES key wrap (RFC 3394) or unwrap of `input` under the caller's 8-byte
+/// `iv`; `None` when the input length is invalid or the unwrap integrity check
+/// fails. The `aes-kw` crate fixes the IV, so it cannot serve `createCipheriv`.
+fn key_wrap(
+    kind: CipherKind,
+    encrypt: bool,
+    key: &[u8],
+    iv: &[u8],
+    input: &[u8],
+) -> Option<Vec<u8>> {
     match kind {
-        CipherKind::Aes128Wrap => run!(KwAes128),
-        CipherKind::Aes192Wrap => run!(KwAes192),
-        CipherKind::Aes256Wrap => run!(KwAes256),
+        CipherKind::Aes128Wrap => key_wrap_with::<Aes128>(key, iv, encrypt, input),
+        CipherKind::Aes192Wrap => key_wrap_with::<Aes192>(key, iv, encrypt, input),
+        CipherKind::Aes256Wrap => key_wrap_with::<Aes256>(key, iv, encrypt, input),
         _ => None,
     }
+}
+
+fn key_wrap_with<C>(key: &[u8], iv: &[u8], encrypt: bool, input: &[u8]) -> Option<Vec<u8>>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::BlockCipherDecrypt + aes::cipher::KeyInit,
+{
+    let cipher = <C as aes::cipher::KeyInit>::new_from_slice(key).ok()?;
+    let (mut check, mut data) = if encrypt {
+        (iv.to_vec(), input.to_vec())
+    } else {
+        let (check, data) = input.split_at_checked(8)?;
+        (check.to_vec(), data.to_vec())
+    };
+    // RFC 3394 needs at least two 64-bit blocks of key data.
+    if data.len() < 16 || data.len() % 8 != 0 {
+        return None;
+    }
+    let blocks = data.len() / 8;
+    let steps = 6 * blocks;
+    for n in 0..steps {
+        let step = if encrypt { n } else { steps - 1 - n };
+        let at = step % blocks * 8;
+        let counter = (step as u64 + 1).to_be_bytes();
+        if !encrypt {
+            check.iter_mut().zip(counter).for_each(|(b, c)| *b ^= c);
+        }
+        let mut block = aes::cipher::Array::<u8, C::BlockSize>::default();
+        block[..8].copy_from_slice(&check);
+        block[8..].copy_from_slice(&data[at..at + 8]);
+        if encrypt {
+            cipher.encrypt_block(&mut block);
+        } else {
+            cipher.decrypt_block(&mut block);
+        }
+        check.copy_from_slice(&block[..8]);
+        data[at..at + 8].copy_from_slice(&block[8..]);
+        if encrypt {
+            check.iter_mut().zip(counter).for_each(|(b, c)| *b ^= c);
+        }
+    }
+    if encrypt {
+        check.extend_from_slice(&data);
+        return Some(check);
+    }
+    tag_prefix_eq(&check, iv).then_some(data)
 }
 
 // ─── the stream side (node's LazyTransform `_transform` / `_flush`) ────────
@@ -1882,6 +1920,17 @@ unsafe fn cipher_step(
 }
 
 #[cfg(test)]
+mod zeroize_tests {
+    use super::*;
+
+    /// #15740: the cipher's copy of the key clears when the payload drops.
+    #[test]
+    fn cipher_key_copy_is_cleared_on_drop() {
+        let _: fn(&CipherState) -> &Zeroizing<Vec<u8>> = |state| &state.key;
+    }
+}
+
+#[cfg(test)]
 mod ecb_tests {
     use super::*;
 
@@ -1976,7 +2025,7 @@ mod stream_step_tests {
         CipherState {
             kind: CipherKind::Aes256Gcm,
             encrypt,
-            key: vec![0; 32],
+            key: Zeroizing::new(vec![0; 32]),
             iv: vec![0; 12],
             auth_tag_len: 16,
             buffer: Vec::new(),
@@ -2092,7 +2141,7 @@ mod stream_step_tests {
     fn cbc_decrypt_of_a_partial_block_is_a_length_error_not_bad_decrypt() {
         let cbc = |encrypt| CipherState {
             kind: CipherKind::Aes128Cbc,
-            key: vec![0; 16],
+            key: vec![0; 16].into(),
             iv: vec![0; 16],
             ..gcm_state(encrypt)
         };
@@ -2142,7 +2191,7 @@ mod stream_step_tests {
             let (ct, tag) = encrypt_gcm_for_kind(kind, &key, &iv, &aad, &plain, 16).unwrap();
             let mut state = CipherState {
                 kind,
-                key,
+                key: key.into(),
                 iv,
                 aad,
                 ..gcm_state(true)
@@ -2170,7 +2219,8 @@ mod stream_step_tests {
                     } else {
                         32
                     }
-                ],
+                ]
+                .into(),
                 iv: if kind.is_ecb() {
                     Vec::new()
                 } else {

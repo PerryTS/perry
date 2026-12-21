@@ -1,0 +1,1 @@
+Fix a wrong result with whole-program facts: a `var` read in a loop before its declarator (`s += x ?? 0; var x = a[k];`) was proven to hold only the `undefined` of the hoisted binding, though from the second iteration on it holds what the declarator stored. The facts now count a `var` declarator as a write of the binding when a loop is entered.

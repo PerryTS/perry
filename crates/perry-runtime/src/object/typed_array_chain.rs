@@ -246,6 +246,183 @@ pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool
     }
 }
 
+/// `(address, kind)` of `value` when it is a typed-array cell without a
+/// property bag (`buffer::store`): it has no own named property and no
+/// `[[Prototype]]` of its own (a subclass instance, a relinked view), both of
+/// which live only there. A Node `Buffer`, whose `[[Prototype]]` is
+/// `Buffer.prototype`, is none.
+///
+/// # Safety
+/// `value` is any NaN-boxed value.
+#[inline(always)]
+unsafe fn bagless_typed_array(value: f64) -> Option<(usize, u8)> {
+    let bits = value.to_bits();
+    if bits & !POINTER_MASK != POINTER_TAG {
+        return None;
+    }
+    let addr = (bits & POINTER_MASK) as usize;
+    let kind = crate::typedarray_hook_slots::lookup_typed_array_kind(addr)?;
+    (crate::buffer::store::bag(addr).is_null() && !crate::buffer::is_node_buffer(addr))
+        .then_some((addr, kind))
+}
+
+/// R-DECL-CALL: whether the prototype chain of typed-array kind `kind` holds a
+/// builtin METHOD under `name`, read from the declared layouts. It is the
+/// chain half of [`unborn_chain_builtin_method`] with a BORN kind prototype
+/// admitted while it is on its declared layout: one compare of its layout word
+/// ([`on_declared_layout`]) proves it holds exactly its declared keys with
+/// their birth fills and links to `%TypedArray%.prototype`. Link by link:
+///
+/// * the kind prototype is unborn or on its declared layout
+///   (`runtime_layouts::<KIND>_ARRAY_PROTOTYPE`);
+/// * `%TypedArray%.prototype` is unborn or on its declared layout
+///   (`runtime_layouts::TYPED_ARRAY_PROTOTYPE`).
+///
+/// The first declaration naming `name` must declare a data method. Every other
+/// chain or name answers `false`. GC leaf: allocates nothing, runs no code.
+///
+/// # Safety
+/// The realm's intrinsic prototypes, when bound, are live.
+unsafe fn declared_chain_method(kind: u8, name: &[u8]) -> bool {
+    use crate::object::runtime_layouts::{declared_key, DeclaredKey, TYPED_ARRAY_PROTOTYPE};
+    #[cfg(test)]
+    if decl_call_sabotaged("chain") {
+        return true;
+    }
+    let Some(kind_atoms) = crate::object::runtime_layouts::typed_array_kind_prototype_atoms(kind)
+    else {
+        return false;
+    };
+    if let Some(kind_proto) = kind_prototype(kind) {
+        let on_layout = crate::object::runtime_layouts::typed_array_kind_prototype_word(kind)
+            .is_some_and(|word| on_declared_layout(kind_proto, word));
+        if !on_layout {
+            return false;
+        }
+    }
+    match declared_key(kind_atoms, name) {
+        DeclaredKey::Method => return true,
+        DeclaredKey::Other => return false,
+        DeclaredKey::Absent => {}
+    }
+    // Unborn, it would be born holding the declared builtin; born on its
+    // declared layout, the slot still holds its birth fill.
+    declared_key(TYPED_ARRAY_PROTOTYPE::ATOMS, name) == DeclaredKey::Method
+        && typed_array_prototype()
+            .is_none_or(|ta_proto| on_declared_layout(ta_proto, TYPED_ARRAY_PROTOTYPE::WORD))
+}
+
+/// R-DECL-CALL at the by-name method call: `recv.name(args)` for a typed array
+/// whose structure says `Get(recv, name)` is the builtin
+/// ([`bagless_typed_array`], [`declared_chain_method`]) runs that builtin's
+/// body, entered as the method tower enters it after its probes. None of the
+/// probes skipped claims such a receiver: it has no own property, accessor or
+/// `[[Prototype]]`, and it is no primitive, handle, function or class
+/// instance. `None` for every other receiver: the caller's complete path.
+///
+/// # Safety
+/// `recv` is any NaN-boxed value; `args_ptr` names `args_len` values (or is
+/// null).
+#[inline]
+pub(crate) unsafe fn try_declared_chain_call(
+    recv: f64,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let (addr, kind) = bagless_typed_array(recv)?;
+    declared_chain_call(recv, addr, kind, name, args_ptr, args_len)
+}
+
+/// [`try_declared_chain_call`] for the bag-less typed array `recv` at `addr`.
+///
+/// The body may run program code (a species constructor) and allocate, while
+/// the argument buffer is no GC root and the caller may hold the receiver only
+/// in this call. So the receiver is rooted for the whole call, and the
+/// arguments are admitted only when a collection cannot invalidate the
+/// buffer: a number, undefined, null or a boolean is no reference, and a
+/// bag-less typed array is rooted here beside the receiver and does not move
+/// (the old arena, every kind). An object, function or string argument answers
+/// `None`: the tower roots it.
+///
+/// Admitting an argument does not mean that its conversion runs no program
+/// code: `ta.fill(otherView)` reaches a patched `Object.prototype.valueOf` or
+/// `%TypedArray%.prototype.toString`. That is fine for rooting only because
+/// nothing in the buffer is a movable reference.
+///
+/// Between the proof and the body nothing allocates and no program code runs:
+/// tag tests, then root pushes. A conversion inside the body comes after the
+/// `Get` of the method (ECMA-262 13.3.6), so a write it makes to the chain
+/// does not change which method this call runs.
+///
+/// # Safety
+/// As [`try_declared_chain_call`]; `addr` and `kind` are `recv`'s.
+#[inline(never)]
+unsafe fn declared_chain_call(
+    recv: f64,
+    addr: usize,
+    kind: u8,
+    name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let args: &[f64] = if args_len > 0 && !args_ptr.is_null() {
+        std::slice::from_raw_parts(args_ptr, args_len)
+    } else {
+        &[]
+    };
+    let is_plain_value = |arg: f64| {
+        let value = crate::JSValue::from_bits(arg.to_bits());
+        value.is_number() || value.is_undefined() || value.is_null() || value.is_bool()
+    };
+    if !args
+        .iter()
+        .all(|&arg| is_plain_value(arg) || bagless_typed_array(arg).is_some())
+        || !declared_chain_method(kind, name.as_bytes())
+    {
+        return None;
+    }
+    // `addr` stays valid because no byte cell moves; the body reads its
+    // arguments from their roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(recv);
+    debug_assert!(is_non_moving_cell(addr), "a typed-array receiver can move");
+    let rooted = scope.root_args(args);
+    for &arg in args.iter().filter(|&&arg| !is_plain_value(arg)) {
+        debug_assert!(
+            is_non_moving_cell((arg.to_bits() & POINTER_MASK) as usize),
+            "a typed-array argument can move"
+        );
+    }
+    if crate::buffer::is_registered_buffer(addr) {
+        Some(crate::typedarray_hook_slots::buffer_dispatch()(
+            addr, name, rooted,
+        ))
+    } else {
+        crate::typedarray_hook_slots::dispatch_typed_array_method(
+            addr as *mut TypedArrayHeader,
+            name,
+            rooted,
+        )
+    }
+}
+
+/// Whether no collection moves the live cell at `addr`: it lies outside the
+/// young blocks a copying minor empties, and its type is one old-page
+/// evacuation leaves in place.
+fn is_non_moving_cell(addr: usize) -> bool {
+    // SAFETY: the caller proved `addr` a live byte cell.
+    let obj_type = unsafe { (*crate::buffer::store::header(addr)).obj_type };
+    !crate::arena::pointer_in_nursery(addr) && !crate::gc::gc_type_is_movable(obj_type)
+}
+
+/// The fault the tests of R-DECL-CALL plant (`PERRY_DECL_CALL_SABOTAGE`):
+/// `chain` answers every chain as declared and must turn `decl_call_tests` red.
+#[cfg(test)]
+fn decl_call_sabotaged(fault: &str) -> bool {
+    std::env::var("PERRY_DECL_CALL_SABOTAGE").ok().as_deref() == Some(fault)
+}
+
 /// Is the prototype `obj` on its declared layout `word` and unwritten? One
 /// compare of its layout word. A prototype born there (R-DECL-FILL) and
 /// sealed keeps `word` exactly while it holds the declared keys with their

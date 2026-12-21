@@ -162,6 +162,11 @@ const W_DESKTOP_ONLY: [Status; 9] = [
     NotApplicable,
 ];
 
+/// Wired on macOS; a stub on the other native backends (the callback is kept but never called,
+/// or the call reports that it did nothing); missing on Web.
+const W_MACOS_ONLY_STUB_ELSEWHERE: [Status; 9] =
+    [Wired, Stub, Stub, Stub, Stub, Stub, Stub, Stub, Missing];
+
 /// Missing everywhere — aspirational rows surfaced for Phase B (shadow,
 /// text decoration, etc.).
 const M_ALL: [Status; 9] = [Missing; 9];
@@ -352,6 +357,24 @@ pub const MATRIX: &[MatrixRow] = &[
         prop: "on_mouse_move",
         ffi: "perry_ui_widget_set_on_mouse_move",
         statuses: W_ALL_NATIVE_WEB_TODO,
+    },
+    MatrixRow {
+        widget: "*",
+        prop: "on_wheel",
+        ffi: "perry_ui_widget_set_on_wheel",
+        statuses: W_MACOS_ONLY_STUB_ELSEWHERE,
+    },
+    MatrixRow {
+        widget: "*",
+        prop: "on_resize",
+        ffi: "perry_ui_widget_set_on_resize",
+        statuses: W_MACOS_ONLY_STUB_ELSEWHERE,
+    },
+    MatrixRow {
+        widget: "*",
+        prop: "lock_pointer",
+        ffi: "perry_ui_widget_lock_pointer",
+        statuses: W_MACOS_ONLY_STUB_ELSEWHERE,
     },
     MatrixRow {
         widget: "*",
@@ -615,6 +638,7 @@ pub mod drift {
                     }
                     Some(group) => format!("unsupported/{group}.rs"),
                     None if name == "state_bindings" => "reactive/exports.rs".into(),
+                    None if name == "rich_tooltip" => "exports/tooltip.rs".into(),
                     None => format!("exports/{name}.rs"),
                 });
             }

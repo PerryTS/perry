@@ -555,6 +555,18 @@ pub(crate) fn regexp(receiver: &RuntimeHandle<'_>) -> *mut RegExpHeader {
         .cast_mut()
 }
 
+/// The matcher data of the branded RegExp a receiver handle holds now: the
+/// birth layout's inline slot, or the private-slot lookup on any other layout.
+/// Read it again after any collecting action.
+#[inline]
+fn data_now(receiver: &RuntimeHandle<'_>) -> *const super::RegExpData {
+    match super::instance::birth_layout(receiver.get_nanbox_f64()) {
+        // SAFETY: admitted just now; nothing collected since.
+        Some(re) => unsafe { super::instance::builtin_data(re) },
+        None => super::regexp_data_ptr(regexp(receiver)),
+    }
+}
+
 /// RegExpBuiltinExec on a RegExp and a string the caller has rooted: the
 /// receiver NaN-boxed (`root_nanbox_f64`, as RegExpExec roots it), the string
 /// with `root_string_ptr`. The receiver must be a valid RegExp.
@@ -805,7 +817,7 @@ fn execute_rooted_output<P: OutputProjection>(
                         // allocates, so it reads through rooted owners. The
                         // position stays valid: these bind the same, unchanged
                         // string, and nothing has run since the search.
-                        let owner = unsafe { GcProgram::from_regexp(&scope, regexp(receiver)) }
+                        let owner = unsafe { GcProgram::from_data(&scope, data_now(receiver)) }
                             .map_err(|e| {
                                 EngineError::Subject(perex::binding::SubjectError::Resource(e))
                             })?;

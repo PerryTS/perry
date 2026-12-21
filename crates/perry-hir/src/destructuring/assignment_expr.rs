@@ -8,10 +8,10 @@ use swc_common::Spanned;
 ///   1. Assign each element/property to the corresponding target
 ///   2. Return the RHS value (assignment expressions evaluate to RHS)
 ///
-/// Note: We reference the RHS value directly multiple times rather than
-/// creating a temporary variable, since temps created in expression context
-/// aren't visible to codegen. This is safe when the RHS is a simple expression
-/// (which is the common case for destructuring).
+/// The RHS value is referenced once per target, since temps created in
+/// expression context aren't visible to codegen. Only a pattern holding an
+/// `await` or `yield` reaches this; every other one runs the statement
+/// lowering (`expr_assign::assignment_iife`), which evaluates the RHS once.
 pub(crate) fn lower_destructuring_assignment(
     ctx: &mut LoweringContext,
     pat: &ast::AssignTargetPat,
@@ -45,14 +45,13 @@ pub(crate) fn lower_destructuring_assignment(
                     match elem_pat {
                         ast::Pat::Ident(ident) => {
                             let name = ident.id.sym.to_string();
-                            if let Some(id) = ctx.lookup_local(&name) {
-                                exprs.push(Expr::LocalSet(id, Box::new(index_expr)));
-                            } else {
-                                return Err(anyhow!(
-                                    "Assignment to undeclared variable in destructuring: {}",
-                                    name
-                                ));
-                            }
+                            let ident_offset = ident.id.span.lo.0;
+                            exprs.push(crate::lower::expr_assign::lower_ident_assignment(
+                                ctx,
+                                name,
+                                Box::new(index_expr),
+                                ident_offset,
+                            )?);
                         }
                         ast::Pat::Expr(inner_expr) => {
                             // Expression pattern like [obj.prop] = arr
@@ -160,9 +159,6 @@ pub(crate) fn lower_destructuring_assignment(
             // Computed keys destructured here (`{ [k]: t }`), for the rest
             // exclusion below. A pure-expression Sequence has no statement slot
             // to spill a key to, so the key is lowered again for the exclusion.
-            // Only a pattern holding an `await` or `yield` reaches this with a
-            // rest; every other one runs the statement lowering
-            // (`expr_assign::assignment_iife`), which evaluates each key once.
             let mut computed_excl_keys: Vec<Expr> = Vec::new();
 
             // Now assign each property
@@ -207,14 +203,13 @@ pub(crate) fn lower_destructuring_assignment(
                         match &*kv.value {
                             ast::Pat::Ident(ident) => {
                                 let name = ident.id.sym.to_string();
-                                if let Some(id) = ctx.lookup_local(&name) {
-                                    exprs.push(Expr::LocalSet(id, Box::new(prop_expr)));
-                                } else {
-                                    return Err(anyhow!(
-                                        "Assignment to undeclared variable in destructuring: {}",
-                                        name
-                                    ));
-                                }
+                                let ident_offset = ident.id.span.lo.0;
+                                exprs.push(crate::lower::expr_assign::lower_ident_assignment(
+                                    ctx,
+                                    name,
+                                    Box::new(prop_expr),
+                                    ident_offset,
+                                )?);
                             }
                             ast::Pat::Array(nested_arr) => {
                                 let nested_target = ast::AssignTargetPat::Array(nested_arr.clone());
@@ -243,6 +238,7 @@ pub(crate) fn lower_destructuring_assignment(
                     ast::ObjectPatProp::Assign(assign) => {
                         // Shorthand: { a } means { a: a }
                         let name = assign.key.sym.to_string();
+                        let ident_offset = assign.key.span.lo.0;
                         let prop_expr = Expr::PropertyGet {
                             byte_end: 0,
                             byte_offset: assign.span.lo.0,
@@ -250,14 +246,12 @@ pub(crate) fn lower_destructuring_assignment(
                             property: name.clone(),
                         };
 
-                        if let Some(id) = ctx.lookup_local(&name) {
-                            exprs.push(Expr::LocalSet(id, Box::new(prop_expr)));
-                        } else {
-                            return Err(anyhow!(
-                                "Assignment to undeclared variable in destructuring: {}",
-                                name
-                            ));
-                        }
+                        exprs.push(crate::lower::expr_assign::lower_ident_assignment(
+                            ctx,
+                            name,
+                            Box::new(prop_expr),
+                            ident_offset,
+                        )?);
                     }
                     ast::ObjectPatProp::Rest(rest) => {
                         // `({ a, b, ...rest } = obj)` → rest = ObjectRest(obj, ["a","b"]).
@@ -278,14 +272,13 @@ pub(crate) fn lower_destructuring_assignment(
                         match &*rest.arg {
                             ast::Pat::Ident(ident) => {
                                 let name = ident.id.sym.to_string();
-                                if let Some(id) = ctx.lookup_local(&name) {
-                                    exprs.push(Expr::LocalSet(id, Box::new(rest_expr)));
-                                } else {
-                                    return Err(anyhow!(
-                                        "Assignment to undeclared variable in destructuring rest: {}",
-                                        name
-                                    ));
-                                }
+                                let ident_offset = ident.id.span.lo.0;
+                                exprs.push(crate::lower::expr_assign::lower_ident_assignment(
+                                    ctx,
+                                    name,
+                                    Box::new(rest_expr),
+                                    ident_offset,
+                                )?);
                             }
                             // A non-identifier object-rest target (e.g. `({...a.b} = q)`)
                             // is legal JS but not emitted by real codegen (the React

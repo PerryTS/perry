@@ -141,9 +141,13 @@ pub(super) fn run(
     // hatch for anyone who needs the full npm surface.
     if matches!(format, OutputFormat::Text) && !ctx.partial_binding_autoprefers.is_empty() {
         for pkg in &ctx.partial_binding_autoprefers {
-            let krate = self::well_known::lookup_well_known(pkg)
-                .map(|b| b.krate.clone())
-                .unwrap_or_else(|| format!("perry-ext-{pkg}"));
+            let krate = if perry_hir::is_bs3_owner(pkg) {
+                "perry-stdlib".to_owned()
+            } else {
+                self::well_known::lookup_well_known(pkg)
+                    .map(|b| b.krate.clone())
+                    .unwrap_or_else(|| format!("perry-ext-{pkg}"))
+            };
             eprintln!(
                 "  note: serving `{pkg}` from the bundled native binding `{krate}` \
                  (a partial drop-in), ignoring your installed `node_modules/{pkg}`. \

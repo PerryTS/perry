@@ -275,6 +275,8 @@ fn module_with_classes_and_params(
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -666,6 +668,7 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
             ty: Type::Number,
             mutable: false,
             init: Some(Expr::Uint8ArraySet {
+                element_offset: 0,
                 array: Box::new(local(1)),
                 index: Box::new(Expr::Binary {
                     byte_offset: 0,
@@ -678,11 +681,13 @@ fn uint8array_computed_string_key_uses_complete_set_dispatch() {
         },
         // A proven numeric index keeps its existing byte-store fast path.
         Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(local(1)),
             index: Box::new(int(1)),
             value: Box::new(int(11)),
         }),
         Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(local(1)),
             index: Box::new(Expr::String("0".to_string())),
             value: Box::new(int(12)),
@@ -855,6 +860,7 @@ fn length(local_id: u32) -> Expr {
 
 fn buffer_set(buffer_id: u32, index: Expr) -> Stmt {
     Stmt::Expr(Expr::BufferIndexSet {
+        element_offset: 0,
         buffer: Box::new(local(buffer_id)),
         index: Box::new(index),
         value: Box::new(int(1)),
@@ -7907,13 +7913,37 @@ fn boxed_param_capture_module(name: &str) -> Module {
 /// cell: a range test (the slot's entry sentinels fail it), one header-word
 /// compare (box kind, unforwarded, one payload word) and the value load. The
 /// checked accessor stays only on the cold arm, which a failed test or a TDZ
-/// sentinel reaches. Sabotage: lowering the read straight to
-/// `js_box_get_bits` again drops every `local_box.*` block.
+/// sentinel reaches. A cell that `PreallocateTdzBoxes` seeds can hold the TDZ
+/// sentinel, so its value is compared with it; a cell nothing seeds never
+/// holds it, so its value is the load alone (R-CONST-CELL). Sabotage: lowering
+/// the read straight to `js_box_get_bits` again drops every `local_box.*`
+/// block; dropping the compare for a seeded cell fails the seeded arm.
 #[test]
 fn boxed_local_read_loads_the_cell_inline_and_keeps_the_accessor_cold() {
+    for seeded in [true, false] {
+        boxed_local_read_inline(seeded);
+    }
+}
+
+fn boxed_local_read_inline(seeded: bool) {
     // The declaring function reads `cell` after the closure that writes it.
     let mut module = boxed_local_capture_module("boxed_local_inline_read_ir.ts");
     *module.functions[0].body.last_mut().unwrap() = Stmt::Return(Some(local(10)), 0);
+    if seeded {
+        // The cell is seeded with the TDZ sentinel (a lexical binding a
+        // closure may read before its declaration). A seeded group in a
+        // statement list becomes a scope object (`scope_env`, read through
+        // `scope_slot.*`); one outside a list (here a labeled statement, as
+        // a `for` head or a catch parameter) keeps its own box, whose read
+        // is the `local_box.*` path under test.
+        module.functions[0].body.insert(
+            0,
+            Stmt::Labeled {
+                label: "seed".to_string(),
+                body: Box::new(Stmt::PreallocateTdzBoxes(vec![10])),
+            },
+        );
+    }
     let ir = String::from_utf8(compile_module(&module, empty_opts()).unwrap()).unwrap();
     let block = |label: &str| -> String {
         let start = ir
@@ -7933,9 +7963,10 @@ fn boxed_local_read_loads_the_cell_inline_and_keeps_the_accessor_cold() {
     assert!(cell.contains(&box_word.to_string()), "{cell}");
     let value = block("local_box.value");
     assert!(value.contains("load i64, ptr"), "{value}");
-    assert!(
+    assert_eq!(
         value.contains(perry_codegen::nanbox::TAG_TDZ_I64),
-        "{value}"
+        seeded,
+        "seeded={seeded}: the value is compared with the TDZ sentinel exactly when a TDZ seed reaches the cell:\n{value}"
     );
     assert!(!value.contains("@js_box_get_bits"), "{value}");
     let checked = block("local_box.checked");
@@ -8931,6 +8962,8 @@ fn typed_f64_clone_test_module(use_any_param: bool) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9153,6 +9186,8 @@ fn typed_i1_clone_test_module_named(name: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9264,6 +9299,8 @@ fn typed_string_clone_test_module(case: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     };
     match case {
@@ -9406,6 +9443,8 @@ fn typed_i1_numeric_predicate_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9504,6 +9543,8 @@ fn typed_i1_i32_predicate_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }
@@ -9666,6 +9707,8 @@ fn typed_i32_return_module(case: &str) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         ..Module::new("")
     }
 }

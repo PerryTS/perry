@@ -38,10 +38,11 @@ pub(super) fn call(handle: i64, argument: impl FnOnce() -> f64) {
 
 /// Run `change` without calling any callback: an edit control reports a text that the program
 /// sets the same way as one from the user, who is the only one that `onChange` is about.
-pub(super) fn quietly(change: impl FnOnce()) {
+pub(super) fn quietly<R>(change: impl FnOnce() -> R) -> R {
     let before = QUIET.replace(true);
-    change();
+    let result = change();
     QUIET.set(before);
+    result
 }
 
 #[cfg(test)]

@@ -247,12 +247,9 @@ unsafe fn typed_array_create(ctor: f64, args: &[f64], single_len: Option<usize>)
     let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {
         throw_type_error(b"Species constructor did not return a TypedArray object");
     };
-    if let Some(n) = single_len {
-        if (crate::typedarray_props::owner_length(addr) as usize) < n {
-            throw_type_error(
-                b"Derived TypedArray constructor created an array which was too small",
-            );
-        }
+    let actual = crate::buffer::store::validated_length(addr);
+    if single_len.is_some_and(|n| actual < n) {
+        throw_type_error(b"Derived TypedArray constructor created an array which was too small");
     }
     result
 }

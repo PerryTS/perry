@@ -220,7 +220,7 @@ pub fn set_text_str(handle: i64, text: &str) {
 
 /// Set the text color (RGBA 0.0-1.0).
 pub fn set_color(handle: i64, r: f64, g: f64, b: f64, _a: f64) {
-    let cr = ((r * 255.0) as u32) | (((g * 255.0) as u32) << 8) | (((b * 255.0) as u32) << 16);
+    let cr = perry_ui::color::colorref([r, g, b, 1.0]);
 
     // Get or create a null brush for transparent background
     let bg_brush = unsafe { GetStockObject(NULL_BRUSH) };

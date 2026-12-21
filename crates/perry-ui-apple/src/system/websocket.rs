@@ -3,17 +3,12 @@
 //! Bypasses tokio (which doesn't work on iOS) and uses Apple's
 //! native networking stack instead.
 
-use crate::ffi::js_string_from_bytes;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{NSObject, NSString};
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -277,22 +272,11 @@ pub fn message_count(handle: f64) -> f64 {
 /// Receive the next queued message. Returns a NaN-boxed string.
 pub fn receive(handle: f64) -> f64 {
     let conn_id = handle as u32;
-    CONNECTIONS.with(|conns| {
-        if let Some(conn) = conns.borrow_mut().get_mut(&conn_id) {
-            if !conn.messages.is_empty() {
-                let msg = conn.messages.remove(0);
-                let bytes = msg.as_bytes();
-                unsafe {
-                    let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                    return js_nanbox_string(str_ptr as i64);
-                }
-            }
-        }
-        unsafe {
-            let str_ptr = js_string_from_bytes(std::ptr::null(), 0);
-            js_nanbox_string(str_ptr as i64)
-        }
-    })
+    let message = CONNECTIONS.with_borrow_mut(|conns| {
+        let messages = &mut conns.get_mut(&conn_id)?.messages;
+        (!messages.is_empty()).then(|| messages.remove(0))
+    });
+    perry_ui::js::string(&message.unwrap_or_default())
 }
 
 /// Send a string message.

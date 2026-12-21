@@ -115,6 +115,8 @@ if ! command -v mbx >/dev/null 2>&1; then
   echo "Mr Boxington is required; install the pinned version with make mbx-deps" >&2
   exit 1
 fi
+source scripts/release_rustflags.sh
+release_flags "$target" "$rustflags"
 cargo_build=(mbx build)
 
 wasi_features=()

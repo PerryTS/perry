@@ -626,10 +626,11 @@ fn tls_config() -> Result<&'static turnloop_tls::ClientConfig, String> {
                 extra_ca_pem,
                 reject_unauthorized: !environment.accepts_invalid_certificates(),
                 enable_sni: true,
-                // `None` = turnloop-tls's default provider, `ring`.
+                // `None` = perry-tls-session's client provider (ring, no key loader).
                 provider: None,
             };
-            turnloop_tls::ClientConfig::new(options, unix_seconds()).map_err(|e| e.to_string())
+            perry_tls_session::client::client_config(options, unix_seconds())
+                .map_err(|e| e.to_string())
         })
         .as_ref()
         .map_err(|e| format!("TLS configuration: {e}"))
@@ -646,16 +647,10 @@ fn unix_seconds() -> u64 {
 /// unique: a guessable key lets an attacker who can make the client issue a
 /// request convince a cache that the `101` belongs to an ordinary GET.
 ///
-/// The source is rustls's own provider, already linked through `turnloop-tls`,
-/// so this adds a call rather than a crate.
+/// The source is the client provider's (ring's `SystemRandom`, the one
+/// rustls's ring provider uses), so this adds a call rather than a crate.
 fn secure_random(out: &mut [u8]) -> Result<(), String> {
-    use turnloop_tls::rustls::crypto::ring::default_provider;
-    static PROVIDER: OnceLock<turnloop_tls::rustls::crypto::CryptoProvider> = OnceLock::new();
-    let provider = PROVIDER.get_or_init(default_provider);
-    provider
-        .secure_random
-        .fill(out)
-        .map_err(|_| "no secure random source".to_string())
+    perry_tls_session::client::secure_random(out).map_err(|_| "no secure random source".to_string())
 }
 
 #[cfg(test)]

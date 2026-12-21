@@ -49,6 +49,11 @@ impl Callback {
         js::call_with(self.value(), arguments)
     }
 
+    /// What it returns, as `js::call_for_string` says.
+    pub fn call_for_string(&self) -> Option<String> {
+        js::call_for_string(self.value())
+    }
+
     /// Call it without arguments, when the program gave a callback.
     pub fn run(&self) {
         js::run(self.value());

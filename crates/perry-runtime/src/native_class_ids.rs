@@ -87,6 +87,10 @@ pub const WEB_RS_BYOB_READER: u32 = 0xFFFF_243D;
 pub const CRYPTO_MAC: u32 = 0xFFFF_243E;
 /// An object of the page a `--target web-runtime` program holds (`web_ffi.rs`).
 pub(crate) const PAGE_OBJECT: u32 = 0xFFFF_2440;
+pub const BS3_DATABASE: u32 = 0xFFFF_2441;
+pub const BS3_CORE: u32 = 0xFFFF_2442;
+pub const BS3_STATEMENT: u32 = 0xFFFF_2443;
+pub const BS3_STATEMENT_ITERATOR: u32 = 0xFFFF_2444;
 
 /// #10926: `AsyncResource` is native-backed too, but keeps its LEGACY
 /// `0xFFFF_0079`, which `instanceof` and `class_registry::parent_static`
@@ -107,7 +111,7 @@ pub const ASYNC_LOCAL_STORAGE_LEGACY: u32 = 0xFFFF_0078;
 /// family between them carries a `native_state` word the far side of a
 /// `postMessage` could not reconstruct.
 const NATIVE_BACKED_FIRST: u32 = ABORT_CONTROLLER;
-const NATIVE_BACKED_LAST: u32 = PAGE_OBJECT;
+pub(crate) const NATIVE_BACKED_LAST: u32 = BS3_STATEMENT_ITERATOR;
 
 /// Class ids whose instances are ordinary objects carrying native state that
 /// cannot cross a thread boundary (#340/#341).
@@ -204,6 +208,10 @@ const ALL: &[u32] = &[
     CRYPTO_MAC,
     HTTP_SERVER_STATE,
     PAGE_OBJECT,
+    BS3_DATABASE,
+    BS3_CORE,
+    BS3_STATEMENT,
+    BS3_STATEMENT_ITERATOR,
 ];
 
 /// Strictly ascending ⟹ no two families share an id, and the block stays
@@ -307,6 +315,10 @@ mod tests {
             CRYPTO_MAC,
             HTTP_SERVER_STATE,
             PAGE_OBJECT,
+            BS3_DATABASE,
+            BS3_CORE,
+            BS3_STATEMENT,
+            BS3_STATEMENT_ITERATOR,
             ASYNC_LOCAL_STORAGE_LEGACY,
             ASYNC_RESOURCE_LEGACY,
         ] {

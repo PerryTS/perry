@@ -103,7 +103,7 @@ pub(in crate::derive) fn constant_proto_members(m: &Model, tm: TmplId) -> Vec<St
     let accessors = m.accessor_keys.get(&proto);
     let mut out: Vec<String> = Vec::new();
     for &a in &tpl.proto_members {
-        if tpl.accessor_keys.contains(&a) || accessors.is_some_and(|ks| ks.contains(&a)) {
+        if tpl.accessor_keys.contains(&a) || accessors.is_some_and(|ks| m.accessor_key_in(ks, a)) {
             continue;
         }
         if m.fields.get(&(proto, a)).is_some_and(|&n| holds(n)) {
@@ -135,7 +135,7 @@ pub(in crate::derive) fn constant_proto_members(m: &Model, tm: TmplId) -> Vec<St
             if m.reshaped_keys.contains(&a)
                 || m.is_private_atom(a)
                 || tpl.accessor_keys.contains(&a)
-                || accessors.is_some_and(|ks| ks.contains(&a))
+                || accessors.is_some_and(|ks| m.accessor_key_in(ks, a))
             {
                 continue;
             }

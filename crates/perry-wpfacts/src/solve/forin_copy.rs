@@ -27,6 +27,17 @@ impl Model {
         toks: crate::delta::Tokens<'_>,
         prim: u16,
     ) {
+        if self.path_copy_sabotage && c.key.path_gate.is_some() {
+            return;
+        }
+        // Retain the enumerable key walk (including known __proto__
+        // stores) on the original subject. When a path can change, its
+        // new value need not enumerate the key at all. The ordinary arm
+        // then reads the same name on the new receiver.
+        if c.key.path_gate.is_some() && !c.key.enumerable {
+            self.forin_path_copy(o, site, c, toks, prim);
+            return;
+        }
         // A primitive subject: what the read takes off its ToObject'ed value.
         if from.is_none() && prim & !(prim::NULL | prim::UNDEF) != 0 {
             let v = self.node_l("forin-copy-prim");
@@ -145,5 +156,82 @@ impl Model {
         self.forin_copy_read.insert((s, t, c.idx), v);
         self.idx_load_from(s, c.idx, t, v, c.key.shape, c.key.enumerable, false);
         v
+    }
+
+    /// In D[k] = P[k] the path P may have changed since enumeration, but
+    /// ToPropertyKey receives the same String twice (13.15.2, 7.1.19).
+    /// Read each intrinsic member under its own name and pair the remaining
+    /// String read with the same exclusion set on the destination.
+    fn forin_path_copy(
+        &mut self,
+        o: NodeId,
+        site: SiteId,
+        c: SameCopy,
+        toks: crate::delta::Tokens<'_>,
+        prim: u16,
+    ) {
+        use crate::builtins::{members, Family};
+        let non_null = prim & !(prim::NULL | prim::UNDEF);
+        if non_null != 0 {
+            self.copy_chain_keys(o, site, None, non_null, members::prim_families(non_null));
+        }
+        for &s in toks {
+            let family = if self.is_arr(s) {
+                Family::Array
+            } else if builtins::ordinary_box(self, s)
+                || self.enum_obj(s) && matches!(self.toks[s as usize], TokKind::Obj(..))
+            {
+                Family::Object
+            } else {
+                // In particular a Proxy can return a distinct value on
+                // every Get. Keep its original indexed read and effects.
+                let v = self.forin_copy_link_read(s, s, c);
+                self.enum_key_any(o, v, site);
+                continue;
+            };
+            self.copy_chain_keys(o, site, Some(s), 0, std::iter::once(family));
+        }
+    }
+
+    fn copy_chain_keys(
+        &mut self,
+        o: NodeId,
+        site: SiteId,
+        object: Option<Tok>,
+        prim: u16,
+        families: impl Iterator<Item = builtins::Family>,
+    ) {
+        let mut names = Vec::new();
+        for f in families {
+            for name in builtins::members::chain_names(f).into_iter().flatten() {
+                if !Self::proto_link(name) && !name.starts_with("@@") {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        names.sort();
+        names.dedup();
+        let rest = Key::Any(self.except_shape(names.clone()));
+        let mut keys: Vec<_> = names
+            .iter()
+            .map(|name| Key::Named(self.atom(name)))
+            .collect();
+        keys.push(rest);
+        for key in keys {
+            let v = self.node_l("forin-path-read");
+            match object {
+                Some(t) => self.load_from(t, t, key, v),
+                None => self.with_b(|m| builtins::prim_load(m, prim, key, v)),
+            }
+            self.cons(
+                o,
+                Cons::Store {
+                    key,
+                    src: v,
+                    site,
+                    region: self.thrown,
+                },
+            );
+        }
     }
 }

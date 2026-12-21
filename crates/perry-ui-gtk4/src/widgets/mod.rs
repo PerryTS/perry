@@ -16,7 +16,6 @@ pub mod image_gallery;
 pub(crate) mod input;
 pub mod lazyvstack;
 pub mod map_view;
-pub mod navstack;
 pub mod picker;
 pub mod progressview;
 pub mod rich_text;
@@ -39,6 +38,7 @@ pub mod zstack;
 pub use crate::pointer::{set_on_click, set_on_double_click, set_on_hover};
 use gtk4::prelude::*;
 use gtk4::Widget;
+use perry_ui::{color::css, ControlSize};
 use std::cell::RefCell;
 
 thread_local! {
@@ -81,8 +81,10 @@ pub fn clear_children(handle: i64) {
         } else if let Some(scrolled) = parent.downcast_ref::<gtk4::ScrolledWindow>() {
             scrolled.set_child(None::<&Widget>);
         } else if let Some(overlay) = parent.downcast_ref::<gtk4::Overlay>() {
-            // ZStack: Overlay cannot enumerate its overlays, so only the main child is cleared.
             overlay.set_child(None::<&Widget>);
+            while let Some(child) = overlay.first_child() {
+                overlay.remove_overlay(&child);
+            }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: clear the inner box
             if let Some(inner) = frame.child() {
@@ -151,11 +153,12 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
         } else if let Some(scrolled) = parent.downcast_ref::<gtk4::ScrolledWindow>() {
             scrolled.set_child(Some(&child));
         } else if let Some(overlay) = parent.downcast_ref::<gtk4::Overlay>() {
-            // ZStack: first child is the main child, subsequent are overlays
+            // ZStack: the first child is the main child, and the others count for its size too.
             if overlay.child().is_none() {
                 overlay.set_child(Some(&child));
             } else {
                 overlay.add_overlay(&child);
+                overlay.set_measure_overlay(&child, true);
             }
         } else if let Some(frame) = parent.downcast_ref::<gtk4::Frame>() {
             // Section: add to the inner box
@@ -217,13 +220,7 @@ fn apply_border_css(handle: i64) {
     let w = width.unwrap_or(1.0);
     let class_name = format!("perry-bd-{}", handle);
     widget.remove_css_class(&class_name);
-    let rgba = format!(
-        "rgba({},{},{},{})",
-        (r * 255.0) as i32,
-        (g * 255.0) as i32,
-        (b * 255.0) as i32,
-        a
-    );
+    let rgba = css([r, g, b, a]);
     let decl = format!("border: {}px solid {};", w as i32, rgba);
     let is_button = widget.downcast_ref::<gtk4::Button>().is_some();
     if is_button {
@@ -303,20 +300,18 @@ pub fn set_labelled_by(field: i64, label: i64) {
     }
 }
 
-/// Set control size via CSS classes (perry-small, perry-mini, perry-large).
-pub fn set_control_size(handle: i64, size: i64) {
+/// The style sheet of the application has a class for each size.
+pub fn set_control_size(handle: i64, size: ControlSize) {
     if let Some(widget) = get_widget(handle) {
-        widget.remove_css_class("perry-small");
-        widget.remove_css_class("perry-mini");
-        widget.remove_css_class("perry-large");
-        widget.remove_css_class("perry-regular");
-        match size {
-            0 => widget.add_css_class("perry-mini"),
-            1 => widget.add_css_class("perry-small"),
-            2 => widget.add_css_class("perry-regular"),
-            3 => widget.add_css_class("perry-large"),
-            _ => {}
+        for class in ["perry-mini", "perry-small", "perry-regular", "perry-large"] {
+            widget.remove_css_class(class);
         }
+        widget.add_css_class(match size {
+            ControlSize::Mini => "perry-mini",
+            ControlSize::Small => "perry-small",
+            ControlSize::Regular => "perry-regular",
+            ControlSize::Large => "perry-large",
+        });
     }
 }
 
@@ -365,10 +360,7 @@ pub fn set_shadow(
     if let Some(widget) = get_widget(handle) {
         let class_name = format!("perry-sh-{}", handle);
         widget.remove_css_class(&class_name);
-        let r255 = (r * 255.0) as i32;
-        let g255 = (g * 255.0) as i32;
-        let b255 = (b * 255.0) as i32;
-        let rgba = format!("rgba({},{},{},{})", r255, g255, b255, a);
+        let rgba = css([r, g, b, a]);
         let shadow_decl = format!(
             "box-shadow: {}px {}px {}px {};",
             offset_x as i32, offset_y as i32, blur as i32, rgba
@@ -398,13 +390,7 @@ pub fn set_shadow(
 /// Set background color on a widget via CSS.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Some(widget) = get_widget(handle) {
-        let rgba = format!(
-            "rgba({},{},{},{})",
-            (r * 255.0) as u8,
-            (g * 255.0) as u8,
-            (b * 255.0) as u8,
-            a
-        );
+        let rgba = css([r, g, b, a]);
         let is_button = widget.downcast_ref::<gtk4::Button>().is_some();
         if is_button {
             // `flat` strips the Adwaita chrome; display-level USER priority overrides the theme.
@@ -436,11 +422,11 @@ pub fn set_background_gradient(
     r1: f64,
     g1: f64,
     b1: f64,
-    _a1: f64,
+    a1: f64,
     r2: f64,
     g2: f64,
     b2: f64,
-    _a2: f64,
+    a2: f64,
     direction: f64,
 ) {
     if let Some(widget) = get_widget(handle) {
@@ -450,14 +436,9 @@ pub fn set_background_gradient(
             "to right"
         };
         let css = format!(
-            "* {{ background: linear-gradient({}, rgb({},{},{}), rgb({},{},{})); }}",
-            angle,
-            (r1 * 255.0) as u8,
-            (g1 * 255.0) as u8,
-            (b1 * 255.0) as u8,
-            (r2 * 255.0) as u8,
-            (g2 * 255.0) as u8,
-            (b2 * 255.0) as u8,
+            "* {{ background: linear-gradient({angle}, {}, {}); }}",
+            css([r1, g1, b1, a1]),
+            css([r2, g2, b2, a2])
         );
         apply_css(&widget, &css);
     }

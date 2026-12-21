@@ -1,8 +1,8 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::HeldCallback;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_ui_kit::{UISlider, UIView};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 /// Set the value of an existing UISlider widget.
@@ -25,10 +25,10 @@ pub fn create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
         let _: () = msg_send![&*slider, setContinuous: true];
         let _: () = msg_send![&*slider, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         on_event(&slider, event::VALUE_CHANGED, move |slider| {
             let value: f32 = unsafe { msg_send![slider, value] };
-            changed.call("slider onChange", Some(value as f64));
+            changed.call(|| value as f64);
         });
 
         let view: Retained<UIView> = Retained::cast_unchecked(slider);

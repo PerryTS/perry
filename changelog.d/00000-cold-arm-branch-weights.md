@@ -1,0 +1,1 @@
+Changed: a conditional branch into a slow arm the code generator creates itself (a guard miss, a generic fallback, a cold or deopt path) carries `!prof` branch weights 2000:1 marking that arm unlikely, so LLVM's block placement, register allocation and the frame-home price no longer weigh such an arm as if it ran half the time.

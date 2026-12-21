@@ -141,6 +141,12 @@ pub struct ModuleDispatchFacts {
     /// from the whole-program facts; false (keep the iterator mode) when
     /// never installed.
     array_record_protocol_dead: bool,
+    /// Locals some function or class body of the module writes
+    /// (`spec_abi_sites::locals_written_by_functions`). `None` when never
+    /// computed: every module binding then counts as written.
+    written_by_functions: Option<HashSet<u32>>,
+    /// The module globals among them, selected at the first question.
+    globals_written: std::sync::OnceLock<HashSet<u32>>,
 }
 
 #[derive(Debug, Clone)]
@@ -168,11 +174,29 @@ impl Default for ModuleDispatchFacts {
             ocreate_bindings: HashMap::new(),
             buffer_exposure: None,
             array_record_protocol_dead: false,
+            written_by_functions: None,
+            globals_written: Default::default(),
         }
     }
 }
 
 impl ModuleDispatchFacts {
+    /// The module bindings a body other than the top level writes. An
+    /// analysis that judges a binding by the writes of one body must not
+    /// judge these.
+    pub(crate) fn globals_written_by_functions(
+        &self,
+        module_globals: &HashMap<u32, String>,
+    ) -> &HashSet<u32> {
+        self.globals_written.get_or_init(|| {
+            let mut ids: HashSet<u32> = module_globals.keys().copied().collect();
+            if let Some(written) = &self.written_by_functions {
+                ids.retain(|id| written.contains(id));
+            }
+            ids
+        })
+    }
+
     /// True when no use of binding `id` can reach its array's `.buffer`, so
     /// nothing can rebind its storage or detach it. Fail safe: false when the
     /// module was never scanned.
@@ -559,6 +583,8 @@ pub fn collect_module_dispatch_facts_with(
             native_member_calls,
         )),
         array_record_protocol_dead: false,
+        written_by_functions: Some(super::spec_abi_sites::locals_written_by_functions(hir)),
+        globals_written: Default::default(),
     };
 
     // #7139: resolve the CommonJS wrap's `exports` / `require` scaffolding
@@ -1174,6 +1200,8 @@ mod tests {
             ocreate_bindings: HashMap::new(),
             buffer_exposure: None,
             array_record_protocol_dead: false,
+            written_by_functions: Some(HashSet::new()),
+            globals_written: Default::default(),
         }
     }
 

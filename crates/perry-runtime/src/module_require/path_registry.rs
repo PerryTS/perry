@@ -1679,7 +1679,7 @@ impl PathModuleRegistry {
         for (key, &record) in &state.named {
             push(key.clone(), record);
         }
-        v.sort_by(|a, b| a.0.cmp(&b.0));
+        crate::cold_sort::sort_by(&mut v, |a, b| a.0.cmp(&b.0));
         v
     }
 }

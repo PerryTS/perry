@@ -33,6 +33,8 @@ pub(crate) struct ImportedCallee {
     pub symbol: String,
     /// The symbol is a variable export's value getter.
     pub is_var: bool,
+    /// A namespace receiver fact for a variable export proves a const closure.
+    known_closure: bool,
     /// What the `imported_func_*` tables file the callee's signature under.
     signature_key: String,
     /// What the callee does with the namespace it is called on; `None` when
@@ -46,6 +48,7 @@ impl ImportedCallee {
         ImportedCallee {
             symbol,
             is_var: ctx.imported_vars.contains(name),
+            known_closure: false,
             signature_key: name.to_string(),
             receiver: None,
         }
@@ -73,7 +76,8 @@ impl ImportedCallee {
             .imported_vars
             .contains(&crate::namespace_member_var_key(namespace, member));
         let scoped_key = crate::namespace_member_func_key(namespace, member);
-        let receiver = match ctx.imported_func_receivers.get(&scoped_key) {
+        let receiver_fact = ctx.imported_func_receivers.get(&scoped_key);
+        let receiver = match receiver_fact {
             Some(ExportReceiver::Ignored) => None,
             Some(used) => Some(*used),
             // A variable export holds whatever its module put there. A symbol
@@ -83,6 +87,7 @@ impl ImportedCallee {
         Some(ImportedCallee {
             symbol: crate::symbol_names::function(source_prefix, origin_suffix),
             is_var,
+            known_closure: receiver_fact.is_some(),
             signature_key: if ctx.imported_func_param_counts.contains_key(&scoped_key) {
                 scoped_key
             } else {
@@ -185,7 +190,13 @@ fn call_variable_export(
         },
         |ctx, closure_box| {
             let this = receiver_bits(ctx, receiver_group, receiver)?;
-            let closure_handle = unbox_to_i64(ctx.block(), closure_box);
+            // The getter can return a primitive. Check the boxed value after
+            // evaluating the arguments, before its payload can reach a header read.
+            let closure_handle = if callee.known_closure {
+                unbox_to_i64(ctx.block(), closure_box)
+            } else {
+                crate::expr::ic_fast_split::emit_checked_callee_unbox(ctx, closure_box)
+            };
             Ok(super::emit_closure_handle_call_this(
                 ctx,
                 &closure_handle,

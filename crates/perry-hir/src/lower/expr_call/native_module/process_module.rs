@@ -29,7 +29,7 @@ pub(super) fn try_process_module_methods(
             || ctx.lookup_builtin_module_alias(obj_name) == Some("process")
             || matches!(
                 ctx.lookup_native_module(obj_name),
-                Some(("process", _)) | Some(("process.namespace", _))
+                Some(("process" | "process.namespace", None))
             ));
     if is_process_ref {
         if let ast::MemberProp::Ident(method_ident) = &member.prop {

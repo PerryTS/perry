@@ -319,8 +319,9 @@ pub(super) fn lower_for_of_stmt(
                 match &decl.name {
                     ast::Pat::Ident(ident) => {
                         let name = ident.id.sym.to_string();
-                        let id = ctx.define_local_spanned(
-                            name.clone(),
+                        let id = ctx.define_head_binding(
+                            var_decl.kind == ast::VarDeclKind::Var,
+                            &name,
                             item_hir_type.clone(),
                             ident.id.span,
                         );
@@ -345,25 +346,43 @@ pub(super) fn lower_for_of_stmt(
                                     } else {
                                         Type::Any
                                     };
-                                    let id =
-                                        ctx.define_local_spanned(name.clone(), ty, ident.id.span);
+                                    let id = ctx.define_head_binding(
+                                        var_decl.kind == ast::VarDeclKind::Var,
+                                        &name,
+                                        ty,
+                                        ident.id.span,
+                                    );
                                     ids.push((name, id));
                                 }
                             }
                         } else {
-                            collect_for_of_pattern_leaves(ctx, &decl.name, &mut ids);
+                            crate::lower::collect_head_pattern_leaves(
+                                ctx,
+                                &decl.name,
+                                var_decl.kind == ast::VarDeclKind::Var,
+                                &mut ids,
+                            );
                         }
                         ids
                     }
                     ast::Pat::Object(_) => {
                         let mut ids = Vec::new();
-                        collect_for_of_pattern_leaves(ctx, &decl.name, &mut ids);
+                        crate::lower::collect_head_pattern_leaves(
+                            ctx,
+                            &decl.name,
+                            var_decl.kind == ast::VarDeclKind::Var,
+                            &mut ids,
+                        );
                         ids
                     }
                     _ => {
                         let name = get_binding_name(&decl.name)?;
-                        let id =
-                            ctx.define_local_spanned(name.clone(), Type::Any, decl.name.span());
+                        let id = ctx.define_head_binding(
+                            var_decl.kind == ast::VarDeclKind::Var,
+                            &name,
+                            Type::Any,
+                            decl.name.span(),
+                        );
                         vec![(name, id)]
                     }
                 }
@@ -464,7 +483,7 @@ pub(super) fn lower_for_of_stmt(
                             id,
                             name,
                             ty: item_hir_type.clone(),
-                            mutable: false,
+                            mutable: ctx.var_hoisted_ids.contains(&id),
                             init: Some(init),
                         }]
                     }
@@ -513,7 +532,7 @@ pub(super) fn lower_for_of_stmt(
                                     id,
                                     name,
                                     ty,
-                                    mutable: false,
+                                    mutable: ctx.var_hoisted_ids.contains(&id),
                                     init: Some(init),
                                 });
                             }
@@ -557,7 +576,7 @@ pub(super) fn lower_for_of_stmt(
                             id,
                             name,
                             ty: Type::Any,
-                            mutable: false,
+                            mutable: ctx.var_hoisted_ids.contains(&id),
                             init: Some(lazy_or_index_elem(
                                 use_lazy_iter,
                                 arr_id,
@@ -605,7 +624,7 @@ pub(super) fn lower_for_of_stmt(
                 id,
                 name: format!("__forof_value_{id}"),
                 ty: Type::Any,
-                mutable: false,
+                mutable: ctx.var_hoisted_ids.contains(&id),
                 init: Some(Expr::LocalGet(result_id)),
             });
             guarded_stmts.extend(binding_stmts);

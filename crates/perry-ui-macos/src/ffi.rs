@@ -1,37 +1,19 @@
 //! Canonical `extern "C"` declarations shared across this crate.
 //!
-//! These symbols were previously re-declared per-file with divergent signatures,
-//! triggering ~44 `clashing_extern_declarations` warnings — and, for
-//! `js_string_from_bytes`, a real ABI mismatch (`len: i64` vs the runtime's
-//! `len: u32`) that only worked by register luck. Declare each exactly once here,
-//! matching perry-runtime's real ABI (or the system ABI for objc),
-//! and have every call site `use crate::ffi::*`.
+//! Each is declared once, with the signature of its definition.
 
 use std::ffi::c_void;
-
-use perry_ffi::StringHeader;
 
 // ---------------------------------------------------------------------------
 // perry-runtime symbols
 // ---------------------------------------------------------------------------
 
 unsafe extern "C" {
-    /// Canonical: perry-runtime `js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader`.
-    pub fn js_string_from_bytes(data: *const u8, len: u32) -> *mut StringHeader;
-
     /// Canonical: perry-runtime returns the array header pointer. Opaque here.
     pub fn js_array_push_f64(arr: *mut c_void, value: f64) -> *mut c_void;
 
     /// Canonical: perry-runtime `js_get_string_pointer_unified(value: f64) -> i64`.
     pub fn js_get_string_pointer_unified(value: f64) -> i64;
-
-    /// Canonical: perry-runtime `js_gc_pin_user_ptr(user_ptr: *mut u8)` — sets
-    /// `GC_FLAG_PINNED` on the allocation's header AND arms the copying
-    /// minor's young-pin latch (#7645). Call this instead of open-coding
-    /// `*(ptr - 8 + 1) |= 0x04`: a raw byte write pins the object without
-    /// telling the collector, which then relocates it out from under the
-    /// pointer we just returned to JS.
-    pub fn js_gc_pin_user_ptr(user_ptr: *mut u8);
 }
 
 // ---------------------------------------------------------------------------

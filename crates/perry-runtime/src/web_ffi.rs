@@ -18,8 +18,9 @@ use crate::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 use crate::promise::{js_promise_new, js_promise_reject, js_promise_resolve, Promise};
 use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, SHORT_STRING_MAX_LEN};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use table::IdTable;
 
+mod table;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -30,25 +31,31 @@ const MARK: &[u8] = "\u{FDD0}".as_bytes();
 
 #[derive(Default)]
 struct Functions {
-    /// Ids start at 1: the host calls id 0 to close a frame without calling anything.
-    last_id: i32,
     /// The ids given out by the copies in progress.
     fresh: Vec<i32>,
-    /// The closures handed out, by id, and the id of each closure by its bits.
-    live: HashMap<i32, f64>,
-    ids: HashMap<u64, i32>,
-    /// One frame of `this` and arguments per call in progress, innermost last.
+    /// The closures handed out, by id, and the id of each closure by its bits. Ids
+    /// start at 1: the host calls id 0 to close a frame without calling anything.
+    live: IdTable,
+    ids: crate::fast_hash::PtrHashMap<u64, i32>,
+    /// One frame of `this` and arguments per call in progress, innermost last. Each
+    /// keeps its own buffer, because [`call`] reads it in place while a nested call
+    /// pushes the next; a closed frame's buffer waits in `spare` for the next call.
     frames: Vec<Vec<f64>>,
+    spare: Vec<Vec<f64>>,
 }
+
+const MAX_FUNCTION_ID: u32 = i32::MAX as u32;
 
 #[derive(Default)]
 struct Pages {
     /// The `WeakRef` of each page object the program was given, by id.
-    live: HashMap<u32, f64>,
-    last_id: u32,
+    live: IdTable,
     /// The size of `live` that runs the next [`sweep`].
     sweep_at: usize,
 }
+
+// The shape every page object after the first is born in.
+crate::birth_memo!(static PAGE_BIRTH);
 
 /// What one page object is taken to cost the page, so holding many drives a collection.
 const PAGE_OBJECT_BYTES: usize = 1024;
@@ -62,6 +69,7 @@ crate::perry_thread_local! {
     static FUNCTIONS: RefCell<Functions> = RefCell::default();
     static PAGES: RefCell<Pages> = RefCell::default();
     static STATUS: Cell<i32> = const { Cell::new(0) };
+    static REGISTERED: Cell<bool> = const { Cell::new(false) };
 }
 
 // `perry-host.js` documents each reply. A page error is thrown into the program.
@@ -188,7 +196,7 @@ pub extern "C" fn perry_web_ffi_page_id(bits: u64) -> u32 {
 /// The program's object for the page object `id`, or `undefined` once it was collected.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_page_object(id: u32) -> u64 {
-    let weak = PAGES.with(|pages| pages.borrow().live.get(&id).copied());
+    let weak = PAGES.with(|pages| pages.borrow().live.get(id));
     weak.map_or(crate::value::TAG_UNDEFINED, |weak| {
         crate::weakref::js_weakref_deref(weak).to_bits()
     })
@@ -200,17 +208,16 @@ pub extern "C" fn perry_web_ffi_page_object(id: u32) -> u64 {
 pub extern "C" fn perry_web_ffi_page_new() -> u64 {
     register();
     sweep();
-    let id = PAGES.with(|pages| {
-        let mut pages = pages.borrow_mut();
-        pages.last_id += 1;
-        pages.last_id
-    });
+    let Some(id) = PAGES.with(|pages| pages.borrow().live.next_id(u32::MAX)) else {
+        return crate::value::TAG_UNDEFINED;
+    };
     let scope = RuntimeHandleScope::new();
-    let object = native_payload::alloc(&PAGE_OBJECT, id, PAGE_OBJECT_BYTES, &[]);
+    let object = native_payload::alloc_memo(&PAGE_OBJECT, id, PAGE_OBJECT_BYTES, &PAGE_BIRTH);
     let object = scope.root_nanbox_f64(object);
     let weak = crate::weakref::js_weakref_new(object.get_nanbox_f64());
     let weak = js_nanbox_pointer(weak as i64);
-    PAGES.with(|pages| pages.borrow_mut().live.insert(id, weak));
+    let stored = PAGES.with(|pages| pages.borrow_mut().live.insert(weak, u32::MAX));
+    debug_assert_eq!(stored, Some(id));
     object.get_nanbox_u64()
 }
 
@@ -222,8 +229,8 @@ fn sweep() {
         if pages.live.len() < pages.sweep_at.max(MIN_SWEEP) {
             return;
         }
-        pages.live.retain(|&id, weak| {
-            let alive = !crate::weakref::weakref_is_cleared(*weak);
+        pages.live.retain(|id, weak| {
+            let alive = !crate::weakref::weakref_is_cleared(weak);
             if !alive {
                 unsafe { perry_page_release(id) };
             }
@@ -240,22 +247,22 @@ fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
         }
     });
     PAGES.with(|pages| {
-        for weak in pages.borrow_mut().live.values_mut() {
+        for weak in pages.borrow_mut().live.slots_mut() {
             visitor.visit_nanbox_f64_slot(weak);
         }
     });
     FUNCTIONS.with(|functions| {
         let functions = &mut *functions.borrow_mut();
         let mut moved = false;
-        for closure in functions.live.values_mut() {
+        for closure in functions.live.slots_mut() {
             moved |= visitor.visit_nanbox_f64_slot(closure);
         }
         if moved {
-            functions.ids = functions
-                .live
-                .iter()
-                .map(|(id, closure)| (closure.to_bits(), *id))
-                .collect();
+            functions.ids.clear();
+            let live = functions.live.iter();
+            functions
+                .ids
+                .extend(live.map(|(id, closure)| (closure.to_bits(), id as i32)));
         }
         for frame in &mut functions.frames {
             for word in frame {
@@ -265,8 +272,11 @@ fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
     });
 }
 
+/// Every crossing calls this; the registry is searched only on the first.
 fn register() {
-    crate::gc::gc_register_mutable_root_scanner_named_once("crate::web_ffi::scan", scan);
+    if !REGISTERED.with(|registered| registered.replace(true)) {
+        crate::gc::gc_register_mutable_root_scanner_named_once("crate::web_ffi::scan", scan);
+    }
 }
 
 extern "C" fn has_awaited() -> i32 {
@@ -339,6 +349,41 @@ pub unsafe extern "C-unwind" fn perry_web_ffi_text(bits: u64) -> u64 {
     json(value).unwrap_or_else(|thrown| crate::exception::throw_program_value(thrown))
 }
 
+/// The tape of `bits` ([`crate::json::ffi_tape`]) as `address << 32 | length`, or 0
+/// when it takes [`perry_web_ffi_text`]'s JSON instead.
+///
+/// # Safety
+/// `bits` must be a live value of this program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_web_ffi_tape(bits: u64) -> u64 {
+    let start = FUNCTIONS.with(|functions| functions.borrow().fresh.len());
+    gc::gc_suppress();
+    let written = TEXT.with(|text| {
+        let mut text = text.borrow_mut();
+        text.clear();
+        crate::json::ffi_tape::write_tape(bits, &mut text, &mut hand_out)
+            .then(|| (text.as_ptr() as u64) << 32 | text.len() as u64)
+    });
+    gc::gc_unsuppress();
+    let fresh = FUNCTIONS.with(|functions| functions.borrow_mut().fresh.split_off(start));
+    match written {
+        // The JSON that follows hands the same closures out again.
+        None => {
+            for id in fresh {
+                perry_web_ffi_release(id);
+            }
+            0
+        }
+        Some(packed) => {
+            if !fresh.is_empty() {
+                #[cfg(not(test))]
+                crate::event_pump::js_set_event_loop_host_driven(1);
+            }
+            packed
+        }
+    }
+}
+
 /// The held JSON of `value`, 0 when it has none, or what making it threw.
 fn json(value: f64) -> Result<u64, f64> {
     let start = FUNCTIONS.with(|functions| functions.borrow().fresh.len());
@@ -401,9 +446,7 @@ fn hand_out(callback: f64) -> Option<(i32, u32)> {
         if let Some(&id) = functions.ids.get(&callback.to_bits()) {
             return Some(id);
         }
-        let id = functions.last_id.checked_add(1)?;
-        functions.last_id = id;
-        functions.live.insert(id, callback);
+        let id = functions.live.insert(callback, MAX_FUNCTION_ID)? as i32;
         functions.ids.insert(callback.to_bits(), id);
         functions.fresh.push(id);
         Some(id)
@@ -416,7 +459,10 @@ fn hand_out(callback: f64) -> Option<(i32, u32)> {
 pub extern "C" fn perry_web_ffi_release(id: i32) -> i32 {
     FUNCTIONS.with(|functions| {
         let functions = &mut *functions.borrow_mut();
-        let Some(closure) = functions.live.remove(&id) else {
+        let Some(closure) = u32::try_from(id)
+            .ok()
+            .and_then(|id| functions.live.remove(id))
+        else {
             return 0;
         };
         functions.ids.remove(&closure.to_bits());
@@ -431,7 +477,8 @@ pub extern "C" fn perry_web_ffi_closure(id: i32) -> u64 {
 }
 
 fn closure(id: i32) -> Option<f64> {
-    FUNCTIONS.with(|functions| functions.borrow().live.get(&id).copied())
+    let id = u32::try_from(id).ok()?;
+    FUNCTIONS.with(|functions| functions.borrow().live.get(id))
 }
 
 /// Opens the frame of the next [`perry_web_ffi_call`]: its `this`, then its arguments,
@@ -439,7 +486,11 @@ fn closure(id: i32) -> Option<f64> {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_arguments() {
     register();
-    FUNCTIONS.with(|functions| functions.borrow_mut().frames.push(Vec::new()));
+    FUNCTIONS.with(|functions| {
+        let functions = &mut *functions.borrow_mut();
+        let frame = functions.spare.pop().unwrap_or_default();
+        functions.frames.push(frame);
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -459,7 +510,13 @@ pub extern "C" fn perry_web_ffi_argument(word: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_call(id: i32) -> u64 {
     let (status, word) = call(id);
-    FUNCTIONS.with(|functions| functions.borrow_mut().frames.pop());
+    FUNCTIONS.with(|functions| {
+        let functions = &mut *functions.borrow_mut();
+        if let Some(mut frame) = functions.frames.pop() {
+            frame.clear();
+            functions.spare.push(frame);
+        }
+    });
     STATUS.with(|cell| cell.set(status));
     word
 }
@@ -517,7 +574,7 @@ fn describe(error: f64) -> Vec<u8> {
             let error = error.get_nanbox_f64();
             let value = crate::value::js_get_property(error, key.as_ptr() as i64, key.len() as i64);
             let text = crate::value::js_jsvalue_to_string(value);
-            crate::string::string_as_str(text).to_owned()
+            crate::string::string_as_str(text).into_owned()
         })
         .unwrap_or_default();
         if index > 0 {
@@ -549,7 +606,7 @@ fn quote(text: &str, json: &mut Vec<u8>) {
 pub(crate) fn dispose() {
     FUNCTIONS.with(|functions| {
         let functions = &mut *functions.borrow_mut();
-        functions.live.clear();
+        functions.live.retire_all();
         functions.ids.clear();
     });
 }

@@ -22,7 +22,7 @@ fn b(v: bool) -> u8 {
 
 pub(crate) fn template_lines(t: &TemplateFacts) -> Vec<String> {
     let mut v = vec![format!(
-        "T {} kind={} class_id={} prefix_stable={} fixed_layout={} adds_keys={} birth=[{}] escape=\"{}\" hard=\"{}\" chain=\"{}\" statics=[{}]",
+        "T {} kind={} class_id={} prefix_stable={} fixed_layout={} adds_keys={} birth=[{}] late=[{}] deleted=[{}] escape=\"{}\" hard=\"{}\" chain=\"{}\" statics=[{}]",
         t.display,
         t.kind,
         t.class_id.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
@@ -30,6 +30,8 @@ pub(crate) fn template_lines(t: &TemplateFacts) -> Vec<String> {
         b(t.fixed_layout),
         t.adds_keys,
         t.birth_keys.join(","),
+        t.late_keys.join(","),
+        t.deleted.join(","),
         t.escape.clone().unwrap_or_default(),
         t.hard.clone().unwrap_or_default(),
         t.chain.clone().unwrap_or_default(),
@@ -111,6 +113,10 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     let mut out = String::new();
     out.push_str("# wpfacts v1\n");
     out.push_str(&format!(
+        "# PERRY_BS3_OWNER={}\n",
+        u8::from(perry_hir::bs3_owner())
+    ));
+    out.push_str(&format!(
         "# dynamic_code_reach {:?}\n",
         pf.dynamic_code_reach
     ));
@@ -121,7 +127,7 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     for (mi, bindings) in pf.bindings.iter().enumerate() {
         for (id, b) in &bindings.locals {
             if let Some(o) = &b.indexed_owner {
-                out.push_str(&format!("# indexed_owner module={mi} local={id} kind={} min_len={} exact_len={:?} allocations={:?}\n", o.kind, o.min_len, o.exact_len, o.allocations));
+                out.push_str(&format!("# indexed_owner module={mi} local={id} kind={} min_len={} exact_len={:?} fixed_len={:?} allocations={:?}\n", o.kind, o.min_len, o.exact_len, o.fixed_len, o.allocations));
             }
             // DESIGN-p4l1 §5.6: each binding the facts give `Arr`;
             // Value records: each one they give `Record`.
@@ -231,6 +237,16 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
         for (c, k, r) in &bindings.record_array_birth_fields {
             out.push_str(&format!(
                 "# record_array module={mi} birth-field={c}.{k} of={r}\n"
+            ));
+        }
+    }
+    // Rule R-SWITCH-TOTAL: each body whose `undefined` result the values
+    // of its `switch` discriminant decide.
+    for (mi, bindings) in pf.bindings.iter().enumerate() {
+        for (func, open) in &bindings.switch_totals {
+            out.push_str(&format!(
+                "# switch_total module={mi} func={func} open={}\n",
+                *open as u8
             ));
         }
     }

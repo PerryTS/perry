@@ -50,7 +50,7 @@ Perry maps UI widgets to GTK4 widgets:
 | ZStack | GtkOverlay |
 | ScrollView | GtkScrolledWindow |
 | Canvas | Cairo drawing |
-| NavigationStack | GtkStack |
+| NavigationStack | GtkOverlay |
 
 ## Linux-Specific APIs
 

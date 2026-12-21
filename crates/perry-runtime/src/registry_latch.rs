@@ -3,7 +3,7 @@
 //! The runtime answers "is this value special?" for several exotic kinds —
 //! `Symbol`, `Map`, `Set`, class prototypes — by consulting an address-keyed
 //! side table. (Typed arrays and the `Buffer` family need no latch: their brand is their
-//! GC type byte, #10694; only an asymmetric key's overriding brand is latched.) Those
+//! GC type byte, #10694.) Those
 //! probes sit on *generic* paths (property get/set, element access, `typeof`, coercion,
 //! `JSON.stringify`, console formatting, GC header reads), so a program pays for every
 //! kind it does not use, on every value it touches. Each probe costs at minimum a

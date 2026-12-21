@@ -47,9 +47,18 @@ impl<'a> Gen<'a> {
                 self.to_property_key(p);
                 // HasProperty on a Proxy runs its `has` trap.
                 let o = self.expr(fx, object);
-                let (key, idx) = match property.as_ref() {
-                    Expr::String(s) => (Key::Named(self.m.atom(s)), NO_NODE),
-                    _ => (Key::any(), p),
+                // Rule R-NUM-KEY: HasProperty's key is ToPropertyKey of the
+                // operand (ECMA-262 13.10.1 step 6, 7.1.19): a constant
+                // (a Number among them: its ToString, 6.1.6.1.20) names
+                // that one key.
+                let name = match property.as_ref() {
+                    Expr::String(s) => Some(s.clone()),
+                    _ if !self.m.numkey_sabotage => self.const_property_key(mi, property),
+                    _ => None,
+                };
+                let (key, idx) = match name {
+                    Some(s) => (Key::Named(self.m.atom(&s)), NO_NODE),
+                    None => (Key::any(), p),
                 };
                 // Rule R-IN: the result is what HasProperty may answer
                 // for the values of `o` (`Model::has_prop_result`).

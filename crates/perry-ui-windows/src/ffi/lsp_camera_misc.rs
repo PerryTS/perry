@@ -1,5 +1,4 @@
-// FFI: LSP bridge stubs, camera stubs (#191), cross-platform
-// toast + reactive setText stubs (Phase 2 v3.3).
+// FFI: LSP bridge stubs.
 
 // =============================================================================
 // LSP bridge stubs (not yet implemented on Windows)
@@ -29,20 +28,3 @@ pub extern "C" fn hone_lsp_stop(_handle: i64) {}
 // the real 2-arg `_setjmp` — and a leftover bare-`setjmp` reference failing
 // to link is the DESIRED loud failure, not something to paper over with a
 // stub that silently corrupts try/catch (always-0 return, no saved context).
-
-/// Copy a raw `*const StringHeader` (passed as i64) into owned storage.
-unsafe fn copy_string(ptr_val: i64) -> Option<String> {
-    if ptr_val == 0 {
-        return None;
-    }
-    Some(unsafe { perry_ffi::copy_string_from_raw(ptr_val as *const u8) })
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_show_toast(msg_ptr: i64) {
-    unsafe {
-        if let Some(message) = copy_string(msg_ptr) {
-            crate::widgets::toast::show_toast_handler(message.as_ptr(), message.len());
-        }
-    }
-}

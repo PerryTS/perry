@@ -179,7 +179,7 @@ pub(crate) fn collect(g: &Gen) -> Vec<String> {
             }
         };
         let bound = if let TokKind::Bound(b) = t {
-            let (target, this, args) = &m.bound[*b as usize];
+            let (target, this, args, _) = &m.bound[*b as usize];
             nodes.extend([target, this]);
             nodes.extend(args);
             let origin = m

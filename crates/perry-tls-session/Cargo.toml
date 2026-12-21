@@ -10,3 +10,10 @@ workspace = true
 
 [dependencies]
 turnloop-tls.workspace = true
+# The client provider (src/client.rs) is assembled from ring pieces directly:
+# its random source is ring's `SystemRandom`, its signature table names
+# webpki's ring algorithms, and its roots are the Mozilla set. All three are
+# the crates and versions rustls and turnloop-tls already link.
+ring = "0.17"
+webpki = { package = "rustls-webpki", version = "0.103", features = ["ring"] }
+webpki-roots = "1"

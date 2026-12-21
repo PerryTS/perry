@@ -72,15 +72,15 @@ pub(crate) fn to_unix_timestamp_or_throw(time_value: f64, arg_name: &str) -> f64
 /// (#2745). `Ok(())` on success.
 #[cfg(unix)]
 pub(crate) fn set_path_times_result(
-    path: &str,
+    path: &std::path::Path,
     atime: f64,
     mtime: f64,
     nofollow: bool,
 ) -> Result<(), crate::error::CoreError> {
     let c_path = match std::ffi::CString::new(
-        crate::agent_state::os_path_str(path)
-            .to_string_lossy()
-            .into_owned(),
+        crate::agent_state::os_path(path)
+            .as_os_str()
+            .as_encoded_bytes(),
     ) {
         Ok(s) => s,
         Err(_) => return Ok(()),
@@ -99,7 +99,7 @@ pub(crate) fn set_path_times_result(
             Err(crate::io_error::fs_error(
                 &std::io::Error::last_os_error(),
                 syscall,
-                path,
+                &path.to_string_lossy(),
             ))
         }
     }
@@ -121,7 +121,7 @@ pub(crate) unsafe fn js_fs_utimes_result(
     };
     #[cfg(unix)]
     {
-        set_path_times_result(&path, atime, mtime, nofollow)
+        set_path_times_result(path.as_path(), atime, mtime, nofollow)
     }
     #[cfg(not(unix))]
     {

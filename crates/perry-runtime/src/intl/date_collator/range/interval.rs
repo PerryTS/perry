@@ -72,9 +72,8 @@ pub(super) fn range_parts(
     px: &[Part],
     py: &[Part],
 ) -> Vec<RangePart> {
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
-    // The calendar the endpoint parts are written in, which is the locale's:
-    // a `calendar` option outside the locale does not reach the single format.
+    let locale = super::super::dtf_format_locale(obj);
+    // The calendar the endpoint parts are written in.
     let calendar = crate::intl::icu_dtf::default_calendar(&locale).unwrap_or("gregory");
     let chain = cldr::chain(&locale);
     let hour_cycle = get_string_field(obj, KEY_HOUR_CYCLE);
@@ -109,7 +108,7 @@ pub(super) fn range_parts(
     let fallback = |a: &[Part], b: &[Part]| merge_literals(fill_fallback(fallback_pattern, a, b));
     let single = || tagged(px.iter().cloned(), "shared");
 
-    let separator = time_zone_name_suffix(obj, temporal_kind).map(|(literal, _)| literal);
+    let separator = time_zone_name_suffix(obj, x, temporal_kind).map(|(literal, _)| literal);
     let (px, py) = (
         &split_zone_literal(px, separator),
         &split_zone_literal(py, separator),

@@ -1,0 +1,1 @@
+- **perry-ui: the #17269 pointer thread-locals are recorded as cold, and its files are rustfmt-clean.** No behaviour change.

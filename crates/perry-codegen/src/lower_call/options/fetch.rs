@@ -1,5 +1,5 @@
 //! Web Fetch API family lowering: Response / Headers / Request method
-//! calls + property getters, plus axios / blob / readable_stream.
+//! calls + property getters, plus axios / readable_stream.
 //!
 //! Extracted from `lower_call.rs` (#1099, part of #1097) — pure move,
 //! no behavior change. Called before the generic
@@ -156,7 +156,7 @@ fn lower_fetch_native_method_unguarded(
             "get" => ("js_headers_get", 1, false),
             "has" => ("js_headers_has", 1, false),
             "delete" => ("js_headers_delete", 1, true),
-            "forEach" => ("js_headers_for_each", 1, true),
+            "forEach" => ("js_headers_for_each", 2, true),
             "getSetCookie" => ("js_headers_get_set_cookie", 0, false),
             // `keys()` / `values()` / `entries()` return arrays sorted by
             // header name (WHATWG Fetch); the arrays are themselves
@@ -529,60 +529,24 @@ fn lower_fetch_native_method_unguarded(
                 arg_group.release(ctx);
                 return Ok(result);
             }
-            "delete" => {
-                let key_ptr = if args.is_empty() {
-                    "0".to_string()
+            "delete" | "get" | "has" | "getAll" => {
+                // The name reaches the runtime boxed: its ToString (a
+                // `toString()` of an object is program code) runs there.
+                let name = if args.is_empty() {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 } else {
-                    get_raw_string_ptr(ctx, &args[0])?
+                    lower_expr(ctx, &args[0])?
                 };
-                ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_delete",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            "get" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(f64::from_bits(
-                        crate::nanbox::TAG_NULL,
-                    ))));
-                }
-                let key_ptr = get_raw_string_ptr(ctx, &args[0])?;
-                let value = ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_get",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
+                let runtime_fn = match method {
+                    "delete" => "js_form_data_delete",
+                    "get" => "js_form_data_get",
+                    "has" => "js_form_data_has",
+                    _ => "js_form_data_get_all",
+                };
+                let value =
+                    ctx.block()
+                        .call(DOUBLE, runtime_fn, &[(DOUBLE, &handle), (DOUBLE, &name)]);
                 return Ok(Some(value));
-            }
-            "has" => {
-                let key_ptr = if args.is_empty() {
-                    "0".to_string()
-                } else {
-                    get_raw_string_ptr(ctx, &args[0])?
-                };
-                let value = ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_has",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(value));
-            }
-            "getAll" => {
-                let key_ptr = if args.is_empty() {
-                    "0".to_string()
-                } else {
-                    get_raw_string_ptr(ctx, &args[0])?
-                };
-                let arr = ctx.block().call(
-                    DOUBLE,
-                    "js_form_data_get_all",
-                    &[(DOUBLE, &handle), (I64, &key_ptr)],
-                );
-                return Ok(Some(arr));
             }
             "entries" => {
                 let arr = ctx
@@ -603,119 +567,26 @@ fn lower_fetch_native_method_unguarded(
                 return Ok(Some(arr));
             }
             "forEach" => {
-                if args.is_empty() {
-                    return Ok(Some(double_literal(f64::from_bits(
-                        crate::nanbox::TAG_UNDEFINED,
-                    ))));
-                }
-                let cb = lower_expr(ctx, &args[0])?;
+                // `form.forEach(callback, thisArg)`: the runtime calls the
+                // callback with `thisArg` as `this`; a missing callback throws.
+                let (arg_values, arg_group) =
+                    crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let callback = arg_values
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| undefined.clone());
+                let this_arg = arg_values
+                    .get(1)
+                    .cloned()
+                    .unwrap_or_else(|| undefined.clone());
                 ctx.block().call(
                     DOUBLE,
                     "js_form_data_for_each",
-                    &[(DOUBLE, &handle), (DOUBLE, &cb)],
+                    &[(DOUBLE, &handle), (DOUBLE, &callback), (DOUBLE, &this_arg)],
                 );
-                return Ok(Some(double_literal(f64::from_bits(
-                    crate::nanbox::TAG_UNDEFINED,
-                ))));
-            }
-            _ => return Ok(None),
-        }
-    }
-
-    // ── Blob instance methods + property getters (issue #234) ──
-    // The receiver is a numeric Blob handle (registry id) carried as f64,
-    // mirroring the Response handle ABI. Locals are tagged blob::Blob via
-    // `register_native_instance` in `destructuring.rs`.
-    if module == "blob" {
-        let recv_handle = lower_expr(ctx, recv)?;
-        match method {
-            "size" => {
-                let blk = ctx.block();
-                let n = blk.call(DOUBLE, "js_blob_size", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(n));
-            }
-            "type" => {
-                let str_ptr = ctx
-                    .block()
-                    .call(I64, "js_blob_type", &[(DOUBLE, &recv_handle)]);
-                let blk = ctx.block();
-                return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
-            }
-            "arrayBuffer" => {
-                let blk = ctx.block();
-                let promise = blk.call(I64, "js_blob_array_buffer", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
-            }
-            "bytes" => {
-                let blk = ctx.block();
-                let promise = blk.call(I64, "js_blob_bytes", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
-            }
-            "text" => {
-                let blk = ctx.block();
-                let promise = blk.call(I64, "js_blob_text", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(nanbox_pointer_inline(blk, &promise)));
-            }
-            "slice" => {
-                // slice(start?, end?, type?) — missing numeric args use
-                // canonical f64::NAN as sentinel; missing type uses null
-                // pointer (0). Runtime `js_blob_slice` checks `is_nan()`
-                // / `type_ptr.is_null()` to apply WHATWG defaults
-                // (start=0, end=len, type="").
-                let (arg_values, arg_group) =
-                    crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
-                let start = if !args.is_empty() {
-                    arg_values[0].clone()
-                } else {
-                    double_literal(f64::NAN)
-                };
-                let end = if args.len() >= 2 {
-                    arg_values[1].clone()
-                } else {
-                    double_literal(f64::NAN)
-                };
-                let type_ptr = if args.len() >= 3 {
-                    crate::lower_call::raw_string_ptr_of(ctx, &arg_values[2])
-                } else {
-                    "0".to_string()
-                };
-                let new_handle = ctx.block().call(
-                    DOUBLE,
-                    "js_blob_slice",
-                    &[
-                        (DOUBLE, &recv_handle),
-                        (DOUBLE, &start),
-                        (DOUBLE, &end),
-                        (I64, &type_ptr),
-                    ],
-                );
-                let result = Some(new_handle);
                 arg_group.release(ctx);
-                return Ok(result);
-            }
-            // Issue #237: blob.stream() — returns ReadableStream over the
-            // blob's bytes. Single-chunk; closes after one read.
-            "stream" => {
-                let h = ctx
-                    .block()
-                    .call(DOUBLE, "js_blob_stream", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(h));
-            }
-            // Issue #1211: File-specific properties.  Plain Blob handles
-            // resolve `name` to the empty string and `lastModified` to 0,
-            // which matches Node's behavior for non-File Blobs (no
-            // ambiguity from sharing the registry).
-            "name" => {
-                let str_ptr = ctx
-                    .block()
-                    .call(I64, "js_file_name", &[(DOUBLE, &recv_handle)]);
-                let blk = ctx.block();
-                return Ok(Some(nanbox_string_inline(blk, &str_ptr)));
-            }
-            "lastModified" => {
-                let blk = ctx.block();
-                let n = blk.call(DOUBLE, "js_file_last_modified", &[(DOUBLE, &recv_handle)]);
-                return Ok(Some(n));
+                return Ok(Some(undefined));
             }
             _ => return Ok(None),
         }

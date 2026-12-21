@@ -189,9 +189,12 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // RequireObjectCoercible(base): `null[i]` / `undefined[i]` throw a
     // TypeError rather than returning undefined (test262
     // compound-assignment / prefix-increment null-base cases). Mirrors the
-    // codegen-side guard on the by-name fallback in index_get.rs.
+    // codegen-side guard on the by-name fallback in index_get.rs. Node's
+    // wording names the base and the key.
     if bits == TAG_UNDEFINED || bits == TAG_NULL {
-        crate::object::has_own_helpers::throw_to_object_nullish_type_error();
+        return crate::object::property_ops::put_value::throw_nullish_base_access(
+            bits, index, false,
+        );
     }
     // Property access on a Symbol primitive operates on a temporary boxed
     // receiver so inherited Symbol.prototype properties/accessors participate
@@ -689,6 +692,15 @@ crate::cteval!(pure);
 /// the historical sloppy-assignment behavior.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, strict: i32) -> f64 {
+    // PutValue on a `null` / `undefined` base throws in strict and sloppy
+    // code alike (ToObject, 7.1.18), after the key and the value were
+    // evaluated (the caller did that).
+    let bits = obj.to_bits();
+    if bits == TAG_UNDEFINED || bits == TAG_NULL {
+        return crate::object::property_ops::put_value::throw_nullish_base_access(
+            bits, index, true,
+        );
+    }
     #[cfg(feature = "native-host-objects")]
     if let Some(result) = crate::object::host_mutation::assign(obj, index, value, obj, strict != 0)
     {
@@ -802,10 +814,9 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     let raw_ptr = if jsval.is_pointer() {
         (bits & POINTER_MASK) as usize
     } else {
-        // A primitive receiver: the store has no effect. A word whose top
-        // 16 bits are clear is a Number (a denormal, or +0), never a raw
-        // object pointer, whether or not its bits equal a live address.
-        return value;
+        // PutValue owns ToObject for nullish bases and assignment
+        // strictness for other primitives, including +0 and denormals.
+        return crate::proxy::js_put_value_set(obj, index, value, obj, strict);
     };
     if raw_ptr < crate::gc::GC_HEADER_SIZE + 0x1000 {
         return value;
@@ -1001,30 +1012,9 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     crate::proxy::js_put_value_set(target, index, value, target, strict)
 }
 
-/// Check if a value should trigger a destructuring default.
-/// Returns 1 if the value is TAG_UNDEFINED, or a bare IEEE NaN (e.g., from
-/// out-of-bounds array read), 0 otherwise. All other NaN-boxed values
-/// (strings, pointers, booleans, etc.) return 0 because their NaN payload
-/// does not match NaN or TAG_UNDEFINED exactly.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
-    let bits = value.to_bits();
-    // TAG_UNDEFINED = 0x7FFC_0000_0000_0001
-    if bits == 0x7FFC_0000_0000_0001 {
-        return 1;
-    }
-    // Bare IEEE NaN (0.0/0.0) — produced by OOB array reads
-    // Canonical NaN is 0x7FF8_0000_0000_0000 on most platforms
-    if bits == 0x7FF8_0000_0000_0000 {
-        return 1;
-    }
-    0
-}
-
 // --- #1561: force-keep the dynamic-index FFI exports under LTO ---
 //
-// `js_dyn_index_get` / `js_dyn_index_set` / `js_dyn_index_set_strict` /
-// `js_is_undefined_or_bare_nan`
+// `js_dyn_index_get` / `js_dyn_index_set` / `js_dyn_index_set_strict`
 // are `#[unsafe(no_mangle)] pub extern "C"`, but they have **zero internal Rust
 // callers** — they are only ever invoked from generated LLVM IR (codegen
 // emits the calls in `perry-codegen/src/expr/index_get.rs` and
@@ -1052,9 +1042,6 @@ static KEEP_JS_DYN_INDEX_SET: extern "C" fn(f64, f64, f64) -> f64 = js_dyn_index
 #[used(compiler)]
 static KEEP_JS_DYN_INDEX_SET_STRICT: extern "C" fn(f64, f64, f64, i32) -> f64 =
     js_dyn_index_set_strict;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_IS_UNDEFINED_OR_BARE_NAN: extern "C" fn(f64) -> i32 = js_is_undefined_or_bare_nan;
 
 #[cfg(test)]
 #[path = "dyn_index_collection_tag_tests.rs"]

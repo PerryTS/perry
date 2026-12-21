@@ -84,18 +84,9 @@ pub(crate) fn collect(
         }
         return;
     }
-    // A summary instance's copy of a node -> the node, and back.
-    let mut orig_of: FxHashMap<NodeId, NodeId> = FxHashMap::default();
-    let mut copies: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            orig_of.insert(copy, orig);
-            copies.entry(orig).or_default().push(copy);
-        });
-    }
     // The local a receiver node was read from, when it was read from one.
     let name = |recv: NodeId| -> NodeId {
-        let recv = orig_of.get(&recv).copied().unwrap_or(recv);
+        let recv = g.copies.orig(recv).unwrap_or(recv);
         m.name_of.get(&recv).copied().unwrap_or(recv)
     };
     let mut events: FxHashMap<Tok, Vec<Event>> = FxHashMap::default();
@@ -104,7 +95,7 @@ pub(crate) fn collect(
             // A storeless rule (`pop`) of a summary instance's copy of its
             // receiver: the site is the receiver's (`len_index_sites`).
             (u32::MAX, false) if recv != NO_NODE => {
-                let orig = orig_of.get(&recv).copied().unwrap_or(recv);
+                let orig = g.copies.orig(recv).unwrap_or(recv);
                 match m.len_index_sites.get(&orig) {
                     Some(&site) => (site_fn(m, site), recv),
                     // An index store's own rule (`Cons::LenIndex` beside
@@ -154,7 +145,7 @@ pub(crate) fn collect(
                 continue;
             }
             let mut toks = m.nodes[n as usize].pts.to_sorted();
-            for &c in copies.get(&n).into_iter().flatten() {
+            for &c in g.copies.of(n) {
                 if let Some(node) = m.nodes.get(c as usize) {
                     node.pts.sorted_into(&mut toks);
                 }

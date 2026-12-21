@@ -212,7 +212,7 @@ impl<'a> FuncEmitCtx<'a> {
             }
 
             // --- Error ---
-            Expr::ErrorNew(msg) => {
+            Expr::ErrorNew(msg, _) => {
                 if let Some(m) = msg {
                     self.emit_expr(func, m);
                 } else {
@@ -234,7 +234,9 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_store_arg(func, 0, err);
                 self.emit_memcall(func, "error_message", 1);
             }
-            Expr::ErrorNewWithCause { message, cause: _ } => {
+            Expr::ErrorNewWithCause {
+                message, cause: _, ..
+            } => {
                 // WASM stub: ignores cause, falls back to plain Error
                 self.emit_frame_begin(func, 1);
                 self.emit_store_arg(func, 0, message);
@@ -244,18 +246,20 @@ impl<'a> FuncEmitCtx<'a> {
                 kind,
                 message,
                 options: _,
+                ..
             } => {
                 // WASM stub: ignores options/cause
                 self.emit_error_new_kind(func, *kind, message);
             }
-            Expr::TypeErrorNew(msg) => self.emit_error_new_kind(func, 1, msg),
-            Expr::RangeErrorNew(msg) => self.emit_error_new_kind(func, 2, msg),
-            Expr::ReferenceErrorNew(msg) => self.emit_error_new_kind(func, 3, msg),
-            Expr::SyntaxErrorNew(msg) => self.emit_error_new_kind(func, 4, msg),
+            Expr::TypeErrorNew(msg, _) => self.emit_error_new_kind(func, 1, msg),
+            Expr::RangeErrorNew(msg, _) => self.emit_error_new_kind(func, 2, msg),
+            Expr::ReferenceErrorNew(msg, _) => self.emit_error_new_kind(func, 3, msg),
+            Expr::SyntaxErrorNew(msg, _) => self.emit_error_new_kind(func, 4, msg),
             Expr::AggregateErrorNew {
                 errors: _,
                 message,
                 options: _,
+                ..
             } => {
                 // WASM stub: alias to error_new (drops errors array)
                 self.emit_frame_begin(func, 1);

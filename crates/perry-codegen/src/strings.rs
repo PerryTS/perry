@@ -35,6 +35,10 @@ pub struct StringPool {
     /// Module-wide names for TDZ-capable bindings, including outer bindings
     /// read from closure bodies. Kept separately from per-function aliases.
     pub(crate) tdz_binding_names: HashMap<u32, String>,
+    /// Every binding whose cell a `PreallocateTdzBoxes` seeds with the
+    /// dead-zone sentinel (`codegen::tdz_names`). Only these cells can hold
+    /// it; a read of any other cell needs no dead-zone test.
+    pub(crate) tdz_seeded: std::collections::HashSet<u32>,
     /// #5247: source-location context for the dynamic call-dispatch throw
     /// path. Set once per module after construction (only when the CLI
     /// `--debug-symbols` flag is on). `None` in the default build so codegen
@@ -107,6 +111,7 @@ impl StringPool {
             interned: HashMap::new(),
             entries: Vec::new(),
             tdz_binding_names: HashMap::new(),
+            tdz_seeded: std::collections::HashSet::new(),
             debug_location_ctx: None,
             debug_source_line_offset: 0,
             pending_call_offset: std::cell::Cell::new(0),
@@ -641,6 +646,7 @@ pub(crate) struct CallableStringConfig {
     prefix: String,
     callback: String,
     tdz: HashMap<u32, String>,
+    tdz_seeded: std::collections::HashSet<u32>,
     debug: Option<(String, String)>,
     line_offset: u32,
 }
@@ -651,6 +657,7 @@ impl StringPool {
             prefix: self.module_prefix.clone(),
             callback: self.thread_literal_callback_prefix.clone(),
             tdz: self.tdz_binding_names.clone(),
+            tdz_seeded: self.tdz_seeded.clone(),
             debug: self.debug_location_ctx.clone(),
             line_offset: self.debug_source_line_offset,
         }
@@ -683,6 +690,7 @@ impl CallableStringConfig {
         pool.image_literals = self.image_literals;
         pool.thread_literal_callback_prefix = self.callback.clone();
         pool.tdz_binding_names = self.tdz.clone();
+        pool.tdz_seeded = self.tdz_seeded.clone();
         pool.debug_location_ctx = self.debug.clone();
         pool.debug_source_line_offset = self.line_offset;
         pool

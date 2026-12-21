@@ -22,6 +22,16 @@ default = ["perry-stdlib/default"]
 
 [dependencies]
 perry-stdlib = { path = "../perry-stdlib", default-features = false }
+# The wrappers of the Node builtins (and bcrypt, which perry-stdlib itself
+# uses) are part of this archive. A staticlib is one final LTO, which makes the
+# statics of every crate in it private, so a wrapper in an archive of its own
+# gets a second copy of the state it shares with the stdlib. Each wrapper stays
+# a separate archive member; a program that routes none of them links none.
+perry-ext-bcrypt.workspace = true
+perry-ext-http.workspace = true
+perry-ext-net.workspace = true
+perry-ext-ws.workspace = true
+perry-ext-zlib.workspace = true
 
 # Android links this archive next to libperry_ui_android.a, which bundles its
 # own perry-runtime with the RegExp / Temporal / URL engines. Both copies must

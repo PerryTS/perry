@@ -189,12 +189,11 @@ pub(in crate::stmt::loops) fn collect_counter_indexed_views(
             Expr::IndexGet { object, index, .. }
             | Expr::RegionOut { object, index, .. }
             | Expr::IndexSet { object, index, .. } => Some((object.as_ref(), index.as_ref())),
-            Expr::Uint8ArrayGet { array, index } | Expr::Uint8ArraySet { array, index, .. } => {
+            Expr::Uint8ArrayGet { array, index, .. } | Expr::Uint8ArraySet { array, index, .. } => {
                 Some((array.as_ref(), index.as_ref()))
             }
-            Expr::BufferIndexGet { buffer, index } | Expr::BufferIndexSet { buffer, index, .. } => {
-                Some((buffer.as_ref(), index.as_ref()))
-            }
+            Expr::BufferIndexGet { buffer, index, .. }
+            | Expr::BufferIndexSet { buffer, index, .. } => Some((buffer.as_ref(), index.as_ref())),
             _ => None,
         };
         if let Some((Expr::LocalGet(view_id), index)) = access {
