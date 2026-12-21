@@ -1,7 +1,7 @@
 //! Links LLVM's wasm linker into `perry` (`src/embedded_wasm_ld.rs`) when the
 //! `target-wasi` feature is on and static `lldWasm` + `lldCommon` are found:
 //! in `$PERRY_LLD_DIR/{lib,include}`, else beside LLVM in
-//! `$LLVM_SYS_221_PREFIX`. Without them `perry` still builds and a
+//! `$LLVM_SYS_231_PREFIX`. Without them `perry` still builds and a
 //! `--target wasi --wasi-preview 1` link needs an external `wasm-ld`.
 
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 pub fn emit() {
     println!("cargo::rustc-check-cfg=cfg(perry_embedded_wasm_ld)");
     println!("cargo:rerun-if-env-changed=PERRY_LLD_DIR");
-    println!("cargo:rerun-if-env-changed=LLVM_SYS_221_PREFIX");
+    println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
     println!("cargo:rerun-if-changed=src/embedded_wasm_ld.cpp");
     if std::env::var_os("CARGO_FEATURE_TARGET_WASI").is_none() {
         return;
@@ -19,12 +19,12 @@ pub fn emit() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         return;
     }
-    let llvm = std::env::var_os("LLVM_SYS_221_PREFIX").map(PathBuf::from);
+    let llvm = std::env::var_os("LLVM_SYS_231_PREFIX").map(PathBuf::from);
     let Some(lld) = std::env::var_os("PERRY_LLD_DIR")
         .map(PathBuf::from)
         .or_else(|| llvm.clone())
     else {
-        println!("cargo:warning=no lld built in: set PERRY_LLD_DIR or LLVM_SYS_221_PREFIX");
+        println!("cargo:warning=no lld built in: set PERRY_LLD_DIR or LLVM_SYS_231_PREFIX");
         return;
     };
     let lib = lld.join("lib");

@@ -175,7 +175,7 @@ native-cli = []
 
 # Compile .ll -> .o through the LLVM C API in-process instead of a `clang -c`
 # subprocess. ON BY DEFAULT via perry-codegen's own default feature — Perry
-# links LLVM 22 statically and ships self-contained. See that crate's manifest
+# links LLVM 23 statically and ships self-contained. See that crate's manifest
 # for why this is load-bearing rather than an optimization.
 llvm-inprocess = ["perry-codegen/llvm-inprocess"]
 # Standalone WASI target (#11375). Off by default; see perry-codegen's manifest.

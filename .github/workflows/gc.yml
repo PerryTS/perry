@@ -145,7 +145,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo
         if: steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/cache
@@ -380,7 +380,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         if: steps.relevance.outputs.run == 'true'
         with:
@@ -608,7 +608,7 @@ jobs:
           node-version-file: .node-version
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Build compiler and static runtime (perry-dev profile)
         run: |
           set -euo pipefail
@@ -675,14 +675,14 @@ jobs:
           # a Mac. Anyone enabling this knob hits that; pin both here.
           exe=""
           if [ "$RUNNER_OS" = "macOS" ]; then
-            # Reuse setup-llvm22's checked >=22.1.5 pair, including on macOS.
-            llvm_bin="$LLVM_SYS_221_PREFIX/bin"
+            # Reuse setup-llvm23's checked >=23.1.0 pair, including on macOS.
+            llvm_bin="$LLVM_SYS_231_PREFIX/bin"
           elif [ "$RUNNER_OS" = "Windows" ]; then
             # windows-latest ships clang (the NSIS LLVM build) but NOT `opt`;
             # the matched pair comes from the official clang+llvm release
             # archive — one directory, so opt and clang cannot skew.
             exe=".exe"
-            llvm_ver=22.1.8
+            llvm_ver=23.1.7
             # Git Bash exposes RUNNER_TEMP as a native `D:\...` path. Convert
             # it before any Unix tool sees it: the runner's bsdtar still treats
             # `D:` as a remote host even when passed GNU tar's --force-local.
@@ -709,13 +709,13 @@ jobs:
             fi
             llvm_bin="$llvm_root/bin"
           else
-            # The setup-llvm22 action (uses: above) installs, co-locates, and
-            # verifies the matched LLVM 22 opt+clang pair under
-            # $LLVM_SYS_221_PREFIX. Consume that prefix directly — hand-rediscovery
+            # The setup-llvm23 action (uses: above) installs, co-locates, and
+            # verifies the matched LLVM 23 opt+clang pair under
+            # $LLVM_SYS_231_PREFIX. Consume that prefix directly — hand-rediscovery
             # could resolve an unversioned /usr/bin/opt and run RS4GC on the
             # distro's LLVM 18, a green gate on the wrong LLVM. The pair-check
             # below stays as the assertion.
-            llvm_bin="${LLVM_SYS_221_PREFIX:-/usr/lib/llvm-22}/bin"
+            llvm_bin="${LLVM_SYS_231_PREFIX:-/usr/lib/llvm-23}/bin"
           fi
           if [ ! -x "$llvm_bin/opt$exe" ] || [ ! -x "$llvm_bin/clang$exe" ]; then
             echo "::error::no matched opt+clang pair under $llvm_bin — RS4GC cannot run, and silently skipping it is exactly the gate that cannot fail"
@@ -943,9 +943,9 @@ jobs:
           # The runtime runs below require verifier and trace instruments.
           export PERRY_GC_INSTRUMENTS=1
           unset PERRY_LLVM_OPT PERRY_LLVM_CLANG
-          # Keep LLVM_SYS_221_PREFIX from setup-llvm22. The stock-toolchain
+          # Keep LLVM_SYS_231_PREFIX from setup-llvm23. The stock-toolchain
           # assertion removes the external opt/clang overrides; the in-process
-          # backend itself still has to link the LLVM 22 ABI used by llvm-sys.
+          # backend itself still has to link the LLVM 23 ABI used by llvm-sys.
           export RUSTFLAGS="-C force-unwind-tables=yes"
           cargo build-perry --profile perry-dev --features perry-codegen/llvm-inprocess
           scripts/gc_call_effects/sidecars.sh target/perry-dev
@@ -1104,7 +1104,7 @@ jobs:
         run: python3 scripts/gc_root_dominance_check.py --audit-immovable-sources
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
@@ -1271,7 +1271,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -1617,7 +1617,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: steps.relevance.outputs.run == 'true'
       - uses: ./.github/actions/perry-rust-cache
         if: steps.relevance.outputs.run == 'true'
@@ -1742,7 +1742,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: steps.relevance.outputs.run == 'true'
       - uses: ./.github/actions/perry-rust-cache
         if: steps.relevance.outputs.run == 'true'

@@ -34,8 +34,8 @@ def main():
     shutil.copy2(args.compiler, compiler)
     # Windows release compilers link the packaged LLVM C API dynamically.
     llvm = args.compiler.parent / "LLVM-C.dll"
-    if not llvm.exists() and os.environ.get("LLVM_SYS_221_PREFIX"):
-        llvm = Path(os.environ["LLVM_SYS_221_PREFIX"]) / "bin/LLVM-C.dll"
+    if not llvm.exists() and os.environ.get("LLVM_SYS_231_PREFIX"):
+        llvm = Path(os.environ["LLVM_SYS_231_PREFIX"]) / "bin/LLVM-C.dll"
     if sys.platform == "win32" and not llvm.is_file():
         raise SystemExit("The Windows release compiler requires its matching LLVM-C.dll")
     if llvm.exists():

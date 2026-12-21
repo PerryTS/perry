@@ -56,7 +56,7 @@ PRELOAD="$FIXED:$MAPS_SHIM:$STR_PLAIN"
 # padded run must show 0. IRDIFF_HEAD_LINK_PAD does the same for inputs placed before the runtime archive.
 LINKPAD=${IRDIFF_LINKPAD:-1}; LINKPAD_PY=$(dirname "$(readlink -f "$0")")/linkpad.py
 # minimal environment of both the compile and the run (same for both arms)
-ENVV=(PATH=/usr/lib/llvm-22/bin:/root/.cargo/bin:/usr/bin:/bin HOME="$HOME" LANG=C LC_ALL=C TZ=UTC LD_PRELOAD="$PRELOAD" PERRY_ALLOW_PERRY_FEATURES=1 TMPDIR="$OUT/tmp" NO_COLOR=1 PKG_BENCH_N=0 PKG_BENCH_WARM=0)
+ENVV=(PATH=/usr/lib/llvm-23/bin:/root/.cargo/bin:/usr/bin:/bin HOME="$HOME" LANG=C LC_ALL=C TZ=UTC LD_PRELOAD="$PRELOAD" PERRY_ALLOW_PERRY_FEATURES=1 TMPDIR="$OUT/tmp" NO_COLOR=1 PKG_BENCH_N=0 PKG_BENCH_WARM=0)
 
 # name|dir|source|args  (args are run as given; dir is the cwd of both compile and run)
 W=("hello|$SAMPLES|01-hello/main.ts|Perry"

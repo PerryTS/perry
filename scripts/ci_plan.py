@@ -530,7 +530,7 @@ def _self_test() -> int:
     check("Actions routing catalog is core", is_core("scripts/actions_catalog.json"))
     check("Actions router is core", is_core("scripts/actions_plan.py"))
     check("Actions topology audit is core", is_core("scripts/check_actions_topology.py"))
-    check("shared action change is core", is_core(".github/actions/setup-llvm22/action.yml"))
+    check("shared action change is core", is_core(".github/actions/setup-llvm23/action.yml"))
     check("other workflow change is not core", not is_core(".github/workflows/benchmark.yml"))
     check("nested .md is not core", not is_core("crates/perry/README.md"))
     check("AGENTS.md is core (lint doc-claim audits)", is_core("AGENTS.md"))
