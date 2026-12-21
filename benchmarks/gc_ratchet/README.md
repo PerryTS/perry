@@ -58,13 +58,14 @@ Each probe writes two streams:
 - **stderr** — `#gcmetric key=value` lines read from `process.memoryUsage()`
   after an explicit full `gc()`.
 
-Four metric families, measured on the pinned quiet host over 3 independent
+Five metric families, measured on the pinned quiet host over 3 independent
 sessions x 7 repeats (21 runs per probe), plus 5 traced runs per probe:
 
 | Family | Metrics | Observed spread | Gated in shared CI | Gated on pinned host |
 |---|---|---|---|---|
-| retention | `heap_used_bytes`, `heap_total_bytes` | **0.000%** | yes | yes |
-| GC accounting | `minor_cycles`, `step_cycles`, `copied_objects`, `copied_bytes`, `promoted_objects`, `promoted_bytes`, `freed_bytes` | **0.000%** | yes | yes |
+| retention | `heap_used_bytes` | **0.000%** | yes | yes |
+| capacity | `heap_total_bytes` | 1-2 MiB (nursery-sized) | no | no |
+| GC accounting | `minor_cycles`, `step_cycles`, `copied_objects`, `copied_bytes`, `promoted_objects`, `promoted_bytes`, `freed_bytes` | timing-dependent | no | no |
 | memory | `rss_bytes`, `peak_rss_bytes` | <=0.41% | no | yes |
 | timing | `wall_ms` | <=0.75% (medians) | **no** | yes |
 
@@ -194,6 +195,23 @@ PERRY_RUNTIME_DIR=target/release PERRY_NO_AUTO_OPTIMIZE=1 \
     --perry target/release/perry --node "$(command -v node)" \
     --output .bench-results/gc-ratchet-relocation.json
 ```
+
+## Why the GC counters and `heap_total_bytes` are informational (#17253)
+
+The nursery cap's fixed-cost dial (`retune_fixed_cost_scale` in
+`crates/perry-runtime/src/gc/tenuring.rs`) sizes Eden from the thread CPU time
+a minor costs against the mutator time between minors. One binary therefore
+collects at different points from run to run, and the arena reserves capacity
+to match: on a quiet macOS host probe 04 ran 22 minors in one traced run and 11
+in the next, and in CI `heap_total_bytes` varied by 1-2 MiB within the repeats
+of 7 of 14 probes. A bit-identity band cannot gate a timing-driven value, so
+these eight cells are still measured, compared and printed as
+`drift (informational)` in both profiles, but cannot turn the job red.
+
+`heap_used_bytes` is the retention cell that stays gated: it is bit-identical
+across runs and hosts. Correctness against Node, the "the collector ran"
+checks, and RSS and wall time on the pinned host stay gated too. Re-gate the
+counters only once the nursery size no longer depends on timing.
 
 ## Why wall time is excluded from the shared-CI gate
 

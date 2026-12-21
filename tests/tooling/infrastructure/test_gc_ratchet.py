@@ -742,11 +742,12 @@ class ArtifactValidationTests(unittest.TestCase):
             validate_artifact(tampered)
 
     def test_selective_refresh_does_not_allow_a_future_unexplained_delta(self):
-        artifact = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
+        artifact = _artifact_with_synthetic_receipt()
+        artifact["tolerances"] = _tolerances()
         current = copy.deepcopy(artifact)
         current["kind"] = "gc-ratchet-measurement"
-        probe = "02_survivor_promotion"
-        metric = "copied_objects"
+        cell = artifact["accepted_deterministic_deltas"]["cells"][0]
+        probe, metric = cell["probe"], cell["metric"]
         pinned = artifact["probes"][probe]["metrics"][metric]["median"]
         tolerance = tolerances_from_json(artifact["tolerances"])["shared_ci"][metric]
         breach = pinned + tolerance.allowance(pinned) + 1
@@ -878,7 +879,7 @@ class ProbeOverrideTests(unittest.TestCase):
             max(capacity) - min(capacity),
         )
 
-    def test_large_eden_capacity_exclusion_preserves_live_byte_and_gc_gates(self):
+    def test_large_eden_capacity_exclusion_preserves_the_live_byte_gate(self):
         baseline = json.loads(DEFAULT_ARTIFACT.read_text(encoding="utf-8"))
         current = _measurement(copy.deepcopy(baseline["probes"]))
         probe = "13_large_eden_survivors"
@@ -888,7 +889,7 @@ class ProbeOverrideTests(unittest.TestCase):
         self.assertEqual(_hard(failures), [])
         capacity = next(r for r in rows if r.probe == probe and r.metric == "heap_total_bytes")
         self.assertEqual(capacity.status, "drift (informational)")
-        for metric in ("heap_used_bytes", "copied_objects"):
+        for metric in ("heap_used_bytes",):
             with self.subTest(metric=metric):
                 changed = copy.deepcopy(current)
                 value = changed["probes"][probe]["metrics"][metric]["median"]
