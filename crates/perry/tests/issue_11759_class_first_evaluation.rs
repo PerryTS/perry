@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const FLAG: &str = "@perry_class_first_eval.";
+const FLAG: &str = "@perry_class_first_eval_";
 const FRESH: &str = "call i64 @js_class_evaluation_object(";
 
 struct TestDir(PathBuf);
