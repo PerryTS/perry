@@ -1515,6 +1515,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         op, left, right, ..
     } = expr
     {
+        // BIGINT64: two BigInts of one 64-bit carrier.
+        if let Some(bit) = super::bigint64::try_lower_compare(ctx, *op, left, right)? {
+            return Ok(super::bigint64::boolean(ctx, &bit));
+        }
         if let Some(bit) =
             super::typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
                 lower_unfused(ctx, expr)

@@ -58,6 +58,9 @@ pub(crate) struct RepresentationFacts {
     /// is a non-BigInt expression). Seeds `is_provably_not_bigint`, which gates
     /// the inline non-BigInt bitwise fast path. See `collect_not_bigint_locals`.
     pub not_bigint_locals: HashSet<u32>,
+    /// Locals holding only BigInts of one 64-bit carrier, with its interval
+    /// (`collectors::bigint64_locals`).
+    pub bigint64_locals: HashMap<u32, super::bigint64_locals::Fit>,
     /// The `int_valued_ta_locals` subset of `integer_locals` (#6898): every
     /// write is i32-producing OR a possibly-OOB int-kind typed-array read, and
     /// every observation is ToInt32-coercing. Retained separately because that
@@ -973,6 +976,7 @@ pub(crate) fn collect_type_facts(
             int_valued_i64_locals,
             unsigned_i32_locals,
             u32_lane_locals: super::i32_locals::collect_u32_lane_locals(stmts),
+            bigint64_locals: super::bigint64_locals::collect(stmts, params, &integer_locals),
             not_bigint_locals,
             int_valued_ta_locals,
             loop_bounded_i32_locals,

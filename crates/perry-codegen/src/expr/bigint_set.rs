@@ -678,6 +678,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- Number(value) coercion --------
         Expr::NumberCoerce(operand) => {
+            if let Some(d) = super::bigint64::try_lower_number(ctx, operand)? {
+                return Ok(d);
+            }
             let already_number = number_coerce_operand_is_already_primitive_number(ctx, operand);
             let v = lower_expr(ctx, operand)?;
             if already_number {

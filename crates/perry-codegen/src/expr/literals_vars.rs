@@ -811,7 +811,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             super::record_local_value_alias_for_write(ctx, *id, value.as_ref());
             // INT64D: an i64-slot local takes the integer, or one exact
             // conversion of the double (`int64_local`).
-            if let Some(v) = super::int64_local::lower_set(ctx, *id, value)? {
+            if let Some(v) = super::int64_local::lower_set(ctx, *id, value, value_discarded)? {
                 super::record_int_facts_for_local_set(ctx, *id, value);
                 return Ok(v);
             }
