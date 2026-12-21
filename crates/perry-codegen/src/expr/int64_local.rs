@@ -439,6 +439,10 @@ pub(crate) fn lower_update(
 
 /// Give parameter `id`, a Number on every entry and at every write of the
 /// body, its i64 slot, seeded from the entry value; `false` when it takes none.
+/// The i64 slot is then its only storage, as for a `let` (`lower_let` takes
+/// no local that has a `ctx.locals` entry): a store writes the i64 slot
+/// alone, so the entry double leaves `ctx.locals` and no reader of a local's
+/// double slot (a hoisted loop bound) can take the value passed in.
 pub(crate) fn bind_param(ctx: &mut FnCtx<'_>, id: u32) -> bool {
     if !admits(ctx, id) {
         return false;
@@ -448,5 +452,7 @@ pub(crate) fn bind_param(ctx: &mut FnCtx<'_>, id: u32) -> bool {
     };
     let value = ctx.block().load(DOUBLE, &entry);
     declare(ctx, id);
-    store_double(ctx, id, &value, None)
+    let stored = store_double(ctx, id, &value, None);
+    ctx.locals.remove(&id);
+    stored
 }
