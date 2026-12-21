@@ -1,0 +1,13 @@
+let hits = 0;
+const proto = { set undefined(v: number) { hits += v; } };
+const a: any = new Uint16Array(3);
+a["__proto__"] = proto;
+a[1] = 4;
+const keys = [1];
+a[keys[3]] = 9;
+console.log(hits, a[1], a.length, Object.keys(a).join());
+console.log(Object.getPrototypeOf(a) === proto, Object.hasOwn(a, "__proto__"));
+a["__proto__"] = null;
+console.log(Object.getPrototypeOf(a) === null, Object.hasOwn(a, "__proto__"));
+a["__proto__"] = proto;
+console.log(Object.getPrototypeOf(a) === null, Object.hasOwn(a, "__proto__"));

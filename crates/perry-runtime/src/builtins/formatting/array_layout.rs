@@ -168,23 +168,72 @@ pub(crate) fn reduce_array_entries(
     pad_start: bool,
     compact: bool,
 ) -> String {
+    array_body(entries, depth, pad_start, compact, 0, 0)
+}
+
+pub(crate) fn format_view(
+    owner: usize,
+    name: &str,
+    len: usize,
+    depth: usize,
+    element: impl Fn(usize) -> String,
+) -> String {
+    let mut prefix = format!("{name}({len}) ");
+    let shown = len.min(100);
+    let mut entries: Vec<_> = (0..shown).map(element).collect();
+    // A data tag changes inspection, never the underlying element kind.
+    let key = crate::symbol::well_known_symbol_if_cached("toStringTag") as usize;
+    if key != 0
+        && let Some(bits) = crate::symbol::symbol_property_root_bits(owner, key)
+        && let Some(tag) = super::jsvalue_string_content(f64::from_bits(bits))
+    {
+        if crate::symbol::symbol_property_is_enumerable(owner, key) {
+            entries.push(format!(
+                "Symbol(Symbol.toStringTag): {}",
+                quote_inspect_string(&tag)
+            ));
+        } else if !tag.is_empty() && tag != name {
+            prefix.push_str(&format!("[{tag}] "));
+        }
+    }
+    let body = array_body(
+        entries,
+        depth,
+        true,
+        super::inspect_compact_enabled(),
+        utf16_len(&prefix),
+        len - shown,
+    );
+    prefix + &body
+}
+
+fn array_body(
+    entries: Vec<String>,
+    depth: usize,
+    pad_start: bool,
+    compact: bool,
+    prefix: usize,
+    omitted: usize,
+) -> String {
     if entries.is_empty() {
         return "[]".to_string();
-    }
-    if !compact {
-        return one_entry_per_line(&entries);
     }
     let indentation = indentation_for_depth(depth);
     let entry_count = entries.len();
     let mut output = entries;
-    if entry_count > 6 {
-        if let Some(grouped) = group_array_elements(&output, indentation, pad_start) {
-            output = grouped;
-        }
+    if compact
+        && entry_count > 6
+        && let Some(grouped) = group_array_elements(&output, indentation, pad_start)
+    {
+        output = grouped;
     }
-    if output.len() == entry_count {
+    if omitted != 0 {
+        let suffix = if omitted == 1 { "item" } else { "items" };
+        output.push(format!("... {omitted} more {suffix}"));
+    }
+    if compact && omitted == 0 && output.len() == entry_count {
         // `[`.length + 10, node's allowance for what else shares the line.
-        let start = output.len() + indentation + 1 + 10;
+        let start = output.len() + indentation + prefix + 1 + 10;
         if is_below_break_length(&output, start, indentation + 2) {
             let joined = output.join(", ");
             if !joined.contains('\n') {

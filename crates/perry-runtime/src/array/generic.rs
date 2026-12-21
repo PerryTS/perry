@@ -224,8 +224,7 @@ enum PtrKind {
     /// Plain object or function/closure — `length`/index reads via the object
     /// helpers (prototype-chain aware) are safe.
     Object,
-    /// Typed array or buffer — `js_value_length_f64` /
-    /// `js_object_get_index_polymorphic` handle these by registry.
+    /// A typed array or buffer with native indexed storage.
     IndexedNative,
     /// Date / RegExp / Error / … exotic cell that carries expando own
     /// properties in the `exotic_expando` side table (`d = new Date();
@@ -327,8 +326,10 @@ pub(crate) fn al_length(recv: f64) -> i64 {
             // bits would otherwise read as NaN → 0.
             to_length(crate::builtins::js_number_coerce(len_val))
         }
-        // Typed arrays / buffers expose a real length via the safe dispatcher.
-        Some(PtrKind::IndexedNative) => to_length(crate::value::js_value_length_f64(recv)),
+        // Get once, before argument conversion or callbacks can resize the view.
+        Some(PtrKind::IndexedNative) => to_length(crate::builtins::js_number_coerce(
+            crate::value::js_value_length_property_f64(recv),
+        )),
         // Proxy: Get("length") through the `get` trap (throws on revoked).
         Some(PtrKind::Proxy) => to_length(crate::builtins::js_number_coerce(
             crate::proxy_hooks::proxy_get(recv, proxy_named_key("length")),
@@ -537,8 +538,12 @@ pub(crate) fn al_has(recv: f64, k: i64) -> bool {
                 && k <= u32::MAX as i64
                 && crate::array::object_prototype_has_index_prop(k as u32)
         }
-        // Typed arrays / buffers are dense over their length.
-        Some(PtrKind::IndexedNative) => k < al_length(recv),
+        // HasProperty consults the live extent, never a shadowing length
+        // getter. The iteration bound was captured by LengthOfArrayLike.
+        Some(PtrKind::IndexedNative) => {
+            let addr = (b & crate::value::POINTER_MASK) as usize;
+            k < i64::from(unsafe { crate::typedarray_props::owner_length(addr) })
+        }
         Some(PtrKind::ExpandoExotic(kind)) => {
             let raw = (b & 0x0000_FFFF_FFFF_FFFF) as usize;
             crate::object::exotic_expando::exotic_has_own_property(kind, raw, &k.to_string())

@@ -859,12 +859,7 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         return crate::proxy::js_put_value_set(target, index, value, target, strict);
     }
     if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some() {
-        // It returns the value kept across program code.
-        return crate::typedarray_hook_slots::js_typed_array_index_set_dynamic(
-            raw_ptr as *mut crate::typedarray_hook_slots::TypedArrayHeader,
-            index,
-            value,
-        );
+        return crate::typedarray_props::set_dynamic(raw_ptr, index, value, strict);
     }
     // #10515: a Number stored at a canonical in-bounds index of an admitted
     // owning byte view (`Uint8Array` / `Buffer`) is one byte write, instead of

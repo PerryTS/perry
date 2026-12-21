@@ -13,6 +13,7 @@ pub(crate) mod bigint;
 mod format;
 pub(crate) mod species;
 pub use format::format_typed_array;
+pub(crate) use format::format_typed_array_at_depth;
 
 mod access;
 mod construct;

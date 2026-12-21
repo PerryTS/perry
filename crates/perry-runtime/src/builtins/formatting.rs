@@ -31,6 +31,7 @@ pub(crate) use boxed_primitives::{
     native_boolean_object, native_number_object, native_string_object,
 };
 mod array_layout;
+pub(crate) use array_layout::format_view;
 mod collections;
 mod identity_equality;
 mod prototype_equality;
@@ -649,7 +650,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
             {
                 // Typed array — Int32Array(N) [ a, b, c ] etc.
                 let ta = ptr as *const crate::typedarray_hook_slots::TypedArrayHeader;
-                crate::typedarray_hook_slots::format_typed_array(ta)
+                crate::typedarray_hook_slots::format_typed_array(ta, depth)
             } else if crate::buffer::is_data_view(ptr as usize) {
                 let buf_ptr = ptr as *const crate::buffer::BufferHeader;
                 array_buffer::format_data_view_value(buf_ptr)
@@ -668,7 +669,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 // this must precede the GC_HEADER_SIZE arithmetic below (which
                 // would read garbage one word before the BufferHeader).
                 let buf_ptr = ptr as *const crate::buffer::BufferHeader;
-                format_buffer_value(buf_ptr)
+                format_buffer_value(buf_ptr, depth)
             } else if crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(
                 (ptr as usize) as i64,
             ))
@@ -858,11 +859,11 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                     .is_some()
                 {
                     let ta = raw_bits as *const crate::typedarray_hook_slots::TypedArrayHeader;
-                    return crate::typedarray_hook_slots::format_typed_array(ta);
+                    return crate::typedarray_hook_slots::format_typed_array(ta, depth);
                 }
                 if crate::buffer::is_registered_buffer(raw_bits as usize) {
                     let buf_ptr = raw_bits as *const crate::buffer::BufferHeader;
-                    return format_buffer_value(buf_ptr);
+                    return format_buffer_value(buf_ptr, depth);
                 }
             }
             let n = value;
@@ -888,7 +889,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
 /// Format a Node.js Buffer as `<Buffer xx yy zz ...>` (lowercase hex bytes
 /// separated by single spaces), cut after 50 bytes with `... N more bytes` as
 /// Node's `util.inspect` does. A `Uint8Array` prints every element instead.
-unsafe fn format_buffer_value(buf_ptr: *const crate::buffer::BufferHeader) -> String {
+unsafe fn format_buffer_value(buf_ptr: *const crate::buffer::BufferHeader, depth: usize) -> String {
     if buf_ptr.is_null() {
         return "<Buffer >".to_string();
     }
@@ -897,23 +898,10 @@ unsafe fn format_buffer_value(buf_ptr: *const crate::buffer::BufferHeader) -> St
         let bytes = crate::buffer::bytes::bytes(value, scope).unwrap_or(&[]);
         let len = bytes.len();
 
-        // If this buffer was created via `new Uint8Array(...)`, format it Node-style
-        // as `Uint8Array(N) [ a, b, c ]` rather than `<Buffer aa bb cc>`.
         if crate::buffer::is_uint8array_buffer(buf_ptr as usize) {
-            if len == 0 {
-                return "Uint8Array(0) []".to_string();
-            }
-            let mut out = format!("Uint8Array({}) [", len);
-            for (i, b) in bytes.iter().enumerate() {
-                if i == 0 {
-                    out.push(' ');
-                } else {
-                    out.push_str(", ");
-                }
-                out.push_str(&format!("{}", *b));
-            }
-            out.push_str(" ]");
-            return out;
+            return format_view(buf_ptr as usize, "Uint8Array", len, depth, |i| {
+                bytes[i].to_string()
+            });
         }
 
         // node prints an empty Buffer as `<Buffer >` (the payload slot is

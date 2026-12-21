@@ -32,11 +32,11 @@ pub(crate) fn coerce_for_kind(dst_kind: u8, raw: f64) -> f64 {
         |run| run(dst_kind, raw),
     )
 }
-static FORMAT_TYPED_ARRAY: Hook<fn(*const TypedArrayHeader) -> String> = Hook::empty();
-pub(crate) fn format_typed_array(ta: *const TypedArrayHeader) -> String {
+static FORMAT_TYPED_ARRAY: Hook<fn(*const TypedArrayHeader, usize) -> String> = Hook::empty();
+pub(crate) fn format_typed_array(ta: *const TypedArrayHeader, depth: usize) -> String {
     FORMAT_TYPED_ARRAY
         .get()
-        .map_or_else(|| String::new(), |run| run(ta))
+        .map_or_else(|| String::new(), |run| run(ta, depth))
 }
 #[cfg(test)]
 static JS_NATIVE_MEMORY_COPY: Hook<extern "C" fn(u64, u64) -> ()> = Hook::empty();
@@ -666,7 +666,7 @@ pub(crate) fn install() {
         BUFFER_PROTOTYPE_MEMBERS
             .set(crate::object::native_module::callable_exports::install_buffer_prototype_members);
         COERCE_FOR_KIND.set(crate::typedarray::bigint::coerce_for_kind);
-        FORMAT_TYPED_ARRAY.set(crate::typedarray::format_typed_array);
+        FORMAT_TYPED_ARRAY.set(crate::typedarray::format_typed_array_at_depth);
         #[cfg(test)]
         JS_NATIVE_MEMORY_COPY.set(crate::typedarray::js_native_memory_copy);
         #[cfg(test)]
