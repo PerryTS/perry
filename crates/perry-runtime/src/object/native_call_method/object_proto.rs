@@ -35,6 +35,181 @@ pub(super) unsafe fn is_ordinary_object_receiver(object: f64) -> bool {
     crate::gc_type_is_object!((*gc_header).obj_type)
 }
 
+/// The address and type byte of a Promise, an Error, a typed array or a byte
+/// view: the cells whose kind dispatchers answer a method by name, whatever
+/// the cell's chain holds. Not a KeyObject or CryptoKey, whose byte cell has
+/// no modeled prototype chain, and not a value an embedding host owns, whose
+/// properties the host answers.
+#[inline]
+pub(crate) fn named_method_cell(object: f64) -> Option<(usize, u8)> {
+    use crate::gc::{
+        is_buffer_family_type, is_typed_array_type, GC_TYPE_BUFFER_CRYPTO_KEY,
+        GC_TYPE_BUFFER_SECRET_KEY, GC_TYPE_ERROR, GC_TYPE_PROMISE,
+    };
+    let kind = crate::value::addr_class::pointer_value_header(object.to_bits())?.obj_type;
+    let listed = matches!(kind, GC_TYPE_PROMISE | GC_TYPE_ERROR)
+        || is_typed_array_type(kind)
+        || (is_buffer_family_type(kind)
+            && !matches!(kind, GC_TYPE_BUFFER_SECRET_KEY | GC_TYPE_BUFFER_CRYPTO_KEY));
+    if !listed {
+        return None;
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active()
+        && (super::super::global_this::host_binary_intrinsics::family(object).is_some()
+            || super::super::global_this::host_error_intrinsics::owned_error(object).is_some())
+    {
+        return None;
+    }
+    let addr = (object.to_bits() & crate::value::POINTER_MASK) as usize;
+    Some((addr, kind))
+}
+
+/// `Get(object, name)` for a cell of [`named_method_cell`], as one lookup;
+/// `None` for any other receiver. `name` is a method name: no index, and no
+/// own property the cell's header holds (`message`, `length`).
+///
+/// The own properties and the `[[Prototype]]` link live in one record of the
+/// cell (a byte cell's bag, an Error's or Promise's meta), so a cell without
+/// that record has neither; then the chain from the link, or from the kind's
+/// intrinsic prototype.
+///
+/// # Safety
+/// `object` holds a live value.
+pub(crate) unsafe fn cell_method_get(
+    object: &crate::gc::RuntimeHandle,
+    name: &'static str,
+) -> Option<f64> {
+    use crate::gc::{
+        GC_TYPE_BUFFER, GC_TYPE_BUFFER_ARRAY_BUFFER, GC_TYPE_BUFFER_DATA_VIEW, GC_TYPE_ERROR,
+        GC_TYPE_PROMISE,
+    };
+    let (addr, kind) = named_method_cell(object.get_nanbox_f64())?;
+    let bytes = !matches!(kind, GC_TYPE_PROMISE | GC_TYPE_ERROR);
+    let has_record = if bytes {
+        !crate::buffer::store::bag(addr).is_null()
+    } else {
+        crate::object::cell_meta::cell_meta_slot(addr).is_some_and(|slot| {
+            let meta = *slot;
+            !meta.is_null() && ((*meta).prototype != 0 || (*meta).expando != 0)
+        })
+    };
+    let mut link = None;
+    if has_record {
+        let own = if bytes {
+            crate::buffer::buffer_read_own_prop(addr, name)
+        } else {
+            use crate::object::exotic_expando::{exotic_get_own_property, ExoticKind};
+            let exotic = if kind == GC_TYPE_ERROR {
+                ExoticKind::Error
+            } else {
+                ExoticKind::Promise
+            };
+            exotic_get_own_property(addr, exotic, name, object.get_nanbox_f64())
+        };
+        if own.is_some() {
+            return own;
+        }
+        // No own property: no getter ran, so `addr` is still the receiver.
+        link = crate::object::prototype_chain::object_static_prototype(addr);
+    }
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let intrinsic = crate::object::builtin_prototype_value;
+    let proto = match link {
+        Some(crate::value::TAG_NULL) => return Some(undefined),
+        Some(bits) => f64::from_bits(bits),
+        // A view on another cell's bytes has bit 5 set beside its brand.
+        None => match kind {
+            GC_TYPE_PROMISE => intrinsic("Promise"),
+            GC_TYPE_ERROR => crate::object::prototype_helpers::error_kind_prototype_value(
+                (*(addr as *const crate::error::ErrorHeader)).error_kind,
+            )
+            .unwrap_or(undefined),
+            _ if crate::gc::is_typed_array_type(kind) => {
+                intrinsic(crate::typedarray_hook_slots::name_for_kind(
+                    crate::typedarray_hook_slots::element_kind(addr as *const _),
+                ))
+            }
+            _ => intrinsic(match kind & !0x20 {
+                GC_TYPE_BUFFER => "Buffer",
+                GC_TYPE_BUFFER_DATA_VIEW => "DataView",
+                GC_TYPE_BUFFER_ARRAY_BUFFER => "ArrayBuffer",
+                _ => "SharedArrayBuffer",
+            }),
+        },
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let proto = scope.root_nanbox_f64(proto);
+    // The canonical interned key: an allocation on its first use only.
+    let key = crate::string::canonical_key(name.as_bytes());
+    let key_value = crate::value::js_nanbox_string(key as i64);
+    // The shapes of the chain answer a data property; a getter, a Proxy or a
+    // holder no shape describes takes the complete `[[Get]]`.
+    let value = crate::object::layout_probe::perry_probe_get_value(
+        crate::object::shapes::ordinary_dir_addr(),
+        proto.get_nanbox_u64(),
+        key_value.to_bits(),
+        crate::string::property_atom_hash(key),
+    );
+    if value.to_bits() != crate::value::TAG_HOLE {
+        return Some(value);
+    }
+    Some(crate::proxy::js_reflect_get(
+        proto.get_nanbox_f64(),
+        key_value,
+        object.get_nanbox_f64(),
+    ))
+}
+
+/// `recv.m(..)` for a name `%Object.prototype%` defines, on a receiver of
+/// [`named_method_cell`]: the method is the one the real lookup finds
+/// (GetV, then Call), and the builtin runs only as the function found, entered
+/// through its own body. `None` for any other name or receiver.
+///
+/// # Safety
+/// `object` and the `args_len` values at `args_ptr` are live at the call.
+pub(crate) unsafe fn call_object_proto_name(
+    object: f64,
+    key: &class_holder::MethodKey<'_>,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    let name = match key.bytes {
+        b"hasOwnProperty" => "hasOwnProperty",
+        b"isPrototypeOf" => "isPrototypeOf",
+        b"propertyIsEnumerable" => "propertyIsEnumerable",
+        b"toLocaleString" => "toLocaleString",
+        b"toString" => "toString",
+        b"valueOf" => "valueOf",
+        b"__defineGetter__" => "__defineGetter__",
+        b"__defineSetter__" => "__defineSetter__",
+        b"__lookupGetter__" => "__lookupGetter__",
+        b"__lookupSetter__" => "__lookupSetter__",
+        _ => return None,
+    };
+    named_method_cell(object)?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(object);
+    let args: &[f64] = if args_len > 0 && !args_ptr.is_null() {
+        std::slice::from_raw_parts(args_ptr, args_len)
+    } else {
+        &[]
+    };
+    let arg_handles = scope.root_nanbox_f64_slice(args);
+    let method = scope.root_nanbox_f64(cell_method_get(&object, name)?);
+    if !crate::object::value_is_callable(method.get_nanbox_f64()) {
+        throw_member_not_a_function(key, "", name);
+    }
+    // The getter may have collected: the arguments are read from their roots.
+    let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
+    Some(crate::object::method_call::js_method_call_value(
+        method.get_nanbox_f64(),
+        object.get_nanbox_f64(),
+        args.as_ptr(),
+        args.len(),
+    ))
+}
+
 /// The builtin `Object.prototype.hasOwnProperty` /
 /// `Object.prototype.propertyIsEnumerable` applied to `object`.
 pub(super) fn call_builtin_object_proto_method(
@@ -268,6 +443,10 @@ pub(crate) unsafe fn js_object_default_to_locale_string(receiver: f64) -> f64 {
     if jsval.is_undefined() || jsval.is_null() {
         throw_object_to_locale_string_nullish_receiver();
     }
+    let key = class_holder::MethodKey::bytes(b"toLocaleString");
+    if let Some(result) = call_object_proto_name(receiver, &key, std::ptr::null(), 0) {
+        return result;
+    }
     // #2808: numbers use `Number.prototype.toLocaleString` (thousands
     // separators), so a number element / receiver formats as `1,000.5` rather
     // than the bare `toString` form. Locale/option-aware grouping is not yet
@@ -322,58 +501,15 @@ pub(crate) unsafe fn js_object_default_to_locale_string(receiver: f64) -> f64 {
     if !jsval.is_pointer() || crate::symbol::js_is_symbol(receiver) != 0 {
         return invoke_receiver_to_string(receiver);
     }
-    // #8139: an ARRAY, TYPED ARRAY or BUFFER receiver.
-    //
-    // The HIR folds the zero-arg `x.toLocaleString()` on ANY receiver to
-    // `Expr::DateToLocaleString` (`lower/expr_call/url_date_instance.rs`), so
-    // this function — not the method-dispatch tower — is where every such call
-    // is answered. It had arms for number / Date / Temporal / BigInt /
-    // primitive and then fell through to `Object.prototype.toLocaleString`'s
-    // `Invoke(O, "toString")`, which for these three receivers renders
-    // `"[object Array]"` / `"[object Int32Array]"` / `"[object Uint8Array]"`.
-    // Node joins the per-element `toLocaleString`s: `"3,1,2"`.
-    //
-    // The plain-array row is the tell that this is not a receiver-reroute bug
-    // in the array helpers — `js_array_to_locale_string` was always correct and
-    // is what the ARGUMENT-bearing form (`arr.toLocaleString("en-US")`, which
-    // does NOT fold and goes down the ordinary tower) has always reached. What
-    // was missing is this path's arm, so the two spellings disagreed.
-    //
-    // Each case delegates to the exact helper the tower would have used, rather
-    // than re-implementing the join: `js_native_call_method` is NOT an option
-    // here, because its `common_methods` `toLocaleString` arm calls straight
-    // back into this function.
+    // #8139: an ARRAY receiver. The HIR folds the zero-arg
+    // `x.toLocaleString()` on ANY receiver to `Expr::DateToLocaleString`
+    // (`lower/expr_call/url_date_instance.rs`), so this function answers every
+    // such call. (A typed array or byte view was answered by the lookup above.)
+    // `js_native_call_method` is NOT an option here: its `common_methods`
+    // `toLocaleString` arm calls straight back into this function.
     if jsval.is_pointer() {
         let addr = jsval.as_pointer::<u8>() as usize;
         if crate::value::addr_class::is_above_handle_band(addr) {
-            // Buffer / `Uint8Array`: the buffer dispatcher owns the
-            // Buffer-vs-`%TypedArray%` split (a `Buffer` decodes its bytes, a
-            // `Uint8Array` joins them), so ask it rather than deciding here.
-            //
-            // `is_byte_indexed_buffer` (#8149) and not `is_registered_buffer`:
-            // an `ArrayBuffer` / `SharedArrayBuffer` / `DataView` is a
-            // registered buffer with NO `toLocaleString` of its own, so node
-            // gives it `Object.prototype.toLocaleString` →
-            // `"[object ArrayBuffer]"` / `"[object DataView]"`. Routing them to
-            // the dispatcher would hand back the utf8 DECODE of their backing
-            // bytes — a new wrong answer, and a byte leak.
-            if crate::buffer::is_byte_indexed_buffer(addr) {
-                return crate::object::dispatch_buffer_method(
-                    addr,
-                    "toLocaleString",
-                    std::ptr::null(),
-                    0,
-                );
-            }
-            if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
-                if let Some(result) = super::dispatch_typed_array_method(
-                    addr as *mut crate::typedarray_hook_slots::TypedArrayHeader,
-                    "toLocaleString",
-                    crate::gc::RootedArgs::of(&[]),
-                ) {
-                    return result;
-                }
-            }
             let obj_type = crate::value::addr_class::try_read_gc_header(addr)
                 .map(|header| header.obj_type)
                 .unwrap_or(0);

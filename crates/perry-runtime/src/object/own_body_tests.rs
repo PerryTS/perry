@@ -29,3 +29,40 @@ fn array_and_date_prototype_methods_have_their_own_code() {
         }
     }
 }
+
+/// A method read off a byte view is the function its prototype chain holds,
+/// never a closure bound to the receiver and the name.
+#[test]
+fn byte_view_method_read_is_the_prototype_function() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let buffer = crate::buffer::js_buffer_alloc(3, 0);
+    let view = crate::value::js_nanbox_pointer(buffer as i64);
+    for name in ["set", "valueOf", "hasOwnProperty"] {
+        let read = unsafe { crate::object::method_call::spec_get_value(view, name.as_bytes()) };
+        let addr = crate::value::js_nanbox_get_pointer(read) as usize;
+        assert!(crate::closure::is_closure_ptr(addr), "{name}");
+        let code = unsafe { (*(addr as *const crate::closure::ClosureHeader)).code() };
+        assert_ne!(code, crate::closure::BOUND_METHOD_FUNC_PTR, "{name}");
+        let proto = crate::object::js_object_get_prototype_of(view);
+        let held = unsafe { crate::object::method_call::spec_get_value(proto, name.as_bytes()) };
+        assert_eq!(read.to_bits(), held.to_bits(), "{name}");
+    }
+}
+
+/// The check-mode test of a typed array's member asks for the member.
+#[test]
+fn typed_array_member_witness_reads_the_member() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let key = |name: &str| {
+        crate::value::js_nanbox_string(crate::string::canonical_key(name.as_bytes()) as i64)
+    };
+    let array =
+        crate::typedarray::js_typed_array_new_empty(i32::from(crate::typedarray::KIND_FLOAT64), 2);
+    let array = crate::value::js_nanbox_pointer(array as i64);
+    unsafe {
+        use crate::object::own_override::js_typed_array_member_witness as witness;
+        assert_eq!(witness(array, key("hasOwnProperty")), 1);
+        assert_eq!(witness(array, key("concat")), 0);
+        assert_eq!(witness(1.0, key("hasOwnProperty")), 0);
+    }
+}
