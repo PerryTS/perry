@@ -403,32 +403,6 @@ pub(crate) fn application_size_function_attrs() -> &'static str {
     size_function_attrs_for_opt_flag(application_opt_flag_from_env())
 }
 
-/// `-mllvm` options every compile of generated code carries, whatever the
-/// optimization level, because the linked LLVM's default miscompiles.
-///
-/// LLVM 22: `-unroll-add-parallel-reductions=false`. The runtime unroller
-/// splits a subtraction recurrence (`s = s - a[i]`, `s -= x`, `s += -x`) into
-/// parallel accumulators and joins them with alternating signs
-/// (`r3 - (r0 - r1 + r2)`; each partial is already a difference, so the join
-/// must add). Plain C shows it: `for (i < n) s -= a[i & 63]` with
-/// `a[i] = i + 1`, `n = 64` returns -32 under `clang -O2 -fno-vectorize`
-/// instead of -2080. Perry hits it on an integer loop such as
-/// `s = (s - u[i & 63]) | 0`. Add, mul and the bitwise and min/max
-/// reductions are joined correctly, so only this option goes. LLVM 23 has
-/// the fix (cc1dd6bb25d0, "[LoopUnroll] Make the list of supported recurrence
-/// kinds inclusive"), and a build linked against it keeps the transform.
-fn llvm_correctness_args() -> Vec<String> {
-    let options: &[&str] = if cfg!(perry_llvm23) {
-        &[]
-    } else {
-        &["-unroll-add-parallel-reductions=false"]
-    };
-    options
-        .iter()
-        .flat_map(|o| ["-mllvm".to_string(), o.to_string()])
-        .collect()
-}
-
 fn build_clang_compile_plan(
     clang: PathBuf,
     ll_path: PathBuf,
@@ -471,7 +445,6 @@ fn build_clang_compile_plan(
         clang_args.push("-g".to_string());
     }
     clang_args.push("-fno-math-errno".to_string());
-    clang_args.extend(llvm_correctness_args());
     // Inline-hot-small (#6850 follow-up): raise LLVM's `-inlinehint-threshold`
     // so `inlinehint`-marked callees (Perry stamps that ONLY on small functions
     // with an in-loop call site — see codegen/function.rs) actually inline into
@@ -496,7 +469,6 @@ fn build_clang_compile_plan(
     clang_args.push(effective_target.clone());
 
     let mut analysis_clang_args = vec![opt_flag.to_string(), "-fno-math-errno".to_string()];
-    analysis_clang_args.extend(llvm_correctness_args());
     if crate::fallback_diag::enabled() {
         // LLVM22's statepoint machine-call lowering does not retain nomerge.
         // A backend tail merge erases the distinct call-site discriminators.
