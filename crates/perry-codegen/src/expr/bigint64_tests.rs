@@ -223,16 +223,27 @@ fn bigint_of_a_number_the_program_facts_bound_fits() {
         }
         console.log(seeded(3, Number(process.argv[2]) >>> 0));
     "#;
-    let b = body(&compile(source), "seeded").to_owned();
+    // Every variant of the body (the specialized clones and the generic).
+    let variants = |ir: &str| -> String {
+        ir.split("\ndefine ")
+            .filter(|d| {
+                d.lines()
+                    .next()
+                    .is_some_and(|l| l.contains("@perry_fn_big64__seeded"))
+            })
+            .map(|d| d.split("\n}\n").next().unwrap().to_owned())
+            .collect()
+    };
+    let b = variants(&compile(source));
     assert!(
         b.contains("@js_dynamic_mul("),
         "an unbounded seed keeps the runtime: {b}"
     );
-    let ir = compile_with(source, &[], &[("seed", (0, u32::MAX.into()))]);
-    let b = body(&ir, "seeded");
-    assert!(
-        bigint_calls(b).iter().all(|l| !l.contains("@js_dynamic_")),
-        "{b}"
-    );
+    let b = variants(&compile_with(
+        source,
+        &[],
+        &[("seed", (0, u32::MAX.into()))],
+    ));
+    assert!(!b.contains("@js_dynamic_"), "{b}");
     assert!(b.contains("mul i64"), "{b}");
 }
