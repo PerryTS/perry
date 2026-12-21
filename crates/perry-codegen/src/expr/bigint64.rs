@@ -130,7 +130,10 @@ fn throw_to_bigint(ctx: &mut FnCtx<'_>) {
     ctx.block().call(
         DOUBLE,
         "js_bigint_as_uint_n_call",
-        &[(DOUBLE, &crate::nanbox::double_literal(64.0)), (DOUBLE, &undefined)],
+        &[
+            (DOUBLE, &crate::nanbox::double_literal(64.0)),
+            (DOUBLE, &undefined),
+        ],
     );
 }
 

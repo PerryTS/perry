@@ -56,9 +56,9 @@ use anyhow::Result;
 use perry_hir::{Expr, UpdateOp};
 
 use super::i32_fast_path::exact;
-use crate::collectors::bigint64_locals::Fit;
 use super::range_facts::IntRange;
 use super::{FnCtx, SlotRep};
+use crate::collectors::bigint64_locals::Fit;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 pub(crate) fn enabled() -> bool {
@@ -152,7 +152,10 @@ pub(crate) fn load_bigint_bits(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
 
 /// Number slot: an i64-slot local that holds a Number.
 fn number_slot(ctx: &FnCtx<'_>, id: u32) -> Option<IntSlot> {
-    ctx.i64_local_slots.get(&id).filter(|s| s.big.is_none()).cloned()
+    ctx.i64_local_slots
+        .get(&id)
+        .filter(|s| s.big.is_none())
+        .cloned()
 }
 
 /// Local `id` is held in an i64 slot.
