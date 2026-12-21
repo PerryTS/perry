@@ -878,22 +878,6 @@ fn lower_assignment_target(
                                 ("ServerResponse", "strictContentLength") => {
                                     Some("__set_strictContentLength")
                                 }
-                                // Issue #2210 — `server.headersTimeout = N` etc.
-                                // route to the `__set_<name>` FFI variants. Phase
-                                // 1 just stores; Phase 2 wires hyper deadlines.
-                                ("HttpsServer", "headersTimeout") => Some("__set_headersTimeout"),
-                                ("HttpsServer", "keepAliveTimeout") => {
-                                    Some("__set_keepAliveTimeout")
-                                }
-                                ("HttpsServer", "keepAliveTimeoutBuffer") => {
-                                    Some("__set_keepAliveTimeoutBuffer")
-                                }
-                                ("HttpsServer", "requestTimeout") => Some("__set_requestTimeout"),
-                                ("HttpsServer", "timeout") => Some("__set_timeout"),
-                                ("HttpsServer", "maxHeadersCount") => Some("__set_maxHeadersCount"),
-                                ("HttpsServer", "maxRequestsPerSocket") => {
-                                    Some("__set_maxRequestsPerSocket")
-                                }
                                 // #2154 — `http.Agent` / `https.Agent` tunable
                                 // properties + the `createConnection` /
                                 // `createSocket` overrides. PR #2264 added the
