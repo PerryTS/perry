@@ -6,7 +6,7 @@ use crate::builtins::*;
 /// Position value `n` of `c` where the position may also be absent: with
 /// a spread argument (`Model::builtin_args_view`) the argument list may end before
 /// it, and the rule then reads `undefined` there (a `thisArg`).
-pub(super) fn maybe_absent(m: &mut Model, c: &CallSite, n: NodeId) -> NodeId {
+pub(in crate::builtins) fn maybe_absent(m: &mut Model, c: &CallSite, n: NodeId) -> NodeId {
     if c.spread.is_empty() {
         return n;
     }
