@@ -216,6 +216,7 @@ fn build_interleaved_static_init_stmts_impl(
                 block_idx += 1;
                 if static_methods.iter().any(|m| m.name == method_name) {
                     out.push(Stmt::Expr(Expr::StaticMethodCall {
+                        callee_text: None,
                         byte_offset: block.span.lo.0,
                         class_name: class_name.to_string(),
                         method_name,

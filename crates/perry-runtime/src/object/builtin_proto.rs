@@ -1709,7 +1709,23 @@ pub(crate) unsafe fn redirect_call(
     args: *const f64,
     argc: usize,
 ) -> Option<f64> {
-    select_and_call(recv, recv, name, args, argc, false, None)
+    redirect_call_text(recv, name, args, argc, std::ptr::null())
+}
+
+/// [`redirect_call`] for a call site that names its callee: `callee_text` is
+/// null or a static NUL-terminated string (`m.get`) the not-a-function
+/// TypeError prints.
+///
+/// # Safety
+/// As [`redirect_call`].
+pub(crate) unsafe fn redirect_call_text(
+    recv: f64,
+    name: &[u8],
+    args: *const f64,
+    argc: usize,
+    callee_text: *const std::ffi::c_char,
+) -> Option<f64> {
+    select_and_call(recv, recv, name, args, argc, false, None, callee_text)
 }
 
 /// `Call(Get(recv, name), recv, args)` whatever the method is: the ordinary
@@ -1720,8 +1736,17 @@ pub(crate) unsafe fn redirect_call(
 /// # Safety
 /// `recv` and `args` are NaN-boxed values live at the call.
 pub(crate) unsafe fn complete_call(recv: f64, name: &[u8], args: &[f64]) -> f64 {
-    select_and_call(recv, recv, name, args.as_ptr(), args.len(), true, None)
-        .expect("a complete call always calls")
+    select_and_call(
+        recv,
+        recv,
+        name,
+        args.as_ptr(),
+        args.len(),
+        true,
+        None,
+        std::ptr::null(),
+    )
+    .expect("a complete call always calls")
 }
 
 /// `Call(Get(holder, name), this, args)` — the one body behind every generic
@@ -1729,9 +1754,11 @@ pub(crate) unsafe fn complete_call(recv: f64, name: &[u8], args: &[f64]) -> f64 
 /// `None` (the caller runs it natively) — and, given `refresh`, re-reads the
 /// caller's receiver and arguments from their roots into it, since the `Get`
 /// may have run a getter that collected; with `true` it is called as a value
-/// (a borrowed call whose builtin must run on `this`).
+/// (a borrowed call whose builtin must run on `this`). `callee_text` is null or
+/// the static NUL-terminated string a not-a-function TypeError prints.
 #[inline(never)]
 #[optimize(size)]
+#[allow(clippy::too_many_arguments)]
 unsafe fn select_and_call(
     holder: f64,
     this: f64,
@@ -1740,6 +1767,7 @@ unsafe fn select_and_call(
     argc: usize,
     call_builtin: bool,
     refresh: Option<(&mut f64, &mut [f64])>,
+    callee_text: *const std::ffi::c_char,
 ) -> Option<f64> {
     // R-UNBORN-CALL: a receiver whose `Get` would birth an unborn declared
     // prototype only to select its builtin method runs that builtin natively
@@ -1779,7 +1807,10 @@ unsafe fn select_and_call(
         != crate::value::POINTER_TAG
     {
         // undefined, null, a number, a boolean …: not callable.
-        crate::closure::throw_not_callable();
+        crate::closure::throw_not_callable_named(callee_text);
+    }
+    if !callee_text.is_null() {
+        super::method_call::throw_unless_object_callable(selected_h.get_nanbox_f64(), callee_text);
     }
     Some(super::method_call::js_method_call_value(
         selected_h.get_nanbox_f64(),
@@ -1815,6 +1846,7 @@ pub(crate) unsafe fn redirect_or_refresh(
         original.len(),
         false,
         Some((recv, args)),
+        std::ptr::null(),
     )
 }
 
@@ -1852,7 +1884,16 @@ pub(crate) unsafe fn redirect_borrowed_call(
     argc: usize,
 ) -> Option<f64> {
     let holder = borrowed_holder(family)?;
-    select_and_call(holder, this, name, args, argc, false, None)
+    select_and_call(
+        holder,
+        this,
+        name,
+        args,
+        argc,
+        false,
+        None,
+        std::ptr::null(),
+    )
 }
 
 /// The intrinsic prototype a borrowed call reads its method from, NaN-boxed.
@@ -1941,8 +1982,17 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     // The method actually there — still the builtin, too, run as the
     // borrowed call it is (`this` = the receiver).
     match borrowed_holder(family) {
-        Some(holder) => select_and_call(holder, recv, &name, args, argc, true, None)
-            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED)),
+        Some(holder) => select_and_call(
+            holder,
+            recv,
+            &name,
+            args,
+            argc,
+            true,
+            None,
+            std::ptr::null(),
+        )
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED)),
         None => f64::from_bits(crate::value::TAG_UNDEFINED),
     }
 }
@@ -2057,8 +2107,17 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
 #[optimize(size)]
 pub(crate) unsafe fn call_unknown_collection_method(recv: f64, name: &[u8], args: &[f64]) -> f64 {
     crate::stack_guard::check_native_stack();
-    select_and_call(recv, recv, name, args.as_ptr(), args.len(), true, None)
-        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+    select_and_call(
+        recv,
+        recv,
+        name,
+        args.as_ptr(),
+        args.len(),
+        true,
+        None,
+        std::ptr::null(),
+    )
+    .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 crate::cteval!(dispatch);

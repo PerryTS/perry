@@ -187,7 +187,8 @@ pub(crate) fn try_lower_static_dispatch(
                 // only while `<receiver>.<property>` is still that declaration's
                 // function object (`js_class_static_value_call_guard`, checked
                 // before the arguments, as the property read is). Otherwise the
-                // call reads the property and calls its value.
+                // call reads the property there and calls the value it read
+                // after the arguments.
                 let owner_cid = owner_class
                     .as_ref()
                     .and_then(|c| ctx.class_ids.get(c).copied())
@@ -220,32 +221,24 @@ pub(crate) fn try_lower_static_dispatch(
                     let generic_label = ctx.block_label(generic_idx);
                     ctx.block().cond_br(&ok, &direct_label, &generic_label);
                     ctx.current_block = generic_idx;
+                    // The read can collect (a getter), whatever the arguments
+                    // do: the receiver is rooted here, on this arm only.
+                    let mut read_group = crate::rooting::open_rooted_group(0);
+                    let recv_root =
+                        read_group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &recv_now, true);
+                    let read =
+                        crate::expr::static_method::emit_static_read(ctx, &recv_now, property);
+                    let read =
+                        read_group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &read, collects);
                     // #11789 sweep: argument `i` is held across `i+1..`.
                     let (raw, raw_group) = crate::lower_call::lower_call_args_rooted(ctx, args)?;
-                    let (args_ptr, args_len) = if raw.is_empty() {
-                        ("null".to_string(), "0".to_string())
-                    } else {
-                        let buf = ctx.func.alloca_entry_array(DOUBLE, raw.len());
-                        let blk = ctx.block();
-                        for (i, value) in raw.iter().enumerate() {
-                            let slot = blk.gep(DOUBLE, &buf, &[(I64, &i.to_string())]);
-                            blk.store(DOUBLE, value, &slot);
-                        }
-                        (buf, raw.len().to_string())
-                    };
-                    let recv_g = group.reread(ctx, recv_idx)?;
-                    let via_property = ctx.block().call(
-                        DOUBLE,
-                        "js_native_call_method",
-                        &[
-                            (DOUBLE, &recv_g),
-                            (crate::types::PTR, &name_bytes),
-                            (I64, &name_len),
-                            (crate::types::PTR, &args_ptr),
-                            (I64, &args_len),
-                        ],
+                    let recv_g = read_group.reread_emitted(ctx, recv_root);
+                    let read = read_group.reread_emitted(ctx, read);
+                    let via_property = crate::expr::static_method::emit_static_read_call(
+                        ctx, &read, &recv_g, property, &raw,
                     );
                     raw_group.release(ctx);
+                    read_group.release(ctx);
                     let generic_pred = ctx.block().label.clone();
                     let join_label = ctx.block_label(join_idx);
                     ctx.block().br(&join_label);
@@ -445,6 +438,22 @@ pub(crate) fn try_lower_static_dispatch(
             || matches!(object, Expr::PropertyGet { object: inner, property, .. }
                 if matches!(inner.as_ref(), Expr::ExternFuncRef { name, .. }
                     if super::helpers::namespace_member_class(ctx.class_ids, name, property).is_some()));
+        // The property read comes before the arguments (13.3.6.1). A private
+        // name is no property: it keeps the brand-checked entry below.
+        if receiver_is_dispatchable_class && !property.starts_with('#') {
+            let offset = ctx.strings.pending_call_offset();
+            return crate::lower_call::lower_split_method_call(
+                ctx,
+                object,
+                property,
+                args,
+                offset,
+                &[],
+                None,
+                None,
+            )
+            .map(Some);
+        }
         if receiver_is_dispatchable_class {
             // #11789 sweep: an imported class ref is a heap object, held across
             // the arguments like any other receiver.
