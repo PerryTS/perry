@@ -750,19 +750,18 @@ pub fn asinh(x: f64) -> f64 {
             return x; // return x inexact except 0
         }
     }
-    let w;
-    if ix > 0x41B0_0000 {
+    let w = if ix > 0x41B0_0000 {
         // |x| > 2**28
-        w = log(fabs(x)) + LN2;
+        log(fabs(x)) + LN2
     } else if ix > 0x4000_0000 {
         // 2**28 > |x| > 2.0
         let t = fabs(x);
-        w = log(madd(2.0, t, ONE / (madd(x, x, ONE).sqrt() + t)));
+        log(madd(2.0, t, ONE / (madd(x, x, ONE).sqrt() + t)))
     } else {
         // 2.0 > |x| > 2**-28
         let t = x * x;
-        w = log1p(fabs(x) + t / (ONE + (ONE + t).sqrt()));
-    }
+        log1p(fabs(x) + t / (ONE + (ONE + t).sqrt()))
+    };
     if hx > 0 {
         w
     } else {
@@ -1079,12 +1078,10 @@ pub fn exp(x: f64) -> f64 {
         madd(t, madd(t, madd(t, madd(t, P5, P4), P3), P2), P1),
         x,
     );
-    let y;
     if k == 0 {
         return ONE - ((x * c) / (c - 2.0) - x);
-    } else {
-        y = ONE - ((lo_ - (x * c) / (2.0 - c)) - hi_);
     }
+    let y = ONE - ((lo_ - (x * c) / (2.0 - c)) - hi_);
     if k >= -1021 {
         if k == 1024 {
             return y * 2.0 * TWO1023;
@@ -1119,14 +1116,13 @@ pub fn atanh(x: f64) -> f64 {
         return x; // x<2**-28
     }
     x = with_hi(x, ix as u32);
-    let t;
-    if ix < 0x3FE0_0000 {
+    let t = if ix < 0x3FE0_0000 {
         // x < 0.5
         let t2 = x + x;
-        t = 0.5 * log1p(t2 + t2 * x / (ONE - x));
+        0.5 * log1p(t2 + t2 * x / (ONE - x))
     } else {
-        t = 0.5 * log1p((x + x) / (ONE - x));
-    }
+        0.5 * log1p((x + x) / (ONE - x))
+    };
     if hx >= 0 {
         t
     } else {

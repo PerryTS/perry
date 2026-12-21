@@ -67,6 +67,7 @@
       "perry-http-client",
       "perry-http-server",
       "perry-intl-data",
+      "perry-math",
       "perry-native-registration",
       "perry-parser",
       "perry-perex",
@@ -78,6 +79,7 @@
       "perry-stdlib-static",
       "perry-tls-session",
       "perry-transform",
+      "perry-ui",
       "perry-ui-model",
       "perry-update-manifest",
       "perry-updater",
@@ -102,6 +104,7 @@
       "perry-hex",
       "perry-hir",
       "perry-http-client",
+      "perry-math",
       "perry-parser",
       "perry-perex",
       "perry-realm-table",
@@ -268,6 +271,10 @@
     },
     "perry-hir": {
       "category": "compiler-core",
+      "decision": "keep"
+    },
+    "perry-math": {
+      "category": "runtime-core",
       "decision": "keep"
     },
     "perry-http-client": {
