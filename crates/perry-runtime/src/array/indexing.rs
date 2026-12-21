@@ -1739,10 +1739,15 @@ unsafe fn js_array_set_f64_extend_resolved(
         }
 
         // Need to extend the array
+        // The gap is measured from the dense store, not from `length`: a
+        // sparse element or a bare `length` store leaves `length` far past
+        // `capacity`, and growing across that span would cover sparse
+        // elements and can exceed `ARRAY_MAX_CAPACITY`.
         let new_length = index + 1;
         if new_length > (*arr).capacity
             && new_length > MAX_DENSE_ARRAY_GROW_LENGTH
-            && index - length > DENSE_ARRAY_GAP_LIMIT
+            && (index - (*arr).capacity > DENSE_ARRAY_GAP_LIMIT
+                || array_has_sparse_index_properties_resolved(arr))
         {
             let value = value_handle.get_nanbox_f64();
             return array_sparse_index_property_set(arr, index, value);
