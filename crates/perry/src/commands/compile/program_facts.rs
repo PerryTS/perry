@@ -193,7 +193,9 @@ pub(crate) fn module_roots(ctx: &super::CompilationContext) -> Vec<String> {
         .collect()
 }
 
-/// Every module's re-export sources resolved to compiled program modules.
+/// Every module's re-export sources resolved to compiled program modules, and
+/// to interpreted modules outside the program (their path is no program
+/// module's: perry may load them at run time, `import_cycles::Target`).
 pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::ExportSources {
     let mut out = perry_wpfacts::ExportSources::new();
     for (path, module) in &ctx.native_modules {
@@ -208,7 +210,12 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
             else {
                 continue;
             };
-            if ctx.native_modules.contains_key(&target) {
+            if ctx.native_modules.contains_key(&target)
+                || matches!(
+                    super::import_cycles::source_target(ctx, path, source),
+                    super::import_cycles::Target::Unknown
+                )
+            {
                 out.entry(path.display().to_string())
                     .or_default()
                     .insert(source.clone(), target.display().to_string());
