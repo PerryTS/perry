@@ -2030,6 +2030,7 @@ mod getv1;
 mod given_proto_census;
 mod given_proto_members;
 mod global_all;
+mod global_computed_round_trip;
 mod global_define_accessor;
 mod global_define_navigator;
 mod global_define_value_call;
