@@ -1121,13 +1121,22 @@ impl Model {
                     },
                 );
             }
-            // IterSelf (R-ITER-SELF): GetIterator of a Proxy reads
-            // `@@iterator` through its get trap; the Proxy is kept as its
-            // own iterator whatever the trap gives (no Proxy is excluded
-            // from the self-step).
+            // IterSelf: rule PX-ITER-SELF. GetIterator never steps a Proxy
+            // as its own iterator. ECMA-262 7.4.3 / 7.4.2 make the record's
+            // [[Iterator]] the result of Call( GetMethod( p, @@iterator ), p )
+            // and read `next` off that result (7.4.2 step 3), never off the
+            // Proxy; a missing or non-callable method throws a TypeError. The
+            // runtime does the same (`js_get_iterator` sends a Proxy past the
+            // array arm to `get_iterator_from_method` and throws when it finds
+            // no method). The method's [[Get]] (the get trap and the forward)
+            // and its call with `this` = p are the iteration's own model
+            // (`iterate_with`), so this arm adds nothing. The array arm of a
+            // record never sees a Proxy either (`array_arm_may_see`).
             Cons::IterSelf { dst } => {
-                let t = self.tok(TokKind::Proxy(p));
-                self.add_tok(dst, t);
+                if self.px_iter_self_sabotage {
+                    let t = self.tok(TokKind::Proxy(p));
+                    self.add_tok(dst, t);
+                }
             }
             // ProtoKey: `E.prototype.key` with E the Proxy is
             // Get( Get( E, "prototype" ), key ): p.[[Get]]( "prototype", p )

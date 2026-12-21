@@ -4517,6 +4517,9 @@ pub struct Model {
     pub ext_callee_sabotage: bool,
     /// Negative control `nbtruthy` (`Model::native_value_apply`).
     pub nb_truthy_sabotage: bool,
+    /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
+    /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
+    pub px_iter_self_sabotage: bool,
     /// Per module: a Worker of the program may run it (`Gen::worker_side`):
     /// it is reachable from a Worker entry module, or some Worker's entry
     /// is not named. A module past the end counts as one (unknown).
