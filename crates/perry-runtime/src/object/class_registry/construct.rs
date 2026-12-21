@@ -409,6 +409,14 @@ pub(super) unsafe fn construct_function_impl(
             class_cid, class_cid, func_value, args_ptr, args_len,
         );
     }
+    #[cfg(feature = "dyn-eval")]
+    if let Some(value) = crate::dyn_eval::construct_derived_default(
+        func_value,
+        raw_args(args_ptr, args_len),
+        func_value,
+    ) {
+        return value;
+    }
     if is_arrow_function_value(func_value) {
         crate::fs::validate::throw_type_error_with_code(
             "Arrow function is not a constructor",
@@ -467,6 +475,15 @@ pub(super) unsafe fn construct_function_impl(
 }
 
 const _: unsafe extern "C-unwind" fn(f64, *const f64, usize) -> f64 = js_new_function_construct;
+
+#[cfg(feature = "dyn-eval")]
+unsafe fn raw_args<'a>(args_ptr: *const f64, args_len: usize) -> &'a [f64] {
+    if args_ptr.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args_ptr, args_len)
+    }
+}
 
 /// `new <callee>(...spread)` — spread-bearing construction. Codegen builds a
 /// single JS array containing every argument in evaluation order (regular args
@@ -1045,6 +1062,12 @@ unsafe fn new_function_construct_with_new_target_impl(
     if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
         func_value, args_ptr, args_len, nt,
     ) {
+        return value;
+    }
+    #[cfg(feature = "dyn-eval")]
+    if let Some(value) =
+        crate::dyn_eval::construct_derived_default(func_value, raw_args(args_ptr, args_len), nt)
+    {
         return value;
     }
     if nt.to_bits() == func_value.to_bits() {
