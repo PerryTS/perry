@@ -40,6 +40,15 @@ pub(crate) fn lower_let(
             }
         }
     }
+    // R-U32-LANE: a `const` of an exact integer wider than int32 keeps the
+    // integer in an i64 slot beside its own.
+    if immutable {
+        if let Some(init) = init {
+            if crate::expr::exact_local::lower_let(ctx, id, name, init, ty, mutable)? {
+                return Ok(());
+            }
+        }
+    }
     // DYNP E13: a for-in desugar's keys binding; its begin call then takes a
     // bound slot, read by the desugar's `let __n = __keys.length`.
     if let Some(perry_hir::Expr::ForInKeys(recv)) = init {

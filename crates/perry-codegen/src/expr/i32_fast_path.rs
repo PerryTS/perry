@@ -21,8 +21,8 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 #[cfg(test)]
 mod bits_tests;
 pub(crate) mod clamp_calls;
-mod native_narrow;
 pub(crate) mod exact;
+mod native_narrow;
 pub(crate) mod temps;
 
 use native_narrow::{
@@ -275,6 +275,7 @@ fn integer_is_i32_bit_representable(n: i64) -> bool {
 pub(crate) fn imul_operand_i32_lowerable_in_current_region(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     matches!(e, Expr::Integer(n) if integer_is_i32_bit_representable(*n))
         || can_lower_expr_as_i32_in_current_region(ctx, e)
+        || super::exact_local::imul_operand(ctx, e)
 }
 
 /// Lower a `Math.imul` operand to an i32 SSA value. A 32-bit-representable
@@ -287,6 +288,10 @@ pub(crate) fn lower_imul_operand_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<St
         if integer_is_i32_bit_representable(*n) {
             return Ok((*n as i32).to_string());
         }
+    }
+    if !can_lower_expr_as_i32_in_current_region(ctx, e) && super::exact_local::imul_operand(ctx, e)
+    {
+        return super::exact_local::lower_imul_operand(ctx, e);
     }
     Ok(lower_expr_native_i32(ctx, e)?.value)
 }
