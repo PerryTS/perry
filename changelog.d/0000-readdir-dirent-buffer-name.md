@@ -1,0 +1,1 @@
+`fs.readdir`, `fs.readdirSync` and `fs.promises.readdir` with `{ withFileTypes: true, encoding: "buffer" }` return Dirents whose `name` is a `Buffer` holding the entry's exact bytes, as Node does; it was a string, which cannot carry a name that is not UTF-8 (#17158).

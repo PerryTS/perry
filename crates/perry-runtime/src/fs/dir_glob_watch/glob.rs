@@ -741,7 +741,14 @@ fn excluded_by_function(entry: &FsGlobMatch, options: &FsGlobOptions<'_>) -> Res
     let scope = RuntimeHandleScope::new();
     let result = crate::exception::catch_js_throw(|| {
         let arg = if options.with_file_types {
-            unsafe { build_dirent_object(&entry.dirent_name, &entry.dirent_parent, entry.kind) }
+            unsafe {
+                build_dirent_object(
+                    entry.dirent_name.as_bytes(),
+                    false,
+                    &entry.dirent_parent,
+                    entry.kind,
+                )
+            }
         } else {
             string_value(entry.output.as_bytes())
         };
@@ -757,7 +764,14 @@ fn excluded_by_function(entry: &FsGlobMatch, options: &FsGlobOptions<'_>) -> Res
 
 pub(crate) fn glob_entry_value(entry: &FsGlobMatch, with_file_types: bool) -> f64 {
     if with_file_types {
-        unsafe { build_dirent_object(&entry.dirent_name, &entry.dirent_parent, entry.kind) }
+        unsafe {
+            build_dirent_object(
+                entry.dirent_name.as_bytes(),
+                false,
+                &entry.dirent_parent,
+                entry.kind,
+            )
+        }
     } else {
         string_value(entry.output.as_bytes())
     }

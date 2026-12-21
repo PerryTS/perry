@@ -66,7 +66,8 @@ fn js_fs_opendir_value_inner(
         crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
         for (name, ft) in items {
             entries.push(build_dirent_object(
-                &name,
+                name.as_bytes(),
+                false,
                 &path,
                 DirentKind::from_file_type(&ft),
             ));
