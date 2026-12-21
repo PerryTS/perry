@@ -22,6 +22,10 @@ pub(crate) fn is_callable_function(value: f64) -> bool {
     if crate::object::is_class_object_value(value) {
         return true;
     }
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if crate::web_ffi::members::is_function(value) {
+        return true;
+    }
     // A POINTER_TAG value is callable only if it points at a closure.
     (bits & !POINTER_MASK) == POINTER_TAG && crate::closure::is_closure_bits(bits)
 }
@@ -42,6 +46,10 @@ pub(crate) fn is_constructor_function(value: f64) -> bool {
     }
     if !is_callable_function(value) {
         return false;
+    }
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(constructor) = crate::web_ffi::members::is_constructor(value) {
+        return constructor;
     }
     if crate::object::builtin_closure_is_non_constructable_value(value) {
         return false;

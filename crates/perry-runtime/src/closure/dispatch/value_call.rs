@@ -104,6 +104,13 @@ pub(super) unsafe fn dispatch_explicit_this_call(
 ) -> f64 {
     use crate::value::JSValue;
 
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(result) =
+        crate::web_ffi::members::call_page(func_value, this.as_f64(), args_ptr, args_len, false)
+    {
+        return result;
+    }
+
     let jsval = JSValue::from_bits(func_value.to_bits());
 
     // ES class constructors have [[Construct]] but no [[Call]]. ClassRefs use

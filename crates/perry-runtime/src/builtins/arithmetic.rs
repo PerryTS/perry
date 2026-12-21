@@ -802,6 +802,10 @@ pub(crate) fn classify_value_typeof(value: f64) -> ValueTypeofTag {
             if perry_abi::gc_header_word_is_callable(word) {
                 return ValueTypeofTag::Function;
             }
+            #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+            if crate::web_ffi::members::is_function(value) {
+                return ValueTypeofTag::Function;
+            }
             return match word.to_ne_bytes()[0] {
                 crate::gc::GC_TYPE_SYMBOL => ValueTypeofTag::Symbol,
                 // Fresh symbols retain the legacy string allocation kind. Only

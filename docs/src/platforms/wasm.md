@@ -250,10 +250,21 @@ writes, whatever the declaration lists. There is no `bootPerryWasm`: the host st
 | number, boolean, `null`, `undefined`, string | the same value | the same value |
 | object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))`, except that functions stay | |
 | function of the program, alone or in an object or array | a JavaScript function that calls it | the program's own function |
-| any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
+| any other JavaScript object or function | | a handle the program uses like the object; passing it back gives the page the same object |
 
-A handle's properties cannot be read, but the page answers for it where the program converts
-it. `String(handle)`, a template and `+` give the page's `String(value)`. `JSON.stringify`
+The program uses a handle as it would the page's object. A property read (`h.x`, `h[k]`,
+`h[0]`, `h.length`) and `in` ask the page, unless the program's own objects answer: a property
+the program set on the handle (also when it holds `undefined`), its `toString`, `toJSON` and
+`then`, and those of `Object.prototype`. A getter the program defined on the handle reads the
+page like any other code. A method call runs on the page with the handle as `this`, and so do
+`call`, `apply` and `bind`, which the page's function provides. A page function can be called,
+and a page constructor constructed with `new`; `typeof` says `"function"` for both. A
+`new.target` other than the page constructor itself is not passed to the page.
+`for...of`, spread and destructuring take the page's iterator, unless the program gave the
+handle its own `[Symbol.iterator]`. Any other symbol key reads only the program's side. What the page answers crosses as a call's result does, and what it throws
+is thrown into the program.
+
+The page also answers for a handle where the program converts it. `String(handle)`, a template and `+` give the page's `String(value)`. `JSON.stringify`
 gives the page's JSON, also for a handle nested in an object of the program. `await` (and
 `Promise.resolve` or `Promise.all`) of a page promise waits for it while the program's timers
 keep running; a rejection arrives as the error a call would throw.
