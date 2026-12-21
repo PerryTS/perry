@@ -409,7 +409,21 @@ pub(super) fn try_local_array_methods(
                                 _ => false,
                             }
                         };
+                        // `Expr::ArrayLikeMethod` runs the `Array.prototype`
+                        // algorithm, which is the receiver's method only for an
+                        // Array. A typed array (`%TypedArray%.prototype.map`
+                        // builds the receiver's kind) or a binding whose type
+                        // is unknown keeps its method call, which reads the
+                        // method off the value and binds `thisArg` there.
+                        let recv_is_array = matches!(
+                            ctx.lookup_local_type(&arr_name),
+                            Some(Type::Array(_) | Type::Tuple(_))
+                        ) || matches!(
+                            ctx.lookup_local_type(&arr_name),
+                            Some(Type::Generic { base, .. }) if base == "Array"
+                        );
                         if !recv_is_non_array_collection
+                            && recv_is_array
                             && matches!(
                                 method_name,
                                 "map"
@@ -616,7 +630,12 @@ pub(super) fn try_local_array_methods(
                                     }
                                     _ => false,
                                 };
-                                if !is_map_or_set && !args.is_empty() {
+                                // One callback and nothing else: `Expr::ArrayForEach`
+                                // has no `thisArg` (a second argument stays a call).
+                                if !is_map_or_set
+                                    && args.len() == 1
+                                    && call.args[0].spread.is_none()
+                                {
                                     let cb = args.into_iter().next().unwrap();
                                     let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                                     return Ok(Ok(Expr::ArrayForEach {
@@ -680,7 +699,10 @@ pub(super) fn try_local_array_methods(
                                                 index: Box::new(args.into_iter().next().unwrap()),
                                             }));
                                         }
-                                    } else if method_name != "at" && !args.is_empty() {
+                                    } else if method_name != "at"
+                                        && args.len() == 1
+                                        && call.args[0].spread.is_none()
+                                    {
                                         let cb = args.into_iter().next().unwrap();
                                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                                         let array = Box::new(Expr::LocalGet(array_id));

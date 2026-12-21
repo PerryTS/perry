@@ -359,6 +359,20 @@ fn receiver_is_proven_array(ctx: &LoweringContext, obj: &ast::Expr) -> bool {
         || chain_roots_at_array(ctx, obj)
 }
 
+/// [`receiver_is_proven_array`] for a binding as well: its declared type is an
+/// Array. `Expr::ArrayLikeMethod` runs the `Array.prototype` algorithm, which
+/// a typed-array binding (whose `map` builds its own kind) does not reach.
+fn receiver_is_plain_array(ctx: &LoweringContext, obj: &ast::Expr) -> bool {
+    if let ast::Expr::Ident(ident) = unwrap_transparent_expr(obj) {
+        return match ctx.lookup_local_type(ident.sym.as_ref()) {
+            Some(Type::Array(_) | Type::Tuple(_)) => true,
+            Some(Type::Generic { base, .. }) => base == "Array" || base == "ReadonlyArray",
+            _ => false,
+        };
+    }
+    receiver_is_proven_array(ctx, obj)
+}
+
 /// `CallExpr` form of [`chain_roots_at_array`] (the inner-call arm hands us a
 /// `&CallExpr`, not an `&Expr`).
 fn call_roots_at_array(ctx: &LoweringContext, call: &ast::CallExpr) -> bool {
@@ -855,6 +869,7 @@ pub(super) fn try_array_only_methods(
                 };
                 if !recv_is_class
                     && !recv_is_non_array_collection
+                    && receiver_is_plain_array(ctx, &member.obj)
                     && matches!(
                         method_name,
                         "map"
@@ -950,7 +965,7 @@ pub(super) fn try_array_only_methods(
                             initial,
                         }));
                     }
-                    "map" if !args.is_empty() && !recv_is_class => {
+                    "map" if args.len() == 1 && !recv_is_class => {
                         let cb = args.into_iter().next().unwrap();
                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                         let array_expr = lower_expr(ctx, &member.obj)?;
@@ -959,7 +974,7 @@ pub(super) fn try_array_only_methods(
                             callback: Box::new(cb),
                         }));
                     }
-                    "filter" if !args.is_empty() && !recv_is_class => {
+                    "filter" if args.len() == 1 && !recv_is_class => {
                         let cb = args.into_iter().next().unwrap();
                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                         let array_expr = lower_expr(ctx, &member.obj)?;
@@ -968,7 +983,7 @@ pub(super) fn try_array_only_methods(
                             callback: Box::new(cb),
                         }));
                     }
-                    "forEach" if !args.is_empty() && !recv_is_class => {
+                    "forEach" if args.len() == 1 && !recv_is_class => {
                         // Check if the receiver is a Map or Set - if so, don't use ArrayForEach
                         let is_map_or_set = if let ast::Expr::Ident(ident) = member.obj.as_ref() {
                             ctx.lookup_local_type(ident.sym.as_ref())
@@ -987,7 +1002,7 @@ pub(super) fn try_array_only_methods(
                             }));
                         }
                     }
-                    "find" if !args.is_empty() && !recv_is_class => {
+                    "find" if args.len() == 1 && !recv_is_class => {
                         let cb = args.into_iter().next().unwrap();
                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                         let array_expr = lower_expr(ctx, &member.obj)?;
@@ -996,7 +1011,7 @@ pub(super) fn try_array_only_methods(
                             callback: Box::new(cb),
                         }));
                     }
-                    "findIndex" if !args.is_empty() && !recv_is_class => {
+                    "findIndex" if args.len() == 1 && !recv_is_class => {
                         let cb = args.into_iter().next().unwrap();
                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                         let array_expr = lower_expr(ctx, &member.obj)?;
@@ -1005,7 +1020,7 @@ pub(super) fn try_array_only_methods(
                             callback: Box::new(cb),
                         }));
                     }
-                    "some" if !args.is_empty() && !recv_is_class => {
+                    "some" if args.len() == 1 && !recv_is_class => {
                         let cb = args.into_iter().next().unwrap();
                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                         let array_expr = lower_expr(ctx, &member.obj)?;
@@ -1014,7 +1029,7 @@ pub(super) fn try_array_only_methods(
                             callback: Box::new(cb),
                         }));
                     }
-                    "every" if !args.is_empty() && !recv_is_class => {
+                    "every" if args.len() == 1 && !recv_is_class => {
                         let cb = args.into_iter().next().unwrap();
                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                         let array_expr = lower_expr(ctx, &member.obj)?;

@@ -366,9 +366,7 @@ pub(super) unsafe fn dispatch_handle(
                 // rule (lower_array_method.rs): with a thisArg present, route
                 // through the spec-generic array-like engine, which binds it
                 // for each callback call (real-array receivers keep a fast
-                // element path there). `flatMap` has no engine entry (the
-                // static path shares that thisArg gap) and falls through
-                // unchanged.
+                // element path there).
                 if args_len >= 2
                     && !args_ptr.is_null()
                     && matches!(
@@ -382,6 +380,7 @@ pub(super) unsafe fn dispatch_handle(
                             | "findIndex"
                             | "findLast"
                             | "findLastIndex"
+                            | "flatMap"
                     )
                 {
                     if let Some(result) = crate::array::dispatch_arraylike_read_method(

@@ -468,6 +468,26 @@ pub(crate) fn receiver_class_name(ctx: &FnCtx<'_>, e: &Expr) -> Option<String> {
 /// the store ran the PLAIN-ARRAY fast path (`lower_index_set_fast`) against
 /// actual typed-array-object bytes: a real type-confusion write into the
 /// typed array's header/data region, not a benign missed optimization.
+/// `e` holds an Array on every path: [`is_array_expr`] without the typed-array
+/// kinds and without the unions that only admit an Array beside other values.
+/// A method read on such a receiver is `Array.prototype`'s.
+pub(crate) fn is_plain_array_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    let ty = match e {
+        Expr::LocalGet(id) if ctx.reassigned_locals.contains(id) => {
+            if reassigned_without_typed_array_proof(ctx, *id) {
+                return false;
+            }
+            ctx.typed_locals.get(id).cloned()
+        }
+        _ => static_type_of(ctx, e),
+    };
+    match ty {
+        Some(HirType::Array(_)) | Some(HirType::Tuple(_)) => true,
+        Some(HirType::Generic { ref base, .. }) => base == "Array",
+        _ => false,
+    }
+}
+
 pub(crate) fn is_array_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     let ty = match e {
         Expr::LocalGet(id) if ctx.reassigned_locals.contains(id) => {
