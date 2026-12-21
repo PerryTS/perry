@@ -197,7 +197,11 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
         _ => None,
     };
     if is_detached_buffer(addr) {
-        throw_type_error("Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer");
+        throw_type_error(if preserve_resizability {
+            "Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer"
+        } else {
+            "Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer"
+        });
     }
     #[cfg(feature = "native-host-objects")]
     if super::external::has_detach_key(addr) {

@@ -536,9 +536,10 @@ pub extern "C" fn js_fs_write_string_sync_options(
     data_value: f64,
     position_value: f64,
 ) -> f64 {
-    crate::fs::validate::validate_fd(fd_value);
-    // This form never has a numeric length.
-    let data_value = view_byte_length_reads(data_value, 2);
+    if is_view(data_value) {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return write_view_sync(fd_value, data_value, position_value, undefined, undefined);
+    }
     crate::fs::validate::validate_fd_open(fd_value, "write");
     match write_string_sync_result(fd_value as i32, data_value, position_value) {
         Ok(bytes) => bytes,
@@ -583,13 +584,15 @@ pub extern "C" fn js_fs_write_buffer_sync(
     length_value: f64,
     position_value: f64,
 ) -> f64 {
-    crate::fs::validate::validate_fd(fd_value);
-    let reads = if number_arg(length_value).is_some() {
-        1
-    } else {
-        2
-    };
-    let buffer_value = view_byte_length_reads(buffer_value, reads);
+    if is_view(buffer_value) {
+        return write_view_sync(
+            fd_value,
+            buffer_value,
+            offset_value,
+            length_value,
+            position_value,
+        );
+    }
     crate::fs::validate::validate_fd_open(fd_value, "write");
     match write_buffer_sync_result(
         fd_value as i32,
@@ -668,20 +671,116 @@ pub(crate) fn write_buffer_sync_result(
     })
 }
 
-/// node's `data.byteLength` [[Get]]s, `reads` of them, when `data` is an
-/// ArrayBufferView: `writeSync` reads it for a missing length and again in
-/// `validateOffsetLengthWrite`. An accessor runs and its throw is the call's.
-/// Returns `data` re-read from its root, since the accessor can collect.
-pub(crate) fn view_byte_length_reads(data: f64, reads: usize) -> f64 {
-    if crate::object::view_brand::view_brand(data).is_none() {
-        return data;
-    }
+fn is_view(value: f64) -> bool {
+    crate::object::view_brand::view_brand(value).is_some()
+}
+
+/// node's `writeSync` on an ArrayBufferView. A third argument that is an
+/// object or null is the options, destructured in node's order (a missing
+/// length defaults to `byteLength - offset` there); the bytes written are
+/// [`view_write_extent`]'s range.
+fn write_view_sync(
+    fd_value: f64,
+    data: f64,
+    offset_or_options: f64,
+    length: f64,
+    position: f64,
+) -> f64 {
+    use crate::value::JSValue;
+    crate::fs::validate::validate_fd(fd_value);
+    let null = f64::from_bits(crate::value::TAG_NULL);
     let scope = crate::gc::RuntimeHandleScope::new();
     let data = scope.root_nanbox_f64(data);
-    for _ in 0..reads {
-        view_byte_length_get(data.get_nanbox_f64());
+    let third = JSValue::from_bits(offset_or_options.to_bits());
+    // shortcut: a function offset is read as options; node rejects it in validateInteger.
+    let is_options = third.is_null() || third.is_pointer();
+    let (offset, length, position) = if is_options {
+        let options = scope.root_nanbox_f64(offset_or_options);
+        let field = |name: &[u8]| unsafe {
+            options_field_value(options.get_nanbox_f64(), name).map(|v| f64::from_bits(v.bits()))
+        };
+        let offset = scope.root_nanbox_f64(field(b"offset").unwrap_or(0.0));
+        let length = match field(b"length") {
+            Some(length) => length,
+            None => {
+                let offset = crate::builtins::js_number_coerce(offset.get_nanbox_f64());
+                view_default_length(data.get_nanbox_f64(), offset)
+            }
+        };
+        let length = scope.root_nanbox_f64(length);
+        let position = field(b"position").unwrap_or(null);
+        (offset.get_nanbox_f64(), length.get_nanbox_f64(), position)
+    } else if JSValue::from_bits(position.to_bits()).is_undefined() {
+        (offset_or_options, length, null)
+    } else {
+        (offset_or_options, length, position)
+    };
+    let offset = scope.root_nanbox_f64(offset);
+    let length = scope.root_nanbox_f64(length);
+    let position = scope.root_nanbox_f64(position);
+    let (start, count) = view_write_extent(&data, offset.get_nanbox_f64(), length.get_nanbox_f64());
+    crate::fs::validate::validate_fd_open(fd_value, "write");
+    match write_buffer_sync_result(
+        fd_value as i32,
+        data.get_nanbox_f64(),
+        start as f64,
+        count as f64,
+        position.get_nanbox_f64(),
+    ) {
+        Ok(bytes) => bytes,
+        Err(err) => unsafe { crate::exception::throw_core(fs_error_no_path(&err, "write")) },
     }
-    data.get_nanbox_f64()
+}
+
+/// node's `writeSync` range on an ArrayBufferView: a nullish offset is 0,
+/// otherwise `validateInteger`; a length that is not a number is
+/// `byteLength - offset`; then `validateOffsetLengthWrite` against a fresh
+/// `byteLength`. Each `byteLength` is a [[Get]], so an accessor runs, and the
+/// range is the one it reported, not the view's current extent.
+pub(crate) fn view_write_extent(
+    data: &crate::gc::RuntimeHandle<'_>,
+    offset_value: f64,
+    length_value: f64,
+) -> (usize, usize) {
+    use crate::validators::{
+        format_range_received, throw_out_of_range, validate_int32, validate_integer,
+        MAX_SAFE_INTEGER,
+    };
+    let offset_jv = crate::value::JSValue::from_bits(offset_value.to_bits());
+    let offset = if offset_jv.is_undefined() || offset_jv.is_null() {
+        0.0
+    } else {
+        validate_integer(offset_value, "offset", 0.0, MAX_SAFE_INTEGER)
+    };
+    let length = match number_arg(length_value) {
+        Some(length) => length,
+        None => view_default_length(data.get_nanbox_f64(), offset),
+    };
+    let byte_length =
+        crate::builtins::js_number_coerce(view_byte_length_get(data.get_nanbox_f64()));
+    if offset > byte_length {
+        throw_out_of_range(
+            "offset",
+            &format!("<= {}", format_range_received(byte_length)),
+            &format_range_received(offset),
+        );
+    }
+    if length > byte_length - offset {
+        throw_out_of_range(
+            "length",
+            &format!("<= {}", format_range_received(byte_length - offset)),
+            &format_range_received(length),
+        );
+    }
+    if length < 0.0 {
+        throw_out_of_range("length", ">= 0", &format_range_received(length));
+    }
+    let length = validate_int32(length, "length", 0, i32::MAX);
+    (offset as usize, length as usize)
+}
+
+fn view_default_length(data: f64, offset: f64) -> f64 {
+    crate::builtins::js_number_coerce(view_byte_length_get(data)) - offset
 }
 
 pub(crate) fn view_byte_length_get(data: f64) -> f64 {
@@ -736,14 +835,9 @@ pub extern "C" fn js_fs_write_sync_args(
     third: f64,
     fourth: f64,
 ) -> f64 {
-    if let (true, Some(offset)) = (is_byte_buffer_value(data_value), number_arg(third)) {
-        return js_fs_write_buffer_sync(
-            fd_value,
-            data_value,
-            offset,
-            fourth,
-            f64::from_bits(crate::value::TAG_NULL),
-        );
+    if is_view(data_value) {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return write_view_sync(fd_value, data_value, third, fourth, undefined);
     }
     js_fs_write_sync_options_dispatch(fd_value, data_value, third)
 }
@@ -756,13 +850,9 @@ pub extern "C" fn js_fs_write_sync_options_dispatch(
     data_value: f64,
     options_value: f64,
 ) -> f64 {
-    if is_byte_buffer_value(data_value) && number_arg(options_value).is_some() {
-        return js_fs_write_sync_args(
-            fd_value,
-            data_value,
-            options_value,
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        );
+    if is_view(data_value) {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return write_view_sync(fd_value, data_value, options_value, undefined, undefined);
     }
     unsafe {
         if options_field_value(options_value, b"offset").is_some()
@@ -771,7 +861,7 @@ pub extern "C" fn js_fs_write_sync_options_dispatch(
         {
             let offset = options_number_field(options_value, b"offset").unwrap_or(0.0);
             let length = options_number_field(options_value, b"length")
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+                .unwrap_or_else(|| buffer_len_from_value(data_value) as f64 - offset.max(0.0));
             let position = options_field_value(options_value, b"position")
                 .map(|v| f64::from_bits(v.bits()))
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_NULL));

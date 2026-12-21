@@ -514,19 +514,47 @@ pub(crate) unsafe fn write_file_submitted_at_exit(
     write_file_path_or_fd(path_value, data, options, false, false)
 }
 
-/// writeFileSync's `data.byteLength` [[Get]] after the open, then one more in
-/// the `writeSync` its loop makes while that length is positive. The data
-/// comes back re-read from its root, since the accessor can collect.
-fn write_file_sync_byte_length_reads(data: f64) -> Result<f64, f64> {
+/// writeFileSync's loop over an ArrayBufferView, after the open: `length =
+/// data.byteLength`, then `writeSync(fd, data, offset, length)` while `length
+/// > 0`, each bounded by the length the accessor reported. A throw from an
+/// accessor or a range check is the call's, and leaves the file to be closed.
+fn write_file_sync_view<W>(data: f64, mut write: W) -> Result<(), f64>
+where
+    W: FnMut(&[u8]) -> Result<(), f64>,
+{
     let scope = crate::gc::RuntimeHandleScope::new();
     let data = scope.root_nanbox_f64(data);
+    let mut outcome = Ok(());
     crate::exception::catch_js_throw(|| {
-        let length = crate::fs::view_byte_length_get(data.get_nanbox_f64());
-        if crate::builtins::js_number_coerce(length) > 0.0 {
-            crate::fs::view_byte_length_reads(data.get_nanbox_f64(), 1);
+        let first = scope.root_nanbox_f64(crate::fs::view_byte_length_get(data.get_nanbox_f64()));
+        // Only the first length can be a heap value; the rest are numbers.
+        let mut remaining: Option<f64> = None;
+        let mut offset = 0usize;
+        loop {
+            let length = remaining.unwrap_or_else(|| first.get_nanbox_f64());
+            if crate::builtins::js_rel_gt(length, 0.0).to_bits() != crate::value::TAG_TRUE {
+                return;
+            }
+            let length = remaining.unwrap_or_else(|| first.get_nanbox_f64());
+            let (start, count) = crate::fs::view_write_extent(&data, offset as f64, length);
+            let bytes = match write_file_chunk_bytes(data.get_nanbox_f64(), 0) {
+                Ok(bytes) => bytes,
+                Err(error) => return outcome = Err(error),
+            };
+            let end = start.saturating_add(count).min(bytes.len());
+            let chunk = &bytes[start.min(end)..end];
+            if let Err(error) = write(chunk) {
+                return outcome = Err(error);
+            }
+            offset = start + chunk.len();
+            let length = remaining.unwrap_or_else(|| first.get_nanbox_f64());
+            remaining = Some(crate::builtins::js_number_coerce(length) - chunk.len() as f64);
+            if chunk.is_empty() {
+                return;
+            }
         }
     })?;
-    Ok(data.get_nanbox_f64())
+    outcome
 }
 
 unsafe fn write_file_path_or_fd(
@@ -546,11 +574,11 @@ unsafe fn write_file_path_or_fd(
 
     let is_view = sync_byte_length_reads && crate::object::view_brand::view_brand(data).is_some();
     if let Some(fd) = numeric_fd_value(path_value) {
-        let data = if is_view {
-            write_file_sync_byte_length_reads(data)?
-        } else {
-            data
-        };
+        if is_view {
+            return write_file_sync_view(data, |bytes| {
+                write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
+            });
+        }
         return consume_write_file_input(data, options, check_signal, |bytes| {
             write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
         });
@@ -566,11 +594,12 @@ unsafe fn write_file_path_or_fd(
         Ok(file) => file,
         Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
     };
-    let data = if is_view {
-        write_file_sync_byte_length_reads(data)?
-    } else {
-        data
-    };
+    if is_view {
+        return write_file_sync_view(data, |bytes| {
+            file.write_all(bytes)
+                .map_err(|err| build_fs_error_value(&err, "write", &path))
+        });
+    }
     consume_write_file_input(data, options, check_signal, |bytes| {
         file.write_all(bytes)
             .map_err(|err| build_fs_error_value(&err, "write", &path))
