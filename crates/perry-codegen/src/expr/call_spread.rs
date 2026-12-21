@@ -443,11 +443,10 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 object, property, ..
             } = callee.as_ref()
             {
-                // #7191: imported values and classes need method dispatch, while
-                // imported namespace/function exports use the value path below.
-                // #11175: call/apply/bind are shared, unbound prototype methods.
-                // Their spread calls must retain the function receiver, including
-                // an imported function.
+                // #7191: imported values, classes and functions need method
+                // dispatch, which keeps the receiver as `this` (#17139); an
+                // imported namespace uses the namespace path below.
+                // #11175: call/apply/bind always keep their function receiver.
                 let function_method = matches!(property.as_str(), "call" | "apply" | "bind");
                 let mut skip = matches!(
                     object.as_ref(),
@@ -455,8 +454,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ) || (!function_method
                     && matches!(object.as_ref(), Expr::ExternFuncRef { name, .. }
                             if !ctx.imported_vars.contains(name.as_str())
-                                && (ctx.namespace_imports.contains(name)
-                                    || !ctx.class_ids.contains_key(name))));
+                                && ctx.namespace_imports.contains(name)));
                 // `recv.prop(...args)` where `prop` is an instance ACCESSOR
                 // (`get prop()`) is NOT a method call: it must READ the accessor
                 // (running the getter, which yields a function) and CALL that
