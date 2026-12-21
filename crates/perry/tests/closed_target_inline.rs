@@ -1,11 +1,13 @@
 //! A call site the whole-program facts close over its receiver classes calls
 //! exactly the bodies those classes resolve to; such a body that fits the
-//! guarded-specialization budget and records no frame joins the early inliner
-//! (`alwaysinline` in the pre-optimization IR), so the call boundary
-//! disappears. Nothing is
-//! admitted without the proof: a method reachable only through a receiver
-//! the facts cannot close, in a program that rewrites the prototype, keeps
-//! its call boundary. Both programs are compared with Node for semantics.
+//! guarded-specialization budget joins the early inliner (`alwaysinline` in
+//! the pre-optimization IR), so the call boundary can disappear. A body that
+//! can record frames joins only where an inlined call names its inline chain
+//! (R-INLINE-FRAMES), so an error's stack still lists its frame; elsewhere it
+//! keeps its call. Nothing is admitted without the proof: a method reachable
+//! only through a receiver the facts cannot close, in a program that rewrites
+//! the prototype, keeps its call boundary. Both programs are compared with
+//! Node for semantics.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -128,6 +130,17 @@ fn build_and_run(file: &str) -> Built {
     }
 }
 
+/// Whether an inlined call that can record frames names its inline chain on
+/// this host (`closed_targets::inline_frames_supported`): a 64-bit ELF or
+/// Mach-O target, unless `PERRY_INLINE_FRAMES=0` turns it off.
+fn inline_chains() -> bool {
+    cfg!(all(
+        target_pointer_width = "64",
+        any(target_os = "linux", target_os = "macos"),
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )) && std::env::var("PERRY_INLINE_FRAMES").as_deref() != Ok("0")
+}
+
 /// The definition line of the module's public body of `Class.method`.
 fn definition<'a>(ir: &'a str, class: &str, method: &str) -> &'a str {
     let needle = format!("__{class}__{method}(double %this_arg");
@@ -146,12 +159,24 @@ fn facts_closed_targets_enter_the_early_inliner() {
         line.contains(" alwaysinline "),
         "Shape.scaled is the facts-closed target of a proven site and must join the early inliner:\n{line}"
     );
-    // `describe` allocates its string, so an error below it records its
-    // frame: a closed target that is not frame-silent keeps its call.
-    let line = definition(&built.ir, "Shape", "describe");
+    // `describe` allocates its string and `where` builds an Error, so an
+    // error below them records their frames. Such a closed target joins the
+    // early inliner only where the inlined call names its inline chain;
+    // elsewhere it keeps its call.
+    for method in ["describe", "where"] {
+        let line = definition(&built.ir, "Shape", method);
+        assert_eq!(
+            line.contains(" alwaysinline "),
+            inline_chains(),
+            "Shape.{method} records frames: it joins the early inliner exactly where inline chains name them:\n{line}"
+        );
+    }
+    // Either way the frame stays observable: the stack of the Error built in
+    // `where` names `where`, then its caller `traced`, as in Node.
     assert!(
-        !line.contains(" alwaysinline "),
-        "Shape.describe allocates and must keep its frame:\n{line}"
+        built.perry_stdout.contains("\ntrue/true;true/true;\n"),
+        "the stack must name the closed target and its caller:\n{}",
+        built.perry_stdout
     );
     // Overrides the loops never reach stay out of line.
     for (class, method) in [("Circle", "area"), ("Rect", "area")] {
@@ -167,11 +192,24 @@ fn facts_closed_targets_enter_the_early_inliner() {
 fn an_unproven_site_admits_nothing_and_mutation_stays_correct() {
     let built = build_and_run("test_gap_cls5_closed_target_mutation.ts");
     assert_eq!(built.perry_stdout, built.node_stdout);
-    for (class, method) in [("Base", "show"), ("Shape", "describe")] {
+    // The program rewrites `twice` and `show` on the prototype, shadows `show`
+    // on an instance and adds subclasses late: no site of theirs is proven.
+    for (class, method) in [("Base", "twice"), ("Base", "show"), ("B", "twice"), ("C", "show")] {
         let line = definition(&built.ir, class, method);
         assert!(
             !line.contains(" alwaysinline "),
             "{class}.{method}: no proof, no early inline:\n{line}"
+        );
+    }
+    // No `describe` is ever written, so the facts close the last loop's
+    // site over `Shape.describe` and `Tagged.describe`: the proof, not the
+    // name, admits them (where inline chains name their frames).
+    for (class, method) in [("Shape", "describe"), ("Tagged", "describe")] {
+        let line = definition(&built.ir, class, method);
+        assert_eq!(
+            line.contains(" alwaysinline "),
+            inline_chains(),
+            "{class}.{method}: a proven closed target joins the early inliner exactly where inline chains name its frames:\n{line}"
         );
     }
 }
