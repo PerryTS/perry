@@ -1541,3 +1541,28 @@ fn key_changes_with_module_stack_source_path() {
         compute_object_cache_key(&b, 1, "0.5.156")
     );
 }
+
+#[test]
+fn a_library_module_reuses_its_object_across_entries() {
+    let key = |bundle_id: &str, hir: &perry_hir::Module| {
+        let mut opts = empty_opts();
+        opts.app_metadata.bundle_id = bundle_id.to_string();
+        drop_unread_app_identity(&mut opts, hir);
+        compute_object_cache_key(&opts, 0xf7a2_d546_0f0f_6e48, "test")
+    };
+    let library = perry_hir::Module::new("wasm.ts");
+    assert_eq!(key("com.perry.e", &library), key("com.perry.g", &library));
+
+    let mut reads_bundle_id = perry_hir::Module::new("wasm.ts");
+    reads_bundle_id
+        .init
+        .push(perry_hir::Stmt::Expr(perry_hir::Expr::ExternFuncRef {
+            name: "getBundleId".to_string(),
+            param_types: Vec::new(),
+            return_type: perry_hir::types::Type::String,
+        }));
+    assert_ne!(
+        key("com.perry.e", &reads_bundle_id),
+        key("com.perry.g", &reads_bundle_id)
+    );
+}

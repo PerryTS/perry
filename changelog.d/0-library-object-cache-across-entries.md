@@ -1,0 +1,1 @@
+Object cache: a library module that calls none of `getAppVersion`, `getAppBuildNumber` or `getBundleId` no longer keys its cached object on the app identity, whose default bundle id follows the output name, so compiling a second entry over a warm cache reuses every unchanged library object (#17458).
