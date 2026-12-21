@@ -215,16 +215,6 @@ impl EcPublicKey {
     }
 }
 
-/// `asymmetric_key_meta` type id for a Node `namedCurve` spelling.
-pub(crate) fn ec_curve_asym_type(name: &str) -> Option<u8> {
-    match name.to_ascii_lowercase().as_str() {
-        "prime256v1" | "secp256r1" | "p-256" => Some(ASYM_EC_P256),
-        "secp384r1" | "p-384" => Some(ASYM_EC_P384),
-        "secp521r1" | "p-521" => Some(ASYM_EC_P521),
-        _ => None,
-    }
-}
-
 /// A fresh P-384 or P-521 key pair as `(private PKCS#8 PEM, public SPKI PEM)`.
 /// P-256 keeps its existing generator (it also serves the JWK encodings).
 pub(crate) fn generate_ec_pem_pair(asym_type: u8) -> Option<(String, String)> {
@@ -297,9 +287,6 @@ mod tests {
             assert_eq!(parse_ec_signing_key_pem(&private).unwrap().asym_type(), t);
             assert_eq!(parse_ec_public_key_pem(&public).unwrap().asym_type(), t);
         }
-        assert_eq!(ec_curve_asym_type("P-384"), Some(ASYM_EC_P384));
-        assert_eq!(ec_curve_asym_type("secp521r1"), Some(ASYM_EC_P521));
-        assert_eq!(ec_curve_asym_type("prime256v1"), Some(ASYM_EC_P256));
     }
 
     #[test]

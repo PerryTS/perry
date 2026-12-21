@@ -34,14 +34,11 @@ pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_ecdh(curve_ptr: i64) -> f64 {
-    let curve = String::from_utf8(bytes_from_ptr(curve_ptr))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !matches!(curve.as_str(), "prime256v1" | "secp256r1" | "p-256") {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    }
+    let name = String::from_utf8(bytes_from_ptr(curve_ptr)).unwrap_or_default();
+    let curve = EcdhCurve::from_ecdh_name(&name).unwrap_or_else(|| throw_invalid_curve());
     crate::crypto::install_at_birth();
     let handle: Handle = register_handle(EcdhHandle {
+        curve,
         private_key: std::sync::Mutex::new(None),
     });
     perry_runtime::value::js_nanbox_pointer(handle as i64)
@@ -270,13 +267,15 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
 
     match method {
         "generateKeys" | "dhGenerateKeys" => {
-            let key = match generate_p256_secret_key() {
-                Some(key) => key,
-                None => return f64::from_bits(0x7FFC_0000_0000_0001),
-            };
+            let key = h.curve.generate_scalar();
             let encoding = arg_string(args, 0);
             let format = arg_string(args, 1);
-            let public = p256_public_bytes(&key, &format);
+            let Some(public) = h
+                .curve
+                .public_point(&key, format.eq_ignore_ascii_case("compressed"))
+            else {
+                return f64::from_bits(0x7FFC_0000_0000_0001);
+            };
             *h.private_key.lock().unwrap() = Some(key);
             ecdh_output(&public, (!encoding.is_empty()).then_some(encoding.as_str()))
         }
@@ -288,7 +287,12 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
             };
             let encoding = arg_string(args, 0);
             let format = arg_string(args, 1);
-            let public = p256_public_bytes(key, &format);
+            let Some(public) = h
+                .curve
+                .public_point(key, format.eq_ignore_ascii_case("compressed"))
+            else {
+                return f64::from_bits(0x7FFC_0000_0000_0001);
+            };
             ecdh_output(&public, (!encoding.is_empty()).then_some(encoding.as_str()))
         }
         "getPrivateKey" | "dhGetPrivateKey" => {
@@ -298,9 +302,8 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
                 None => return f64::from_bits(0x7FFC_0000_0000_0001),
             };
             let encoding = arg_string(args, 0);
-            let bytes = key.to_bytes();
             ecdh_output(
-                bytes.as_slice(),
+                key.as_slice(),
                 (!encoding.is_empty()).then_some(encoding.as_str()),
             )
         }
@@ -311,12 +314,12 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
                 let s = secret_utf8(std::mem::take(&mut *bytes)).unwrap_or_default();
                 *bytes = perry_hex::decode(&*s).unwrap_or_default();
             }
-            match P256SecretKey::from_slice(&bytes) {
-                Ok(key) => {
+            match h.curve.checked_scalar(&bytes) {
+                Some(key) => {
                     *h.private_key.lock().unwrap() = Some(key);
                     f64::from_bits(JSValue::undefined().bits())
                 }
-                Err(_) => f64::from_bits(0x7FFC_0000_0000_0001),
+                None => f64::from_bits(0x7FFC_0000_0000_0001),
             }
         }
         // "deprecated" is the bound-method alias for setPublicKey (#1368).
@@ -330,13 +333,11 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
             let input_encoding = arg_string(args, 1);
             let output_encoding = arg_string(args, 2);
             let public_bytes = decode_ecdh_input(arg_ptr(args[0]), &input_encoding);
-            let public = match P256PublicKey::from_sec1_bytes(&public_bytes) {
-                Ok(public) => public,
-                Err(_) => return f64::from_bits(0x7FFC_0000_0000_0001),
+            let Some(secret) = h.curve.shared_secret(key, &public_bytes) else {
+                return f64::from_bits(0x7FFC_0000_0000_0001);
             };
-            let secret = p256_diffie_hellman(key.to_nonzero_scalar(), public.as_affine());
             ecdh_output(
-                secret.raw_secret_bytes().as_slice(),
+                secret.as_slice(),
                 (!output_encoding.is_empty()).then_some(output_encoding.as_str()),
             )
         }

@@ -15,7 +15,6 @@ pub(super) use ecb::cipher::{
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
 pub(super) use num_bigint::BigUint as RsaBigUint;
-pub(super) use p256::ecdh::diffie_hellman as p256_diffie_hellman;
 pub(super) use p256::ecdsa::SigningKey as P256EcdsaSigningKey;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
 pub(super) use p256::pkcs8::{
@@ -794,7 +793,7 @@ pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
 }
 
 /// `obj[name]`, `undefined` when `obj_bits` is not an object.
-unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
+pub(super) unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
     if (obj_bits >> 48) as u16 != 0x7FFD {
         return JSValue::undefined();
     }

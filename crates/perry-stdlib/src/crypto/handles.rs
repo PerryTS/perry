@@ -17,7 +17,8 @@ pub struct VerifyHandle {
 }
 
 pub struct EcdhHandle {
-    pub(super) private_key: std::sync::Mutex<Option<P256SecretKey>>,
+    pub(super) curve: super::ecdh_curve::EcdhCurve,
+    pub(super) private_key: std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>,
 }
 
 pub struct DiffieHellmanHandle {

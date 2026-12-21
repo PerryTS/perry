@@ -513,9 +513,8 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
     let options = || options_handle.get_nanbox_f64().to_bits();
     let wants_jwk = keygen_encoding_wants_jwk(options(), b"publicKeyEncoding")
         || keygen_encoding_wants_jwk(options(), b"privateKeyEncoding");
-    let curve = object_field_string(options(), b"namedCurve").and_then(|c| ec_curve_asym_type(&c));
-    let wide_curve = match curve {
-        Some(t @ (ASYM_EC_P384 | ASYM_EC_P521)) if !wants_jwk => Some(t),
+    let wide_curve = match keygen_named_curve(options()).asym_type() {
+        t @ (ASYM_EC_P384 | ASYM_EC_P521) if !wants_jwk => Some(t),
         _ => None,
     };
     let (asym_type, p256_key, private_pem, public_pem) = if let Some(asym_type) = wide_curve {
