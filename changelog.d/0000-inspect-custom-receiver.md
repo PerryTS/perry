@@ -1,0 +1,1 @@
+`util.inspect` runs a `[util.inspect.custom]` hook the way Node does: an own hook gets the inspected object as `this`, and a hook inherited through the prototype chain (assigned on `C.prototype` or on an `Object.create` parent) runs for the instance. The hook, its receiver and the object stay rooted across the allocation of the options argument.
