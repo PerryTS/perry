@@ -36,6 +36,8 @@ pub(crate) enum Fail {
     /// The element lies past the view's current end: a `RangeError`.
     Range,
     Misaligned,
+    /// `index` is not a valid integer index into the view's current extent.
+    BadIndex,
 }
 
 macro_rules! sized {
@@ -87,8 +89,43 @@ pub(crate) fn apply(
     a: u64,
     b: u64,
 ) -> Result<u64, Fail> {
+    apply_at(view, Ok(index), size, op, a, b)
+}
+
+/// [`apply`] for a Number `index` that has not been range-checked: the
+/// extent check and the instruction share one resolution of the view, so a
+/// detached view is reported before a bad index, as ValidateAtomicAccess does.
+pub(crate) fn apply_number_index(
+    view: f64,
+    index: f64,
+    size: usize,
+    op: Op,
+    a: u64,
+    b: u64,
+) -> Result<u64, Fail> {
+    let integer = if index.is_nan() { 0.0 } else { index.trunc() };
+    let valid = (0.0..=9_007_199_254_740_991.0).contains(&integer);
+    apply_at(
+        view,
+        valid.then_some(integer as usize).ok_or(()),
+        size,
+        op,
+        a,
+        b,
+    )
+}
+
+fn apply_at(
+    view: f64,
+    index: Result<usize, ()>,
+    size: usize,
+    op: Op,
+    a: u64,
+    b: u64,
+) -> Result<u64, Fail> {
     crate::buffer::bytes::no_gc(|_| {
         let span = crate::buffer::bytes::span(view, op != Op::Load).map_err(|_| Fail::Detached)?;
+        let index = index.map_err(|()| Fail::BadIndex)?;
         let end = index
             .checked_add(1)
             .and_then(|n| n.checked_mul(size))
