@@ -106,9 +106,25 @@ pub(crate) fn emit_keyed_method_site(
         crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
         EMPTY_SHAPE_DIR,
     );
-    let answered_bits = {
+    // An array element (`fs[i](x)`): the indexed read's dense-prefix arm
+    // (an ordinary Array, the key an index below its dense prefix P, so the
+    // element is an own non-hole data property) is the [[Get]]'s value, and
+    // `this` is the array. Any other receiver or key asks the probe.
+    let probe_idx = ctx.new_block("ksite.probe");
+    let value_idx = ctx.new_block("ksite.value");
+    let probe_l = ctx.block_label(probe_idx);
+    let value_l = ctx.block_label(value_idx);
+    let recv_bits = ctx.block().bitcast_double_to_i64(recv_box);
+    let index = crate::expr::index_key::normalize_unsigned(ctx, key_box, None);
+    crate::expr::note_site("keyed-array-element");
+    let element = crate::expr::index_get::guarded_array::emit_dense_prefix_element(
+        ctx, &recv_bits, &index, &probe_l,
+    );
+    let element_end = ctx.block().label.clone();
+    ctx.block().br(&value_l);
+    ctx.current_block = probe_idx;
+    let probed = {
         let blk = ctx.block();
-        let recv_bits = blk.bitcast_double_to_i64(recv_box);
         let key_bits = blk.bitcast_double_to_i64(key_box);
         let answered = blk.call(
             DOUBLE,
@@ -117,6 +133,16 @@ pub(crate) fn emit_keyed_method_site(
         );
         blk.bitcast_double_to_i64(&answered)
     };
+    let probe_end = ctx.block().label.clone();
+    ctx.block().br(&value_l);
+    ctx.current_block = value_idx;
+    let answered_bits = ctx.block().phi(
+        I64,
+        &[
+            (element.as_str(), element_end.as_str()),
+            (probed.as_str(), probe_end.as_str()),
+        ],
+    );
     crate::expr::note_site("probe-keyed-method");
     let mut results: Vec<(String, String)> = Vec::new();
     emit_function_value_call(
@@ -352,8 +378,7 @@ fn emit_function_value_call(
             ctx.current_block = next_idx;
         }
     }
-    let r =
-        crate::lower_call::emit_closure_handle_call_this(ctx, &handle, &recv_bits, lowered_args);
+    let r = crate::lower_call::emit_closure_cell_call_this(ctx, &handle, &recv_bits, lowered_args);
     let end = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
         ctx.block().br(merge_l);
@@ -1219,12 +1244,25 @@ pub(crate) fn emit_method_site(
         results.push((r, end));
         ctx.current_block = ordinary_probe;
     }
+    // A coloured key (some program layout holds it as an own key at its
+    // colour slot): the receiver's own record says whether it holds the key
+    // there as data (`layout_read`, case 2c), and then the slot is the
+    // [[Get]]'s value. Everything else asks the probe. A hole at the slot
+    // fails the closure test below and takes the complete call.
+    let colour_arm = {
+        let recv_bits = ctx.block().bitcast_double_to_i64(recv_box);
+        crate::expr::layout_read::begin_method_value(ctx, &recv_bits, property)
+    };
     crate::expr::note_site("probe-method");
     let answered = ctx.block().call(
         DOUBLE,
         "perry_probe_get",
         &[(PTR, &dir), (I64, &biased), (I64, &key_bits), (I64, &hash)],
     );
+    let answered = match colour_arm {
+        Some(arm) => crate::expr::layout_read::finish(ctx, arm, &answered),
+        None => answered,
+    };
     let answered_bits = ctx.block().bitcast_double_to_i64(&answered);
     emit_function_value_call(
         ctx,
