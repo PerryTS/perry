@@ -372,6 +372,16 @@ pub(crate) fn iterator_next_value(iter: f64, next: f64) -> Option<f64> {
     Some(value)
 }
 
+/// One step of the array iterator over the source of an indexed
+/// ([`ConstructorIter::Array`]) walk: the element at `index`, or `None` once
+/// `index` reaches the length. The length is read again at every step, as
+/// %ArrayIteratorPrototype%.next does, so an adder that grows or shortens the
+/// source array is followed. The array is read from its root: the previous
+/// step ran user code.
+pub(crate) fn array_step_value(arr: crate::gc::RuntimeHandle<'_>, index: u32) -> Option<f64> {
+    crate::array::array_step_get(arr.get_nanbox_f64(), index)
+}
+
 /// The iterator record's `next` read: once per record, before any step.
 pub(crate) fn iterator_next_method(iter: f64) -> f64 {
     unsafe { crate::array::js_iterator_next_method(iter) }

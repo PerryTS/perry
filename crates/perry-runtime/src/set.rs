@@ -1907,18 +1907,10 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
                 as *mut crate::array::ArrayHeader;
             if !arr_ptr.is_null() {
                 maybe_force_helper_gc_for_test();
-                let len = {
-                    let arr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                        as *const crate::array::ArrayHeader;
-                    crate::array::js_array_length(arr)
-                };
-                for i in 0..len {
-                    let element = {
-                        let arr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const crate::array::ArrayHeader;
-                        crate::array::js_array_get_f64(arr, i)
-                    };
+                let mut i = 0;
+                while let Some(element) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_value(element, None);
+                    i += 1;
                 }
             }
         }

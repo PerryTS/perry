@@ -3262,18 +3262,10 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
             let arr_ptr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
                 as *mut crate::array::ArrayHeader;
             if !arr_ptr.is_null() {
-                let len = {
-                    let arr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                        as *const crate::array::ArrayHeader;
-                    crate::array::js_array_length(arr)
-                };
-                for i in 0..len {
-                    let entry = {
-                        let arr = crate::value::js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const crate::array::ArrayHeader;
-                        crate::array::js_array_get_f64(arr, i)
-                    };
+                let mut i = 0;
+                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_entry(map_handle, adder_handle, declared, entry, None);
+                    i += 1;
                 }
             }
             map_handle.get_raw_mut_ptr::<MapHeader>()
