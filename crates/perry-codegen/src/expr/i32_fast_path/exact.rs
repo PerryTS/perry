@@ -548,6 +548,9 @@ fn native_leaves(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr,
             ..
         } => super::can_lower_expr_as_i32_in_current_region(ctx, e),
+        // Its own lowering makes the i32 product and widens it: the `fptosi`
+        // of that `sitofp` folds away.
+        Expr::MathImul(..) => matches!(leaf(ctx, e), Some((Leaf::I32, _))),
         _ => false,
     }
 }

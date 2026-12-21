@@ -167,6 +167,10 @@ pub(crate) fn exact(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::MathMin(args) | Expr::MathMax(args) if enabled() && !args.is_empty() => {
             args.iter().all(|a| exact(ctx, a))
         }
+        // `Math.imul` returns an int32 Number whatever its operands hold
+        // (ECMA-262 21.3.2.19: ToUint32 of each, the low 32 bits of the
+        // product, then the signed reading); its own lowering converts them.
+        Expr::MathImul(..) if enabled() && imul_exact() => true,
         _ => super::is_known_i32_range(ctx, e),
     }
 }
@@ -223,3 +227,15 @@ pub(crate) fn try_lower_compare(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<
 #[cfg(test)]
 #[path = "temps_tests.rs"]
 mod tests;
+
+/// `PERRY_IMUL_EXACT=0` keeps a `Math.imul` result off the exact-int32
+/// leaves (its sum with a literal is then computed in doubles).
+fn imul_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_IMUL_EXACT").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
