@@ -29,6 +29,7 @@ use crate::builtins;
 
 mod call_and_construct;
 mod native_value;
+pub(crate) mod own_descs;
 mod reflect_construct;
 mod shared;
 mod this_bind;
@@ -1656,7 +1657,7 @@ impl Model {
                 // (`builtins::intrinsic_miss_on`).
                 // An own descriptor observes only the declared holder.
                 TokKind::NativeProto(..)
-                    if matches!(c, Cons::OwnDescriptor { .. })
+                    if matches!(c, Cons::OwnDescriptor { .. } | Cons::OwnDescs { .. })
                         && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,

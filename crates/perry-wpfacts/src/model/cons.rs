@@ -283,6 +283,12 @@ pub enum Cons {
         key: Option<Key>,
         fields: [NodeId; 3],
     },
+    /// `Object.getOwnPropertyDescriptors` of this operand (rule
+    /// R-DESCS-KEYED, `solve/own_descs.rs`): `dst` gains, per object whose
+    /// own names are known, a map holding each key's own descriptor; any
+    /// other value joins `rest`, the operand of the merged descriptor, and
+    /// `dst` the map in `map`, which holds that one under every key.
+    OwnDescs { map: NodeId, rest: NodeId, dst: NodeId },
     /// A store under an index of each Array in the node: it may leave a
     /// hole (`Model::mark_hole`); an append never does.
     IndexHole,
@@ -1636,6 +1642,7 @@ impl Cons {
             Cons::OwnKeys { .. } => "ownkeys",
             Cons::OwnNames { .. } => "ownnames",
             Cons::OwnDescriptor { .. } => "owndescriptor",
+            Cons::OwnDescs { .. } => "owndescs",
             Cons::IndexHole => "indexhole",
             Cons::IndexHoleIn { .. } => "indexholein",
             Cons::IndexKept => "indexkept",
@@ -1974,6 +1981,7 @@ impl Cons {
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::OwnDescriptor { .. }
+            | Cons::OwnDescs { .. }
             | Cons::Store { .. }
             | Cons::Call { .. }
             | Cons::CallThis { .. }

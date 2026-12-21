@@ -355,6 +355,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::OwnValues { .. }
         | Cons::MapEntryAt { .. }
         | Cons::OwnDescriptor { .. }
+        | Cons::OwnDescs { .. }
         | Cons::Chain { .. }
         | Cons::EnumChain { .. }
         | Cons::EnumLoad { .. }
