@@ -190,6 +190,7 @@ pub mod async_context;
 pub mod async_hooks;
 pub mod async_local_storage;
 pub mod atomics;
+mod atomics_cell;
 pub mod atomics_futex;
 pub mod bigint;
 mod bigint_coerce;
