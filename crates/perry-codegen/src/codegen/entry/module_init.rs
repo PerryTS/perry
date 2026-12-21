@@ -418,8 +418,19 @@ pub(super) fn compile_module_init(
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
         module_global_transfers: &cross_module.module_global_transfers,
-        reassigned_locals: crate::collectors::reassigned_locals(&hir.init),
-        index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(&hir.init, &[]),
+        reassigned_locals: crate::collectors::reassigned_locals_and_globals(
+            &hir.init,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
+        ),
+        index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
+            &hir.init,
+            &[],
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
+        ),
         const_string_locals: HashMap::new(),
         const_number_locals: HashMap::new(),
         current_block: 0,

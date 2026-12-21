@@ -98,7 +98,7 @@ fn collect(
     ta_lens: &HashMap<u32, i64>,
     guarded: &HashSet<u32>,
 ) -> HashSet<u32> {
-    let not_bigint = NotBigIntFacts::collect(stmts, params, binding_types);
+    let not_bigint = NotBigIntFacts::collect(stmts, params, binding_types, &HashSet::new());
     collect_int_valued_ta_locals(stmts, params, binding_types, ta_lens, guarded, &not_bigint)
 }
 

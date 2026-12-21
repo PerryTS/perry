@@ -534,6 +534,8 @@ pub(in crate::collectors) fn collect_numeric_by_construction_locals<'a>(
     // completely `o`'s shape was proven. Empty for every pre-existing caller.
     shape_members: &HashSet<u32>,
     shape_numeric_fields: &HashSet<String>,
+    // Bindings with writes outside `stmts`, as in `sole_initializers`.
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
     collect_numeric_by_construction_locals_in_region(
         stmts,
@@ -544,6 +546,7 @@ pub(in crate::collectors) fn collect_numeric_by_construction_locals<'a>(
         numeric_ta_views,
         shape_members,
         shape_numeric_fields,
+        written_elsewhere,
         None,
     )
 }
@@ -565,6 +568,7 @@ pub(crate) fn collect_numeric_by_construction_locals_in_region<'a>(
     // completely `o`'s shape was proven. Empty for every pre-existing caller.
     shape_members: &HashSet<u32>,
     shape_numeric_fields: &HashSet<String>,
+    written_elsewhere: &HashSet<u32>,
     region: Option<&RegionNumberAssumptions<'a>>,
 ) -> HashSet<u32> {
     // ONE write walker for both fixpoints (`collect_not_bigint_locals` and
@@ -581,21 +585,20 @@ pub(crate) fn collect_numeric_by_construction_locals_in_region<'a>(
     }
     // The standalone #8105 consumer does not run the Ptr<Shape> provenance
     // walk that normally supplies `const_local_inits`. Reconstruct the same
-    // safe fact from the shared exhaustive write set: one initialized write
-    // means the binding's value is stable even when its source spelling was
-    // `let`. This lets the Add proof inspect compiler-owned typed-view
-    // constructors without trusting their erased annotation.
+    // safe fact from the shared exhaustive write set, so the Add proof can
+    // inspect compiler-owned typed-view constructors without trusting their
+    // erased annotation.
     let mut stable_local_inits = const_local_inits.clone();
-    for (&id, local_writes) in &writes {
+    for (id, init) in
+        super::super::not_bigint_locals::sole_initializers(&writes, &let_bound, written_elsewhere)
+    {
         // An entry-tested loop-carried local can have just one F-body write.
         // That write is not a stable initializer and must be judged through
         // the running fixed-point assumption (h = h + x).
         if region.is_some_and(|r| r.entry_candidates.contains(&id)) {
             continue;
         }
-        if let [Some(init)] = local_writes.as_slice() {
-            stable_local_inits.entry(id).or_insert(Some(*init));
-        }
+        stable_local_inits.entry(id).or_insert(Some(init));
     }
     retain_unwritten_literal_arrays(
         stmts,
@@ -1181,6 +1184,7 @@ mod region_number_tests {
             &empty_ids,
             &empty_ids,
             &empty_fields,
+            &empty_ids,
             Some(&region),
         )
     }
