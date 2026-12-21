@@ -2956,6 +2956,9 @@ pub struct Model {
     pub path_copy_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
+    /// disposal calls only the method HIR names, not the symbol-keyed one.
+    pub using_dispose_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=declined`): a settled
     /// resume's result is the settled value alone, without the decline
     /// sentinel (`prim::DECLINED`), the false rule before AWAITSENT1.
