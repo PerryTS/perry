@@ -113,3 +113,55 @@ console.log(
     1,
   ),
 );
+
+// Each member is resolved and serialized before the next one is read.
+const first = { n: 1 };
+const second = {
+  toJSON() {
+    first.n = 2;
+    return 0;
+  },
+};
+console.log(JSON.stringify({ first, second }, null, 2));
+first.n = 1;
+const order: string[] = [];
+const ordered = {
+  get a() {
+    order.push("get a");
+    return {
+      toJSON() {
+        order.push("toJSON a");
+        return { v: { toJSON: () => (order.push("toJSON a.v"), 1) } };
+      },
+    };
+  },
+  get b() {
+    order.push("get b");
+    return { toJSON: () => (order.push("toJSON b"), 2) };
+  },
+};
+console.log(JSON.stringify(ordered, null, 1), order.join(", "));
+
+// An Error member's toJSON is looked up once, and an Error returned by
+// toJSON is serialized without calling its own toJSON.
+let looks = 0;
+const err = new Error("x");
+Object.defineProperty(err, "toJSON", {
+  get() {
+    looks++;
+    return undefined;
+  },
+});
+console.log(JSON.stringify({ err }, null, 1), looks);
+looks = 0;
+console.log(JSON.stringify({ err }), looks);
+const errResult = {
+  toJSON() {
+    const r = new Error("r") as Error & { toJSON?: () => string; tag?: number };
+    r.toJSON = () => "inner";
+    r.tag = 1;
+    return r;
+  },
+};
+console.log(JSON.stringify({ e: errResult }, null, 1));
+console.log(JSON.stringify({ e: errResult }));

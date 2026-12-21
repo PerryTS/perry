@@ -1205,12 +1205,10 @@ pub(crate) unsafe fn stringify_object_pretty(
     let hide_private =
         crate::object::field_get_set::own_keys_may_hide(ptr as *const crate::ObjectHeader);
 
-    // Collect non-undefined, non-closure fields. The values stay rooted: the
-    // emit below serializes one member after another, and each member's
-    // `toJSON` lookup and walk can run user code that collects.
-    let entries_scope = crate::gc::RuntimeHandleScope::new();
-    let mut entry_values = crate::gc::RootedValues::new(&entries_scope);
-    let mut entries: Vec<Vec<u8>> = Vec::new();
+    // SerializeJSONObject: each member's getter, `toJSON` and walk run before
+    // the next member's getter, as user code can observe the order.
+    let inner_indent_count = depth + 1;
+    let mut first = true;
     // OrdinaryOwnPropertyKeys order: array indices ascending, then strings.
     let key_order = crate::object::ecma_own_key_order(keys_view);
     for j in 0..actual_fields {
@@ -1316,45 +1314,38 @@ pub(crate) unsafe fn stringify_object_pretty(
         } else {
             format!("field{}", f).into_bytes()
         };
-        // The per-member scope ends before the next push into the older
-        // `entry_values` scope (scopes are strictly nested).
-        drop(key_h);
-        drop(member_scope);
-        entries.push(key_name);
-        entry_values.push(field_val);
-    }
-
-    if entries.is_empty() {
-        buf.push_str("{}");
-        STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
-        return;
-    }
-
-    buf.push_str("{\n");
-    let inner_indent_count = depth + 1;
-    for (i, key_name) in entries.iter().enumerate() {
+        let field_h = member_scope.root_nanbox_f64(field_val);
+        buf.push_str(if first { "{\n" } else { ",\n" });
+        first = false;
         for _ in 0..inner_indent_count {
             buf.push_str(indent);
         }
         // Escape the key, not a raw `push_str` — see the compact path's
         // matching fix (test262 JSON/stringify/value-string-escape-ascii).
-        write_escaped_wtf8_bytes(buf, key_name, false);
+        write_escaped_wtf8_bytes(buf, &key_name, false);
         buf.push_str(": ");
-        // The member's `toJSON` already ran during collection: its result is
-        // serialized without probing again (`arm_to_json_result_guard`).
-        let field_val = entry_values.get(i);
-        arm_to_json_result_guard(field_val);
-        stringify_value_pretty(field_val, TYPE_UNKNOWN, buf, indent, inner_indent_count);
+        // The member's `toJSON` already ran: its result is serialized without
+        // probing again (`arm_to_json_result_guard`).
+        arm_to_json_result_guard(field_h.get_nanbox_f64());
+        stringify_value_pretty(
+            field_h.get_nanbox_f64(),
+            TYPE_UNKNOWN,
+            buf,
+            indent,
+            inner_indent_count,
+        );
         SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        if i + 1 < entries.len() {
-            buf.push(',');
-        }
+    }
+
+    if first {
+        buf.push_str("{}");
+    } else {
         buf.push('\n');
+        for _ in 0..depth {
+            buf.push_str(indent);
+        }
+        buf.push('}');
     }
-    for _ in 0..depth {
-        buf.push_str(indent);
-    }
-    buf.push('}');
     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
 }
 
