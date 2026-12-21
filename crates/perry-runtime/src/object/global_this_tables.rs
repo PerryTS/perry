@@ -358,16 +358,6 @@ builtin_constructors! {
 
 /// Is `name` one of the built-in CONSTRUCTORS installed on `globalThis`?
 ///
-/// #7518: `try_dispatch_value_called_proto_method` needs this to tell a built-in
-/// *prototype method* invoked as a value — the #3716 uncurry-this idiom, which it
-/// must re-dispatch by name on the call's `this` — from a global *constructor*
-/// invoked as a value, which it must not: `this.EventTarget(…)` resolves
-/// to nothing and the by-name tower's catch-all throws
-/// `TypeError: EventTarget is not a function`.
-///
-/// Both are backed by the same `global_this_builtin_noop_thunk`, and constructors carry a
-/// recorded builtin `.length` ([`builtin_constructor_spec_length`] below), so the
-/// distinction has to be stated rather than inferred.
 pub(crate) fn is_global_this_builtin_constructor_name(name: &str) -> bool {
     GLOBAL_THIS_BUILTIN_CONSTRUCTORS
         .iter()

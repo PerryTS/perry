@@ -230,6 +230,18 @@ pub fn js_date_to_string(timestamp: f64) -> *mut crate::StringHeader {
         .get()
         .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
 }
+static JS_DATE_TO_DATE_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
+pub fn js_date_to_date_string(timestamp: f64) -> *mut crate::StringHeader {
+    JS_DATE_TO_DATE_STRING
+        .get()
+        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+}
+static JS_DATE_TO_TIME_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
+pub fn js_date_to_time_string(timestamp: f64) -> *mut crate::StringHeader {
+    JS_DATE_TO_TIME_STRING
+        .get()
+        .map_or_else(|| std::ptr::null_mut(), |run| run(timestamp))
+}
 static JS_DATE_TO_UTC_STRING: Hook<extern "C" fn(f64) -> *mut crate::StringHeader> = Hook::empty();
 pub fn js_date_to_utc_string(timestamp: f64) -> *mut crate::StringHeader {
     JS_DATE_TO_UTC_STRING
@@ -276,6 +288,8 @@ pub(crate) fn install() {
         JS_DATE_TO_ISO_STRING_OR_THROW.set(crate::date::js_date_to_iso_string_or_throw);
         JS_DATE_TO_LOCALE_STRING.set(crate::date::js_date_to_locale_string);
         JS_DATE_TO_STRING.set(crate::date::js_date_to_string);
+        JS_DATE_TO_DATE_STRING.set(crate::date::js_date_to_date_string);
+        JS_DATE_TO_TIME_STRING.set(crate::date::js_date_to_time_string);
         JS_DATE_TO_UTC_STRING.set(crate::date::js_date_to_utc_string);
         JS_DATE_UTC.set(crate::date::js_date_utc);
     });

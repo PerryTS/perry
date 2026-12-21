@@ -82,10 +82,13 @@ unsafe fn install_fetch_prototype_getter(proto: *mut ObjectHeader, name: &str) {
     let _no_move = crate::gc::GcSuppressScope::new();
     let getter = crate::closure::js_closure_alloc(fetch_getter_info(name), 0);
     if !getter.is_null() {
-        install_builtin_getter(
+        // A WebIDL attribute: `{ enumerable: true, configurable: true }`.
+        install_builtin_accessor_with_attrs(
             proto,
             name,
             crate::value::js_nanbox_pointer(getter as i64).to_bits(),
+            0,
+            super::super::PropertyAttrs::new(true, true, true),
         );
     }
 }
@@ -162,18 +165,6 @@ unsafe fn install_web_builtin_to_string_tag(proto_obj: *mut ObjectHeader, tag: &
     );
 }
 
-/// The Annex B §B.2.2 legacy accessor helpers, own methods of
-/// `%Object.prototype%` only (ECMA-262 B.2.2). Every other builtin prototype
-/// inherits every `Object.prototype` member through its [[Prototype]] chain,
-/// as node does: a copy would be an own key node does not have and would
-/// hide `Object.prototype`'s method from the chain.
-const ANNEX_B_OBJECT_PROTO_METHODS: &[(&str, u32)] = &[
-    ("__defineGetter__", 2),
-    ("__defineSetter__", 2),
-    ("__lookupGetter__", 1),
-    ("__lookupSetter__", 1),
-];
-
 /// An accessor on a buffer kind's prototype (`ArrayBuffer.prototype.byteLength`
 /// and friends): a getter closure, no setter.
 fn install_buffer_proto_getter(
@@ -203,11 +194,6 @@ fn install_buffer_proto_getter(
 /// `Array.prototype.toString` (generic `join` dispatch), and
 /// `Object.prototype.toString` (ramda's `_isArguments.js` IIFE calls
 /// `Object.prototype.toString.call(arguments)` at module-init time).
-/// All other methods are noop-backed: typeof + `.name` introspection
-/// works, but a stored-and-called-indirect reference returns undefined.
-/// The common forms — `arr.map(fn)` (codegen's NativeMethodCall) and
-/// `Array.prototype.map.call(arr, fn)` (HIR rewrite, see
-/// `try_builtin_prototype_method_apply_call`) — are unaffected.
 /// #7760: install `value` as `proto_obj`'s OWN `[Symbol.iterator]`, with the
 /// spec descriptor. Mirrors `collection_proto_thunks::install_collection_iterator_symbol`;
 /// kept here because `Array.prototype` is populated in this module.
@@ -473,6 +459,20 @@ fn make_proto_member_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
     );
 }
 
+/// `RegExp.prototype.compile` in a build without the engine: no RegExp exists,
+/// so every receiver is an incompatible one.
+#[cfg(not(feature = "regex-engine"))]
+extern "C" fn regexp_compile_without_engine(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _pattern: f64,
+    _flags: f64,
+) -> f64 {
+    super::super::object_ops::throw_object_type_error(
+        b"Method RegExp.prototype.compile called on incompatible receiver",
+    )
+}
+
 pub(crate) fn populate_builtin_prototype_methods(builtin_name: &str, proto_obj: *mut ObjectHeader) {
     populate_prototype_methods(builtin_name, proto_obj, false)
 }
@@ -545,7 +545,12 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             );
             install_proto_method_alias(proto_obj, "toString", realm_array_to_string());
             if !native {
-            install_noop_proto_methods(proto_obj, &[("toLocaleString", realm_noop_tolocalestring_0_metadata!(length))]);
+            install_proto_method(
+                proto_obj,
+                "toLocaleString",
+                crate::fn_info!(#[realm(Array.prototype.toLocaleString, effects = { reads(field(this, length)); reads(this); calls(field(elems(this), toLocaleString), this = elems(this), args = [arg(0), arg(1)]); coerce(returned(0), ToPrimitive); stores(fresh); returns(prim(str)) })] export crate::object::global_this::array_error::array_prototype_to_locale_string_thunk, 2; with_name("toLocaleString"), with_length(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                0,
+            );
             // A real thunk: the no-op one re-dispatched `toSpliced` by name on
             // `this` and answered `{}` for every receiver that is no plain
             // Array (an Array-subclass instance, an array-like, a Proxy).
@@ -592,7 +597,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
                 crate::fn_info!(#[realm(Array.prototype.flat)] export crate::object::global_this::array_error::array_prototype_flat_thunk, 1; with_name("flat"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
-            // Generic mutators get REAL thunks (vs the noop above) so a borrowed
+            // Generic mutators get REAL thunks so a borrowed
             // reference works: `obj.pop = Array.prototype.pop; obj.pop()` and
             // `Array.prototype.splice.call(obj, …)`. Each reads its `this` and
             // runs the array algorithm on a real array or array-like object.
@@ -887,7 +892,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             );
             // Annex B §B.2.2: own methods of `%Object.prototype%`, as its
             // static layout lists them.
-            install_noop_proto_methods(proto_obj, ANNEX_B_OBJECT_PROTO_METHODS);
+            super::install_static::install_annex_b_object_methods(proto_obj);
             install_object_prototype_dunder_proto(proto_obj);
         }
         "Function" => {
@@ -969,147 +974,14 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
                 0,
             );
         }
-        "Number" => {
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("toExponential", 1),
-                    ("toFixed", 1),
-                    ("toPrecision", 1),
-                    ("toString", 1),
-                ],
-            );
-            // #4100: `valueOf`/`toLocaleString` brand-check `this` and throw a
-            // `TypeError` on an incompatible reflective receiver instead of
-            // falling back to `Object.prototype` (`"[object Object]"`).
-            install_proto_method(
-                proto_obj,
-                "valueOf",
-                crate::fn_info!(primitive_proto_thunks::number_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-            install_proto_method(
-                proto_obj,
-                "toLocaleString",
-                crate::fn_info!(primitive_proto_thunks::number_proto_to_locale_string_thunk, 1; with_name("toLocaleString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-        }
-        "Boolean" => {
-            // #4100: brand-checking `toString`/`valueOf` (mirror `Number`).
-            install_proto_method(
-                proto_obj,
-                "toString",
-                crate::fn_info!(primitive_proto_thunks::boolean_proto_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-            install_proto_method(
-                proto_obj,
-                "valueOf",
-                crate::fn_info!(primitive_proto_thunks::boolean_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-        }
-        "Symbol" => {
-            // #4100: reflective `Symbol.prototype.toString.call(sym)` must not resolve to
-            // `Object.prototype.toString`, and an incompatible receiver must throw. Install
-            // brand-checking thunks that re-dispatch to the canonical symbol logic (`"Symbol(x)"`).
-            install_proto_method(
-                proto_obj,
-                "toString",
-                crate::fn_info!(primitive_proto_thunks::symbol_proto_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-            install_proto_method(
-                proto_obj,
-                "valueOf",
-                crate::fn_info!(primitive_proto_thunks::symbol_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-        }
-        "BigInt" => {
-            // #4100: mirror `Symbol` — brand-checking `toString`(radix)/`valueOf`
-            // re-dispatched to the canonical BigInt logic (`(5n).toString(2)`
-            // → `"101"`).
-            let to_string = install_proto_method(
-                proto_obj,
-                "toString",
-                crate::fn_info!(primitive_proto_thunks::bigint_proto_to_string_thunk, 1; with_name("toString"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                1,
-            );
-            super::super::native_module::set_builtin_closure_length(
-                crate::value::js_nanbox_get_pointer(to_string) as usize,
-                0,
-            );
-            install_proto_method(
-                proto_obj,
-                "valueOf",
-                crate::fn_info!(primitive_proto_thunks::bigint_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-        }
         "Date" => {
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("getDate", 0),
-                    ("getDay", 0),
-                    ("getFullYear", 0),
-                    ("getHours", 0),
-                    ("getMilliseconds", 0),
-                    ("getMinutes", 0),
-                    ("getMonth", 0),
-                    ("getSeconds", 0),
-                    ("getTime", 0),
-                    ("getTimezoneOffset", 0),
-                    ("getUTCDate", 0),
-                    ("getUTCDay", 0),
-                    ("getUTCFullYear", 0),
-                    ("getUTCHours", 0),
-                    ("getUTCMilliseconds", 0),
-                    ("getUTCMinutes", 0),
-                    ("getUTCMonth", 0),
-                    ("getUTCSeconds", 0),
-                    ("getYear", 0),
-                    ("setDate", 1),
-                    ("setFullYear", 3),
-                    ("setHours", 4),
-                    ("setMilliseconds", 1),
-                    ("setMinutes", 3),
-                    ("setMonth", 2),
-                    ("setSeconds", 2),
-                    ("setTime", 1),
-                    ("setUTCDate", 1),
-                    ("setUTCFullYear", 3),
-                    ("setUTCHours", 4),
-                    ("setUTCMilliseconds", 1),
-                    ("setUTCMinutes", 3),
-                    ("setUTCMonth", 2),
-                    ("setUTCSeconds", 2),
-                    ("setYear", 1),
-                    ("toDateString", realm_noop_todatestring_0_metadata!(length)),
-                    ("toISOString", 0),
-                    ("toJSON", 1),
-                    ("toLocaleDateString", 0),
-                    ("toLocaleString", realm_noop_tolocalestring_0_metadata!(length)),
-                    ("toLocaleTimeString", 0),
-                    ("toTimeString", realm_noop_totimestring_0_metadata!(length)),
-                    ("toUTCString", 0),
-                    ("valueOf", 0),
-                ],
-            );
-            // Overwrite the no-op getter entries with brand-checking thunks so
-            // `Date.prototype.getX.call(this)` performs `thisTimeValue(this)`
-            // (TypeError on a non-Date receiver) and dispatches correctly.
-            // MUST run after the no-op list above, which installs a generic
-            // `valueOf` placeholder.
+            // Every method performs `thisTimeValue(this)` (TypeError on a
+            // non-Date receiver) and runs its own body.
             date_proto_thunks::install_date_proto_getters(proto_obj);
-            // Same treatment for the mutating setters: `Date.prototype.setX`
-            // brand-checks `this`, reads `[[DateValue]]` before coercing args,
-            // then mutates the cell. Also after the no-op list above.
+            // `Date.prototype.setX` brand-checks `this`, reads `[[DateValue]]`
+            // before coercing args, then mutates the cell.
             date_proto_thunks::install_date_proto_setters(proto_obj);
-            // Overwrite the no-op toLocaleString with a real Intl-aware thunk
-            // that forwards locale/options to temporal_locale_string.
+            // Intl-aware: locale/options reach temporal_locale_string.
             date_proto_thunks::install_date_proto_to_locale_string(proto_obj);
             install_proto_method(
                 proto_obj,
@@ -1127,11 +999,13 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             // including the symbol methods; this always-live builder must
             // not retain their function tables without that install.
             crate::regex::hooked::install_proto(proto_obj);
-            // `compile` is installed as a real brand-checking thunk by
-            // `install_regex_proto_methods` when `regex-engine` is on; without an
-            // engine it falls back to the Annex-B no-op here.
             #[cfg(not(feature = "regex-engine"))]
-            install_noop_proto_methods(proto_obj, &[("compile", 2)]);
+            install_proto_method(
+                proto_obj,
+                "compile",
+                crate::fn_info!(regexp_compile_without_engine, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+                2,
+            );
         }
         "URLPattern" | "URLSearchParams" => {
             super::web_hooks::proto_methods(
@@ -1756,34 +1630,15 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
                     install_fetch_prototype_getter(proto_obj, name);
                 }
             }
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("clone", realm_noop_clone_0_metadata!(length)),
-                    ("blob", realm_noop_blob_0_metadata!(length)),
-                    ("arrayBuffer", realm_noop_arraybuffer_0_metadata!(length)),
-                    ("text", realm_noop_text_0_metadata!(length)),
-                    ("json", realm_noop_json_0_metadata!(length)),
-                    ("formData", realm_noop_formdata_0_metadata!(length)),
-                    ("bytes", realm_noop_bytes_0_metadata!(length)),
-                ],
-            );
-            if builtin_name == "Response" {
-                install_noop_proto_methods(
-                    proto_obj,
-                    &[("textStream", realm_noop_textstream_0_metadata!(length))],
-                );
-            }
+            crate::object::fetch_prototypes::install_operations(builtin_name, proto_obj);
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "Blob" | "File" => {
             // A File inherits `size`/`type` from Blob.prototype. These getters
             // are how an instance whose native handle sits in its backing
             // (a subclass, or a custom new.target) reaches that state.
+            // node's own-key order: the getters, then Blob's operations.
             let accessors: &[&str] = if builtin_name == "Blob" {
-                if let Some(install) = crate::object::global_fetch::BLOB_PROTOTYPE.get() {
-                    install(proto_obj);
-                }
                 &["type", "size"]
             } else {
                 &["name", "lastModified"]
@@ -1793,33 +1648,15 @@ pub(super) fn web_webfetch_proto_methods(builtin_name: &str, proto_obj: *mut Obj
                     install_fetch_prototype_getter(proto_obj, name);
                 }
             }
+            if builtin_name == "Blob"
+                && let Some(install) = crate::object::global_fetch::BLOB_PROTOTYPE.get()
+            {
+                install(proto_obj);
+            }
             unsafe { install_web_builtin_to_string_tag(proto_obj, builtin_name) };
         }
         "FormData" => {
-            install_noop_proto_methods(
-                proto_obj,
-                &[
-                    ("append", realm_noop_append_2_metadata!(length)),
-                    ("delete", 1),
-                    ("entries", realm_noop_entries_0_metadata!(length)),
-                    ("forEach", 1),
-                    ("get", 1),
-                    ("getAll", 1),
-                    ("has", 1),
-                    ("keys", realm_noop_keys_0_metadata!(length)),
-                    ("set", realm_noop_set_2_metadata!(length)),
-                    ("values", realm_noop_values_0_metadata!(length)),
-                ],
-            );
-            if let Some(entries) = unsafe {
-                crate::object::own_property_get_by_bytes(
-                    proto_obj,
-                    b"entries",
-                    crate::value::js_nanbox_pointer(proto_obj as i64),
-                )
-            } {
-                install_builtin_iterator_symbol(proto_obj, f64::from_bits(entries.bits()));
-            }
+            crate::object::fetch_prototypes::install_operations("FormData", proto_obj);
             unsafe { install_web_builtin_to_string_tag(proto_obj, "FormData") };
         }
         _ => {}

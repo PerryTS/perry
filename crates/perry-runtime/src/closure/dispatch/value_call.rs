@@ -220,16 +220,6 @@ pub(super) unsafe fn dispatch_explicit_this_call(
         return f64::from_bits(JSValue::undefined().bits());
     }
 
-    // #3716: a built-in prototype method invoked *as a value* (the uncurry-this
-    // idiom `Function.prototype.call.bind(method)`) lands here as a no-op-backed
-    // closure that would just return `undefined`. Re-dispatch it by name through
-    // `js_native_call_method`, with the call's receiver.
-    if let Some(result) =
-        crate::object::try_dispatch_value_called_proto_method(closure, this, args_ptr, args_len)
-    {
-        return result;
-    }
-
     // Refs #421: when the closure body declares more params than the call site
     // provides, pad with TAG_UNDEFINED before dispatch. Without this, the
     // dispatch transmutes func_ptr to a lower-arity signature and the closure

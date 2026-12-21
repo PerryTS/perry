@@ -54,6 +54,7 @@ mod dispatch;
 pub use dispatch::*;
 
 mod body_metadata;
+use body_metadata::form_data_for_each_with;
 pub use body_metadata::*;
 
 // Bridge used by perry-ext-http's Bun.serve adapter. The ext crate owns the
@@ -67,6 +68,7 @@ pub use bun_server_bridge::*;
 // child-module/`use super::*` contract as `headers`.
 mod gc;
 mod native_properties;
+pub(crate) mod prototypes;
 pub(crate) use native_properties::{native_property_bag, set_native_property_bag};
 mod lifecycle;
 

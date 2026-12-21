@@ -323,6 +323,10 @@ pub(super) unsafe fn install_fetch_registrations() {
     js_register_global_headers_entries_json(crate::fetch::js_headers_setheaders_entries_json);
     js_register_global_headers_prototype(crate::fetch::install_headers_prototype);
     perry_runtime::object::register_blob_prototype(crate::fetch::blob::install_prototype);
+    perry_runtime::object::register_fetch_prototypes(
+        crate::fetch::prototypes::install_prototype,
+        crate::fetch::js_form_data_new,
+    );
     // `instanceof` for WHATWG fetch handles
     // (Response/Request/Headers/Blob/File).
     // They are pointer-tagged small-integer ids, not heap objects, so the

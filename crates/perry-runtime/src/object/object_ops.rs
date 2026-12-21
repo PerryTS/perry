@@ -66,9 +66,10 @@ pub(crate) use prototype::native_export_prototype_value;
 // `instanceof.rs` definition (preserves the pre-split resolution).
 pub(crate) use keys_array::{
     ensure_key_in_keys_array, ensure_key_in_keys_array_for_value,
-    ensure_key_in_keys_array_with_entry, install_builtin_accessor, install_builtin_getter,
-    install_own_accessor, install_own_builtin_accessor, own_key_present, own_key_present_via_index,
-    own_property_present, own_property_present_via_index,
+    ensure_key_in_keys_array_with_entry, install_builtin_accessor,
+    install_builtin_accessor_with_attrs, install_builtin_getter, install_own_accessor,
+    install_own_builtin_accessor, own_key_present, own_key_present_via_index, own_property_present,
+    own_property_present_via_index,
 };
 
 /// Helper: extract object pointer from NaN-boxed f64. Returns null on failure.

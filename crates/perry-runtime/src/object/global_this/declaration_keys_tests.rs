@@ -9,224 +9,7 @@
 //! was an own copy at run time and absent from the declaration).
 use super::*;
 
-fn own_string_keys(proto: f64) -> std::collections::BTreeSet<String> {
-    let names = crate::object::js_object_get_own_property_names(proto);
-    let names = crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader;
-    (0..crate::array::js_array_length(names))
-        .map(|i| {
-            let s = crate::builtins::js_string_coerce(crate::array::js_array_get_f64(names, i));
-            unsafe {
-                let bytes = std::slice::from_raw_parts(
-                    crate::string::string_data(s),
-                    (*s).byte_len as usize,
-                );
-                String::from_utf8_lossy(bytes).into_owned()
-            }
-        })
-        .collect()
-}
-
-fn js_key(key: &str) -> f64 {
-    let s = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    crate::value::js_nanbox_string(s as i64)
-}
-
-fn field(obj: f64, key: &str) -> f64 {
-    let s = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    crate::object::js_object_get_field_by_name_f64(
-        crate::value::js_nanbox_get_pointer(obj) as *const crate::object::ObjectHeader,
-        s,
-    )
-}
-
-fn is_object(v: f64) -> bool {
-    crate::value::JSValue::from_bits(v.to_bits()).is_pointer()
-}
-
-/// The live prototype a `<Constructor>.prototype` declaration describes,
-/// found the way a program finds it: a global constructor's by its realm
-/// identity, a namespace member's (`Intl.Collator`) through the namespace,
-/// a node module class's (`node:worker_threads.Worker`) through the module's
-/// export of that name. `None`: not reachable by name from here (an
-/// intrinsic `%X%`, a `<prototype>` link, a class its module does not
-/// export under the declared name, a prototype not born in this process).
-fn live_declared_prototype(name: &str) -> Option<f64> {
-    let ctor = name.strip_suffix(".prototype")?;
-    if ctor.contains(['%', '<', '[']) {
-        return None;
-    }
-    let proto = if let Some(bare) = ctor.strip_prefix("node:") {
-        let (module, class) = bare.split_once('.')?;
-        // The constructor the module exports under that name
-        // (`import { Worker } from "node:worker_threads"`), born as a
-        // program's import of it is.
-        let exported = crate::object::native_module::constructor_shapes::native_constructor_value(
-            module, class,
-        );
-        let ctor = if is_object(exported) {
-            exported
-        } else {
-            let key = crate::process::builtin_submodule_key(module)?;
-            let ns = unsafe {
-                crate::node_submodules::js_node_submodule_namespace(key.as_ptr(), key.len() as u32)
-            };
-            let mut at = ns;
-            for part in class.split('.') {
-                if !is_object(at) {
-                    return None;
-                }
-                at = property(at, part);
-            }
-            at
-        };
-        if !is_object(ctor) {
-            return None;
-        }
-        property(ctor, "prototype")
-    } else if ctor.contains('.') {
-        let mut at = crate::object::js_get_global_this();
-        for part in ctor.split('.') {
-            if !is_object(at) {
-                return None;
-            }
-            at = property(at, part);
-        }
-        if !is_object(at) {
-            return None;
-        }
-        property(at, "prototype")
-    } else {
-        builtin_prototype_value(ctor)
-    };
-    is_object(proto).then_some(proto)
-}
-
-/// `obj[key]`, the ordinary [[Get]] (a function's `prototype` included).
-fn property(obj: f64, key: &str) -> f64 {
-    unsafe { crate::value::js_dynamic_object_get_property(obj, key.as_ptr().cast(), key.len()) }
-}
-
-/// The `JsFunctionInfo` each realm function declaration names
-/// (`info_symbol`), for the functions this crate defines: the identity a
-/// live function object carries in its header. A function a provider crate
-/// defines (perry-stdlib's) is not linked here and has no entry.
-struct DeclaredInfos {
-    by_name: std::collections::HashMap<String, usize>,
-    names: std::collections::HashMap<usize, Vec<String>>,
-}
-
-fn declared_infos(realm: &serde_json::Value) -> DeclaredInfos {
-    let linked: std::collections::HashMap<&str, usize> =
-        crate::object::global_this_tables::realm_info_export_tests::realm_info_exports()
-            .into_iter()
-            .map(|(symbol, info, _)| (symbol, info as *const _ as usize))
-            .collect();
-    let mut infos = DeclaredInfos {
-        by_name: Default::default(),
-        names: Default::default(),
-    };
-    for decl in realm["declarations"].as_array().expect("declarations") {
-        let (Some(name), Some(symbol)) = (decl["name"].as_str(), decl["info_symbol"].as_str())
-        else {
-            continue;
-        };
-        if let Some(&info) = linked.get(symbol) {
-            infos.by_name.insert(name.to_string(), info);
-            infos.names.entry(info).or_default().push(name.to_string());
-        }
-    }
-    infos
-}
-
-/// What [`compare_declared_property`] compared.
-#[derive(Default)]
-struct Compared {
-    accessors: usize,
-    identities: usize,
-    attributes: usize,
-}
-
-/// One declared string-keyed property `p` of the live `obj` the declaration
-/// `holder` describes, against its live descriptor: the kind (data, or an
-/// accessor with exactly the declared getter and setter), the identity of
-/// each accessor function (the live function's info is the one the declared
-/// getter or setter names), and the attribute bits (enumerable and
-/// configurable, and writable of a data property).
-fn compare_declared_property(
-    holder: &str,
-    obj: f64,
-    p: &serde_json::Value,
-    infos: &DeclaredInfos,
-    compared: &mut Compared,
-    mismatches: &mut Vec<String>,
-) {
-    let key = p["key"].as_str().expect("key");
-    let desc = crate::object::js_object_get_own_property_descriptor(obj, js_key(key));
-    if desc.to_bits() == crate::value::TAG_UNDEFINED {
-        mismatches.push(format!("{holder}.{key}: an own key without a descriptor"));
-        return;
-    }
-    let kind = |get: bool, set: bool| match (get, set) {
-        (false, false) => "data",
-        (true, false) => "accessor(get)",
-        (false, true) => "accessor(set)",
-        (true, true) => "accessor(get, set)",
-    };
-    let declared_kind = kind(p["get"].is_string(), p["set"].is_string());
-    let live_kind = kind(is_object(field(desc, "get")), is_object(field(desc, "set")));
-    compared.accessors += usize::from(declared_kind != "data");
-    if declared_kind != live_kind {
-        mismatches.push(format!(
-            "{holder}.{key}: declared {declared_kind}, the runtime installs {live_kind}"
-        ));
-        return;
-    }
-    for slot in ["get", "set"] {
-        let Some(declared) = p[slot].as_str() else {
-            continue;
-        };
-        // A function of a provider crate: its info is not linked here.
-        let Some(&declared_info) = infos.by_name.get(declared) else {
-            continue;
-        };
-        let live = crate::value::js_nanbox_get_pointer(field(desc, slot))
-            as *const crate::closure::ClosureHeader;
-        let live_info =
-            crate::closure::closure_info(live).map_or(0, |info| info as *const _ as usize);
-        compared.identities += 1;
-        if live_info != declared_info {
-            mismatches.push(format!(
-                "{holder}.{key}: the declared {slot} function is {declared}, the runtime installs {:?}",
-                infos.names.get(&live_info).map_or(&[][..], Vec::as_slice)
-            ));
-        }
-    }
-    let Some(declared) = p["attributes"].as_u64() else {
-        return;
-    };
-    let bit = |name: &str, bit: u64| {
-        if field(desc, name).to_bits() == crate::value::TAG_TRUE {
-            bit
-        } else {
-            0
-        }
-    };
-    // [[Writable]] is a data property's attribute only.
-    let (live, declared) = if declared_kind == "data" {
-        (
-            bit("writable", 1) | bit("enumerable", 2) | bit("configurable", 4),
-            declared,
-        )
-    } else {
-        (bit("enumerable", 2) | bit("configurable", 4), declared & !1)
-    };
-    compared.attributes += 1;
-    if live != declared {
-        mismatches.push(format!(
-            "{holder}.{key}: declared attributes {declared} (writable 1, enumerable 2, configurable 4), live {live}"
-        ));
-    }
-}
+use crate::declaration_guard::*;
 
 /// The guard that keeps the realm declarations and the runtime in step, for
 /// every prototype the realm declares and this process can reach by name:
@@ -255,9 +38,7 @@ fn compare_declared_property(
 #[test]
 fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
     let _gc = crate::gc::GcSuppressScope::new();
-    let realm: serde_json::Value =
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
-            .expect("realm-v1.json");
+    let realm = realm();
     let constructors: std::collections::BTreeSet<&str> = realm["declarations"]
         .as_array()
         .expect("declarations")
@@ -285,62 +66,31 @@ fn live_prototype_own_keys_and_kinds_equal_the_realm_declaration() {
         {
             continue;
         }
-        // `Headers.prototype`'s members are perry-stdlib's (installed through
-        // the registered hook when the prototype is born, 7786ead768): without
-        // a provider linked the runtime's own prototype holds the constructor
-        // and tag only. perry-stdlib's `headers_prototype_holds_the_declared_keys`
-        // checks the members.
-        if ctor == "Headers" && !crate::object::global_fetch::headers_prototype_provider_linked() {
-            continue;
-        }
         // A node module class is reached through its constructor: only one
         // the realm declares as that module's constructor is asked for.
         if ctor.starts_with("node:") && !constructors.contains(ctor) {
             continue;
         }
-        let Some(proto) = live_declared_prototype(name) else {
-            continue;
-        };
-        let mut declared: std::collections::BTreeSet<String> = decl["own_key_order"]
-            .as_array()
-            .expect("own_key_order")
-            .iter()
-            .map(|k| k.as_str().expect("key").to_string())
-            .collect();
-        // The stdlib provider checks its methods separately. Keep checking
-        // the intrinsic constructor and accessors even without a provider.
-        if ctor == "Blob" && crate::object::global_fetch::BLOB_PROTOTYPE.get().is_none() {
-            for method in ["arrayBuffer", "bytes", "slice", "stream", "text"] {
-                assert!(declared.remove(method));
-            }
-        }
-        let live = own_string_keys(proto);
-        checked.push(name.to_string());
         // A node module class's members may be its provider's to install
         // (the stdlib's, not linked into this process, as with the external
         // families above), so a declared key can be absent from the
         // prototype held here. Of such a class the runtime's side is what
         // is compared: every live own key is a declared one, of the
-        // declared kind.
-        let runtime_only: Vec<&String> = live.difference(&declared).collect();
-        let declared_only: Vec<&String> = if ctor.starts_with("node:") {
-            Vec::new()
-        } else {
-            declared.difference(&live).collect()
-        };
-        if !runtime_only.is_empty() || !declared_only.is_empty() {
-            mismatches.push(format!(
-                "{name}: runtime-only {runtime_only:?}, declared-only {declared_only:?}"
-            ));
-        }
-        for p in decl["properties"].as_array().into_iter().flatten() {
-            if p["symbol"].as_bool() == Some(true) {
-                continue;
-            }
-            if !live.contains(p["key"].as_str().expect("key")) {
-                continue;
-            }
-            compare_declared_property(name, proto, p, &infos, &mut compared, &mut mismatches);
+        // declared kind. The same holds for the prototypes whose operations
+        // perry-stdlib installs through the runtime's hooks while those are
+        // empty: perry-stdlib's `fetch_prototypes_equal_the_realm_declaration`
+        // compares the whole of each, with the hooks filled.
+        let live_side_only = ctor.starts_with("node:")
+            || (PROVIDER_PROTOTYPES.contains(&name) && !providers_linked());
+        if compare_prototype(
+            name,
+            decl,
+            &infos,
+            live_side_only,
+            &mut compared,
+            &mut mismatches,
+        ) {
+            checked.push(name.to_string());
         }
     }
     let host: Vec<&str> = checked

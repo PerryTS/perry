@@ -1709,6 +1709,7 @@ native	Blob.prototype	constructor	Blob
 native	Blob.prototype	slice	Blob.prototype.slice
 native	Blob.prototype	stream	Blob.prototype.stream
 native	Blob.prototype	text	Blob.prototype.text
+native	Blob.prototype	textStream	Blob.prototype.textStream
 native	Boolean	@@hasInstance	Function.prototype["@@hasInstance"]
 native	Boolean	__defineGetter__	Object.prototype.__defineGetter__
 native	Boolean	__defineSetter__	Object.prototype.__defineSetter__

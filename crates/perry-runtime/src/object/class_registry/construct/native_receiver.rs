@@ -70,6 +70,7 @@ pub(super) unsafe fn fetch_backed_object(
         2 => "Request",
         4 => "Blob",
         5 => "File",
+        6 => "FormData",
         _ => return None,
     };
     let handle = scope.root_nanbox_f64(result);

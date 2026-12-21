@@ -81,12 +81,12 @@ pub(crate) unsafe fn try_function_shape_method_call(
         crate::object::native_get::try_data_get_bytes(JSValue::pointer(proto as *mut u8), name)?;
     // (3) Identity by the slot's value.
     if !value.is_pointer() {
-        return patched_slot_call(object, value, name, args_ptr, args_len);
+        return patched_slot_call(object, value, args_ptr, args_len);
     }
     let method = value.as_pointer::<ClosureHeader>();
     let func = crate::closure::get_valid_func_ptr(method);
     let Some(which) = crate::object::global_this::function_prototype_intrinsic_of(func) else {
-        return patched_slot_call(object, value, name, args_ptr, args_len);
+        return patched_slot_call(object, value, args_ptr, args_len);
     };
     #[cfg(test)]
     FUNCTION_SHAPE_HITS.with(|c| c.set(c.get() + 1));
@@ -99,16 +99,13 @@ pub(crate) unsafe fn try_function_shape_method_call(
 /// the by-name tower would not do (it matches the NAME and runs the
 /// intrinsic): a function is called as an ordinary method with the function
 /// receiver as `this`, and a value that is not callable is the spec's
-/// `TypeError`. A no-op-backed built-in method that re-dispatches by this
-/// same name is left to the tower: calling it here would re-enter this path
-/// (#11700).
+/// `TypeError`.
 #[cold]
 #[optimize(size)]
 #[inline(never)]
 unsafe fn patched_slot_call(
     object: f64,
     value: JSValue,
-    name: &[u8],
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
@@ -118,10 +115,6 @@ unsafe fn patched_slot_call(
     }
     let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
     if !JSValue::from_bits(value.to_bits()).is_pointer() || !crate::closure::is_closure_ptr(addr) {
-        return None;
-    }
-    let name = std::str::from_utf8(name).ok()?;
-    if super::proto_dispatch::is_self_redispatching_proto_method(value, name) {
         return None;
     }
     #[cfg(test)]

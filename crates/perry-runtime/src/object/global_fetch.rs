@@ -499,9 +499,9 @@ pub extern "C" fn js_register_global_headers_prototype(f: HeadersPrototypeInstal
 }
 
 /// Is a provider's `Headers.prototype` installer registered? (The declared
-/// members are the provider's own: perry-stdlib's `headers_prototype_holds_the_declared_keys`
-/// checks them.)
-#[cfg(test)]
+/// members are the provider's own: perry-stdlib's
+/// `fetch_prototypes_equal_the_realm_declaration` checks them.)
+#[cfg(any(test, feature = "declaration-guard"))]
 pub(crate) fn headers_prototype_provider_linked() -> bool {
     !GLOBAL_HEADERS_PROTOTYPE_INSTALL
         .load(Ordering::Acquire)
