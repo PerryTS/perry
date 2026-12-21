@@ -982,35 +982,24 @@ impl JsEmitter {
                 exclude_keys,
                 computed_keys,
             } => {
-                self.output.push_str("(({");
-                for (i, key) in exclude_keys.iter().enumerate() {
-                    if i > 0 {
-                        self.output.push_str(", ");
-                    }
-                    self.output.push_str(key);
-                }
-                self.output.push_str("}, ..._rest) => _rest[0])("); // Actually use Object.keys approach
-                                                                    // Better approach: use destructuring
-                self.output.clear(); // Redo this
+                // Every excluded key gets its own quoted key and binding name: a
+                // repeated `const` binding and a non-identifier key are SyntaxErrors.
                 self.output.push_str("((() => { const {");
-                for (i, key) in exclude_keys.iter().enumerate() {
-                    if i > 0 {
-                        self.output.push_str(", ");
-                    }
-                    self.output.push_str(key);
-                    self.output.push_str(": _");
+                for key in exclude_keys {
+                    let quoted = self.quote_string(key);
+                    let binding = self.fresh_name("__excluded");
+                    let _ = write!(self.output, "{quoted}: {binding}, ");
                 }
-                for (i, key) in computed_keys.iter().enumerate() {
-                    if i > 0 || !exclude_keys.is_empty() {
-                        self.output.push_str(", ");
-                    }
+                for key in computed_keys {
                     self.output.push('[');
                     self.emit_expr(key);
-                    self.output.push_str(&format!("]: _computed{i}"));
+                    let binding = self.fresh_name("__computed");
+                    let _ = write!(self.output, "]: {binding}, ");
                 }
-                self.output.push_str(", ...__rest} = ");
+                let rest = self.fresh_name("__rest");
+                let _ = write!(self.output, "...{rest}}} = ");
                 self.emit_expr(object);
-                self.output.push_str("; return __rest; })())");
+                let _ = write!(self.output, "; return {rest}; }})())");
             }
 
             // --- Array static methods ---
