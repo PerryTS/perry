@@ -54,9 +54,9 @@ pub const SHORT_STRING_MAX_LEN: usize = 5;
 /// A NaN-boxed JavaScript value, as it crosses the FFI boundary.
 ///
 /// `JsValue` is `#[repr(transparent)]` over `u64`, so it travels in an
-/// integer register. A manifest `"jsvalue"` (and `"bytes"`) parameter or
-/// return travels as `f64` in a float register instead: declare the exported
-/// function with `f64` and convert with [`JsValue::from_abi`] and
+/// integer register. A manifest `"jsvalue"` parameter or return, and a
+/// `"bytes"` return, travel as `f64` in a float register instead: declare the
+/// exported function with `f64` and convert with [`JsValue::from_abi`] and
 /// [`JsValue::to_abi`]. An export declared `-> JsValue` returns garbage.
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -671,9 +671,25 @@ mod tests {
             std::hint::black_box(std::hint::black_box(scale) * 2.5);
             value.to_abi()
         }
-        let boxed = JsValue::from_handle(42);
-        let returned = native(boxed.to_abi(), 1.5);
-        assert_eq!(JsValue::from_abi(returned).bits(), boxed.bits());
+        for value in [
+            JsValue::UNDEFINED,
+            JsValue::NULL,
+            JsValue::TRUE,
+            JsValue::FALSE,
+            JsValue::from_number(-0.0),
+            JsValue::from_int32(-7),
+            JsValue::from_bits(STRING_TAG | 0x1000),
+            JsValue::from_bits(SHORT_STRING_TAG | (2 << SHORT_STRING_LEN_SHIFT) | 0x6869),
+            JsValue::from_bits(POINTER_TAG | 0x2000),
+            JsValue::from_handle(42),
+            // A non-canonical NaN payload: `to_abi` must not canonicalize it.
+            JsValue::from_bits(0x7FF8_0000_0000_0001),
+            JsValue::from_bits(0xFFF0_0000_0000_0001),
+        ] {
+            assert_eq!(JsValue::from_abi(value.to_abi()).bits(), value.bits());
+            let returned = native(value.to_abi(), 1.5);
+            assert_eq!(returned.to_bits(), value.bits(), "{:#x}", value.bits());
+        }
     }
 
     #[cfg(feature = "runtime-link")]
