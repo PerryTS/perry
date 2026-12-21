@@ -76,6 +76,62 @@ use perry_hir::{BinaryOp, CompareOp, Expr, Stmt};
 use crate::expr::FnCtx;
 use crate::inst::LlInst;
 
+/// R-NOPOLL-PRIVATE: the state of a call-free copy being lowered.
+///
+/// The generic copy resumes from the locals' ordinary slots. A tier inside
+/// the copy may keep some of them in private storage (`number_local_loop`:
+/// F64 allocas and an i32 counter) and write them back only at its own
+/// exits. An edge the copy leaves by from inside such a clone (a cut call
+/// block, a stride look) is none of those exits, so it must pass a block that
+/// writes the private values back first. The private values are the state after
+/// the last whole iteration at every such edge: the replay rule (module docs)
+/// puts an iteration's one outer write after everything that can leave.
+pub(crate) struct NopollPrivate {
+    /// Label of the generic copy.
+    generic: String,
+    /// Innermost first: a clone's blocks and its write-back block's label.
+    clones: Vec<(Vec<usize>, String)>,
+}
+
+/// Record a clone that holds locals in private storage inside a call-free
+/// copy: `preheader` (which filled the storage) and every block from `start`
+/// on. `write_back` emits the stores to the ordinary slots. Nothing outside a
+/// call-free copy.
+pub(in crate::stmt) fn note_private_clone(
+    ctx: &mut FnCtx<'_>,
+    preheader: usize,
+    start: usize,
+    write_back: impl FnOnce(&mut FnCtx<'_>),
+) {
+    let Some(generic) = ctx.nopoll_private.as_ref().map(|p| p.generic.clone()) else {
+        return;
+    };
+    let blocks: Vec<usize> = std::iter::once(preheader)
+        .chain(start..ctx.func.num_blocks())
+        .collect();
+    let leave = ctx.new_cold_block("nopoll.leave");
+    let leave_l = ctx.block_label(leave);
+    let saved = std::mem::replace(&mut ctx.current_block, leave);
+    write_back(ctx);
+    ctx.block().br(&generic);
+    ctx.current_block = saved;
+    if let Some(private) = ctx.nopoll_private.as_mut() {
+        private.clones.push((blocks, leave_l));
+    }
+}
+
+/// Route every edge from a private clone to the generic copy through the
+/// clone's write-back block. Innermost first: an inner clone's write-back
+/// block belongs to the enclosing clone, whose own block it then passes.
+fn route_private_exits(ctx: &mut FnCtx<'_>, private: NopollPrivate) {
+    let from = HashSet::from([private.generic]);
+    for (blocks, leave) in private.clones {
+        for b in blocks {
+            retarget(&mut ctx.func.blocks_mut()[b], &from, &leave);
+        }
+    }
+}
+
 type LowerRest =
     fn(&mut FnCtx<'_>, Option<&Stmt>, Option<&Expr>, Option<&Expr>, &[Stmt]) -> Result<()>;
 
@@ -210,9 +266,8 @@ fn bisection(condition: &Expr, body: &[Stmt]) -> Option<(u32, u32)> {
     }
     let (last, lets) = body.split_last()?;
     let is_local = |e: &Expr, id: u32| matches!(e, Expr::LocalGet(l) if *l == id);
-    let is_one = |e: &Expr| {
-        matches!(e, Expr::Integer(1)) || matches!(e, Expr::Number(n) if *n == 1.0)
-    };
+    let is_one =
+        |e: &Expr| matches!(e, Expr::Integer(1)) || matches!(e, Expr::Number(n) if *n == 1.0);
     let mut mid = None;
     for s in lets {
         let Stmt::Let { id, init, .. } = s else {
@@ -375,10 +430,7 @@ fn split(
     bound: Bound,
 ) -> Result<()> {
     let strided = bound == Bound::Stride;
-    if ctx.nopoll_clone_depth > 0
-        || !ctx.pending_labels.is_empty()
-        || ctx.block().is_terminated()
-    {
+    if ctx.nopoll_clone_depth > 0 || !ctx.pending_labels.is_empty() || ctx.block().is_terminated() {
         return rest(ctx, init, condition, update, body);
     }
     let entry = ctx.current_block;
@@ -432,6 +484,10 @@ fn split(
             (slot, generic_l.clone(), Vec::new())
         });
         let saved_stride = std::mem::replace(&mut ctx.nopoll_stride, stride);
+        let saved_private = ctx.nopoll_private.replace(NopollPrivate {
+            generic: generic_l.clone(),
+            clones: Vec::new(),
+        });
         if let Bound::Bisection(lo, hi) = bound {
             bisection_entry(ctx, lo, hi, &generic_l)?;
         }
@@ -444,6 +500,7 @@ fn split(
         let ticks = std::mem::replace(&mut ctx.nopoll_stride, saved_stride)
             .map(|(_, _, ticks)| ticks)
             .unwrap_or_default();
+        let private = std::mem::replace(&mut ctx.nopoll_private, saved_private);
         ctx.nopoll_clone_depth -= 1;
         r?;
         if !ctx.block().is_terminated() {
@@ -456,6 +513,9 @@ fn split(
             cut(ctx, entry, fast, f_start, f_end, &generic_l)
         };
         entered = outcome.is_ok();
+        if let Some(private) = private.filter(|_| entered) {
+            route_private_exits(ctx, private);
+        }
         if diag() {
             eprintln!(
                 "[perry nopoll] {} fast copy {} ({} blocks)",
@@ -730,8 +790,8 @@ fn typed_reads(
     } = e
     {
         if let Expr::LocalGet(id) = object.as_ref() {
-            let kind = crate::expr::typed_element::binding_kind(ctx, *id, *element_offset)
-                .or_else(|| {
+            let kind =
+                crate::expr::typed_element::binding_kind(ctx, *id, *element_offset).or_else(|| {
                     declared
                         .then(|| crate::expr::ta_element_read::receiver_kind(ctx, object))
                         .flatten()
@@ -743,9 +803,7 @@ fn typed_reads(
             }
         }
     }
-    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| {
-        typed_reads(ctx, c, kinds, declared)
-    });
+    perry_hir::walker::walk_expr_children(e, &mut |c: &Expr| typed_reads(ctx, c, kinds, declared));
 }
 
 /// Every expression of an admitted body (`Walk` refuses other statements).
@@ -883,6 +941,26 @@ fn redirect_raw(s: &str, cut: &HashSet<String>, to: &str) -> String {
     out
 }
 
+/// Point every edge of `block`'s terminator into `from` at `to`.
+fn retarget(block: &mut crate::block::LlBlock, from: &HashSet<String>, to: &str) {
+    match block.insts_mut().last_mut() {
+        Some(LlInst::Br { label, .. }) if from.contains(label.as_str()) => {
+            *label = to.to_string();
+        }
+        Some(LlInst::CondBr { t, f, .. }) => {
+            for label in [t, f] {
+                if from.contains(label.as_str()) {
+                    *label = to.to_string();
+                }
+            }
+        }
+        Some(LlInst::Raw(s)) if raw_labels(s).iter().any(|l| from.contains(l)) => {
+            *s = redirect_raw(s, from, to);
+        }
+        _ => {}
+    }
+}
+
 /// Cut every call block of the fast copy (`fast` plus `start..end`): its
 /// call-free predecessors in the copy branch to `generic` instead. Err (nothing
 /// changed, with the reason) when the copy cannot be proven call-free that way.
@@ -964,30 +1042,7 @@ fn cut(
         if calls.contains(&b) {
             continue;
         }
-        let Some(last) = blocks[b].insts_mut().last_mut() else {
-            continue;
-        };
-        match last {
-            LlInst::Br { label, .. } => {
-                if cut_labels.contains(label.as_str()) {
-                    *label = generic.to_string();
-                }
-            }
-            LlInst::CondBr { t, f, .. } => {
-                if cut_labels.contains(t.as_str()) {
-                    *t = generic.to_string();
-                }
-                if cut_labels.contains(f.as_str()) {
-                    *f = generic.to_string();
-                }
-            }
-            LlInst::Raw(s) => {
-                if raw_labels(s).iter().any(|l| cut_labels.contains(l)) {
-                    *s = redirect_raw(s, &cut_labels, generic);
-                }
-            }
-            _ => {}
-        }
+        retarget(&mut blocks[b], &cut_labels, generic);
     }
     Ok(())
 }
