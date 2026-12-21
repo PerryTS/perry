@@ -1,10 +1,12 @@
 // TypeScript side of the native gate kernels K1-K9, the counterpart of kernels.c.
-// Usage: kernels <name> <iterations>. Prints "<name> <iterations> <checksum>",
+// Usage: kernels <name> <iterations> <seed>. Prints "<name> <iterations> <checksum>",
 // the same line kernels.c prints for the same input. K8 has no TypeScript
-// version: see UNSUPPORTED_TS in run_gate.py.
+// version: see UNSUPPORTED_TS in run_gate.py. The fairness rule is in kernels.c:
+// the iteration count and the seed come from argv here as there, so neither
+// compiler knows them.
 const name: string = process.argv[2];
 const n: number = Number(process.argv[3]);
-const SEED: number = 12345;
+const SEED: number = Number(process.argv[4]) >>> 0;
 
 function lcg(x: number): number {
   return (Math.imul(x, 1103515245) + 12345) >>> 0;
@@ -30,15 +32,19 @@ function k1Search(u: Uint32Array, count: number): number {
   return s;
 }
 
+function fillK2(u: Uint32Array, seed: number): void {
+  for (let i = 0; i < 1 << 20; i++) u[i] = (Math.imul(i, 0x85ebca6b) ^ seed) >>> 0;
+}
+
 function k2Seq(u: Uint32Array, count: number): number {
   let s = 0;
   for (let i = 0; i < count; i++) s = (s + u[i & 0xfffff]) >>> 0;
   return s;
 }
 
-function k3Fnv(count: number): bigint {
+function k3Fnv(count: number, seed: number): bigint {
   const P = 0x100000001b3n;
-  let h = 0xcbf29ce484222325n;
+  let h = 0xcbf29ce484222325n ^ BigInt(seed);
   for (let i = 0; i < count; i++) h = ((h ^ BigInt(i & 255)) * P) & 0xffffffffffffffffn;
   return h;
 }
@@ -249,10 +255,10 @@ if (name === "k1_private" || name === "k1_shared") {
   result = String(k1Search(u, n));
 } else if (name === "k2_seq_u32") {
   const u = new Uint32Array(1 << 20);
-  fillPages(u);
+  fillK2(u, SEED);
   result = String(k2Seq(u, n));
 } else if (name === "k3_fnv64") {
-  result = k3Fnv(n).toString();
+  result = k3Fnv(n, SEED).toString();
 } else if (name === "k4_atomic_load") {
   const u = new Uint32Array(new SharedArrayBuffer(4096));
   for (let i = 0; i < 1024; i++) u[i] = (Math.imul(i, 2654435761) ^ SEED) >>> 0;
