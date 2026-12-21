@@ -2,8 +2,8 @@
 //! where the receiver's declared type names `DataView` (behind the cell test,
 //! the bag test and `%DataView.prototype%`'s shadow bit) or the whole-program
 //! facts prove the site (`native_member_calls`, keyed by the callee read's
-//! offset: the cell test alone). An unknown receiver, and the BigInt and
-//! Float16 kinds, keep the one runtime entry.
+//! offset: the cell test alone). An unknown receiver and the Float16 kind
+//! keep the one runtime entry.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -403,15 +403,83 @@ fn proven_setters_store_unaligned_and_admit_only_plain_numbers() {
 }
 
 #[test]
-fn bigint_and_float16_kinds_stay_on_the_runtime_entry() {
-    for method in ["getBigInt64", "getBigUint64", "getFloat16"] {
+fn float16_stays_on_the_runtime_entry() {
+    let ir = body(&compile(
+        "getFloat16",
+        get("getFloat16", Some(Expr::Bool(true))),
+        true,
+    ));
+    assert!(!ir.contains("dv.access"), "{ir}");
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+}
+
+/// A BigInt get is the one unaligned 64-bit load, swapped only for the
+/// non-native order, boxed by the signed or unsigned BigInt birth; every
+/// miss keeps the runtime entry.
+#[test]
+fn a_bigint_get_is_one_load_boxed_by_its_birth() {
+    for (method, birth) in [
+        ("getBigInt64", "@js_bigint_from_i64"),
+        ("getBigUint64", "@js_bigint_from_u64"),
+    ] {
+        for (little, swapped) in [(true, false), (false, true)] {
+            let ir = body(&compile(
+                method,
+                get(method, Some(Expr::Bool(little))),
+                true,
+            ));
+            let access = block_text(&ir, "dv.access");
+            assert!(
+                access.contains("load i64, ptr") && access.contains("align 1"),
+                "{method}: unaligned 64-bit load:\n{ir}"
+            );
+            assert_eq!(
+                access.contains("llvm.bswap.i64"),
+                swapped,
+                "{method} little={little}: swap only for big-endian:\n{ir}"
+            );
+            assert!(access.contains(birth), "{method}: boxed by {birth}:\n{ir}");
+            assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+        }
+    }
+}
+
+/// A BigInt set stores the value's first limb, only for a BigInt value (its
+/// ToBigInt is itself); any other value takes the runtime entry, whose
+/// ToBigInt coerces or throws.
+#[test]
+fn a_bigint_set_stores_the_low_limb_of_a_bigint_value_only() {
+    for method in ["setBigInt64", "setBigUint64"] {
+        let ir = body(&compile(method, set(Some(Expr::Bool(true))), true));
+        assert!(ir.contains("dv.access"), "{method}:\n{ir}");
+        let tag = crate::nanbox::BIGINT_TAG_I64;
+        assert!(
+            ir.lines()
+                .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(tag)),
+            "{method}: the value must be a BigInt:\n{ir}"
+        );
+        let access = block_text(&ir, "dv.access");
+        assert!(
+            access.contains("add i64") && access.contains(", 8") && access.contains("load i64"),
+            "{method}: reads the first limb:\n{ir}"
+        );
+        assert!(
+            access.contains("store i64") && access.contains("align 1"),
+            "{method}: unaligned store:\n{ir}"
+        );
+        assert_eq!(ir.matches("@js_data_view_set_direct").count(), 1, "{ir}");
+    }
+}
+
+/// Negative control: `PERRY_DV_BIGINT=0` keeps the BigInt kinds on the
+/// runtime entry alone.
+#[test]
+fn bigint_kinds_off_switch_keeps_the_runtime_entry() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_DV_BIGINT", "0") };
+    for method in ["getBigInt64", "getBigUint64"] {
         let ir = body(&compile(method, get(method, Some(Expr::Bool(true))), true));
         assert!(!ir.contains("dv.access"), "{method}:\n{ir}");
-        assert_eq!(
-            ir.matches("@js_data_view_get_direct").count(),
-            1,
-            "{method}:\n{ir}"
-        );
     }
     let ir = body(&compile("setBigInt64", set(None), true));
     assert!(!ir.contains("dv.access"), "{ir}");

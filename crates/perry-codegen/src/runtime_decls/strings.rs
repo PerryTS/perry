@@ -1610,6 +1610,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_string_addref_if_heap_string", VOID, &[DOUBLE]);
     module.declare_function("js_bigint_from_string", I64, &[PTR, I32]);
     module.declare_function("js_bigint_from_f64", I64, &[DOUBLE]);
+    module.declare_function("js_bigint_from_i64", I64, &[I64]);
+    module.declare_function("js_bigint_from_u64", I64, &[I64]);
     module.declare_function("js_bigint_from_i128_parts", I64, &[I64, I64]);
     module.declare_function("js_bigint_cmp", I32, &[I64, I64]);
     // Dynamic bigint arithmetic — lowered from `Expr::Binary` when
