@@ -1155,7 +1155,9 @@ mod tests {
             marked.contains("@pure(double %a) cold \"gc-leaf-function\" to label %k"),
             "{marked}"
         );
-        assert!(marked.contains("@pure(double %b) \"gc-leaf-function\"\n"), "{marked}");
+        assert!(
+            marked.contains("@pure(double %b) \"gc-leaf-function\"\n"),
+            "{marked}"
+        );
     }
-
 }

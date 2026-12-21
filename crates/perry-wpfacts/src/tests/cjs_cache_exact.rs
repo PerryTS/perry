@@ -68,11 +68,14 @@ fn m1_a_linked_parent_is_no_class_object_of_the_cache() {
     let pf = with_cache("const p: any = (ra as any).parent;\n        if (p) console.log(p.id);");
     let r = receivers(&pf, "id");
     assert!(
-        pf.templates.iter().any(|t| t.display.contains("__PerryDeclaredKeys")),
+        pf.templates
+            .iter()
+            .any(|t| t.display.contains("__PerryDeclaredKeys")),
         "no cache template"
     );
     assert!(
-        !r.iter().any(|r| r.contains("PerryDeclaredKeys") || r.contains("class")),
+        !r.iter()
+            .any(|r| r.contains("PerryDeclaredKeys") || r.contains("class")),
         "{r:?}"
     );
 }
@@ -86,7 +89,8 @@ fn a_read_of_the_cache_under_any_key_finds_no_class_object() {
     );
     let r = receivers(&pf, "exports");
     assert!(
-        !r.iter().any(|r| r.contains("PerryDeclaredKeys") || r.contains("class")),
+        !r.iter()
+            .any(|r| r.contains("PerryDeclaredKeys") || r.contains("class")),
         "{r:?}"
     );
     assert!(cache_stable(&pf), "{}", pf.dump_text());
@@ -126,13 +130,20 @@ fn the_runtime_record_holds_every_calls_value() {
     let pf = with_cache(
         "const j1: any = req(\"/d1-\" + Date.now() + \".json\");\n        const j2: any = req(\"/d2-\" + Date.now() + \".json\");\n        console.log(j1.p1, j2.p2);\n        const r: any = cache[k];\n        if (r !== undefined) console.log(r.exports.pc);",
     );
-    let (r1, r2, rc) = (receivers(&pf, "p1"), receivers(&pf, "p2"), receivers(&pf, "pc"));
+    let (r1, r2, rc) = (
+        receivers(&pf, "p1"),
+        receivers(&pf, "p2"),
+        receivers(&pf, "pc"),
+    );
     eprintln!("CJSLINK4 p1={r1:?}\np2={r2:?}\npc={rc:?}");
     // The cached exports: `A` and one parse per computed require (three).
     let parses: Vec<&String> = rc.iter().filter(|r| !r.ends_with(":A")).collect();
     assert!(parses.len() >= 3, "{rc:?}");
     for x in rc.iter().filter(|x| x.starts_with("obj:")) {
-        assert!(r1.contains(x) && r2.contains(x), "{x} not in a call's result\n{r1:?}\n{r2:?}");
+        assert!(
+            r1.contains(x) && r2.contains(x),
+            "{x} not in a call's result\n{r1:?}\n{r2:?}"
+        );
     }
 }
 
@@ -153,7 +164,11 @@ fn a_literal_require_resolves_to_its_module_only() {
         let objs = s.receivers.iter().filter(|r| !r.starts_with("primitive:"));
         assert!(objs.clone().all(|r| r.ends_with(":A")), "{:?}", s.receivers);
     }
-    let objs = site.receivers.iter().filter(|r| !r.starts_with("primitive:")).count();
+    let objs = site
+        .receivers
+        .iter()
+        .filter(|r| !r.starts_with("primitive:"))
+        .count();
     assert_eq!(objs, 1, "{:?}", site.receivers);
 }
 
@@ -204,7 +219,11 @@ fn the_main_record_stays_one_record_beside_computed_requires() {
 fn tmpl_with<'a>(pf: &'a ProgramFacts, key: &str) -> &'a crate::TemplateFacts {
     pf.templates
         .iter()
-        .find(|t| t.fields.iter().any(|f| f.key == key && f.writers_ctor + f.writers_post > 0))
+        .find(|t| {
+            t.fields
+                .iter()
+                .any(|f| f.key == key && f.writers_ctor + f.writers_post > 0)
+        })
         .unwrap_or_else(|| panic!("no template stores .{key}\n{}", pf.dump_text()))
 }
 
@@ -223,7 +242,13 @@ fn a_read_of_an_absent_key_adds_no_key() {
     );
     let t = tmpl_with(&pf, "mac");
     for f in t.fields.iter().filter(|f| f.key != "mac") {
-        assert_eq!(f.writers_ctor + f.writers_post, 0, "{} .{}", t.display, f.key);
+        assert_eq!(
+            f.writers_ctor + f.writers_post,
+            0,
+            "{} .{}",
+            t.display,
+            f.key
+        );
         assert!(f.slot.is_none() && !f.definite, "{} .{}", t.display, f.key);
     }
 }
@@ -239,6 +264,12 @@ fn an_escaped_receiver_keeps_its_stored_keys() {
         "const o: any = {};\n        o.pa = 1;\n        o.pb = \"x\";\n        const f: any = new Function(process.argv[4]);\n        f.call(o);\n        console.log(req(\"/d1-\" + Date.now() + \".json\"));",
     );
     let t = tmpl_with(&pf, "pa");
-    assert!(t.fields.iter().any(|f| f.key == "pb" && f.writers_ctor + f.writers_post > 0), "{}", pf.dump_text());
+    assert!(
+        t.fields
+            .iter()
+            .any(|f| f.key == "pb" && f.writers_ctor + f.writers_post > 0),
+        "{}",
+        pf.dump_text()
+    );
     assert!(t.escape.is_some() && t.adds_keys != 0, "{}", pf.dump_text());
 }

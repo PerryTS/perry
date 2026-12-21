@@ -534,7 +534,8 @@ fn emit_admission(
     } else {
         in_bounds
     };
-    ctx.block().cond_br(&in_bounds, &storage_l, misses.no_element);
+    ctx.block()
+        .cond_br(&in_bounds, &storage_l, misses.no_element);
     ctx.current_block = blocks.storage;
     ctx.block().br(&load_l);
     ctx.current_block = blocks.load;

@@ -668,7 +668,9 @@ fn generic_receiver(ctx: &FnCtx<'_>, e: &Expr, object: &Expr) -> bool {
     let Expr::LocalGet(id) = object else {
         return false;
     };
-    if site(e).is_some_and(|(_, offset)| super::typed_element::hold_site_kind(ctx, offset).is_some()) {
+    if site(e)
+        .is_some_and(|(_, offset)| super::typed_element::hold_site_kind(ctx, offset).is_some())
+    {
         return false;
     }
     if ctx.module_globals.contains_key(id) {

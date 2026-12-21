@@ -383,12 +383,7 @@ fn report(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
 /// so the conversion is exact (and is the recorded i64 where `value` was made
 /// from one). The HIR's release of a temp (`x = undefined` after its last
 /// read, which the facts skip) stores nothing.
-pub(crate) fn store_double(
-    ctx: &mut FnCtx<'_>,
-    id: u32,
-    value: &str,
-    rhs: Option<&Expr>,
-) -> bool {
+pub(crate) fn store_double(ctx: &mut FnCtx<'_>, id: u32, value: &str, rhs: Option<&Expr>) -> bool {
     let Some(slot) = ctx.i64_local_slots.get(&id).cloned() else {
         return false;
     };

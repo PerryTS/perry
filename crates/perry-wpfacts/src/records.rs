@@ -1741,8 +1741,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 }
                 if why.is_none() {
                     // One body, every instance copy: the same representation.
-                    let sibs = std::iter::once(orig)
-                        .chain(self.g.copies.of(orig).iter().copied());
+                    let sibs = std::iter::once(orig).chain(self.g.copies.of(orig).iter().copied());
                     for s in sibs {
                         let sn = &m.nodes[s as usize];
                         if s == n || (sn.pts.is_empty() && sn.prim == 0) {

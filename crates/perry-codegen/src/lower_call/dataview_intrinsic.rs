@@ -313,8 +313,7 @@ pub(super) fn try_emit_data_view_accessor(
 /// ToNumber) is GetViewValue's / SetViewValue's work after the receiver test.
 fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     use perry_hir::{BinaryOp, UnaryOp};
-    let numeric =
-        |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
+    let numeric = |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
     match e {
         Expr::Undefined
         | Expr::Null
@@ -387,7 +386,15 @@ fn emit_nullish_receiver_throw(
         .block()
         .bitcast_i64_to_double(crate::nanbox::TAG_UNDEFINED_I64);
     let operands = vec![undef; argc];
-    emit_direct_call(ctx, recv, &operands, is_set, kind_code, argc, call_byte_offset);
+    emit_direct_call(
+        ctx,
+        recv,
+        &operands,
+        is_set,
+        kind_code,
+        argc,
+        call_byte_offset,
+    );
     ctx.block().unreachable();
     ctx.current_block = cont;
 }
@@ -685,9 +692,15 @@ fn emit_inline(
             };
         }
         let (wide, number) = if unsigned {
-            (blk.zext(I32, &merged, I64), blk.uitofp(I32, &merged, DOUBLE))
+            (
+                blk.zext(I32, &merged, I64),
+                blk.uitofp(I32, &merged, DOUBLE),
+            )
         } else {
-            (blk.sext(I32, &merged, I64), blk.sitofp(I32, &merged, DOUBLE))
+            (
+                blk.sext(I32, &merged, I64),
+                blk.sitofp(I32, &merged, DOUBLE),
+            )
         };
         blk.note_exact_double(&number, &wide);
         return number;

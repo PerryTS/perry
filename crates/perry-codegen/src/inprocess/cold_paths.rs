@@ -61,7 +61,12 @@ pub(super) fn reassert(module: &Module<'_>) -> (usize, usize, usize) {
     if !crate::module::cold_paths_enabled() {
         return (0, 0, 0);
     }
-    weigh(module, Pass::Restore { inverted: sabotage_inverts() })
+    weigh(
+        module,
+        Pass::Restore {
+            inverted: sabotage_inverts(),
+        },
+    )
 }
 
 /// Negative control (`PERRY_COLD_ARM_SABOTAGE=invert`): the restored weights
@@ -83,28 +88,29 @@ enum Pass {
 /// Whether `site` (a call or invoke) is a cold call.
 unsafe fn is_cold_site(site: LLVMValueRef, cold_kind: u32, statepoint_id: u32, pass: Pass) -> bool {
     unsafe {
-    if !LLVMGetCallSiteEnumAttribute(site, LLVMAttributeFunctionIndex, cold_kind).is_null() {
-        return true;
-    }
-    if pass == Pass::Fill {
-        return false;
-    }
-    let declared_cold = |callee: LLVMValueRef| {
-        !callee.is_null()
+        if !LLVMGetCallSiteEnumAttribute(site, LLVMAttributeFunctionIndex, cold_kind).is_null() {
+            return true;
+        }
+        if pass == Pass::Fill {
+            return false;
+        }
+        let declared_cold = |callee: LLVMValueRef| {
+            !callee.is_null()
+                && !LLVMIsAFunction(callee).is_null()
+                && !LLVMGetEnumAttributeAtIndex(callee, LLVMAttributeFunctionIndex, cold_kind)
+                    .is_null()
+        };
+        let callee = LLVMGetCalledValue(site);
+        if declared_cold(callee) {
+            return true;
+        }
+        // `gc.statepoint(id, patch bytes, target, ...)`
+        statepoint_id != 0
+            && !callee.is_null()
             && !LLVMIsAFunction(callee).is_null()
-            && !LLVMGetEnumAttributeAtIndex(callee, LLVMAttributeFunctionIndex, cold_kind).is_null()
-    };
-    let callee = LLVMGetCalledValue(site);
-    if declared_cold(callee) {
-        return true;
-    }
-    // `gc.statepoint(id, patch bytes, target, ...)`
-    statepoint_id != 0
-        && !callee.is_null()
-        && !LLVMIsAFunction(callee).is_null()
-        && LLVMGetIntrinsicID(callee) == statepoint_id
-        && LLVMGetNumArgOperands(site) > 2
-        && declared_cold(LLVMGetOperand(site, 2))
+            && LLVMGetIntrinsicID(callee) == statepoint_id
+            && LLVMGetNumArgOperands(site) > 2
+            && declared_cold(LLVMGetOperand(site, 2))
     }
 }
 
@@ -117,11 +123,17 @@ fn weigh(module: &Module<'_>, pass: Pass) -> (usize, usize, usize) {
         let prof_kind = LLVMGetMDKindIDInContext(ctx, c"prof".as_ptr(), 4);
         let i32_ty = LLVMInt32TypeInContext(ctx);
         let statepoint = c"llvm.experimental.gc.statepoint";
-        let statepoint_id =
-            LLVMLookupIntrinsicID(statepoint.as_ptr(), statepoint.to_bytes().len());
+        let statepoint_id = LLVMLookupIntrinsicID(statepoint.as_ptr(), statepoint.to_bytes().len());
         for function in module.get_functions() {
-            let (s, b, c) =
-                weigh_function(function, pass, ctx, cold_kind, prof_kind, i32_ty, statepoint_id);
+            let (s, b, c) = weigh_function(
+                function,
+                pass,
+                ctx,
+                cold_kind,
+                prof_kind,
+                i32_ty,
+                statepoint_id,
+            );
             sites += s;
             branches += b;
             contradicted += c;
@@ -140,88 +152,92 @@ unsafe fn weigh_function(
     statepoint_id: u32,
 ) -> (usize, usize, usize) {
     unsafe {
-    let (mut sites, mut branches, mut contradicted) = (0, 0, 0);
-    let mut blocks: Vec<LLVMBasicBlockRef> = Vec::new();
-    let mut cold: HashSet<LLVMBasicBlockRef> = HashSet::new();
-    for block in function.get_basic_blocks() {
-        blocks.push(block.as_mut_ptr());
-        for instruction in block.get_instructions() {
-            if !matches!(
-                instruction.get_opcode(),
-                InstructionOpcode::Call | InstructionOpcode::Invoke
-            ) {
-                continue;
-            }
-            if is_cold_site(instruction.as_value_ref(), cold_kind, statepoint_id, pass) {
-                sites += 1;
-                cold.insert(block.as_mut_ptr());
+        let (mut sites, mut branches, mut contradicted) = (0, 0, 0);
+        let mut blocks: Vec<LLVMBasicBlockRef> = Vec::new();
+        let mut cold: HashSet<LLVMBasicBlockRef> = HashSet::new();
+        for block in function.get_basic_blocks() {
+            blocks.push(block.as_mut_ptr());
+            for instruction in block.get_instructions() {
+                if !matches!(
+                    instruction.get_opcode(),
+                    InstructionOpcode::Call | InstructionOpcode::Invoke
+                ) {
+                    continue;
+                }
+                if is_cold_site(instruction.as_value_ref(), cold_kind, statepoint_id, pass) {
+                    sites += 1;
+                    cold.insert(block.as_mut_ptr());
+                }
             }
         }
-    }
-    if cold.is_empty() {
-        return (0, 0, 0);
-    }
-    let branch = |block: LLVMBasicBlockRef| {
-        let terminator = LLVMGetBasicBlockTerminator(block);
-        (!terminator.is_null() && super::branch::is_br(terminator)).then_some(terminator)
-    };
-    // A block whose every way on leads into a cold block cannot avoid the
-    // call either.
-    loop {
-        let mut grew = false;
+        if cold.is_empty() {
+            return (0, 0, 0);
+        }
+        let branch = |block: LLVMBasicBlockRef| {
+            let terminator = LLVMGetBasicBlockTerminator(block);
+            (!terminator.is_null() && super::branch::is_br(terminator)).then_some(terminator)
+        };
+        // A block whose every way on leads into a cold block cannot avoid the
+        // call either.
+        loop {
+            let mut grew = false;
+            for &block in &blocks {
+                if cold.contains(&block) {
+                    continue;
+                }
+                let Some(br) = branch(block) else { continue };
+                let n = LLVMGetNumSuccessors(br);
+                if n > 0 && (0..n).all(|i| cold.contains(&LLVMGetSuccessor(br, i))) {
+                    cold.insert(block);
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
         for &block in &blocks {
             if cold.contains(&block) {
                 continue;
             }
             let Some(br) = branch(block) else { continue };
-            let n = LLVMGetNumSuccessors(br);
-            if n > 0 && (0..n).all(|i| cold.contains(&LLVMGetSuccessor(br, i))) {
-                cold.insert(block);
-                grew = true;
+            if !super::branch::is_cond_br(br) {
+                continue;
             }
-        }
-        if !grew {
-            break;
-        }
-    }
-    for &block in &blocks {
-        if cold.contains(&block) {
-            continue;
-        }
-        let Some(br) = branch(block) else { continue };
-        if !super::branch::is_cond_br(br) {
-            continue;
-        }
-        let taken = cold.contains(&LLVMGetSuccessor(br, 0));
-        let not_taken = cold.contains(&LLVMGetSuccessor(br, 1));
-        if taken == not_taken {
-            continue;
-        }
-        let old = LLVMGetMetadata(br, prof_kind);
-        let inverted = match pass {
-            Pass::Fill if !old.is_null() => continue,
-            Pass::Fill => false,
-            Pass::Restore { inverted } => {
-                if !old.is_null() && favours(old, taken) {
-                    contradicted += 1;
+            let taken = cold.contains(&LLVMGetSuccessor(br, 0));
+            let not_taken = cold.contains(&LLVMGetSuccessor(br, 1));
+            if taken == not_taken {
+                continue;
+            }
+            let old = LLVMGetMetadata(br, prof_kind);
+            let inverted = match pass {
+                Pass::Fill if !old.is_null() => continue,
+                Pass::Fill => false,
+                Pass::Restore { inverted } => {
+                    if !old.is_null() && favours(old, taken) {
+                        contradicted += 1;
+                    }
+                    inverted
                 }
-                inverted
-            }
-        };
-        let weight = |is_cold: bool| {
-            let w = if is_cold != inverted { UNLIKELY } else { LIKELY };
-            LLVMValueAsMetadata(LLVMConstInt(i32_ty, w, 0))
-        };
-        let mut operands = [
-            LLVMMDStringInContext2(ctx, c"branch_weights".as_ptr(), 14),
-            weight(taken),
-            weight(not_taken),
-        ];
-        let node = LLVMMDNodeInContext2(ctx, operands.as_mut_ptr(), operands.len());
-        LLVMSetMetadata(br, prof_kind, LLVMMetadataAsValue(ctx, node));
-        branches += 1;
-    }
-    (sites, branches, contradicted)
+            };
+            let weight = |is_cold: bool| {
+                let w = if is_cold != inverted {
+                    UNLIKELY
+                } else {
+                    LIKELY
+                };
+                LLVMValueAsMetadata(LLVMConstInt(i32_ty, w, 0))
+            };
+            let mut operands = [
+                LLVMMDStringInContext2(ctx, c"branch_weights".as_ptr(), 14),
+                weight(taken),
+                weight(not_taken),
+            ];
+            let node = LLVMMDNodeInContext2(ctx, operands.as_mut_ptr(), operands.len());
+            LLVMSetMetadata(br, prof_kind, LLVMMetadataAsValue(ctx, node));
+            branches += 1;
+        }
+        (sites, branches, contradicted)
     }
 }
 
@@ -229,24 +245,24 @@ unsafe fn weigh_function(
 /// cold side (`cold_taken`: successor 0) the larger weight.
 unsafe fn favours(prof: LLVMValueRef, cold_taken: bool) -> bool {
     unsafe {
-    let n = LLVMGetMDNodeNumOperands(prof) as usize;
-    if n < 3 {
-        return false;
-    }
-    let mut ops = vec![std::ptr::null_mut(); n];
-    LLVMGetMDNodeOperands(prof, ops.as_mut_ptr());
-    let value = |v: LLVMValueRef| {
-        (!v.is_null() && !LLVMIsAConstantInt(v).is_null())
-            .then(|| LLVMConstIntGetZExtValue(v) & 0xffff_ffff)
-    };
-    let (Some(taken), Some(not_taken)) = (value(ops[n - 2]), value(ops[n - 1])) else {
-        return false;
-    };
-    if cold_taken {
-        taken > not_taken
-    } else {
-        not_taken > taken
-    }
+        let n = LLVMGetMDNodeNumOperands(prof) as usize;
+        if n < 3 {
+            return false;
+        }
+        let mut ops = vec![std::ptr::null_mut(); n];
+        LLVMGetMDNodeOperands(prof, ops.as_mut_ptr());
+        let value = |v: LLVMValueRef| {
+            (!v.is_null() && !LLVMIsAConstantInt(v).is_null())
+                .then(|| LLVMConstIntGetZExtValue(v) & 0xffff_ffff)
+        };
+        let (Some(taken), Some(not_taken)) = (value(ops[n - 2]), value(ops[n - 1])) else {
+            return false;
+        };
+        if cold_taken {
+            taken > not_taken
+        } else {
+            not_taken > taken
+        }
     }
 }
 

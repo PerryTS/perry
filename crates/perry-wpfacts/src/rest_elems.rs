@@ -482,9 +482,7 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
                 .iter()
                 .flat_map(|&r| held(m, r, &cand, &mut buf))
                 .collect();
-            if hit.is_empty()
-                || offset != 0 && recvs.iter().all(|&r| only(m, r, &cand, &mut buf))
-            {
+            if hit.is_empty() || offset != 0 && recvs.iter().all(|&r| only(m, r, &cand, &mut buf)) {
                 continue;
             }
             refuse(&mut cand, hit, "mixed fill");
@@ -573,10 +571,7 @@ fn push_reads(
 }
 
 /// The receiver of fill push `p`, with its copies.
-fn push_recvs(
-    p: &crate::push_fills::FillPush,
-    copies: &crate::copies::Copies,
-) -> Vec<NodeId> {
+fn push_recvs(p: &crate::push_fills::FillPush, copies: &crate::copies::Copies) -> Vec<NodeId> {
     let mut recvs = vec![p.recv];
     recvs.extend(copies.of(p.recv).iter().copied());
     recvs

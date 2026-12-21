@@ -306,7 +306,8 @@ fn write_cjs_support(
         .any(|k| k.as_str() == &*entry_key);
     let source = super::super::cjs_wrap::support::source(&ctx.cjs_support_keys, entry_is_cjs);
     if let Some(dir) = path.parent() {
-        super::super::cache_files::create_dir_all(dir).map_err(|e| anyhow!("create {}: {}", dir.display(), e))?;
+        super::super::cache_files::create_dir_all(dir)
+            .map_err(|e| anyhow!("create {}: {}", dir.display(), e))?;
     }
     // Rewrite only on a change, so an unchanged graph keeps the file (and
     // the object cache keyed by it) as it was.

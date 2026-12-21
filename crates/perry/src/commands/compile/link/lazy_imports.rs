@@ -59,9 +59,15 @@ fn host_libraries() -> &'static HostLibraries {
     HOST.get_or_init(|| {
         let mut libraries = Vec::new();
         for path in loaded_objects() {
-            let Some(name) = link_name(&path) else { continue };
-            let Ok(data) = std::fs::read(&path) else { continue };
-            let Ok(functions) = defined_functions(&data) else { continue };
+            let Some(name) = link_name(&path) else {
+                continue;
+            };
+            let Ok(data) = std::fs::read(&path) else {
+                continue;
+            };
+            let Ok(functions) = defined_functions(&data) else {
+                continue;
+            };
             libraries.push((name.to_string(), functions));
         }
         let functions = libraries
@@ -154,8 +160,11 @@ fn defined_functions(data: &[u8]) -> anyhow::Result<HashSet<String>> {
 /// linux-gnu x86_64 host (the link itself also checks that it builds an
 /// executable).
 pub(crate) fn applies(target: Option<&str>) -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
-        && matches!(target, None | Some("linux"))
+    cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    )) && matches!(target, None | Some("linux"))
 }
 
 /// Whether a shared library this process has loaded defines `name` as a
@@ -278,7 +287,14 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
     symbol(&mut out, 0, 0, 0, 0, 0);
     for i in 0..n {
         let size = STUB.len() as u64;
-        symbol(&mut out, wrap_names[i], STB_GLOBAL_FUNC, STV_HIDDEN, text(i) as u16, size);
+        symbol(
+            &mut out,
+            wrap_names[i],
+            STB_GLOBAL_FUNC,
+            STV_HIDDEN,
+            text(i) as u16,
+            size,
+        );
     }
     for &name in &real_names {
         symbol(&mut out, name, STB_GLOBAL_NOTYPE, 0, 0, 0);
@@ -322,17 +338,77 @@ pub(super) fn stub_object(names: &[String]) -> anyhow::Result<Vec<u8>> {
     header(&mut out, 0, 0, 0, (0, 0), 0, 0, 0, 0);
     for i in 0..n {
         let flags = SHF_ALLOC | SHF_EXECINSTR;
-        header(&mut out, rela_names[i] + 5, SHT_PROGBITS, flags, place[text(i)], 0, 0, 16, 0);
+        header(
+            &mut out,
+            rela_names[i] + 5,
+            SHT_PROGBITS,
+            flags,
+            place[text(i)],
+            0,
+            0,
+            16,
+            0,
+        );
     }
     for i in 0..n {
         let (link, info) = (symtab as u32, text(i) as u32);
-        header(&mut out, rela_names[i], SHT_RELA, SHF_INFO_LINK, place[rela(i)], link, info, 8, 24);
+        header(
+            &mut out,
+            rela_names[i],
+            SHT_RELA,
+            SHF_INFO_LINK,
+            place[rela(i)],
+            link,
+            info,
+            8,
+            24,
+        );
     }
-    header(&mut out, note_name, SHT_PROGBITS, 0, place[note], 0, 0, 1, 0);
+    header(
+        &mut out,
+        note_name,
+        SHT_PROGBITS,
+        0,
+        place[note],
+        0,
+        0,
+        1,
+        0,
+    );
     let first_global = 1;
-    header(&mut out, symtab_name, SHT_SYMTAB, 0, place[symtab], strtab as u32, first_global, 8, 24);
-    header(&mut out, strtab_name, SHT_STRTAB, 0, place[strtab], 0, 0, 1, 0);
-    header(&mut out, shstrtab_name, SHT_STRTAB, 0, place[shstrtab], 0, 0, 1, 0);
+    header(
+        &mut out,
+        symtab_name,
+        SHT_SYMTAB,
+        0,
+        place[symtab],
+        strtab as u32,
+        first_global,
+        8,
+        24,
+    );
+    header(
+        &mut out,
+        strtab_name,
+        SHT_STRTAB,
+        0,
+        place[strtab],
+        0,
+        0,
+        1,
+        0,
+    );
+    header(
+        &mut out,
+        shstrtab_name,
+        SHT_STRTAB,
+        0,
+        place[shstrtab],
+        0,
+        0,
+        1,
+        0,
+    );
 
     // ELF header: ELF64, little endian, ET_REL, EM_X86_64
     let mut h = Vec::with_capacity(64);
@@ -409,7 +485,9 @@ mod tests {
             assert_eq!(wrap.section_index(), Some(section.index()));
             assert_eq!(wrap.size(), 9);
             match wrap.flags() {
-                object::SymbolFlags::Elf { st_other, .. } => assert_eq!(st_other.0 & 3, 2, "hidden"),
+                object::SymbolFlags::Elf { st_other, .. } => {
+                    assert_eq!(st_other.0 & 3, 2, "hidden")
+                }
                 other => panic!("{other:?}"),
             }
             let relocs: Vec<_> = section.relocations().collect();
@@ -419,7 +497,9 @@ mod tests {
             assert_eq!(reloc.addend(), -4);
             assert_eq!(
                 reloc.flags(),
-                object::RelocationFlags::Elf { r_type: object::elf::R_X86_64_PLT32 }
+                object::RelocationFlags::Elf {
+                    r_type: object::elf::R_X86_64_PLT32
+                }
             );
             let RelocationTarget::Symbol(target) = reloc.target() else {
                 panic!("{reloc:?}")
@@ -463,12 +543,20 @@ mod tests {
         assert!(is_host_function("malloc") && is_host_function("memcpy"));
         assert!(!is_host_function("stdout") && !is_host_function("environ"));
         // the dynamic linker is never a `-l` library
-        let candidates: BTreeSet<String> =
-            names(&["malloc", "memcpy", "__tls_get_addr", "not_a_libc_function", "stdout"])
-                .into_iter()
-                .collect();
+        let candidates: BTreeSet<String> = names(&[
+            "malloc",
+            "memcpy",
+            "__tls_get_addr",
+            "not_a_libc_function",
+            "stdout",
+        ])
+        .into_iter()
+        .collect();
         let args = ["-o", "x", "-lc"].map(OsStr::new);
-        assert_eq!(wrapped_functions(&candidates, args.into_iter()), ["malloc", "memcpy"]);
+        assert_eq!(
+            wrapped_functions(&candidates, args.into_iter()),
+            ["malloc", "memcpy"]
+        );
         let none = ["-o", "x"].map(OsStr::new);
         assert!(wrapped_functions(&candidates, none.into_iter()).is_empty());
     }
@@ -501,7 +589,15 @@ mod tests {
         .unwrap();
         let obj = dir.join("p.o");
         let compiled = Command::new("cc")
-            .args(["-O1", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-fno-plt", "-fno-builtin", "-ffunction-sections", "-c"])
+            .args([
+                "-O1",
+                "-U_FORTIFY_SOURCE",
+                "-D_FORTIFY_SOURCE=0",
+                "-fno-plt",
+                "-fno-builtin",
+                "-ffunction-sections",
+                "-c",
+            ])
             .arg(&src)
             .arg("-o")
             .arg(&obj)
@@ -527,7 +623,11 @@ mod tests {
             assert!(cmd.status().unwrap().success());
         };
         let relocs = |exe: &std::path::Path, kind: &str| -> BTreeSet<String> {
-            let out = Command::new("readelf").arg("-rW").arg(exe).output().unwrap();
+            let out = Command::new("readelf")
+                .arg("-rW")
+                .arg(exe)
+                .output()
+                .unwrap();
             String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .filter(|l| l.contains(kind))
@@ -535,7 +635,12 @@ mod tests {
                 .collect()
         };
         let imports = |exe: &std::path::Path| -> BTreeSet<String> {
-            let out = Command::new("readelf").arg("--dyn-syms").arg("-W").arg(exe).output().unwrap();
+            let out = Command::new("readelf")
+                .arg("--dyn-syms")
+                .arg("-W")
+                .arg(exe)
+                .output()
+                .unwrap();
             String::from_utf8_lossy(&out.stdout)
                 .lines()
                 .filter(|l| l.contains(" UND "))
@@ -549,9 +654,11 @@ mod tests {
 
         // what the input scan reports: strong references, minus `cbrt`
         // (defined) and `gettid` (weak); `calloc` is referenced by dead code
-        let candidates: BTreeSet<String> = names(&["malloc", "strcpy", "strlen", "printf", "sqrt", "free", "calloc"])
-            .into_iter()
-            .collect();
+        let candidates: BTreeSet<String> = names(&[
+            "malloc", "strcpy", "strlen", "printf", "sqrt", "free", "calloc",
+        ])
+        .into_iter()
+        .collect();
         let wrapped = wrapped_functions(&candidates, ["-lc", "-lm"].map(OsStr::new).into_iter());
         assert_eq!(wrapped.len(), candidates.len(), "{wrapped:?}");
         let stubs = dir.join("lazy-imports.o");
@@ -564,13 +671,23 @@ mod tests {
         assert!(after.status.success());
         assert_eq!(before.stdout, after.stdout);
         assert_eq!(after.stdout, b"1 2.000 2.0 1\n");
-        assert_eq!(imports(&base), imports(&lazy_exe), "the same imports, the same versions");
+        assert_eq!(
+            imports(&base),
+            imports(&lazy_exe),
+            "the same imports, the same versions"
+        );
         assert!(!imports(&lazy_exe).iter().any(|s| s.starts_with("calloc")));
         let eager = relocs(&lazy_exe, "R_X86_64_GLOB_DAT");
         let lazy = relocs(&lazy_exe, "R_X86_64_JUMP_SLOT");
         for name in ["malloc", "strcpy", "strlen", "printf", "sqrt", "free"] {
-            assert!(!eager.iter().any(|r| r.starts_with(&format!("{name}@"))), "{name}: {eager:?}");
-            assert!(lazy.iter().any(|r| r.starts_with(&format!("{name}@"))), "{name}: {lazy:?}");
+            assert!(
+                !eager.iter().any(|r| r.starts_with(&format!("{name}@"))),
+                "{name}: {eager:?}"
+            );
+            assert!(
+                lazy.iter().any(|r| r.starts_with(&format!("{name}@"))),
+                "{name}: {lazy:?}"
+            );
         }
         // the weak reference keeps its GOT slot: its address may be null
         assert!(eager.iter().any(|r| r.starts_with("gettid@")), "{eager:?}");

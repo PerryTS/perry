@@ -204,7 +204,10 @@ console.log(s);
     let on = recv(true);
     let off = recv(false);
     assert!(on.iter().any(|r| r == "t.ts:Q"), "with the rules: {on:?}");
-    assert!(off.iter().all(|r| on.contains(r)), "the control adds nothing: {off:?} vs {on:?}");
+    assert!(
+        off.iter().all(|r| on.contains(r)),
+        "the control adds nothing: {off:?} vs {on:?}"
+    );
     let extra: Vec<_> = on.iter().filter(|r| !off.contains(r)).collect();
     assert!(
         !extra.is_empty() && extra.iter().all(|r| r.starts_with("obj:IterResult@")),

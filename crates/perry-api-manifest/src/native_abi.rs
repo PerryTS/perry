@@ -642,7 +642,12 @@ impl fmt::Display for NativeAbiType {
             // The object cache keys signatures by this text: a declared
             // rejection kind is part of it.
             Self::Promise(abi) if abi.rejects != NativePromiseRejects::Any => {
-                write!(f, "promise<{}; rejects {}>", abi.result, abi.rejects.as_str())
+                write!(
+                    f,
+                    "promise<{}; rejects {}>",
+                    abi.result,
+                    abi.rejects.as_str()
+                )
             }
             Self::Promise(abi) => write!(f, "promise<{}>", abi.result),
             // Distinct from the strict spelling: the object cache keys native

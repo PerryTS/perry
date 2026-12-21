@@ -95,12 +95,12 @@ pub(crate) fn native_externs(
             T::Bytes => R::Bytes,
             T::Promise(p) => R::Promise(
                 match p.result.as_ref() {
-                T::Void => Y::Undefined,
-                T::Json => Y::Json,
-                T::String | T::I64String => Y::String,
-                T::Bool => Y::Boolean,
-                t if numeric(t) => Y::Number,
-                _ => Y::Foreign,
+                    T::Void => Y::Undefined,
+                    T::Json => Y::Json,
+                    T::String | T::I64String => Y::String,
+                    T::Bool => Y::Boolean,
+                    t if numeric(t) => Y::Number,
+                    _ => Y::Foreign,
                 },
                 match p.rejects {
                     perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
@@ -250,15 +250,25 @@ pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<
         // Set process knobs before starting compilation workers, like the
         // other session knobs. The CLI takes precedence over inherited flags.
         unsafe {
-            std::env::set_var("PERRY_PROGRAM_FACTS", if mode == FactsMode::Off { "0" } else { "1" });
-            if args.facts.is_some() || !dev || args.facts_list_unknown || args.facts_stop_at.is_some() {
+            std::env::set_var(
+                "PERRY_PROGRAM_FACTS",
+                if mode == FactsMode::Off { "0" } else { "1" },
+            );
+            if args.facts.is_some()
+                || !dev
+                || args.facts_list_unknown
+                || args.facts_stop_at.is_some()
+            {
                 std::env::remove_var("PERRY_FACTS_STOP_AT_UNKNOWN");
                 std::env::remove_var("PERRY_FACTS_UNKNOWN_SEEDS");
             }
         }
     }
-    let seed = std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN").ok().filter(|v| !v.is_empty());
-    let list = args.facts_list_unknown || std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").as_deref() == Ok("1");
+    let seed = std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let list =
+        args.facts_list_unknown || std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").as_deref() == Ok("1");
     if dev || seed.is_some() || list {
         if args.facts_budget.is_some() {
             anyhow::bail!("unknown-value diagnostics have no budget. Leave out --facts-budget.");
@@ -653,9 +663,10 @@ pub(crate) fn run(
             ),
             "stopped at its limit",
         );
-    } else if let Some(secs) = cfg.budget_secs.filter(|&s| {
-        pf.stats.aborted && started.elapsed() >= std::time::Duration::from_secs(s)
-    }) {
+    } else if let Some(secs) = cfg
+        .budget_secs
+        .filter(|&s| pf.stats.aborted && started.elapsed() >= std::time::Duration::from_secs(s))
+    {
         stopped(time_budget_warning(secs), "stopped at its time limit");
     }
     // The blocker ledger (`PERRY_FACTS_LEDGER`) solved with the realm never

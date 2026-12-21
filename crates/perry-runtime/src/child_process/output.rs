@@ -443,7 +443,11 @@ pub(crate) fn cp_exec_callback_args(
     } else {
         cp_exec_callback_error(run, options, cmd, file)
     };
-    Ok((err_val, stdout_box.get_nanbox_f64(), stderr_box.get_nanbox_f64()))
+    Ok((
+        err_val,
+        stdout_box.get_nanbox_f64(),
+        stderr_box.get_nanbox_f64(),
+    ))
 }
 
 /// The error Node throws from a failed execSync/execFileSync — carries

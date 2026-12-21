@@ -45,9 +45,10 @@ pub(crate) fn verify(
     } else {
         crate::verify_facts::Fact::TypedOwner
     };
-    crate::verify_facts::covered(fact, || {
-        serde_json::json!({ "kind": kind, "view": view, "held": held.is_some() })
-    });
+    crate::verify_facts::covered(
+        fact,
+        || serde_json::json!({ "kind": kind, "view": view, "held": held.is_some() }),
+    );
     crate::verify_facts::tick(ctx);
     let miss = ctx.new_cold_block("taheld.verify_miss");
     let next = ctx.new_block("taheld.admitted");

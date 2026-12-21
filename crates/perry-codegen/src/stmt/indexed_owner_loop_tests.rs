@@ -172,9 +172,13 @@ fn ir_loop_init(
 #[test]
 fn the_check_build_tick_keeps_a_region_call_free_and_a_witness_call_does_not() {
     let raw = |s: &str| crate::inst::LlInst::Raw(s.to_owned());
-    assert!(!raw("  call void @perry_verify_facts_tick() \"gc-leaf-function\"").is_gc_unsafe_call());
-    assert!(raw("  %r1 = call i32 @perry_verify_facts_miss(double 0.0, i64 1, i64 2)")
-        .is_gc_unsafe_call());
+    assert!(
+        !raw("  call void @perry_verify_facts_tick() \"gc-leaf-function\"").is_gc_unsafe_call()
+    );
+    assert!(
+        raw("  %r1 = call i32 @perry_verify_facts_miss(double 0.0, i64 1, i64 2)")
+            .is_gc_unsafe_call()
+    );
     // The tick does not hide another call written on the same raw line.
     assert!(
         raw("  call void @perry_verify_facts_tick() ; call void @js_gc_collect()")

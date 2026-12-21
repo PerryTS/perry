@@ -99,9 +99,24 @@ impl IntCosts {
         // of throughput. A wide web's integers on a 32-bit processor are
         // pairs; there the pair convert already is the dearest form.
         let pairs = wide && matches!(self, Self::Armv7 | Self::I686);
-        let t = |add: [i64; 2], mul: [i64; 2], lt: i64, eq: i64, rem: i64, d2i: [i64; 2], i2d: [i64; 2]| {
+        let t = |add: [i64; 2],
+                 mul: [i64; 2],
+                 lt: i64,
+                 eq: i64,
+                 rem: i64,
+                 d2i: [i64; 2],
+                 i2d: [i64; 2]| {
             let bit = if pairs { d2i } else { [d2i[0], 3 * d2i[1]] };
-            Table { add, mul, lt: [0, lt], eq: [0, eq], rem: [rem, rem], d2i, i2d, bit }
+            Table {
+                add,
+                mul,
+                lt: [0, lt],
+                eq: [0, eq],
+                rem: [rem, rem],
+                d2i,
+                i2d,
+                bit,
+            }
         };
         match (self, wide) {
             (Self::X86_64, _) | (Self::I686, false) => {
@@ -109,9 +124,33 @@ impl IntCosts {
             }
             (Self::Aarch64, _) => t([100, 17], [100, -50], 50, 50, 1000, [400, 100], [600, 100]),
             (Self::AppleArm64, _) => t([200, 20], [100, 0], 50, 50, 1000, [800, 50], [800, 33]),
-            (Self::Armv7, false) => t([300, 50], [200, -100], 150, 150, 1000, [500, 200], [500, 200]),
-            (Self::Armv7, true) => t([200, 0], [-100, -400], 100, 100, 0, [2200, 2200], [4800, 4800]),
-            (Self::I686, true) => t([100, 10], [-100, -100], -15, 20, 0, [6000, 800], [2000, 150]),
+            (Self::Armv7, false) => t(
+                [300, 50],
+                [200, -100],
+                150,
+                150,
+                1000,
+                [500, 200],
+                [500, 200],
+            ),
+            (Self::Armv7, true) => t(
+                [200, 0],
+                [-100, -400],
+                100,
+                100,
+                0,
+                [2200, 2200],
+                [4800, 4800],
+            ),
+            (Self::I686, true) => t(
+                [100, 10],
+                [-100, -100],
+                -15,
+                20,
+                0,
+                [6000, 800],
+                [2000, 150],
+            ),
         }
     }
 }
@@ -132,7 +171,11 @@ struct Table {
 pub(crate) type Borders = HashMap<(u32, u32), ((u32, u32), Option<(i64, i64)>)>;
 
 /// Every integer a double holds exactly: the interval a web member may have.
-const WIDE: Iv = Iv { lo: -SAFE + 1, hi: SAFE - 1, nz: false };
+const WIDE: Iv = Iv {
+    lo: -SAFE + 1,
+    hi: SAFE - 1,
+    nz: false,
+};
 const SAFE: i64 = 1 << 53;
 
 /// Negative control `PERRY_FACTS_SABOTAGE=wide53`: the member bound is one
@@ -156,7 +199,11 @@ fn exact(iv: Iv) -> bool {
 /// bound counts as ending there, as a member's own interval does (`solve`).
 fn fit(r: Iv, bound: Iv) -> Option<Iv> {
     if wide53() && !r.is_empty() && !r.is_top() {
-        let r = Iv { lo: r.lo.max(bound.lo), hi: r.hi.min(bound.hi), nz: r.nz };
+        let r = Iv {
+            lo: r.lo.max(bound.lo),
+            hi: r.hi.min(bound.hi),
+            nz: r.nz,
+        };
         return (!r.is_empty()).then_some(r);
     }
     (exact(r) && r.within(bound)).then_some(r)
@@ -290,7 +337,15 @@ impl Walk<'_> {
 
     fn event(&mut self, id: u32, kind: Kind, local: u32, gets: (usize, usize)) {
         let (lp, depth) = (self.lp, self.depth.min(5));
-        self.events.push(Event { id, kind, local, lp, depth, target: 0, gets });
+        self.events.push(Event {
+            id,
+            kind,
+            local,
+            lp,
+            depth,
+            target: 0,
+            gets,
+        });
     }
 
     /// An event of `v`'s web, when `v` carries a member.
@@ -330,13 +385,22 @@ impl Walk<'_> {
         } else {
             (a.gets.0.min(b.gets.0), a.gets.1.max(b.gets.1))
         };
-        let r = Val { ids, gets, ..Default::default() };
+        let r = Val {
+            ids,
+            gets,
+            ..Default::default()
+        };
         if let (Some(&id), Some(op)) = (r.ids.first(), op) {
             self.event(id, op, 0, gets);
         }
         for x in [a, b] {
             if x.ids.is_empty() {
-                let partner = Val { ids: r.ids.clone(), gets: x.gets, local: x.local, ..Default::default() };
+                let partner = Val {
+                    ids: r.ids.clone(),
+                    gets: x.gets,
+                    local: x.local,
+                    ..Default::default()
+                };
                 if x.int_source {
                     self.mark(&partner, Kind::IntPartner);
                 } else if x.double {
@@ -348,16 +412,26 @@ impl Walk<'_> {
     }
 
     fn double(&self) -> Val {
-        Val { double: true, ..Default::default() }
+        Val {
+            double: true,
+            ..Default::default()
+        }
     }
 
     fn int_source(&self, iv: Iv) -> Val {
-        Val { iv: Some(iv), int_source: true, ..Default::default() }
+        Val {
+            iv: Some(iv),
+            int_source: true,
+            ..Default::default()
+        }
     }
 
     fn literal(&self, v: f64) -> Val {
         let iv = Iv::literal(v);
-        Val { iv: exact(iv).then_some(iv), ..Default::default() }
+        Val {
+            iv: exact(iv).then_some(iv),
+            ..Default::default()
+        }
     }
 
     /// `a op b`, an integer operation when its own result stays in the walk's bound.
@@ -390,11 +464,21 @@ impl Walk<'_> {
             self.mark(v, Kind::Target);
             return;
         }
-        let me = Val { ids: vec![id], ..Default::default() };
+        let me = Val {
+            ids: vec![id],
+            ..Default::default()
+        };
         if v.iv.is_some() {
             self.meet(&me, v, None);
         } else {
-            self.mark(&Val { gets: v.gets, local: v.local, ..me }, Kind::FromDouble);
+            self.mark(
+                &Val {
+                    gets: v.gets,
+                    local: v.local,
+                    ..me
+                },
+                Kind::FromDouble,
+            );
             self.mark(v, Kind::Target);
         }
     }
@@ -422,16 +506,26 @@ impl Walk<'_> {
     fn member(&self, id: u32) -> Val {
         let iv = self.range.get(&id).copied();
         if self.eligible.contains(&id) {
-            Val { iv, ids: vec![id], ..Default::default() }
+            Val {
+                iv,
+                ids: vec![id],
+                ..Default::default()
+            }
         } else {
-            Val { iv, double: true, ..Default::default() }
+            Val {
+                iv,
+                double: true,
+                ..Default::default()
+            }
         }
     }
 
     /// The element interval of an integer typed array held in a local.
     fn element(&self, object: &Expr) -> Option<Iv> {
         use perry_hir::*;
-        let Expr::LocalGet(id) = object else { return None };
+        let Expr::LocalGet(id) = object else {
+            return None;
+        };
         Some(match *self.owner.get(id)? {
             TYPED_ARRAY_KIND_INT8 => Iv::int(-128, 127),
             TYPED_ARRAY_KIND_UINT8 | TYPED_ARRAY_KIND_UINT8_CLAMPED => Iv::int(0, 255),
@@ -474,9 +568,17 @@ impl Walk<'_> {
         let k = self.expr(index);
         self.mark(&k, Kind::Key);
         let v = self.expr(value);
-        let kind = if self.element(object).is_some() { Kind::StoreInt } else { Kind::StoreDouble };
+        let kind = if self.element(object).is_some() {
+            Kind::StoreInt
+        } else {
+            Kind::StoreDouble
+        };
         self.mark(&v, kind);
-        Val { iv: v.iv, double: true, ..Default::default() }
+        Val {
+            iv: v.iv,
+            double: true,
+            ..Default::default()
+        }
     }
 
     fn expr(&mut self, e: &Expr) -> Val {
@@ -503,7 +605,11 @@ impl Walk<'_> {
                 if self.eligible.contains(id) {
                     self.member(*id)
                 } else {
-                    Val { iv: v.iv, double: true, ..Default::default() }
+                    Val {
+                        iv: v.iv,
+                        double: true,
+                        ..Default::default()
+                    }
                 }
             }
             Expr::Update { id, .. } => {
@@ -517,7 +623,9 @@ impl Walk<'_> {
                 }
                 self.member(*id)
             }
-            Expr::Binary { op, left, right, .. } => {
+            Expr::Binary {
+                op, left, right, ..
+            } => {
                 let (a, b) = (self.expr(left), self.expr(right));
                 match op {
                     BinaryOp::Add => self.arith(RangeOp::Add, a, b),
@@ -548,16 +656,21 @@ impl Walk<'_> {
                 self.mark(&a, Kind::Bit);
                 self.int_source(Iv::int(0, 32))
             }
-            Expr::Unary { op: UnaryOp::BitNot, operand } => {
+            Expr::Unary {
+                op: UnaryOp::BitNot,
+                operand,
+            } => {
                 let a = self.expr(operand);
                 self.mark(&a, Kind::Bit);
                 self.int_source(Iv::I32)
             }
-            Expr::Unary { op: UnaryOp::Neg, operand } => {
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => {
                 let a = self.expr(operand);
-                let iv = a
-                    .iv
-                    .and_then(|x| fit(eval(RangeOp::Neg, x, Iv::TOP), self.bound));
+                let iv =
+                    a.iv.and_then(|x| fit(eval(RangeOp::Neg, x, Iv::TOP), self.bound));
                 if iv.is_none() {
                     self.mark(&a, Kind::DoubleOp);
                     return self.double();
@@ -566,7 +679,9 @@ impl Walk<'_> {
             }
             Expr::MathMin(es) => self.fold(RangeOp::Min, es),
             Expr::MathMax(es) => self.fold(RangeOp::Max, es),
-            Expr::Compare { op, left, right, .. } => {
+            Expr::Compare {
+                op, left, right, ..
+            } => {
                 let (a, b) = (self.expr(left), self.expr(right));
                 // `x === undefined`, `x == null` (and the negations) read no
                 // Number: a member holds only Numbers, so the operand types
@@ -598,12 +713,17 @@ impl Walk<'_> {
             }
             // `NamespacePatched(ns) ? generic call : intrinsic`: the
             // intrinsic is the arm that runs.
-            Expr::Conditional { condition, else_expr, .. }
-                if matches!(condition.as_ref(), Expr::NamespacePatched(..)) =>
-            {
-                self.expr(else_expr)
-            }
-            Expr::Conditional { condition, then_expr, else_expr, .. } => {
+            Expr::Conditional {
+                condition,
+                else_expr,
+                ..
+            } if matches!(condition.as_ref(), Expr::NamespacePatched(..)) => self.expr(else_expr),
+            Expr::Conditional {
+                condition,
+                then_expr,
+                else_expr,
+                ..
+            } => {
                 let c = self.expr(condition);
                 self.mark(&c, Kind::Lt);
                 let (a, b) = (self.expr(then_expr), self.expr(else_expr));
@@ -622,7 +742,13 @@ impl Walk<'_> {
                     }
                 }
             }
-            Expr::PutValueSet { target, key, value, receiver, .. } => {
+            Expr::PutValueSet {
+                target,
+                key,
+                value,
+                receiver,
+                ..
+            } => {
                 if !matches!((target.as_ref(), receiver.as_ref()), (Expr::LocalGet(a), Expr::LocalGet(b)) if a == b)
                 {
                     let r = self.expr(receiver);
@@ -630,9 +756,24 @@ impl Walk<'_> {
                 }
                 self.store(target, key, value)
             }
-            Expr::IndexSet { object, index, value, .. }
-            | Expr::Uint8ArraySet { array: object, index, value, .. } => self.store(object, index, value),
-            Expr::IndexGet { object, index, .. } | Expr::Uint8ArrayGet { array: object, index, .. } => {
+            Expr::IndexSet {
+                object,
+                index,
+                value,
+                ..
+            }
+            | Expr::Uint8ArraySet {
+                array: object,
+                index,
+                value,
+                ..
+            } => self.store(object, index, value),
+            Expr::IndexGet { object, index, .. }
+            | Expr::Uint8ArrayGet {
+                array: object,
+                index,
+                ..
+            } => {
                 let o = self.expr(object);
                 self.mark(&o, Kind::Other);
                 let k = self.expr(index);
@@ -651,9 +792,9 @@ impl Walk<'_> {
             // an integer source. The walk makes no interval and no fact
             // from it; a wrong guess costs a conversion, never a value
             // (members still need the solve's `int_range`).
-            Expr::PropertyGet { object, property, .. }
-                if property == "length" && matches!(object.as_ref(), Expr::LocalGet(_)) =>
-            {
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "length" && matches!(object.as_ref(), Expr::LocalGet(_)) => {
                 self.int_source(Iv::int(0, i64::from(u32::MAX)))
             }
             Expr::Sequence(es) => {
@@ -670,7 +811,12 @@ impl Walk<'_> {
                 self.mark(&b, Kind::DoubleMerge);
                 self.double()
             }
-            Expr::Call { callee, args, byte_offset, .. } => {
+            Expr::Call {
+                callee,
+                args,
+                byte_offset,
+                ..
+            } => {
                 // The call's one body, when every copy of the call resolves
                 // to it: a method call reaches its parameters and its result
                 // exactly as a direct call does.
@@ -715,8 +861,15 @@ impl Walk<'_> {
                 }
                 Val::default()
             }
-            Expr::Closure { params, body, captures, mutable_captures, .. } => {
-                self.captured.extend(captures.iter().chain(mutable_captures));
+            Expr::Closure {
+                params,
+                body,
+                captures,
+                mutable_captures,
+                ..
+            } => {
+                self.captured
+                    .extend(captures.iter().chain(mutable_captures));
                 let (depth, was_body, lp) = (self.depth, self.body, self.lp);
                 (self.depth, self.body, self.lp) = (0, true, 0);
                 for p in params {
@@ -748,7 +901,15 @@ impl Walk<'_> {
     fn boxed_entry(&mut self, p: u32) {
         if self.eligible.contains(&p) {
             let at = self.gets.len();
-            self.events.push(Event { id: p, kind: Kind::Param, local: p, lp: 0, depth: 0, target: 0, gets: (at, at) });
+            self.events.push(Event {
+                id: p,
+                kind: Kind::Param,
+                local: p,
+                lp: 0,
+                depth: 0,
+                target: 0,
+                gets: (at, at),
+            });
         }
     }
 
@@ -775,7 +936,11 @@ impl Walk<'_> {
                 let v = self.expr(e);
                 self.mark(&v, Kind::Return);
             }
-            Stmt::If { condition, then_branch, else_branch } => {
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
                 self.expr(condition);
                 self.stmts(then_branch);
                 if let Some(b) = else_branch {
@@ -788,7 +953,12 @@ impl Walk<'_> {
                 self.stmts(body);
                 self.leave(outer);
             }
-            Stmt::For { init, condition, update, body } => {
+            Stmt::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
                 if let Some(i) = init {
                     self.stmt(i);
                 }
@@ -803,7 +973,12 @@ impl Walk<'_> {
                 self.leave(outer);
             }
             Stmt::Labeled { body, .. } => self.stmt(body),
-            Stmt::Try { body, catch, finally, .. } => {
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
                 self.stmts(body);
                 if let Some(c) = catch {
                     if let Some((id, _)) = &c.param {
@@ -815,7 +990,11 @@ impl Walk<'_> {
                     self.stmts(f);
                 }
             }
-            Stmt::Switch { discriminant, cases, .. } => {
+            Stmt::Switch {
+                discriminant,
+                cases,
+                ..
+            } => {
                 self.expr(discriminant);
                 for c in cases {
                     if let Some(t) = &c.test {
@@ -824,7 +1003,9 @@ impl Walk<'_> {
                     self.stmts(&c.body);
                 }
             }
-            Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) | Stmt::ReleaseBoxes(ids) => {
+            Stmt::PreallocateBoxes(ids)
+            | Stmt::PreallocateTdzBoxes(ids)
+            | Stmt::ReleaseBoxes(ids) => {
                 self.captured.extend(ids);
             }
             Stmt::Return(None, _)
@@ -957,7 +1138,12 @@ fn price(
         *defs.entry(id).or_default() += 8i64.pow(depth);
     }
     let wide: HashSet<u32> = {
-        let ids: Vec<u32> = w.eligible.iter().copied().filter(|id| !w.range[id].within(Iv::I32)).collect();
+        let ids: Vec<u32> = w
+            .eligible
+            .iter()
+            .copied()
+            .filter(|id| !w.range[id].within(Iv::I32))
+            .collect();
         ids.into_iter().map(|id| w.find(id)).collect()
     };
     let mut out: HashMap<u32, (i64, i64)> = HashMap::new();
@@ -971,7 +1157,11 @@ fn price(
         let on_cycle = {
             let e = &w.events[n];
             let mut found = false;
-            let mut l = if e.target == 0 || kind.off_cycle() { 0 } else { e.lp };
+            let mut l = if e.target == 0 || kind.off_cycle() {
+                0
+            } else {
+                e.lp
+            };
             while l != 0 && !found {
                 if let Some(c) = comps.get(&l) {
                     if let Some(&(comp, true)) = c.get(&e.target) {
@@ -996,11 +1186,26 @@ fn price(
         }
         let entry = out.entry(web).or_default();
         let (saving, to_int) = match kind {
-            Kind::Add => { entry.0 += weight * t.add[q]; continue; }
-            Kind::Mul => { entry.0 += weight * t.mul[q]; continue; }
-            Kind::Rem => { entry.0 += weight * t.rem[q]; continue; }
-            Kind::Lt => { entry.0 += weight * t.lt[q]; continue; }
-            Kind::Eq => { entry.0 += weight * t.eq[q]; continue; }
+            Kind::Add => {
+                entry.0 += weight * t.add[q];
+                continue;
+            }
+            Kind::Mul => {
+                entry.0 += weight * t.mul[q];
+                continue;
+            }
+            Kind::Rem => {
+                entry.0 += weight * t.rem[q];
+                continue;
+            }
+            Kind::Lt => {
+                entry.0 += weight * t.lt[q];
+                continue;
+            }
+            Kind::Eq => {
+                entry.0 += weight * t.eq[q];
+                continue;
+            }
             Kind::Free => continue,
             Kind::Key | Kind::Bit | Kind::StoreInt => (true, true),
             Kind::IntPartner => (true, false),
@@ -1019,7 +1224,10 @@ fn price(
             _ if to_int => t.d2i[q],
             _ => t.i2d[q],
         };
-        conversions.entry((web, saving, to_int, local)).or_default().push((weight, cost));
+        conversions
+            .entry((web, saving, to_int, local))
+            .or_default()
+            .push((weight, cost));
     }
     for ((web, saving, _, local), uses) in conversions {
         let mut total: i64 = uses.iter().map(|(w, c)| w * c).sum();
@@ -1077,10 +1285,19 @@ fn solve(
         .filter(|(_, b)| !b.other && b.class_ids.is_empty() && b.prims == prim::NUM)
         .filter(|(_, b)| matches!(b.rep, Rep::F64 | Rep::I32))
         .filter_map(|(id, b)| b.int_range.map(|(lo, hi)| (*id, Iv { lo, hi, nz: false })))
-        .map(|(id, iv)| match wide53() && !iv.is_empty() && !iv.is_top() {
-            true => (id, Iv { lo: iv.lo.max(bound.lo), hi: iv.hi.min(bound.hi), nz: false }),
-            false => (id, iv),
-        })
+        .map(
+            |(id, iv)| match wide53() && !iv.is_empty() && !iv.is_top() {
+                true => (
+                    id,
+                    Iv {
+                        lo: iv.lo.max(bound.lo),
+                        hi: iv.hi.min(bound.hi),
+                        nz: false,
+                    },
+                ),
+                false => (id, iv),
+            },
+        )
         .filter(|(_, iv)| !iv.is_empty() && !iv.is_top() && iv.within(bound))
         .collect();
     if range.is_empty() {
@@ -1148,7 +1365,12 @@ fn solve(
         }
         eligible = keep;
     };
-    Some(Solved { range, eligible, union, prices })
+    Some(Solved {
+        range,
+        eligible,
+        union,
+        prices,
+    })
 }
 
 pub(crate) fn collect(
@@ -1159,7 +1381,11 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let edge = i64::from(wide53());
-    let bound = Iv { lo: WIDE.lo - edge, hi: WIDE.hi + edge, nz: false };
+    let bound = Iv {
+        lo: WIDE.lo - edge,
+        hi: WIDE.hi + edge,
+        nz: false,
+    };
     for (mi, mb) in bindings.iter_mut().enumerate().take(modules.len()) {
         let m = modules[mi].1;
         let Some(mut s) = solve(m, mb, bound, costs, mi, borders, probe.as_deref_mut()) else {

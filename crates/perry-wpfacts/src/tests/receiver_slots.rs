@@ -118,7 +118,11 @@ fn changing_the_receivers_descriptor_or_chain_refuses_the_certificate() {
                 pf.dump_text()
             );
         } else {
-            assert!(matches!(v, Verdict::No(_)), "{mutation}\n{}", pf.dump_text());
+            assert!(
+                matches!(v, Verdict::No(_)),
+                "{mutation}\n{}",
+                pf.dump_text()
+            );
         }
     }
 }

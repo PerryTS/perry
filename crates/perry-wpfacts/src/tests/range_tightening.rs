@@ -28,7 +28,10 @@ pub(super) fn keys(src: &str, cfg: FactsConfig) -> Vec<(String, Option<(i64, i64
     out
 }
 
-pub(super) fn call(calls: &[(String, Option<(i64, i64)>, bool)], text: &str) -> (Option<(i64, i64)>, bool) {
+pub(super) fn call(
+    calls: &[(String, Option<(i64, i64)>, bool)],
+    text: &str,
+) -> (Option<(i64, i64)>, bool) {
     let c = calls
         .iter()
         .find(|(t, ..)| t.starts_with(text))

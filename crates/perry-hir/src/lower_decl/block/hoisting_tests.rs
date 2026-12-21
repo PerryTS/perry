@@ -162,7 +162,13 @@ fn every_var_declarator_binds_the_one_function_binding() {
         let module = lower(src);
         let f = function_body(&module, "f");
         let ids = let_ids(&f.body, name);
-        assert_eq!(ids.len(), 1, "`var {name}` has {} bindings in {src}: {:#?}", ids.len(), f.body);
+        assert_eq!(
+            ids.len(),
+            1,
+            "`var {name}` has {} bindings in {src}: {:#?}",
+            ids.len(),
+            f.body
+        );
     }
 }
 
@@ -179,7 +185,10 @@ fn a_loop_head_var_of_a_parameter_name_is_the_parameter() {
         let f = function_body(&module, "f");
         let param = f.params[0].id;
         let ids = let_ids(&f.body, "p");
-        assert!(ids.iter().all(|id| *id == param), "{src}: {ids:?} vs param {param}");
+        assert!(
+            ids.iter().all(|id| *id == param),
+            "{src}: {ids:?} vs param {param}"
+        );
     }
 }
 
@@ -236,7 +245,11 @@ fn entry_cells(module: &crate::Module, name: &str) -> Vec<u32> {
 }
 
 fn var_id(module: &crate::Module, function: &str, name: &str) -> u32 {
-    let function = module.functions.iter().find(|f| f.name == function).unwrap();
+    let function = module
+        .functions
+        .iter()
+        .find(|f| f.name == function)
+        .unwrap();
     function
         .body
         .iter()

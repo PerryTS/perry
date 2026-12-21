@@ -174,7 +174,9 @@ if (pick(null) === undefined) holder.b = { h: 1 };
 "#;
     assert_eq!(arms(head), "");
     assert_eq!(
-        arms(&format!("{head}\nfunction set(m: any) {{ mode = m; }}\nset(\"cmyk\");")),
+        arms(&format!(
+            "{head}\nfunction set(m: any) {{ mode = m; }}\nset(\"cmyk\");"
+        )),
         "ab"
     );
 }
@@ -200,7 +202,9 @@ if (r(0) === undefined) holder.b = { h: 1 };
 "#;
     assert_eq!(arms(head), "");
     assert_ne!(
-        arms(&format!("{head}\nconst x = mk(\"cmyk\"); if (x(0) === undefined) holder.c = {{ h: 1 }};")),
+        arms(&format!(
+            "{head}\nconst x = mk(\"cmyk\"); if (x(0) === undefined) holder.c = {{ h: 1 }};"
+        )),
         ""
     );
 }
@@ -344,8 +348,16 @@ fn the_dump_lists_the_bodies_the_rule_decides() {
         .filter(|l| l.starts_with("# switch_total "))
         .collect();
     assert_eq!(lines.len(), 2, "{text}");
-    assert_eq!(lines.iter().filter(|l| l.ends_with("open=0")).count(), 1, "{text}");
-    assert_eq!(lines.iter().filter(|l| l.ends_with("open=1")).count(), 1, "{text}");
+    assert_eq!(
+        lines.iter().filter(|l| l.ends_with("open=0")).count(),
+        1,
+        "{text}"
+    );
+    assert_eq!(
+        lines.iter().filter(|l| l.ends_with("open=1")).count(),
+        1,
+        "{text}"
+    );
 }
 
 #[test]
@@ -415,7 +427,11 @@ function pick(o: any): any {
 if (pick(0) === undefined) holder.a = { h: 1 };
 if (pick(null) === undefined) holder.b = { h: 1 };
 "#;
-    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    assert!(
+        decided_runs(&src(head)).iter().all(|&n| n >= 2),
+        "{:?}",
+        decided_runs(&src(head))
+    );
     // Every value `mode` holds matches a case: neither caller gets `undefined`.
     assert_eq!(arms(head), "");
     // A value no case equals reaches `mode`: both callers may.
@@ -446,7 +462,11 @@ if (g(null) === undefined) holder.b = { h: 1 };
 if (r(0) === undefined) holder.c = { h: 1 };
 if (r(null) === undefined) holder.d = { h: 1 };
 "#;
-    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    assert!(
+        decided_runs(&src(head)).iter().all(|&n| n >= 2),
+        "{:?}",
+        decided_runs(&src(head))
+    );
     // `g` holds a matching kind; `r` holds one no case equals.
     assert_eq!(arms(head), "cd");
 }
@@ -472,7 +492,11 @@ if (g(null) === undefined) holder.b = { h: 1 };
 if (r(0) === undefined) holder.c = { h: 1 };
 if (r(null) === undefined) holder.d = { h: 1 };
 "#;
-    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    assert!(
+        decided_runs(&src(head)).iter().all(|&n| n >= 2),
+        "{:?}",
+        decided_runs(&src(head))
+    );
     assert_eq!(arms(head), "cd");
 }
 
@@ -496,6 +520,10 @@ const y = new K();
 if (x.m(0) === undefined) holder.a = { h: 1 };
 if (y.m(null) === undefined) holder.b = { h: 1 };
 "#;
-    assert!(decided_runs(&src(head)).iter().all(|&n| n >= 2), "{:?}", decided_runs(&src(head)));
+    assert!(
+        decided_runs(&src(head)).iter().all(|&n| n >= 2),
+        "{:?}",
+        decided_runs(&src(head))
+    );
     assert_eq!(arms(head), "");
 }

@@ -120,7 +120,10 @@ fn a_band_keyed_family_record_is_verified_and_a_wrong_key_trips() {
         .expect("the family key list");
     // Family index 1 lists no `prototype`.
     let row = &BUILTIN_RECORDS[1];
-    assert_ne!(row.keys, perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR);
+    assert_ne!(
+        row.keys,
+        perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR
+    );
     let word = LayoutWord(row.word);
     let keyed = row.summary | family_keys_summary(false);
     let facts = builtin_keyed_facts(row, keys.node(), keys.arr() as u64, keys.count(), keyed);

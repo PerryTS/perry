@@ -93,9 +93,12 @@ unsafe fn object_from_entries_has_iterator(value: f64, raw: i64, gc_type: Option
 /// The entry source: a runtime-built entries array or the argument itself when
 /// its array iteration is unmodified (walked by index, the length read at every
 /// step), otherwise the iterator from GetIterator, stepped once per entry.
-unsafe fn object_from_entries_source(entries_value: f64) -> crate::collection_iter::ConstructorIter {
+unsafe fn object_from_entries_source(
+    entries_value: f64,
+) -> crate::collection_iter::ConstructorIter {
     use crate::collection_iter::ConstructorIter;
-    let entries = |arr: *mut ArrayHeader| ConstructorIter::Array(crate::value::js_nanbox_pointer(arr as i64));
+    let entries =
+        |arr: *mut ArrayHeader| ConstructorIter::Array(crate::value::js_nanbox_pointer(arr as i64));
     let jv = crate::value::JSValue::from_bits(entries_value.to_bits());
     if jv.is_null() || jv.is_undefined() || jv.is_bool() || jv.is_number() {
         throw_from_entries_not_iterable(entries_value);
@@ -129,7 +132,9 @@ unsafe fn object_from_entries_source(entries_value: f64) -> crate::collection_it
     }
 
     if gc_type == Some(crate::gc::GC_TYPE_MAP) {
-        return entries(crate::map::js_map_entries(raw as *const crate::map::MapHeader));
+        return entries(crate::map::js_map_entries(
+            raw as *const crate::map::MapHeader,
+        ));
     }
 
     // The whole arm exists to serve `URLSearchParams`, so it goes with the

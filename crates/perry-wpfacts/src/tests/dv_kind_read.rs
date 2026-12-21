@@ -28,8 +28,16 @@ fn an_integer_get_holds_the_element_types_interval() {
         ("getInt32", i64::from(i32::MIN), i64::from(i32::MAX)),
         ("getUint32", 0, i64::from(u32::MAX)),
     ] {
-        assert_eq!(get(&format!("dv.{name}(o)")), Some((lo, hi)), "{name}, big endian");
-        assert_eq!(get(&format!("dv.{name}(o, le)")), Some((lo, hi)), "{name}, either order");
+        assert_eq!(
+            get(&format!("dv.{name}(o)")),
+            Some((lo, hi)),
+            "{name}, big endian"
+        );
+        assert_eq!(
+            get(&format!("dv.{name}(o, le)")),
+            Some((lo, hi)),
+            "{name}, either order"
+        );
     }
 }
 

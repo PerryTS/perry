@@ -154,12 +154,28 @@ mod collection_prototype_atoms {
     runtime_atom!(CP_ATOM_DELETE, "delete", "64656c657465");
     runtime_atom!(CP_ATOM_ADD, "add", "616464");
     runtime_atom!(CP_ATOM_UNION, "union", "756e696f6e");
-    runtime_atom!(CP_ATOM_INTERSECTION, "intersection", "696e74657273656374696f6e");
+    runtime_atom!(
+        CP_ATOM_INTERSECTION,
+        "intersection",
+        "696e74657273656374696f6e"
+    );
     runtime_atom!(CP_ATOM_DIFFERENCE, "difference", "646966666572656e6365");
-    runtime_atom!(CP_ATOM_SYMMETRIC_DIFFERENCE, "symmetricDifference", "73796d6d6574726963446966666572656e6365");
+    runtime_atom!(
+        CP_ATOM_SYMMETRIC_DIFFERENCE,
+        "symmetricDifference",
+        "73796d6d6574726963446966666572656e6365"
+    );
     runtime_atom!(CP_ATOM_IS_SUBSET_OF, "isSubsetOf", "69735375627365744f66");
-    runtime_atom!(CP_ATOM_IS_SUPERSET_OF, "isSupersetOf", "697353757065727365744f66");
-    runtime_atom!(CP_ATOM_IS_DISJOINT_FROM, "isDisjointFrom", "69734469736a6f696e7446726f6d");
+    runtime_atom!(
+        CP_ATOM_IS_SUPERSET_OF,
+        "isSupersetOf",
+        "697353757065727365744f66"
+    );
+    runtime_atom!(
+        CP_ATOM_IS_DISJOINT_FROM,
+        "isDisjointFrom",
+        "69734469736a6f696e7446726f6d"
+    );
 }
 use collection_prototype_atoms::*;
 pub(crate) use native_constructor_atoms::NC_ATOM_PROTOTYPE as BP_ATOM_PROTOTYPE;
@@ -382,7 +398,9 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
 /// the last fill, not at birth. A compare against the fixed words.
 #[inline]
 pub(crate) fn declared_fill_layout(id: u32) -> bool {
-    id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD || id == REGEXP_PROTOTYPE::WORD
+    id == MAP_PROTOTYPE::WORD
+        || id == SET_PROTOTYPE::WORD
+        || id == REGEXP_PROTOTYPE::WORD
         || id == TEXT_DECODER_PROTOTYPE::WORD
         || id == EVENT_TARGET_PROTOTYPE::WORD
         || id == ERROR_PROTOTYPE::WORD
@@ -418,7 +436,9 @@ pub(crate) unsafe fn decl_fill_of(
 ///
 /// # Safety
 /// `obj` is null or a live `ObjectHeader`.
-pub(crate) unsafe fn decl_fill_tag_position(obj: *const crate::object::ObjectHeader) -> Option<u32> {
+pub(crate) unsafe fn decl_fill_tag_position(
+    obj: *const crate::object::ObjectHeader,
+) -> Option<u32> {
     if obj.is_null() {
         return None;
     }
@@ -527,10 +547,16 @@ mod decl_fill_positions {
             assert_eq!((*m).key_count as usize, map_rows.len());
             assert_eq!((*s).key_count as usize, set_rows.len());
             for (pos, atom) in map_rows {
-                assert!(std::ptr::eq(at(m, pos), atom), "Map.prototype position {pos}");
+                assert!(
+                    std::ptr::eq(at(m, pos), atom),
+                    "Map.prototype position {pos}"
+                );
             }
             for (pos, atom) in set_rows {
-                assert!(std::ptr::eq(at(s, pos), atom), "Set.prototype position {pos}");
+                assert!(
+                    std::ptr::eq(at(s, pos), atom),
+                    "Set.prototype position {pos}"
+                );
             }
         }
         let names: Vec<&str> = crate::object::collection_proto_thunks::set_methods::methods()
@@ -539,7 +565,15 @@ mod decl_fill_positions {
             .collect();
         assert_eq!(
             names,
-            ["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"]
+            [
+                "union",
+                "intersection",
+                "difference",
+                "symmetricDifference",
+                "isSubsetOf",
+                "isSupersetOf",
+                "isDisjointFrom"
+            ]
         );
     }
 }

@@ -621,7 +621,10 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                 };
                 slots.push(Slot::Ready(I64, i));
             }
-            lowered @ (UiArgKind::Str | UiArgKind::F64 | UiArgKind::Callback(_) | UiArgKind::Bytes) => {
+            lowered @ (UiArgKind::Str
+            | UiArgKind::F64
+            | UiArgKind::Callback(_)
+            | UiArgKind::Bytes) => {
                 slots.push(Slot::Rooted(
                     lowered,
                     group.lower(ctx, arg, collects)?,

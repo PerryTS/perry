@@ -78,15 +78,17 @@ pub(super) fn pad_omitted_native_params(
                 lowered,
                 arg_types,
             )?,
-            NativeAbiType::BufferAndLen { .. } | NativeAbiType::Bytes => lower_buffer_and_len_param(
-                ctx,
-                descriptor,
-                *idx,
-                abi_slot_index,
-                &double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                lowered,
-                arg_types,
-            ),
+            NativeAbiType::BufferAndLen { .. } | NativeAbiType::Bytes => {
+                lower_buffer_and_len_param(
+                    ctx,
+                    descriptor,
+                    *idx,
+                    abi_slot_index,
+                    &double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+                    lowered,
+                    arg_types,
+                )
+            }
             // `String` and `Json` both occupy a single `*const StringHeader`
             // slot; a null header decodes to `None`/empty in the wrapper
             // (`read_string`/serde null-check), the right "absent" value.

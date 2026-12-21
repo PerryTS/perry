@@ -38,9 +38,18 @@ fn marker(pf: &ProgramFacts) -> bool {
 /// `Symbol.hasInstance`) writes that key alone: `F.zzz` does not see it.
 #[test]
 fn a_symbol_define_on_a_function_writes_that_key_alone() {
-    for key in ["Symbol.hasInstance", "Symbol.iterator", "Symbol.toPrimitive"] {
+    for key in [
+        "Symbol.hasInstance",
+        "Symbol.iterator",
+        "Symbol.toPrimitive",
+    ] {
         let pf = facts(&program(key));
-        assert!(!marker(&pf), "{key}: {:?}\n{}", other_v(&pf), pf.dump_text());
+        assert!(
+            !marker(&pf),
+            "{key}: {:?}\n{}",
+            other_v(&pf),
+            pf.dump_text()
+        );
     }
 }
 
@@ -57,7 +66,6 @@ fn sabotage_symdef_makes_the_define_an_any_key_define() {
     );
     assert!(marker(&pf), "{:?}", other_v(&pf));
 }
-
 
 /// A define under a Symbol of unknown identity (a registry Symbol of a runtime name)
 /// stays an any-key define: `F.zzz` may be the defined value.

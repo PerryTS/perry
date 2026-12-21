@@ -98,7 +98,10 @@ pub extern "C" fn js_native_abi_check_optional_f64(value: f64) -> f64 {
     if value.to_bits() == crate::value::TAG_UNDEFINED {
         return value;
     }
-    strict_number(value, "Expected number or undefined for native number? parameter")
+    strict_number(
+        value,
+        "Expected number or undefined for native number? parameter",
+    )
 }
 
 /// The `bytes` result of a manifest function: `value` is a `Uint8Array` the

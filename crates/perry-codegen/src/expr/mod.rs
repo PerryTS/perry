@@ -3540,6 +3540,7 @@ mod await_site;
 pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
+pub(crate) mod exact_local;
 pub(crate) mod heal_holder;
 pub(crate) mod held_extent;
 pub(crate) mod held_len;
@@ -3547,10 +3548,9 @@ pub(crate) mod held_len;
 mod index_get_claim_tests;
 pub(crate) mod index_key;
 pub(crate) mod int32_key;
-pub(crate) mod int64_local;
-pub(crate) mod exact_local;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
+pub(crate) mod int64_local;
 pub(crate) mod int_product;
 #[cfg(test)]
 mod kind_entry_selection_tests;

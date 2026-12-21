@@ -1191,7 +1191,13 @@ pub(crate) fn lane_only_let(stmts: &[Stmt], at: usize) -> Option<u32> {
     else {
         return None;
     };
-    if !locals_enabled() || !(read_parts(init).is_some() || matches!(init, Expr::Binary { .. } | Expr::MathAbs(_) | Expr::Conditional { .. })) {
+    if !locals_enabled()
+        || !(read_parts(init).is_some()
+            || matches!(
+                init,
+                Expr::Binary { .. } | Expr::MathAbs(_) | Expr::Conditional { .. }
+            ))
+    {
         return None;
     }
     let rest = &stmts[at + 1..];
@@ -1287,7 +1293,10 @@ pub(crate) fn lower_let(
     // The declaration proper, over a private binding that holds the value.
     let mut carrier = u32::MAX - 1;
     while ctx.locals.contains_key(&carrier)
-        || ctx.scoped_temp_roots.iter().any(|(bound, _)| *bound == carrier)
+        || ctx
+            .scoped_temp_roots
+            .iter()
+            .any(|(bound, _)| *bound == carrier)
     {
         carrier -= 1;
     }
@@ -1296,9 +1305,10 @@ pub(crate) fn lower_let(
         crate::stmt::lower_let(ctx, id, name, Some(&Expr::LocalGet(carrier)), ty, mutable);
     ctx.locals.remove(&carrier);
     declared?;
-    crate::verify_facts::consumed(crate::verify_facts::Fact::LaneLocal, || {
-        serde_json::json!({ "local": id })
-    });
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::LaneLocal,
+        || serde_json::json!({ "local": id }),
+    );
     ctx.u8_lane_locals.insert(
         id,
         LaneLocal {

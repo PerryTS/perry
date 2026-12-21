@@ -34,7 +34,13 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         // The object-literal IIFE: `(o => { js_object_literal_define(o, …);
         // …; return o })(seed)`. Its defines are the literal's birth.
-        if let (Expr::Closure { params, func_id, .. }, [seed]) = (callee, args) {
+        if let (
+            Expr::Closure {
+                params, func_id, ..
+            },
+            [seed],
+        ) = (callee, args)
+        {
             if crate::decl_units::obj_literal_iife(params) && literal_seed(seed) {
                 // An exported method literal's seed is its shape class,
                 // its constructor storing `undefined` into every field the
@@ -134,7 +140,11 @@ impl<'a> Gen<'a> {
         };
         if let Expr::ExternFuncRef { name, .. } = callee {
             if self.is_runtime_extern(fx.module, name)
-                && (self.m.native_externs.is_empty() || !self.m.native_externs.contains_key(&(String::new(), name.clone())))
+                && (self.m.native_externs.is_empty()
+                    || !self
+                        .m
+                        .native_externs
+                        .contains_key(&(String::new(), name.clone())))
             {
                 let lits: Vec<Option<String>> = args
                     .iter()

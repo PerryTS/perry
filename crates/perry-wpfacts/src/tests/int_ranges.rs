@@ -730,7 +730,11 @@ fn a_position_plus_a_step_stops_at_a_wide_rung() {
     // most; every one covers the run's values.
     assert!(within(&r, "next", 0, RUNG), "next: {:?}", r["next"]);
     assert!(covers(&r, "next", 5, 8), "next: {:?}", r["next"]);
-    assert!(within(&r, "knownLength", -RUNG, RUNG), "knownLength: {:?}", r["knownLength"]);
+    assert!(
+        within(&r, "knownLength", -RUNG, RUNG),
+        "knownLength: {:?}",
+        r["knownLength"]
+    );
     for x in ["pos", "knownLength"] {
         assert!(!unbounded(&r, x), "{x}: {:?}", r[x]);
     }
@@ -776,7 +780,11 @@ fn a_counter_below_a_length_stops_at_the_uint32_maximum() {
         assert!(covers(&off, x, lo, hi), "{x}: {:?}", off[x]);
     }
     assert!(!within(&off, "ix", 0, U32_MAX), "ix: {:?}", off["ix"]);
-    assert!(!within(&off, "ib", 0, i32::MAX as i64), "ib: {:?}", off["ib"]);
+    assert!(
+        !within(&off, "ib", 0, i32::MAX as i64),
+        "ib: {:?}",
+        off["ib"]
+    );
 }
 
 #[test]

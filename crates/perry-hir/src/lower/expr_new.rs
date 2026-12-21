@@ -1571,10 +1571,22 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
 
                 if args.is_empty() {
                     return match class_name.as_str() {
-                        "TypeError" => Ok(Expr::TypeErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
-                        "RangeError" => Ok(Expr::RangeErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
-                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
-                        "SyntaxError" => Ok(Expr::SyntaxErrorNew(Box::new(Expr::Undefined), new_byte_offset)),
+                        "TypeError" => Ok(Expr::TypeErrorNew(
+                            Box::new(Expr::Undefined),
+                            new_byte_offset,
+                        )),
+                        "RangeError" => Ok(Expr::RangeErrorNew(
+                            Box::new(Expr::Undefined),
+                            new_byte_offset,
+                        )),
+                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(
+                            Box::new(Expr::Undefined),
+                            new_byte_offset,
+                        )),
+                        "SyntaxError" => Ok(Expr::SyntaxErrorNew(
+                            Box::new(Expr::Undefined),
+                            new_byte_offset,
+                        )),
                         _ => Ok(Expr::ErrorNew(None, new_byte_offset)),
                     };
                 } else {
@@ -1582,7 +1594,9 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     return match class_name.as_str() {
                         "TypeError" => Ok(Expr::TypeErrorNew(Box::new(msg), new_byte_offset)),
                         "RangeError" => Ok(Expr::RangeErrorNew(Box::new(msg), new_byte_offset)),
-                        "ReferenceError" => Ok(Expr::ReferenceErrorNew(Box::new(msg), new_byte_offset)),
+                        "ReferenceError" => {
+                            Ok(Expr::ReferenceErrorNew(Box::new(msg), new_byte_offset))
+                        }
                         "SyntaxError" => Ok(Expr::SyntaxErrorNew(Box::new(msg), new_byte_offset)),
                         _ => Ok(Expr::ErrorNew(Some(Box::new(msg)), new_byte_offset)),
                     };

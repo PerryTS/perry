@@ -7,7 +7,8 @@ const LIB_JSON: &str = include_str!("package.json");
 const NATX_C: &str = include_str!("natx.c");
 const NATX_TS: &str = include_str!("natx.ts");
 const NATX_JSON: &str = include_str!("natx.json");
-const ONE_TS: &str = "export declare function get(o: any): any;\nexport declare function same(v: any): any;\n";
+const ONE_TS: &str =
+    "export declare function get(o: any): any;\nexport declare function same(v: any): any;\n";
 
 fn cc() -> String {
     std::env::var("CC").unwrap_or_else(|_| "cc".to_string())

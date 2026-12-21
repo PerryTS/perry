@@ -826,11 +826,13 @@ pub(super) fn typed_array_member_absent(m: &Model, name: &str) -> bool {
 pub(crate) fn typed_array_chain_absent(m: &Model, t: Tok, name: &str) -> bool {
     name != "BYTES_PER_ELEMENT"
         && typed_array_member_absent(m, name)
-        && crate::ta_protos::typed_array_protos(m, t).into_iter().all(|p| {
-            m.declarations
-                .named(&format!("{p}.prototype"), m)
-                .is_none_or(|h| m.declarations.property(h, name, m).is_none())
-        })
+        && crate::ta_protos::typed_array_protos(m, t)
+            .into_iter()
+            .all(|p| {
+                m.declarations
+                    .named(&format!("{p}.prototype"), m)
+                    .is_none_or(|h| m.declarations.property(h, name, m).is_none())
+            })
 }
 
 /// The family (and site kind) of the intrinsic prototype builtin namespace

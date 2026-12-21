@@ -1269,8 +1269,14 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
     for line in &lines {
         line_succs(line_rhs(line), &mut succs);
     }
-    let terminator = lines.last().is_some_and(|l| is_known_terminator(line_rhs(l)));
-    let inline_labels = lines.iter().filter_map(|l| label_line(l)).map(str::to_string).collect();
+    let terminator = lines
+        .last()
+        .is_some_and(|l| is_known_terminator(line_rhs(l)));
+    let inline_labels = lines
+        .iter()
+        .filter_map(|l| label_line(l))
+        .map(str::to_string)
+        .collect();
 
     // Any call that is not a named non-collecting helper collects. `invoke` is
     // a call; it reaches this by name exactly like `call` does.
@@ -1384,7 +1390,9 @@ fn line_succs(rhs: &str, succs: &mut Vec<String>) {
 /// loaded from a shadow slot before the throwing call is used unreloaded
 /// (stale after a moving collection).
 fn is_funclet_terminator(rhs: &str) -> bool {
-    rhs.starts_with("catchswitch ") || rhs.starts_with("catchret ") || rhs.starts_with("cleanupret ")
+    rhs.starts_with("catchswitch ")
+        || rhs.starts_with("catchret ")
+        || rhs.starts_with("cleanupret ")
 }
 
 /// Every terminator Perry emits, rendered (`rhs` after any `%x = `). The walk

@@ -174,7 +174,9 @@ impl RegCounter {
 
     /// Record that the `i32` `index` is an array index read unsigned.
     pub(crate) fn note_unsigned_index(&self, index: &str) {
-        self.unsigned_index_i32s.borrow_mut().insert(index.to_string());
+        self.unsigned_index_i32s
+            .borrow_mut()
+            .insert(index.to_string());
     }
 
     /// `index` was recorded by [`Self::note_unsigned_index`].

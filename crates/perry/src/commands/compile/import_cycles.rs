@@ -543,8 +543,16 @@ mod tests {
     #[test]
     fn only_an_outside_module_perry_may_load_closes_a_cycle() {
         for (kind, set, cycle) in [
-            ("unresolved", (|i: &mut Import| i.resolved_path = None) as fn(&mut Import), false),
-            ("interpreted", |i| i.module_kind = ModuleKind::Interpreted, true),
+            (
+                "unresolved",
+                (|i: &mut Import| i.resolved_path = None) as fn(&mut Import),
+                false,
+            ),
+            (
+                "interpreted",
+                |i| i.module_kind = ModuleKind::Interpreted,
+                true,
+            ),
         ] {
             let mut outside = import_of("/impconst/pg-native.js");
             outside.source = "pg-native".into();

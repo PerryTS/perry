@@ -376,7 +376,9 @@ fn an_integral_key_made_from_an_i32_is_that_i32() {
         let start = f
             .find(&format!("\nfor.iv.{copy}.body."))
             .unwrap_or_else(|| panic!("no {copy} copy:\n{f}"));
-        let end = f[start..].find("label %tael.get.load").expect("inline load");
+        let end = f[start..]
+            .find("label %tael.get.load")
+            .expect("inline load");
         &f[start..start + end]
     };
     let fast = key_of("fast");

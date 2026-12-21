@@ -4,7 +4,12 @@
 macro_rules! export_unsupported_webview {
     () => {
         #[unsafe(no_mangle)]
-        pub extern "C" fn perry_ui_webview_create(_url_ptr: i64, _width: f64, _height: f64, _ephemeral: f64) -> i64 {
+        pub extern "C" fn perry_ui_webview_create(
+            _url_ptr: i64,
+            _width: f64,
+            _height: f64,
+            _ephemeral: f64,
+        ) -> i64 {
             0
         }
 
@@ -26,7 +31,8 @@ macro_rules! export_unsupported_webview {
         }
 
         #[unsafe(no_mangle)]
-        pub extern "C" fn perry_ui_webview_evaluate_js(_handle: i64, _js_ptr: i64, _callback: f64) {}
+        pub extern "C" fn perry_ui_webview_evaluate_js(_handle: i64, _js_ptr: i64, _callback: f64) {
+        }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_webview_clear_cookies(_handle: i64) {}

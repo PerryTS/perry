@@ -54,7 +54,11 @@ function sumI32(b: Uint8Array, n: number): number {
 const receivers: any[] = [new Uint8Array(4), undefined, null];
 for (const b of receivers) sumI32(b, 4);
 "#);
-    miss_keeps_tag(&blocks(&ir, "__sumI32"), "u8c.get.slow", "@js_uint8array_get(");
+    miss_keeps_tag(
+        &blocks(&ir, "__sumI32"),
+        "u8c.get.slow",
+        "@js_uint8array_get(",
+    );
 }
 
 #[test]

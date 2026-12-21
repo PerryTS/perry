@@ -58,7 +58,10 @@ use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
 use crate::r#gen::Gen;
 
-pub(crate) fn derive(g: &mut Gen, laps: &mut crate::laps::Laps) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
+pub(crate) fn derive(
+    g: &mut Gen,
+    laps: &mut crate::laps::Laps,
+) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     let m = &mut g.m;
     // A program-wide kill only for what the compiled program itself does:
     // an accessor it installs on `Object.prototype` (E23, any key). Dynamic

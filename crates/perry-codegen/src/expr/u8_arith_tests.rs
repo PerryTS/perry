@@ -88,6 +88,9 @@ fn key_tree_refuses_a_property_get_receiver() {
     assert!(!arm_tree(&through_property));
     assert!(!arm_tree(&add(through_property, Expr::Integer(1))));
     // A property get as an index, and as a bare operand.
-    assert!(!arm_tree(&read(Expr::LocalGet(1), property_get(Expr::LocalGet(2)))));
+    assert!(!arm_tree(&read(
+        Expr::LocalGet(1),
+        property_get(Expr::LocalGet(2))
+    )));
     assert!(!arm_tree(&property_get(Expr::LocalGet(1))));
 }

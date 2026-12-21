@@ -26,11 +26,11 @@ pub use resource_timing::{
 mod timerify;
 pub use timerify::js_perf_timerify;
 
+use crate::gc::{RootedArgs, RuntimeHandleScope};
 use crate::object::{
     js_object_alloc_with_shape, js_object_get_field, js_object_get_field_by_name,
     js_object_set_field, js_object_set_field_by_name,
 };
-use crate::gc::{RootedArgs, RuntimeHandleScope};
 use crate::string::StringHeader;
 use crate::value::JSValue;
 use std::cell::{Cell, RefCell};

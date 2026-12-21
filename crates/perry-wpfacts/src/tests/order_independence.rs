@@ -522,9 +522,7 @@ fn facts_do_not_depend_on_the_worklist_order() {
 /// not definite (the argument literal `{ a: {} }` is born with its `a`).
 fn dst_a(dump: &str) -> String {
     dump.lines()
-        .find(|l| {
-            l.starts_with("F@") && l.contains(" F a slot=") && l.contains(" definite=0 ")
-        })
+        .find(|l| l.starts_with("F@") && l.contains(" F a slot=") && l.contains(" definite=0 "))
         .unwrap_or("")
         .to_string()
 }

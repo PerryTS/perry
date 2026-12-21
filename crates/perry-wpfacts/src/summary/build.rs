@@ -1014,12 +1014,12 @@ fn plan(
                     // holder. Both endpoints must belong to this slice.
                     Ok(true)
                         if matches!(*c, Cons::AccessorInstall { key, setter, from, .. }
-                            if dof.get(&from) == Some(&f)
-                            && dof.get(&h) == Some(&f)
-                            && m.nodes[from as usize].cons.iter().any(|rule| {
-                                matches!(*rule, Cons::Accessor { holder, key: k, setter: s }
-                                    if holder == h && k == key && s == setter)
-                            })) => {}
+                        if dof.get(&from) == Some(&f)
+                        && dof.get(&h) == Some(&f)
+                        && m.nodes[from as usize].cons.iter().any(|rule| {
+                            matches!(*rule, Cons::Accessor { holder, key: k, setter: s }
+                                if holder == h && k == key && s == setter)
+                        })) => {}
                     // A hole mark the body's own computed store derived on
                     // its object: each run's copy of that store derives it
                     // on the run's copy of the object from the run's own key

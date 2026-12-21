@@ -222,7 +222,10 @@ fn a_nullish_site_store_takes_the_owner_arm_with_the_receiver_test() {
     for (name, kind) in KINDS {
         let with = ir(&union_module(name), Some(kind | NULLISH));
         let f = body(&with, "rw");
-        assert!(f.contains("tael.set.store"), "{name}: no inline store:\n{f}");
+        assert!(
+            f.contains("tael.set.store"),
+            "{name}: no inline store:\n{f}"
+        );
         assert!(
             f.contains("call double @js_dyn_index_set_strict("),
             "{name}: the store lost its shared runtime exit"

@@ -185,7 +185,10 @@ fn seal_name_keeps_an_owner_written_under_an_undeclared_name() {
     assert!(o.named, "the entry says a name was written");
     let (h, f) = run_unit(src, true);
     assert!(owner(&h, &f, "x").is_none(), "a unit refuses every name");
-    let (h, f) = run_unit("const x = new Float64Array(8); x[1] = 2; console.log(x[1]);", false);
+    let (h, f) = run_unit(
+        "const x = new Float64Array(8); x[1] = 2; console.log(x[1]);",
+        false,
+    );
     assert!(!owner(&h, &f, "x").expect("numeric writes").named);
 }
 

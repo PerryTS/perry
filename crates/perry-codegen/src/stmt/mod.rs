@@ -466,8 +466,10 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     if !straight {
         crate::expr::layout_read::end_run(ctx);
     }
-    let held = matches!(stmt, Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. })
-        && crate::expr::ta_hold::enter_loop(ctx, stmt);
+    let held = matches!(
+        stmt,
+        Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. }
+    ) && crate::expr::ta_hold::enter_loop(ctx, stmt);
     let lowered = lower_stmt_family(ctx, stmt);
     if held {
         crate::expr::ta_hold::exit_loop(ctx);

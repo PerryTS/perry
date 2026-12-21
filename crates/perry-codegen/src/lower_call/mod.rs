@@ -37,8 +37,6 @@ mod atomics;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
-#[cfg(test)]
-mod nested_new_this_tests;
 pub(crate) mod buffer_intrinsic;
 mod builtin;
 mod builtin_table_gate;
@@ -50,6 +48,8 @@ mod closure_analysis;
 mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
+#[cfg(test)]
+mod nested_new_this_tests;
 pub(crate) mod unborn_site;
 /// CALLFLOOR2: the keyed array-element arm and the coloured method site.
 #[cfg(test)]

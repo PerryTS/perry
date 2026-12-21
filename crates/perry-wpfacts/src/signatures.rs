@@ -500,7 +500,12 @@ pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs:
         if !nodes.iter().all(|&n| live(n)) {
             continue;
         }
-        if nodes.iter().map(|&n| crate::bindings::rep_of_node(g, n)).reduce(Rep::join) != Some(Rep::I32) {
+        if nodes
+            .iter()
+            .map(|&n| crate::bindings::rep_of_node(g, n))
+            .reduce(Rep::join)
+            != Some(Rep::I32)
+        {
             continue;
         }
         let range = crate::bindings::int_range_of_nodes(g, &nodes)

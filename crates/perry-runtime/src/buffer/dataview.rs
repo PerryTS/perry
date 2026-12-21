@@ -585,7 +585,11 @@ pub(crate) fn wrap_to_u64(n: f64, bits: u32) -> u64 {
             m << e
         }
     };
-    let wrapped = if truncated < 0.0 { low.wrapping_neg() } else { low };
+    let wrapped = if truncated < 0.0 {
+        low.wrapping_neg()
+    } else {
+        low
+    };
     if bits == 64 {
         wrapped
     } else {
@@ -636,7 +640,10 @@ mod wrap_tests {
         assert_eq!(wrap_to_u64(257.9, 8), 1);
         // 2^64 + 2^12 * 3 (exact Number): low 32 bits are 3 << 12.
         assert_eq!(wrap_to_u64(18_446_744_073_709_563_904.0, 32), 3 << 12);
-        assert_eq!(wrap_to_u64(-18_446_744_073_709_563_904.0, 32), (3u64 << 12).wrapping_neg() & 0xFFFF_FFFF);
+        assert_eq!(
+            wrap_to_u64(-18_446_744_073_709_563_904.0, 32),
+            (3u64 << 12).wrapping_neg() & 0xFFFF_FFFF
+        );
         // 2^63 and 2^62 + 2^40.
         assert_eq!(wrap_to_u64(9_223_372_036_854_775_808.0, 32), 0);
         assert_eq!(wrap_to_u64(4_611_687_117_937_967_104.0, 16), 0);

@@ -85,13 +85,31 @@ fn double_uses_keep_a_double_web() {
 #[test]
 fn the_costs_are_the_targets() {
     use crate::IntCosts;
-    assert_eq!(IntCosts::of_triple("x86_64-unknown-linux-gnu"), IntCosts::X86_64);
-    assert_eq!(IntCosts::of_triple("aarch64-unknown-linux-gnu"), IntCosts::Aarch64);
-    assert_eq!(IntCosts::of_triple("arm64-apple-ios17.0"), IntCosts::AppleArm64);
-    assert_eq!(IntCosts::of_triple("arm64_32-apple-watchos11.0"), IntCosts::AppleArm64);
-    assert_eq!(IntCosts::of_triple("armv7-linux-androideabi"), IntCosts::Armv7);
+    assert_eq!(
+        IntCosts::of_triple("x86_64-unknown-linux-gnu"),
+        IntCosts::X86_64
+    );
+    assert_eq!(
+        IntCosts::of_triple("aarch64-unknown-linux-gnu"),
+        IntCosts::Aarch64
+    );
+    assert_eq!(
+        IntCosts::of_triple("arm64-apple-ios17.0"),
+        IntCosts::AppleArm64
+    );
+    assert_eq!(
+        IntCosts::of_triple("arm64_32-apple-watchos11.0"),
+        IntCosts::AppleArm64
+    );
+    assert_eq!(
+        IntCosts::of_triple("armv7-linux-androideabi"),
+        IntCosts::Armv7
+    );
     assert_eq!(IntCosts::of_triple("i686-pc-windows-msvc"), IntCosts::I686);
-    assert_eq!(IntCosts::of_triple("wasm32-unknown-wasip2"), IntCosts::host());
+    assert_eq!(
+        IntCosts::of_triple("wasm32-unknown-wasip2"),
+        IntCosts::host()
+    );
 }
 
 /// `receiveAndExtend` of jpeg-js: a parameter that is passed on as a double
@@ -111,9 +129,17 @@ fn a_parameter_used_by_shifts_keeps_its_integer_form() {
         console.log(s);";
     let pf = facts_with(
         src,
-        FactsConfig { diagnostics: true, int_costs: crate::IntCosts::X86_64, ..Default::default() },
+        FactsConfig {
+            diagnostics: true,
+            int_costs: crate::IntCosts::X86_64,
+            ..Default::default()
+        },
     );
-    let field = |l: &str, k: &str| l.split_whitespace().find_map(|w| w.strip_prefix(k)).map(str::to_string);
+    let field = |l: &str, k: &str| {
+        l.split_whitespace()
+            .find_map(|w| w.strip_prefix(k))
+            .map(str::to_string)
+    };
     let with = |kind: &str| -> Vec<String> {
         pf.rep_probe
             .iter()
@@ -123,7 +149,11 @@ fn a_parameter_used_by_shifts_keeps_its_integer_form() {
     };
     let (params, bits) = (with("Param"), with("Bit"));
     let shifted: Vec<&String> = params.iter().filter(|w| bits.contains(w)).collect();
-    assert!(!shifted.is_empty(), "no parameter web with a bit use: {:?}", pf.rep_probe);
+    assert!(
+        !shifted.is_empty(),
+        "no parameter web with a bit use: {:?}",
+        pf.rep_probe
+    );
     for web in shifted {
         let line = pf
             .rep_probe

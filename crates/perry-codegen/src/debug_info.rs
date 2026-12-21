@@ -574,8 +574,13 @@ define void @nodebug() {\n  %x = fadd double 1.0, 2.0\n  %y = tail call double @
             .find(|l| l.contains("!DILexicalBlockFile("))
             .expect("a lexical block file for lib/other.ts");
         let block_id = block.split(" = ").next().unwrap();
-        let calls: Vec<_> = out.lines().filter(|l| l.contains("call void @f()")).collect();
-        assert!(calls[0].contains("line: 3,") && !calls[0].contains(&format!("scope: {block_id})")));
+        let calls: Vec<_> = out
+            .lines()
+            .filter(|l| l.contains("call void @f()"))
+            .collect();
+        assert!(
+            calls[0].contains("line: 3,") && !calls[0].contains(&format!("scope: {block_id})"))
+        );
         assert!(calls[1].contains(&format!("line: 9, scope: {block_id})")));
         let ret = out.lines().find(|l| l.contains("ret void")).unwrap();
         assert!(ret.contains("line: 4,") && !ret.contains(&format!("scope: {block_id})")));

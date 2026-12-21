@@ -83,7 +83,10 @@ fn class_ref_construct_replays_with_the_arguments_after_the_birth() {
     let code = record_constructor_args as *const () as usize;
     unsafe {
         crate::object::class_constructors::js_register_class_constructor(
-            cid as i64, code as i64, 2, 0,
+            cid as i64,
+            code as i64,
+            2,
+            0,
         )
     };
     check("construct.class_ref.birth", |args| unsafe {
@@ -104,14 +107,17 @@ fn class_object_construct_replays_with_the_arguments_after_the_birth() {
     let code = record_constructor_args as *const () as usize;
     unsafe {
         crate::object::class_constructors::js_register_class_constructor(
-            cid as i64, code as i64, 2, 0,
+            cid as i64,
+            code as i64,
+            2,
+            0,
         )
     };
     check("construct.class_object.birth", |args| {
         let scope = RuntimeHandleScope::new();
         let class = scope.root_raw_mut_ptr(crate::object::js_object_alloc(cid, 0));
-        let class = class
-            .with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
+        let class =
+            class.with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
         let class = scope.root_nanbox_f64(class);
         unsafe {
             construct_class_object_entry(

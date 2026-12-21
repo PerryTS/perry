@@ -871,8 +871,8 @@ fn install_image_seeds(
                 }
                 // R-STATIC-BAND S4.4 (R-RECORD-IMAGE): an unbanded row's
                 // record is the row's, born here in seed order.
-                let unbanded =
-                    crate::codegen_abi::SEED_RECORD_IMAGED | crate::codegen_abi::SEED_RECORD_UNBANDED;
+                let unbanded = crate::codegen_abi::SEED_RECORD_IMAGED
+                    | crate::codegen_abi::SEED_RECORD_UNBANDED;
                 // SAFETY: the trie was born from this image (`born`); the
                 // whole seed install runs with collection suppressed.
                 if born

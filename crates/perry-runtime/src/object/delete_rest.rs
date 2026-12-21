@@ -607,10 +607,7 @@ pub(crate) fn delete_dynamic_value(obj_value: f64, key: f64) -> i32 {
 /// or a shared keys edge declines to the ordinary path. The amortized squeeze
 /// also declines so its load-bearing publication/compaction ordering remains
 /// centralized in `js_object_delete_field`.
-pub(crate) unsafe fn try_delete_stable_sso(
-    obj: *mut ObjectHeader,
-    key: JSValue,
-) -> Option<i32> {
+pub(crate) unsafe fn try_delete_stable_sso(obj: *mut ObjectHeader, key: JSValue) -> Option<i32> {
     if obj.is_null() || !key.is_short_string() {
         return None;
     }

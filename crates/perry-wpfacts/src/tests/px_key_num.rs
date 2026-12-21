@@ -81,13 +81,26 @@ fn get_if(test: &str) -> String {
 /// get trap a String no non-numeric constant equals.
 #[test]
 fn number_key_is_no_name_and_no_symbol() {
-    let ops = ["console.log(px[i]);", "console.log(px[i + 0.5]);", "console.log(px[i]());"];
+    let ops = [
+        "console.log(px[i]);",
+        "console.log(px[i + 0.5]);",
+        "console.log(px[i]());",
+    ];
     let mut cases = Vec::new();
     for op in ops {
-        cases.push(("length", site("[1, 2]", &get_if("k === \"length\""), op, true)));
+        cases.push((
+            "length",
+            site("[1, 2]", &get_if("k === \"length\""), op, true),
+        ));
         cases.push(("join", site("[1, 2]", &get_if("k === \"join\""), op, true)));
-        cases.push(("typeof symbol", site("[1, 2]", &get_if("typeof k === \"symbol\""), op, true)));
-        cases.push(("typeof not string", site("[1, 2]", &get_if("typeof k !== \"string\""), op, true)));
+        cases.push((
+            "typeof symbol",
+            site("[1, 2]", &get_if("typeof k === \"symbol\""), op, true),
+        ));
+        cases.push((
+            "typeof not string",
+            site("[1, 2]", &get_if("typeof k !== \"string\""), op, true),
+        ));
     }
     all(cases);
 }
@@ -98,19 +111,42 @@ fn number_key_is_no_name_and_no_symbol() {
 fn number_key_is_a_numeric_string() {
     let op = "console.log(px[i]);";
     let mut cases = Vec::new();
-    for name in ["0", "1", "17", "0.5", "-1", "1e+21", "1e-7", "NaN", "Infinity", "-Infinity"] {
+    for name in [
+        "0",
+        "1",
+        "17",
+        "0.5",
+        "-1",
+        "1e+21",
+        "1e-7",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+    ] {
         let h = get_if(&format!("k === \"{name}\""));
         cases.push((name, site("[1, 2]", &h, op, false)));
     }
-    cases.push(("typeof string", site("[1, 2]", &get_if("typeof k === \"string\""), op, false)));
-    cases.push(("typeof number", site("[1, 2]", &get_if("typeof k === \"number\""), op, true)));
+    cases.push((
+        "typeof string",
+        site("[1, 2]", &get_if("typeof k === \"string\""), op, false),
+    ));
+    cases.push((
+        "typeof number",
+        site("[1, 2]", &get_if("typeof k === \"number\""), op, true),
+    ));
     // The trap's `k` handed on is that String (the read also holds what
     // the forward reads, the target's elements: Strings here).
     let h = "get(t: any, k: any) { return k; }";
     let op = "const v: any = px[i]; if (typeof v === \"string\") { external(payload); }";
-    cases.push(("returned key is a string", site("[\"a\", \"b\"]", h, op, false)));
+    cases.push((
+        "returned key is a string",
+        site("[\"a\", \"b\"]", h, op, false),
+    ));
     let op = "const v: any = px[i]; if (typeof v === \"number\") { external(payload); }";
-    cases.push(("returned key is no number", site("[\"a\", \"b\"]", h, op, true)));
+    cases.push((
+        "returned key is no number",
+        site("[\"a\", \"b\"]", h, op, true),
+    ));
     all(cases);
 }
 
@@ -149,16 +185,43 @@ fn computed_key_reaches_the_trap_per_value() {
     let sym_key = "const s: any = i ? Symbol.iterator : Symbol.asyncIterator; console.log(px[s]);";
     let mixed = "const m: any = i ? \"join\" : 3; console.log(px[m]);";
     let mut cases = vec![
-        ("string key is itself", site("[1, 2]", &join, str_key, false)),
-        ("string key is no other name", site("[1, 2]", &len, str_key, true)),
-        ("string key is no symbol", site("[1, 2]", &sym, str_key, true)),
-        ("symbol key is a symbol", site("[1, 2]", &sym, sym_key, false)),
+        (
+            "string key is itself",
+            site("[1, 2]", &join, str_key, false),
+        ),
+        (
+            "string key is no other name",
+            site("[1, 2]", &len, str_key, true),
+        ),
+        (
+            "string key is no symbol",
+            site("[1, 2]", &sym, str_key, true),
+        ),
+        (
+            "symbol key is a symbol",
+            site("[1, 2]", &sym, sym_key, false),
+        ),
         ("symbol key is no name", site("[1, 2]", &len, sym_key, true)),
-        ("string or number: the string", site("[1, 2]", &join, mixed, false)),
-        ("string or number: no other name", site("[1, 2]", &len, mixed, true)),
-        ("string or number: the number", site("[1, 2]", &get_if("k === \"3\""), mixed, false)),
+        (
+            "string or number: the string",
+            site("[1, 2]", &join, mixed, false),
+        ),
+        (
+            "string or number: no other name",
+            site("[1, 2]", &len, mixed, true),
+        ),
+        (
+            "string or number: the number",
+            site("[1, 2]", &get_if("k === \"3\""), mixed, false),
+        ),
     ];
-    for key in ["undefined", "null", "true", "10n", "{ toString() { return \"length\"; } }"] {
+    for key in [
+        "undefined",
+        "null",
+        "true",
+        "10n",
+        "{ toString() { return \"length\"; } }",
+    ] {
         let op = format!("const m: any = i ? {key} : 3; console.log(px[m]);");
         cases.push((key, site("[1, 2]", &len, &op, false)));
     }
@@ -176,15 +239,47 @@ fn every_keyed_trap_gets_the_numeric_string() {
         format!("{sig} {{ if ({test}) {{ external(payload); }} return {ret}; }}")
     };
     let mut cases = Vec::new();
-    for (name, test, proven) in [("length", "k === \"length\"", true), ("symbol", "typeof k === \"symbol\"", true), ("zero", "k === \"0\"", false)] {
-        cases.push((name, site(t, &trap("has(t: any, k: any)", test, "true"), "console.log(i in px);", proven)));
-        cases.push((name, site(t, &trap("set(t: any, k: any, v: any, r: any)", test, "true"), "px[i] = 3;", proven)));
-        cases.push((name, site(t, &trap("deleteProperty(t: any, k: any)", test, "true"), "delete px[i];", proven)));
+    for (name, test, proven) in [
+        ("length", "k === \"length\"", true),
+        ("symbol", "typeof k === \"symbol\"", true),
+        ("zero", "k === \"0\"", false),
+    ] {
         cases.push((
             name,
             site(
                 t,
-                &trap("getOwnPropertyDescriptor(t: any, k: any)", test, "undefined"),
+                &trap("has(t: any, k: any)", test, "true"),
+                "console.log(i in px);",
+                proven,
+            ),
+        ));
+        cases.push((
+            name,
+            site(
+                t,
+                &trap("set(t: any, k: any, v: any, r: any)", test, "true"),
+                "px[i] = 3;",
+                proven,
+            ),
+        ));
+        cases.push((
+            name,
+            site(
+                t,
+                &trap("deleteProperty(t: any, k: any)", test, "true"),
+                "delete px[i];",
+                proven,
+            ),
+        ));
+        cases.push((
+            name,
+            site(
+                t,
+                &trap(
+                    "getOwnPropertyDescriptor(t: any, k: any)",
+                    test,
+                    "undefined",
+                ),
                 "console.log(Object.getOwnPropertyDescriptor(px, i as any));",
                 proven,
             ),
@@ -202,15 +297,39 @@ fn constant_index_reaches_the_trap_as_its_digits() {
     };
     let mut cases = Vec::new();
     for op in ["px[0] = 3;", "function f(q: any) { q[0] = 3; } f(px);"] {
-        cases.push(("store: the digits", site("[1, 2]", &set("k === \"0\""), op, false)));
-        cases.push(("store: no other index", site("[1, 2]", &set("k === \"1\""), op, true)));
-        cases.push(("store: no name", site("[1, 2]", &set("k === \"length\""), op, true)));
-        cases.push(("store: no symbol", site("[1, 2]", &set("typeof k === \"symbol\""), op, true)));
+        cases.push((
+            "store: the digits",
+            site("[1, 2]", &set("k === \"0\""), op, false),
+        ));
+        cases.push((
+            "store: no other index",
+            site("[1, 2]", &set("k === \"1\""), op, true),
+        ));
+        cases.push((
+            "store: no name",
+            site("[1, 2]", &set("k === \"length\""), op, true),
+        ));
+        cases.push((
+            "store: no symbol",
+            site("[1, 2]", &set("typeof k === \"symbol\""), op, true),
+        ));
     }
-    for op in ["console.log(px[0]);", "function f(q: any) { return q[0]; } console.log(f(px));"] {
-        cases.push(("read: the digits", site("[1, 2]", &get_if("k === \"0\""), op, false)));
-        cases.push(("read: no name", site("[1, 2]", &get_if("k === \"length\""), op, true)));
-        cases.push(("read: no symbol", site("[1, 2]", &get_if("typeof k === \"symbol\""), op, true)));
+    for op in [
+        "console.log(px[0]);",
+        "function f(q: any) { return q[0]; } console.log(f(px));",
+    ] {
+        cases.push((
+            "read: the digits",
+            site("[1, 2]", &get_if("k === \"0\""), op, false),
+        ));
+        cases.push((
+            "read: no name",
+            site("[1, 2]", &get_if("k === \"length\""), op, true),
+        ));
+        cases.push((
+            "read: no symbol",
+            site("[1, 2]", &get_if("typeof k === \"symbol\""), op, true),
+        ));
     }
     all(cases);
 }
@@ -224,10 +343,19 @@ fn array_native_index_reaches_the_trap_as_a_numeric_string() {
         format!("set(t: any, k: any, v: any, r: any) {{ if ({test}) {{ external(payload); }} return true; }}")
     };
     all(vec![
-        ("constructor", site("[1, 2]", &set("k === \"constructor\""), op, true)),
-        ("symbol", site("[1, 2]", &set("typeof k === \"symbol\""), op, true)),
+        (
+            "constructor",
+            site("[1, 2]", &set("k === \"constructor\""), op, true),
+        ),
+        (
+            "symbol",
+            site("[1, 2]", &set("typeof k === \"symbol\""), op, true),
+        ),
         ("index", site("[1, 2]", &set("k === \"2\""), op, false)),
-        ("length", site("[1, 2]", &set("k === \"length\""), op, false)),
+        (
+            "length",
+            site("[1, 2]", &set("k === \"length\""), op, false),
+        ),
     ]);
 }
 
@@ -237,8 +365,20 @@ fn array_native_index_reaches_the_trap_as_a_numeric_string() {
 fn number_key_sabotage() {
     let op = "console.log(px[i]);";
     all(vec![
-        ("length", site_with("[1, 2]", &get_if("k === \"length\""), op, false, sabotage())),
-        ("symbol", site_with("[1, 2]", &get_if("typeof k === \"symbol\""), op, false, sabotage())),
+        (
+            "length",
+            site_with("[1, 2]", &get_if("k === \"length\""), op, false, sabotage()),
+        ),
+        (
+            "symbol",
+            site_with(
+                "[1, 2]",
+                &get_if("typeof k === \"symbol\""),
+                op,
+                false,
+                sabotage(),
+            ),
+        ),
         (
             "elements",
             site_with(

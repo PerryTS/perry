@@ -60,7 +60,11 @@ impl<'a> Gen<'a> {
                 // module or to an interpreted module outside the program.
                 match self.resolve_source(mi as u32, module, source) {
                     Some(t) => succ[mi].push(t as usize),
-                    None if self.export_sources.get(*path).is_some_and(|m| m.contains_key(source)) => {
+                    None if self
+                        .export_sources
+                        .get(*path)
+                        .is_some_and(|m| m.contains_key(source)) =>
+                    {
                         succ[mi].push(unknown)
                     }
                     None => {}
@@ -85,7 +89,9 @@ impl<'a> Gen<'a> {
         }
         let module = self.modules[mi as usize].1;
         fn var_binding(s: &perry_hir::Stmt, module: &Module, local: &str) -> bool {
-            if let perry_hir::Stmt::Let { id, name, lexical, .. } = s
+            if let perry_hir::Stmt::Let {
+                id, name, lexical, ..
+            } = s
                 && name == local
                 && !lexical
                 && !module.module_lexical_ids.contains(id)

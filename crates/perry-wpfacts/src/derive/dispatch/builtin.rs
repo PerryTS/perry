@@ -345,8 +345,7 @@ pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
                 && !spread
                 && perry_hir::folded_call::direct_array_call(callee, arity)
                 && quiet_arrays.contains(&(at, property.clone()))
-                && flags_at(*byte_offset, property)
-                    & perry_hir::folded_call::SITE_ARRAY_MEMBER
+                && flags_at(*byte_offset, property) & perry_hir::folded_call::SITE_ARRAY_MEMBER
                     != 0;
             if array {
                 arrays.insert((at, property.clone()));

@@ -104,10 +104,19 @@ fn block_text(ir: &str, label: &str) -> String {
 #[test]
 fn a_declared_data_view_byte_length_is_its_length_word_behind_the_cell_bag_and_prototype_tests() {
     let ir = compile("byteLength", data_view(), false);
-    assert!(ir.contains(&format!(", {}", brand_test())), "DataView brand test:\n{ir}");
-    assert!(has_shadow_test(&ir), "%DataView.prototype% shadow bit:\n{ir}");
+    assert!(
+        ir.contains(&format!(", {}", brand_test())),
+        "DataView brand test:\n{ir}"
+    );
+    assert!(
+        has_shadow_test(&ir),
+        "%DataView.prototype% shadow bit:\n{ir}"
+    );
     let hit = block_text(&ir, "dvnamed.hit");
-    assert!(hit.contains("uitofp i32"), "the length word as a Number:\n{hit}");
+    assert!(
+        hit.contains("uitofp i32"),
+        "the length word as a Number:\n{hit}"
+    );
     assert!(!hit.contains("call "), "no call on the hit:\n{hit}");
     assert!(
         ir.contains("@js_object_get_field_value"),
@@ -130,7 +139,8 @@ fn a_declared_data_view_buffer_is_its_owner_only_when_the_owner_is_an_array_buff
     let ir = compile("buffer", data_view(), false);
     let ab = crate::runtime_abi::GC_TYPE_BUFFER_ARRAY_BUFFER.to_string();
     assert!(
-        ir.lines().any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {ab}"))),
+        ir.lines()
+            .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {ab}"))),
         "the owner type test:\n{ir}"
     );
     assert!(!block_text(&ir, "dvnamed.hit").contains("call "), "{ir}");
@@ -147,13 +157,19 @@ fn an_unknown_receiver_keeps_the_complete_read() {
 #[test]
 fn a_data_view_parameter_read_in_a_loop_takes_the_entry_proof() {
     let ir = compile("byteLength", data_view(), true);
-    assert!(ir.contains("bytes.hoist.roots"), "the entry proof is installed:\n{ir}");
+    assert!(
+        ir.contains("bytes.hoist.roots"),
+        "the entry proof is installed:\n{ir}"
+    );
     let access = block_text(&ir, "dv.hoisted");
     assert!(
         !access.contains(&format!(", {}", brand_test())),
         "no per-read cell test:\n{access}"
     );
-    assert!(!has_shadow_test(&access), "no per-read prototype test:\n{access}");
+    assert!(
+        !has_shadow_test(&access),
+        "no per-read prototype test:\n{access}"
+    );
     assert!(
         has_shadow_test(&block_text(&ir, "bytes.access.revalidate")),
         "the refresh tests the prototype:\n{ir}"

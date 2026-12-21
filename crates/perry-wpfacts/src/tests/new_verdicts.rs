@@ -489,7 +489,11 @@ fn ns_var_early_default_expr_and_reexport_cycle() {
     let a = "export { k } from \"./main\";\nexport default { n: 2 };";
     let pf = modules(&[("a", a), ("main", main), ("entry", ENTRY)]);
     assert_eq!(n_receiver_undefined(&pf, main), [true]);
-    let pf = modules(&[("a", "export default { n: 2 };"), ("main", main), ("entry", ENTRY)]);
+    let pf = modules(&[
+        ("a", "export default { n: 2 };"),
+        ("main", main),
+        ("entry", ENTRY),
+    ]);
     assert_eq!(n_receiver_undefined(&pf, main), [false]);
 }
 
@@ -544,7 +548,12 @@ fn ns_get_and_var_early_do_not_depend_on_the_worklist_order() {
     };
     let fifo = solve(WlOrder::Fifo);
     assert!(fifo.lines().any(|l| l.starts_with("S ")), "no sites");
-    for order in [WlOrder::Lifo, WlOrder::Shuffle(1), WlOrder::Shuffle(2), WlOrder::Shuffle(3)] {
+    for order in [
+        WlOrder::Lifo,
+        WlOrder::Shuffle(1),
+        WlOrder::Shuffle(2),
+        WlOrder::Shuffle(3),
+    ] {
         assert!(fifo == solve(order), "FIFO and {order:?} differ");
     }
 }

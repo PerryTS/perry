@@ -1209,7 +1209,9 @@ pub fn held_uses<'a>(effects: &'a [RealmEffect], out: &mut dyn FnMut(HeldKey<'a>
                 held_keys_on(s, out)
             }
             RealmOperand::Clone(RealmCloneOf::Slot(s)) => held_keys_on(s, out),
-            RealmOperand::Species { of, args, elems, .. } => {
+            RealmOperand::Species {
+                of, args, elems, ..
+            } => {
                 held_keys_on(of, out);
                 elems.iter().for_each(|e| held_keys_on(e, out));
                 args.iter().for_each(|a| operand(a, out));

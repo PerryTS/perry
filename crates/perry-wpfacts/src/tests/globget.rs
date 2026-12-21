@@ -68,7 +68,11 @@ fn sabotage() -> FactsConfig {
 /// `H.v` holds an instance of class `class` and nothing unknown.
 fn sees(pf: &ProgramFacts, class: &str) -> bool {
     let v = field(tmpl(pf, "H"), "v");
-    !v.kind.top && v.kind.objs.iter().any(|o| o.ends_with(&format!(":{class}")))
+    !v.kind.top
+        && v.kind
+            .objs
+            .iter()
+            .any(|o| o.ends_with(&format!(":{class}")))
 }
 
 /// A getter on the global object under `name` that returns `o`, then
@@ -167,7 +171,10 @@ fn a_getter_installed_through_a_helper_runs() {
 /// read off it is that class's.
 #[test]
 fn prototype_read_on_the_bare_name_is_the_getter_results() {
-    for proto in ["(Map as any).prototype", "(globalThis as any).Map.prototype"] {
+    for proto in [
+        "(Map as any).prototype",
+        "(globalThis as any).Map.prototype",
+    ] {
         let src = format!(
             "{PRE}Object.defineProperty(globalThis, \"Map\", {{ get: () => {{ mark(); return Alt; }}, configurable: true, enumerable: true }});\n\
              const p: any = {proto};\n\
@@ -176,7 +183,11 @@ fn prototype_read_on_the_bare_name_is_the_getter_results() {
         );
         let pf = facts(&src);
         assert!(runs(&pf, &src, "mark"), "{proto}: the getter runs");
-        assert!(runs(&pf, &src, "mark2"), "{proto}: the method runs\n{}", pf.dump_text());
+        assert!(
+            runs(&pf, &src, "mark2"),
+            "{proto}: the method runs\n{}",
+            pf.dump_text()
+        );
     }
 }
 

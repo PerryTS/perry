@@ -396,7 +396,10 @@ impl AtomCensus {
                     }
                 }
                 None => {
-                    match bare.strip_prefix("perry_colour_atom_").and_then(hex_spelling) {
+                    match bare
+                        .strip_prefix("perry_colour_atom_")
+                        .and_then(hex_spelling)
+                    {
                         Some(spelling) if is_string => {
                             self.coloured.insert(spelling);
                         }
@@ -728,9 +731,7 @@ mod atom_census_tests {
     /// An object holding `records` (LLVM global definitions) in an ELF
     /// `perry_atoms` section, read by the census.
     fn census_of(records: &[&str]) -> AtomCensus {
-        let mut ll = String::from(
-            "@text = private constant [4 x i8] c\"abc\\00\", align 8\n",
-        );
+        let mut ll = String::from("@text = private constant [4 x i8] c\"abc\\00\", align 8\n");
         for record in records {
             ll.push_str(record);
             ll.push_str(", section \"perry_atoms\", align 8\n");
@@ -774,7 +775,10 @@ mod atom_census_tests {
         assert!(census.places_every_atom(&keys));
 
         let census = census_of(&[&named, &format!("@sentinel = private global {NULL_STRING}")]);
-        assert_eq!(census.unnamed_strings, 0, "a string-kind record naming no string");
+        assert_eq!(
+            census.unnamed_strings, 0,
+            "a string-kind record naming no string"
+        );
         assert!(census.places_every_atom(&keys));
 
         let census = census_of(&[&named, &format!("@anon = private global {STRING}")]);
@@ -790,7 +794,10 @@ mod atom_census_tests {
         assert!(census.places_every_atom(&keys), "a key's colour record");
         let stray = format!("@perry_colour_atom_6f74686572 = global {STRING}");
         let census = census_of(&[&named, &stray]);
-        assert!(!census.places_every_atom(&keys), "a colour record of no key");
+        assert!(
+            !census.places_every_atom(&keys),
+            "a colour record of no key"
+        );
     }
 
     /// Add one object of `globals` (LLVM global definitions, each with its

@@ -320,13 +320,28 @@ fn cell_program(body: &str, module: bool) -> String {
 /// The completing arm writes the cell: itself (an update, a constant, a
 /// sum with another local) or through code it runs (a call).
 const CELL_WRITES: &[(&str, &str)] = &[
-    ("own update", "if (i >= 10) { return -1; } else { i += 1000; }"),
+    (
+        "own update",
+        "if (i >= 10) { return -1; } else { i += 1000; }",
+    ),
     ("constant", "if (i >= 10) { return -1; } else { i = 1000; }"),
-    ("else leaves", "if (i < 10) { i = i + 1000; } else { return -1; }"),
-    ("sum with a local", "if (i >= 10) { return -1; } else { i = 1000 + q; }"),
-    ("conditional write", "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }"),
+    (
+        "else leaves",
+        "if (i < 10) { i = i + 1000; } else { return -1; }",
+    ),
+    (
+        "sum with a local",
+        "if (i >= 10) { return -1; } else { i = 1000 + q; }",
+    ),
+    (
+        "conditional write",
+        "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }",
+    ),
     ("call", "if (i >= 10) { return -1; } else { bump(); }"),
-    ("call in a nested if", "if (i >= 10) { return -1; } else { if (q > 0) { bump(); } }"),
+    (
+        "call in a nested if",
+        "if (i >= 10) { return -1; } else { if (q > 0) { bump(); } }",
+    ),
 ];
 
 /// The completing arm leaves the cell alone and runs no other code.
@@ -371,7 +386,10 @@ fn a_cell_the_arm_only_updates_holds_the_clipped_value_joined_with_the_write() {
     // collector takes the write (`[0, 9]` joined with `1000`).
     for module in [true, false] {
         let r = ranges(
-            &cell_program("if (i >= 10) { return -1; } else { if (i > 5) { i = 1000; } }", module),
+            &cell_program(
+                "if (i >= 10) { return -1; } else { if (i > 5) { i = 1000; } }",
+                module,
+            ),
             FactsConfig::default(),
         );
         let t = r.get("t").copied().flatten();
@@ -394,7 +412,10 @@ fn sabotage_exitnarrow_claims_the_tests_interval_of_a_cell_again() {
                 },
             );
             let t = r.get("t").copied().flatten();
-            assert!(t.is_some_and(|(_, hi)| hi <= 127), "{shape} (module {module}): {r:?}");
+            assert!(
+                t.is_some_and(|(_, hi)| hi <= 127),
+                "{shape} (module {module}): {r:?}"
+            );
         }
     }
 }

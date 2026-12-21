@@ -1801,11 +1801,19 @@ fn cp_reactor_pump_inner() {
             // Node populates exitCode/signalCode before emitting `exit`, and
             // destroys stdin first (`onexit`: `this.stdin.destroy()`).
             cp_set_field(cp.get_nanbox_f64(), b"exitCode", code_f);
-            cp_set_field(cp.get_nanbox_f64(), b"signalCode", signal_f.get_nanbox_f64());
+            cp_set_field(
+                cp.get_nanbox_f64(),
+                b"signalCode",
+                signal_f.get_nanbox_f64(),
+            );
             #[cfg(unix)]
             cp_destroy_stdin(cp.get_nanbox_f64());
             cp_loop_turn(|| {
-                cp_emit(cp.get_nanbox_f64(), "exit", &[code_f, signal_f.get_nanbox_f64()]);
+                cp_emit(
+                    cp.get_nanbox_f64(),
+                    "exit",
+                    &[code_f, signal_f.get_nanbox_f64()],
+                );
             });
             #[cfg(unix)]
             cp_queue_flush_stdio(cp.get_nanbox_f64());

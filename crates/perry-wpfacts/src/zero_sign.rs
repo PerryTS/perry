@@ -75,8 +75,7 @@ fn record_absorbs(m: &mut Model) {
             if matches!(
                 classify(m, src as NodeId, c, &mut Ruled::default()),
                 Use::Absorb
-            )
-                && absorbs.insert((src as NodeId, dst))
+            ) && absorbs.insert((src as NodeId, dst))
             {
                 kinds[kind] += 1;
             }
@@ -457,7 +456,13 @@ fn seed_slots(m: &Model, seed: &mut [bool], t: crate::model::Tok) {
 /// demand, the path from the slot to the use that observes the sign (each
 /// node with its name, a `PERRY_FACTS_RELATIONS` name when the dump names
 /// nodes) and why that use is a seed.
-fn why_probe(m: &Model, text: &str, seed: &[bool], from: &[NodeId], copies: &crate::copies::Copies) {
+fn why_probe(
+    m: &Model,
+    text: &str,
+    seed: &[bool],
+    from: &[NodeId],
+    copies: &crate::copies::Copies,
+) {
     let name = |x: NodeId| {
         let nd = &m.nodes[x as usize];
         let own = format!(
@@ -624,9 +629,8 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
             continue;
         }
         let nd = &m.nodes[src as usize];
-        let mut seeded = seed[src as usize]
-            || nd.zs_use()
-            || (!nd.zs_known() && nd.prim & prim::NUM != 0);
+        let mut seeded =
+            seed[src as usize] || nd.zs_use() || (!nd.zs_known() && nd.prim & prim::NUM != 0);
         next.clear();
         if !seeded {
             let mut ruled = Ruled::default();

@@ -70,6 +70,9 @@ mod layout_births;
 mod declaration_tests;
 
 #[cfg(test)]
+#[path = "decl_call_tests.rs"]
+mod decl_call_tests;
+#[cfg(test)]
 #[path = "declaration_keys_tests.rs"]
 mod declaration_keys_tests;
 #[cfg(test)]
@@ -84,9 +87,6 @@ mod two_phase_tests;
 #[cfg(test)]
 #[path = "unborn_call_tests.rs"]
 mod unborn_call_tests;
-#[cfg(test)]
-#[path = "decl_call_tests.rs"]
-mod decl_call_tests;
 
 #[cfg(test)]
 #[path = "global_slot_tests.rs"]

@@ -119,7 +119,10 @@ fn class_bindings(body: &str, name: &str) -> Vec<(String, String)> {
             let rest = &body[at..];
             let template = &rest[rest.find(init).expect("a class initializes it") + init.len()..];
             let template = &template[..template.find('"').expect("the template name ends")];
-            (local_id(rest_from_let(body, at), name), template.to_string())
+            (
+                local_id(rest_from_let(body, at), name),
+                template.to_string(),
+            )
         })
         .collect()
 }
@@ -542,7 +545,10 @@ fn shadowed_pending_class_resolves_to_the_inner_class_statically() {
     let ([(inner, _)], [(outer, _)]) = (&inner[..], &outer[..]) else {
         panic!("one inner and one outer C are declared: {bindings:?} {body}");
     };
-    assert_ne!(inner, outer, "the two pending bindings are distinct: {body}");
+    assert_ne!(
+        inner, outer,
+        "the two pending bindings are distinct: {body}"
+    );
     for (closure, binding) in [("innerRead", inner), ("outerRead", outer)] {
         assert_eq!(
             &returned_local(&body, closure),

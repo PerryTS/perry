@@ -9,7 +9,8 @@ use super::*;
 use crate::ir::{Module, Stmt};
 
 fn lower(source: &str) -> Module {
-    let parsed = perry_parser::parse_typescript(source, "lexical-ids.ts").expect("source should parse");
+    let parsed =
+        perry_parser::parse_typescript(source, "lexical-ids.ts").expect("source should parse");
     lower_module(&parsed, "lexical-ids", "lexical-ids.ts").expect("source should lower")
 }
 
@@ -18,7 +19,9 @@ fn lexical(module: &Module, local: &str) -> Vec<bool> {
         .init
         .iter()
         .filter_map(|s| match s {
-            Stmt::Let { id, name, .. } if name == local => Some(module.module_lexical_ids.contains(id)),
+            Stmt::Let { id, name, .. } if name == local => {
+                Some(module.module_lexical_ids.contains(id))
+            }
             _ => None,
         })
         .collect()
