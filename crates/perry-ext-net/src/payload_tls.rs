@@ -690,7 +690,7 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
         if facts.authorized {
             f64::from_bits(JsValue::NULL.bits())
         } else {
-            events::string("DEPTH_ZERO_SELF_SIGNED_CERT")
+            events::string(facts.authorization_error)
         },
     );
     p::record_set(

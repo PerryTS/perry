@@ -398,6 +398,11 @@ pub(crate) fn build_client_config(
     if !verify {
         return build_client_config_insecure(data);
     }
+    finish_verified_client_config(client_root_store(data), data)
+}
+
+/// The roots a client trusts: its `ca` option when given, else the system's.
+fn client_root_store(data: Option<&TlsClientConfigData>) -> rustls::RootCertStore {
     let mut root_store = rustls::RootCertStore::empty();
     if let Some(ca) = data.and_then(|data| data.ca.as_ref()) {
         add_pem_roots(&mut root_store, ca);
@@ -412,7 +417,7 @@ pub(crate) fn build_client_config(
         #[cfg(target_os = "wasi")]
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     }
-    finish_verified_client_config(root_store, data)
+    root_store
 }
 
 fn finish_verified_client_config(
@@ -561,6 +566,8 @@ pub(crate) struct HandshakeFacts {
     pub(crate) peer: Vec<u8>,
     pub(crate) own_certificate: Vec<u8>,
     pub(crate) authorized: bool,
+    /// `socket.authorizationError` when `authorized` is false.
+    pub(crate) authorization_error: &'static str,
     pub(crate) servername: String,
     /// A client session's `checkServerIdentity` step; a server has none.
     /// `Err` is what the callback threw.
@@ -574,15 +581,25 @@ impl HandshakeFacts {
         verify: bool,
         data: Option<&TlsClientConfigData>,
     ) -> Self {
-        let peer = session
-            .peer_certificates()
-            .and_then(|chain| chain.into_iter().next())
-            .unwrap_or_default();
+        let chain = session.peer_certificates().unwrap_or_default();
+        let peer = chain.first().cloned().unwrap_or_default();
+        let verdict = if verify || trusted_by_configured_ca(data, &peer) {
+            Ok(())
+        } else if session.is_client() {
+            certificate_cause::unverified_chain_verdict(
+                &client_root_store(data),
+                &chain,
+                rustls::pki_types::UnixTime::now(),
+            )
+        } else {
+            Err("DEPTH_ZERO_SELF_SIGNED_CERT")
+        };
         Self {
             protocol: session.protocol_version(),
             cipher: session.cipher_names(),
             alpn: session.alpn_protocol().unwrap_or_default(),
-            authorized: verify || trusted_by_configured_ca(data, &peer),
+            authorized: verdict.is_ok(),
+            authorization_error: verdict.err().unwrap_or_default(),
             peer,
             own_certificate: own_certificate(data),
             servername: servername.to_string(),

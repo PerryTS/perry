@@ -264,3 +264,72 @@ fn certificate_failures_carry_node_text() {
         );
     }
 }
+
+fn fixture_chain(names: &[&str]) -> Vec<Vec<u8>> {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/parity/node-suite/tls/fixtures/"
+    );
+    names
+        .iter()
+        .flat_map(|name| {
+            let pem = std::fs::read(format!("{dir}{name}")).unwrap();
+            rustls_pemfile::certs(&mut pem.as_slice())
+                .map(|cert| cert.unwrap().as_ref().to_vec())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+// Node 26.12.1's `authorizationError` for the same chains (the parity case
+// handshake/authorization-error-causes.ts compares the socket end to end).
+#[test]
+fn unverified_chain_verdict_names_openssl_cause() {
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(
+            fixture_chain(&["cause-ca.pem"]).remove(0),
+        ))
+        .unwrap();
+    let untrusted = rustls::RootCertStore::empty();
+    let now = UnixTime::now();
+    let leaf = "cause-leaf.pem";
+    let by_intermediate = ["cause-leaf-by-intermediate.pem", "cause-intermediate.pem"];
+    for (store, names, expected) in [
+        (
+            &untrusted,
+            &["localhost-cert.pem"][..],
+            Err("DEPTH_ZERO_SELF_SIGNED_CERT"),
+        ),
+        (
+            &untrusted,
+            &["cause-self-signed-leaf.pem"],
+            Err("DEPTH_ZERO_SELF_SIGNED_CERT"),
+        ),
+        (&untrusted, &[leaf], Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE")),
+        (
+            &untrusted,
+            &[leaf, "cause-ca.pem"],
+            Err("SELF_SIGNED_CERT_IN_CHAIN"),
+        ),
+        (
+            &untrusted,
+            &by_intermediate,
+            Err("UNABLE_TO_GET_ISSUER_CERT_LOCALLY"),
+        ),
+        (&roots, &["cause-leaf-expired.pem"], Err("CERT_HAS_EXPIRED")),
+        (&roots, &[leaf], Ok(())),
+        (&roots, &by_intermediate, Ok(())),
+    ] {
+        let chain = fixture_chain(names);
+        assert_eq!(
+            certificate_cause::unverified_chain_verdict(store, &chain, now),
+            expected,
+            "{names:?}"
+        );
+    }
+    assert_eq!(
+        certificate_cause::unverified_chain_verdict(&roots, &[], now),
+        Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
+    );
+}

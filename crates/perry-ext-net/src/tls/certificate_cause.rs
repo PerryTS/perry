@@ -53,6 +53,53 @@ pub(crate) fn node_cause_code(error: &rustls::Error) -> Option<&'static str> {
     }
 }
 
+/// Node's `authorizationError` for the chain a `rejectUnauthorized: false`
+/// client accepted unchecked. Like Node, the chain is verified after the
+/// handshake; the name is `checkServerIdentity`'s to report.
+pub(super) fn unverified_chain_verdict(
+    roots: &rustls::RootCertStore,
+    chain: &[Vec<u8>],
+    now: rustls::pki_types::UnixTime,
+) -> Result<(), &'static str> {
+    use rustls::pki_types::CertificateDer;
+    let Some(leaf) = chain.first() else {
+        return Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+    };
+    let leaf_der = CertificateDer::from(leaf.as_slice());
+    let parsed = rustls::server::ParsedCertificate::try_from(&leaf_der)
+        .map_err(|error| crate::turnloop_tls::node_code(&error))?;
+    let intermediates: Vec<_> = chain[1..]
+        .iter()
+        .map(|der| CertificateDer::from(der.as_slice()))
+        .collect();
+    let provider = rustls::crypto::ring::default_provider();
+    rustls::client::verify_server_cert_signed_by_trust_anchor(
+        &parsed,
+        roots,
+        &intermediates,
+        now,
+        provider.signature_verification_algorithms.all,
+    )
+    .map_err(|error| match error {
+        rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer) => {
+            unknown_issuer_code(chain)
+        }
+        error => crate::turnloop_tls::node_code(&classify(error, leaf)),
+    })
+}
+
+/// OpenSSL's cause for a chain that reaches no trusted root, which webpki
+/// reports as one `UnknownIssuer`: it depends on what the peer presented.
+pub(crate) fn unknown_issuer_code(chain: &[Vec<u8>]) -> &'static str {
+    let self_signed = |der: &Vec<u8>| verified_self_signature(der).unwrap_or(false);
+    match chain {
+        [leaf] if self_signed(leaf) => "DEPTH_ZERO_SELF_SIGNED_CERT",
+        [] | [_] => "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+        [.., last] if self_signed(last) => "SELF_SIGNED_CERT_IN_CHAIN",
+        _ => "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+    }
+}
+
 fn verified_self_signature(der: &[u8]) -> Option<bool> {
     let certificate = x509_cert::Certificate::from_der(der).ok()?;
     let tbs = certificate.tbs_certificate();
