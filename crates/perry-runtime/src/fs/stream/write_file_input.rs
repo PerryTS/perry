@@ -482,7 +482,7 @@ pub(crate) unsafe fn write_file_path_or_fd_result(
     data: f64,
     options: f64,
 ) -> Result<(), f64> {
-    write_file_path_or_fd(path_value, data, options, true)
+    write_file_path_or_fd(path_value, data, options, true, false)
 }
 
 /// node's `writeFileSync`: the data is a string, Buffer or typed array
@@ -501,7 +501,7 @@ pub(crate) unsafe fn write_file_sync_result(
         return Err(write_file_data_type_error(data));
     }
     write_file_signal_from_options(options)?;
-    write_file_path_or_fd(path_value, data, options, false)
+    write_file_path_or_fd(path_value, data, options, false, true)
 }
 
 /// The write a request already submitted performs at exit. Its signal was
@@ -511,7 +511,22 @@ pub(crate) unsafe fn write_file_submitted_at_exit(
     data: f64,
     options: f64,
 ) -> Result<(), f64> {
-    write_file_path_or_fd(path_value, data, options, false)
+    write_file_path_or_fd(path_value, data, options, false, false)
+}
+
+/// writeFileSync's `data.byteLength` [[Get]] after the open, then one more in
+/// the `writeSync` its loop makes while that length is positive. The data
+/// comes back re-read from its root, since the accessor can collect.
+fn write_file_sync_byte_length_reads(data: f64) -> Result<f64, f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    crate::exception::catch_js_throw(|| {
+        let length = crate::fs::view_byte_length_get(data.get_nanbox_f64());
+        if crate::builtins::js_number_coerce(length) > 0.0 {
+            crate::fs::view_byte_length_reads(data.get_nanbox_f64(), 1);
+        }
+    })?;
+    Ok(data.get_nanbox_f64())
 }
 
 unsafe fn write_file_path_or_fd(
@@ -519,6 +534,7 @@ unsafe fn write_file_path_or_fd(
     data: f64,
     options: f64,
     check_signal: bool,
+    sync_byte_length_reads: bool,
 ) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
     validate::validate_string_or_object_options("options", options);
@@ -528,7 +544,13 @@ unsafe fn write_file_path_or_fd(
         check_write_file_aborted(signal)?;
     }
 
+    let is_view = sync_byte_length_reads && crate::object::view_brand::view_brand(data).is_some();
     if let Some(fd) = numeric_fd_value(path_value) {
+        let data = if is_view {
+            write_file_sync_byte_length_reads(data)?
+        } else {
+            data
+        };
         return consume_write_file_input(data, options, check_signal, |bytes| {
             write_fd_chunk_result(fd, bytes, false).map_err(|error| error.value())
         });
@@ -543,6 +565,11 @@ unsafe fn write_file_path_or_fd(
     let mut file = match open_file_for_write_flag(&path, &flag, mode) {
         Ok(file) => file,
         Err(err) => return Err(build_fs_error_value(&err, "open", &path)),
+    };
+    let data = if is_view {
+        write_file_sync_byte_length_reads(data)?
+    } else {
+        data
     };
     consume_write_file_input(data, options, check_signal, |bytes| {
         file.write_all(bytes)

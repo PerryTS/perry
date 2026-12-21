@@ -172,7 +172,7 @@ pub(super) fn decommit_payload_pages_zeroed(data: *mut u8, len: usize) -> bool {
 
 fn throw_type_error(message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::named(b"TypeError", msg))
+    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
 /// `ArrayBuffer.prototype.transfer(newLength?)` and `transferToFixedLength`
