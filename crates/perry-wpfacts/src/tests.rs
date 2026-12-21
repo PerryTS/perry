@@ -2095,6 +2095,7 @@ mod peelk23;
 mod performance_store;
 mod prim_call;
 mod prim_eq;
+mod prim_eq_sym;
 mod prim_recv;
 mod proto_recv;
 mod proto_set_own;
