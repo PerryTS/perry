@@ -1,22 +1,17 @@
-// `A` is a literal of Numbers that `walk` pops while its for-of runs,
-// so it is neither immutable nor of a fixed length: the loop reads the
-// length at every step and stops after the third element.
+// `A` is an Array of Numbers of the fixed length 6 whose element 3 is never
+// written: it is not dense, so the for-of tests each slot for a hole and
+// reads `undefined` there. The fixed length bounds the loop's counter inside
+// int32, which the indexed walk needs (an Array whose length changes gives
+// the counter an i64 slot, and the walk is refused).
 // Under PERRY_FACTS_SABOTAGE=walkfixed any Array of Numbers counts as an
-// indexed receiver (immutable, dense, of fixed length), so the walk reads
-// the length once and takes index 3 as a present element. The read's
-// witness must report the key that is no longer below the length.
-const A = [1, 2, 3, 4, 5, 6];
-function walk(cut: number): number {
+// indexed receiver (immutable, dense, of fixed length), so the walk takes
+// every index below the length as a present element with no hole test, and a
+// normal build prints `undefined 6`. The read's witness must report the hole.
+const A: number[] = new Array(6);
+for (let i = 0; i < 6; i++) if (i !== 3) A[i] = i + 1;
+function walk(): number {
   let s = 0;
-  for (const v of A) {
-    s += v;
-    if (v === cut) {
-      A.pop();
-      A.pop();
-      A.pop();
-    }
-  }
+  for (const v of A) s += v === undefined ? 100 : v;
   return s;
 }
-const z = process.argv.length > 100 ? 1 : 0;
-console.log(walk(2 + z), A.length);
+console.log(walk(), A.length);

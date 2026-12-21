@@ -34,6 +34,52 @@ def report(observed):
     return value
 
 
+class Arms:
+    """The arms of the run. Every arm is registered before the first one runs;
+    one that fails is recorded and the next one runs. The run is green only
+    when every registered arm ran and passed."""
+
+    def __init__(self):
+        self.bodies = {}
+        self.red = {}
+        self.passed = []
+
+    def add(self, name, *args):
+        """Register the decorated function, called with `args`, as arm `name`."""
+        def register(body):
+            assert name not in self.bodies, f"duplicate arm: {name}"
+            self.bodies[name] = lambda: body(*args)
+            return body
+        return register
+
+    def unavailable(self, name, why):
+        """An arm this run cannot make: it is red, not skipped."""
+        def missing():
+            raise AssertionError(f"not run: {why}")
+        self.add(name)(missing)
+
+    def run(self):
+        for name, body in self.bodies.items():
+            try:
+                body()
+            except Exception as red:
+                text = " ".join(f"{type(red).__name__}: {red}".split())
+                self.red[name] = text
+                print(f"RED {name}: {text[:600]}", flush=True)
+            else:
+                self.passed.append(name)
+
+    def finish(self):
+        """Print the list and give the exit code."""
+        for name in self.bodies:
+            if name not in self.red and name not in self.passed:
+                self.red[name] = "not run"
+        print(f"{len(self.passed)} of {len(self.bodies)} arms passed, {len(self.red)} red")
+        for name, text in self.red.items():
+            print(f"  red: {name}: {text[:160]}")
+        return 1 if self.red or not self.bodies else 0
+
+
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--perry", type=Path, required=True)
@@ -41,26 +87,28 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--canonnum-runtime", type=Path,
                         help="target/release of a runtime built with PERRY_FACTS_SABOTAGE=canonnum "
-                             "(scripts/p3-canonnum-runtime.sh); without it only the correct arm runs")
+                             "(scripts/p3-canonnum-runtime.sh); without it the arms that need it are red")
     args = parser.parse_args()
     args.perry = args.perry.resolve()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     fixtures = Path(__file__).with_name("verify_facts_s0").resolve()
     native = fixtures / "native-escape"
-    built = run(["cc", "-shared", "-fPIC", str(native / "invoke.c"), "-o", str(native / "invoke.node")])
-    assert built.returncode == 0, built.stderr
     env = dict(os.environ, PERRY_VERIFY_FACTS="1", PERRY_FACTS_UNITS="0", PERRY_NO_CACHE="1",
                PERRY_DISABLE_BUILD_CACHE="1", PERRY_NO_LINK_CACHE="1", PERRY_NO_ARCHIVE_CACHE="1",
                PERRY_ALLOW_PERRY_FEATURES="1", PERRY_CONTRACTS_REPORT="1")
     env.pop("PERRY_FACTS_SABOTAGE", None)
+    arms = Arms()
     results = []
 
     def save(name, **values):
         results.append(dict(name=name, **values))
         (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
 
+    compiled_sources = set()
+
     def compile_(source, name, **overrides):
+        compiled_sources.add(source)
         exe = args.out / name
         e = dict(env, **overrides)
         compiled = run([str(args.perry), "compile", "--cache-dir", str(args.out / "cache"),
@@ -81,24 +129,30 @@ def main():
         assert value.returncode == 0, value.stderr
         return value.stdout
 
+    @arms.add("native-escape-addon")
+    def native_escape_addon():
+        built = run(["cc", "-shared", "-fPIC", str(native / "invoke.c"), "-o", str(native / "invoke.node")])
+        assert built.returncode == 0, built.stderr
+
     # Each activation arm turns off every route the one transfer that
     # reaches the body activates it by: a call binds its arguments ("call")
     # and its receiver ("this"), and a summarized callee's run for the call,
     # the accessor read or the escape ("instance", wpfacts summary/bind.rs).
     for name, wrong_claim in json.loads((fixtures / "cases.json").read_text()).items():
         source = (native if name == "activation-escape" else fixtures) / (name + ".ts")
-        expected = oracle(source)
         for claim in ["", wrong_claim]:
             arm = name + ("-false" if claim else "-correct")
-            exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim)
-            observed = observe(exe, e)
-            if claim:
-                value = report(observed)
-                assert value["key"] == "<entry>" and value["observed_receiver"] is None, value
-                assert b"BODY:" not in observed.stdout, observed.stdout
-            else:
-                assert observed.returncode == 0 and observed.stdout == expected, observed
-            save(arm, status=observed.returncode)
+            @arms.add(arm, arm, source, claim)
+            def claim_arm(arm, source, claim):
+                exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim)
+                observed = observe(exe, e)
+                if claim:
+                    value = report(observed)
+                    assert value["key"] == "<entry>" and value["observed_receiver"] is None, value
+                    assert b"BODY:" not in observed.stdout, observed.stdout
+                else:
+                    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+                save(arm, status=observed.returncode)
 
     # family_reach (check mode's family claim). Its witnesses exist only in
     # the instrumented runtime variant, which PERRY_GC_INSTRUMENTS=1 links.
@@ -116,107 +170,119 @@ def main():
             ("family-bytes-poolsize-negative", "typedarray", "is observed", False),
             ("family-regex-negative", "regex_engine", "a RegExp is born", False),
         ]:
-            source = fixtures / (name + ".ts")
-            expected = oracle(source)
-            exe, e = compile_(source, name + "-correct", **instr)
-            observed = observe(exe, e)
-            assert observed.returncode == 0 and observed.stdout == expected, observed
-            dump = args.out / (name + ".facts")
-            exe, e = compile_(source, name + "-false", PERRY_FACTS_SABOTAGE="famreach:" + family,
-                              PERRY_FACTS_DUMP=str(dump), **instr)
-            assert f"# family_reach {family} never reason=none" in dump.read_text(), name
-            value = report(observe(exe, e))
-            assert value["verdict"] == "family" and value["predicate"] == "family", value
-            member = value["observed_member"] or ""
-            assert observed_text in member, value
-            assert member.startswith(family + ": ") or value["expectation"] == family, value
-            # Without the instrumented variant check mode makes no claim.
-            # The link decision still reads the fact: a family the detector
-            # selected (these programs name it) that the fact says is never
-            # used is left out, and a value of it that is created anyway
-            # aborts at the birth (no answer, no rc 0); one that is only
-            # observed, or whose install the detector still decides, runs as
-            # before.
-            exe, e = compile_(source, name + "-default", PERRY_FACTS_SABOTAGE="famreach:" + family)
-            observed = observe(exe, e)
-            if aborts:
-                assert observed.returncode not in (0, 86), observed
-                assert observed.stdout == b"", observed
-                assert b"family_reach" in observed.stderr and family.encode() in observed.stderr, observed
-            else:
+            @arms.add(name, name, family, observed_text, aborts)
+            def family_arm(name, family, observed_text, aborts):
+                source = fixtures / (name + ".ts")
+                expected = oracle(source)
+                exe, e = compile_(source, name + "-correct", **instr)
+                observed = observe(exe, e)
                 assert observed.returncode == 0 and observed.stdout == expected, observed
-            # With the link switch off the sabotaged fact has no consumer.
-            exe, e = compile_(source, name + "-nolink", PERRY_FACTS_SABOTAGE="famreach:" + family,
-                              PERRY_FACTS_FAMILY_LINK="0")
-            observed = observe(exe, e)
-            assert observed.returncode == 0 and observed.stdout == expected, observed
-            save(name, status=86, default="aborts" if aborts else "runs")
+                dump = args.out / (name + ".facts")
+                exe, e = compile_(source, name + "-false", PERRY_FACTS_SABOTAGE="famreach:" + family,
+                                  PERRY_FACTS_DUMP=str(dump), **instr)
+                assert f"# family_reach {family} never reason=none" in dump.read_text(), name
+                value = report(observe(exe, e))
+                assert value["verdict"] == "family" and value["predicate"] == "family", value
+                member = value["observed_member"] or ""
+                assert observed_text in member, value
+                assert member.startswith(family + ": ") or value["expectation"] == family, value
+                # Without the instrumented variant check mode makes no claim.
+                # The link decision still reads the fact: a family the detector
+                # selected (these programs name it) that the fact says is never
+                # used is left out, and a value of it that is created anyway
+                # aborts at the birth (no answer, no rc 0); one that is only
+                # observed, or whose install the detector still decides, runs as
+                # before.
+                exe, e = compile_(source, name + "-default", PERRY_FACTS_SABOTAGE="famreach:" + family)
+                observed = observe(exe, e)
+                if aborts:
+                    assert observed.returncode not in (0, 86), observed
+                    assert observed.stdout == b"", observed
+                    assert b"family_reach" in observed.stderr and family.encode() in observed.stderr, observed
+                else:
+                    assert observed.returncode == 0 and observed.stdout == expected, observed
+                # With the link switch off the sabotaged fact has no consumer.
+                exe, e = compile_(source, name + "-nolink", PERRY_FACTS_SABOTAGE="famreach:" + family,
+                                  PERRY_FACTS_FAMILY_LINK="0")
+                observed = observe(exe, e)
+                assert observed.returncode == 0 and observed.stdout == expected, observed
+                save(name, status=86, default="aborts" if aborts else "runs")
         for name, verdict in [("family-bytes-scratch", "never"), ("family-bytes-unwalked", "live"),
                               ("family-bytes-write-encoding", "never")]:
-            source = fixtures / (name + ".ts")
-            dump = args.out / (name + ".facts")
-            exe, e = compile_(source, name, PERRY_FACTS_DUMP=str(dump), **instr)
-            assert f"# family_reach typedarray {verdict} " in dump.read_text(), name
-            observed = observe(exe, e)
-            if name == "family-bytes-unwalked" and observed.returncode == 86:
-                # The spread callback is a call edge the activation reach
-                # does not see yet: its own claim ("inactive body") reports.
-                # The family claim does not: the text made the family live.
-                assert report(observed)["verdict"] == "Activation", observed
-            else:
-                assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-            save(name, status=observed.returncode)
+            @arms.add(name, name, verdict)
+            def family_verdict_arm(name, verdict):
+                source = fixtures / (name + ".ts")
+                dump = args.out / (name + ".facts")
+                exe, e = compile_(source, name, PERRY_FACTS_DUMP=str(dump), **instr)
+                assert f"# family_reach typedarray {verdict} " in dump.read_text(), name
+                observed = observe(exe, e)
+                if name == "family-bytes-unwalked" and observed.returncode == 86:
+                    # The spread callback is a call edge the activation reach
+                    # does not see yet: its own claim ("inactive body") reports.
+                    # The family claim does not: the text made the family live.
+                    assert report(observed)["verdict"] == "Activation", observed
+                else:
+                    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+                save(name, status=observed.returncode)
         # The link decision only removes. A program whose family is never
         # and whose text the detector does not match is the detector's
         # binary: no install, no claim. A comparator sort's two scratch
         # cells are no values and run there.
-        source = fixtures / "family-bytes-scratch.ts"
-        exe, e = compile_(source, "family-bytes-scratch-default", PERRY_KEEP_SYMBOLS="1")
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-        symbols = run(["nm", str(exe)]).stdout
-        assert b"js_runtime_install_typedarray" not in symbols, "the typed-array group is linked"
-        save("family-bytes-scratch-default", status=observed.returncode)
+        @arms.add("family-bytes-scratch-default")
+        def family_scratch_default():
+            source = fixtures / "family-bytes-scratch.ts"
+            exe, e = compile_(source, "family-bytes-scratch-default", PERRY_KEEP_SYMBOLS="1")
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+            symbols = run(["nm", str(exe)]).stdout
+            assert b"js_runtime_install_typedarray" not in symbols, "the typed-array group is linked"
+            save("family-bytes-scratch-default", status=observed.returncode)
         # A program the detector matches by a name (`class CommandBuffer`)
         # and the fact says never creates a byte cell: the install is left
         # out and the image claims the family; with the switch off the
         # detector's install is back and nothing is claimed.
-        source = fixtures / "family-bytes-detector-only.ts"
-        expected = oracle(source)
-        exe, e = compile_(source, "family-bytes-detector-only", PERRY_KEEP_SYMBOLS="1")
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == expected, observed
-        symbols = run(["nm", str(exe)]).stdout
-        assert b"js_runtime_families_never" in symbols, "the image makes the family claim"
-        assert b"js_runtime_install_typedarray" not in symbols, "the typed-array group is linked"
-        removed = exe.stat().st_size
-        exe, e = compile_(source, "family-bytes-detector-only-nolink", PERRY_KEEP_SYMBOLS="1",
-                          PERRY_FACTS_FAMILY_LINK="0")
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == expected, observed
-        symbols = run(["nm", str(exe)]).stdout
-        assert b"js_runtime_install_typedarray" in symbols, "the detector no longer selects the group"
-        assert b"js_runtime_families_never" not in symbols, "a claim with the switch off"
-        assert removed < exe.stat().st_size, (removed, exe.stat().st_size)
-        save("family-bytes-detector-only", status=0, bytes_removed=exe.stat().st_size - removed)
+        @arms.add("family-bytes-detector-only")
+        def family_detector_only():
+            source = fixtures / "family-bytes-detector-only.ts"
+            expected = oracle(source)
+            exe, e = compile_(source, "family-bytes-detector-only", PERRY_KEEP_SYMBOLS="1")
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == expected, observed
+            symbols = run(["nm", str(exe)]).stdout
+            assert b"js_runtime_families_never" in symbols, "the image makes the family claim"
+            assert b"js_runtime_install_typedarray" not in symbols, "the typed-array group is linked"
+            removed = exe.stat().st_size
+            exe, e = compile_(source, "family-bytes-detector-only-nolink", PERRY_KEEP_SYMBOLS="1",
+                              PERRY_FACTS_FAMILY_LINK="0")
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == expected, observed
+            symbols = run(["nm", str(exe)]).stdout
+            assert b"js_runtime_install_typedarray" in symbols, "the detector no longer selects the group"
+            assert b"js_runtime_families_never" not in symbols, "a claim with the switch off"
+            assert removed < exe.stat().st_size, (removed, exe.stat().st_size)
+            save("family-bytes-detector-only", status=0, bytes_removed=exe.stat().st_size - removed)
         # `full`: the install follows the fact both ways. A program the
         # detector misses (constructors through constant computed keys) links
         # the group and answers like node.
-        source = fixtures / "family-bytes-link-full.ts"
-        exe, e = compile_(source, "family-bytes-link-full", PERRY_KEEP_SYMBOLS="1",
-                          PERRY_FACTS_FAMILY_LINK="full")
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-        assert b"js_runtime_install_typedarray" in run(["nm", str(exe)]).stdout
-        save("family-bytes-link-full", status=observed.returncode)
+        @arms.add("family-bytes-link-full")
+        def family_link_full():
+            source = fixtures / "family-bytes-link-full.ts"
+            exe, e = compile_(source, "family-bytes-link-full", PERRY_KEEP_SYMBOLS="1",
+                              PERRY_FACTS_FAMILY_LINK="full")
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+            assert b"js_runtime_install_typedarray" in run(["nm", str(exe)]).stdout
+            save("family-bytes-link-full", status=observed.returncode)
     else:
-        save("family-claims", status="skipped: no instrumented runtime variant")
+        arms.unavailable("family-claims", f"no instrumented runtime variant in {runtime_dir}")
 
     for source in sorted(fixtures.glob("existing-*.ts")):
-        exe, e = compile_(source, source.stem)
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-        save(source.stem, status=0, fixed_on_main=True)
+        @arms.add(source.stem, source)
+        def existing_arm(source):
+            exe, e = compile_(source, source.stem)
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+            save(source.stem, status=0, fixed_on_main=True)
 
     for name, wrong_claim, predicate in [
         ("receiver-negative", "unchecked", "F4 receiver set"),
@@ -356,14 +422,16 @@ def main():
             extra = {"PERRY_REST_ELEMS": "0"}
         for claim in ["", wrong_claim]:
             arm = name + ("-false" if claim else "-correct")
-            exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim, **extra)
-            observed = observe(exe, e)
-            if claim:
-                value = report(observed)
-                assert value["predicate"] == predicate, value
-            else:
-                assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-            save(arm, status=observed.returncode)
+            @arms.add(arm, arm, source, claim, predicate, extra)
+            def claim_arm(arm, source, claim, predicate, extra):
+                exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim, **extra)
+                observed = observe(exe, e)
+                if claim:
+                    value = report(observed)
+                    assert value["predicate"] == predicate, value
+                else:
+                    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+                save(arm, status=observed.returncode)
 
     # Class H, held rows (TESTRULE1 B2): without the realm table's `held`
     # rows the store onto `Temporal.Duration.prototype` still reaches the
@@ -372,10 +440,12 @@ def main():
     # the program runs as Node runs it with the rule on and off.
     source = fixtures / "reach-held-keys-negative.ts"
     for arm, claim in [("reach-held-keys-correct", ""), ("reach-held-keys-off", "noreachheldkeys")]:
-        exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim)
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
-        save(arm, status=observed.returncode)
+        @arms.add(arm, arm, source, claim)
+        def held_keys_arm(arm, source, claim):
+            exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim)
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
+            save(arm, status=observed.returncode)
 
     # Value records (VR-2): check mode keeps records on and
     # claims every instance of an admitted template at birth; the facts say
@@ -401,107 +471,134 @@ def main():
         source = fixtures / (name + ".ts")
         for claim in ["", wrong_claim]:
             arm = name + ("-false" if claim else "-correct")
-            exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim, PERRY_FACTS_VALUE_RECORDS="1")
-            observed = observe(exe, e)
-            if claim:
-                value = report(observed)
-                assert value["predicate"] == predicate, value
-            else:
-                assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-            save(arm, status=observed.returncode)
+            @arms.add(arm, arm, source, claim, predicate)
+            def claim_arm(arm, source, claim, predicate):
+                exe, e = compile_(source, arm, PERRY_FACTS_SABOTAGE=claim, PERRY_FACTS_VALUE_RECORDS="1")
+                observed = observe(exe, e)
+                if claim:
+                    value = report(observed)
+                    assert value["predicate"] == predicate, value
+                else:
+                    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+                save(arm, status=observed.returncode)
 
     # P3 B1 (REVIEW-p3 D4): this arm sabotages the
     # RUNTIME, not the facts. `js_math_round` built with
     # PERRY_FACTS_SABOTAGE=canonnum returns an INT32-boxed word, and the
     # canonical-number witness must report it with rc 86 exactly.
+    @arms.add("canonical-number-negative-correct")
+    def canonical_number_correct():
+        source = fixtures / "canonical-number-negative.ts"
+        exe, e = compile_(source, "canonical-number-negative-correct")
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        save("canonical-number-negative-correct", status=0)
     source = fixtures / "canonical-number-negative.ts"
-    exe, e = compile_(source, "canonical-number-negative-correct")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    save("canonical-number-negative-correct", status=0)
     if args.canonnum_runtime:
         runtime = str(args.canonnum_runtime.resolve())
-        # The INT32-boxed word is stored into an F64 array first, so with
-        # array reps on (#14390) the array rep witness reports it before any
-        # consumer reads it. The arm runs with them off, like the older array
-        # arms, to reach the canonical-number witness at the element's
-        # consumers; the default run keeps the array rep witness's report.
-        exe, e = compile_(source, "canonical-number-negative-false", PERRY_RUNTIME_DIR=runtime,
-                          PERRY_FACTS_ARRAY_REPS="0")
-        value = report(observe(exe, e))
-        assert value["predicate"] == "canonical number", value
-        save("canonical-number-negative-false", status=86)
-        exe, e = compile_(source, "canonical-number-negative-false-array-rep",
-                          PERRY_RUNTIME_DIR=runtime)
-        value = report(observe(exe, e))
-        assert value["predicate"] == "array rep", value
-        save("canonical-number-negative-false-array-rep", status=86)
+        @arms.add("canonical-number-negative-false", source, runtime)
+        def canonical_number_false(source, runtime):
+            # The INT32-boxed word is stored into an F64 array first, so with
+            # array reps on (#14390) the array rep witness reports it before any
+            # consumer reads it. The arm runs with them off, like the older array
+            # arms, to reach the canonical-number witness at the element's
+            # consumers; the default run keeps the array rep witness's report.
+            exe, e = compile_(source, "canonical-number-negative-false", PERRY_RUNTIME_DIR=runtime,
+                              PERRY_FACTS_ARRAY_REPS="0")
+            value = report(observe(exe, e))
+            assert value["predicate"] == "canonical number", value
+            save("canonical-number-negative-false", status=86)
+        @arms.add("canonical-number-negative-false-array-rep", source, runtime)
+        def canonical_number_false_array_rep(source, runtime):
+            exe, e = compile_(source, "canonical-number-negative-false-array-rep",
+                              PERRY_RUNTIME_DIR=runtime)
+            value = report(observe(exe, e))
+            assert value["predicate"] == "array rep", value
+            save("canonical-number-negative-false-array-rep", status=86)
+    else:
+        arms.unavailable("canonical-number-negative-false", "no --canonnum-runtime")
+        arms.unavailable("canonical-number-negative-false-array-rep", "no --canonnum-runtime")
 
     # P3 B4b: a birth stores a proven Number into a raw f64 lane with no
     # number test. The same runtime sabotage hands the birth an INT32-tagged
     # word; the canonical-number witness at the birth reports it, and with
     # the consumer off (`PERRY_FACTS_NUMBER_BIRTHS=0`) the birth's own test
     # sends the word to the ordinary constructor, so nothing is claimed.
+    @arms.add("number-birth-negative-correct")
+    def number_birth_correct():
+        source = fixtures / "number-birth-negative.ts"
+        exe, e = compile_(source, "number-birth-negative-correct")
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        save("number-birth-negative-correct", status=0)
     source = fixtures / "number-birth-negative.ts"
-    exe, e = compile_(source, "number-birth-negative-correct")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    save("number-birth-negative-correct", status=0)
     if args.canonnum_runtime:
         runtime = str(args.canonnum_runtime.resolve())
-        exe, e = compile_(source, "number-birth-negative-false", PERRY_RUNTIME_DIR=runtime)
-        value = report(observe(exe, e))
-        assert value["predicate"] == "canonical number", value
-        assert "birth lane" in value["expectation"], value
-        save("number-birth-negative-false", status=86)
+        @arms.add("number-birth-negative-false", source, runtime)
+        def number_birth_false(source, runtime):
+            exe, e = compile_(source, "number-birth-negative-false", PERRY_RUNTIME_DIR=runtime)
+            value = report(observe(exe, e))
+            assert value["predicate"] == "canonical number", value
+            assert "birth lane" in value["expectation"], value
+            save("number-birth-negative-false", status=86)
+    else:
+        arms.unavailable("number-birth-negative-false", "no --canonnum-runtime")
 
     # An interval rule's bounds are those of doubles (`model::range`): the
     # repro of the false int32 claim is right and unreported, and the rule
     # before it (`PERRY_FACTS_INT_BOUNDS=0`: a product past 2^60 is the empty
     # interval) is a false proof the int32 witness reports.
-    source = fixtures / "int-bounds-negative.ts"
-    exe, e = compile_(source, "int-bounds-negative-correct")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    save("int-bounds-negative-correct", status=0)
-    exe, e = compile_(source, "int-bounds-negative-false", PERRY_FACTS_INT_BOUNDS="0")
-    value = report(observe(exe, e))
-    assert value["predicate"] == "int32 input", value
-    save("int-bounds-negative-false", status=86)
+    @arms.add("int-bounds-negative")
+    def int_bounds():
+        source = fixtures / "int-bounds-negative.ts"
+        exe, e = compile_(source, "int-bounds-negative-correct")
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        save("int-bounds-negative-correct", status=0)
+        exe, e = compile_(source, "int-bounds-negative-false", PERRY_FACTS_INT_BOUNDS="0")
+        value = report(observe(exe, e))
+        assert value["predicate"] == "int32 input", value
+        save("int-bounds-negative-false", status=86)
 
-    source = fixtures / "parallel-bodies.ts"
-    exe, e = compile_(source, "parallel-bodies")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    inventory = [json.loads(line) for line in Path(str(exe) + ".facts.jsonl").read_text().splitlines() if line]
-    assert any(row.get("check") and row.get("emitted_checks") for row in inventory), inventory
-    save("parallel-bodies", status=0)
+    @arms.add("parallel-bodies")
+    def parallel_bodies():
+        source = fixtures / "parallel-bodies.ts"
+        exe, e = compile_(source, "parallel-bodies")
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        inventory = [json.loads(line) for line in Path(str(exe) + ".facts.jsonl").read_text().splitlines() if line]
+        assert any(row.get("check") and row.get("emitted_checks") for row in inventory), inventory
+        save("parallel-bodies", status=0)
 
     # Two-phase realm (the default; `PERRY_REALM_TWO_PHASE=0` is off): a slot phase B binds is born
     # holding the poison word in check mode. With the compiler told to read
     # the phase-B name `Intl` through the core entry, the read's shape site
     # hits an unbound slot and the check after it reports; the unchanged
     # compiler reads it through the full entry and the program equals node.
-    source = fixtures / "realm-phase-negative.ts"
-    exe, e = compile_(source, "realm-phase-false", PERRY_FACTS_SABOTAGE="realm_core:Intl")
-    observed = observe(exe, e)
-    assert observed.returncode == 86, observed
-    assert observed.stderr.startswith(b"PERRY_FALSE_PROOF realm-phase: a compiled global read"), observed
-    assert observed.stdout == b"core 1\n", observed
-    for arm, extra in [("realm-phase-correct", {}), ("realm-phase-off", {"PERRY_REALM_TWO_PHASE": "0"})]:
-        exe, e = compile_(source, arm, **extra)
+    @arms.add("realm-phase")
+    def realm_phase():
+        source = fixtures / "realm-phase-negative.ts"
+        exe, e = compile_(source, "realm-phase-false", PERRY_FACTS_SABOTAGE="realm_core:Intl")
         observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
-    save("realm-phase", status=86)
+        assert observed.returncode == 86, observed
+        assert observed.stderr.startswith(b"PERRY_FALSE_PROOF realm-phase: a compiled global read"), observed
+        assert observed.stdout == b"core 1\n", observed
+        for arm, extra in [("realm-phase-correct", {}), ("realm-phase-off", {"PERRY_REALM_TWO_PHASE": "0"})]:
+            exe, e = compile_(source, arm, **extra)
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
+        save("realm-phase", status=86)
 
-    source = fixtures / "slot-key.ts"
-    exe, e = compile_(source, "slot-key-false", PERRY_FACTS_SABOTAGE="fixed_layout:Box")
-    value = report(observe(exe, e))
-    assert value["predicate"] == "F3 slot", value
-    exe, e = compile_(source, "slot-key-correct")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    save("slot-key", status=86, key=value["key"])
+    @arms.add("slot-key")
+    def slot_key():
+        source = fixtures / "slot-key.ts"
+        exe, e = compile_(source, "slot-key-false", PERRY_FACTS_SABOTAGE="fixed_layout:Box")
+        value = report(observe(exe, e))
+        assert value["predicate"] == "F3 slot", value
+        exe, e = compile_(source, "slot-key-correct")
+        observed = observe(exe, e)
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        save("slot-key", status=86, key=value["key"])
 
     # A class with reservations (#14485): a reserved key's witness admits
     # the hole at its slot behind the read's hole compare, and a key added
@@ -513,72 +610,89 @@ def main():
     # key through the overflow: the claim makes no wrong store, in check
     # mode or in a normal build. Both arms run as Node runs the program and
     # the read's slot witness passes.
-    source = fixtures / "slot-key-reserved.ts"
-    for arm, extra in [("slot-key-reserved-correct", {}), ("slot-key-reserved-order-off", {"PERRY_FACTS_CTOR_ORDER": "0"})]:
-        exe, e = compile_(source, arm, **extra)
-        observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
-    save("slot-key-reserved", status=0)
+    @arms.add("slot-key-reserved")
+    def slot_key_reserved():
+        source = fixtures / "slot-key-reserved.ts"
+        for arm, extra in [("slot-key-reserved-correct", {}), ("slot-key-reserved-order-off", {"PERRY_FACTS_CTOR_ORDER": "0"})]:
+            exe, e = compile_(source, arm, **extra)
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(source), (arm, observed)
+        save("slot-key-reserved", status=0)
 
     for name, wrong_claim in [("copy-store", "kind:Box.v=num"), ("copy-body", "activation:call+this+instance"), ("copy-inline", "activation:this")]:
-        source = fixtures / (name + ".ts")
-        exe, e = compile_(source, name, PERRY_FACTS_SABOTAGE=wrong_claim)
-        values = [report(observe(exe, e, branch)) for branch in ["first", "second"]]
-        if name == "copy-inline":
-            assert values[0]["copy"] != values[1]["copy"], values
-        inventory = [json.loads(line) for line in Path(str(exe) + ".facts.jsonl").read_text().splitlines() if line]
-        emitted = [copy for row in inventory for copy in row.get("emitted_checks", [])]
-        assert all(value["copy"] in emitted for value in values), (values, emitted)
-        assert values[0]["module"] == values[1]["module"] and values[0]["key"] == values[1]["key"], values
-        exe, e = compile_(source, name + "-correct")
-        for branch in ["first", "second"]:
-            observed = observe(exe, e, branch)
-            assert observed.returncode == 0 and observed.stdout == oracle(source, branch), observed
-        save(name, copies=[value["copy"] for value in values])
+        @arms.add(name, name, wrong_claim)
+        def copy_arm(name, wrong_claim):
+            source = fixtures / (name + ".ts")
+            exe, e = compile_(source, name, PERRY_FACTS_SABOTAGE=wrong_claim)
+            values = [report(observe(exe, e, branch)) for branch in ["first", "second"]]
+            if name == "copy-inline":
+                assert values[0]["copy"] != values[1]["copy"], values
+            inventory = [json.loads(line) for line in Path(str(exe) + ".facts.jsonl").read_text().splitlines() if line]
+            emitted = [copy for row in inventory for copy in row.get("emitted_checks", [])]
+            assert all(value["copy"] in emitted for value in values), (values, emitted)
+            assert values[0]["module"] == values[1]["module"] and values[0]["key"] == values[1]["key"], values
+            exe, e = compile_(source, name + "-correct")
+            for branch in ["first", "second"]:
+                observed = observe(exe, e, branch)
+                assert observed.returncode == 0 and observed.stdout == oracle(source, branch), observed
+            save(name, copies=[value["copy"] for value in values])
 
-    exe, e = compile_(fixtures / "manifest.ts", "manifest")
-    inventory = [json.loads(line) for line in Path(str(exe) + ".facts.jsonl").read_text().splitlines() if line]
-    assert len({row["identity"] for row in inventory}) == len(inventory), inventory
-    assert all(bool(row.get("check")) + bool(row.get("reason")) + bool(row.get("dead")) == 1 for row in inventory), inventory
-    assert all(row.get("emitted_checks") for row in inventory if row.get("check")), inventory
-    uncovered = sum(bool(row.get("reason")) for row in inventory)
-    assert uncovered == 3, (uncovered, inventory)
-    # `value.call(undefined)` is a Number call (P2): consumed and checked.
-    assert sum(row.get("consumed", False) for row in inventory) == 3, inventory
-    assert any(row.get("check") == "numeric result" and row.get("emitted_checks") for row in inventory), inventory
-    save("manifest", consumed=len(inventory), uncovered=uncovered)
+    @arms.add("manifest")
+    def manifest():
+        exe, e = compile_(fixtures / "manifest.ts", "manifest")
+        inventory = [json.loads(line) for line in Path(str(exe) + ".facts.jsonl").read_text().splitlines() if line]
+        assert len({row["identity"] for row in inventory}) == len(inventory), inventory
+        assert all(bool(row.get("check")) + bool(row.get("reason")) + bool(row.get("dead")) == 1 for row in inventory), inventory
+        assert all(row.get("emitted_checks") for row in inventory if row.get("check")), inventory
+        uncovered = sum(bool(row.get("reason")) for row in inventory)
+        assert uncovered == 3, (uncovered, inventory)
+        # `value.call(undefined)` is a Number call (P2): consumed and checked.
+        assert sum(row.get("consumed", False) for row in inventory) == 3, inventory
+        assert any(row.get("check") == "numeric result" and row.get("emitted_checks") for row in inventory), inventory
+        save("manifest", consumed=len(inventory), uncovered=uncovered)
 
     # VFZERO1: a tolerated -0 that no use observes passes the absorb
     # witnesses, and every absorb claim is checked (the accounting).
-    source = fixtures / "zero-sign-tolerated.ts"
-    exe, e = compile_(source, "zero-sign-tolerated", PERRY_VERIFY_ZERO_SIGN_REPORT="1")
-    observed = observe(exe, e)
-    assert observed.returncode == 0 and observed.stdout == oracle(source), observed
-    compiled = (args.out / "zero-sign-tolerated.compile").read_text()
-    totals = re.search(r"zero-sign absorbs: claims (\d+) checked (\d+) unchecked (\d+)", compiled)
-    assert totals and int(totals.group(1)) >= 3 and int(totals.group(3)) == 0, compiled
-    rows = [json.loads(l) for l in Path(str(exe) + ".zero-sign.jsonl").read_text().splitlines()]
-    assert rows and all(r["checked"] for r in rows), rows
-    save("zero-sign-tolerated", status=0, claims=int(totals.group(1)))
-
-    samples = []
-    for mode in ["0", "1"]:
-        exe, e = compile_(fixtures / "passing.ts", "passing-" + mode, PERRY_VERIFY_FACTS=mode, PERRY_GC_LOG="1")
+    @arms.add("zero-sign-tolerated")
+    def zero_sign_tolerated():
+        source = fixtures / "zero-sign-tolerated.ts"
+        exe, e = compile_(source, "zero-sign-tolerated", PERRY_VERIFY_ZERO_SIGN_REPORT="1")
         observed = observe(exe, e)
-        assert observed.returncode == 0 and observed.stdout == oracle(fixtures / "passing.ts"), observed
-        measured = observe(exe, e, "measure")
-        assert measured.returncode == 0, measured
-        collections = len(re.findall(rb"^\[gc-log\]", measured.stderr, re.M))
-        allocated = int(re.search(rb"^allocated (\d+)$", measured.stdout, re.M).group(1))
-        assert collections > 0, measured.stderr
-        samples.append(dict(collections=collections, allocated=allocated))
-        if mode == "1":
-            checks = re.search(rb"(\d+) checks, 0 violations", measured.stderr)
-            assert checks and int(checks.group(1)) >= 1000, measured.stderr
-    assert samples[0] == samples[1], samples
-    save("passing-path", **samples[1])
-    print(f"{len(results)} executable controls passed")
+        assert observed.returncode == 0 and observed.stdout == oracle(source), observed
+        compiled = (args.out / "zero-sign-tolerated.compile").read_text()
+        totals = re.search(r"zero-sign absorbs: claims (\d+) checked (\d+) unchecked (\d+)", compiled)
+        assert totals and int(totals.group(1)) >= 3 and int(totals.group(3)) == 0, compiled
+        rows = [json.loads(l) for l in Path(str(exe) + ".zero-sign.jsonl").read_text().splitlines()]
+        assert rows and all(r["checked"] for r in rows), rows
+        save("zero-sign-tolerated", status=0, claims=int(totals.group(1)))
+
+    @arms.add("passing-path")
+    def passing_path():
+        samples = []
+        for mode in ["0", "1"]:
+            exe, e = compile_(fixtures / "passing.ts", "passing-" + mode, PERRY_VERIFY_FACTS=mode, PERRY_GC_LOG="1")
+            observed = observe(exe, e)
+            assert observed.returncode == 0 and observed.stdout == oracle(fixtures / "passing.ts"), observed
+            measured = observe(exe, e, "measure")
+            assert measured.returncode == 0, measured
+            collections = len(re.findall(rb"^\[gc-log\]", measured.stderr, re.M))
+            allocated = int(re.search(rb"^allocated (\d+)$", measured.stdout, re.M).group(1))
+            assert collections > 0, measured.stderr
+            samples.append(dict(collections=collections, allocated=allocated))
+            if mode == "1":
+                checks = re.search(rb"(\d+) checks, 0 violations", measured.stderr)
+                assert checks and int(checks.group(1)) >= 1000, measured.stderr
+        assert samples[0] == samples[1], samples
+        save("passing-path", **samples[1])
+    # A fixture that no arm compiles is an arm somebody lost.
+    @arms.add("every-fixture-has-an-arm")
+    def every_fixture_has_an_arm():
+        unused = sorted(str(f.relative_to(fixtures)) for f in fixtures.rglob("*.ts") if f not in compiled_sources)
+        assert not unused, f"fixtures without an arm: {unused}"
+
+    arms.run()
+    return arms.finish()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
