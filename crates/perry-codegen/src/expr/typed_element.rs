@@ -2827,7 +2827,7 @@ fn int_compare_arms<'f>(
                     held: None,
                 };
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
-                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64, LaneMem::Plain));
                 notes.push(format!("kind={kind}"));
                 notes.push("declared;hoisted".to_string());
             }
