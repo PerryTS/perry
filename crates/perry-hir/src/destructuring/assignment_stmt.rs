@@ -553,7 +553,15 @@ fn prepare_assignment_target(
         ast::Pat::Object(nested_obj) => {
             Ok((Vec::new(), PreparedTarget::Object(nested_obj.clone()), None))
         }
-        ast::Pat::Expr(inner_expr) => match inner_expr.as_ref() {
+        ast::Pat::Expr(inner_expr) => match crate::lower::unwrap_transparent(inner_expr) {
+            ast::Expr::Ident(ident) => Ok((
+                Vec::new(),
+                PreparedTarget::Ident {
+                    name: ident.sym.to_string(),
+                    byte_offset: ident.span.lo.0,
+                },
+                None,
+            )),
             ast::Expr::Member(member) => {
                 let mut prepare = Vec::new();
                 let (object_id, object_name) =
