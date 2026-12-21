@@ -135,9 +135,16 @@ def _tolerances():
     the real ``12_large_live_set`` entry. The override machinery is exercised
     explicitly in ``ProbeOverrideTests`` instead, against fixtures whose probe
     names match.
+
+    The shipped profiles do not gate the GC counters or heap_total_bytes
+    (#17253), so the fixtures gate them again to keep exercising the
+    bit-identity and fingerprint rules those cells are checked by.
     """
     payload = _shipped_tolerances()
     payload.pop("probe_overrides", None)
+    for profile in PROFILES:
+        for metric in (*GC_METRICS, "heap_total_bytes"):
+            payload[profile][metric]["gating"] = True
     return payload
 
 
