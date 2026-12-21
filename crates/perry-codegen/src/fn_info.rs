@@ -613,8 +613,11 @@ fn render_definition(
         fields.push(format!("ptr @{entry}"));
     }
     if let Some((owner, ordinal)) = facts.metadata {
-        types.push("{ ptr, i32 }".to_string());
-        fields.push(format!("{{ ptr, i32 }} {{ ptr @{owner}, i32 {ordinal} }}"));
+        let key = perry_abi::facts::info_shape_key(&info);
+        types.push("{ ptr, i32, i32 }".to_string());
+        fields.push(format!(
+            "{{ ptr, i32, i32 }} {{ ptr @{owner}, i32 {ordinal}, i32 {key} }}"
+        ));
     }
     if let Some(definition) = facts.definition {
         let delta = |global: Option<&str>| match global {

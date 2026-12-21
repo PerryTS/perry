@@ -3,9 +3,10 @@
 //! evidence handling). Child module of `strip_dedup`, so `super::` sees its
 //! private items exactly as the inline `mod strip_dedup_tests` did.
 
+use super::archive_symbols::{parse_nm_archive_map, parse_nm_archive_output};
 use super::{
-    force_localize_symbol, is_panic_unwind_symbol, parse_nm_archive_map, parse_nm_archive_output,
-    requires_bundled_native_companion, shared_dep_members_to_remove,
+    force_localize_symbol, is_panic_unwind_symbol, requires_bundled_native_companion,
+    shared_dep_members_to_remove,
 };
 
 #[test]
@@ -337,8 +338,8 @@ fn issue_9121_keeps_indexed_sender_notify_provider() {
 #[test]
 fn coff_archive_dedup_drops_only_fully_provided_members() {
     use super::{
-        collect_archive_symbols_flat, find_llvm_tool_or_beside_lld, rebuild_archive,
-        strip_duplicate_objects_from_lib,
+        archive_symbols::collect_archive_symbols_flat, find_llvm_tool_or_beside_lld,
+        rebuild_archive, strip_duplicate_objects_from_lib,
     };
     use std::path::Path;
     use std::process::Command;
@@ -442,8 +443,8 @@ fn coff_archive_dedup_drops_only_fully_provided_members() {
 #[test]
 fn coff_well_known_wrapper_strips_forced_symbols() {
     use super::{
-        collect_archive_symbols_flat, find_llvm_tool_or_beside_lld, rebuild_archive,
-        strip_duplicate_objects_from_well_known_lib,
+        archive_symbols::collect_archive_symbols_flat, find_llvm_tool_or_beside_lld,
+        rebuild_archive, strip_duplicate_objects_from_well_known_lib,
     };
     use std::path::Path;
     use std::process::Command;
@@ -508,8 +509,8 @@ fn coff_well_known_wrapper_strips_forced_symbols() {
 #[test]
 fn stdlib_evidence_gate_keeps_members_when_stdlib_is_not_linked() {
     use super::{
-        collect_archive_symbols_flat, find_llvm_tool_or_beside_lld, rebuild_archive,
-        strip_duplicate_objects_from_lib_with_evidence, StdlibEvidence,
+        archive_symbols::collect_archive_symbols_flat, find_llvm_tool_or_beside_lld,
+        rebuild_archive, strip_duplicate_objects_from_lib_with_evidence, StdlibEvidence,
     };
     use std::path::Path;
     use std::process::Command;

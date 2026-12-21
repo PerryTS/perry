@@ -37,6 +37,7 @@ macro_rules! method {
                     || js_node_http_response_layout_receiver(this.as_f64()) == 0
                     || !super::response_payload::is_response(handle)
                     || ($server_only
+                        && !super::response_lean::is_lean(handle)
                         && super::response::response_state(handle)
                             .is_some_and(|s| s.outgoing_message_only))
                 {

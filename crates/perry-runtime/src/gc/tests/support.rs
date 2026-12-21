@@ -77,7 +77,8 @@ pub(super) unsafe fn alloc_old_test_promise() -> *mut crate::promise::Promise {
         crate::promise::Promise {
             native_pinned: 0,
             internally_handled: 0,
-            _shape_word_pad: [0; 5],
+            vf_payload: 0,
+            _shape_word_pad: [0; 4],
             state: crate::promise::PromiseState::Pending,
             value: 0.0,
             reason: 0.0,
@@ -309,7 +310,7 @@ pub(super) struct ScopedRootScannerRegistryGuard {
     /// The thread's mutable scanner registry is taken whole (not just length-
     /// recorded) so a prior test's lazy `ensure_gc_initialized` registration
     /// can't leak into this test's controlled root set. Restored on drop.
-    saved_mutable_roots: Vec<MutableRootScannerEntry>,
+    saved_mutable_roots: crate::gc::roots::MutableRootScannerList,
     ffi_roots_len: usize,
     ffi_mutable_roots_len: usize,
     prev_auto_init_suppressed: bool,
@@ -991,7 +992,8 @@ pub(super) fn allocate_dead_malloc_churn_headers(per_type: usize) -> Vec<usize> 
                 crate::promise::Promise {
                     native_pinned: 0,
                     internally_handled: 0,
-                    _shape_word_pad: [0; 5],
+                    vf_payload: 0,
+                    _shape_word_pad: [0; 4],
                     state: crate::promise::PromiseState::Pending,
                     value: 0.0,
                     reason: 0.0,

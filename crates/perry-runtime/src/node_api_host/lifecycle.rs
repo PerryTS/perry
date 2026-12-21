@@ -483,7 +483,7 @@ pub fn shutdown_current_env() {
                 .iter()
                 .map(|inner| (inner.cleanup_order(), CleanupStep::Close(Arc::clone(inner)))),
         );
-        queue.sort_by_key(|(order, _)| std::cmp::Reverse(*order));
+        crate::cold_sort::sort_by_dyn(&mut queue, &mut |a, b| b.0.cmp(&a.0));
         Some((queue, env.instance_data.take()))
     })
     .flatten();

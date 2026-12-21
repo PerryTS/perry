@@ -1,0 +1,1 @@
+Whole-program analysis can rule out strict equality when one operand can only be null or undefined and the other can only be a non-nullish value. For example, an absent property cannot equal an imported numeric constant. Later writes that make a match possible still activate the branch.

@@ -38,11 +38,13 @@ pub(crate) unsafe fn position(obj: *const ObjectHeader, symbol: usize) -> Option
     position_in(object_keys(obj), symbol)
 }
 
-/// [`position`] in the receiver's already resolved `keys`.
+/// [`position`] in the receiver's already resolved `keys`. A layout lists its
+/// symbols after its strings, so the scan runs from the end.
 pub(crate) unsafe fn position_in(keys: ObjectKeys, symbol: usize) -> Option<u32> {
     let bits = crate::value::POINTER_TAG | symbol as u64;
     let (slots, count) = keys.dense_slots();
     (0..count)
+        .rev()
         .find(|&i| (*slots.add(i)).to_bits() == bits)
         .map(|i| i as u32)
 }
@@ -76,6 +78,16 @@ pub(crate) unsafe fn own_private(obj: *const ObjectHeader, symbol: usize) -> Opt
     };
     let value = object_key_field_at_with_keys(obj, keys.arr(), index, live).bits();
     (value != crate::value::TAG_HOLE).then_some(value)
+}
+
+/// The inline storage slot `obj`'s key list gives `symbol`, present or not.
+///
+/// # Safety
+/// `obj` is a live ordinary object.
+pub(crate) unsafe fn listed_slot(obj: *const ObjectHeader, symbol: usize) -> Option<u32> {
+    let (keys, _) = object_keys_and_live_slot_count(obj);
+    let slot = keys.storage_slot(position_in(keys, symbol)?);
+    (slot < object_inline_capacity(obj)).then_some(slot)
 }
 
 /// Fill the hole of `symbol` on an object whose layout lists it: the key is
@@ -681,6 +693,7 @@ pub(crate) unsafe fn born_on_layout(
     let obj = super::object_alloc_unpublished(class_id, values.len() as u32);
     if crate::arena::pointer_in_nursery(obj as usize) {
         // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+        super::layout_desc::debug_assert_word_admits(obj, 0, word);
         (*obj).parent_class_id = word.0;
         shapes::log_stamped_shape_keys(word.0);
     } else {

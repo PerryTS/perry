@@ -1,95 +1,64 @@
+//! Toolbars: the header bar of a window, in place of its title bar.
+
 use gtk4::prelude::*;
+use gtk4::HeaderBar;
+use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::callback::Callback;
+use perry_ui::slots::Slots;
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 thread_local! {
-    static TOOLBARS: RefCell<HashMap<i64, gtk4::HeaderBar>> = RefCell::new(HashMap::new());
-    static NEXT_TOOLBAR_ID: RefCell<i64> = RefCell::new(1);
-    static TOOLBAR_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static NEXT_TB_CB_ID: RefCell<usize> = RefCell::new(1);
+    static TOOLBARS: RefCell<Slots<HeaderBar>> = const { RefCell::new(Slots::new()) };
+    /// For the window of the app, which does not exist until the app runs.
+    static WAITING: RefCell<Option<HeaderBar>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn scan_gtk4_toolbar_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    TOOLBAR_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
+fn header(toolbar: i64) -> Option<HeaderBar> {
+    TOOLBARS.with_borrow(|toolbars| toolbars.get(toolbar).cloned())
 }
 
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-/// Create a toolbar (HeaderBar).
 pub fn create() -> i64 {
     crate::app::ensure_gtk_init();
-    let header = gtk4::HeaderBar::new();
-
-    let id = NEXT_TOOLBAR_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
-
-    TOOLBARS.with(|t| t.borrow_mut().insert(id, header));
-    id
+    TOOLBARS.with_borrow_mut(|toolbars| toolbars.insert(HeaderBar::new()))
 }
 
-/// Add a button item to the toolbar. icon_ptr is a named icon (or empty).
-pub fn add_item(toolbar_handle: i64, label_ptr: *const u8, icon_ptr: *const u8, callback: f64) {
-    let label = unsafe { str_from_header(label_ptr) };
-    let icon = unsafe { str_from_header(icon_ptr) };
-
-    TOOLBARS.with(|t| {
-        if let Some(header) = t.borrow().get(&toolbar_handle) {
-            let button = if !icon.is_empty() {
-                gtk4::Button::from_icon_name(&icon)
-            } else {
-                gtk4::Button::with_label(&label)
-            };
-
-            let cb_id = NEXT_TB_CB_ID.with(|id| {
-                let mut id = id.borrow_mut();
-                let current = *id;
-                *id += 1;
-                current
-            });
-
-            TOOLBAR_CALLBACKS.with(|cbs| {
-                cbs.borrow_mut().insert(cb_id, callback);
-            });
-
-            button.connect_clicked(move |_| {
-                let closure_f64 = TOOLBAR_CALLBACKS.with(|cbs| cbs.borrow().get(&cb_id).copied());
-                if let Some(closure_f64) = closure_f64 {
-                    let ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-                    unsafe {
-                        js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-                    }
-                }
-            });
-
-            header.pack_end(&button);
-        }
-    });
+pub fn add_item(toolbar: i64, label: *const u8, callback: f64) {
+    let Some(header) = header(toolbar) else {
+        return;
+    };
+    let button = gtk4::Button::with_label(&unsafe { str_from_header(label) });
+    let pressed = Callback::new(callback);
+    button.connect_clicked(move |_| pressed.run());
+    header.pack_start(&button);
 }
 
-/// Attach a toolbar to the current app window (set as titlebar).
-pub fn attach(toolbar_handle: i64) {
-    TOOLBARS.with(|t| {
-        if let Some(header) = t.borrow().get(&toolbar_handle) {
-            crate::app::GTK_APP.with(|ga| {
-                if let Some(app) = ga.borrow().as_ref() {
-                    if let Some(window) = app.active_window() {
-                        window.set_titlebar(Some(header));
-                    }
-                }
-            });
+pub fn attach(toolbar: i64, window: Option<i64>) {
+    let Some(header) = header(toolbar) else {
+        return;
+    };
+    let window = match window {
+        Some(window) => crate::window::get(window),
+        None => crate::app::APP_WINDOW
+            .with_borrow(|window| window.clone().map(|window| window.upcast())),
+    };
+    // The last call decides, also when the window of the app does not exist yet.
+    WAITING.with_borrow_mut(|waiting| waiting.take_if(|waiting| *waiting == header));
+    // A header bar is in one window.
+    if let Some(earlier) = header.root().and_downcast::<gtk4::Window>() {
+        if Some(&earlier) == window.as_ref() {
+            return;
         }
-    });
+        earlier.set_titlebar(gtk4::Widget::NONE);
+    }
+    match window {
+        Some(window) => window.set_titlebar(Some(&header)),
+        None => WAITING.set(Some(header)),
+    }
+}
+
+/// Give the window of the app the toolbar that waits for it.
+pub(crate) fn attach_waiting(window: &gtk4::ApplicationWindow) {
+    if let Some(header) = WAITING.take() {
+        window.set_titlebar(Some(&header));
+    }
 }

@@ -1,0 +1,1 @@
+`scrollviewSetOffset(scroll, x, y)` and `scrollviewScrollTo(scroll, x, y)` now scroll to `y` on every platform. Most of them used `x`, so `scrollviewSetOffset(scroll, 0, 500)` went to the top, and `scrollviewScrollTo` worked on Windows only.

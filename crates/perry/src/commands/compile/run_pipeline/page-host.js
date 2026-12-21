@@ -66,6 +66,9 @@ function createNodeHost() {
         pending: fetching.pending,
         queued: fetching.queued,
         arrival: fetching.arrival,
+        adopt: fetching.adopt,
+        settled: fetching.settled,
+        notify: fetching.notify,
         dispose: fetching.dispose,
     };
 }
@@ -103,14 +106,18 @@ function reader(data) {
 // `resolves` declines a URL this host cannot send.
 function createFetch(resolves, onEvent) {
     const requests = new Map();
-    let events = [], waiting = [];
+    let events = [], waiting = [], awaited = 0, settled = [];
+
+    function notify() {
+        for (const wake of waiting.splice(0)) wake();
+        onEvent?.();
+    }
 
     function push(id, kind, parts) {
         if (!requests.has(id)) return;
         if (kind > 1) requests.delete(id);
         events.push({ id, data: concat([u32(id), new Uint8Array([kind]), ...parts]) });
-        for (const wake of waiting.splice(0)) wake();
-        onEvent?.();
+        notify();
     }
 
     async function send(id, url, options) {
@@ -157,8 +164,19 @@ function createFetch(resolves, onEvent) {
             },
             8: () => events.shift()?.data,
         },
-        pending: () => requests.size > 0 || events.length > 0,
-        queued: () => events.length > 0,
+        // A page promise the program awaits; `settled` hands over one outcome a call.
+        adopt(promise, id) {
+            ++awaited;
+            const settle = rejected => value => {
+                --awaited;
+                settled.push({ id, rejected, value });
+                notify();
+            };
+            promise.then(settle(false), settle(true));
+        },
+        settled: () => settled.shift(),
+        pending: () => requests.size > 0 || events.length > 0 || awaited > 0 || settled.length > 0,
+        queued: () => events.length > 0 || settled.length > 0,
         // Resolves at the next event; `cancel` withdraws a wait that ended another way.
         arrival() {
             let wake;
@@ -166,6 +184,7 @@ function createFetch(resolves, onEvent) {
             waiting.push(wake);
             return { promise, cancel: () => waiting.includes(wake) && waiting.splice(waiting.indexOf(wake), 1) };
         },
+        notify,
         // The program is over: end what it started.
         dispose() {
             for (const controller of requests.values()) controller.abort();
@@ -248,6 +267,9 @@ function createPageHost() {
         pending: fetching.pending,
         queued: fetching.queued,
         arrival: fetching.arrival,
+        adopt: fetching.adopt,
+        settled: fetching.settled,
+        notify: fetching.notify,
         dispose: fetching.dispose,
     };
     return host;

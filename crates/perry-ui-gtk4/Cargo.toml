@@ -46,4 +46,4 @@ futures-lite = "2"
 async-channel = "2.5"
 
 [features]
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]

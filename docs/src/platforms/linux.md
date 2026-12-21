@@ -50,15 +50,15 @@ Perry maps UI widgets to GTK4 widgets:
 | ZStack | GtkOverlay |
 | ScrollView | GtkScrolledWindow |
 | Canvas | Cairo drawing |
-| NavigationStack | GtkStack |
+| NavigationStack | GtkOverlay |
 
 ## Linux-Specific APIs
 
 - **Menu bar**: GMenu / set_menubar
 - **Toolbar**: GtkHeaderBar
 - **Dark mode**: GTK settings detection
-- **Preferences**: GSettings or file-based
-- **Keychain**: libsecret
+- **Preferences**: a file per program in `~/.config/perry`
+- **Keychain**: a file per program in `~/.local/share/perry` (not encrypted)
 - **Notifications**: GNotification
 - **File dialogs**: GtkFileChooserDialog
 - **Alerts**: GtkMessageDialog

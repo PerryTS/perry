@@ -106,26 +106,9 @@ per_test_global! {
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
-/// GC root scanner — emits every heap-pointer-bearing slot value so
-/// the tracing GC keeps `useState`/`useMemo`/`useRef` payloads alive
-/// across collections.
-///
-/// Without this, a `setMessages(messages.concat([…]))` call (or any
-/// other store-an-array-into-state pattern) leaves the new array
-/// referenced only from `SLOTS[idx].value_bits`. The very next
-/// allocation can trigger a minor GC that finds no other root for the
-/// array and reclaims it. Subsequent renders read stale bits and
-/// `messages.map(…)` produces nothing visible — the symptom that
-/// surfaced in the perry-code demo (#679 follow-up).
-///
-/// `Effect` slots intentionally don't emit `cleanup` because it's
-/// always 0 today; when cleanup-on-dep-change wiring lands the
-/// scanner will need to emit it too.
-pub fn scan_hook_slot_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_hook_slot_roots_mut(&mut visitor);
-}
-
+/// A hook slot can be the only reference to the array or object a
+/// `useState`, `useMemo` or `useRef` stored. `Effect` slots hold no cleanup
+/// value (it is always 0), so they are not visited.
 pub fn scan_hook_slot_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     let mut s = crate::gc::lock_gc_root_registry(&SLOTS);
     for slot in s.iter_mut() {

@@ -4,6 +4,8 @@
 //! Produces Swift files that can be compiled with `swiftc` into a .appex bundle.
 //! Supports both iOS and watchOS targets.
 
+#![forbid(unsafe_code)]
+
 mod emit;
 
 use anyhow::Result;

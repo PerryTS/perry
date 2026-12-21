@@ -1,93 +1,34 @@
-//! Tree view — Win32 `SysTreeView32` (TreeView control).
-//!
-//! Topology built TS-side via standalone `TreeNode(id, label)` +
-//! `treeNodeAddChild`; `TreeView(root, onSelect)` recursively inserts
-//! the topology via `TVM_INSERTITEMW`. Each node's `lParam` carries
-//! its perry-side handle so `TVN_SELCHANGED` can resolve back to the
-//! `id` string without keeping a parallel map.
+//! Tree view: a `SysTreeView32` filled from `perry_ui::tree`. The `lParam` of an item is its node.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-#[cfg(target_os = "windows")]
+use crate::wide::to_wide;
+use perry_ui::{js, tree};
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{action, alloc_control_id, register_widget, WidgetKind};
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-struct TreeNodeData {
-    id: String,
-    label: String,
-    children: Vec<i64>,
-}
-
-thread_local! {
-    static NODES: RefCell<Vec<TreeNodeData>> = const { RefCell::new(Vec::new()) };
-    static CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_windows_tree_view_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-// TreeView constants (from CommCtrl.h).
-#[cfg(target_os = "windows")]
+// CommCtrl.h
 const TV_FIRST: u32 = 0x1100;
-#[cfg(target_os = "windows")]
 const TVM_INSERTITEMW: u32 = TV_FIRST + 50;
-#[cfg(target_os = "windows")]
-const TVM_DELETEITEM: u32 = TV_FIRST + 1;
-#[cfg(target_os = "windows")]
 const TVM_GETNEXTITEM: u32 = TV_FIRST + 10;
-#[cfg(target_os = "windows")]
 const TVM_GETITEMW: u32 = TV_FIRST + 62;
-#[cfg(target_os = "windows")]
 const TVM_EXPAND: u32 = TV_FIRST + 2;
-#[cfg(target_os = "windows")]
 const TVI_ROOT: isize = -0x10000;
-#[cfg(target_os = "windows")]
-const TVI_LAST: isize = -0xFFFE; // alternative: 0xFFFFFFFE_isize
-#[cfg(target_os = "windows")]
-const TVGN_CARET: u32 = 9;
-#[cfg(target_os = "windows")]
+const TVI_LAST: isize = -0xFFFE;
+const TVGN_ROOT: usize = 0;
+const TVGN_NEXT: usize = 1;
+const TVGN_CHILD: usize = 4;
+const TVGN_CARET: usize = 9;
 const TVIF_TEXT: u32 = 0x0001;
-#[cfg(target_os = "windows")]
 const TVIF_PARAM: u32 = 0x0004;
-#[cfg(target_os = "windows")]
-const TVE_EXPAND: u32 = 2;
-#[cfg(target_os = "windows")]
-const TVE_COLLAPSE: u32 = 1;
-#[cfg(target_os = "windows")]
+const TVE_EXPAND: usize = 2;
+const TVE_COLLAPSE: usize = 1;
 const TVS_HASLINES: u32 = 0x0002;
-#[cfg(target_os = "windows")]
 const TVS_LINESATROOT: u32 = 0x0004;
-#[cfg(target_os = "windows")]
 const TVS_HASBUTTONS: u32 = 0x0001;
-#[cfg(target_os = "windows")]
 const TVS_SHOWSELALWAYS: u32 = 0x0020;
 
-#[cfg(target_os = "windows")]
 #[repr(C)]
 struct TvItemW {
     mask: u32,
@@ -102,7 +43,6 @@ struct TvItemW {
     l_param: isize,
 }
 
-#[cfg(target_os = "windows")]
 #[repr(C)]
 struct TvInsertStructW {
     h_parent: isize,
@@ -110,40 +50,8 @@ struct TvInsertStructW {
     item: TvItemW,
 }
 
-pub fn node_create(id_ptr: *const u8, label_ptr: *const u8) -> i64 {
-    let id = unsafe { str_from_header(id_ptr) }.to_string();
-    let label = unsafe { str_from_header(label_ptr) }.to_string();
-    NODES.with(|n| {
-        let mut nodes = n.borrow_mut();
-        nodes.push(TreeNodeData {
-            id,
-            label,
-            children: Vec::new(),
-        });
-        nodes.len() as i64
-    })
-}
-
-pub fn node_add_child(parent: i64, child: i64) {
-    if parent <= 0 || child <= 0 {
-        return;
-    }
-    NODES.with(|n| {
-        let mut nodes = n.borrow_mut();
-        if let Some(p) = nodes.get_mut((parent - 1) as usize) {
-            p.children.push(child);
-        }
-    });
-}
-
-#[cfg(target_os = "windows")]
-unsafe fn insert_node(hwnd: HWND, h_parent: isize, node_id: i64) -> isize {
-    let snapshot = NODES.with(|n| {
-        n.borrow()
-            .get((node_id - 1) as usize)
-            .map(|node| (node.label.clone(), node.children.clone()))
-    });
-    let Some((label, children)) = snapshot else {
+unsafe fn insert(hwnd: HWND, h_parent: isize, node: i64) -> isize {
+    let Some(label) = tree::label(node) else {
         return 0;
     };
     let mut wide = to_wide(&label);
@@ -157,7 +65,7 @@ unsafe fn insert_node(hwnd: HWND, h_parent: isize, node_id: i64) -> isize {
         i_image: 0,
         i_selected_image: 0,
         c_children: 0,
-        l_param: node_id as isize,
+        l_param: node as isize,
     };
     let ins = TvInsertStructW {
         h_parent,
@@ -171,158 +79,100 @@ unsafe fn insert_node(hwnd: HWND, h_parent: isize, node_id: i64) -> isize {
         Some(LPARAM(&ins as *const _ as isize)),
     )
     .0;
-    for child in children {
-        insert_node(hwnd, h, child);
+    for child in tree::children(node) {
+        insert(hwnd, h, child);
     }
     h
 }
 
-pub fn create(root_node: i64, on_select: f64) -> i64 {
+pub fn create(root: i64, on_select: f64) -> i64 {
     let control_id = alloc_control_id();
-
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("SysTreeView32");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let style = WINDOW_STYLE(
-                WS_CHILD.0
-                    | WS_VISIBLE.0
-                    | WS_TABSTOP.0
-                    | TVS_HASLINES
-                    | TVS_HASBUTTONS
-                    | TVS_LINESATROOT
-                    | TVS_SHOWSELALWAYS,
-            );
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(std::ptr::null()),
-                style,
-                0,
-                0,
-                240,
-                320,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            );
-            let Ok(hwnd) = hwnd else {
-                return register_widget(
-                    HWND(std::ptr::null_mut()),
-                    WidgetKind::TreeView,
-                    control_id,
-                );
-            };
-
-            let handle = register_widget(hwnd, WidgetKind::TreeView, control_id);
-            CALLBACKS.with(|m| {
-                m.borrow_mut().insert(handle, on_select);
-            });
-
-            if root_node > 0 {
-                insert_node(hwnd, TVI_ROOT, root_node);
-            }
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (root_node, on_select);
-        register_widget(0, WidgetKind::TreeView, control_id)
+    let class_name = to_wide("SysTreeView32");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let style = WINDOW_STYLE(
+            WS_CHILD.0
+                | WS_VISIBLE.0
+                | WS_TABSTOP.0
+                | TVS_HASLINES
+                | TVS_HASBUTTONS
+                | TVS_LINESATROOT
+                | TVS_SHOWSELALWAYS,
+        );
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(std::ptr::null()),
+            style,
+            0,
+            0,
+            240,
+            320,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        );
+        let Ok(hwnd) = hwnd else {
+            return register_widget(HWND(std::ptr::null_mut()), WidgetKind::TreeView, control_id);
+        };
+        let handle = register_widget(hwnd, WidgetKind::TreeView, control_id);
+        action::set(handle, on_select);
+        let root = insert(hwnd, TVI_ROOT, root);
+        set_open(hwnd, root, TVE_EXPAND);
+        handle
     }
 }
 
-#[cfg(target_os = "windows")]
-unsafe fn walk_and_apply_expand(hwnd: HWND, h_item: isize, code: u32) {
-    if h_item == 0 {
-        return;
-    }
+unsafe fn next(hwnd: HWND, relation: usize, item: isize) -> isize {
     SendMessageW(
         hwnd,
-        TVM_EXPAND,
-        Some(WPARAM(code as usize)),
-        Some(LPARAM(h_item)),
-    );
-    // Walk children — TVGN_CHILD = 4.
-    let child = SendMessageW(hwnd, TVM_GETNEXTITEM, Some(WPARAM(4)), Some(LPARAM(h_item))).0;
-    walk_and_apply_expand(hwnd, child, code);
-    // Walk siblings — TVGN_NEXT = 1.
-    let sibling = SendMessageW(hwnd, TVM_GETNEXTITEM, Some(WPARAM(1)), Some(LPARAM(h_item))).0;
-    walk_and_apply_expand(hwnd, sibling, code);
+        TVM_GETNEXTITEM,
+        Some(WPARAM(relation)),
+        Some(LPARAM(item)),
+    )
+    .0
+}
+
+unsafe fn set_open(hwnd: HWND, item: isize, action: usize) {
+    SendMessageW(hwnd, TVM_EXPAND, Some(WPARAM(action)), Some(LPARAM(item)));
+}
+
+unsafe fn set_open_below(hwnd: HWND, item: isize, action: usize) {
+    let mut child = next(hwnd, TVGN_CHILD, item);
+    while child != 0 {
+        set_open(hwnd, child, action);
+        set_open_below(hwnd, child, action);
+        child = next(hwnd, TVGN_NEXT, child);
+    }
 }
 
 pub fn expand_all(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = super::get_hwnd(handle) else {
-            return;
-        };
+    if let Some(hwnd) = super::get_hwnd(handle) {
         unsafe {
-            // TVGN_ROOT = 0
-            let root = SendMessageW(hwnd, TVM_GETNEXTITEM, Some(WPARAM(0)), Some(LPARAM(0))).0;
-            walk_and_apply_expand(hwnd, root, TVE_EXPAND);
+            let root = next(hwnd, TVGN_ROOT, 0);
+            set_open(hwnd, root, TVE_EXPAND);
+            set_open_below(hwnd, root, TVE_EXPAND);
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
     }
 }
 
+/// The root stays open.
 pub fn collapse_all(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = super::get_hwnd(handle) else {
-            return;
-        };
+    if let Some(hwnd) = super::get_hwnd(handle) {
         unsafe {
-            let root = SendMessageW(hwnd, TVM_GETNEXTITEM, Some(WPARAM(0)), Some(LPARAM(0))).0;
-            walk_and_apply_expand(hwnd, root, TVE_COLLAPSE);
+            let root = next(hwnd, TVGN_ROOT, 0);
+            set_open_below(hwnd, root, TVE_COLLAPSE);
+            set_open(hwnd, root, TVE_EXPAND);
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
     }
 }
 
-pub fn get_selected_id(handle: i64) -> f64 {
-    let undefined = f64::from_bits(0x7FFC_0000_0000_0001);
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = super::get_hwnd(handle) else {
-            return undefined;
-        };
-        unsafe {
-            let h_item = SendMessageW(
-                hwnd,
-                TVM_GETNEXTITEM,
-                Some(WPARAM(TVGN_CARET as usize)),
-                Some(LPARAM(0)),
-            )
-            .0;
-            if h_item == 0 {
-                return undefined;
-            }
-            let id_str = read_node_id_from_h_item(hwnd, h_item);
-            let Some(id) = id_str else { return undefined };
-            let bytes = id.as_bytes();
-            let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            js_nanbox_string(header as i64)
-        }
+unsafe fn selected_id(hwnd: HWND) -> Option<String> {
+    let h_item = next(hwnd, TVGN_CARET, 0);
+    if h_item == 0 {
+        return None;
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-        undefined
-    }
-}
-
-#[cfg(target_os = "windows")]
-unsafe fn read_node_id_from_h_item(hwnd: HWND, h_item: isize) -> Option<String> {
     let mut item = TvItemW {
         mask: TVIF_PARAM,
         h_item,
@@ -345,54 +195,19 @@ unsafe fn read_node_id_from_h_item(hwnd: HWND, h_item: isize) -> Option<String> 
     if ok == 0 {
         return None;
     }
-    let node_id = item.l_param as i64;
-    NODES.with(|n| {
-        n.borrow()
-            .get((node_id - 1) as usize)
-            .map(|node| node.id.clone())
-    })
+    tree::id(item.l_param as i64)
 }
 
-/// Called by the WM_NOTIFY router when TVN_SELCHANGEDW (-411) arrives.
-#[cfg(target_os = "windows")]
+/// The id of the selected node, or `undefined` without one.
+pub fn get_selected_id(handle: i64) -> f64 {
+    let id = super::get_hwnd(handle).and_then(|hwnd| unsafe { selected_id(hwnd) });
+    js::optional_string(id.as_deref())
+}
+
+/// The window that gets `WM_NOTIFY` calls it for `TVN_SELCHANGEDW`.
 pub fn handle_selection_change(handle: i64) {
-    let on = CALLBACKS.with(|m| m.borrow().get(&handle).copied().unwrap_or(0.0));
-    if on == 0.0 {
-        return;
+    let id = super::get_hwnd(handle).and_then(|hwnd| unsafe { selected_id(hwnd) });
+    if let Some(id) = id {
+        action::call(handle, || js::string(&id));
     }
-    let Some(hwnd) = super::get_hwnd(handle) else {
-        return;
-    };
-    unsafe {
-        let h_item = SendMessageW(
-            hwnd,
-            TVM_GETNEXTITEM,
-            Some(WPARAM(TVGN_CARET as usize)),
-            Some(LPARAM(0)),
-        )
-        .0;
-        if h_item == 0 {
-            return;
-        }
-        let Some(id) = read_node_id_from_h_item(hwnd, h_item) else {
-            return;
-        };
-        let bytes = id.as_bytes();
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        let arg = js_nanbox_string(header as i64);
-        let closure_ptr = js_nanbox_get_pointer(on) as *const u8;
-        js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-    }
-}
-
-/// Suppress unused-import warning when the module is built for a
-/// non-Windows target — the cfg-gated extern fns aren't reachable.
-#[cfg(not(target_os = "windows"))]
-pub fn _unused() {
-    let _ = (
-        js_closure_call1 as usize,
-        js_nanbox_get_pointer as usize,
-        js_string_from_bytes as usize,
-        js_nanbox_string as usize,
-    );
 }

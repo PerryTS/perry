@@ -134,7 +134,7 @@ fn no_member_token_in_any_value_set() {
         labels_with_prefix("builtin-fn:Array.prototype."),
         pf.dump_text()
     );
-    assert_eq!(values_with_prefix("builtin-fn-family:Array").len(), 1);
+    assert_eq!(values_with_prefix("builtin-fn-family:Array.prototype").len(), 1);
 }
 
 /// A field that holds the read holds one function value, not one per member.
@@ -361,5 +361,101 @@ fn seed_redact_clone_family_reads_have_no_member_flood() {
         // and a Date's `toJSON`, `toString`, `valueOf` (JSON.stringify,
         // ToPrimitive).
         &[("Array", 2), ("Date", 3), ("String", 0)],
+    );
+}
+
+// Rule R-ISET (FANOUT1): a namespace's computed read under a key with no
+// finite name set yields its static functions as one summary value, as
+// R-FAM does for a chain; a store through it is one field of the summary,
+// and each member's named read joins it (`native_holders`).
+
+const UNKNOWN_STATIC: &str =
+    "const k: string = Object.keys(JSON.parse('{\"assign\":1}'))[0];\n";
+
+/// A computed read of `Object` under an unknown key: no static function of
+/// `Object` enters a value set one token each; a summary does.
+#[test]
+fn iset_one_summary_token_for_a_computed_namespace_read() {
+    let src = format!(
+        "{UNKNOWN_STATIC}const f: any = (Object as any)[k];\nconsole.log(typeof f, f === Object.keys);\n"
+    );
+    let pf = facts(&src);
+    let statics: Vec<String> = values_with_prefix("builtin-fn:Object.")
+        .into_iter()
+        .filter(|n| !n.starts_with("builtin-fn:Object.prototype."))
+        .filter(|n| n != "builtin-fn:Object.keys")
+        .collect();
+    assert!(
+        statics.is_empty(),
+        "{statics:?} at {:?}\n{}",
+        labels_with_prefix("builtin-fn:Object."),
+        pf.dump_text()
+    );
+    let fam = values_with_prefix("builtin-fn-family:");
+    assert!(!fam.is_empty(), "{}", pf.dump_text());
+}
+
+/// A finite name set keeps the exact statics: no summary of them.
+#[test]
+fn iset_a_finite_key_keeps_the_exact_statics() {
+    let src = "const k = Math.random() < 0.5 ? \"assign\" : \"keys\";\n\
+               const f: any = (Object as any)[k];\n\
+               console.log(typeof f);\n";
+    let pf = facts(src);
+    let vals = values_with_prefix("builtin-fn:Object.");
+    assert_eq!(
+        vals,
+        ["builtin-fn:Object.assign", "builtin-fn:Object.keys"],
+        "{}",
+        pf.dump_text()
+    );
+}
+
+const ISET_WRITE: &str = "class P { x = 1; }\nclass Q { y = 2; }\n\
+     class H1 { v: any = null; }\nclass H2 { v: any = null; }\nclass H3 { v: any = null; }\n\
+     const f: any = (Object as any)[k];\n\
+     f.tag = new P();\n\
+     const g: any = Object.freeze;\n\
+     g.mark = new Q();\n\
+     const h1 = new H1();\n\
+     h1.v = (Object.assign as any).tag;\n\
+     const h2 = new H2();\n\
+     h2.v = f.mark;\n\
+     const h3 = new H3();\n\
+     h3.v = (String.fromCharCode as any).tag;\n\
+     console.log(h1.v, h2.v, h3.v);\n";
+
+/// A write through the summary is seen by a named read of a member, a
+/// write onto a member by a read through the summary, and a function the
+/// summary is not sees neither.
+#[test]
+fn iset_writes_through_the_summary_and_the_member_meet() {
+    let src = format!("{UNKNOWN_STATIC}{ISET_WRITE}");
+    let pf = facts(&src);
+    let d = pf.dump_text();
+    let v1 = field(tmpl(&pf, "H1"), "v");
+    assert!(v1.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", v1.kind);
+    let v2 = field(tmpl(&pf, "H2"), "v");
+    assert!(v2.kind.objs.iter().any(|o| o.ends_with(":Q")), "{:?}\n{d}", v2.kind);
+    let v3 = field(tmpl(&pf, "H3"), "v");
+    assert!(!v3.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", v3.kind);
+}
+
+/// Negative control `isetread`: a member's read skips the summaries, so the
+/// write through the summary is lost (the test above is what catches it).
+#[test]
+fn iset_read_sabotage_loses_the_write() {
+    let src = format!("{UNKNOWN_STATIC}{ISET_WRITE}");
+    let cfg = FactsConfig {
+        sabotage: Some("isetread".to_string()),
+        ..FactsConfig::default()
+    };
+    let pf = facts_with(&src, cfg);
+    let v1 = field(tmpl(&pf, "H1"), "v");
+    assert!(
+        !v1.kind.objs.iter().any(|o| o.ends_with(":P")),
+        "{:?}\n{}",
+        v1.kind,
+        pf.dump_text()
     );
 }

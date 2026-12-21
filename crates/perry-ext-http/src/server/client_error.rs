@@ -34,6 +34,8 @@ pub(crate) struct ClientError {
     pub(crate) kind: ClientErrorKind,
     /// The HTTP layer consumed the peer's EOF before the socket moved to `net`.
     pub(crate) read_ended: bool,
+    /// A response head was already sent, so no default answer may follow it.
+    pub(crate) head_sent: bool,
 }
 
 /// node's answer when no `'clientError'` listener takes the socket.
@@ -160,7 +162,12 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
     use super::server::{exchanges, object, object_handle};
     let owner_scope = TransientRootScope::enter();
     let owner = owner_scope.root_nanbox(object::value(server_handle));
-    let typed = object::state(server_handle).is_some();
+    let server = object::state(server_handle);
+    // SAFETY: the live server's own state, read before anything can run JS.
+    if server.is_some_and(|server| unsafe { (*server).pending_client_errors.is_empty() }) {
+        return 0;
+    }
+    let typed = server.is_some();
     let mut count = 0;
     while let Some((mut error, listeners)) =
         with_base_server_mut(object_handle(owner.get()), |server| {
@@ -171,8 +178,7 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
     {
         count += 1;
         if let Some(slot) = error.exchange_slot {
-            error.socket = exchanges::values(owner.get(), slot).0;
-            exchanges::release(owner.get(), slot);
+            error.socket = exchanges::take(owner.get(), slot).0;
         }
         let scope = TransientRootScope::enter();
         let socket = net::RootedSocket::new(error.socket);
@@ -204,7 +210,9 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             }
             true
         };
-        if !delivered
+        if !delivered && error.head_sent {
+            net::destroy(socket.value());
+        } else if !delivered
             && socket
                 .write(default_response(&error.code), 0)
                 .is_some_and(|result| result.is_ok())

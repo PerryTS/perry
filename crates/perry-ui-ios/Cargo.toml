@@ -13,11 +13,12 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = []
 plugins = []
-geisterhand = []
+geisterhand = ["perry-ui-apple/geisterhand"]
 
 [target.'cfg(target_os = "ios")'.dependencies]
 perry-ffi.workspace = true
 perry-ui = { path = "../perry-ui" }
+perry-ui-apple.workspace = true
 perry-runtime = { path = "../perry-runtime", default-features = false }
 perry-base64.workspace = true
 block2 = "0.6"

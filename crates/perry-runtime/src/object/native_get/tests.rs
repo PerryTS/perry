@@ -592,9 +592,7 @@ fn settled_named_reads_match_the_generic_ladder_across_receiver_kinds() {
 fn the_settled_miss_is_taken_only_for_plain_ordinary_receivers() {
     let _no_gc = crate::gc::GcSuppressScope::new();
     let _ = crate::object::builtin_prototype_value("Object");
-    let settled = |object: *mut ObjectHeader, name: &str| unsafe {
-        try_settled_get_by_name(object, key(name)).map(|value| value.bits())
-    };
+    let settled = settled_bits;
     let undefined = crate::value::TAG_UNDEFINED;
     let plain = plain_object("a", 1.0);
     assert_eq!(settled(plain, "a"), Some(1.0f64.to_bits()));
@@ -627,9 +625,7 @@ fn the_settled_miss_is_taken_only_for_plain_ordinary_receivers() {
 fn an_anon_shape_literal_keeps_its_role_and_a_declared_class_does_not_settle() {
     let _no_gc = crate::gc::GcSuppressScope::new();
     let _ = crate::object::builtin_prototype_value("Object");
-    let settled = |object: *mut ObjectHeader, name: &str| unsafe {
-        try_settled_get_by_name(object, key(name)).map(|value| value.bits())
-    };
+    let settled = settled_bits;
     let undefined = crate::value::TAG_UNDEFINED;
     let class_id = 0x5A00_0010;
     let literal = anon_shape_object(class_id);
@@ -777,7 +773,66 @@ fn declared_prototype(class_id: u32) -> *mut ObjectHeader {
 }
 
 fn settled_bits(object: *mut ObjectHeader, name: &str) -> Option<u64> {
-    unsafe { try_settled_get_by_name(object, key(name)).map(|value| value.bits()) }
+    unsafe {
+        try_settled_get_by_name(object, key(name))
+            .and_then(NamedRead::data)
+            .map(|value| value.bits())
+    }
+}
+
+#[test]
+fn inherited_getter_position_reaches_only_collecting_named_reads() {
+    extern "C" fn identity(this: f64) -> f64 {
+        this
+    }
+
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    let _ = crate::object::builtin_prototype_value("Object");
+    let (base, derived) = (0x7C60, 0x7C61);
+    declared_class(base, "m", None);
+    unsafe {
+        crate::object::class_registry::js_register_class_getter(
+            base as i64,
+            b"toJSON".as_ptr(),
+            6,
+            identity as *const () as usize as i64,
+        );
+    }
+    declared_class(derived, "n", Some(base));
+    let proto = declared_prototype(base);
+    declared_prototype(derived);
+    let instance = js_object_alloc(derived, 0);
+    let name = key("toJSON");
+    let receiver = JSValue::from_bits(boxed(instance).to_bits());
+    unsafe {
+        let Some(NamedRead::InstanceAccessor { holder, position }) =
+            try_settled_get_by_name(instance, name)
+        else {
+            panic!("declared getter lost its position");
+        };
+        assert_eq!(holder, proto.cast_const());
+        assert_eq!(
+            crate::object::accessor_pair::slot_accessor(holder, position).raw_get,
+            identity as *const () as usize
+        );
+        assert!(try_data_get_by_name(instance, name).is_none());
+        assert!(
+            crate::object::native_call_method::class_holder::class_instance_inherited_read(
+                receiver, b"toJSON"
+            )
+            .is_none()
+        );
+    }
+    use crate::object::field_get_set as fields;
+    let other = boxed(js_object_alloc(0, 0));
+    let previous = fields::accessor_receiver_override_begin(other);
+    assert_eq!(
+        fields::ic_miss::get_field_miss(instance, name).to_bits(),
+        other.to_bits()
+    );
+    assert!(!fields::accessor_receiver_override_armed());
+    fields::accessor_receiver_override_end(previous);
+    assert_eq!(by_name(boxed(instance), "toJSON"), receiver.bits());
 }
 
 #[test]

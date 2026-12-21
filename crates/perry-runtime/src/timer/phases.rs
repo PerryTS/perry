@@ -64,11 +64,15 @@ pub fn timers_phase_has_run() -> bool {
 ///
 /// Returns how many entries ran.
 pub(crate) fn run_timers_phase() -> i32 {
-    TIMERS_PHASE_RAN.with(|ran| ran.set(true));
+    let first = !TIMERS_PHASE_RAN.with(|ran| ran.replace(true));
     // First turn of the codegen event loop — `nodeTiming.loopStart` stops being
     // the "not started" sentinel here.
     crate::perf_hook_slots::note_event_loop_start();
     if in_timer_callback_dispatch() {
+        return 0;
+    }
+    // No timer, no clock to read; the first phase still fixes its origin.
+    if !first && !store::with_current(|timers| timers.has_timers()) {
         return 0;
     }
     // libuv reads the clock once per iteration and runs the timers that are due

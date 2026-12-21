@@ -218,6 +218,14 @@ impl NativeIo<'_> {
     pub fn park_deadline(&mut self) {
         let _ = tl::link_deadline_park(&mut self.payload.core, self.link);
     }
+    /// Stop (`false`) or restart (`true`) the transport's multishot read.
+    pub fn set_reading(&mut self, reading: bool) -> bool {
+        if reading {
+            tl::link_read_start(&mut self.payload.core, self.link).is_ok()
+        } else {
+            tl::link_read_stop(&mut self.payload.core, self.link).is_ok()
+        }
+    }
     /// The binding initializes refed as an ordinary data edge at birth.
     /// Refuse an incomplete record instead of allocating in this window.
     pub fn set_ref(&mut self, referenced: bool) -> bool {
@@ -565,6 +573,16 @@ pub fn snapshot(owner: f64) -> Option<tl::HandleSnapshot> {
     unsafe {
         let window = transport_window(owner).ok()?;
         tl::link_snapshot_handle(&mut (*window.payload).core, window.link)
+    }
+}
+/// The incarnation of the handle `owner` has open, as an exact number: its
+/// driver slot and that slot's generation.
+pub fn incarnation(owner: f64) -> Option<f64> {
+    unsafe {
+        let window = transport_window(owner).ok()?;
+        let [_, _, slot, generation] =
+            tl::link_handle_parts(&mut (*window.payload).core, window.link)?;
+        Some(f64::from(generation) * f64::from(1u32 << 21) + f64::from(slot))
     }
 }
 pub fn matches(owner: f64, snapshot: &tl::HandleSnapshot) -> bool {

@@ -141,17 +141,12 @@ fn build_interleaved_static_init_stmts_impl(
     emit_computed_names: bool,
 ) -> Vec<Stmt> {
     let emit_field = |out: &mut Vec<Stmt>, sf: &ClassField| {
-        // A COMPUTED-key static field with no initializer still performs
-        // CreateDataProperty(F, key, undefined) at class-eval time, so it must
-        // be emitted (value = undefined) rather than dropped: (1) the key
-        // expression has observable side effects, and (2) a key that evaluates
-        // to "prototype" is a TypeError (test262 fields-computed-name-static-
-        // *propname-prototype). An uninitialized private field must also be
-        // added here, at its source position, with value undefined. Public
-        // named slots retain their existing early registration path.
-        if sf.init.is_none() && sf.key_expr.is_none() && !sf.is_private {
-            return;
-        }
+        // ClassDefinitionEvaluation defines every static field, one without an
+        // initializer with the value `undefined` (DefineField, 7.3.34), at its
+        // source position: the own property's order, and a class evaluated
+        // again gets a fresh `undefined`. A computed key that evaluates to
+        // "prototype" throws here as well (test262 fields-computed-name-static-
+        // *propname-prototype).
         // `this` in a static field initializer is the class constructor.
         let mut init_value = sf.init.clone().unwrap_or(Expr::Undefined);
         crate::analysis::substitute_lexical_this_in_expr(

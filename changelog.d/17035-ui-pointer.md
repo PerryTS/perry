@@ -1,0 +1,1 @@
+macOS: `onHover` runs without an `onMouseMove` listener, both run in windows that open later, and `y` is right in buttons. iOS: `onMouseDown`, `onMouseUp` and `onMouseMove` use a real gesture recognizer.

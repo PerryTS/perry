@@ -804,9 +804,7 @@ pub(super) fn nanboxed_to_usize(bits: f64) -> Option<usize> {
 }
 
 pub(super) unsafe fn crypto_value_bytes(bits: f64) -> Vec<u8> {
-    let raw = bits.to_bits();
-    let ptr = (raw & 0x0000_FFFF_FFFF_FFFF) as i64;
-    bytes_from_ptr(ptr)
+    bytes_from_value_bits(bits.to_bits()).unwrap_or_default()
 }
 
 pub(super) fn bytes_to_u128(bytes: &[u8]) -> Option<u128> {
@@ -855,6 +853,31 @@ mod tests {
 
     fn catch_runtime_throw(f: impl FnOnce()) -> bool {
         perry_runtime::exception::catch_js_throw(f).is_err()
+    }
+
+    /// An inline (SSO) string carries its characters in the value. Masking it
+    /// gave an address built from those characters, which `bytes_from_ptr`
+    /// read as a string header: `createPrivateKey("abc")` and
+    /// `crypto.sign("sha256", data, "abc")` ended with SIGSEGV.
+    #[test]
+    fn key_and_value_bytes_read_an_inline_string_from_the_value() {
+        for text in ["a", "abc", "abcde"] {
+            let bits = perry_runtime::JSValue::short_string_unchecked(text.as_bytes()).bits();
+            unsafe {
+                assert_eq!(crypto_value_bytes(f64::from_bits(bits)), text.as_bytes());
+                assert_eq!(
+                    crypto_key_input_to_private_pem(bits)
+                        .as_deref()
+                        .map(String::as_str),
+                    Some(text)
+                );
+                assert_eq!(
+                    crypto_key_input_to_public_pem(bits),
+                    None,
+                    "{text} is no public key"
+                );
+            }
+        }
     }
 
     #[test]

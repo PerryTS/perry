@@ -218,6 +218,9 @@ impl Model {
             }
             l.sink(n, reason, std::panic::Location::caller());
         }
+        if self.stop_top.is_some() {
+            self.seed_sink(n, reason, true);
+        }
         if let Some(d) = &mut self.diagnostic {
             if let Some(c) = d.cause_node.filter(|&c| c != n) {
                 d.store_top.entry(n).or_insert(c);

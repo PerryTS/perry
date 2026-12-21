@@ -560,12 +560,6 @@ pub fn register_error_code_pub(message_ptr: *const StringHeader, code: &'static 
     });
 }
 
-/// Register `code` for an error Node raises from its C++ layer: a plain error
-/// that carries the code but prints no `[CODE]` header.
-pub fn register_native_layer_error_code(message_ptr: *const StringHeader, code: &'static str) {
-    with_pending_error_diagnostics(message_ptr, |diagnostics| diagnostics.code = Some(code));
-}
-
 /// The Error's own `code` when it is one of Node's internal errors: the code
 /// Node prints in an `Error [CODE]: message` header.
 pub fn error_code_for_error(error_ptr: *const crate::error::ErrorHeader) -> Option<String> {
@@ -1573,7 +1567,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
 // One singleton no-op closure shared by every "function" field on the
 // tracingChannel / channel stubs. Kept alive for the process's lifetime
 // via the same GC root scanner that protects the other submodule
-// singletons (see `scan_node_submodule_singleton_roots`).
+// singletons (see `scan_node_submodule_singleton_roots_mut`).
 thread_local! {
     pub(crate) static DIAG_NOOP_CLOSURE: RefCell<Option<*mut ClosureHeader>> = const { RefCell::new(None) };
 }

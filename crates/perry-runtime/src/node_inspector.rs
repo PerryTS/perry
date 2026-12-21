@@ -28,7 +28,6 @@ thread_local! {
     // Sessions are JSValues owned by the current runtime thread. The GC scanner
     // below keeps their NaN-boxed pointers live and rewrites them after moves.
     static INSPECTOR_SESSIONS: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
-    static INSPECTOR_PROTOTYPES: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `open()`/`close()` bookkeeping only. Perry never binds a real
@@ -181,11 +180,6 @@ fn pop_pending_promise(session: f64) -> Option<*mut crate::promise::Promise> {
 pub(crate) fn scan_inspector_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     INSPECTOR_SESSIONS.with(|sessions| {
         for bits in sessions.borrow_mut().iter_mut() {
-            visitor.visit_nanbox_u64_slot(bits);
-        }
-    });
-    INSPECTOR_PROTOTYPES.with(|prototypes| {
-        for bits in prototypes.borrow_mut().iter_mut() {
             visitor.visit_nanbox_u64_slot(bits);
         }
     });
@@ -1459,30 +1453,11 @@ fn install_session_event_methods(session: f64) {
     }
 }
 
-pub(crate) fn install_session_prototype(constructor: f64, promise_mode: bool) -> f64 {
-    let constructor_raw = raw_ptr_from_value(constructor);
-    let mut prototype = crate::closure::closure_get_dynamic_prop(constructor_raw, "prototype");
-    if prototype.to_bits() == TAG_UNDEFINED {
-        prototype = object_value(js_object_alloc(0, 5));
-        crate::closure::closure_set_dynamic_prop(constructor_raw, "prototype", prototype);
-    }
-    if INSPECTOR_PROTOTYPES.with(|prototypes| prototypes.borrow().contains(&prototype.to_bits())) {
-        return prototype;
-    }
+/// Both export paths attach once, after linking the canonical parent.
+pub(crate) fn install_session_prototype(prototype: f64, promise_mode: bool) {
+    let _stable = crate::gc::GcSuppressScope::new();
     if let Some(proto) = object_ptr_from_value(prototype) {
-        set_field(proto, "constructor", constructor);
         if promise_mode {
-            let callback_constructor =
-                crate::object::bound_native_callable_export_value("inspector", "Session");
-            let callback_prototype = install_session_prototype(callback_constructor, false);
-            crate::closure::closure_set_static_prototype(
-                constructor_raw,
-                callback_constructor.to_bits(),
-            );
-            crate::object::prototype_chain::object_set_static_prototype(
-                proto as usize,
-                callback_prototype.to_bits(),
-            );
             set_field(
                 proto,
                 "post",
@@ -1507,12 +1482,12 @@ pub(crate) fn install_session_prototype(constructor: f64, promise_mode: bool) ->
                     crate::fn_info!(#[realm("node:inspector.Session.prototype.connectToMainThread", constructible = true)] export crate::node_inspector::session_connect_main_thunk, 0; with_declared(0)),
                 ),
                 (
-                    "disconnect",
-                    crate::fn_info!(#[realm("node:inspector.Session.prototype.disconnect", constructible = true, effects = { returns(prim(undefined)) })] export crate::node_inspector::session_disconnect_thunk, 0; with_declared(0)),
-                ),
-                (
                     "post",
                     crate::fn_info!(#[realm("node:inspector.Session.prototype.post", constructible = true, effects = { coerce(arg(1), Json); calls(arg(1), this = prim(undefined), args = [fresh(Error.prototype) | prim(null), json | prim(undefined)]); calls(arg(2), this = prim(undefined), args = [fresh(Error.prototype) | prim(null), json | prim(undefined)]); stores(fresh); returns(prim(undefined)) })] export crate::node_inspector::session_post_thunk, 3; with_declared(3)),
+                ),
+                (
+                    "disconnect",
+                    crate::fn_info!(#[realm("node:inspector.Session.prototype.disconnect", constructible = true, effects = { returns(prim(undefined)) })] export crate::node_inspector::session_disconnect_thunk, 0; with_declared(0)),
                 ),
             ] {
                 set_field(proto, method, fn_value(func, method));
@@ -1522,41 +1497,19 @@ pub(crate) fn install_session_prototype(constructor: f64, promise_mode: bool) ->
                     crate::object::PropertyAttrs::new(true, false, true),
                 );
             }
-            // The export declaration owns EventEmitter and its statics: a
-            // program that imports only node:inspector never installs the
-            // events attach hook the bound path would decorate through.
-            let emitter = crate::node_stream::event_emitter_constructor_value("EventEmitter");
-            let emitter_proto =
-                crate::closure::closure_get_dynamic_prop(raw_ptr_from_value(emitter), "prototype");
-            if emitter_proto.to_bits() != TAG_UNDEFINED {
-                crate::object::prototype_chain::object_set_static_prototype(
-                    proto as usize,
-                    emitter_proto.to_bits(),
-                );
-            }
         }
     }
-    INSPECTOR_PROTOTYPES.with(|prototypes| {
-        let mut prototypes = prototypes.borrow_mut();
-        if !prototypes.contains(&prototype.to_bits()) {
-            prototypes.push(prototype.to_bits());
-        }
-    });
-    prototype
 }
 
 fn session_new(promise_mode: bool) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(object_value(js_object_alloc(0, 8)));
-    let constructor = crate::object::bound_native_callable_export_value(
-        if promise_mode {
-            "inspector/promises"
-        } else {
-            "inspector"
-        },
-        "Session",
-    );
-    let prototype = install_session_prototype(constructor, promise_mode);
+    let constructor = if promise_mode {
+        crate::object::native_module::inspector_promises_session_export(0)
+    } else {
+        crate::object::native_module::inspector_session_export(0)
+    };
+    let prototype = crate::object::js_function_prototype_value_for_read(constructor);
     let value_now = value.get_nanbox_f64();
     if let Some(obj) = object_ptr_from_value(value_now) {
         crate::object::prototype_chain::object_set_static_prototype(

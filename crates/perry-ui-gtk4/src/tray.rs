@@ -48,15 +48,14 @@
 #![cfg(target_os = "linux")]
 
 use crate::background;
-use crate::menu::{snapshot_menu, MenuItemSnapshot};
+use gtk4::glib;
 use ksni::menu::{StandardItem, SubMenu};
 use ksni::{Handle, MenuItem, ToolTip, TrayMethods};
+use perry_ui::callback::Callback;
+use perry_ui::menu::{self, Action, Item, Shortcut};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
 
 /// Extract a &str from a *const StringHeader pointer. Mirrors menu.rs.
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -74,11 +73,11 @@ struct TrayState {
     icon_path: String,
     /// Tooltip text shown on hover.
     tooltip: String,
-    /// Handle of the attached menu (in `menu.rs` MENUS storage), or 0
+    /// Handle of the attached menu (in `perry_ui::menu`), or 0
     /// for "no menu — just use onClick".
     menu_handle: i64,
-    /// JS click callback (NaN-boxed f64), or 0.0 for "no callback".
-    on_click: f64,
+    /// The handle of the tray, which is its key in `CLICKS`.
+    handle: i64,
 }
 
 /// The KSNI tray implementation. Reads from `state` on every property
@@ -156,30 +155,22 @@ impl ksni::Tray for PerryTray {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        // Left-click: dispatch the JS callback on the GTK main thread.
-        let cb = match self.state.lock() {
-            Ok(s) => s.on_click,
-            Err(_) => return,
-        };
-        if cb == 0.0 {
-            return;
+        if let Ok(state) = self.state.lock() {
+            let handle = state.handle;
+            glib::idle_add_once(move || clicked(handle));
         }
-        invoke_callback_on_main(cb);
     }
 }
 
-/// Schedule `js_closure_call0(callback_ptr)` on the GTK main loop. Safe
-/// to call from any thread; the call site is the KSNI executor thread.
-fn invoke_callback_on_main(callback: f64) {
-    use gtk4::glib;
-    glib::idle_add_once(move || {
-        let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-        if !ptr.is_null() {
-            unsafe {
-                js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-    });
+thread_local! {
+    /// The click callback of each tray, on the main thread.
+    static CLICKS: RefCell<HashMap<i64, Callback>> = RefCell::default();
+}
+
+fn clicked(tray: i64) {
+    if let Some(callback) = CLICKS.with_borrow(|clicks| clicks.get(&tray).cloned()) {
+        callback.run();
+    }
 }
 
 /// Convert an on-disk PNG/JPEG/etc. to KSNI's ARGB32-network-order
@@ -190,7 +181,7 @@ fn invoke_callback_on_main(callback: f64) {
 /// KSNI / SNI wants ARGB32 in network byte order: bytes laid out as
 /// `[A, R, G, B, A, R, G, B, …]` — most-significant byte first.
 fn load_icon_argb32(path: &str) -> Option<ksni::Icon> {
-    let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+    let pixbuf = gtk4::gdk_pixbuf::Pixbuf::from_file(perry_ui::assets::resolve(path)).ok()?;
     let width = pixbuf.width();
     let height = pixbuf.height();
     if width <= 0 || height <= 0 {
@@ -245,79 +236,42 @@ fn load_icon_argb32(path: &str) -> Option<ksni::Icon> {
     })
 }
 
-/// Recursively convert Perry's stored menu (`menu.rs` MENUS) into a
-/// KSNI menu tree. Each item's `activate` Box closure captures the
-/// JS callback pointer and dispatches on the GTK main thread.
+/// `ksni` calls this on its own thread, and the callbacks run on the main one.
 fn build_ksni_menu(menu_handle: i64) -> Vec<MenuItem<PerryTray>> {
-    let entries = snapshot_menu(menu_handle);
-    let mut out: Vec<MenuItem<PerryTray>> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        match entry {
-            MenuItemSnapshot::Item {
-                title,
-                callback,
-                shortcut,
-            } => {
-                let shortcut_vec = shortcut
-                    .as_deref()
-                    .map(parse_shortcut_for_ksni)
-                    .unwrap_or_default();
-                out.push(
-                    StandardItem {
-                        label: title,
-                        shortcut: shortcut_vec,
-                        activate: Box::new(move |_tray: &mut PerryTray| {
-                            invoke_callback_on_main(callback);
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-            }
-            MenuItemSnapshot::Separator => {
-                out.push(MenuItem::Separator);
-            }
-            MenuItemSnapshot::Submenu {
-                title,
-                submenu_handle,
-            } => {
-                let sub = build_ksni_menu(submenu_handle);
-                out.push(
-                    SubMenu {
-                        label: title,
-                        submenu: sub,
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-            }
+    let item = |item| match item {
+        Item::Action(Action {
+            id,
+            title,
+            shortcut,
+        }) => StandardItem {
+            label: title,
+            shortcut: shortcut.iter().map(chord).collect(),
+            activate: Box::new(move |_| {
+                glib::idle_add_once(move || menu::run(id));
+            }),
+            ..Default::default()
         }
-    }
-    out
+        .into(),
+        Item::Separator => MenuItem::Separator,
+        Item::Submenu { title, menu } => SubMenu {
+            label: title,
+            submenu: build_ksni_menu(menu),
+            ..Default::default()
+        }
+        .into(),
+    };
+    menu::items(menu_handle).into_iter().map(item).collect()
 }
 
-/// Convert a Perry shortcut string ("Cmd+S", "Shift+Alt+P") into KSNI's
-/// `Vec<Vec<String>>` shape. KSNI wants modifier names "Control" /
-/// "Alt" / "Shift" / "Super". We map "cmd"/"command"/"ctrl" → "Control"
-/// (matches `shortcut_to_gtk_accel` semantics in menu.rs).
-fn parse_shortcut_for_ksni(s: &str) -> Vec<Vec<String>> {
-    if s.is_empty() {
-        return Vec::new();
-    }
-    let mut chord: Vec<String> = Vec::new();
-    for part in s.split('+') {
-        let trimmed = part.trim();
-        let lower = trimmed.to_lowercase();
-        let mapped = match lower.as_str() {
-            "cmd" | "command" | "ctrl" | "control" => "Control".to_string(),
-            "shift" => "Shift".to_string(),
-            "option" | "alt" => "Alt".to_string(),
-            "super" | "meta" | "win" => "Super".to_string(),
-            _ => trimmed.to_uppercase(),
-        };
-        chord.push(mapped);
-    }
-    vec![chord]
+/// The names of the keys in `com.canonical.dbusmenu`.
+fn chord(shortcut: &Shortcut) -> Vec<String> {
+    let modifiers = shortcut.modifiers("Control", "Alt", "Shift");
+    let key = shortcut.key.to_uppercase();
+    modifiers
+        .into_iter()
+        .map(String::from)
+        .chain([key])
+        .collect()
 }
 
 /// Per-tray live handle — the ksni::Handle drives DBus updates, and
@@ -333,16 +287,6 @@ struct TrayHandle {
 fn trays() -> &'static Mutex<Vec<Option<TrayHandle>>> {
     static TRAYS: OnceLock<Mutex<Vec<Option<TrayHandle>>>> = OnceLock::new();
     TRAYS.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-pub(crate) fn scan_gtk4_tray_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    if let Ok(mut trays) = trays().lock() {
-        for tray in trays.iter_mut().flatten() {
-            if let Ok(mut state) = tray.state.lock() {
-                visitor.visit_nanbox_f64_slot(&mut state.on_click);
-            }
-        }
-    }
 }
 
 /// `trayCreate(iconPath)` — start a KSNI service, return a 1-based
@@ -363,7 +307,7 @@ pub fn create(icon_path_ptr: *const u8) -> i64 {
         icon_path,
         tooltip: String::new(),
         menu_handle: 0,
-        on_click: 0.0,
+        handle: idx as i64,
     }));
 
     let tray = PerryTray {
@@ -451,6 +395,7 @@ pub fn set_tooltip(handle: i64, tooltip_ptr: *const u8) {
 }
 
 pub fn attach_menu(tray_handle: i64, menu_handle: i64) {
+    crate::menu::follow_changes();
     with_tray(tray_handle, |tray| {
         if let Ok(mut s) = tray.state.lock() {
             s.menu_handle = menu_handle;
@@ -460,15 +405,28 @@ pub fn attach_menu(tray_handle: i64, menu_handle: i64) {
 }
 
 pub fn on_click(tray_handle: i64, callback: f64) {
-    with_tray(tray_handle, |tray| {
-        if let Ok(mut s) = tray.state.lock() {
-            s.on_click = callback;
-        }
-        // No DBus refresh needed — `activate` callback is internal.
+    with_tray(tray_handle, |_| {
+        let callback = Callback::new(callback);
+        CLICKS.with_borrow_mut(|clicks| clicks.insert(tray_handle, callback));
     });
 }
 
+/// Tell the system that the attached menus changed.
+pub(crate) fn refresh_menus() {
+    for tray in trays()
+        .lock()
+        .expect("tray registry poisoned")
+        .iter()
+        .flatten()
+    {
+        if tray.state.lock().is_ok_and(|state| state.menu_handle > 0) {
+            refresh(&tray.ksni_handle);
+        }
+    }
+}
+
 pub fn destroy(handle: i64) {
+    CLICKS.with_borrow_mut(|clicks| clicks.remove(&handle));
     let idx = (handle - 1) as usize;
     let removed = {
         let mut t = trays().lock().expect("tray registry poisoned");

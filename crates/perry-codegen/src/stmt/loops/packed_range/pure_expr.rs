@@ -2,7 +2,11 @@
 
 use super::*;
 
-/// Effect-free expression walk: tracked `a[i ± c]` reads, locals, literals and
+/// Structural expression walk: which windows of which arrays the body reads.
+/// It does NOT prove that the body runs no program code (a local may hold an
+/// object with a `valueOf`); every caller also asks [`clone_body`].
+///
+/// Admitted: tracked `a[i ± c]` reads, locals, literals and
 /// pure arithmetic/Math only. Any store, call, update, closure, or index read
 /// with an unrecognized receiver/index shape bails the whole match.
 /// `allow_static` (dense mode) additionally admits reads whose index carries a
@@ -75,8 +79,7 @@ pub(in crate::stmt) fn packed_f64_range_loop_pure_expr_collect(
         | Expr::Undefined => true,
         // A read of a field of `this`: effect-free only on a raw-f64 lane,
         // which every caller that admits it also proves through
-        // `masked_window_expression_proof` (dense mode) — and the clone's
-        // call-free scan discards any copy where it lowered to a call.
+        // `clone_body::expression_proof`.
         Expr::PropertyGet { object, .. } if matches!(object.as_ref(), Expr::This) => true,
         Expr::Binary { left, right, .. }
         | Expr::Compare { left, right, .. }

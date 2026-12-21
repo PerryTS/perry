@@ -42,16 +42,6 @@ per_test_global! {
     static SLOTS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 }
 
-/// GC root scanner — emits every slot value so heap-allocated JS
-/// arrays/objects/strings stashed via `state.set(...)` stay reachable
-/// across collections. Same rationale as `hooks::scan_hook_slot_roots`.
-/// Pre-fix only numeric-state demos worked; storing an array reference
-/// then triggering allocation freed it (#679 follow-up).
-pub fn scan_state_slot_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_state_slot_roots_mut(&mut visitor);
-}
-
 pub fn scan_state_slot_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     let mut s = crate::gc::lock_gc_root_registry(&SLOTS);
     for bits in s.iter_mut() {

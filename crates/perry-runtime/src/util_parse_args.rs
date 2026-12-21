@@ -10,12 +10,19 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::object::layout_desc::StaticAtom;
+use crate::object::runtime_layouts::{
+    parse_args_slot as slot, PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS,
+    PARSE_ARGS_ATOM_ARGS, PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE,
+    PARSE_ARGS_ATOM_OPTIONS, PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS,
+    PARSE_ARGS_ATOM_TYPE,
+};
 use crate::object::{
     js_object_alloc, js_object_get_field_by_name_f64, js_object_keys, js_object_set_field_by_name,
     ObjectHeader,
 };
 use crate::string::{js_string_from_bytes, js_string_materialize_to_heap, StringHeader};
-use crate::value::{JSValue, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_FALSE, TAG_HOLE, TAG_TRUE, TAG_UNDEFINED};
 
 const TAG_UNDEFINED_F64: f64 = f64::from_bits(TAG_UNDEFINED);
 
@@ -88,17 +95,19 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let config = scope.root_nanbox_f64(config_value);
 
-    let strict = get_bool_prop(&config, b"strict").unwrap_or(true);
-    let allow_positionals = get_bool_prop(&config, b"allowPositionals").unwrap_or(!strict);
-    let allow_negative = get_bool_prop(&config, b"allowNegative").unwrap_or(false);
-    let return_tokens = get_bool_prop(&config, b"tokens").unwrap_or(false);
+    let strict = get_bool_prop(&config, &PARSE_ARGS_ATOM_STRICT).unwrap_or(true);
+    let allow_positionals =
+        get_bool_prop(&config, &PARSE_ARGS_ATOM_ALLOW_POSITIONALS).unwrap_or(!strict);
+    let allow_negative = get_bool_prop(&config, &PARSE_ARGS_ATOM_ALLOW_NEGATIVE).unwrap_or(false);
+    let return_tokens = get_bool_prop(&config, &PARSE_ARGS_ATOM_TOKENS).unwrap_or(false);
 
-    let args_value = scope.root_nanbox_f64(get_prop(&config, b"args"));
+    let args_value = scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_ARGS)));
     let args = args_from_value(&scope, &args_value);
-    let options = scope.root_nanbox_f64(get_prop(&config, b"options"));
+    let options =
+        scope.root_nanbox_f64(get_prop(&config, Name::Atom(&PARSE_ARGS_ATOM_OPTIONS)));
     let specs = specs_from_value(&scope, &options);
 
-    let values = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
+    let values = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto_ordinary(0));
     let positionals = scope.root_raw_mut_ptr(js_array_alloc(0));
     let tokens = return_tokens.then(|| scope.root_raw_mut_ptr(js_array_alloc(0)));
     let tokens = tokens.as_ref();
@@ -185,17 +194,20 @@ pub extern "C" fn js_util_parse_args(config_value: f64) -> f64 {
 
     apply_defaults(&values, &specs);
 
-    let result = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
-    let field = scope.root_nanbox_f64(boxed_ptr(values.get_raw_const_ptr::<u8>()));
-    set_prop(&result, Name::Fixed(b"values"), &field);
-    field.set_nanbox_f64(boxed_ptr(positionals.get_raw_const_ptr::<u8>()));
-    set_prop(&result, Name::Fixed(b"positionals"), &field);
-    if let Some(tokens) = tokens {
-        field.set_nanbox_f64(boxed_ptr(tokens.get_raw_const_ptr::<u8>()));
-        set_prop(&result, Name::Fixed(b"tokens"), &field);
-    }
-
-    boxed_ptr(result.get_raw_const_ptr::<u8>())
+    // Node's `{ values, positionals }`, with `tokens` last when asked for, born
+    // on its declared layout: the hole in the optional `tokens` slot leaves
+    // that key absent. The builder's cells are rooted across the birth.
+    crate::object::runtime_layouts::runtime_record!(result, PARSE_ARGS_RESULT);
+    result.set(slot::VALUES, JSValue::pointer(values.get_raw_const_ptr::<u8>()));
+    result.set(slot::POSITIONALS, JSValue::pointer(positionals.get_raw_const_ptr::<u8>()));
+    result.set(
+        slot::TOKENS,
+        match tokens {
+            Some(tokens) => JSValue::pointer(tokens.get_raw_const_ptr::<u8>()),
+            None => JSValue::from_bits(TAG_HOLE),
+        },
+    );
+    boxed_ptr(result.finish() as *const u8)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -550,6 +562,15 @@ impl Field {
             Field::Default => b"default",
         }
     }
+
+    fn atom(self) -> &'static StaticAtom {
+        match self {
+            Field::Type => &PARSE_ARGS_ATOM_TYPE,
+            Field::Short => &PARSE_ARGS_ATOM_SHORT,
+            Field::Multiple => &PARSE_ARGS_ATOM_MULTIPLE,
+            Field::Default => &PARSE_ARGS_ATOM_DEFAULT,
+        }
+    }
 }
 
 /// The four own fields parseArgs reads from one option descriptor. When the
@@ -606,10 +627,10 @@ impl<'s> DescFields<'s> {
             return (self.present.get() & (1 << field as u8) != 0)
                 .then(|| self.slots[field as usize].get_nanbox_f64());
         }
-        if !has_own(|| object_ptr(desc.get_nanbox_f64()), Name::Fixed(field.name())) {
+        if !has_own(|| object_ptr(desc.get_nanbox_f64()), Name::Atom(field.atom())) {
             return None;
         }
-        Some(get_prop(desc, field.name()))
+        Some(get_prop(desc, Name::Atom(field.atom())))
     }
 }
 
@@ -767,10 +788,12 @@ fn apply_defaults(values: &RuntimeHandle<'_>, specs: &ParseSpecs<'_>) {
     }
 }
 
-/// A property name: a name spelled in this file is its property atom
+/// A property name: a config or descriptor name is its image atom (never
+/// minted); a token key spelled in this file is its property atom
 /// (`static_key_atom`, R-PA-ATOM-KEYS); a user option name is born per use.
 #[derive(Clone, Copy)]
 enum Name<'a> {
+    Atom(&'static StaticAtom),
     Fixed(&'static [u8]),
     User(&'a str),
 }
@@ -780,22 +803,24 @@ impl Name<'_> {
     /// read the object and the value from their handles after this.
     fn key(self) -> *mut StringHeader {
         match self {
+            // SAFETY: an image atom's string is immutable image data.
+            Name::Atom(atom) => unsafe { crate::string::property_atom(atom.string) as *mut StringHeader },
             Name::Fixed(name) => crate::string::static_key_atom(name),
             Name::User(name) => js_string_from_bytes(name.as_ptr(), name.len() as u32),
         }
     }
 }
 
-fn get_prop(obj: &RuntimeHandle<'_>, name: &'static [u8]) -> f64 {
-    let key = Name::Fixed(name).key();
+fn get_prop(obj: &RuntimeHandle<'_>, name: Name<'_>) -> f64 {
+    let key = name.key();
     let Some(obj) = object_ptr(obj.get_nanbox_f64()) else {
         return TAG_UNDEFINED_F64;
     };
     js_object_get_field_by_name_f64(obj, key)
 }
 
-fn get_bool_prop(obj: &RuntimeHandle<'_>, name: &'static [u8]) -> Option<bool> {
-    match get_prop(obj, name).to_bits() {
+fn get_bool_prop(obj: &RuntimeHandle<'_>, atom: &'static StaticAtom) -> Option<bool> {
+    match get_prop(obj, Name::Atom(atom)).to_bits() {
         TAG_TRUE => Some(true),
         TAG_FALSE => Some(false),
         _ => None,

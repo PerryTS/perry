@@ -1,0 +1,1 @@
+Adds `scripts/asan_runtime_tests.sh`, which runs the `perry-runtime` unit tests under AddressSanitizer on a developer machine, and fixes four test fixtures that read memory they did not own. Shipped builds behave the same.

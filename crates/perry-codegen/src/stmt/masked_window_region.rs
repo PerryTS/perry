@@ -401,6 +401,34 @@ fn region_store_operand_collect(
     }
 }
 
+/// The first statement that the copy's question
+/// ([`super::loops::statements_are_proven`]) refuses, with `eligible` and the
+/// arrays an enclosing copy's guard has already tested.
+fn first_unproven_statement(
+    ctx: &FnCtx<'_>,
+    stmts: &[Stmt],
+    eligible: &std::collections::HashSet<u32>,
+) -> Option<usize> {
+    let arrays: std::collections::BTreeSet<u32> = eligible
+        .iter()
+        .copied()
+        .chain(
+            ctx.receiver_descriptors
+                .masked_window_array_facts()
+                .map(|fact| fact.array_local_id),
+        )
+        .collect();
+    let scope = super::loops::CloneScope {
+        arrays: &arrays,
+        counter: None,
+        length_of: &[],
+        numbers: &Default::default(),
+    };
+    stmts.iter().position(|stmt| {
+        !super::loops::statements_are_proven(ctx, std::slice::from_ref(stmt), &scope)
+    })
+}
+
 /// Match a masked-window region starting at `stmts[0]`. Returns `None` when
 /// the run is too short, tracks no eligible array, or carries fewer than
 /// [`REGION_MIN_TRACKED_READS`] tracked reads.
@@ -581,6 +609,14 @@ pub(super) fn try_match_masked_window_region(
     }
     let eligible: std::collections::HashSet<u32> =
         arrays.iter().map(|array| array.array_id).collect();
+    // The walk above took every indexed local for a tested array. The region
+    // tests the ones kept; another read (an array of objects, a rebound local)
+    // is an ordinary access whose value may run program code when it is
+    // converted, so the region ends before the first such statement.
+    if let Some(unproven) = first_unproven_statement(ctx, &stmts[..len], &eligible) {
+        super::loops::trace_unproven_region(ctx);
+        return try_match_masked_window_region(ctx, &stmts[..unproven]);
+    }
     let mut reads = 0usize;
     for stmt in &stmts[..len] {
         if let Stmt::Expr(expr) = stmt {
@@ -867,6 +903,10 @@ fn lower_region_copy(
 
 /// Emit the versioned region: TA probe chain → `ta_i32` fast copy, plain
 /// dense-window guard chain → `plain_f64` fast copy, else the slow copy.
+///
+/// A fast copy behind a test is entered only when its emitted calls are leaves
+/// ([`super::loops::enter_only_if_leaf`]). The copy over proven views has no
+/// test to outlive: that storage never moves and its length is fixed.
 pub(super) fn lower_masked_window_region(
     ctx: &mut FnCtx<'_>,
     region_stmts: &[Stmt],
@@ -921,7 +961,7 @@ pub(super) fn lower_masked_window_region(
     let ta_pre_idx = ctx.new_block("masked_region.ta_i32.preheader");
     let try_plain_idx = ctx.new_block("masked_region.try_plain");
     let plain_pre_idx = ctx.new_block("masked_region.plain_f64.preheader");
-    let slow_pre_idx = ctx.new_block("masked_region.slow");
+    let slow_pre_idx = ctx.new_cold_block("masked_region.slow");
     let merge_idx = ctx.new_block("masked_region.merge");
     let ta_pre_label = ctx.block_label(ta_pre_idx);
     let try_plain_label = ctx.block_label(try_plain_idx);
@@ -1022,19 +1062,23 @@ pub(super) fn lower_masked_window_region(
             });
     }
     let privatize = ctx.try_depth == 0;
-    lower_region_copy(
-        ctx,
-        region_stmts,
-        base_idx,
-        emit_shadow_clears,
-        &region.refinements,
-        ta_scope_id,
-        privatize,
-        // ta_i32 copy: masked reads are native i32, so bind region-scoped i32
-        // shadow slots and keep the whole bit-mixing chain out of the ToInt32
-        // towers (#6794 follow-up (a)).
-        true,
-    )?;
+    let copy = super::loops::begin_straight_copy(ctx, "masked_region.ta_i32.body");
+    super::loops::lower_checked_copy(ctx, |ctx| {
+        lower_region_copy(
+            ctx,
+            region_stmts,
+            base_idx,
+            emit_shadow_clears,
+            &region.refinements,
+            ta_scope_id,
+            privatize,
+            // ta_i32 copy: masked reads are native i32, so bind region-scoped i32
+            // shadow slots and keep the whole bit-mixing chain out of the ToInt32
+            // towers (#6794 follow-up (a)).
+            true,
+        )
+    })?;
+    super::loops::enter_only_if_leaf(ctx, copy, "region_ta", base_idx as u32, &slow_pre_label);
     ctx.receiver_descriptors.dematerialize_scope(ta_scope_id);
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);
@@ -1057,18 +1101,22 @@ pub(super) fn lower_masked_window_region(
                 elem: MaskedWindowElem::PlainF64,
             });
     }
-    lower_region_copy(
-        ctx,
-        region_stmts,
-        base_idx,
-        emit_shadow_clears,
-        &region.refinements,
-        plain_scope_id,
-        privatize,
-        // plain_f64 copy: masked reads are f64, so an i32 shadow slot would be
-        // maintained by no write — keep the ordinary Number lowering here.
-        false,
-    )?;
+    let copy = super::loops::begin_straight_copy(ctx, "masked_region.plain_f64.body");
+    super::loops::lower_checked_copy(ctx, |ctx| {
+        lower_region_copy(
+            ctx,
+            region_stmts,
+            base_idx,
+            emit_shadow_clears,
+            &region.refinements,
+            plain_scope_id,
+            privatize,
+            // plain_f64 copy: masked reads are f64, so an i32 shadow slot would be
+            // maintained by no write — keep the ordinary Number lowering here.
+            false,
+        )
+    })?;
+    super::loops::enter_only_if_leaf(ctx, copy, "region", base_idx as u32, &slow_pre_label);
     ctx.receiver_descriptors.dematerialize_scope(plain_scope_id);
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);

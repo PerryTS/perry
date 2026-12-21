@@ -568,13 +568,17 @@ unsafe extern "C" fn attempt_tick(closure: *const RawClosureHeader, _: JsThis) -
                     perry_ffi::closure_capture_f64(closure, 4),
                 ],
             );
+            if is_current(owner.get(), token.get()) {
+                tl::issue_submitted();
+            }
         }
         undefined()
     }
 }
 
-/// An IP host's attempt, reported on the next tick as Node's `internalConnect`
-/// runs there, and only while that connect is still pending.
+/// An IP host's attempt, reported and issued on the next tick as Node's
+/// `internalConnect` runs there, and only while that connect is still pending:
+/// a socket destroyed in the tick that created it never reaches the peer.
 pub(crate) fn queue_attempt(owner: f64, address: &str, port: f64, family: i32) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);

@@ -21,10 +21,10 @@ mod store;
 mod template;
 pub(crate) use absence::chain_absent;
 use absence::{
-    absent_key, array_absent, beside_prims, builtin_protos_unwritten, class_absent,
-    instance_absent, json_chain_array, json_own_or_absent, json_relink_closed, key_unwritten,
-    native_arm, native_own_free, not_unit_why, object_proto_member, object_proto_unwritten,
-    own_data_or_absent, own_data_or_absent_tok, prim_absent,
+    absent_key, array_absent, beside_prims, builtin_protos_unwritten, builtin_protos_unwritten_for,
+    class_absent, instance_absent, json_chain_array, json_own_or_absent, json_relink_closed,
+    key_unwritten, native_arm, native_own_free, not_unit_why, object_proto_member,
+    object_proto_unwritten, own_data_or_absent, own_data_or_absent_tok, prim_absent,
 };
 pub(crate) use callee::namespace_callee;
 use callee::{body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export};
@@ -42,19 +42,22 @@ pub(crate) use native_member::native_member;
 use pure_read::pure_read;
 use site::{
     accessor_one, accessor_verdict, indexed_length, may_own_data_key, nullish_arms, own_length,
-    site_facts, AccOne,
+    site_facts, typeerror_arms, AccOne,
 };
 pub(crate) use site::{exact_array, why_indexed};
 pub use site::{Access, DispatchObligation, SiteFacts, Verdict};
 use store::judge_store;
-use template::{layout_exit, only_proto_first_writers, private_own_slot, template_facts};
+pub(crate) use template::late_candidates;
+use template::{
+    accessor_exit, layout_exit, only_proto_first_writers, private_own_slot, template_facts,
+};
 pub use template::{FieldFacts, KindFact, TemplateFacts};
 
 use crate::model::*;
 use crate::pts::{FxHashMap, FxHashSet};
 use crate::r#gen::Gen;
 
-pub fn derive(g: &mut Gen) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
+pub(crate) fn derive(g: &mut Gen, laps: &mut crate::laps::Laps) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
     let m = &mut g.m;
     // A program-wide kill only for what the compiled program itself does:
     // an accessor it installs on `Object.prototype` (E23, any key). Dynamic
@@ -85,7 +88,9 @@ pub fn derive(g: &mut Gen) -> (Vec<TemplateFacts>, Vec<SiteFacts>) {
         let tf = template_facts(m, tm, &global, &objproto_hard);
         out.push(tf);
     }
+    laps.lap("templates");
     let sites = site_facts(g, &out);
+    laps.lap("sites");
     let foreign = &g.m.foreign;
     out.retain(|t| !foreign.contains_key(&t.id));
     (out, sites)

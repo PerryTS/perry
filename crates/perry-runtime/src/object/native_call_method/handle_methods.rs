@@ -80,6 +80,16 @@ unsafe fn dispatch_handle_own_method(
     ))
 }
 
+/// Whether `handle_id` is a `perry/ui` window or state that has no method `method_name`.
+/// Their methods can answer `undefined`, so the result of the call cannot tell.
+unsafe fn is_missing_ui_method(handle_id: usize, method_name: &str) -> bool {
+    crate::value::addr_class::is_ui_object_band(handle_id)
+        && crate::object::handle_property_dispatch().is_some_and(|read| {
+            read(handle_id as i64, method_name.as_ptr(), method_name.len()).to_bits()
+                == crate::value::TAG_UNDEFINED
+        })
+}
+
 /// The native method `method_name` of the handle `raw_ptr` (the method its
 /// prototype supplies), never an own property of the handle.
 unsafe fn dispatch_handle_native_method(
@@ -112,6 +122,14 @@ unsafe fn dispatch_handle_native_method(
                 dispatch_handle_proto_method(raw_ptr, object, method_name, args_ptr, args_len)
             {
                 return v;
+            }
+            if is_missing_ui_method(raw_ptr, method_name) {
+                crate::error::js_throw_type_error_not_a_function(
+                    std::ptr::null(),
+                    0,
+                    method_name.as_ptr(),
+                    method_name.len(),
+                );
             }
         }
         return r;
@@ -161,8 +179,7 @@ pub(super) unsafe fn dispatch_handle(
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
+    callee_text: *const std::ffi::c_char,
     args_ptr: *const f64,
     args_len: usize,
 ) -> Option<f64> {
@@ -170,7 +187,6 @@ pub(super) unsafe fn dispatch_handle(
     let raw_bits = object.to_bits();
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
     let _ = (root_scope, object_handle, &refreshed_args, raw_bits, jsval);
-    let _ = (method_name_ptr, method_name_len);
     // Check if this is a handle-based object (small integer, not a real heap pointer)
     // Handles are used by Fastify and other native modules that store
     // objects in a registry and use integer IDs to reference them.
@@ -243,7 +259,8 @@ pub(super) unsafe fn dispatch_handle(
         // Issues #2797 / #2798 / #2799.
         if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some() {
             let ta = raw_ptr as *mut crate::typedarray_hook_slots::TypedArrayHeader;
-            if let Some(r) = dispatch_typed_array_method(ta, method_name, args_ptr, args_len) {
+            let call_args = crate::gc::RootedArgs::of(arg_handles);
+            if let Some(r) = dispatch_typed_array_method(ta, method_name, call_args) {
                 return Some(r);
             }
             if typed_array_lacks_array_method(method_name) {
@@ -1033,19 +1050,20 @@ pub(super) unsafe fn dispatch_handle(
                                 obj as *const _,
                                 slot,
                             );
-                            // Optional layout holes are absent, so keep looking
-                            // on the prototype. Preserve the existing boxed and
-                            // legacy raw-closure bridge for present fields.
+                            // A hole falls through to the prototype. For a present
+                            // field, preserve the caller's name on the same error
+                            // path as a computed key. Rebox legacy bare closures
+                            // before testing callability.
                             if field_val.bits() != crate::value::TAG_HOLE {
-                                let result = crate::closure::native_call_value_this(
-                                    f64::from_bits(field_val.bits()),
-                                    crate::closure::JsThis::from_f64(
-                                        object_handle.get_nanbox_f64(),
-                                    ),
+                                let field =
+                                    canonicalize_bare_gc_receiver(f64::from_bits(field_val.bits()));
+                                return Some(call_field_this(
+                                    field,
+                                    object_handle.get_nanbox_f64(),
                                     args_ptr,
                                     args_len,
-                                );
-                                return Some(result);
+                                    callee_text,
+                                ));
                             }
                         }
                     }

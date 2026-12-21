@@ -14,22 +14,11 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
     }
 
     // Get the main window's windowNumber for CGWindowListCreateImage
-    // Check APPS first (main app window), then WINDOWS (multi-window)
-    let window_id: u32 = crate::app::APPS.with(|a| {
-        let apps = a.borrow();
-        if !apps.is_empty() {
-            let num: isize = unsafe { msg_send![&*apps[0].window, windowNumber] };
-            return num as u32;
-        }
-        crate::app::WINDOWS.with(|w| {
-            let windows = w.borrow();
-            if windows.is_empty() {
-                return 0u32;
-            }
-            let num: isize = unsafe { msg_send![&*windows[0].window, windowNumber] };
-            num as u32
-        })
-    });
+    // The main app window first, then the first of the others
+    let window_id = crate::app::main_window()
+        .map(|window| window.windowNumber())
+        .or_else(crate::window::first_window_number)
+        .unwrap_or(0) as u32;
 
     if window_id == 0 {
         return std::ptr::null_mut();

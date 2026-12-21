@@ -69,6 +69,7 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
 
             await button("Run").click();
             await printed("tool run\n");
+            assert.equal(await exact("Twice").count(), 0);
         });
 
         test("window", async t => {
@@ -78,6 +79,7 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
             await exact("window body").waitFor();
             await button("Inner").click();
             await printed("tool inner\n");
+            assert.equal(await exact("Replaced").count(), 0);
             await button("read").click();
             await printed("focus lost\nfield=\n");
             await button("hide").click();

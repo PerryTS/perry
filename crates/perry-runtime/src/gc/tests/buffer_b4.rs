@@ -193,10 +193,10 @@ extern "C" fn collect_in_typed_find(
     let valid = build_valid_pointer_set();
     mark_mutable_registered_roots(&valid);
     let owner = JSValue::from_bits(receiver.to_bits()).as_pointer::<u8>() as usize;
-    assert_marked_user_ptr(owner, "findLast receiver across its callback");
-    assert_marked_user_ptr(callback as usize, "findLast callback across its body");
+    assert_marked_user_ptr(owner, "find receiver across its callback");
+    assert_marked_user_ptr(callback as usize, "find callback across its body");
     let candidate = (candidate.to_bits() & crate::value::POINTER_MASK) as usize;
-    assert_marked_user_ptr(candidate, "BigInt findLast candidate across its callback");
+    assert_marked_user_ptr(candidate, "BigInt find candidate across its callback");
     clear_marks();
     clear_mark_seeds();
     let before = gc_total_collection_count();
@@ -327,11 +327,13 @@ fn typed_callback_loops_retain_receiver_callback_and_result() {
 }
 
 #[test]
-fn typed_find_last_retains_receiver_callback_and_bigint_candidate() {
+fn typed_find_retains_receiver_callback_and_bigint_candidate() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
-    for find_index in [false, true] {
+    use crate::typedarray as ta;
+    // Element 1 is the match: the third call is `find`'s missing one.
+    for (method, calls) in [("find", 2), ("findLast", 3), ("findLastIndex", 3)] {
         let (source, callback) = {
             let scope = RuntimeHandleScope::new();
             let source = scope.root_raw_mut_ptr(crate::typedarray::typed_array_alloc(
@@ -346,23 +348,127 @@ fn typed_find_last_retains_receiver_callback_and_bigint_candidate() {
             (source.get_raw_mut_ptr(), callback)
         };
         let before = gc_total_collection_count();
-        if find_index {
-            assert_eq!(
-                crate::typedarray::js_typed_array_find_last_index(source, callback),
-                1.0
-            );
+        if method == "findLastIndex" {
+            assert_eq!(ta::js_typed_array_find_last_index(source, callback), 1.0);
         } else {
-            let value = crate::typedarray::js_typed_array_find_last(source, callback);
+            let value = if method == "find" {
+                ta::js_typed_array_find(source, callback)
+            } else {
+                ta::js_typed_array_find_last(source, callback)
+            };
             assert!(JSValue::from_bits(value.to_bits()).is_bigint());
             let value = (value.to_bits() & crate::value::POINTER_MASK)
                 as *const crate::bigint::BigIntHeader;
             assert_eq!(unsafe { (*value).limbs[0] }, 38);
         }
         assert!(
-            gc_total_collection_count() >= before + 3,
-            "three collecting predicate calls"
+            gc_total_collection_count() >= before + calls,
+            "{method}: every predicate call collects"
         );
     }
+}
+
+extern "C" fn collect_and_keep(
+    _callback: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+    _index: f64,
+    _receiver: f64,
+) -> f64 {
+    // A copying minor retires what no root holds; the BigInts after it reuse the space.
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    for _ in 0..64 {
+        let _ = crate::bigint_hooks::js_bigint_from_u64(u64::MAX);
+    }
+    f64::from_bits(crate::value::TAG_TRUE)
+}
+
+#[test]
+fn typed_filter_keeps_bigint_elements_across_collecting_callbacks() {
+    use crate::typedarray as ta;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _force = ForcedEvacuationTestGuard::on();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let source = ta::typed_array_alloc(ta::KIND_BIGINT64, 32);
+    scope.root_raw_mut_ptr(source);
+    for i in 0..32 {
+        ta::set_bigint_lane_bits(source, i, 37 + i as u64);
+    }
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(collect_and_keep, 3), 0);
+    let kept = ta::js_typed_array_filter(source, callback);
+    let lanes = bytes::no_gc(|scope| {
+        bytes::bytes(bits(kept), scope)
+            .unwrap()
+            .chunks_exact(8)
+            .map(|lane| u64::from_ne_bytes(lane.try_into().unwrap()))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(lanes, (37..69).collect::<Vec<u64>>());
+}
+
+thread_local! {
+    static SET_OPERANDS: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+extern "C" fn collect_in_value_of(
+    _callback: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    clear_marks();
+    clear_mark_seeds();
+    let valid = build_valid_pointer_set();
+    mark_mutable_registered_roots(&valid);
+    let [target, source] = SET_OPERANDS.get();
+    assert_marked_user_ptr(target, "set receiver across an element conversion");
+    assert_marked_user_ptr(source, "set source across an element conversion");
+    clear_marks();
+    clear_mark_seeds();
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    7.0
+}
+
+#[test]
+fn typed_set_retains_receiver_and_source_across_collecting_conversions() {
+    use crate::typedarray as ta;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    register_runtime_handle_root_scanner_for_tests();
+    let (target, source) = {
+        let scope = RuntimeHandleScope::new();
+        let element = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 1));
+        let callback = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(
+            crate::fn_info!(collect_in_value_of, 0),
+            0,
+        ));
+        let key = crate::string::js_string_from_bytes(b"valueOf".as_ptr(), 7);
+        crate::object::js_object_set_field_by_name(
+            element.get_raw_mut_ptr(),
+            key,
+            bits(callback.get_raw_mut_ptr::<u8>()),
+        );
+        let source = scope.root_raw_mut_ptr(crate::array::js_array_alloc(3));
+        for _ in 0..3 {
+            source.set_raw_mut_ptr(crate::array::js_array_push_f64(
+                source.get_raw_mut_ptr(),
+                bits(element.get_raw_mut_ptr::<u8>()),
+            ));
+        }
+        (
+            ta::typed_array_alloc(ta::KIND_FLOAT64, 3),
+            source.get_raw_mut_ptr::<crate::array::ArrayHeader>(),
+        )
+    };
+    SET_OPERANDS.set([target as usize, source as usize]);
+    let before = gc_total_collection_count();
+    ta::js_typed_array_set_from(target, bits(source), 0.0);
+    assert!(
+        gc_total_collection_count() >= before + 3,
+        "three collecting conversions"
+    );
+    let values: Vec<f64> = (0..3).map(|i| ta::js_typed_array_get(target, i)).collect();
+    assert_eq!(values, [7.0; 3]);
 }
 
 #[test]
@@ -611,7 +717,7 @@ fn each_compatible_b4_sabotage_turns_its_witness_red() {
         ),
         (
             "find_receiver_root",
-            "gc::tests::buffer_b4::typed_find_last_retains_receiver_callback_and_bigint_candidate",
+            "gc::tests::buffer_b4::typed_find_retains_receiver_callback_and_bigint_candidate",
         ),
         (
             "typed_loop_root",

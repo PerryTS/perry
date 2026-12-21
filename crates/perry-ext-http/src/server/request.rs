@@ -49,6 +49,10 @@ pub struct IncomingMessage {
     /// before invoking the user handler, so Readable-stream consumers
     /// can drain it on a single tick.
     pub body_bytes: Vec<u8>,
+    /// The body was still arriving when the handler was dispatched: its
+    /// connection pushes the rest as it is decoded, and `body_bytes` stays
+    /// empty.
+    pub(crate) body_open: bool,
     /// True once `'end'` has been emitted (or would have been —
     /// on a 0-listener request, body is implicitly complete).
     pub complete: bool,
@@ -129,6 +133,7 @@ impl IncomingMessage {
             http_version: "1.1".to_string(),
             http2_compat: false,
             body_bytes: body,
+            body_open: false,
             complete: false,
             destroyed: false,
             aborted: false,
@@ -1230,6 +1235,12 @@ pub(crate) fn emit_no_arg_to_listeners(listeners: &[i64]) {
 
 /// Mark the request as closed, abort `req.signal`, and fire `'close'` once.
 pub(crate) fn close_incoming_message(handle: i64) {
+    if let Some(first) = super::request_payload::latch_closed(handle) {
+        if first {
+            super::request_payload::close(handle);
+        }
+        return;
+    }
     if super::request_payload::is_request(handle) {
         match message_mut(handle) {
             Some(im) if !im.close_emitted => im.close_emitted = true,
@@ -1259,7 +1270,8 @@ pub(crate) fn close_incoming_message(handle: i64) {
 /// `new IncomingMessage()` belongs to no exchange and is left alone.
 pub(crate) fn end_server_request(req: f64) {
     let handle = (req.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-    if !message(handle).is_some_and(|im| !im.standalone) {
+    if !super::request_payload::is_lean(handle) && !message(handle).is_some_and(|im| !im.standalone)
+    {
         return;
     }
     close_incoming_message(handle);
@@ -1271,6 +1283,9 @@ pub(crate) fn end_server_request(req: f64) {
 /// only through a word naming it and drops it once none does (Node keeps
 /// `req` usable for as long as it is held).
 pub(crate) fn retire_incoming_message(handle: i64) {
+    if super::request_payload::is_lean(handle) {
+        return;
+    }
     if super::request_payload::is_request(handle) {
         // node's fields live on the object; only the native buffers go.
         if let Some(im) = message_mut(handle) {
@@ -1338,6 +1353,9 @@ pub(crate) fn alloc_incoming_message(im: IncomingMessage) -> i64 {
 /// does not currently share the transport's exact byte counter, so this is a
 /// deliberate nonzero approximation rather than Node's precise total.
 pub(crate) fn mark_connection_written(handle: i64) {
+    if super::request_payload::is_lean(handle) {
+        return;
+    }
     if let Some(message) = message_mut(handle) {
         message.connection_bytes_written = message.connection_bytes_written.max(1);
     }

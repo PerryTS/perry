@@ -703,6 +703,9 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
             let key_value = super::super::js_to_property_key(key_value);
             (f64::from_bits(obj_handle.get_nanbox_u64()), key_value)
         };
+        // The tag view is the receiver's address too: the string arm below keeps
+        // it when the key is already a string.
+        let obj_jv = crate::JSValue::from_bits(obj_value.to_bits());
 
         // A plain object's index keys live in its elements store, where every
         // present element is an enumerable own property.

@@ -8,23 +8,25 @@ pub mod audio_playback;
 mod background;
 pub mod camera;
 pub mod clipboard;
-pub mod deeplinks_stub;
 pub mod dialog;
 pub mod drag_drop;
 pub mod file_dialog;
 mod frame_persistence;
 mod gc;
-pub mod issue_552_stub;
 pub mod keyboard;
 pub mod keychain;
+pub mod locale;
 pub mod location;
 pub mod media_playback;
 pub mod menu;
-pub mod network_stub;
+pub mod pointer;
+pub mod preferences;
 pub mod sheet;
 pub mod state;
+mod storage;
 pub mod system;
 pub mod toolbar;
+pub mod unsupported;
 pub mod widgets;
 pub mod window;
 
@@ -39,9 +41,6 @@ pub mod screenshot;
 // real GTK FFI wired up.
 #[cfg(target_os = "linux")]
 pub mod tray;
-
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
 
 // FFI exports — split topically into `ffi/*` sub-modules. Each `#[unsafe(no_mangle)]
 // pub extern "C" fn perry_ui_<...>` / `perry_system_<...>` / `perry_media_<...>`

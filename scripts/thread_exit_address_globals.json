@@ -2291,6 +2291,14 @@
    "why": "Holds an extern \"C\" fn pointer to a perry-stdlib fetch helper, stored only by js_register_global_fetch_notify_abort (global_fetch.rs:231) and transmuted back to a fn type at call sites; code address."
   },
   {
+   "file": "crates/perry-runtime/src/node_stream/http_incoming.rs",
+   "names": [
+    "HTTP_INCOMING_READ"
+   ],
+   "verdict": "no_heap_address",
+   "why": "AtomicPtr holding perry-ext-http's extern \"C\" read hook, written only by js_register_http_incoming_read_hook; code address, never a heap pointer."
+  },
+  {
    "file": "crates/perry-runtime/src/node_stream_constructors/web_adapter.rs",
    "names": [
     "WEB_READABLE_NEW_PTR"
@@ -2401,14 +2409,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Array of 8 relaxed counters incremented by js_recv_route_note (only emitted under compile-time PERRY_RECV_ROUTE_COUNT=1) and printed at exit; plain counts."
-  },
-  {
-   "file": "crates/perry-runtime/src/lib.rs",
-   "names": [
-    "EXT_PUMP_FN"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Extension process_pending fn pointer stored by js_register_ext_pump (lib.rs:416) at extension init; code address."
   },
   {
    "file": "crates/perry-runtime/src/lib.rs",
@@ -4150,6 +4150,15 @@
    ],
    "verdict": "no_heap_address",
    "why": "An immutable table of three native functions. The scan follows a function's return type to PerryLayoutDesc, whose atomic shape_id is a u32 identity, not an address."
+  },
+  {
+   "file": "crates/perry-runtime/src/process.rs",
+   "names": [
+    "MAIN_ARGC",
+    "MAIN_ARGV"
+   ],
+   "verdict": "no_heap_address",
+   "why": "The C runtime's argc and argv as the generated main received them (js_set_process_args). argv points into the process's initial argument block, set up before main and alive until exit; it is never a GC heap or arena address, and no thread owns it."
   }
  ]
 }

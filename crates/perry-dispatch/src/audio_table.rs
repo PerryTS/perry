@@ -39,6 +39,14 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
         ret: ReturnKind::I64AsF64,
     },
     MethodRow {
+        // loadSoundPcm(samples: Float32Array, channels, sampleRate, bus) → soundHandle.
+        // Interleaved f32 frames, read (and copied) during the call.
+        method: "loadSoundPcm",
+        runtime: "perry_audio_load_sound_pcm",
+        args: &[ArgKind::Bytes, ArgKind::F64, ArgKind::F64, ArgKind::F64],
+        ret: ReturnKind::I64AsF64,
+    },
+    MethodRow {
         method: "unload",
         runtime: "perry_audio_unload",
         args: &[ArgKind::F64],
@@ -95,6 +103,13 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "setPan",
         runtime: "perry_audio_set_pan",
+        args: &[ArgKind::F64, ArgKind::F64],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        // setLowpass(playback, cutoffHz); 0 turns the filter off.
+        method: "setLowpass",
+        runtime: "perry_audio_set_lowpass",
         args: &[ArgKind::F64, ArgKind::F64],
         ret: ReturnKind::Void,
     },
@@ -194,7 +209,7 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
         // naturally (loop=false). Cleared when the voice is recycled.
         method: "onEnded",
         runtime: "perry_audio_on_ended",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -202,7 +217,7 @@ pub static PERRY_AUDIO_TABLE: &[MethodRow] = &[
         // sound is already loaded, fires on the next microtask tick.
         method: "onLoaded",
         runtime: "perry_audio_on_loaded",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, Callback::with(&[])],
         ret: ReturnKind::Void,
     },
 ];

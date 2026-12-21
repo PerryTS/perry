@@ -100,7 +100,7 @@ pub static PERRY_PATCHED_INTRINSIC: [u64; 3] = [
 
 /// Point intrinsic slot `family` at [`PERRY_PATCHED_INTRINSIC`] (never undone).
 pub(crate) fn publish_patched_intrinsic(family: usize) {
-    PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family]
+    block().0[AGENT_PTR_INTRINSIC_PROTO + family]
         .set(std::ptr::addr_of!(PERRY_PATCHED_INTRINSIC) as *const u8);
 }
 
@@ -110,23 +110,22 @@ pub(crate) fn publish_patched_intrinsic(family: usize) {
 #[cfg(feature = "native-host-objects")]
 pub(crate) fn forget_realm_slots() {
     for family in 0..crate::codegen_abi::INTRINSIC_FAMILIES {
-        PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family]
+        block().0[AGENT_PTR_INTRINSIC_PROTO + family]
             .set(std::ptr::addr_of!(PERRY_PRISTINE_PROTO) as *const u8);
     }
-    PERRY_AGENT_PTRS.0[AGENT_PTR_GLOBAL_CORE].set(std::ptr::null());
-    PERRY_AGENT_PTRS.0[AGENT_PTR_GLOBAL_WHOLE].set(std::ptr::null());
+    block().0[AGENT_PTR_GLOBAL_CORE].set(std::ptr::null());
+    block().0[AGENT_PTR_GLOBAL_WHOLE].set(std::ptr::null());
 }
 
 /// This agent's intrinsic prototype of `family` (the stand-in until sealed).
 #[inline(always)]
 pub(crate) fn intrinsic_proto(family: usize) -> *const crate::object::ObjectHeader {
-    PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family].get()
-        as *const crate::object::ObjectHeader
+    block().0[AGENT_PTR_INTRINSIC_PROTO + family].get() as *const crate::object::ObjectHeader
 }
 
 /// Publish this agent's intrinsic prototype of `family` (`seal_realm`).
 pub(crate) fn publish_intrinsic_proto(family: usize, obj: *const crate::object::ObjectHeader) {
-    PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family].set(obj as *const u8);
+    block().0[AGENT_PTR_INTRINSIC_PROTO + family].set(obj as *const u8);
 }
 
 /// The accessor for targets whose emitted code cannot read the block inline:
@@ -134,7 +133,7 @@ pub(crate) fn publish_intrinsic_proto(family: usize, obj: *const crate::object::
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_intrinsic_proto(family: u32) -> *const u8 {
     let family = (family as usize).min(crate::codegen_abi::INTRINSIC_FAMILIES - 1);
-    PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family].get()
+    block().0[AGENT_PTR_INTRINSIC_PROTO + family].get()
 }
 
 /// Publish this agent's realm global as its global binding object: in
@@ -149,7 +148,7 @@ pub(crate) fn publish_global_binding(whole: bool, global: *const crate::object::
     } else {
         AGENT_PTR_GLOBAL_CORE
     };
-    PERRY_AGENT_PTRS.0[slot].set(global as *const u8);
+    block().0[slot].set(global as *const u8);
 }
 
 /// Rewrite the global binding slots when a collection moves the realm global
@@ -157,7 +156,7 @@ pub(crate) fn publish_global_binding(whole: bool, global: *const crate::object::
 /// address would read the from-space copy's slots.
 fn scan_global_binding_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     for slot in [AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE] {
-        let cell = &PERRY_AGENT_PTRS.0[slot];
+        let cell = &block().0[slot];
         let mut addr = cell.get() as usize;
         if addr == 0 {
             continue;
@@ -179,7 +178,7 @@ pub fn scan_intrinsic_proto_roots_mut(visitor: &mut crate::gc::RuntimeRootVisito
     let standin = std::ptr::addr_of!(PERRY_PRISTINE_PROTO) as usize;
     let patched = std::ptr::addr_of!(PERRY_PATCHED_INTRINSIC) as usize;
     for family in 0..crate::codegen_abi::INTRINSIC_FAMILIES {
-        let cell = &PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family];
+        let cell = &block().0[AGENT_PTR_INTRINSIC_PROTO + family];
         let mut addr = cell.get() as usize;
         if addr == 0 || addr == standin || addr == patched {
             continue;
@@ -214,13 +213,24 @@ core::arch::global_asm!(
 /// Publish (or clear, with null) one of this agent's pointers.
 #[inline]
 pub(crate) fn publish(slot: usize, ptr: *const u8) {
-    PERRY_AGENT_PTRS.0[slot].set(ptr);
+    block().0[slot].set(ptr);
 }
 
 /// Read one of this agent's pointers.
 #[inline]
 pub(crate) fn read(slot: usize) -> *const u8 {
-    PERRY_AGENT_PTRS.0[slot].get()
+    block().0[slot].get()
+}
+
+/// THIS thread's block, for the runtime's own reads and writes: on Darwin
+/// through the published `HotTls::agent_ptrs` address instead of a
+/// `_tlv_get_addr` call ([`crate::native_tls_addr`]).
+#[inline(always)]
+fn block() -> &'static AgentPtrs {
+    let addr = crate::native_tls_addr!(PERRY_AGENT_PTRS, AgentPtrs, |hot| hot.agent_ptrs.get());
+    // SAFETY: this thread's const-initialised, non-dropping block (or the
+    // cache's copy of its address), valid for the thread's life.
+    unsafe { &*addr }
 }
 
 /// This thread's block address, for `HotTls::agent_ptrs`.

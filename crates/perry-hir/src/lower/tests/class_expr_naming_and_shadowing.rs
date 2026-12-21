@@ -615,7 +615,14 @@ fn classic_for_class_capture_freshens_lexical_cell_before_update() {
         loops[1].0.is_none(),
         "var head is hoisted outside For::init"
     );
-    assert!(matches!(loops[1].1, Some(crate::Expr::IndexUpdate { .. })));
+    // The `var` head binds the script's one `i` (its VarDeclaredNames), the
+    // binding every `Shared` instance reads: the update writes it in place,
+    // with no fresh per-iteration copy as in the lexical loop above.
+    assert!(
+        matches!(loops[1].1, Some(crate::Expr::Update { id, .. }) if *id != lexical_id),
+        "var head update writes the one shared binding: {:?}",
+        loops[1].1
+    );
 }
 
 /// Companion (the case the depth rule must NOT break): a module-scope `class e`

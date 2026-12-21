@@ -413,6 +413,7 @@ mod tests {
             "TIMEOUT",
             "IMMEDIATE",
             "SPAWN_SYNC_RESULT",
+            "PARSE_ARGS_RESULT",
             "SQLITE_COLUMN_METADATA",
             "RECORD_F473_0",
         ] {
@@ -449,7 +450,7 @@ mod tests {
     #[test]
     fn full_realm_contains_source_derived_internal_set_entries_and_atoms() {
         let plan = RealmPlan::from_reach(&reach("with ({}) {}")).unwrap();
-        let storage = plan.cells["process.allowedNodeEnvironmentFlags"]
+        let storage = plan.cells["%NodeEnvironmentFlagEntries%"]
             .storage
             .as_ref()
             .unwrap();
@@ -460,8 +461,16 @@ mod tests {
             };
             assert!(plan.atoms.contains(text), "unemitted Set string {text}");
         }
+        assert!(plan.cells["process.allowedNodeEnvironmentFlags"]
+            .storage
+            .as_ref()
+            .unwrap()
+            .values()
+            .is_empty());
         assert_eq!(
-            Some(storage),
+            plan.cells["process.allowedNodeEnvironmentFlags"]
+                .storage
+                .as_ref(),
             plan.cells["node:process.allowedNodeEnvironmentFlags"]
                 .storage
                 .as_ref()
@@ -670,6 +679,27 @@ mod tests {
         // A program class named Worker is not the builtin.
         let local = reach("class Worker {} new Worker();");
         assert!(!local.names.contains("node:worker_threads.Worker"));
+    }
+
+    #[test]
+    fn a_filehandle_reaches_the_streams_its_methods_mint() {
+        // FileHandle.createReadStream/createWriteStream mint fs.ReadStream and
+        // fs.WriteStream, whose constructor chains end at EventEmitter.
+        let plan = RealmPlan::from_reach(&reach(
+            "import * as fsp from 'node:fs/promises'; fsp.open('f', 'r').then((h) => h.createReadStream());",
+        ))
+        .unwrap();
+        for layout in [
+            "NATIVE_CTOR_EVENT_EMITTER",
+            "NATIVE_CTOR_READABLE",
+            "NATIVE_CTOR_WRITABLE",
+        ] {
+            assert!(
+                plan.runtime_layouts
+                    .contains_key(&format!("%Layout:{layout}%")),
+                "missing {layout}"
+            );
+        }
     }
 
     #[test]

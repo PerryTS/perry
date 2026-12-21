@@ -7,25 +7,20 @@
 //! `crate::tls::should_dispatch_tls_handle` / `dispatch_tls_handle` /
 //! `dispatch_tls_property` keep resolving unchanged.
 
-use perry_runtime::{JSValue, StringHeader};
+use perry_runtime::JSValue;
 
 use super::{
-    event_names_json, f64_from_raw_bits, is_tls_server_handle, is_tls_socket_handle,
-    js_tls_server_add_context, js_tls_server_address, js_tls_server_close,
-    js_tls_server_event_names, js_tls_server_get_ticket_keys, js_tls_server_listen,
-    js_tls_server_listener_count, js_tls_server_on, js_tls_server_once,
-    js_tls_server_remove_all_listeners, js_tls_server_remove_listener,
-    js_tls_server_set_secure_context, js_tls_server_set_ticket_keys,
+    dispatch_event, is_tls_server_handle, is_tls_socket_handle, js_tls_server_add_context,
+    js_tls_server_address, js_tls_server_close, js_tls_server_get_ticket_keys,
+    js_tls_server_listen, js_tls_server_set_secure_context, js_tls_server_set_ticket_keys,
     js_tls_socket_export_keying_material, js_tls_socket_get_certificate, js_tls_socket_get_cipher,
     js_tls_socket_get_ephemeral_key_info, js_tls_socket_get_finished,
     js_tls_socket_get_peer_certificate, js_tls_socket_get_peer_finished,
     js_tls_socket_get_peer_x509_certificate, js_tls_socket_get_protocol, js_tls_socket_get_session,
     js_tls_socket_get_shared_sigalgs, js_tls_socket_get_x509_certificate,
     js_tls_socket_is_session_reused, js_tls_socket_set_key_cert,
-    js_tls_socket_set_max_send_fragment, json_value_from_str, jsvalue_to_bytes, listener_count,
-    nanbox_handle, nanbox_str, pointer_addr, raw_handle_value, register_listener,
-    remove_all_listeners, remove_listener, servers, sockets, string_from_header, turnloop_server,
-    undefined, TAG_UNDEFINED_BITS,
+    js_tls_socket_set_max_send_fragment, jsvalue_to_bytes, nanbox_handle, nanbox_str,
+    raw_handle_value, servers, sockets, turnloop_server, undefined, TAG_UNDEFINED_BITS,
 };
 
 /// Whether `handle` is an established server-side connection whose turnloop
@@ -38,11 +33,8 @@ fn has_live_transport(handle: i64) -> bool {
         .is_some_and(|socket| socket.live_transport)
 }
 
-fn tls_server_method_name_static(method: &str) -> Option<&'static [u8]> {
+fn event_method_name_static(method: &str) -> Option<&'static [u8]> {
     match method {
-        "listen" => Some(b"listen"),
-        "close" => Some(b"close"),
-        "address" => Some(b"address"),
         "on" => Some(b"on"),
         "addListener" => Some(b"addListener"),
         "once" => Some(b"once"),
@@ -51,13 +43,25 @@ fn tls_server_method_name_static(method: &str) -> Option<&'static [u8]> {
         "removeAllListeners" => Some(b"removeAllListeners"),
         "listenerCount" => Some(b"listenerCount"),
         "eventNames" => Some(b"eventNames"),
+        "prependListener" => Some(b"prependListener"),
+        "prependOnceListener" => Some(b"prependOnceListener"),
+        "emit" => Some(b"emit"),
+        _ => None,
+    }
+}
+
+fn tls_server_method_name_static(method: &str) -> Option<&'static [u8]> {
+    match method {
+        "listen" => Some(b"listen"),
+        "close" => Some(b"close"),
+        "address" => Some(b"address"),
         "setSecureContext" => Some(b"setSecureContext"),
         "addContext" => Some(b"addContext"),
         "getTicketKeys" => Some(b"getTicketKeys"),
         "setTicketKeys" => Some(b"setTicketKeys"),
         "ref" => Some(b"ref"),
         "unref" => Some(b"unref"),
-        _ => None,
+        _ => event_method_name_static(method),
     }
 }
 
@@ -89,15 +93,7 @@ fn tls_socket_server_method_name_static(method: &str) -> Option<&'static [u8]> {
         "write" => Some(b"write"),
         "end" => Some(b"end"),
         "destroy" => Some(b"destroy"),
-        "on" => Some(b"on"),
-        "addListener" => Some(b"addListener"),
-        "once" => Some(b"once"),
-        "off" => Some(b"off"),
-        "removeListener" => Some(b"removeListener"),
-        "removeAllListeners" => Some(b"removeAllListeners"),
-        "listenerCount" => Some(b"listenerCount"),
-        "eventNames" => Some(b"eventNames"),
-        _ => None,
+        _ => event_method_name_static(method),
     })
 }
 
@@ -123,20 +119,13 @@ pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
         .unwrap()
         .get(&handle)
         .map(|socket| {
-            if socket.server_side {
+            if socket.server_side || socket.locally_constructed {
                 tls_socket_server_method_name_static(method).is_some()
             } else {
                 tls_socket_introspection_method_name_static(method).is_some()
             }
         })
         .unwrap_or(false)
-}
-
-unsafe fn event_arg(args: &[f64], idx: usize) -> i64 {
-    args.get(idx)
-        .copied()
-        .map(|value| (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64)
-        .unwrap_or(0)
 }
 
 unsafe fn callback_bits(args: &[f64], idx: usize) -> i64 {
@@ -164,27 +153,6 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 let ptr = js_tls_server_address(handle);
                 return f64::from_bits(perry_runtime::json::js_json_parse_or_null(ptr).bits());
             }
-            "on" | "addListener" => {
-                js_tls_server_on(handle, event_arg(args, 0), callback_bits(args, 1));
-                return nanbox_handle(handle);
-            }
-            "once" => {
-                js_tls_server_once(handle, event_arg(args, 0), callback_bits(args, 1));
-                return nanbox_handle(handle);
-            }
-            "off" | "removeListener" => {
-                js_tls_server_remove_listener(handle, event_arg(args, 0), callback_bits(args, 1));
-                return nanbox_handle(handle);
-            }
-            "removeAllListeners" => {
-                js_tls_server_remove_all_listeners(handle, event_arg(args, 0));
-                return nanbox_handle(handle);
-            }
-            "listenerCount" => return js_tls_server_listener_count(handle, event_arg(args, 0)),
-            "eventNames" => {
-                let ptr = js_tls_server_event_names(handle);
-                return f64::from_bits(perry_runtime::json::js_json_parse_or_null(ptr).bits());
-            }
             "setSecureContext" => {
                 js_tls_server_set_secure_context(handle, callback_bits(args, 0));
                 return undefined();
@@ -202,7 +170,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return undefined();
             }
             "ref" | "unref" => return nanbox_handle(handle),
-            _ => {}
+            _ => return dispatch_event(handle, method, args),
         }
     }
 
@@ -247,43 +215,6 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 }
                 return f64::from_bits(TAG_UNDEFINED_BITS);
             }
-            "on" | "addListener" => {
-                let event = string_from_header(event_arg(args, 0) as *const StringHeader);
-                if let Some(event) = event {
-                    let cb =
-                        pointer_addr(f64_from_raw_bits(callback_bits(args, 1))).unwrap_or(0) as i64;
-                    register_listener(handle, event, cb, false);
-                }
-                return nanbox_handle(handle);
-            }
-            "once" => {
-                let event = string_from_header(event_arg(args, 0) as *const StringHeader);
-                if let Some(event) = event {
-                    let cb =
-                        pointer_addr(f64_from_raw_bits(callback_bits(args, 1))).unwrap_or(0) as i64;
-                    register_listener(handle, event, cb, true);
-                }
-                return nanbox_handle(handle);
-            }
-            "off" | "removeListener" => {
-                if let Some(event) = string_from_header(event_arg(args, 0) as *const StringHeader) {
-                    let cb =
-                        pointer_addr(f64_from_raw_bits(callback_bits(args, 1))).unwrap_or(0) as i64;
-                    remove_listener(handle, &event, cb);
-                }
-                return nanbox_handle(handle);
-            }
-            "removeAllListeners" => {
-                let event = string_from_header(event_arg(args, 0) as *const StringHeader);
-                remove_all_listeners(handle, event.as_deref());
-                return nanbox_handle(handle);
-            }
-            "listenerCount" => {
-                return string_from_header(event_arg(args, 0) as *const StringHeader)
-                    .map(|event| listener_count(handle, &event))
-                    .unwrap_or(0.0);
-            }
-            "eventNames" => return json_value_from_str(&event_names_json(handle)),
             "getProtocol" => return js_tls_socket_get_protocol(handle),
             "getCipher" => return js_tls_socket_get_cipher(handle),
             "getPeerCertificate" => {
@@ -322,7 +253,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 )
             }
             "ref" | "unref" => return nanbox_handle(handle),
-            _ => {}
+            _ => return dispatch_event(handle, method, args),
         }
     }
     undefined()
@@ -359,42 +290,9 @@ unsafe fn dispatch_ext_net_client_socket(handle: i64, method: &str, args: &[f64]
             js_net_socket_destroy(handle);
             return Some(undefined());
         }
-        "on" | "addListener" => {
-            js_net_socket_on(
-                handle,
-                event_arg(args, 0),
-                pointer_addr(f64_from_raw_bits(callback_bits(args, 1))).unwrap_or(0) as i64,
-            );
-            return Some(nanbox_handle(handle));
-        }
-        "once" => {
-            js_net_socket_once(
-                handle,
-                event_arg(args, 0),
-                pointer_addr(f64_from_raw_bits(callback_bits(args, 1))).unwrap_or(0) as i64,
-            );
-            return Some(nanbox_handle(handle));
-        }
-        "off" | "removeListener" => {
-            js_net_socket_remove_listener(
-                handle,
-                event_arg(args, 0),
-                pointer_addr(f64_from_raw_bits(callback_bits(args, 1))).unwrap_or(0) as i64,
-            );
-            return Some(nanbox_handle(handle));
-        }
-        "removeAllListeners" => {
-            js_net_socket_remove_all_listeners(handle, event_arg(args, 0));
-            return Some(nanbox_handle(handle));
-        }
-        "listenerCount" => {
-            return Some(js_net_socket_listener_count(handle, event_arg(args, 0)));
-        }
-        "eventNames" => {
-            let json = string_from_header(js_net_socket_event_names(handle))
-                .unwrap_or_else(|| "[]".to_string());
-            return Some(json_value_from_str(&json));
-        }
+        // Client socket events are dispatched by the ext-net payload's
+        // EventEmitter prototype with the original boxed arguments. Only
+        // introspection is admitted here by should_dispatch_tls_handle.
         _ => {}
     }
     None
@@ -581,6 +479,9 @@ mod static_method_name_tests {
                 "address",
                 "on",
                 "addListener",
+                "prependListener",
+                "prependOnceListener",
+                "emit",
                 "once",
                 "off",
                 "removeListener",
@@ -627,6 +528,9 @@ mod static_method_name_tests {
                 "destroy",
                 "on",
                 "addListener",
+                "prependListener",
+                "prependOnceListener",
+                "emit",
                 "once",
                 "off",
                 "removeListener",

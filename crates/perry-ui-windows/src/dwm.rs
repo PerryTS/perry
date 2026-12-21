@@ -13,9 +13,6 @@
 //! shipped since Vista, so we bind `DwmSetWindowAttribute` directly — unlike
 //! the Win10-only DPI APIs in `dpi_compat`, this import resolves at load time
 //! on every supported Windows version.
-//!
-//! This whole module is `#[cfg(target_os = "windows")]`-gated at the `mod`
-//! declaration in `lib.rs`.
 
 use windows::Win32::Foundation::HWND;
 

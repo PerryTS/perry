@@ -460,7 +460,7 @@ pub fn try_lower_promise_static_call(
             match property.as_str() {
                 "resolve" => {
                     let value = if args.is_empty() {
-                        double_literal(0.0)
+                        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                     } else {
                         lower_expr(ctx, &args[0])?
                     };
@@ -470,7 +470,7 @@ pub fn try_lower_promise_static_call(
                 }
                 "reject" => {
                     let reason = if args.is_empty() {
-                        double_literal(0.0)
+                        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                     } else {
                         lower_expr(ctx, &args[0])?
                     };

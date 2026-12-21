@@ -222,10 +222,10 @@ unsafe fn string_value(value: &str) -> JSValue {
 /// string flagged by `mark_as_asymmetric_key`. `None` leaves the read to the
 /// string's own properties and `String.prototype`.
 pub(crate) unsafe fn asymmetric_key_string_property(
-    obj: *const ObjectHeader,
+    value: f64,
     key_bytes: &[u8],
 ) -> Option<JSValue> {
-    let (kind, asym_type) = crate::buffer::asymmetric_key_meta(obj as usize)?;
+    let (kind, asym_type) = crate::string::asymmetric_key_meta(value)?;
     if key_bytes == b"type" {
         let label = if kind == 1 {
             b"public".as_slice()
@@ -291,8 +291,7 @@ pub(crate) unsafe fn asymmetric_key_string_property(
         _ => None,
     };
     if let Some(name) = static_name {
-        let this_f64 = f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-        let result = js_class_method_bind(this_f64, name.as_ptr(), name.len());
+        let result = js_class_method_bind(value, name.as_ptr(), name.len());
         return Some(JSValue::from_bits(result.to_bits()));
     }
     None

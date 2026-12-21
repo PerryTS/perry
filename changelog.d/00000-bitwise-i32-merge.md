@@ -1,0 +1,1 @@
+A bitwise operator with one operand that is a Number and one of unknown type now carries its result as an int32 past the type guard. `&`, `|`, `^`, `<<`, `>>` and `>>>` by a constant of 1 to 31 converted the result to a double on both arms of the guard, so an index such as `((x - 1) & MASK) * 2` could go through floating point and back on every use.

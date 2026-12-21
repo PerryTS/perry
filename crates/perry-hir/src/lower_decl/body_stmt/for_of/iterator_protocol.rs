@@ -201,6 +201,8 @@ pub(super) fn lower_iterator_protocol_for_of(
             } else {
                 None
             };
+        let head_is_var = matches!(&for_of_stmt.left,
+            ast::ForHead::VarDecl(var_decl) if var_decl.kind == ast::VarDeclKind::Var);
         let value_expr = if needs_await {
             Expr::PropertyGet {
                 byte_end: 0,
@@ -235,20 +237,25 @@ pub(super) fn lower_iterator_protocol_for_of(
         match binding_pat {
             Some(ast::Pat::Ident(ident)) => {
                 let name = ident.id.sym.to_string();
-                let id = ctx.define_local(name.clone(), Type::Any);
+                let id = ctx.define_head_binding(head_is_var, &name, Type::Any, ident.id.span);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: stmt.span().lo.0,
                     id,
                     name,
                     ty: Type::Any,
-                    mutable: false,
+                    mutable: ctx.var_hoisted_ids.contains(&id),
                     init: Some(value_expr),
                 });
             }
             Some(pat) => {
                 let mut var_ids = Vec::new();
-                collect_for_of_pattern_leaves(ctx, pat, &mut var_ids);
+                crate::lower::collect_head_pattern_leaves(
+                    ctx,
+                    pat,
+                    head_is_var,
+                    &mut var_ids,
+                );
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,
@@ -267,7 +274,7 @@ pub(super) fn lower_iterator_protocol_for_of(
                     id: item_id,
                     name: "__gen_item".to_string(),
                     ty: Type::Any,
-                    mutable: false,
+                    mutable: ctx.var_hoisted_ids.contains(&item_id),
                     init: Some(value_expr),
                 });
                 let binding = crate::lower::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;

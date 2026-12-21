@@ -295,14 +295,8 @@ static REGISTRY: std::sync::LazyLock<Mutex<PluginRegistry>> =
 #[cfg(test)]
 pub(crate) static PLUGIN_REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
 
-/// GC root scanner for closures and JS values held by the process-wide
-/// plugin registry. These slots live outside the managed heap, so copied-minor
-/// GC must see and rewrite them explicitly.
-pub fn scan_plugin_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_plugin_roots_mut(&mut visitor);
-}
-
+/// The plugin registry is process-wide and outside the managed heap, so a
+/// copying minor collection must see and rewrite its closures and values here.
 pub fn scan_plugin_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     let mut reg = crate::gc::lock_gc_root_registry(&*REGISTRY);
     for hooks in reg.hooks.values_mut() {

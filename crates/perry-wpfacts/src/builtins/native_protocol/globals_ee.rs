@@ -1098,6 +1098,7 @@ pub(crate) fn event_emitter_method(
                 0,
                 fl,
                 CallSite {
+                    arg_list: c.arg_list,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1136,7 +1137,7 @@ pub(crate) fn event_emitter_method(
                         t
                     }
                 };
-                program_events::program_events_remove(m, target, call, key, ty, f);
+                program_events::program_events_remove(m, origin, target, call, key, ty, f);
             }
             ret_tok(m, call, origin)
         }

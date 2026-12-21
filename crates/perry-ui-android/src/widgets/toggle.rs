@@ -1,4 +1,5 @@
 use jni::JValue;
+use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -118,6 +119,7 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
         let container_global =
             jni_bridge::new_global_ref(env, container).expect("Failed to create global ref");
         let handle = super::register_widget(container_global);
+        geisterhand::register(handle, Widget::Toggle, Event::Change, on_change, label_ptr);
 
         TOGGLE_SWITCHES.with(|switches| {
             switches.borrow_mut().insert(handle, switch_global);

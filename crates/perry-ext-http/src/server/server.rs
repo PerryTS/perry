@@ -156,6 +156,9 @@ pub struct HttpServer {
     /// A connection's EOF waits for `pending` to drain
     /// (`turnloop_serve::settle_deferred_eofs`).
     pub(crate) deferred_eofs: bool,
+    /// A connection decoded request body bytes for the pump to push
+    /// (`turnloop_serve::flush_bodies`).
+    pub(crate) body_ready: bool,
     /// Exchanges whose handler returned before finishing the response, until
     /// `res.end()` or transport teardown. Visited like `pending`.
     pub(crate) in_flight: Vec<in_flight::InFlightRequest>,
@@ -221,6 +224,7 @@ impl HttpServer {
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
             deferred_eofs: false,
+            body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
@@ -265,6 +269,10 @@ pub struct HttpPendingRequest {
     /// Parked on the server, which visits it; a dispatcher roots its copy
     /// before running JS and writes the fresh word back before parking.
     pub response: f64,
+    /// A `node:http` server object's exchange is queued with the connection's
+    /// socket in `response` and the route here: its dispatch constructs the
+    /// response.
+    pub(crate) route: Option<crate::server::response::ResponseRoute>,
     pub skip_default_response: bool,
     pub h2_stream_handle: i64,
     pub h2_stream_headers: Vec<(String, String)>,
@@ -316,9 +324,8 @@ pub(crate) fn take_server_pending(server_handle: i64) -> Option<HttpPendingReque
     let mut request = with_base_server_mut(server_handle, |s| s.pending.pop_front())??;
     if let Some(slot) = request.exchange_slot.take() {
         let owner = object::value(server_handle);
-        (request.request, request.response) = exchanges::values(owner, slot);
+        (request.request, request.response) = exchanges::take(owner, slot);
         request.server_handle = server_handle;
-        exchanges::release(owner, slot);
     }
     Some(request)
 }
@@ -1287,6 +1294,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(p);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
@@ -1298,6 +1306,8 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(request);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
+        crate::server::turnloop_serve::settle_deferred_eofs(object_handle(owner.get()));
         exchanges::finish(owner.get());
     }
 
@@ -1329,6 +1339,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             crate::server::https_server::process_pending_https(p);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
@@ -1356,6 +1367,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             count += 1;
             count += crate::server::http2_server::process_pending_h2_events();
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
     count += crate::server::http2_server::process_pending_h2_events();
@@ -1453,14 +1465,11 @@ fn process_pending(mut pending: HttpPendingRequest) {
     let req_root = exchange_roots.root_nanbox(pending.request);
     let res_root = exchange_roots.root_nanbox(pending.response);
     let incoming_async_id = unsafe {
-        crate::js_async_hooks_provider_init(
+        crate::js_async_hooks_provider_begin(
             b"HTTPINCOMINGMESSAGE".as_ptr(),
             b"HTTPINCOMINGMESSAGE".len(),
         )
     };
-    if incoming_async_id != 0 {
-        unsafe { crate::js_async_hooks_provider_enter(incoming_async_id) };
-    }
 
     // #6710: this handler is about to run on a possibly-RECYCLED handle id —
     // perry-ffi's bounded freelist hands a freed `IncomingMessage` /
@@ -1491,6 +1500,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         object_handle(owner.get()),
         req_root.get(),
         res_root.get(),
+        pending.route.take(),
     ));
 
     if typed {
@@ -1518,10 +1528,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         pending.response = res_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
-            unsafe {
-                crate::js_async_hooks_provider_leave(incoming_async_id);
-                crate::js_async_hooks_provider_destroy(incoming_async_id);
-            }
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
         }
         return;
     }
@@ -1590,10 +1597,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         pending.request = req_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
-            unsafe {
-                crate::js_async_hooks_provider_leave(incoming_async_id);
-                crate::js_async_hooks_provider_destroy(incoming_async_id);
-            }
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
         }
         return;
     }
@@ -1662,10 +1666,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
     pending.request = req_root.get();
     finalize_or_park_request(&pending);
     if incoming_async_id != 0 {
-        unsafe {
-            crate::js_async_hooks_provider_leave(incoming_async_id);
-            crate::js_async_hooks_provider_destroy(incoming_async_id);
-        }
+        unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
     }
 }
 

@@ -203,7 +203,7 @@ fn invalidate_agent_client(handle: Handle) {
 // ------------------------------------------------------------------
 
 /// Throw `RangeError [ERR_OUT_OF_RANGE]` with Node's exact message shape.
-fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
+pub(crate) fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
     let received_str = format_received_number(received);
     let message = format!(
         "The value of \"{}\" is out of range. It must be {}. Received {}",

@@ -59,9 +59,10 @@ pub(crate) use listeners::{
 // `crate::dgram_reactor`).
 pub(crate) use net::{
     bind_socket, build_address_info, build_rinfo, complete_send, deterministic, dgram_emit_message,
-    emit_socket_error, ensure_bound, finish_send, live_udp, lookup_bound_socket, make_buffer,
-    message_bytes, parse_multicast_v4, parse_multicast_v6, reactor_id, real_bind, real_send_bytes,
-    ref_impl, remove_bound_socket, socket_error_value, with_udp,
+    emit_error_deferred, emit_socket_error, ensure_bound, finish_send, live_udp,
+    lookup_bound_socket, make_buffer, message_bytes, parse_multicast_v4, parse_multicast_v6,
+    reactor_id, real_bind, real_send_bytes, ref_impl, remove_bound_socket, socket_error_value,
+    with_udp,
 };
 
 // Socket operation implementations (used by thunks + FFI siblings).
@@ -318,43 +319,6 @@ pub(crate) fn release_dgram_bindings_in_freed_ranges(
     registry
         .bound
         .retain(|_, socket| !freed.holds_value(*socket));
-}
-
-/// Test probe (#11471): create a socket object and bind it through the
-/// deterministic-mode registry, as `bind()` does under
-/// `PERRY_DETERMINISTIC_NET=1`. Returns the bound port.
-#[doc(hidden)]
-pub fn deterministic_bind_for_test(address: &str) -> u16 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let socket = scope.root_nanbox_f64(socket_object("udp4"));
-    net::bind_socket(socket.get_nanbox_f64(), 0, address.to_string())
-}
-
-/// Test probe (#11471): the socket bits bound at exactly `(address, port)`
-/// in the deterministic-mode registry, without touching the socket object.
-#[doc(hidden)]
-pub fn deterministic_binding_for_test(address: &str, port: u16) -> Option<u64> {
-    let registry = DGRAM_REGISTRY
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    registry
-        .bound
-        .get(&SocketKey {
-            address: address.to_string(),
-            port,
-        })
-        .map(|socket| socket.to_bits())
-}
-
-/// Test probe (#11471): create a socket object and bind a real OS socket on
-/// `address`, registering it with [`crate::dgram_reactor`]. Returns the
-/// reactor id, or `None` if the bind failed.
-#[doc(hidden)]
-pub fn real_bind_for_test(address: &str) -> Option<u64> {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let socket = scope.root_nanbox_f64(socket_object("udp4"));
-    net::real_bind(socket.get_nanbox_f64(), 0, address).ok()?;
-    net::reactor_id(socket.get_nanbox_f64())
 }
 
 pub(crate) fn key(name: &str) -> *mut crate::StringHeader {
@@ -856,7 +820,7 @@ mod gc_type_for_ptr_tests {
             addr_class::COMMON_HANDLE_BAND_END,
             addr_class::FETCH_HANDLE_BAND_START,
             addr_class::FETCH_HANDLE_BAND_END,
-            addr_class::PROXY_ID_BAND_START,
+            addr_class::UI_STATE_ID_BAND_START,
             addr_class::HANDLE_BAND_MAX - 1,
         ];
         for addr in probes {

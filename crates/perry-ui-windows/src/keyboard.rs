@@ -10,8 +10,6 @@
 //! even for events that bypass `TranslateMessage` (e.g. our shortcut
 //! interceptor returned `true` for the same VK).
 
-#![cfg(target_os = "windows")]
-
 use perry_ui::key_dispatch;
 use perry_ui::keys::KeyCode;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;

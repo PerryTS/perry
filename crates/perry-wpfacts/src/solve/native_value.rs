@@ -226,6 +226,31 @@ impl Model {
             return true;
         }
 
+        // Rule R-GETTER-VALUE: a getter of the realm called as a value runs
+        // per receiver token (`builtins::native_getter_call`).
+        if let Some(key) = builtins::value_getter_key(identity) {
+            let r = match (this_tok, &self.calls[call as usize].this) {
+                (Some(r), _) | (None, &ThisArg::Tok(r)) => Some(r),
+                (None, &ThisArg::Node(n)) => {
+                    if self.bind_done.insert((call, t, u32::MAX - 5)) {
+                        self.cons(n, Cons::NativeThis { call, f: t });
+                    }
+                    return true;
+                }
+                (None, ThisArg::Undef) => None,
+            };
+            // A ⊤ receiver is unknown code's object: the unknown callee's arm.
+            if r == Some(TOP) {
+                return false;
+            }
+            if self.bind_done.insert((call, t, r.unwrap_or(u32::MAX - 8))) {
+                self.diagnostic_callee(call, t);
+                self.with_native(call, |m, call| {
+                    builtins::native_getter_call(m, identity, key, r, call)
+                });
+            }
+            return true;
+        }
         // The realm's own accessors run per receiver token
         // (`builtins::realm_accessor_call`).
         if builtins::is_realm_accessor(identity) {

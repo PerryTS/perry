@@ -1,0 +1,1 @@
+`LazyVStack` now works on iOS, tvOS and visionOS, where it used to show nothing. Only the visible rows are created, and what a row creates is released when it scrolls out. `lazyvstackUpdate`, `lazyvstackSetRowHeight` and `lazyvstackSetScrollEndCallback` work on the three platforms, and pull-to-refresh on iOS and visionOS.

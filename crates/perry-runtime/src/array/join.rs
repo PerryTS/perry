@@ -711,6 +711,40 @@ unsafe fn estimate_initial_capacity(
         .min(u32::MAX as u64) as u32
 }
 
+/// Generic join converts the separator before the first Get, then each
+/// element before the next Get. Even a hole must be read through a Proxy.
+pub(super) fn join_array_like(
+    length: i64,
+    separator: f64,
+    get: impl Fn(i64) -> f64,
+) -> *mut StringHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let separator = (separator.to_bits() != TAG_UNDEFINED)
+        .then(|| scope.root_string_ptr(crate::builtins::js_template_string_coerce(separator)));
+    let mut result = DirectJoinBuilder::new(&scope, 64);
+    for index in 0..length {
+        if index != 0 {
+            if let Some(separator) = separator {
+                result.append_separator(separator);
+            } else {
+                result.append_static(b",");
+            }
+        }
+        let element = get(index);
+        result.refresh_after_gc();
+        let value = JSValue::from_bits(element.to_bits());
+        if value.is_null() || value.is_undefined() || element.to_bits() == TAG_HOLE {
+            continue;
+        }
+        let iteration = crate::gc::RuntimeHandleScope::new();
+        let element = iteration.root_nanbox_f64(element);
+        let string = crate::builtins::js_template_string_coerce(element.get_nanbox_f64());
+        result.refresh_after_gc();
+        result.append_rooted_string(string);
+    }
+    result.finish()
+}
+
 fn join_values(
     arr: *const ArrayHeader,
     separator: *const StringHeader,
@@ -782,35 +816,35 @@ pub extern "C" fn js_array_join(
     arr: *const ArrayHeader,
     separator: *const StringHeader,
 ) -> *mut StringHeader {
-    // #10894 (the #8137 family): a Buffer-backed `Uint8Array` receiver. Perry's
-    // `new Uint8Array(…)` is a `BufferHeader` — one BYTE per element, absent
-    // from the typed-array registry — so the `lookup_typed_array_kind` arm
-    // below never answers for it, `normalize_array_receiver` lets it through,
-    // and the payload was joined eight bytes at a time as f64s
-    // (`5.09e-313-1.27e-313-…`). Reached by a receiver the compiler took for a
-    // plain Array: `Uint8Array<ArrayBuffer>` before its lowering was fixed,
-    // and still `Readonly<Uint8Array>` or an `as unknown as number[]` cast.
-    // Asked above the funnel; see `array::buffer_receiver`.
     let separator_arg = if separator.is_null() {
         f64::from_bits(TAG_UNDEFINED)
     } else {
         f64::from_bits(STRING_TAG | (separator as u64 & POINTER_MASK))
     };
-    if let Some(joined) = crate::array::buffer_receiver_dispatch(arr, "join", &[separator_arg]) {
-        return crate::value::js_get_string_pointer_unified(joined) as *mut StringHeader;
+    join_view(arr, separator_arg).unwrap_or_else(|| join_array(arr, separator))
+}
+
+/// A separator's ToString can detach the receiver. Pass it unconverted to
+/// the typed-array method so ValidateTypedArray observes the original view.
+fn join_view(arr: *const ArrayHeader, separator: f64) -> Option<*mut StringHeader> {
+    if let Some(joined) = crate::array::buffer_receiver_dispatch(arr, "join", &[separator]) {
+        return Some(crate::value::js_get_string_pointer_unified(joined) as *mut StringHeader);
     }
+    let addr = crate::array::array_receiver_addr(arr.cast_mut());
+    if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
+        return Some(crate::typedarray_hook_slots::js_typed_array_join_value(
+            addr as *const crate::typedarray_hook_slots::TypedArrayHeader,
+            separator,
+        ));
+    }
+    None
+}
+
+fn join_array(arr: *const ArrayHeader, separator: *const StringHeader) -> *mut StringHeader {
     let arr = normalize_array_receiver(arr);
     if arr.is_null() {
         return crate::string::js_string_from_bytes(ptr::null(), 0);
     }
-    // #3148: TypedArray receiver — join element-typed values (Node formatting).
-    if crate::typedarray_hook_slots::lookup_typed_array_kind(arr as usize).is_some() {
-        return crate::typedarray_hook_slots::js_typed_array_join(
-            arr as *const crate::typedarray_hook_slots::TypedArrayHeader,
-            separator,
-        );
-    }
-
     let length = unsafe { (*arr).length };
     if length == 0 {
         return crate::string::js_string_from_bytes(ptr::null(), 0);
@@ -829,8 +863,10 @@ pub extern "C" fn js_array_join_value(
     arr: *const ArrayHeader,
     separator_value: f64,
 ) -> *mut StringHeader {
-    // Separator ToString can run user code and collect. Keep the receiver
-    // current until js_array_join establishes its own roots.
+    if let Some(joined) = join_view(arr, separator_value) {
+        return joined;
+    }
+    // Separator ToString can run user code and collect.
     let scope = crate::gc::RuntimeHandleScope::new();
     let arr_handle = scope.root_raw_const_ptr(arr);
     let separator = if separator_value.to_bits() == TAG_UNDEFINED {
@@ -841,7 +877,7 @@ pub extern "C" fn js_array_join_value(
         }
         crate::value::js_jsvalue_to_string(separator_value) as *const StringHeader
     };
-    arr_handle.with_const_ptr(|arr| js_array_join(arr, separator))
+    arr_handle.with_const_ptr(|arr| join_array(arr, separator))
 }
 
 // Codegen lowers `arr.join(sep)` to this symbol. Keep it alive through the

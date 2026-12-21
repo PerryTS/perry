@@ -19,6 +19,24 @@ pub(crate) fn lower_module(ir: &str) -> String {
     )))
 }
 
+/// Append each of `decls` whose symbol `ir` does not declare yet. A module
+/// declares only what its own text names, so a pass that adds a reference
+/// declares the symbol itself.
+fn declare_missing(ir: &mut String, decls: &[&str]) {
+    for decl in decls {
+        // A declaration may carry attributes (`declare nonnull ptr @...`), so
+        // look for the symbol, not the line.
+        let symbol = &decl[decl.find('@').unwrap()..=decl.find('(').unwrap()];
+        if !ir
+            .lines()
+            .any(|l| l.starts_with("declare ") && l.contains(symbol))
+        {
+            ir.push_str(decl);
+            ir.push('\n');
+        }
+    }
+}
+
 /// One outer lexical handler covers command initialization, modules and the
 /// event loop. Rename the original entry body, then invoke it from this frame.
 fn command_boundary(ir: &str) -> String {
@@ -36,6 +54,21 @@ fn command_boundary(ir: &str) -> String {
     };
     let renamed = def.replacen(" @main(", " @__perry_wasi_command_body(", 1);
     let mut out = ir.replacen(def, &renamed, 1);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    declare_missing(
+        &mut out,
+        &[
+            "declare i32 @__gxx_wasm_personality_v0(...)",
+            "declare void @js_wasm_eh_checkpoint_save(ptr)",
+            "declare i1 @js_wasm_eh_is_perry(ptr)",
+            "declare void @js_wasm_eh_pad_enter(ptr)",
+            "declare void @js_wasm_eh_exit_uncaught()",
+            "declare ptr @llvm.wasm.get.exception(token)",
+            "declare void @llvm.wasm.rethrow()",
+        ],
+    );
     let bytes = std::mem::size_of::<perry_abi::WasmEhCheckpoint>();
     let align = std::mem::align_of::<perry_abi::WasmEhCheckpoint>();
     out.push_str(&format!(
@@ -117,6 +150,29 @@ fn rename_entry_point(ir: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The module's text names none of the handler's symbols, and one of them
+    /// already has a declaration with attributes.
+    #[test]
+    fn the_command_boundary_declares_each_symbol_it_calls_once() {
+        let ir = "declare void @js_wasm_eh_checkpoint_save(ptr) nounwind\n\ndefine i32 @main() {\n  ret i32 0\n}\n";
+        let out = super::lower_module(ir);
+        for symbol in [
+            "__gxx_wasm_personality_v0",
+            "js_wasm_eh_checkpoint_save",
+            "js_wasm_eh_is_perry",
+            "js_wasm_eh_pad_enter",
+            "js_wasm_eh_exit_uncaught",
+        ] {
+            let declared = out
+                .lines()
+                .filter(|l| l.starts_with("declare ") && l.contains(&format!("@{symbol}(")))
+                .count();
+            assert_eq!(declared, 1, "{symbol}\n{out}");
+        }
+        let object = crate::linker::compile_ll_to_object(&out, Some("wasm32-wasip2")).unwrap();
+        assert!(object.starts_with(b"\0asm"));
+    }
+
     #[test]
     fn the_buffer_terminator_is_dropped_from_a_wasm_object() {
         let obj = b"\0asm\x01\0\0\0\x01\x01\x00\0".to_vec();

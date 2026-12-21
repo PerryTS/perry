@@ -83,6 +83,7 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
                 hi as u32,
                 rv,
                 CallSite {
+                    arg_list: crate::model::ArgList::Unstated,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -98,6 +99,31 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );
         }
+        // InternalizeJSONProperty on the tree's object values
+        // (`json_reviver_walk`): each walked object is a holder, the
+        // reviver's `this` under its keys.
+        let walked = json_reviver_walk(m, fa, ret);
+        let call3 = m.calls.len() as CallId;
+        let _call3 = m.chain_call(
+            call,
+            2,
+            rv,
+            CallSite {
+                arg_list: crate::model::ArgList::Unstated,
+                ordered_spreads: Vec::new(),
+                first_arg_fixed: false,
+                spread_pos: None,
+                this: ThisArg::Node(walked),
+                args: vec![s, fa],
+                spread: vec![],
+                ret,
+                site: call3,
+                region: m.calls[call as usize].region,
+                fwd_of: None,
+                top_recv: false,
+            },
+            move |m, tg, call3| m.cons(tg, Cons::Call { call: call3 }),
+        );
         m.edge(ret, fa);
         let fja = m.field_any(ja);
         m.edge(ret, fja);

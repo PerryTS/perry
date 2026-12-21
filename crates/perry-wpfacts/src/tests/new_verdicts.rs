@@ -141,11 +141,33 @@ fn dead_control_method_given_to_unknown_code() {
     none(&src, "files", false, "Dead");
 }
 
-// OwnDataOrAbsent: a key stored after birth is not a birth field, but the
-// read is an own data lookup or `undefined`.
+// R-LATE-SLOTS: a key a named store writes after the birth of a literal that
+// is evaluated once is a late key of the literal's family: it has a slot,
+// the hole until the store runs, and the read is that slot's (`undefined`
+// for the hole), not a lookup.
 #[test]
-fn own_or_absent_named_store_after_birth() {
+fn late_slot_named_store_after_birth() {
     let src = "const a: any = {};\nif (process.argv[2]) a.FOO = \"x\";\nconsole.log(a.FOO);";
+    all(src, "FOO", false, "T0Mono");
+}
+
+// A key one of the receiver's literals holds from birth and the other never
+// gains (no store names it there, so it is no late key of that family): the
+// read is own data on the one and absent on the other.
+#[test]
+fn own_or_absent_key_of_one_of_two_literals() {
+    let src = "const o: any = process.argv[2] ? { a: 1, b: 2 } : { b: 3 };\nconsole.log(o.a);";
+    all(src, "a", false, "OwnDataOrAbsent");
+}
+
+// R-LATE-SLOTS: a data definition under a key of the literal that is no birth
+// key (it may meet the key present, which takes the object off its family):
+// the literal has no late slots, and the read of its stored key is the own
+// data lookup again.
+#[test]
+fn late_slot_control_data_definition() {
+    let src = "const a: any = {};\nif (process.argv[2]) a.FOO = \"x\";\n\
+        Object.defineProperty(a, \"BAR\", { value: 1, enumerable: false });\nconsole.log(a.FOO);";
     all(src, "FOO", false, "OwnDataOrAbsent");
 }
 

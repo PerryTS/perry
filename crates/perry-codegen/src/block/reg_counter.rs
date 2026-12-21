@@ -83,6 +83,10 @@ pub struct RegCounter {
     /// Dirty flags of the function's hoisted byte-cell access proofs. The same
     /// call-emission choke point sets them; the next byte access revalidates.
     byte_access_dirty_slots: RefCell<Vec<String>>,
+    /// R-TA-HOLD: held typed-array lengths/bases, refreshed after calls.
+    ta_holds: RefCell<Vec<TaHold>>,
+    /// R-TA-HOLD: loops open with live holds.
+    ta_hold_depth: Cell<u32>,
     /// Flags of the open class-guard run (`expr::class_guard_memo`). The
     /// same choke point clears them; the run's end unregisters them.
     guard_memo_slots: RefCell<Vec<String>>,
@@ -95,6 +99,20 @@ pub struct RegCounter {
     /// module (tests): [`Self::gc_effects`] then reads
     /// `GcEffects::outside_compilation`.
     gc_effects: RefCell<Option<Arc<crate::gc_call_effects::GcEffects>>>,
+    /// Labels of the blocks the emitter created as its own slow arm
+    /// (`FnCtx::new_cold_block`): a guard miss, a generic fallback, a cold
+    /// path. A conditional branch with exactly one such successor carries
+    /// [`crate::inst::COLD_ARM_WEIGHTS`] (`LlBlock::cond_br`).
+    cold_arm_labels: RefCell<HashSet<String>>,
+    /// INTSUM1 R-EXACT-SUM: each double an exact integer chain made, with
+    /// the i64 of the same value (defined beside it, so it dominates every
+    /// use of the double). `LlBlock::fptosi` to i64 of such a double is that
+    /// i64.
+    exact_i64_doubles: RefCell<HashMap<String, String>>,
+    /// Each `i32` that is an array index read unsigned: the `i32` of a wide
+    /// key proven below 2^32 - 1 (`index_key::wide_i32`). Its Number is its
+    /// `uitofp`.
+    unsigned_index_i32s: RefCell<HashSet<String>>,
 }
 
 impl RegCounter {
@@ -106,7 +124,11 @@ impl RegCounter {
         *self.shadow_slot_allocas.borrow_mut() = HashSet::new();
         *self.stable_packed_revalidation_slots.borrow_mut() = Vec::new();
         *self.byte_access_dirty_slots.borrow_mut() = Vec::new();
+        *self.ta_holds.borrow_mut() = Vec::new();
         *self.guard_memo_slots.borrow_mut() = Vec::new();
+        *self.cold_arm_labels.borrow_mut() = HashSet::new();
+        *self.exact_i64_doubles.borrow_mut() = HashMap::new();
+        *self.unsigned_index_i32s.borrow_mut() = HashSet::new();
     }
 
     pub fn new() -> Self {
@@ -122,10 +144,47 @@ impl RegCounter {
             null_guard_symbol: RefCell::new(None),
             stable_packed_revalidation_slots: RefCell::new(Vec::new()),
             byte_access_dirty_slots: RefCell::new(Vec::new()),
+            ta_holds: RefCell::new(Vec::new()),
+            ta_hold_depth: Cell::new(0),
             guard_memo_slots: RefCell::new(Vec::new()),
             map_entry_slots: RefCell::new(Vec::new()),
             gc_effects: RefCell::new(None),
+            cold_arm_labels: RefCell::new(HashSet::new()),
+            exact_i64_doubles: RefCell::new(HashMap::new()),
+            unsigned_index_i32s: RefCell::new(HashSet::new()),
         }
+    }
+
+    /// The block `label` is a slow arm the emitter created itself.
+    pub(crate) fn mark_cold_arm(&self, label: &str) {
+        self.cold_arm_labels.borrow_mut().insert(label.to_string());
+    }
+
+    pub(crate) fn is_cold_arm(&self, label: &str) -> bool {
+        self.cold_arm_labels.borrow().contains(label)
+    }
+
+    /// INTSUM1: `double` holds exactly the integer `int` (an i64 with
+    /// |v| < 2^53, defined beside `double`).
+    pub(crate) fn note_exact_double(&self, double: &str, int: &str) {
+        self.exact_i64_doubles
+            .borrow_mut()
+            .insert(double.to_string(), int.to_string());
+    }
+
+    /// Record that the `i32` `index` is an array index read unsigned.
+    pub(crate) fn note_unsigned_index(&self, index: &str) {
+        self.unsigned_index_i32s.borrow_mut().insert(index.to_string());
+    }
+
+    /// `index` was recorded by [`Self::note_unsigned_index`].
+    pub(crate) fn is_unsigned_index(&self, index: &str) -> bool {
+        self.unsigned_index_i32s.borrow().contains(index)
+    }
+
+    /// The i64 [`Self::note_exact_double`] recorded for `double`.
+    pub(crate) fn exact_double_source(&self, double: &str) -> Option<String> {
+        self.exact_i64_doubles.borrow().get(double).cloned()
     }
 
     /// Install the compilation's call-effect table on this function.
@@ -392,3 +451,41 @@ impl RegCounter {
 #[path = "owned_counter.rs"]
 mod owned_counter;
 pub(crate) use owned_counter::OwnedCounter;
+
+/// R-TA-HOLD (`expr::ta_hold`): one held typed-array receiver.
+#[derive(Clone, Debug)]
+pub(crate) struct TaHold {
+    /// The binding's GC-updated home: a parameter or local slot, or `@global`.
+    pub(crate) source: String,
+    pub(crate) brands: Vec<u8>,
+    pub(crate) len_slot: String,
+    pub(crate) data_slot: String,
+    /// A zeroed frame cell a non-owner value addresses instead.
+    pub(crate) empty: String,
+    /// R-TA-VIEW-HOLD: the binding's proven sites include views (R-TA-VIEW);
+    /// the compute admits an owner of the brands or a non-tracking view of
+    /// them over a plain owner (`expr::ta_hold::emit_compute_view`).
+    pub(crate) view: bool,
+}
+
+impl RegCounter {
+    pub(crate) fn push_ta_hold(&self, hold: TaHold) {
+        self.ta_holds.borrow_mut().push(hold);
+    }
+
+    pub(crate) fn ta_holds(&self) -> Vec<TaHold> {
+        self.ta_holds.borrow().clone()
+    }
+
+    pub(crate) fn clear_ta_holds(&self) {
+        self.ta_holds.borrow_mut().clear();
+    }
+
+    pub(crate) fn ta_hold_depth(&self) -> u32 {
+        self.ta_hold_depth.get()
+    }
+
+    pub(crate) fn set_ta_hold_depth(&self, depth: u32) {
+        self.ta_hold_depth.set(depth);
+    }
+}

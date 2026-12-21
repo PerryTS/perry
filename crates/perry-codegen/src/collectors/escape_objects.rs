@@ -561,7 +561,7 @@ pub fn check_object_literal_escapes_in_expr(
         | Expr::NumberCoerce(operand) | Expr::IsFinite(operand)
         | Expr::IsNaN(operand) | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand) | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand) | Expr::ParseFloat(operand) => {
+        | Expr::ParseFloat(operand) => {
             check_object_literal_escapes_in_expr(operand, candidates, escaped);
         }
         Expr::Conditional { condition, then_expr, else_expr, .. } => {

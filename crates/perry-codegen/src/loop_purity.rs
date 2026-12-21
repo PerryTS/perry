@@ -156,7 +156,7 @@ fn expr_alloc_free(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> bool {
         // Typed/buffer reads are fixed-layout numeric loads. Generic
         // IndexGet/IndexUpdate are deliberately excluded: proxies, accessors,
         // and coercion hooks can run user code and allocate.
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             expr_alloc_free(buffer, is_inert) && expr_alloc_free(index, is_inert)
         }
         // The array record's cursor advance is a mode select over a Number
@@ -171,7 +171,7 @@ fn expr_alloc_free(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> bool {
         } if module == "__perry_runtime" && method == "arrayRecordForUpdate" => {
             args.iter().all(|a| expr_alloc_free(a, is_inert))
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             expr_alloc_free(array, is_inert) && expr_alloc_free(index, is_inert)
         }
         // Typed-array element WRITES store into a fixed-size backing buffer that
@@ -181,6 +181,7 @@ fn expr_alloc_free(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> bool {
             buffer,
             index,
             value,
+            ..
         } => {
             expr_alloc_free(buffer, is_inert)
                 && expr_alloc_free(index, is_inert)
@@ -190,6 +191,7 @@ fn expr_alloc_free(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> bool {
             array,
             index,
             value,
+            ..
         } => {
             expr_alloc_free(array, is_inert)
                 && expr_alloc_free(index, is_inert)

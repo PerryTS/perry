@@ -97,7 +97,7 @@ pub(crate) fn emit_keyed_method_site(
     lowered_args: &[String],
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> String {
-    let slow_idx = ctx.new_block("ksite.slow");
+    let slow_idx = ctx.new_cold_block("ksite.slow");
     let merge_idx = ctx.new_block("ksite.merge");
     let slow_l = ctx.block_label(slow_idx);
     let merge_l = ctx.block_label(merge_idx);
@@ -106,9 +106,25 @@ pub(crate) fn emit_keyed_method_site(
         crate::runtime_abi::AGENT_PTR_SHAPE_DIR,
         EMPTY_SHAPE_DIR,
     );
-    let answered_bits = {
+    // An array element (`fs[i](x)`): the indexed read's dense-prefix arm
+    // (an ordinary Array, the key an index below its dense prefix P, so the
+    // element is an own non-hole data property) is the [[Get]]'s value, and
+    // `this` is the array. Any other receiver or key asks the probe.
+    let probe_idx = ctx.new_block("ksite.probe");
+    let value_idx = ctx.new_block("ksite.value");
+    let probe_l = ctx.block_label(probe_idx);
+    let value_l = ctx.block_label(value_idx);
+    let recv_bits = ctx.block().bitcast_double_to_i64(recv_box);
+    let index = crate::expr::index_key::normalize_unsigned(ctx, key_box, None);
+    crate::expr::note_site("keyed-array-element");
+    let element = crate::expr::index_get::guarded_array::emit_dense_prefix_element(
+        ctx, &recv_bits, &index, &probe_l,
+    );
+    let element_end = ctx.block().label.clone();
+    ctx.block().br(&value_l);
+    ctx.current_block = probe_idx;
+    let probed = {
         let blk = ctx.block();
-        let recv_bits = blk.bitcast_double_to_i64(recv_box);
         let key_bits = blk.bitcast_double_to_i64(key_box);
         let answered = blk.call(
             DOUBLE,
@@ -117,6 +133,16 @@ pub(crate) fn emit_keyed_method_site(
         );
         blk.bitcast_double_to_i64(&answered)
     };
+    let probe_end = ctx.block().label.clone();
+    ctx.block().br(&value_l);
+    ctx.current_block = value_idx;
+    let answered_bits = ctx.block().phi(
+        I64,
+        &[
+            (element.as_str(), element_end.as_str()),
+            (probed.as_str(), probe_end.as_str()),
+        ],
+    );
     crate::expr::note_site("probe-keyed-method");
     let mut results: Vec<(String, String)> = Vec::new();
     emit_function_value_call(
@@ -352,8 +378,7 @@ fn emit_function_value_call(
             ctx.current_block = next_idx;
         }
     }
-    let r =
-        crate::lower_call::emit_closure_handle_call_this(ctx, &handle, &recv_bits, lowered_args);
+    let r = crate::lower_call::emit_closure_cell_call_this(ctx, &handle, &recv_bits, lowered_args);
     let end = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
         ctx.block().br(merge_l);
@@ -537,12 +562,53 @@ pub(crate) fn try_lower_proven_has_own_call(
     Ok(Some(r))
 }
 
+/// NativeMember establishes the property value, while the allocation
+/// proof establishes which native body and receiver ABI it uses. Neither
+/// alone suffices. Leave argument evaluation and conversions to the normal
+/// call site for calls with arguments.
+pub(crate) fn try_lower_proven_blob_method(
+    ctx: &mut FnCtx<'_>,
+    callee: &perry_hir::Expr,
+    args: &[perry_hir::Expr],
+) -> anyhow::Result<Option<String>> {
+    use perry_hir::types::Type;
+    let perry_hir::Expr::PropertyGet {
+        object, property, ..
+    } = callee
+    else {
+        return Ok(None);
+    };
+    if !args.is_empty() || !crate::builtin_proto::native_member_proven(ctx, callee) {
+        return Ok(None);
+    }
+    let (body, result) = match property.as_str() {
+        "stream" => ("js_blob_stream", DOUBLE),
+        "arrayBuffer" => ("js_blob_array_buffer", I64),
+        "bytes" => ("js_blob_bytes", I64),
+        "text" => ("js_blob_text", I64),
+        _ => return Ok(None),
+    };
+    if !matches!(crate::type_analysis::proven_type_from_init(ctx, object), Some(Type::Named(name))
+        if perry_hir::lower::buffer_constructor_options_index(&name).is_some())
+    {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    let receiver = super::lower_expr(ctx, object)?;
+    let value = ctx.block().call(result, body, &[(DOUBLE, &receiver)]);
+    Ok(Some(if result == I64 {
+        super::nanbox_pointer_inline(ctx.block(), &value)
+    } else {
+        value
+    }))
+}
+
 /// HASOWN7: `e` is a chain of named reads over the global object
 /// (`GlobalGet(0)`: `Object.prototype.hasOwnProperty`), each a pure read
 /// (`ElisionFacts::pure_reads`: an own data property no store reaches, so
 /// no getter or Proxy trap runs and nothing throws). Evaluating it has no
 /// effect.
-fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
+pub(super) fn pure_member_path(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
     let perry_hir::Expr::PropertyGet {
         object,
         property,
@@ -930,7 +996,7 @@ pub(crate) fn emit_method_site(
         emit_field_ptr, emit_fused_receiver_test, emit_handle, RECEIVER_BIAS,
     };
     let probe_idx = ctx.new_block("msite.probe");
-    let slow_idx = ctx.new_block("msite.slow");
+    let slow_idx = ctx.new_cold_block("msite.slow");
     let merge_idx = ctx.new_block("msite.merge");
     let probe_l = ctx.block_label(probe_idx);
     let slow_l = ctx.block_label(slow_idx);
@@ -1178,12 +1244,25 @@ pub(crate) fn emit_method_site(
         results.push((r, end));
         ctx.current_block = ordinary_probe;
     }
+    // A coloured key (some program layout holds it as an own key at its
+    // colour slot): the receiver's own record says whether it holds the key
+    // there as data (`layout_read`, case 2c), and then the slot is the
+    // [[Get]]'s value. Everything else asks the probe. A hole at the slot
+    // fails the closure test below and takes the complete call.
+    let colour_arm = {
+        let recv_bits = ctx.block().bitcast_double_to_i64(recv_box);
+        crate::expr::layout_read::begin_method_value(ctx, &recv_bits, property)
+    };
     crate::expr::note_site("probe-method");
     let answered = ctx.block().call(
         DOUBLE,
         "perry_probe_get",
         &[(PTR, &dir), (I64, &biased), (I64, &key_bits), (I64, &hash)],
     );
+    let answered = match colour_arm {
+        Some(arm) => crate::expr::layout_read::finish(ctx, arm, &answered),
+        None => answered,
+    };
     let answered_bits = ctx.block().bitcast_double_to_i64(&answered);
     emit_function_value_call(
         ctx,

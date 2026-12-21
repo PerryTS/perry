@@ -55,7 +55,7 @@ pub(crate) fn client_config() -> Option<&'static turnloop_tls::ClientConfig> {
                 extra_ca_pem,
                 reject_unauthorized: !environment.accepts_invalid_certificates(),
                 enable_sni: true,
-                // `None` = turnloop-tls's default provider, `ring`.
+                // `None` = perry-tls-session's client provider (ring, no key loader).
                 provider: None,
             };
             ca_leaf::client_config(options, unix_seconds()).ok()

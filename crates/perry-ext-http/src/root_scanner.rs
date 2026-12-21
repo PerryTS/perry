@@ -104,6 +104,7 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
             visitor.visit_i64_slot(wrapper);
             visitor.visit_i64_slot(original);
         }
+        visitor.visit_i64_slot(&mut msg.read.response_on_end_fn);
         if full_mark && msg.request_handle != 0 {
             named.push(client_payloads::handle_word(msg.request_handle));
         }
@@ -167,6 +168,7 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         msg.listeners.clear();
         msg.pipes.clear();
         msg.read.once_targets.clear();
+        msg.read.response_on_end_fn = 0;
         msg.read.pending_error = 0;
     });
     if let Ok(mut queue) = HTTP_PENDING_EVENTS.lock() {

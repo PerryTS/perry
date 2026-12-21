@@ -737,7 +737,6 @@ pub fn check_array_escapes_in_expr(
         | Expr::NumberIsNaN(operand)
         | Expr::NumberIsFinite(operand)
         | Expr::NumberIsInteger(operand)
-        | Expr::IsUndefinedOrBareNan(operand)
         | Expr::ParseFloat(operand) => {
             check_array_escapes_in_expr(operand, candidates, escaped);
         }

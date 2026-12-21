@@ -261,6 +261,38 @@ fn assert_child_survives(birth: Birth, collection: Collection) {
     }
 }
 
+/// The malloc walk stops at the number of pins it was told of. A leaf's pin is
+/// not told, and an unpinned header still counts until a walk finds it gone:
+/// neither may hide a pinned parent later in the registry.
+#[test]
+fn malloc_pin_walk_finds_every_parent_behind_leaves_and_unpins() {
+    let _guard = pinned_guard();
+    let walk = || crate::gc::pin::collect_pinned_root_headers(false);
+    unsafe {
+        let leaf = crate::gc::gc_malloc(64, GC_TYPE_STRING);
+        let parents: Vec<*mut u8> = (0..3).map(|_| raw_bag(Birth::Malloc).cast()).collect();
+        let headers: Vec<_> = parents.iter().map(|&p| header_of(p)).collect();
+        let pin = crate::gc::pin::js_gc_pin_user_ptr;
+        pin(leaf);
+        pin(parents[0]);
+        pin(parents[2]);
+        assert!(walk().contains(&headers[0]) && walk().contains(&headers[2]));
+        crate::gc::pin::unpin_object(headers[0]);
+        pin(parents[1]);
+        for _ in 0..2 {
+            let found = walk();
+            assert!(
+                !found.contains(&headers[0]),
+                "an unpinned header is no root"
+            );
+            assert!(found.contains(&headers[1]) && found.contains(&headers[2]));
+        }
+        for user in [leaf, parents[1], parents[2]] {
+            crate::gc::pin::unpin_object(header_of(user));
+        }
+    }
+}
+
 macro_rules! birth_matrix {
     ($($name:ident: $birth:expr_2021, $collection:expr_2021;)*) => {$(
         #[test]

@@ -268,3 +268,37 @@ fn a_copy_through_a_call_and_a_length_local_see_the_grown_literal() {
     let n = local(&pf, DROPPED, "viaId", "n");
     assert_ne!(n.int_range, Some((3, 3)), "{n:?}");
 }
+
+#[test]
+fn dynamic_new_registers_the_property_read_as_a_binding() {
+    // The callee is the result of a load, distinct from the local holding
+    // the object. Check the registry itself even when assertions are off.
+    let src = r#"
+        class Item {}
+        function make(C: any) {
+            const box = { C };
+            return new box.C([C]);
+        }
+        make(Item);
+    "#;
+    let parsed = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let hir = perry_hir::lower_module(&parsed, "t", "t.ts").unwrap();
+    let (g, _, _) = crate::generate(
+        &[("t.ts", &hir)],
+        &FactsConfig::default(),
+        None,
+        None,
+        None,
+        crate::Hold::Midway,
+        std::time::Instant::now(),
+        0,
+    );
+    let &[(_, _, callee)] = g.new_callees_at.as_slice() else {
+        panic!("expected one dynamic constructor site");
+    };
+    let owner = g.m.node_fn[callee as usize];
+    let summary = g.m.sum.of.get(&owner).expect("summarized constructor call");
+    assert!(!summary.births.is_empty());
+    assert!(summary.orig.contains(&callee));
+    assert!(g.m.binding_reads.contains(&callee));
+}

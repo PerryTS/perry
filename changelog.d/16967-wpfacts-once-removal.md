@@ -1,0 +1,1 @@
+perf(wpfacts): programs built on ioredis or iovalkey compile again. The whole-program analysis rebuilt the removal of every `once` listener for each call that could reach it, and re-read every value stored on a builtin prototype key for each lookup, so the compile grew until it ran out of memory.

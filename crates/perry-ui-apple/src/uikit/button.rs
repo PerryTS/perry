@@ -1,0 +1,279 @@
+use crate::callbacks::action::{event, on_event};
+use crate::callbacks::call_later;
+use crate::widgets::graphics;
+use objc2::msg_send;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2_foundation::NSString;
+use objc2_ui_kit::{UIButton, UIView};
+use perry_ui::callback::Callback;
+use perry_ui::geisterhand::{self, Event, Widget};
+
+/// UIButtonTypeSystem on tvOS, where only a system button shows that it has the
+/// focus; UIButtonTypeCustom elsewhere.
+const BUTTON_TYPE: i64 = if cfg!(target_os = "tvos") { 1 } else { 0 };
+
+use perry_ffi::copy_string_from_raw as str_from_header;
+
+/// Create a UIButton with a label and closure callback.
+pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
+    let label = unsafe { str_from_header(label_ptr) };
+
+    unsafe {
+        // Issue #1122 — UIButton.buttonWithType:UIButtonTypeSystem (1)
+        // goes through iOS 26's Liquid Glass rendering path, which
+        // overrides explicit `setTitleColor:` / `setBackgroundColor:`
+        // values with the system tint/translucent fill. Custom (0)
+        // bypasses that and honors the colors we set directly — which
+        // matches what every styled Perry button author actually wants.
+        // Trade-off: Custom buttons don't get the system blue tint by
+        // default, so we set a sensible default label color (system
+        // label, i.e. dynamic black-on-light / white-on-dark) so a
+        // bare `Button("x", cb)` is still visible.
+        let button: Retained<UIButton> = msg_send![
+            objc2::runtime::AnyClass::get(c"UIButton").unwrap(),
+            buttonWithType: BUTTON_TYPE
+        ];
+
+        let ns_string = NSString::from_str(&label);
+        let _: () = msg_send![&*button, setTitle: &*ns_string, forState: 0u64]; // UIControlStateNormal = 0
+        let _: () = msg_send![&*button, setAccessibilityLabel: &*ns_string];
+
+        // UIButtonTypeCustom's default title color is white, which is
+        // invisible on light backgrounds. Set the system label color
+        // (dynamic, dark-mode aware) so a bare `Button("x", cb)` is
+        // visible without callers needing `textSetColor`. Apps override
+        // via textSetColor when they want something else.
+        // A system button already has a title color, which changes with focus.
+        let uicolor_cls = objc2::runtime::AnyClass::get(c"UIColor").unwrap();
+        let default_title: *mut AnyObject = msg_send![uicolor_cls, labelColor];
+        if BUTTON_TYPE == 0 && !default_title.is_null() {
+            let _: () = msg_send![&*button, setTitleColor: default_title, forState: 0u64];
+        }
+
+        // Issue #709: honor `\n` in button labels. UIButton's titleLabel
+        // defaults to numberOfLines=1 and silently collapses newlines into
+        // spaces. Setting it to 0 (unlimited) + word-wrap + center
+        // alignment matches what an HTML `<button>` does for multi-line
+        // text and is a safe default for single-line labels too.
+        let title_label: *mut AnyObject = msg_send![&*button, titleLabel];
+        if !title_label.is_null() {
+            let _: () = msg_send![title_label, setNumberOfLines: 0i64];
+            // NSLineBreakByWordWrapping = 0
+            let _: () = msg_send![title_label, setLineBreakMode: 0u64];
+            // NSTextAlignmentCenter = 1
+            let _: () = msg_send![title_label, setTextAlignment: 1i64];
+        }
+
+        let _: () = msg_send![&*button, setTranslatesAutoresizingMaskIntoConstraints: false];
+
+        let on_press_held = Callback::new(on_press);
+        on_event(&button, event::TOUCH_UP_INSIDE, move |_| {
+            call_later(on_press_held.clone(), None);
+        });
+
+        let view: Retained<UIView> = Retained::cast_unchecked(button);
+        let handle = super::register_widget(view);
+        geisterhand::register(handle, Widget::Button, Event::Click, on_press, label_ptr);
+        handle
+    }
+}
+
+/// Set whether a button has a border (approximated via layer).
+pub fn set_bordered(handle: i64, bordered: bool) {
+    if let Some(view) = super::get_widget(handle) {
+        unsafe {
+            let layer: *const AnyObject = msg_send![&*view, layer];
+            if !layer.is_null() {
+                if bordered {
+                    let _: () = msg_send![layer, setBorderWidth: 1.0f64];
+                    let color: *const AnyObject = msg_send![
+                        objc2::runtime::AnyClass::get(c"UIColor").unwrap(),
+                        systemBlueColor
+                    ];
+                    let cg_color: *const AnyObject = msg_send![color, CGColor];
+                    let _: () = msg_send![layer, setBorderColor: cg_color];
+                    let _: () = msg_send![layer, setCornerRadius: 5.0f64];
+                } else {
+                    let _: () = msg_send![layer, setBorderWidth: 0.0f64];
+                }
+            }
+        }
+    }
+}
+
+/// Set the text color of a button.
+///
+/// Issue #1107 / #1122 — on iOS 26 devices a partial-alpha title color
+/// set via `setTitleColor:forState:` results in zero glyphs being
+/// painted (alpha == 1.0 is fine on Custom buttons, AttributedText's
+/// NSAttributedString-with-NSColor path is also fine, and iOS 17
+/// simulator is unaffected). For alpha < 1.0 we additionally emit an
+/// `NSAttributedString` (NSFont + NSColor attrs) via
+/// `setAttributedTitle:forState:` mirroring the working AttributedText
+/// path. `setTitleColor:` is still issued so any state that bypasses
+/// the attributed title (custom UIButton subclasses, future
+/// `setTitle:forState:` clobbers, etc.) still has a reasonable
+/// fallback color.
+///
+/// PR #1109 previously also called `setAttributedTitle:nil forState:0`
+/// for alpha == 1.0 to revert to the plain-title path. On iOS 26 that
+/// nil-clear path additionally suppressed the button's `setTitle:` /
+/// `setBackgroundColor:` rendering, leaving the button entirely
+/// invisible. We now always leave the attributed-title state alone for
+/// alpha == 1.0 — Custom buttons honor `setTitleColor:` directly with
+/// no need to touch the attributed-title slot.
+pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+    if let Some(view) = super::get_widget(handle) {
+        unsafe {
+            let color = graphics::color([r, g, b, a]);
+            // setTitleColor:forState: UIControlStateNormal = 0
+            let _: () = msg_send![&*view, setTitleColor: &*color, forState: 0u64];
+            // Mirror onto tintColor so any SF Symbol image attached via
+            // `buttonSetImage` (which renders in template mode after the
+            // fix in this PR) tints to match the title color. Without
+            // this an SF-symbol Sign-Out button keeps the default
+            // system-blue glyph next to a black title.
+            let _: () = msg_send![&*view, setTintColor: &*color];
+
+            if a < 1.0 {
+                apply_button_title_color_via_attributed(&view, &color);
+            }
+        }
+    }
+}
+
+/// Issue #1107 / #1122 workaround — build an NSAttributedString with
+/// NSFont + NSColor attrs from the button's current title-for-Normal
+/// and apply it via `setAttributedTitle:forState:UIControlStateNormal`.
+/// PR #1109's first take read the borrowed `titleLabel.font` pointer
+/// directly; on real device that didn't paint glyphs. This version
+/// builds a fresh `[UIFont systemFontOfSize:]` matching the titleLabel's
+/// current point size and retains the resulting NSAttributedString —
+/// the exact pattern `AttributedText::append` uses, which we know
+/// renders correctly with sub-1.0 alpha on iOS 26.
+unsafe fn apply_button_title_color_via_attributed(view: &objc2_ui_kit::UIView, color: &AnyObject) {
+    use objc2::runtime::AnyClass;
+
+    // titleForState: UIControlStateNormal = 0
+    let current_title: *const NSString = msg_send![view, titleForState: 0u64];
+    if current_title.is_null() {
+        return;
+    }
+    let length: u64 = msg_send![current_title, length];
+    if length == 0 {
+        return;
+    }
+
+    let dict_cls = AnyClass::get(c"NSMutableDictionary").unwrap();
+    let attrs: Retained<AnyObject> = msg_send![dict_cls, new];
+
+    // Build a fresh UIFont from the titleLabel's current point size —
+    // mirrors AttributedText's working path. Defaults to 17pt
+    // (UILabel's documented default) if the size read fails.
+    let title_label: *mut AnyObject = msg_send![view, titleLabel];
+    let size: objc2_core_foundation::CGFloat = if !title_label.is_null() {
+        let f: *mut AnyObject = msg_send![title_label, font];
+        if !f.is_null() {
+            msg_send![f, pointSize]
+        } else {
+            17.0
+        }
+    } else {
+        17.0
+    };
+    let font_cls = AnyClass::get(c"UIFont").unwrap();
+    let fresh_font: Retained<AnyObject> = msg_send![
+        font_cls,
+        systemFontOfSize: size
+    ];
+    let font_key = NSString::from_str("NSFont");
+    let _: () = msg_send![&*attrs, setObject: &*fresh_font, forKey: &*font_key];
+
+    let color_key = NSString::from_str("NSColor");
+    let _: () = msg_send![&*attrs, setObject: color, forKey: &*color_key];
+
+    let attr_cls = AnyClass::get(c"NSAttributedString").unwrap();
+    let alloc: *mut AnyObject = msg_send![attr_cls, alloc];
+    let raw: *mut AnyObject = msg_send![
+        alloc,
+        initWithString: current_title,
+        attributes: &*attrs
+    ];
+    if let Some(attr_str) = Retained::from_raw(raw) {
+        let _: () = msg_send![view, setAttributedTitle: &*attr_str, forState: 0u64];
+    }
+}
+
+/// Set the title text of a button.
+pub fn set_title(handle: i64, title_ptr: *const u8) {
+    let title = unsafe { str_from_header(title_ptr) };
+    if let Some(view) = super::get_widget(handle) {
+        let ns_title = NSString::from_str(&title);
+        unsafe {
+            let _: () = msg_send![&*view, setTitle: &*ns_title, forState: 0u64];
+        }
+    }
+}
+
+/// Set an SF Symbol image on a UIButton.
+pub fn set_image(handle: i64, name_ptr: *const u8, point_size: f64) {
+    let name = unsafe { str_from_header(name_ptr) };
+    if let Some(view) = super::get_widget(handle) {
+        unsafe {
+            let ns_name = NSString::from_str(&name);
+            // UIImage.systemImageNamed:
+            let img_cls = objc2::runtime::AnyClass::get(c"UIImage").unwrap();
+            let img: *mut AnyObject = msg_send![img_cls, systemImageNamed: &*ns_name];
+            if !img.is_null() {
+                // Force template rendering so the symbol tints to the
+                // button's titleColor — otherwise SF Symbols paint in
+                // their default multicolor style and ignore the button.
+                // UIImage.RenderingMode.alwaysTemplate = 2.
+                let templated: *mut AnyObject = msg_send![img, imageWithRenderingMode: 2_i64];
+                let base = if !templated.is_null() { templated } else { img };
+
+                let config_cls = objc2::runtime::AnyClass::get(c"UIImageSymbolConfiguration");
+                let final_img = if let Some(config_cls) = config_cls {
+                    let config: *mut AnyObject = if point_size.is_finite() && point_size > 0.0 {
+                        msg_send![config_cls, configurationWithPointSize: point_size as objc2_core_foundation::CGFloat]
+                    } else {
+                        // UIImageSymbolScaleLarge = 3, preserving two-argument calls.
+                        msg_send![config_cls, configurationWithScale: 3_i64]
+                    };
+                    if !config.is_null() {
+                        let scaled: *mut AnyObject =
+                            msg_send![base, imageWithConfiguration: config];
+                        if !scaled.is_null() {
+                            scaled
+                        } else {
+                            base
+                        }
+                    } else {
+                        base
+                    }
+                } else {
+                    base
+                };
+                let _: () = msg_send![&*view, setImage: final_img, forState: 0_u64];
+            }
+        }
+    }
+}
+
+/// Set the image position of a UIButton (no-op on iOS — UIButton handles layout differently).
+pub fn set_image_position(_handle: i64, _position: i64) {
+    // iOS UIButton doesn't have NSImagePosition.
+    // Image placement is controlled by configuration or content edge insets.
+    // No-op for compatibility.
+}
+
+/// Set the tint color of a UIButton (affects SF Symbol icon color).
+pub fn set_content_tint_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+    if let Some(view) = super::get_widget(handle) {
+        unsafe {
+            let color = graphics::color([r, g, b, a]);
+            let _: () = msg_send![&*view, setTintColor: &*color];
+        }
+    }
+}

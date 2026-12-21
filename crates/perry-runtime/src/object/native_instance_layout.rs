@@ -442,6 +442,33 @@ pub(crate) unsafe fn on_layout_with_plain_chain(obj: *const ObjectHeader, word: 
     }
 }
 
+/// [[Set]] of the absent key in slot `slot` of runtime layout `word`: `obj`
+/// is on that layout, the slot holds the hole, the object is extensible and
+/// no prototype intercepts the layout's keys, so the store creates the own
+/// property ([`birth_store`]). `false`, having changed nothing, otherwise.
+///
+/// # Safety
+/// `obj` is a live object header.
+pub(crate) unsafe fn create_absent(
+    obj: *mut ObjectHeader,
+    word: u32,
+    slot: u32,
+    value: f64,
+) -> bool {
+    const LOCKED: u16 =
+        crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
+    let header = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    if (*header)._reserved & LOCKED != 0
+        || !on_layout_with_plain_chain(obj, word)
+        || *fields.add(slot as usize) != crate::value::TAG_HOLE
+    {
+        return false;
+    }
+    birth_store(obj, slot, value);
+    true
+}
+
 /// A constructor's store of `name` into an object born on a stream instance
 /// layout whose slot for it holds the hole: the own-property creation
 /// [`birth_store`] makes, while the object's prototype chain still is the

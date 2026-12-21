@@ -13,12 +13,8 @@ use jni::objects::JObject;
 use jni::JValue;
 
 unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
 /// Create a `DatePicker` with the given initial year/month (month is 1-based).
 /// `on_change` is the Perry closure invoked with a `yyyy-MM-dd` string each
@@ -112,7 +108,7 @@ pub fn set_date(handle: i64, year: i64, month: i64, day: i64) {
 /// undefined if the widget handle is unknown or JNI errors.
 pub fn get_selected_date(handle: i64) -> f64 {
     let Some(view) = super::get_widget(handle) else {
-        return f64::from_bits(TAG_UNDEFINED);
+        return perry_ui::js::optional_string(None);
     };
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 8);
@@ -139,15 +135,6 @@ pub fn get_selected_date(handle: i64) -> f64 {
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &JObject::null());
         }
-        match date_str {
-            Some(s) if !s.is_empty() => {
-                let bytes = s.as_bytes();
-                unsafe {
-                    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                    js_nanbox_string(ptr as i64)
-                }
-            }
-            _ => f64::from_bits(TAG_UNDEFINED),
-        }
+        perry_ui::js::optional_string(date_str.as_deref().filter(|date| !date.is_empty()))
     })
 }

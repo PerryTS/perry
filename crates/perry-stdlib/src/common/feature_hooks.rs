@@ -94,6 +94,8 @@ pub(crate) fn run_feature_installer() {
 pub extern "C" fn js_stdlib_install_compiled() {
     #[cfg(feature = "bundled-streams")]
     js_stdlib_install_bundled_streams();
+    #[cfg(feature = "streams-compression")]
+    js_stdlib_install_streams_compression();
     #[cfg(feature = "bundled-events")]
     js_stdlib_install_events();
     #[cfg(feature = "database-sqlite")]
@@ -115,6 +117,18 @@ pub extern "C" fn js_stdlib_install_compiled() {
 pub extern "C" fn js_stdlib_install_bundled_streams() {
     install_once!({
         super::dispatch::install_streams();
+    });
+}
+
+/// The by-value `CompressionStream` / `DecompressionStream` constructors.
+/// Apart from `bundled-streams` because they reach every codec, the Brotli
+/// encoder included: a stream program that cannot name either class links
+/// none of them.
+#[cfg(feature = "streams-compression")]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stdlib_install_streams_compression() {
+    install_once!({
+        super::dispatch::install_stream_compression();
     });
 }
 
@@ -194,6 +208,11 @@ pub extern "C" fn js_stdlib_install_external_net_pump() {
     install_once!({
         #[cfg(not(target_arch = "wasm32"))]
         perry_runtime::turnloop_net::install();
+        // A child's stdio pipes are net sockets; the hook runs at the first one.
+        #[cfg(not(target_arch = "wasm32"))]
+        perry_runtime::child_process::set_net_provider_install(
+            super::wrapper_imports::js_ext_net_nm_install,
+        );
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         super::dispatch::install_external_net();
         #[cfg(all(

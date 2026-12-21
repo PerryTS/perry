@@ -101,10 +101,32 @@ impl<'a> Gen<'a> {
                 } => {
                     let l = num(g, mi, left, seen)?;
                     let r = num(g, mi, right, seen)?;
+                    // ECMA-262 7.1.6 ToInt32 of a finite Number: truncate,
+                    // then modulo 2^32 into the int32 range.
+                    let int32 = |x: f64| -> Option<i32> {
+                        x.is_finite()
+                            .then(|| x.trunc().rem_euclid(4294967296.0) as u32 as i32)
+                    };
                     match op {
                         perry_hir::BinaryOp::Add => l + r,
                         perry_hir::BinaryOp::Sub => l - r,
                         perry_hir::BinaryOp::Mul => l * r,
+                        // 13.9 and 13.12 on Numbers (6.1.6.1.9-11 and
+                        // 6.1.6.1.17-19): ToInt32 of the left operand, the
+                        // shift count ToUint32 of the right one modulo 32
+                        // (`HASH_SIZE = 1 << HASH_BITS`).
+                        perry_hir::BinaryOp::Shl => {
+                            f64::from(int32(l)?.wrapping_shl(int32(r)? as u32 & 31))
+                        }
+                        perry_hir::BinaryOp::Shr => {
+                            f64::from(int32(l)?.wrapping_shr(int32(r)? as u32 & 31))
+                        }
+                        perry_hir::BinaryOp::UShr => {
+                            f64::from((int32(l)? as u32).wrapping_shr(int32(r)? as u32 & 31))
+                        }
+                        perry_hir::BinaryOp::BitAnd => f64::from(int32(l)? & int32(r)?),
+                        perry_hir::BinaryOp::BitOr => f64::from(int32(l)? | int32(r)?),
+                        perry_hir::BinaryOp::BitXor => f64::from(int32(l)? ^ int32(r)?),
                         _ => return None,
                     }
                 }

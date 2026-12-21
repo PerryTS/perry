@@ -1,0 +1,1 @@
+wpfacts: `new Error(message, options)` (InstallErrorCause) and every descriptor read (`Object.defineProperty`, `Object.defineProperties`, `Object.create`, `Reflect.defineProperty`) now test each key with HasProperty before they read it, so a Proxy options or descriptor object's `has` trap is known to run. Before, `PERRY_VERIFY_FACTS=1` stopped when it did.

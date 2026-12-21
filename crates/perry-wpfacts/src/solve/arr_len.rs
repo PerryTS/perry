@@ -291,9 +291,59 @@ impl Model {
         }
     }
 
-    /// A read of Array `t`'s `length` into `dst`.
+    /// A read of Array `t`'s `length` into `dst`. Rule R-LEN: the read
+    /// sees the length node's interval, `[0, 2^32 - 1]` where that is ⊤
+    /// (`RangeOp::ULen`; ECMA-262 10.4.2: an Array's `length` is a uint32,
+    /// perry's `ArrayHeader.length` a `u32`).
     pub(crate) fn arr_len_into(&mut self, t: Tok, dst: NodeId) {
         let n = self.arr_len(t);
+        if !self.len_u32 {
+            self.edge(n, dst);
+            return;
+        }
+        let u = match self.arr_len_u32.get(&t) {
+            Some(&u) => u,
+            None => {
+                let u = self.node_named("arr-len-u32", || format!("arr-len-u32({t})"));
+                self.arr_len_u32.insert(t, u);
+                self.add_prim(u, prim::NUM);
+                self.cons(
+                    n,
+                    Cons::Range {
+                        op: RangeOp::ULen,
+                        other: crate::model::NO_NODE,
+                        dst: u,
+                        right: false,
+                    },
+                );
+                u
+            }
+        };
+        self.edge(u, dst);
+    }
+
+    /// Rule R-LEN: a length the runtime keeps below 2^32 reaches `dst`, a
+    /// Number in `[0, 2^32 - 1]`: a String's `length` (`StringHeader`'s
+    /// `utf16_len` is a `u32`) and a typed array's or Buffer's `length`
+    /// getter (`BufferHeader.length` is a `u32`; every allocation of
+    /// 2^32 or more elements or bytes throws a RangeError). Off
+    /// (`PERRY_FACTS_LEN_U32=0`, no intervals): any Number.
+    pub(crate) fn len_u32_into(&mut self, dst: NodeId) {
+        if !self.len_u32 {
+            self.add_prim(dst, prim::NUM);
+            return;
+        }
+        let n = match self.len_u32_src {
+            Some(n) => n,
+            None => {
+                let n = self.node_named("len-u32", || "len-u32".to_string());
+                self.nodes[n as usize].set_ruled(true);
+                self.nodes[n as usize].range = Iv::U32;
+                self.add_prim(n, prim::NUM);
+                self.len_u32_src = Some(n);
+                n
+            }
+        };
         self.edge(n, dst);
     }
 

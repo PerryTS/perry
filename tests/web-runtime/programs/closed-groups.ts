@@ -2,6 +2,7 @@
 import {
     App, VStack, Text, Button, TextField, ImageFile,
     VStackWithInsets, HStackWithInsets, LazyVStack, lazyvstackUpdate,
+    lazyvstackSetRowHeight, lazyvstackSetScrollEndCallback, widgetSetHeight,
     NavStack, navstackPush, navstackPop, SplitView, splitViewAddChild,
     widgetAddChild, widgetAddChildAt, widgetRemoveChild, widgetReorderChild, widgetClearChildren,
     widgetAddOverlay, widgetSetOverlayFrame, widgetMatchParentWidth, widgetMatchParentHeight,
@@ -23,6 +24,9 @@ const row = HStackWithInsets(2, 1, 2, 3, 4);
 const nav = NavStack();
 const split = SplitView();
 const lazy = LazyVStack(1, (i: number) => Text(`lazy ${i}`));
+lazyvstackSetRowHeight(lazy, 20);
+lazyvstackSetScrollEndCallback(lazy, () => {}, 1);
+widgetSetHeight(lazy, 60);
 widgetAddChild(list, label);
 widgetAddChildAt(list, field, 0);
 widgetReorderChild(list, 0, 1);

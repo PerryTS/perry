@@ -1,0 +1,1 @@
+perry/ui: `fetch`, `node:net` and `node:http` requests finish in tvOS, visionOS and watchOS apps, whose loops did not turn the event loop, and a visionOS app with a live timer or request at startup opens its window.

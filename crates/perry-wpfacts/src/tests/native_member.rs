@@ -870,3 +870,77 @@ fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
     let v = verdicts_in(&facts_with(other, FactsConfig::default()), 0, "toString", true);
     assert!(!v.contains(&Verdict::NativeMember), "toString: {v:?}");
 }
+
+/// R-NULLISH-FAMILY: `null`/`undefined` beside DataView or typed-array
+/// objects is a TypeError arm of the NativeMember (7.3.2 GetV, 7.1.18
+/// ToObject throw before any lookup). Another object beside them, an own
+/// key, the Buffer family, a typed-array method call or unit mode keep the
+/// site unproven.
+#[test]
+fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
+    let site = |src: &str, key: &str, call: bool, unit: bool| {
+        let cfg = FactsConfig {
+            unit,
+            ..FactsConfig::default()
+        };
+        let pf = facts_with(src, cfg);
+        let s = pf
+            .sites
+            .iter()
+            .filter(|s| s.module == 0 && s.key == key && s.is_call == call)
+            .min_by_key(|s| s.byte_offset)
+            .unwrap_or_else(|| panic!("{key}: no site\n{}", pf.dump_text()))
+            .clone();
+        (s.verdict, s.receivers)
+    };
+    let prog = |make: &str, use_: &str| {
+        format!("function main(i: number) {{ {make} return {use_}; }}\nconsole.log(main(process.argv.length));")
+    };
+    let dv = "new DataView(new ArrayBuffer(8))";
+    for (nn, arm) in [("null", "primitive:null (TypeError)"), ("undefined", "primitive:undefined (TypeError)")] {
+        for (make, use_, key, call) in [
+            (format!("const v: any = i > 5 ? {nn} : {dv};"), "v.getUint32(0)", "getUint32", true),
+            (format!("const v: any = i > 5 ? {nn} : {dv};"), "v.setUint32(0, 7)", "setUint32", true),
+            (format!("const a: any = i > 5 ? {nn} : new Uint8Array(4);"), "a.length", "length", false),
+            (format!("const a: any = i > 5 ? {nn} : new Float64Array(4);"), "a.byteOffset", "byteOffset", false),
+        ] {
+            let src = prog(&make, use_);
+            let (v, r) = site(&src, key, call, false);
+            assert_eq!(v, Verdict::NativeMember, "{src}: {r:?}");
+            assert!(r.iter().any(|r| r == arm), "{src}: {r:?}");
+            assert!(r.iter().any(|r| !r.ends_with("(TypeError)")), "{src}: {r:?}");
+            // Unit mode never proves a DataView/typed-array member beside nullish.
+            if call {
+                let (v, _) = site(&src, key, call, true);
+                assert!(matches!(v, Verdict::No(_)), "unit {src}: {v:?}");
+            }
+        }
+    }
+    for (make, use_, key, call) in [
+        // Another object beside the family.
+        (
+            format!("class Fake {{ getUint32(o: number) {{ return o; }} }} const v: any = i > 6 ? new Fake() : i > 5 ? null : {dv};"),
+            "v.getUint32(0)",
+            "getUint32",
+            true,
+        ),
+        // An own key on the view.
+        (
+            format!("const v: any = i > 5 ? null : {dv}; if (v) v.getUint32 = () => 99;"),
+            "v.getUint32(0)",
+            "getUint32",
+            true,
+        ),
+        // Buffer is out of scope.
+        ("const b: any = i > 5 ? null : Buffer.alloc(4);".to_string(), "b.readUInt8(0)", "readUInt8", true),
+        // An Array or a String beside the typed array.
+        ("const a: any = i > 6 ? [1] : i > 5 ? undefined : new Uint8Array(4);".to_string(), "a.length", "length", false),
+        ("const a: any = i > 6 ? \"ab\" : i > 5 ? undefined : new Uint8Array(4);".to_string(), "a.length", "length", false),
+        // A typed-array method call stays out of the rule.
+        ("const a: any = i > 5 ? null : new Uint8Array(4);".to_string(), "a.subarray(1)", "subarray", true),
+    ] {
+        let src = prog(&make, use_);
+        let (v, r) = site(&src, key, call, false);
+        assert_ne!(v, Verdict::NativeMember, "{src}: {r:?}");
+    }
+}

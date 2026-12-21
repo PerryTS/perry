@@ -568,6 +568,28 @@ pub(crate) fn with_operands_rooted_across<'f, T, R>(
     with_operands_rooted_window(ctx, exprs, across_collects, across, body)
 }
 
+/// [`with_operands_rooted_across`] for a body with a second consumer on
+/// another path: `body` also gets the group's re-read, to emit again at the
+/// head of a block the first re-read does not dominate (the cold `[[Set]]`
+/// of `expr::u8_arith::MissArm`, reached from inside `across`). Each call
+/// emits the same re-read the first one did (`RootedOperands::reread`): the
+/// temp-root slot for a rooted operand, the register for a reused one. Both
+/// consumers sit inside the window, before its one release.
+pub(crate) fn with_operands_rooted_across_reread<'f, T, R>(
+    ctx: &mut FnCtx<'f>,
+    exprs: &[&Expr],
+    across_exprs: &[&Expr],
+    across: impl FnOnce(&mut FnCtx<'f>) -> Result<T>,
+    body: impl FnOnce(&mut FnCtx<'f>, &[String], T, &RereadOperands<'_, 'f>) -> Result<R>,
+) -> Result<R> {
+    let across_collects = temp_root::any_may_trigger_gc(ctx, across_exprs.iter().copied());
+    with_operands_rooted_window_reread(ctx, exprs, across_collects, across, body)
+}
+
+/// The re-read of an open operand group, for
+/// [`with_operands_rooted_across_reread`].
+pub(crate) type RereadOperands<'a, 'f> = dyn Fn(&mut FnCtx<'f>) -> Result<Vec<String>> + 'a;
+
 /// [`with_operands_rooted_across`] for a step that is an **emitted runtime
 /// call** rather than a lowered expression.
 ///
@@ -610,6 +632,19 @@ fn with_operands_rooted_window<'f, T, R>(
     across: impl FnOnce(&mut FnCtx<'f>) -> Result<T>,
     body: impl FnOnce(&mut FnCtx<'f>, &[String], T) -> Result<R>,
 ) -> Result<R> {
+    with_operands_rooted_window_reread(ctx, exprs, across_collects, across, |ctx, values, extra, _| {
+        body(ctx, values, extra)
+    })
+}
+
+/// [`with_operands_rooted_window`] with the re-read handed to `body` too.
+fn with_operands_rooted_window_reread<'f, T, R>(
+    ctx: &mut FnCtx<'f>,
+    exprs: &[&Expr],
+    across_collects: bool,
+    across: impl FnOnce(&mut FnCtx<'f>) -> Result<T>,
+    body: impl FnOnce(&mut FnCtx<'f>, &[String], T, &RereadOperands<'_, 'f>) -> Result<R>,
+) -> Result<R> {
     use temp_root::{any_may_trigger_gc, root_operands_begin};
 
     let mut group = root_operands_begin(exprs.len());
@@ -626,7 +661,8 @@ fn with_operands_rooted_window<'f, T, R>(
         }
         let extra = across(ctx)?;
         let values = group.reread(ctx, exprs)?;
-        body(ctx, &values, extra)
+        let group = &group;
+        body(ctx, &values, extra, &|ctx: &mut FnCtx<'f>| group.reread(ctx, exprs))
     })();
     // Released after `body`'s consuming call, which itself allocates -- and on
     // every error path too, including a bail from the operand lowering itself,

@@ -65,6 +65,9 @@ impl InFlightRequest {
 /// gone). A missing state reads as "done" so a stray entry can't wedge the
 /// reaper.
 pub(crate) fn response_writable_ended(response_handle: i64) -> bool {
+    if let Some(ended) = crate::server::response_lean::ended(response_handle) {
+        return ended;
+    }
     response_state(response_handle)
         .map(|sr| sr.writable_ended)
         .unwrap_or(true)

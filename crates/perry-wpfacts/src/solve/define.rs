@@ -1,16 +1,19 @@
-//! `Object.defineProperties(o, map)` key by key: the keys of a map are the
-//! keys of its literal templates. A literal whose keys are exactly its birth
-//! keys (and its methods) defines each of them by the descriptor under it, a
-//! named definition; only a map with a computed key, a key added after birth,
-//! or an unknown value defines under a computed key, as every map did before.
-//! Whether a literal stays exact is known once the worklist is empty
-//! (`settle_define`): one that did not defines under a computed key too.
+//! Descriptor maps define their literal keys, named stores and numeric class.
+//! A store that rules out this key set wakes existing uses immediately.
+//! At the drain, settle_define also covers escapes, HARD and late names.
 
 use crate::model::*;
 use crate::pts::FxHashMap;
 
 /// Keys stored into each template after birth (`settle_define`).
 type Late = FxHashMap<TmplId, Vec<Atom>>;
+
+/// The keys a descriptor map may hold (`Model::exact_keys`): names, and
+/// `numeric` when a store under a Number key may have added numeric names.
+struct MapKeys {
+    keys: Vec<Atom>,
+    numeric: bool,
+}
 
 impl Model {
     /// dst ⊇ the value of `key` read on `t` (getters run with `this` = `t`).
@@ -20,12 +23,21 @@ impl Model {
         dst
     }
 
-    /// The own keys of `t` when they are exactly a literal's: not escaped,
-    /// not HARD, not another unit's value, with no key added after birth or
-    /// stored under a computed key, no computed member and no `__proto__`;
-    /// each a key generation named (`Model::accessor_atoms`: lookups walk
-    /// accessors only for those). `late`: the keys stored into each template.
-    fn exact_keys(&self, t: Tok, late: Option<&Late>) -> Option<Vec<Atom>> {
+    /// The own keys `t` may hold, when they are a literal's: not escaped,
+    /// not HARD, not another unit's value, with no computed member and no
+    /// `__proto__`; each birth key a key generation named
+    /// (`Model::accessor_atoms`: lookups walk accessors only for those).
+    /// `late`: the keys stored into each template (`settle_define`).
+    ///
+    /// Rule R-MAP-KEYS: a key added after birth by a named store is one of
+    /// the `late` keys; one added by a store under a Number key (rule NUMAPP,
+    /// `any_writer_objs` bit 8 clear) is a numeric name (`numeric`: ECMA-262
+    /// 7.1.19, ToString of a Number). Any other add (an escape, a define, a
+    /// computed key that may be a String) leaves the keys unknown: `None`.
+    /// The list may hold keys the object lacks when it is read (a key stored
+    /// after the read, or never): a superset, which a definition reads as
+    /// "may be absent" (`define_all`).
+    fn exact_keys(&self, t: Tok, late: Option<&Late>) -> Option<MapKeys> {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return None;
         };
@@ -38,14 +50,31 @@ impl Model {
                     ..
                 }
         );
-        if !literal
-            || tpl.has_computed_members
-            || self.is_marker(t)
-            || self.is_escaped(t)
-            || self.hard.contains_key(&t)
-            || self.adds_keys.get(&tm).is_some_and(|&n| n > 0)
-            || self.any_writers.contains_key(&tm)
-        {
+        if !literal || tpl.has_computed_members || self.is_marker(t) || self.is_escaped(t) || self.hard.contains_key(&t) {
+            return None;
+        }
+        let adds = self.adds_keys.get(&tm).copied().unwrap_or(0);
+        let numeric = match self.any_writers.get(&tm) {
+            None => false,
+            // Every computed-key store into it was under a Number key.
+            Some(w) if !self.mapkeys_sabotage => {
+                let num_only = |site: SiteId| {
+                    self.any_writer_objs
+                        .get(&(tm, site))
+                        .is_some_and(|&b| b & 8 == 0)
+                };
+                if !w.ctor.iter().all(|&s| num_only(s)) || !w.post.iter().all(|&(s, _)| num_only(s)) {
+                    return None;
+                }
+                true
+            }
+            Some(_) => return None,
+        };
+        let known = match self.mapkeys_sabotage {
+            false => self.adds_by_key.get(&tm).copied().unwrap_or(0),
+            true => 0,
+        };
+        if adds > known {
             return None;
         }
         let mut keys: Vec<Atom> = Vec::new();
@@ -68,20 +97,53 @@ impl Model {
                 keys.push(a);
             }
         }
-        if late.is_some_and(|l| {
-            l.get(&tm)
-                .is_some_and(|ws| ws.iter().any(|a| !keys.contains(a)))
-        }) {
-            return None;
+        // A key a named store added: defining it installs its accessors
+        // (`accessor_installed` makes it an accessor key).
+        for &a in late.and_then(|l| l.get(&tm)).into_iter().flatten() {
+            if keys.contains(&a) {
+                continue;
+            }
+            if !self.map_store_name(a) {
+                return None;
+            }
+            keys.push(a);
         }
-        Some(keys)
+        Some(MapKeys { keys, numeric })
+    }
+
+    pub(super) fn map_store_name(&self, a: Atom) -> bool {
+        !self.mapkeys_sabotage
+            && self.atoms[a as usize] != "__proto__"
+            && !self.is_internal_atom(a)
+            && !self.atom_is_mark(a)
+            && !self.is_private_atom(a)
+            && self.atoms[a as usize] != crate::STAR_KEY
+            && self.atoms[a as usize] != NUM_KEY
+    }
+
+    /// Writers belong to the template, so the invalidating store and
+    /// DefineAll can see different tokens. Replay only the matching uses.
+    pub(super) fn recheck_map_store(&mut self, tm: TmplId, name: Option<Atom>) {
+        if self.define_runs.is_empty() || name.is_some_and(|a| self.map_store_name(a)) {
+            return;
+        }
+        let late = name.map(|a| Late::from_iter([(tm, vec![a])]));
+        for i in 0..self.define_runs.len() {
+            let (t, o, descs, value, site, reason) = self.define_runs[i];
+            if self.tmpl_of(t) == Some(tm)
+                && !self.define_any.contains(&(descs, t))
+                && self.exact_keys(t, late.as_ref()).is_none()
+            {
+                self.define_any_key(t, o, descs, value, site, reason);
+            }
+        }
     }
 
     /// `d` is an accessor descriptor literal (FVA 4.3a): its exact keys are
     /// within get/set/enumerable/configurable and name a getter or a setter
     /// (no value, no writable), with no own getter.
     fn accessor_desc(&self, d: Tok, late: Option<&Late>) -> bool {
-        let Some(keys) = self.exact_keys(d, late) else {
+        let Some(MapKeys { keys, .. }) = self.exact_keys(d, late) else {
             return false;
         };
         let TokKind::Obj(tm, _) = self.toks[d as usize] else {
@@ -133,10 +195,16 @@ impl Model {
         }
         let va = self.atom("value");
         let v = self.tok_load(d, Key::Named(va));
+        // The numeric class (`NUM_KEY`, rule R-MAP-KEYS) is a numeric name
+        // of unknown value: the store of a Number key (`elem_key`).
+        let k = match self.atoms[key as usize] == NUM_KEY {
+            true => self.elem_key(),
+            false => Key::Named(key),
+        };
         self.cons(
             o,
             Cons::Store {
-                key: Key::Named(key),
+                key: k,
                 src: v,
                 site,
                 region: self.thrown,
@@ -731,6 +799,7 @@ impl Model {
             this: ThisArg::Tok(origin),
             args,
             spread: vec![],
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             ret,
             site,
@@ -759,6 +828,7 @@ impl Model {
         );
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -788,6 +858,7 @@ impl Model {
         self.edge(ret, gd);
         let call = self.calls.len() as CallId;
         self.calls.push(CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -860,6 +931,7 @@ impl Model {
                 self.global_key_def_ret.insert(d.id(), ret);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
+                    arg_list: crate::model::ArgList::Complete,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -1069,11 +1141,41 @@ impl Model {
         // Rule U8-OWN: each own computed key of the map defines that key of
         // `o` (20.1.2.3.1).
         self.own_copy(t, OwnCopy::Define { o, got, this });
-        let Some(keys) = self.exact_keys(t, None) else {
+        let Some(mk) = self.exact_keys(t, None) else {
             return self.define_any_key(t, o, descs, value, site, reason);
         };
-        for k in keys {
-            let d = self.tok_load(t, Key::Named(k));
+        self.define_runs.push((t, o, descs, value, site, reason));
+        self.define_map_keys(t, o, site, reason, mk);
+    }
+
+    /// Rule R-MAP-KEYS: ObjectDefineProperties (ECMA-262 20.1.2.3.1) defines
+    /// each own enumerable key of map `t` at the call by the descriptor
+    /// Get(map, key) gives: each key of `mk` by its descriptor, once, and,
+    /// when a Number key may have added numeric names, the numeric class
+    /// (`NUM_KEY`) by the descriptors under a numeric name
+    /// (`Key::Any(number_key_shape)`). A key the map lacks at the call is
+    /// defined too: a definition never ends a lookup (`stopping_members`)
+    /// nor makes a key present, so such a key is one that may be absent.
+    fn define_map_keys(&mut self, t: Tok, o: NodeId, site: SiteId, reason: u32, mk: MapKeys) -> bool {
+        let num = self.atom(NUM_KEY);
+        let numeric = mk.numeric.then_some(num);
+        let mut made = false;
+        for k in mk.keys.into_iter().chain(numeric) {
+            if !self.define_map_done.insert((t, o, site, k)) {
+                continue;
+            }
+            made = true;
+            // The wrong-fact control: the map's named keys go undefined.
+            if self.mapkeys_wrong && k != num {
+                continue;
+            }
+            let d = match k == num {
+                true => {
+                    let nk = Key::Any(self.number_key_shape());
+                    self.tok_load(t, nk)
+                }
+                false => self.tok_load(t, Key::Named(k)),
+            };
             self.cons(
                 d,
                 Cons::DefineDesc {
@@ -1084,7 +1186,7 @@ impl Model {
                 },
             );
         }
-        self.define_runs.push((t, o, descs, value, site, reason));
+        made
     }
 
     /// `Cons::DefineDesc`: define `key` of `o` by descriptor `d`.
@@ -1120,9 +1222,17 @@ impl Model {
         }
         let mut more = false;
         for (t, o, descs, value, site, reason) in self.define_runs.clone() {
-            if !self.define_any.contains(&(descs, t)) && self.exact_keys(t, Some(&late)).is_none() {
-                self.define_any_key(t, o, descs, value, site, reason);
-                more = true;
+            if self.define_any.contains(&(descs, t)) {
+                continue;
+            }
+            match self.exact_keys(t, Some(&late)) {
+                None => {
+                    self.define_any_key(t, o, descs, value, site, reason);
+                    more = true;
+                }
+                // Rule R-MAP-KEYS: the keys stored into the map by name (and
+                // the numeric class) that it did not define yet.
+                Some(mk) => more |= self.define_map_keys(t, o, site, reason, mk),
             }
         }
         for (d, o, key, site, reason) in self.desc_runs.clone() {

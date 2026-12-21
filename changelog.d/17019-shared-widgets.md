@@ -1,0 +1,1 @@
+**UI**: trees, command palettes, date pickers, QR codes and rich text share one implementation. On macOS, `richTextToggleBold` no longer raises, `DatePicker` shows the day and the command palette takes the keyboard; `richTextGetHtml` and `richTextSetHtml` work on Apple systems.

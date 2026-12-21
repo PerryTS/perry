@@ -1,0 +1,89 @@
+{
+ "name": "natfix",
+ "version": "1.0.0",
+ "main": "src/index.ts",
+ "types": "src/index.ts",
+ "perry": {
+  "nativeLibrary": {
+   "abiVersion": "0.5",
+   "functions": [
+    { "name": "js_natfix_read_json", "params": ["json"], "returns": "i64_str" },
+    { "name": "js_natfix_done", "params": ["f64"], "returns": "promise" },
+    {
+     "name": "js_natfix_bytes",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natfix_echo",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natfix_call",
+     "params": [
+      "jsvalue",
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natfix_later",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "void"
+    },
+    {
+     "name": "js_natfix_fire",
+     "params": [
+      "f64"
+     ],
+     "returns": "jsvalue"
+    },
+    {
+     "name": "js_natfix_poke",
+     "params": [
+      "jsvalue",
+      "f64",
+      "f64"
+     ],
+     "returns": "void"
+    },
+    {
+     "name": "js_natfix_set",
+     "params": [
+      "jsvalue",
+      "jsvalue",
+      "jsvalue"
+     ],
+     "returns": "void"
+    },
+    {
+     "name": "js_natfix_num",
+     "params": [],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natfix_firen",
+     "params": [
+      "f64"
+     ],
+     "returns": "f64"
+    }
+   ],
+   "targets": {
+    "linux": {
+     "prebuilt": "./libnatfix.a"
+    },
+    "macos": {
+     "prebuilt": "./libnatfix.a"
+    }
+   }
+  }
+ }
+}

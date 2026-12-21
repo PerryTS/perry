@@ -1,0 +1,1 @@
+A compiled `node:http` server spends less CPU and memory per request. A response sent with `writeHead` and `end(string)` keeps its state on the JavaScript object instead of a native payload, and a request no longer leaves an `async_hooks` cell in the old generation when no hook is enabled, so memory stays flat as requests accumulate.

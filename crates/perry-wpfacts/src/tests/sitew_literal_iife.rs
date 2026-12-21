@@ -57,6 +57,7 @@ fn sitew_literal_accessor_captures_stay_per_run() {
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),
+        0,
     );
     let mut seen = 0;
     for (f, fi) in g.m.funcs.iter().enumerate() {
@@ -82,4 +83,57 @@ fn sitew_literal_accessor_captures_stay_per_run() {
         seen >= 2,
         "no .find/.filter receiver in a summary of get/set ({seen})"
     );
+}
+
+/// Each group gets its own getter and setter. A holder shared by the
+/// literal helper's summaries would install both groups' closures on both
+/// objects, even when the fields of the groups themselves stay distinct.
+#[test]
+fn literal_accessor_installs_use_the_helpers_own_parameter() {
+    let src = r#"
+class Group {
+    stats: any;
+    count: number;
+    constructor(n: number) {
+        this.count = n;
+        const scope = this;
+        this.stats = { objects: {
+            get total() { return scope.count; },
+            set total(n: number) { scope.count = n; }
+        }};
+    }
+}
+class Mixer {
+    read(g: Group) { return g.stats.objects.total; }
+}
+const a = new Group(1), b = new Group(2), mixer = new Mixer();
+a.stats.objects.total = 7;
+console.log(mixer.read(a), mixer.read(b));
+"#;
+    let ast = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "t", "t.ts").unwrap();
+    let (mut g, _, _) = crate::generate(
+        &[("t.ts", &hir)],
+        &FactsConfig::default(),
+        None,
+        None,
+        None,
+        crate::Hold::Midway,
+        std::time::Instant::now(),
+        0,
+    );
+    g.m.solve();
+    let total = g.m.atom("total");
+    let pairs: Vec<_> =
+        g.m.accessors
+            .iter()
+            .filter(|((_, key), _)| *key == total)
+            .map(|(_, pair)| pair)
+            .collect();
+    assert_eq!(pairs.len(), 2);
+    for (get, set) in &pairs {
+        assert_eq!((get.len(), set.len()), (1, 1));
+    }
+    assert_ne!(pairs[0].0, pairs[1].0);
+    assert_ne!(pairs[0].1, pairs[1].1);
 }

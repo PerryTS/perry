@@ -15,11 +15,6 @@ unsafe extern "C" {
         arg3: f64,
     ) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_array_alloc(capacity: u32) -> *mut std::ffi::c_void;
-    fn js_array_push_f64(arr: *mut std::ffi::c_void, value: f64) -> *mut std::ffi::c_void;
     fn js_promise_run_microtasks() -> i32;
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;
 }
@@ -199,29 +194,14 @@ pub fn invoke4(key: i64, arg0: f64, arg1: f64, arg2: f64, arg3: f64) {
     }
 }
 
-/// Invoke a registered callback with a single string-array argument. Each
-/// path is allocated as a NaN-boxed Perry string and pushed into a fresh
-/// `js_array_alloc` array; the array pointer is then NaN-boxed and passed
-/// as the sole argument. Used by the issue #552 image picker callback.
-pub fn invoke_with_string_array(key: i64, paths: &[String]) {
+/// Invoke a registered callback with an array of `items`.
+pub fn invoke_with_string_array(key: i64, items: &[String]) {
     let closure_f64 = {
         let guard = CALLBACKS.lock().unwrap();
         guard.as_ref().and_then(|m| m.get(&key).copied())
     };
-    if let Some(closure_f64) = closure_f64 {
-        // Unbox NaN-boxed closure — see invoke0 for details.
-        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-        unsafe {
-            let mut arr = js_array_alloc(paths.len() as u32);
-            for p in paths {
-                let bytes = p.as_bytes();
-                let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                let nb_str = js_nanbox_string(str_ptr as i64);
-                arr = js_array_push_f64(arr, nb_str);
-            }
-            let nb_arr = js_nanbox_pointer(arr as i64);
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nb_arr);
-        }
+    if let Some(closure) = closure_f64 {
+        perry_ui::js::call(closure, || perry_ui::js::strings(items));
     }
 }
 
@@ -246,8 +226,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallback1(
     key: jni::sys::jlong,
     arg: jni::sys::jdouble,
 ) {
-    crate::widgets::bottom_nav::select_from_tap(key as i64, arg);
-    invoke1(key as i64, arg);
+    if key < 0 {
+        crate::widgets::bottom_nav::tapped(key as i64, arg);
+    } else {
+        invoke1(key as i64, arg);
+    }
     pump_microtasks();
 }
 
@@ -276,12 +259,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeCallbackWithString(
 ) {
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = text.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-        let nanboxed = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            js_nanbox_string(str_ptr as i64)
-        };
-        invoke1(key as i64, nanboxed);
+        invoke1(key as i64, perry_ui::js::string(&rust_str));
         pump_microtasks();
     });
 }
@@ -346,15 +324,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeDeepLinkCallback(
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
         let url_str = url.try_to_string(env).unwrap_or_default();
         let source_str = source.try_to_string(env).unwrap_or_default();
-        let url_jsval = unsafe {
-            let p = js_string_from_bytes(url_str.as_ptr(), url_str.len() as i64);
-            js_nanbox_string(p as i64)
-        };
-        let source_jsval = unsafe {
-            let p = js_string_from_bytes(source_str.as_ptr(), source_str.len() as i64);
-            js_nanbox_string(p as i64)
-        };
-        invoke2(key as i64, url_jsval, source_jsval);
+        let [url, source] = perry_ui::js::pair(
+            || perry_ui::js::string(&url_str),
+            || perry_ui::js::string(&source_str),
+        );
+        invoke2(key as i64, url, source);
         pump_microtasks();
     });
 }
@@ -373,15 +347,9 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeInvokeNetworkCallback(
     kind: jni::objects::JString,
 ) {
     crate::jni_bridge::with_unowned_env(&mut env, |env| {
-        const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-        const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-        let connected_jsval = f64::from_bits(if connected { TAG_TRUE } else { TAG_FALSE });
+        let connected_jsval = perry_ui::js::boolean(connected);
         let kind_str = kind.try_to_string(env).unwrap_or_default();
-        let bytes = kind_str.as_bytes();
-        let kind_jsval = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            js_nanbox_string(str_ptr as i64)
-        };
+        let kind_jsval = perry_ui::js::string(&kind_str);
         invoke2(key as i64, connected_jsval, kind_jsval);
         pump_microtasks();
     });

@@ -98,9 +98,7 @@ pub(super) fn typeof_member_test<'e>(
 pub(super) fn holds_past(f: &Implied, right: &Expr) -> bool {
     match f {
         Implied::Present(id, _) => !expr_has(right, &mut |e| writes(e, *id)),
-        _ => !expr_has(right, &mut |e| {
-            matches!(e, Expr::LocalSet(..) | Expr::Update { .. })
-        }),
+        _ => !expr_has(right, &mut |e| written_local(e).is_some()),
     }
 }
 
@@ -260,10 +258,7 @@ pub(crate) fn predicate_of(f: &perry_hir::Function) -> Option<Predicate<'_>> {
         // no longer the argument.
         [Stmt::Return(Some(e), _)]
             if !expr_has(e, &mut |x| {
-                matches!(
-                    x,
-                    Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-                )
+                written_local(x).is_some() || matches!(x, Expr::Closure { .. })
             }) =>
         {
             Some((&f.params, e))
@@ -298,10 +293,7 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
             } if always_exits(then_branch)
                 && throws_only(then_branch)
                 && !expr_has(condition, &mut |x| {
-                    matches!(
-                        x,
-                        Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-                    )
+                    written_local(x).is_some() || matches!(x, Expr::Closure { .. })
                 }) =>
             {
                 guards.push(condition)
@@ -326,10 +318,7 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
 pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
     let writes = |c: &Expr| {
         expr_has(c, &mut |x| {
-            matches!(
-                x,
-                Expr::LocalSet(..) | Expr::Update { .. } | Expr::Closure { .. }
-            )
+            written_local(x).is_some() || matches!(x, Expr::Closure { .. })
         })
     };
     let mut out = Vec::new();
@@ -518,6 +507,38 @@ pub(super) fn da_half(s: &Stmt, x: u32, writes_reach: impl Fn(&[Stmt]) -> bool) 
     }
 }
 
+/// Rule R-SUM-GUARD, rule DA-G for a cell `x` (module docs of `narrow`): `s`
+/// is `if (test) { ..; x = v; }` with no `else`, `test` a cell test of `x`
+/// that does not write it, the arm's last statement the write `x = v;`, and
+/// every write of `x` in `s` a statement `x = e;` of the arm's own list (so
+/// the text order of the arm's writes is their run order, and the last one
+/// is the last step of every normal completion of the arm).
+pub(super) fn cell_half(s: &Stmt, x: u32) -> bool {
+    let Stmt::If {
+        condition,
+        then_branch,
+        else_branch: None,
+    } = s
+    else {
+        return false;
+    };
+    let own = |st: &Stmt| matches!(st, Stmt::Expr(Expr::LocalSet(l, v)) if *l == x && !expr_has(v, &mut |e| writes(e, x)));
+    if super::cell_test(condition, true) != Some(x)
+        || expr_has(condition, &mut |e| writes(e, x))
+        || !then_branch.last().is_some_and(own)
+    {
+        return false;
+    }
+    let mut all = 0usize;
+    stmt_has(s, &mut |e| {
+        if writes(e, x) {
+            all += 1;
+        }
+        false
+    });
+    all == then_branch.iter().filter(|st| own(st)).count()
+}
+
 impl<'a> Gen<'a> {
     /// Rule DA (definite assignment). ECMA-262 14.2.2: the statement after
     /// `s` in a statement list runs only when `s` completes normally (14.6
@@ -557,6 +578,19 @@ impl<'a> Gen<'a> {
             da_stmt(s, x, false) == Da::Assigns
                 || da_half(s, x, |b| self.branch_writes_reach_after(b)).is_some()
         });
+        // Rule R-SUM-GUARD: the cell the `if`'s test guards (`cell_half`).
+        if self.sum_guard_on
+            && let Stmt::If { condition, .. } = s
+            && let Some(x) = super::cell_test(condition, true)
+            && self
+                .narrow_cells
+                .as_ref()
+                .is_some_and(|(cf, cs)| *cf == fx.f && cs.contains(&x))
+            && cell_half(s, x)
+            && da_half(s, x, |b| self.branch_writes_reach_after(b)) == Some(false)
+        {
+            ids.push(x);
+        }
         // Rule WEB: the web of the statement's writes of each local.
         for &x in &ids {
             let mut sites = Vec::new();
@@ -619,6 +653,16 @@ impl<'a> Gen<'a> {
                 self.narrow_pop(g);
             }
         }
+        let cells: Vec<u32> = done
+            .iter()
+            .map(|d| d.1)
+            .filter(|id| {
+                !self
+                    .narrow_scope
+                    .as_ref()
+                    .is_some_and(|(_, ls)| ls.contains(id))
+            })
+            .collect();
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for (&(mi, id, f, start), &web) in done.iter().zip(&done_webs) {
             let end = self.tmp("defassign-end");
@@ -641,6 +685,10 @@ impl<'a> Gen<'a> {
                 assigned: true,
                 head: NO_NODE,
                 web,
+                // Rule R-SUM-GUARD: a cell's version ends at the first
+                // interleaving point.
+                cell: cells.contains(&id),
+                dead: false,
             });
         }
         self.m.cur_fn = prev;

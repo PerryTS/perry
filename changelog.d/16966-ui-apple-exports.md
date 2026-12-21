@@ -1,0 +1,1 @@
+`perry/ui` on iOS, tvOS and visionOS shares one definition of the functions programs call. `Slider` calls `onChange` on tvOS, visionOS and watchOS, and `stackSetAlignment` works on tvOS and visionOS. Those two also gain images from a URL, scroll-end events, accessibility roles, values and announcements, and safe-area insets; visionOS gains `ImageGallery`.

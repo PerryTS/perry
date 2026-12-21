@@ -640,8 +640,13 @@ pub(crate) unsafe fn key_first_atom(key: *const StringHeader) -> (*const StringH
     let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
     let word = key_word_of_hash(hash);
     // A shared string's text is immutable, and an image string is not this
-    // agent's to write.
-    if word >= KEY_WORD_MIN && (*key).refcount == 0 && !super::is_image_string(key) {
+    // agent's to write. Nor is an empty string: `""` may be the headerless
+    // static `PERRY_EMPTY_STRING`, and its atom is seeded at birth anyway.
+    if word >= KEY_WORD_MIN
+        && !bytes.is_empty()
+        && (*key).refcount == 0
+        && !super::is_image_string(key)
+    {
         (*(key as *mut StringHeader)).refcount = word;
     }
     match atom_lookup(bytes, hash) {
@@ -725,6 +730,10 @@ pub extern "C" fn js_string_pool_atom(
     hash: u64,
     is_wtf8: i32,
 ) -> *mut StringHeader {
+    if len == 0 && is_wtf8 == 0 {
+        // The empty text's atom is the runtime image seeded at birth.
+        return crate::object::runtime_layouts::empty_string_atom() as *mut StringHeader;
+    }
     if is_wtf8 != 0 || len == 0 || len > INTERN_MAX_BYTE_LEN || bytes.is_null() {
         return image_string(bytes, len);
     }

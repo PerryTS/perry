@@ -11,10 +11,7 @@ use crate::codegen_abi::{
     FunctionMetadataIdentity, FunctionMetadataOwner, FunctionRecordBounds, JsFunctionInfo,
     FUNCTION_RECORD_BYTES,
 };
-use std::sync::{
-    atomic::{AtomicU32, Ordering},
-    Arc, Mutex, OnceLock,
-};
+use std::sync::{atomic::Ordering, Arc, Mutex, OnceLock};
 #[derive(Default)]
 struct Overrides {
     name: Option<Arc<[u8]>>,
@@ -35,10 +32,6 @@ struct OwnerState {
     /// Set once the owner's copies are listed under their image.
     listed: std::sync::atomic::AtomicBool,
     overrides: Mutex<Vec<(u32, Overrides)>>,
-    /// The owner's registration index plus one (0: not registered): the
-    /// order module init published it in, a deterministic owner identity
-    /// that a ConstFn body's shape fold reads without the owners lock.
-    registration: std::sync::atomic::AtomicU32,
 }
 impl OwnerState {
     fn new(copied: Option<Vec<CopiedEntry>>) -> Self {
@@ -50,7 +43,6 @@ impl OwnerState {
             copied: storage,
             listed: std::sync::atomic::AtomicBool::new(false),
             overrides: Mutex::new(Vec::new()),
-            registration: std::sync::atomic::AtomicU32::new(0),
         }
     }
 }
@@ -67,10 +59,6 @@ fn images() -> &'static Mutex<Vec<ImageRecords>> {
     static IMAGES: OnceLock<Mutex<Vec<ImageRecords>>> = OnceLock::new();
     crate::once_init::get_or_init(&IMAGES, || Mutex::new(Vec::new()))
 }
-/// The next owner registration index plus one (CKI S2): owners take indices
-/// in the order module init registers them.
-static NEXT_REGISTRATION: AtomicU32 = AtomicU32::new(1);
-
 /// The infos of an image's records, in section order. A zero offset is no
 /// record (the image sentinel, a section marker, alignment padding).
 ///
@@ -93,73 +81,30 @@ unsafe fn image_infos(
         unsafe { info.as_ref() }
     })
 }
-/// The owner's `state` word: null, an `OwnerState` (aligned, low bit clear),
-/// or, while no payload exists, the owner's registration index plus one
-/// shifted over a set low bit. Registration therefore allocates nothing, and
-/// the index stays on the owner record (CKI S2).
-const STATE_INDEX_TAG: usize = 1;
 fn state(owner: &FunctionMetadataOwner) -> Option<&'static OwnerState> {
-    let word = owner.state.load(Ordering::Acquire);
-    if word as usize & STATE_INDEX_TAG != 0 {
-        return None;
+    unsafe {
+        owner
+            .state
+            .load(Ordering::Acquire)
+            .cast::<OwnerState>()
+            .as_ref()
     }
-    unsafe { word.cast::<OwnerState>().as_ref() }
 }
+
 fn install_state(owner: &FunctionMetadataOwner, value: OwnerState) -> &'static OwnerState {
     let pointer = Box::into_raw(Box::new(value));
-    let mut current = owner.state.load(Ordering::Acquire);
-    loop {
-        if !current.is_null() && current as usize & STATE_INDEX_TAG == 0 {
-            // Another caller installed the payload first.
-            unsafe { drop(Box::from_raw(pointer)) };
-            return unsafe { &*current.cast::<OwnerState>() };
-        }
-        // The payload inherits a registration index the word already holds.
-        let index = if current.is_null() {
-            0
-        } else {
-            (current as usize >> 1) as u32
-        };
-        unsafe { (*pointer).registration.store(index, Ordering::Relaxed) };
-        match owner.state.compare_exchange(
-            current,
-            pointer.cast(),
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => return unsafe { &*pointer },
-            Err(seen) => current = seen,
-        }
+    match owner.state.compare_exchange(
+        std::ptr::null_mut(),
+        pointer.cast(),
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    ) {
+        Ok(_) => unsafe { &*pointer },
+        Err(current) => unsafe {
+            drop(Box::from_raw(pointer));
+            &*current.cast::<OwnerState>()
+        },
     }
-}
-/// Record `owner`'s registration index plus one, on the owner itself.
-fn set_registration(owner: &FunctionMetadataOwner, index_plus_one: u32) {
-    let tagged = ((index_plus_one as usize) << 1 | STATE_INDEX_TAG) as *mut std::ffi::c_void;
-    let mut current = owner.state.load(Ordering::Acquire);
-    loop {
-        if !current.is_null() && current as usize & STATE_INDEX_TAG == 0 {
-            let st = unsafe { &*current.cast::<OwnerState>() };
-            st.registration.store(index_plus_one, Ordering::Release);
-            return;
-        }
-        match owner
-            .state
-            .compare_exchange(current, tagged, Ordering::AcqRel, Ordering::Acquire)
-        {
-            Ok(_) => return,
-            Err(seen) => current = seen,
-        }
-    }
-}
-/// `owner`'s registration index plus one, or 0 before registration.
-fn registration(owner: &FunctionMetadataOwner) -> u32 {
-    let word = owner.state.load(Ordering::Acquire);
-    if word as usize & STATE_INDEX_TAG != 0 {
-        return (word as usize >> 1) as u32;
-    }
-    // SAFETY: an untagged non-null word is this owner's payload.
-    unsafe { word.cast::<OwnerState>().as_ref() }
-        .map_or(0, |st| st.registration.load(Ordering::Acquire))
 }
 
 crate::cteval!(static);
@@ -181,11 +126,6 @@ pub unsafe extern "C" fn js_register_function_metadata(
     };
     if owner.count == 0 {
         return;
-    }
-    // Module init may be repeated by another agent: an owner keeps the index
-    // it was first given, and the owner record carries it (CKI S2).
-    if registration(owner) == 0 {
-        set_registration(owner, NEXT_REGISTRATION.fetch_add(1, Ordering::Relaxed));
     }
     let Some(bounds) = owner.record_bounds() else {
         return;
@@ -220,7 +160,7 @@ pub unsafe extern "C" fn js_register_function_metadata(
 unsafe fn copy_image(bounds: &FunctionRecordBounds) -> &'static [&'static OwnerState] {
     let mut states: Vec<&'static OwnerState> = Vec::new();
     for info in image_infos(bounds) {
-        let Some(FunctionMetadataIdentity { owner, ordinal }) = info.metadata_identity() else {
+        let Some(FunctionMetadataIdentity { owner, ordinal, .. }) = info.metadata_identity() else {
             continue;
         };
         // SAFETY: `metadata_identity` validated the owner pointer.
@@ -244,24 +184,15 @@ unsafe fn copy_image(bounds: &FunctionRecordBounds) -> &'static [&'static OwnerS
     Box::leak(states.into_boxed_slice())
 }
 
-/// A ConstFn body's word in the shape-identity fold (CKI S2): its owner's
-/// registration index (plus one) and its entry ordinal. Program order fixes
-/// both, so the word is the same wherever the link put the image; the info's
-/// own address never enters. An info without the metadata tail, or one whose
-/// owner is not registered, folds its ordinal alone (or 0): the fold is a
-/// bucket key, and the exact facts compare still tells such bodies apart.
+/// Only the bucket key. Exact shape identity checks the info itself.
 pub(crate) fn info_identity_word(info: u64) -> u64 {
     // SAFETY: a ConstFn slot names a `JsFunctionInfo` its image keeps alive
     // (`checked_constfn_static_entries`, the key-add admission).
     let Some(info) = (unsafe { (info as usize as *const JsFunctionInfo).as_ref() }) else {
         return 0;
     };
-    let Some(FunctionMetadataIdentity { owner, ordinal }) = info.metadata_identity() else {
-        return 0;
-    };
-    // SAFETY: `metadata_identity` validated the owner pointer and ordinal.
-    let index = registration(unsafe { &*owner });
-    (u64::from(index) << 32) | u64::from(ordinal)
+    info.metadata_identity()
+        .map_or(0, |id| u64::from(id.shape_key))
 }
 
 /// `count` ConstFn info words of distinct registered owners, for tests that
@@ -274,12 +205,13 @@ pub(crate) fn test_registered_infos(count: usize) -> Vec<u64> {
                 Box::leak(Box::new(FunctionMetadataOwner::native()));
             // SAFETY: a leaked, permanent native owner.
             unsafe { js_register_function_metadata(owner, 1) };
-            let info: &'static crate::codegen_abi::NativeFunctionInfo =
+            let info: &'static mut crate::codegen_abi::NativeFunctionInfo =
                 Box::leak(Box::new(crate::codegen_abi::NativeFunctionInfo::new(
                     // SAFETY: a test code word; nothing calls it.
                     unsafe { JsFunctionInfo::from_code((0x4c00_0000 + i * 64) as *const u8, 0) },
                     owner,
                 )));
+            info.identity.shape_key = i as u32 + 1;
             &info.info as *const JsFunctionInfo as usize as u64
         })
         .collect()
@@ -295,7 +227,7 @@ pub(super) struct Record<'a> {
 }
 impl<'a> Record<'a> {
     pub(super) fn for_info(info: &'a JsFunctionInfo) -> Option<Self> {
-        let FunctionMetadataIdentity { owner, ordinal } = info.metadata_identity()?;
+        let FunctionMetadataIdentity { owner, ordinal, .. } = info.metadata_identity()?;
         Some(Self {
             owner: unsafe { &*owner },
             ordinal,

@@ -251,6 +251,27 @@ pub(super) fn state_set(target: f64, key: crate::runtime_state_key::NamedStateKe
     }
 }
 
+/// Create the absent state key `name` in its slot of `obj`'s node instance
+/// layout ([`create_absent`]). `false`, having changed nothing, for an object
+/// on no such layout, a present key or an intercepted store.
+///
+/// [`create_absent`]: crate::object::native_instance_layout::create_absent
+pub(super) fn layout_create(
+    obj: *mut crate::object::ObjectHeader,
+    name: &[u8],
+    value: f64,
+) -> bool {
+    use crate::object::native_instance_layout as nil;
+    // SAFETY: the caller's live ordinary object.
+    unsafe {
+        let Some(layout) = nil::instance_layout(obj) else {
+            return false;
+        };
+        matches!(nil::instance_layout_slot(obj, name, None), Some(Some(slot))
+            if nil::create_absent(obj, (*layout).layout_id, slot, value))
+    }
+}
+
 /// [`state_set`] on `target`'s object header `obj`.
 pub(super) fn state_set_object(
     target: f64,
@@ -258,7 +279,10 @@ pub(super) fn state_set_object(
     key: crate::runtime_state_key::NamedStateKey,
     value: f64,
 ) {
-    if unsafe { key.write_existing(obj, value) || key.add_family(obj, value) } {
+    if unsafe { key.write_existing(obj, value) }
+        || layout_create(obj, key.bytes, value)
+        || unsafe { key.add_family(obj, value) }
+    {
         return;
     }
     // The shared by-name store proves a plain add from the live shape and
@@ -658,7 +682,7 @@ fn add_absent_listener(view: &EmitterView, event: f64, listener: f64) -> bool {
         return false;
     };
     let Some(count) = view.count() else {
-        return false;
+        return matches!(view.count, Count::Hole) && add_first_listener(view, key, listener);
     };
     view.store_count(count + 1.0);
     // SAFETY: `emitter_view` and the lookup above proved the add's
@@ -669,6 +693,23 @@ fn add_absent_listener(view: &EmitterView, event: f64, listener: f64) -> bool {
         restore_count(view, count);
         return false;
     }
+    true
+}
+
+/// [`add_absent_listener`] on a layout emitter whose count is absent and not
+/// the next key in node's order: `_events[type] = listener`, then
+/// `_eventsCount` created as [`layout_create`] orders it.
+fn add_first_listener(view: &EmitterView, key: *const crate::StringHeader, listener: f64) -> bool {
+    let target = crate::value::js_nanbox_pointer(view.target.0 as i64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    // SAFETY: the preconditions `add_absent_listener` proved.
+    if !unsafe {
+        crate::object::add_absent_key_to_null_proto_object(view.events_obj.0, key, listener)
+    } {
+        return false;
+    }
+    super::adjust_events_count(target.get_nanbox_f64(), super::CountChange::Increment);
     true
 }
 
@@ -776,8 +817,31 @@ pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
         // SAFETY: resolved on the live `_events`.
         Some(slot) => Some(f64::from_bits(unsafe { slot_bits(events_obj, slot) })),
         None if null_prototype(events_obj, events_flags) => Some(undefined_value()),
-        None => None,
+        None => with_string_bytes(event, |bytes| {
+            !names_object_prototype_key(bytes) && chain_lacks_meta_events(events_obj)
+        })?
+        .then(undefined_value),
     }
+}
+
+/// Does the realm's unwritten `Object.prototype` define `name`?
+fn names_object_prototype_key(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"constructor"
+            | b"hasOwnProperty"
+            | b"isPrototypeOf"
+            | b"propertyIsEnumerable"
+            | b"toLocaleString"
+            | b"toString"
+            | b"valueOf"
+    ) || name.starts_with(b"__")
+}
+
+/// Does `events`, an `_events` value, read `undefined` for the meta event
+/// `meta`, by its shape alone? `false` leaves the ordinary Get to answer.
+pub(super) fn lacks_meta_event(events: f64, meta: &[u8]) -> bool {
+    ordinary_object(events).is_some_and(|(obj, flags)| meta_event_absent(obj, flags, meta))
 }
 
 /// `this._events = events; this._eventsCount = 0` on an emitter whose state
@@ -974,7 +1038,11 @@ mod method_body_tests {
         // A key the preset lacks, on an Object.prototype map: the full path.
         let foo = name_key(b"foo");
         assert!(!add_listener_fast(r, foo, l1, false));
-        assert!(listeners_of_fast(r, foo).is_none());
+        assert_eq!(
+            listeners_of_fast(r, foo).map(f64::to_bits),
+            Some(crate::value::TAG_UNDEFINED)
+        );
+        assert!(listeners_of_fast(r, name_key(b"toString")).is_none());
         assert_eq!(count(r), 1.0);
         // Shape mode (the preset map): removing the only listener keeps the
         // key, holding undefined.

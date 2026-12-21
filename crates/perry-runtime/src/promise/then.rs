@@ -19,6 +19,14 @@ pub(super) unsafe fn store_promise_jsvalue_slot(promise: *mut Promise, slot: *mu
     );
 }
 
+/// Gives rejected `promise`, which no reaction has read yet, another reason.
+///
+/// # Safety
+/// `promise` is a live rejected Promise.
+pub(crate) unsafe fn replace_reason(promise: *mut Promise, reason: f64) {
+    store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).reason), reason);
+}
+
 #[inline]
 pub(super) unsafe fn store_promise_closure_slot(
     promise: *mut Promise,
@@ -304,6 +312,10 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         if (*promise).state != PromiseState::Pending {
             return; // Already settled
         }
+        let value = match (*promise).vf_payload {
+            0 => value,
+            _ => crate::wpfacts_check::native_promise_settles(promise, value, true),
+        };
         super::async_step::trace_async_settle(promise, "fulfill");
         let await_token = super::await_reaction::take_token(promise);
         let all_index = match await_token {
@@ -539,6 +551,10 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         if (*promise).state != PromiseState::Pending {
             return; // Already settled
         }
+        let reason = match (*promise).vf_payload {
+            0 => reason,
+            _ => crate::wpfacts_check::native_promise_settles(promise, reason, false),
+        };
         super::async_step::trace_async_settle(promise, "reject");
         // The Await reaction's token leaves the fulfillment word before the
         // pending completion moves into it.

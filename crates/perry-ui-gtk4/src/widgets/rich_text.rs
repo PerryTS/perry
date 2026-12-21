@@ -2,23 +2,15 @@
 //! pre-registered bold / italic / underline tags applied to the
 //! current selection (issue #478 / Linux parity work).
 //!
-//! GTK4 has no built-in HTML round-trip for `GtkTextBuffer` (unlike
-//! NSAttributedString's `NSHTMLTextDocumentType`). For v1 the
-//! `set_html` path strips tags via a coarse heuristic and stores the
-//! result as plain text; `get_html` returns the buffer's plain text
-//! wrapped in `<p>...</p>`. A proper round-trip would need
-//! Pango-Markup ↔ HTML conversion; tracked as a #478 follow-up.
+//! `GtkTextBuffer` reads and writes no HTML, so only the text goes through it
+//! (`perry_ui::rich_text`).
 
 use gtk4::prelude::*;
+use perry_ui::{js, rich_text};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
+use super::input::{quietly, OnChange};
 
 struct RichTextEntry {
     text_view: gtk4::TextView,
@@ -68,22 +60,8 @@ pub fn create(width: f64, height: f64, on_change: f64) -> i64 {
     scroll.set_min_content_height(height.max(40.0) as i32);
     scroll.set_child(Some(&text_view));
 
-    if on_change != 0.0 {
-        let on = on_change;
-        let buf_for_signal = buffer.clone();
-        buffer.connect_changed(move |_| {
-            let start = buf_for_signal.start_iter();
-            let end = buf_for_signal.end_iter();
-            let text = buf_for_signal.text(&start, &end, false).to_string();
-            let bytes = text.as_bytes();
-            unsafe {
-                let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-                let arg = js_nanbox_string(header as i64);
-                let closure_ptr = js_nanbox_get_pointer(on) as *const u8;
-                js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-            }
-        });
-    }
+    let on_change = OnChange::new(on_change);
+    buffer.connect_changed(move |buffer| on_change.call(|| js::string(&buffer_text(buffer))));
 
     let handle = super::register_widget(scroll.upcast());
     EDITORS.with(|m| {
@@ -105,84 +83,38 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
     let s = unsafe { str_from_header(text_ptr) };
     EDITORS.with(|m| {
         if let Some(entry) = m.borrow().get(&handle) {
-            entry.buffer.set_text(&s);
+            quietly(|| entry.buffer.set_text(&s));
         }
     });
+}
+
+fn buffer_text(buffer: &gtk4::TextBuffer) -> String {
+    let (start, end) = buffer.bounds();
+    buffer.text(&start, &end, false).to_string()
+}
+
+fn editor_text(handle: i64) -> String {
+    EDITORS
+        .with_borrow(|editors| Some(buffer_text(&editors.get(&handle)?.buffer)))
+        .unwrap_or_default()
 }
 
 pub fn get_string(handle: i64) -> f64 {
-    let text = EDITORS.with(|m| {
-        m.borrow().get(&handle).map(|e| {
-            let start = e.buffer.start_iter();
-            let end = e.buffer.end_iter();
-            e.buffer.text(&start, &end, false).to_string()
-        })
-    });
-    let text = text.unwrap_or_default();
-    let bytes = text.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    js::string(&editor_text(handle))
 }
 
-/// `set_html` v1 — strips tags via a coarse regex-free pass and stores
-/// the textual content as plain text. Returns 1 if any text landed,
-/// 0 otherwise. Proper HTML → Pango Markup conversion is a follow-up.
+/// Returns 1, or 0 when there is no such editor.
 pub fn set_html(handle: i64, html_ptr: *const u8) -> i64 {
-    let html = unsafe { str_from_header(html_ptr) };
-    if html.is_empty() {
-        return 0;
-    }
-    let plain = strip_html_tags(&html);
-    EDITORS.with(|m| {
-        if let Some(entry) = m.borrow().get(&handle) {
-            entry.buffer.set_text(&plain);
-        }
-    });
-    if plain.is_empty() {
-        0
-    } else {
-        1
-    }
+    let text = rich_text::text_of(&unsafe { str_from_header(html_ptr) });
+    EDITORS.with_borrow(|editors| {
+        let editor = editors.get(&handle);
+        editor.inspect(|editor| quietly(|| editor.buffer.set_text(&text)));
+        i64::from(editor.is_some())
+    })
 }
 
-fn strip_html_tags(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut in_tag = false;
-    for ch in input.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out
-}
-
-/// `get_html` v1 — wraps the buffer's plain text in `<p>...</p>` with
-/// minimal HTML escaping. Pango-Markup ↔ HTML conversion is a
-/// follow-up.
 pub fn get_html(handle: i64) -> f64 {
-    let plain = EDITORS.with(|m| {
-        m.borrow().get(&handle).map(|e| {
-            let start = e.buffer.start_iter();
-            let end = e.buffer.end_iter();
-            e.buffer.text(&start, &end, false).to_string()
-        })
-    });
-    let plain = plain.unwrap_or_default();
-    let escaped = plain
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    let html = format!("<p>{}</p>", escaped);
-    let bytes = html.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    js::string(&rich_text::html_of(&editor_text(handle)))
 }
 
 fn apply_or_remove_tag(handle: i64, tag_kind: TagKind) {

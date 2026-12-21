@@ -6,6 +6,7 @@ impl Model {
     pub(super) fn apply_strings(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
         match *c {
             Cons::Plus {
+                nested,
                 str,
                 num,
                 other,
@@ -66,13 +67,13 @@ impl Model {
                         (NO_NODE, _) => (STRS_TOP, false),
                         (o, false) => {
                             self.objtag_sink = Some(str);
-                            let r = self.plus_strs(n, o);
+                            let r = self.plus_strs(n, o, nested);
                             self.objtag_sink = None;
                             r
                         }
                         (o, true) => {
                             self.objtag_sink = Some(str);
-                            let r = self.plus_strs(o, n);
+                            let r = self.plus_strs(o, n, nested);
                             self.objtag_sink = None;
                             r
                         }

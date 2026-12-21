@@ -216,8 +216,9 @@ fn trim_cache_does_not_retain_foreign_string_storage() {
     let _guard = TrimTestGuard::new();
     let bytes = format!(" {} ", "x".repeat(400));
     let size = std::mem::size_of::<StringHeader>() + bytes.len();
-    let mut storage = vec![0u64; size.div_ceil(8)];
-    let source = storage.as_mut_ptr().cast::<StringHeader>();
+    // One leading word: every string has a GC header in front of it.
+    let mut storage = vec![0u64; 1 + size.div_ceil(8)];
+    let source = storage[1..].as_mut_ptr().cast::<StringHeader>();
     unsafe {
         init_string_header(
             source,

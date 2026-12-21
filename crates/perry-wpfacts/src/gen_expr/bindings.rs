@@ -36,6 +36,11 @@ impl<'a> Gen<'a> {
             Expr::LocalGet(id) => match self.for_binding {
                 Some((m, l, n)) if m == mi && l == *id => n,
                 _ => {
+                    // Rule R-OWNER-CV (`gen/owner_cv.rs`): an evaluation
+                    // owner read after its store holds the evaluated class.
+                    if let Some(n) = self.owner_post_store_read(fx, e) {
+                        return self.region_read(fx, n);
+                    }
                     // Rule WEB: the read's def-use web (`gen/webs.rs`).
                     let n = self.local_read(mi, crate::r#gen::webs::Site::expr(e), *id);
                     self.region_read(fx, n)
@@ -68,6 +73,12 @@ impl<'a> Gen<'a> {
                 let vn = self.expr_zs(fx, v);
                 self.direct_arr = None;
                 let vn = self.live_gate(fx, vn);
+                // R-TRIP-BOUND: `x += k` at a capped site stores at most the
+                // cap, and the assignment's value is the stored value.
+                let vn = match self.trip_cap(e) {
+                    Some((hi, _)) => self.clip_at_most(vn, hi),
+                    None => vn,
+                };
                 for l in self.local_def(mi, crate::r#gen::webs::Site::expr(e), *id) {
                     match fx.guard {
                         Some((t, test)) => self.m.cons(
@@ -81,9 +92,10 @@ impl<'a> Gen<'a> {
                         None => self.m.edge(vn, l),
                     }
                 }
-                self.narrowed_write(mi, *id, vn);
+                let web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
+                self.narrowed_write_web(mi, *id, vn, web);
                 self.last_local_set = Some((mi, *id, vn, fx.guard));
-                self.last_local_set_web = self.def_web(mi, crate::r#gen::webs::Site::expr(e), *id);
+                self.last_local_set_web = web;
                 vn
             }
             Expr::ScopedTemp { id, value, body } => {

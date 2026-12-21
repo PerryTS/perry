@@ -650,3 +650,169 @@ fn clear_offers_every_dynamic_row_again() {
     assert_eq!(slab.len(), 0);
     assert_eq!(slab.free_rows.len(), 5);
 }
+
+/// R-ROW-IMAGE: an image row at a static row that already holds a record (a
+/// built-in's) is refused in every build, and the record is left as it was.
+#[test]
+fn an_image_row_at_a_present_static_row_is_refused() {
+    let mut slab = ShapeSlab::new();
+    let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17);
+    let word = LayoutWord::new(LayoutRow(1), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
+    slab.publish_static(id, word, record()).unwrap();
+    let builtin = unsafe { *slab.record_for_handle(word) };
+    assert!(builtin.present());
+    let mut image = builtin;
+    image.shape_id = ShapeId(id.0 + 1);
+    let refused = unsafe { slab.copy_static_rows(1, &[image]) };
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(unsafe { (*slab.record_for_handle(word)).shape_id }, id);
+    // The twin: a vacant image row, or one at a vacant static row, copies.
+    assert_eq!(
+        unsafe { slab.copy_static_rows(1, &[ShapeRecord::EMPTY]) },
+        Ok(0)
+    );
+}
+
+#[test]
+fn image_constfn_extras_survive_restart_retirement_and_reseeding() {
+    let infos = [ConstFnSlotInfo {
+        slot: 40,
+        info: crate::builtins::fn_metadata_owner::test_registered_infos(1)[0],
+    }];
+    let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17);
+    let word = LayoutWord::new(LayoutRow(1), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
+    let mut image = ShapeRecord::plain_seed_list_templates()[1]
+        .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2]);
+    let fresh = image.with_special_facts(0, &infos, &[]);
+    // A non-heap header with exactly the image lifetime. A Box free here
+    // would be invalid even on the first retirement.
+    let mut header =
+        unsafe { *Box::from_raw(new_extras(&infos, &[]) as usize as *mut ShapeExtras) };
+    image.extras = (&raw mut header) as usize as u64 | IMAGE_EXTRAS;
+    for round in 0..3 {
+        let mut slab = ShapeSlab::new();
+        assert_eq!(unsafe { slab.copy_static_rows(1, &[image]) }, Ok(1));
+        let p = slab.record_ptr(id).unwrap();
+        let r = unsafe { &mut *p };
+        assert!(fresh.same_but_extension(r));
+        assert_eq!(r.lift(p).constfn_infos(), infos);
+        r.deprecate_special_to_any(40);
+        r.note_rollback_parent(word);
+        r.key_add_edges_mut();
+        crate::image_restart::perry_image_restart_v1();
+        assert_eq!(r.tail_deprecation(0), 1 << 8);
+        if round == 0 {
+            slab.clear();
+        }
+        drop(slab);
+        assert!(fresh.same_but_extension(&image));
+    }
+    unsafe { fresh.release_extras() };
+}
+
+#[test]
+fn a_constfn_image_with_the_wrong_tail_word_count_differs() {
+    let infos = [ConstFnSlotInfo {
+        slot: 40,
+        info: crate::builtins::fn_metadata_owner::test_registered_infos(1)[0],
+    }];
+    let fresh = ShapeRecord::new(0, 41, 41, 0, ShapeObjectKind::Ordinary, 0).with_special_facts(
+        0,
+        &infos,
+        &[],
+    );
+    let mut header =
+        unsafe { *Box::from_raw(new_extras(&infos, &[]) as usize as *mut ShapeExtras) };
+    header.tail_to_any = Vec::new().into_boxed_slice().into();
+    let mut bad = fresh;
+    bad.extras = (&raw mut header) as usize as u64 | IMAGE_EXTRAS;
+    assert!(!fresh.same_but_extension(&bad));
+    unsafe { fresh.release_extras() };
+}
+
+/// Twins of the extension-owner check: a record copied with its extension
+/// word, for an image header (which no allocator reports: the first
+/// retirement would clear the survivor's learned bits) and for a heap box.
+#[test]
+fn a_copied_record_that_keeps_its_extension_word_is_caught() {
+    let infos = [ConstFnSlotInfo {
+        slot: 40,
+        info: crate::builtins::fn_metadata_owner::test_registered_infos(1)[0],
+    }];
+    let row = |n: u32| {
+        let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17 + n);
+        let word =
+            LayoutWord::new(LayoutRow(1 + n), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
+        ShapeRecord::plain_seed_list_templates()[1]
+            .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2])
+    };
+    let boxed = || new_extras(&infos, &[]);
+    let mut headers =
+        [(); 2].map(|()| unsafe { *Box::from_raw(boxed() as usize as *mut ShapeExtras) });
+    let [first, second] = headers
+        .each_mut()
+        .map(|header| (&raw mut *header) as usize as u64 | IMAGE_EXTRAS);
+    let heap = [boxed(), boxed()];
+    for (extras, owners) in [
+        ([first, second], Some(2)),
+        ([first, first], None),
+        // The tag is no part of the owner.
+        ([first, first & !IMAGE_EXTRAS], None),
+        (heap, Some(0)),
+        ([heap[0], heap[0]], None),
+    ] {
+        let mut slab = ShapeSlab::new();
+        let mut rows = [row(0), row(1)];
+        for (row, extras) in rows.iter_mut().zip(extras) {
+            row.extras = extras;
+        }
+        assert_eq!(unsafe { slab.copy_static_rows(1, &rows) }, Ok(2));
+        let words = rows.map(|row| row.layout_word);
+        assert_eq!(
+            slab.extras_owners(),
+            owners.map(|image| (2, image)).ok_or(words)
+        );
+        // This fixture owns the extensions: the slab must release none.
+        slab.for_each(|_, record| unsafe { (*record).extras = 0 });
+    }
+    for extras in heap {
+        drop(unsafe { Box::from_raw(extras as usize as *mut ShapeExtras) });
+    }
+}
+
+/// Two headers: retiring one record clears its own header only, and the
+/// other record keeps what it learned.
+#[test]
+fn retiring_one_image_record_leaves_the_other_header_alone() {
+    let infos = [ConstFnSlotInfo {
+        slot: 40,
+        info: crate::builtins::fn_metadata_owner::test_registered_infos(1)[0],
+    }];
+    let mut headers = [(); 2]
+        .map(|()| unsafe { *Box::from_raw(new_extras(&infos, &[]) as usize as *mut ShapeExtras) });
+    let mut n = 0;
+    let rows = headers.each_mut().map(|header| {
+        let id = ShapeId(EXOTIC_SHAPE_ID_BASE + 17 + n);
+        let word =
+            LayoutWord::new(LayoutRow(1 + n), LAYOUT_BAND_EXOTIC, LAYOUT_KIND_PLAIN).unwrap();
+        n += 1;
+        let mut row = ShapeRecord::plain_seed_list_templates()[1]
+            .with_plain_row(0x1000, 41, 41, 0, 1, id, word, [0; 2], [0; 2]);
+        row.extras = (&raw mut *header) as usize as u64 | IMAGE_EXTRAS;
+        row
+    });
+    let mut slab = ShapeSlab::new();
+    assert_eq!(unsafe { slab.copy_static_rows(1, &rows) }, Ok(2));
+    for row in &rows {
+        let live = unsafe { &*slab.record_ptr(row.shape_id).unwrap() };
+        assert!(live.deprecate_special_to_any(40));
+    }
+    let gone = slab.remove(rows[0].shape_id).unwrap();
+    unsafe { gone.release_extras() };
+    assert_eq!(rows[0].tail_deprecation(0), 0);
+    let kept = unsafe { &*slab.record_ptr(rows[1].shape_id).unwrap() };
+    assert_eq!(kept.tail_deprecation(0), 1 << 8);
+    assert_eq!(slab.extras_owners(), Ok((1, 1)));
+    drop(slab);
+    assert_eq!(rows[1].tail_deprecation(0), 0);
+}

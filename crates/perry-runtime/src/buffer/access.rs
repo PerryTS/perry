@@ -6,6 +6,8 @@ enum BufferSetSource {
     TypedArray(*const crate::typedarray_hook_slots::TypedArrayHeader),
     Array(*const ArrayHeader),
     Object(*const crate::object::ObjectHeader),
+    /// A primitive string, one single-unit string per element.
+    String,
     Empty,
 }
 
@@ -84,6 +86,10 @@ fn decode_buffer_set_source(value: f64) -> BufferSetSource {
         );
     }
 
+    if js_value.is_any_string() {
+        return BufferSetSource::String;
+    }
+
     let Some(addr) = pointer_addr_from_value(value) else {
         return BufferSetSource::Empty;
     };
@@ -112,7 +118,7 @@ unsafe fn array_like_object_length(obj: *const crate::object::ObjectHeader) -> u
     let obj = scope.root_raw_const_ptr(obj);
     let key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
     let value = obj.with_const_ptr(|obj| crate::object::js_object_get_field_by_name(obj, key));
-    let number = value.to_number();
+    let number = js_value_to_number(f64::from_bits(value.bits()));
     if !number.is_finite() || number <= 0.0 {
         0
     } else {
@@ -126,62 +132,28 @@ unsafe fn buffer_set_source_len(source: BufferSetSource) -> usize {
             if ptr.is_null() {
                 0
             } else {
-                super::store::length(ptr as usize)
+                super::store::validated_length(ptr as usize)
             }
         }
-        BufferSetSource::TypedArray(ptr) => {
-            crate::typedarray_hook_slots::js_typed_array_length(ptr).max(0) as usize
-        }
+        BufferSetSource::TypedArray(ptr) => super::store::validated_length(ptr as usize),
         BufferSetSource::Array(ptr) => crate::array::js_array_length(ptr) as usize,
         BufferSetSource::Object(ptr) => array_like_object_length(ptr),
-        BufferSetSource::Empty => 0,
+        BufferSetSource::String | BufferSetSource::Empty => 0,
     }
 }
 
-unsafe fn collect_buffer_set_bytes(source: BufferSetSource, source_len: usize) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(source_len);
-    match source {
-        BufferSetSource::Buffer(ptr) => {
-            for i in 0..source_len {
-                bytes.push(js_buffer_get(ptr, i as i32) as u8);
-            }
+unsafe fn typed_array_bytes(
+    ptr: *const crate::typedarray_hook_slots::TypedArrayHeader,
+    source_len: usize,
+) -> Vec<u8> {
+    if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize) {
+        if crate::typedarray_hook_slots::bigint::is_bigint_kind(kind) {
+            crate::typedarray_hook_slots::bigint::throw_bigint_number_mix();
         }
-        BufferSetSource::TypedArray(ptr) => {
-            if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize)
-            {
-                if crate::typedarray_hook_slots::bigint::is_bigint_kind(kind) {
-                    crate::typedarray_hook_slots::bigint::throw_bigint_number_mix();
-                }
-            }
-            for i in 0..source_len {
-                bytes.push(to_uint8(crate::typedarray_hook_slots::js_typed_array_get(
-                    ptr, i as i32,
-                )));
-            }
-        }
-        BufferSetSource::Array(ptr) => {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let source = scope.root_raw_const_ptr(ptr);
-            for i in 0..source_len {
-                let value =
-                    source.with_const_ptr(|ptr| crate::array::js_array_get_f64(ptr, i as u32));
-                bytes.push(to_uint8(value));
-            }
-        }
-        BufferSetSource::Object(ptr) => {
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let source = scope.root_raw_const_ptr(ptr);
-            for i in 0..source_len {
-                let key = i.to_string();
-                let key_ptr = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-                let value = source
-                    .with_const_ptr(|ptr| crate::object::js_object_get_field_by_name(ptr, key_ptr));
-                bytes.push(to_uint8(f64::from_bits(value.bits())));
-            }
-        }
-        BufferSetSource::Empty => {}
     }
-    bytes
+    (0..source_len as i32)
+        .map(|i| to_uint8(crate::typedarray_hook_slots::js_typed_array_get(ptr, i)))
+        .collect()
 }
 
 /// Byte-width typed sources can be copied together within one NoGc scope.
@@ -310,18 +282,22 @@ pub extern "C" fn js_buffer_set(buf_ptr: *mut BufferHeader, index: i32, value: i
     if buf_ptr.is_null() || index < 0 {
         return;
     }
+    unsafe { store_byte(buf_ptr, index as usize, (value & 0xFF) as u8) }
+}
+
+/// Store `byte` at `index`; an index outside the view stores nothing.
+unsafe fn store_byte(buf_ptr: *mut BufferHeader, index: usize, byte: u8) {
     unsafe {
-        if index as usize >= super::store::length(buf_ptr as usize) {
+        if index >= super::store::length(buf_ptr as usize) {
             return;
         }
-        let byte = (value & 0xFF) as u8;
         let data = byte_access_data(buf_ptr);
         if super::is_shared_array_buffer(super::store::owner(buf_ptr as usize)) {
-            (*(data.add(index as usize) as *const std::sync::atomic::AtomicU8))
+            (*(data.add(index) as *const std::sync::atomic::AtomicU8))
                 .store(byte, std::sync::atomic::Ordering::Relaxed);
             return;
         }
-        *data.add(index as usize) = byte;
+        *data.add(index) = byte;
     }
 }
 
@@ -360,7 +336,7 @@ pub extern "C" fn js_buffer_set_from(
     source: *const BufferHeader,
     offset: i32,
 ) {
-    if target.is_null() || source.is_null() || offset < 0 {
+    if target.is_null() || source.is_null() {
         return;
     }
     // Strip NaN-boxing tags
@@ -419,11 +395,19 @@ pub extern "C" fn js_buffer_set_from_value(
     let source = decode_buffer_set_source(f64::from_bits(source_root.get_nanbox_u64()));
 
     unsafe {
-        let target_len = (super::store::length(target as usize) as u32) as usize;
-        let source_len = buffer_set_source_len(source);
         if offset < 0 {
             super::numeric::throw_out_of_range();
         }
+        let target_len = super::store::validated_length(target as usize);
+        let units = match source {
+            BufferSetSource::String => crate::string::with_string_value_bytes(
+                f64::from_bits(source_root.get_nanbox_u64()),
+                crate::punycode::decode_wtf8_to_utf16_units,
+            )
+            .unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let source_len = units.len() + buffer_set_source_len(source);
         let offset = offset as usize;
         if offset
             .checked_add(source_len)
@@ -465,37 +449,92 @@ pub extern "C" fn js_buffer_set_from_value(
                     b"Cannot perform set on a detached ArrayBuffer",
                 ),
             }
-        } else {
-            let copied = collect_buffer_set_bytes(
-                decode_buffer_set_source(f64::from_bits(source_root.get_nanbox_u64())),
-                source_len,
-            );
-            let written = super::bytes::no_gc(|scope| {
-                super::bytes::bytes_mut(
-                    target_root.with_mut_ptr::<BufferHeader, _>(|target_root_ptr| {
-                        crate::value::js_nanbox_pointer(target_root_ptr as i64)
-                    }),
-                    scope,
-                )
-                .map(|dst| {
-                    if offset
-                        .checked_add(copied.len())
-                        .is_some_and(|end| end <= dst.len())
-                    {
-                        dst[offset..offset + copied.len()].copy_from_slice(&copied);
-                        true
-                    } else {
-                        false
-                    }
-                })
-            });
-            if written != Ok(true) {
-                super::numeric::throw_out_of_range();
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
+        }
+        // `store_byte` reads the bound after each conversion, which can run user
+        // code: a throw keeps the earlier stores, and a receiver it detached or
+        // shrank drops the later ones.
+        let store = |i: usize, value: f64| {
+            let byte = to_uint8(value);
+            target_root.with_mut_ptr(|target| store_byte(target, offset + i, byte));
+        };
+        // Decoded again: reading the length can move the source.
+        match decode_buffer_set_source(f64::from_bits(source_root.get_nanbox_u64())) {
+            BufferSetSource::TypedArray(ptr) => {
+                // The views can overlap, so every lane is read before a store.
+                for (i, byte) in typed_array_bytes(ptr, source_len).into_iter().enumerate() {
+                    target_root.with_mut_ptr(|target| store_byte(target, offset + i, byte));
+                }
             }
+            BufferSetSource::Array(array) => {
+                // Reading and converting a number in an own dense slot runs no
+                // user code, so the leading ones are stored together. A hole
+                // ends them: it can reach a getter on the prototype.
+                let source_value = f64::from_bits(source_root.get_nanbox_u64());
+                let numbers: Vec<u8> = crate::array::dense_spread_source(source_value).map_or_else(
+                    Vec::new,
+                    |array| {
+                        let slots = crate::array::array_elements_ptr(array) as *const u64;
+                        let dense = source_len.min((*array).length as usize);
+                        std::slice::from_raw_parts(slots, dense)
+                            .iter()
+                            .take_while(|&&slot| crate::value::JSValue::from_bits(slot).is_number())
+                            .map(|&slot| to_uint8(f64::from_bits(slot)))
+                            .collect()
+                    },
+                );
+                target_root.with_mut_ptr::<BufferHeader, _>(|target| {
+                    if offset + numbers.len() <= super::store::length(target as usize) {
+                        ptr::copy_nonoverlapping(
+                            numbers.as_ptr(),
+                            byte_access_data(target).add(offset),
+                            numbers.len(),
+                        )
+                    }
+                });
+                let source = roots.root_raw_const_ptr(array);
+                for i in numbers.len()..source_len {
+                    let value =
+                        source.with_const_ptr(|ptr| crate::array::js_array_get_f64(ptr, i as u32));
+                    store(i, value);
+                }
+            }
+            BufferSetSource::Object(ptr) => {
+                let source = roots.root_raw_const_ptr(ptr);
+                for i in 0..source_len {
+                    let key = i.to_string();
+                    let key = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
+                    let value = source
+                        .with_const_ptr(|ptr| crate::object::js_object_get_field_by_name(ptr, key));
+                    store(i, f64::from_bits(value.bits()));
+                }
+            }
+            BufferSetSource::String => {
+                for (i, unit) in units.into_iter().enumerate() {
+                    let unit = crate::string::string_from_code_unit(unit);
+                    store(i, crate::value::js_nanbox_string(unit as i64));
+                }
+            }
+            BufferSetSource::Buffer(_) | BufferSetSource::Empty => {}
         }
     }
 
     f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// The index is relative to the original length. The indexed read observes
+/// any detach or resize performed by the operand's valueOf.
+pub(crate) unsafe fn buffer_at(addr: usize, index: f64) -> f64 {
+    let len = super::store::validated_length(addr) as i64;
+    let (index, buf) = crate::array::index_operand_across(addr as *const ArrayHeader, index);
+    let mut idx = index as i64;
+    if idx < 0 {
+        idx += len;
+    }
+    if idx < 0 || idx >= len {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    js_buffer_index_get_value(buf.cast(), idx as i32)
 }
 
 /// Create a shared Buffer slice / Uint8Array subarray in constant space.
@@ -508,7 +547,8 @@ pub extern "C" fn js_buffer_slice(
     if buf_ptr.is_null() {
         return buffer_alloc(0);
     }
-    let (start, length) = slice_bounds(buf_ptr, start, end);
+    let len = unsafe { super::store::subarray_length(buf_ptr as usize) };
+    let (start, length) = slice_bounds(len as i64, start, end);
     let brand = if is_uint8array_buffer(buf_ptr as usize) {
         crate::gc::GC_TYPE_BUFFER_UINT8ARRAY
     } else {
@@ -518,8 +558,7 @@ pub extern "C" fn js_buffer_slice(
     result
 }
 
-fn slice_bounds(buf: *const BufferHeader, start: i32, end: i32) -> (u32, u32) {
-    let len = unsafe { (super::store::length(buf as usize) as u32) as i64 };
+fn slice_bounds(len: i64, start: i32, end: i32) -> (u32, u32) {
     let bound = |index: i32| {
         if index < 0 {
             (len + index as i64).max(0)
@@ -538,7 +577,18 @@ pub(crate) fn buffer_slice_copy(
     start: i32,
     end: i32,
 ) -> *mut BufferHeader {
-    let (start, length) = slice_bounds(buf, start, end);
+    let len = unsafe { super::store::validated_length(buf as usize) };
+    let (start, length) = slice_bounds(len as i64, start, end);
+    copy_byte_range(buf, start, length)
+}
+
+/// The receiver length is captured before index conversion and species lookup.
+/// A length-tracking view can shrink before we borrow its bytes.
+pub(crate) fn copy_byte_range(
+    buf: *const BufferHeader,
+    start: u32,
+    length: u32,
+) -> *mut BufferHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_raw_const_ptr(buf);
     let brand = if is_array_buffer(buf as usize) {
@@ -559,13 +609,16 @@ pub(crate) fn buffer_slice_copy(
                     crate::value::js_nanbox_pointer(source_ptr as i64)
                 }),
                 scope,
-            )
-            .unwrap();
+            )?;
             let dst =
-                super::bytes::bytes_mut(crate::value::js_nanbox_pointer(result as i64), scope)
-                    .unwrap();
-            dst.copy_from_slice(&src[start as usize..start as usize + length as usize]);
-        });
+                super::bytes::bytes_mut(crate::value::js_nanbox_pointer(result as i64), scope)?;
+            let src = src.get(start as usize..).unwrap_or_default();
+            let count = src.len().min(dst.len());
+            dst[..count].copy_from_slice(&src[..count]);
+            dst[count..].fill(0);
+            Ok::<_, super::bytes::NotBytes>(())
+        })
+        .unwrap_or_else(|_| super::store::invalid_view());
     }
     result
 }

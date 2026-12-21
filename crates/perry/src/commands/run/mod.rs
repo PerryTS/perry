@@ -138,7 +138,13 @@ pub fn parse_platform(s: &str) -> Option<Platform> {
     }
 }
 
-pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+pub fn run(
+    args: RunArgs,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+    quiet: bool,
+) -> Result<()> {
     // 0. Parse positional args into platform + input
     let (platform, input_path) = args.parse_positional();
 
@@ -218,6 +224,10 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     } else {
         None
     };
+    // From here until the compile returns, an interrupt removes the directory.
+    let compiling = page_dir
+        .as_ref()
+        .map(|dir| web_runtime::guard_compile(dir.path()));
 
     // Local compile path
     let compile_args = CompileArgs {
@@ -225,6 +235,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         source_root: None,
         source_root_target: None,
         macro_import_stack: Vec::new(),
+        quiet,
         input: input.clone(),
         output: Some(match &page_dir {
             Some(dir) => dir.path().to_path_buf(),
@@ -278,6 +289,10 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         // `perry.cacheDir`.
         cache_dir: None,
         fast_math: false,
+        facts: None,
+        facts_budget: None,
+        facts_stop_at: None,
+        facts_list_unknown: false,
         allow_computed_proto_writes: false,
         fp_contract: None,
         verify_native_regions: false,
@@ -309,6 +324,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     };
 
     let result = super::compile::run(compile_args, format, use_color, verbose)?;
+    drop(compiling);
 
     // Local iOS device builds need code signing before install
     if matches!(target.as_deref(), Some("ios") | Some("visionos")) {

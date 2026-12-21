@@ -678,6 +678,7 @@ pub(crate) fn process_pending_promises() -> i32 {
             server_handle,
             request: crate::server::request::handle_to_pointer_f64(entry.request_handle),
             response: response.get(),
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),

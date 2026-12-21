@@ -113,20 +113,12 @@ fn try_localize_stdlib_stub_symbols_unix(runtime_lib: &Path, stdlib_lib: &Path) 
 
     let stub_set: std::collections::HashSet<&str> = STDLIB_STUB_SYMBOLS.iter().copied().collect();
 
-    let runtime_member_syms = collect_archive_symbols_by_member(&nm, &abs_runtime)
+    // Only a definition the archive index names can win or supply a reference.
+    let stubs = |archive: &Path| {
+        collect_archive_provided_symbols_named(&nm, archive, |name| stub_set.contains(name))
+    };
+    let candidates = stubs(&abs_runtime)
         .ok_or_else(|| anyhow::anyhow!("failed to inspect {lib_name} symbols"))?;
-    let mut candidates: std::collections::BTreeMap<String, Vec<String>> =
-        std::collections::BTreeMap::new();
-    for (member, syms) in &runtime_member_syms {
-        let hits: Vec<String> = syms
-            .iter()
-            .filter(|s| stub_set.contains(s.as_str()))
-            .cloned()
-            .collect();
-        if !hits.is_empty() {
-            candidates.insert(member.clone(), hits);
-        }
-    }
     if candidates.is_empty() {
         // Runtime built without the stubs (e.g. `stdlib` feature on).
         return Ok(runtime_lib.to_path_buf());
@@ -134,13 +126,11 @@ fn try_localize_stdlib_stub_symbols_unix(runtime_lib: &Path, stdlib_lib: &Path) 
 
     // Cross-check against perry-stdlib: only localize a stub the real stdlib also
     // provides, so we never turn a runtime-only symbol into an undefined ref.
-    let stdlib_syms = collect_archive_symbols_flat(&nm, &abs_stdlib);
-    if stdlib_syms.is_empty() {
-        return Err(anyhow::anyhow!(
-            "llvm-nm reported no symbols for {}",
-            abs_stdlib.display()
-        ));
-    }
+    let stdlib_syms: std::collections::HashSet<String> = stubs(&abs_stdlib)
+        .ok_or_else(|| anyhow::anyhow!("failed to inspect {} symbols", abs_stdlib.display()))?
+        .into_values()
+        .flatten()
+        .collect();
     let mut to_localize: std::collections::BTreeMap<String, Vec<String>> =
         std::collections::BTreeMap::new();
     for (member, hits) in candidates {

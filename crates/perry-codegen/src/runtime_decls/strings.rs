@@ -140,6 +140,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // on `js_math_*` runtime symbols (which the auto-optimize
     // dead-strip removes from libperry_runtime.a).
     module.declare_function("llvm.fptosi.sat.i32.f64", I32, &[DOUBLE]);
+    module.declare_function("llvm.fptosi.sat.i64.f64", I64, &[DOUBLE]);
+    if module.target_triple.starts_with("x86_64") {
+        module.declare_function("llvm.x86.sse2.cvttsd2si64", I64, &["<2 x double>"]);
+    }
+    module.declare_function("llvm.fptoui.sat.i8.f64", crate::types::I8, &[DOUBLE]);
     module.declare_function("llvm.sqrt.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.floor.f64", DOUBLE, &[DOUBLE]);
     module.declare_function("llvm.roundeven.f64", DOUBLE, &[DOUBLE]);
@@ -383,7 +388,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_for_in_loop_fact", I64, &[DOUBLE, I64]);
     module.declare_function("js_for_in_key_live", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, I64]);
     module.declare_function("js_is_finite", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_is_undefined_or_bare_nan", I32, &[DOUBLE]);
     module.declare_function("js_math_min_array", DOUBLE, &[I64]);
     module.declare_function("js_math_max_array", DOUBLE, &[I64]);
     module.declare_function("js_math_min_n", DOUBLE, &[PTR, I32]);
@@ -783,7 +787,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         // LIFE I1: the lifetime measurement's hooks.
         // Their last argument is the calling body's frame address.
         module.declare_function("llvm.frameaddress.p0", PTR, &[I32]);
-        module.declare_function("perry_life_birth", crate::types::VOID, &[I64, I64, I64, PTR]);
+        module.declare_function(
+            "perry_life_birth",
+            crate::types::VOID,
+            &[I64, I64, I64, PTR],
+        );
         module.declare_function("perry_life_catch", crate::types::VOID, &[I64, PTR]);
         module.declare_function("perry_life_depth", I64, &[]);
         module.declare_function("perry_life_enter", crate::types::VOID, &[I64, PTR]);
@@ -805,6 +813,16 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         module.declare_function("perry_verify_facts_call", PTR, &[DOUBLE, I64, I64, I64]);
         module.declare_function("perry_verify_facts_call_miss", I32, &[PTR, I64, I64]);
         module.declare_function("perry_verify_facts_miss", I32, &[DOUBLE, I64, I64]);
+        module.declare_function(
+            "perry_verify_facts_method",
+            I32,
+            &[DOUBLE, DOUBLE, I64, I64, I64],
+        );
+        module.declare_function(
+            "perry_verify_facts_accessor",
+            I32,
+            &[DOUBLE, DOUBLE, I64, I32, I64, I64],
+        );
         // Value records (B7): the birth claim and the identity
         // witness of a compiled comparison.
         module.declare_function(
@@ -820,6 +838,12 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         // VR-4b: the receiver of a record-array intrinsic.
         module.declare_function("perry_verify_facts_record_array", I32, &[DOUBLE, I64, I64]);
         module.declare_function("perry_verify_facts_entry", crate::types::VOID, &[I64, I64]);
+        // VFPROM1: a native `promise<T>` result and its payload kind.
+        module.declare_function(
+            "perry_verify_facts_native_promise",
+            crate::types::VOID,
+            &[DOUBLE, I32, I64, I64],
+        );
         // family_reach: the families the facts say are never created or
         // observed, and a compiled read of a global of one of them.
         module.declare_function(
@@ -1233,7 +1257,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function("js_box_set_bits", VOID, &[I64, I64]);
     module.declare_function("js_box_get_bits_trusted", I64, &[I64]);
     module.declare_function("js_box_get_bits_trusted_named", I64, &[I64, DOUBLE]);
-    module.declare_function("js_box_set_bits_trusted_no_barrier", VOID, &[I64, I64]);
     module.declare_function("js_box_alloc", I64, &[DOUBLE]);
     module.declare_function("js_box_get", DOUBLE, &[I64]);
     module.declare_function("js_box_set", VOID, &[I64, DOUBLE]);
@@ -1517,7 +1540,11 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // realloc). Param order is (arr, start, delete_count, items_ptr,
     // items_count, out_arr_ptr).
     module.declare_function("js_array_splice", I64, &[I64, I32, I32, PTR, I32, PTR]);
-    module.declare_function("js_array_splice_delete_count", I32, &[DOUBLE]);
+    module.declare_function(
+        "js_array_splice_values",
+        I64,
+        &[I64, DOUBLE, DOUBLE, PTR, I32, PTR],
+    );
     module.declare_function("js_parse_int", DOUBLE, &[I64, DOUBLE]);
     module.declare_function("js_parse_int_value", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_parse_float", DOUBLE, &[I64]);

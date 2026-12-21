@@ -1117,7 +1117,10 @@ fn attached_subclass_stream_payload_names_its_object() {
     let this = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(
         perry_runtime::object::js_object_alloc(0, 0) as i64,
     ));
-    let id = attach_readable(this.get_nanbox_f64(), 0, 0, 0, 1.0);
+    let result =
+        unsafe { js_readable_stream_subclass_init(this.get_nanbox_f64(), std::ptr::null(), 0) };
+    assert_eq!(result.to_bits(), this.get_nanbox_f64().to_bits());
+    let id = stream_id(result);
     assert_ne!(id, 0, "a plain object takes the payload");
     assert_eq!(
         with_rs(RsRef(id), |s| s.obj().to_bits()),

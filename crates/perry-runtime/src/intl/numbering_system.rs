@@ -52,7 +52,7 @@ pub(super) fn resolve_numbering_system(locale: &str, opt_ns: Option<&str>) -> (S
 /// The locale's CLDR default numbering system (`ar-EG` → `arab`) when it is
 /// supported, else `latn`. The full CLDR tables cover locales ICU4X's compiled
 /// data leaves out (`ckb`, `dz`), so they answer first.
-fn default_numbering_system(locale: &str) -> String {
+pub(super) fn default_numbering_system(locale: &str) -> String {
     #[cfg(feature = "intl-full-data")]
     if let Some(ns) = super::number_pattern::default_numbering_system(locale) {
         if is_supported_numbering_system(ns) {
@@ -189,7 +189,7 @@ fn strip_numbering_system_keyword(locale: &str) -> String {
 
 /// Ensure the locale tag carries `-u-nu-<ns>` (adding a `-u-` extension if
 /// absent, or replacing an existing `nu` value).
-fn with_numbering_system_keyword(locale: &str, ns: &str) -> String {
+pub(super) fn with_numbering_system_keyword(locale: &str, ns: &str) -> String {
     let (base, mut keywords, tail) = match split_u_extension(locale) {
         Some(parts) => parts,
         None => (locale.to_string(), Vec::new(), String::new()),

@@ -178,3 +178,192 @@ fn a_descriptor_without_an_anonymous_flag_cannot_bypass_role_conflicts() {
         &ANONYMOUS
     ));
 }
+
+/// R-CLASS-DECL-IMAGE (gc ask): module init no longer re-publishes a class's
+/// holder word, so a collection after a restarted run's seeds and before its
+/// module init must leave a dead first-run prototype's word at the class's
+/// birth word: the unbuilt holder for a declared class (its instances keep
+/// their class surface, the method still runs, a missing name still fails)
+/// and the empty word for a literal one. A prune that writes 0 makes the
+/// declared class's instances plain records and fails here.
+#[test]
+fn a_collection_after_a_restart_returns_a_dead_prototype_word_to_its_birth_word() {
+    crate::test_support::bootstrap_test_thread();
+    extern "C" fn body(_: f64) -> f64 {
+        41.0
+    }
+    static MEMBERS: [ClassMemberDecl; 1] =
+        [ClassMemberDecl::native_method("m", body as *const u8, 0)];
+    static DECLARED: ClassDeclaration = ClassDeclaration::native(&MEMBERS);
+    static LITERAL: ClassDeclaration = ClassDeclaration::anonymous();
+    // Ids of the dense compiled band, which a program image's classes use.
+    const CID: u32 = 0x5136;
+    const LITERAL_CID: u32 = 0x5137;
+    let pid = |cid: u32| crate::object::shapes::PROTO_ID_CLASS | u64::from(cid);
+    let word = |cid: u32| crate::object::shapes::identity_prototype_word(pid(cid));
+    register_class_declaration(CID, &DECLARED).unwrap();
+    register_class_declaration(LITERAL_CID, &LITERAL).unwrap();
+    assert_eq!(word(CID), crate::value::TAG_UNDEFINED);
+    assert_eq!(word(LITERAL_CID), 0);
+    assert_eq!(class_identity_birth_word(CID), crate::value::TAG_UNDEFINED);
+    assert_eq!(class_identity_birth_word(LITERAL_CID), 0);
+    {
+        // The first run's prototypes, held by nothing but their words.
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        for cid in [CID, LITERAL_CID] {
+            let proto = crate::object::js_object_alloc(0, 0);
+            let bits = crate::value::js_nanbox_pointer(proto as i64).to_bits();
+            crate::object::shapes::write_identity_word(pid(cid), bits);
+            assert_eq!(word(cid), bits);
+        }
+    }
+    crate::image_restart::perry_image_restart_v1();
+    crate::gc::js_gc_collect();
+    assert_eq!(
+        word(CID),
+        crate::value::TAG_UNDEFINED,
+        "a declared class's word is its unbuilt holder again"
+    );
+    assert_eq!(
+        word(LITERAL_CID),
+        0,
+        "a literal class's word is empty again"
+    );
+    let receiver = crate::object::js_object_alloc(CID, 0);
+    assert!(!unsafe { crate::object::shapes::object_is_plain_record(receiver) });
+    let value = crate::value::js_nanbox_pointer(receiver as i64);
+    let call = |name: &[u8]| unsafe {
+        crate::object::native_call_method::try_dispatch_instance_method_value(
+            value,
+            name.as_ptr().cast(),
+            name.len(),
+            std::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(
+        call(b"m"),
+        Some(41.0),
+        "the method runs after the collection"
+    );
+    assert_eq!(call(b"missing"), None, "a missing name still fails");
+}
+
+/// gc review of R-CLASS-DECL-IMAGE: a class declared only by name
+/// registration (`js_register_class_name` -> `register_declared_identity`)
+/// is born with the unbuilt holder (`publish_unbuilt_holder`), so a prune
+/// returns its word to that same TAG_UNDEFINED. Its first use then builds the
+/// holder again: `class_decl_prototype_value_selected`
+/// (`class_identity_has_surface` reads TAG_UNDEFINED as declared, like any
+/// non-zero word).
+#[test]
+fn a_name_registered_class_is_built_again_after_a_prune_of_its_word() {
+    crate::test_support::bootstrap_test_thread();
+    extern "C" fn body(_: f64) -> f64 {
+        43.0
+    }
+    // Ids of the dense compiled band.
+    const NAME_ONLY_CID: u32 = 0x5138;
+    const NAMED_METHOD_CID: u32 = 0x5139;
+    let pid = |cid: u32| crate::object::shapes::PROTO_ID_CLASS | u64::from(cid);
+    let word = |cid: u32| crate::object::shapes::identity_prototype_word(pid(cid));
+    unsafe {
+        crate::object::js_register_class_name(NAME_ONLY_CID, b"NameOnly".as_ptr(), 8);
+        crate::object::js_register_class_name(NAMED_METHOD_CID, b"NamedMethod".as_ptr(), 11);
+        crate::object::class_registry::js_register_class_method(
+            NAMED_METHOD_CID as i64,
+            b"m".as_ptr(),
+            1,
+            body as *const () as usize as i64,
+            0,
+            0,
+            0,
+        );
+    }
+    for cid in [NAME_ONLY_CID, NAMED_METHOD_CID] {
+        assert!(class_declaration(cid).is_some_and(ClassDeclaration::is_declared));
+        assert_eq!(
+            word(cid),
+            crate::value::TAG_UNDEFINED,
+            "name registration publishes the unbuilt holder"
+        );
+        assert_eq!(class_identity_birth_word(cid), crate::value::TAG_UNDEFINED);
+    }
+    {
+        // The first run's prototypes, held by nothing but their words.
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        for cid in [NAME_ONLY_CID, NAMED_METHOD_CID] {
+            let proto = crate::object::js_object_alloc(0, 0);
+            let bits = crate::value::js_nanbox_pointer(proto as i64).to_bits();
+            crate::object::shapes::write_identity_word(pid(cid), bits);
+        }
+    }
+    crate::image_restart::perry_image_restart_v1();
+    crate::gc::js_gc_collect();
+    for cid in [NAME_ONLY_CID, NAMED_METHOD_CID] {
+        assert_eq!(
+            word(cid),
+            crate::value::TAG_UNDEFINED,
+            "the pruned word is the birth word"
+        );
+    }
+    for (cid, expected) in [(NAME_ONLY_CID, None), (NAMED_METHOD_CID, Some(43.0))] {
+        // A new instance after the prune.
+        let receiver = crate::object::js_object_alloc(cid, 0);
+        assert!(!unsafe { crate::object::shapes::object_is_plain_record(receiver) });
+        let value = crate::value::js_nanbox_pointer(receiver as i64);
+        assert!(
+            crate::value::js_is_truthy(crate::object::js_instanceof(value, cid)) != 0,
+            "instanceof after the prune"
+        );
+        let result = unsafe {
+            crate::object::native_call_method::try_dispatch_instance_method_value(
+                value,
+                b"m".as_ptr().cast(),
+                1,
+                std::ptr::null(),
+                0,
+            )
+        };
+        assert_eq!(
+            result, expected,
+            "the method runs (or is missing) after the prune"
+        );
+        let proto = crate::object::class_decl_prototype_value(cid);
+        assert!(
+            crate::value::JSValue::from_bits(proto.to_bits()).is_pointer(),
+            "the holder is built again"
+        );
+        assert_eq!(word(cid), proto.to_bits(), "the built holder owns the word");
+    }
+}
+
+/// R-CLASS-DECL-IMAGE: the dense index reads the program's declaration array
+/// in place and copies it on the first runtime write to a dense id; the
+/// image array itself is never written.
+#[test]
+fn the_image_declaration_array_is_copied_on_the_first_runtime_write() {
+    static IMAGED: ClassDeclaration = ClassDeclaration::native(&[]);
+    static LATER: ClassDeclaration = ClassDeclaration::native(&[]);
+    let image: &'static [usize] =
+        Box::leak(vec![0, &IMAGED as *const ClassDeclaration as usize, 0].into_boxed_slice());
+    let mut index = ClassDeclarationIndex {
+        dense: std::borrow::Cow::Borrowed(image),
+        spill: Vec::new(),
+    };
+    assert!(std::ptr::eq(index.get(1).unwrap(), &IMAGED));
+    assert!(index.get(2).is_none() && index.get(7).is_none());
+    assert!(matches!(index.dense, std::borrow::Cow::Borrowed(_)));
+    index.set(5, &LATER).unwrap();
+    assert!(matches!(index.dense, std::borrow::Cow::Owned(_)));
+    assert!(std::ptr::eq(index.get(1).unwrap(), &IMAGED));
+    assert!(std::ptr::eq(index.get(5).unwrap(), &LATER));
+    assert_eq!(
+        image,
+        &[0, &IMAGED as *const ClassDeclaration as usize, 0][..]
+    );
+    assert_eq!(
+        index.entries().map(|(id, _)| id).collect::<Vec<_>>(),
+        [1, 5]
+    );
+}

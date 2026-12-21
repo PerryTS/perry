@@ -1,0 +1,1 @@
+- util.parseArgs returns values with a null prototype, as Node does. (#17013).

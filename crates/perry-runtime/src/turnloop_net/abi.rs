@@ -549,6 +549,12 @@ pub extern "C" fn js_perry_net_live_handles() -> usize {
     super::live_handles()
 }
 
+/// Issue the operations submitted so far without dispatching a completion.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_perry_net_issue_submitted() {
+    crate::event_pump::issue_submitted();
+}
+
 /// Write one endpoint into `out` as text, returning its port.
 ///
 /// Returns [`PERRY_NET_ERR`] when the handle has no such endpoint. `out_len`
@@ -1261,6 +1267,58 @@ pub unsafe extern "C" fn js_perry_net_link_deadline_cancel(
         unsafe { transport::deadline_cancel(core.cast(), link_arg(link)) },
         err,
     )
+}
+
+/// The local endpoint of a connection before the binding claims it.
+///
+/// # Safety
+/// `slot` is the current link accept completion's conn. Outputs follow `write_addr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_accepted_local_address(
+    slot: i64,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+    out_port: *mut u16,
+    out_family: *mut i32,
+) -> i32 {
+    // SAFETY: forwarded contract.
+    unsafe {
+        write_addr(
+            transport::accepted_addr(slot, false),
+            out,
+            cap,
+            out_len,
+            out_port,
+            out_family,
+        )
+    }
+}
+
+/// The peer endpoint of a connection before the binding claims it.
+///
+/// # Safety
+/// `slot` is the current link accept completion's conn. Outputs follow `write_addr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_net_accepted_peer_address(
+    slot: i64,
+    out: *mut u8,
+    cap: usize,
+    out_len: *mut usize,
+    out_port: *mut u16,
+    out_family: *mut i32,
+) -> i32 {
+    // SAFETY: forwarded contract.
+    unsafe {
+        write_addr(
+            transport::accepted_addr(slot, true),
+            out,
+            cap,
+            out_len,
+            out_port,
+            out_family,
+        )
+    }
 }
 
 /// Link form of [`js_perry_net_local_address`].

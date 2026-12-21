@@ -116,6 +116,9 @@ pub struct Graph {
     pub loose: Vec<bool>,
     /// Per global data symbol: the functions its own section names.
     pub held_by_symbol: HashMap<String, Vec<usize>>,
+    /// Per node: a std `LocalKey<T>` method that names a thread-local key's
+    /// own code or storage (its key was a constant: `crate::local_key`).
+    pub key_code: Vec<bool>,
 }
 
 /// A data section that holds addresses: the names it is reached under (its
@@ -289,6 +292,24 @@ impl Graph {
         drop((data_local, data_global));
         drop(local);
         drop(sections);
+        let demangled = |s: &str| {
+            rustc_demangle::try_demangle(s)
+                .map(|d| format!("{d:#}"))
+                .unwrap_or_else(|_| s.to_owned())
+        };
+        let key_code = nodes
+            .iter()
+            .map(|n| {
+                n.names.iter().any(|s| {
+                    s.contains("LocalKey")
+                        && crate::local_key::key_type(plain_llvm(&demangled(s))).is_some()
+                }) && n
+                    .refs
+                    .iter()
+                    .chain(&n.calls)
+                    .any(|s| crate::local_key::key_code(&demangled(s)))
+            })
+            .collect();
         for (n, ex) in nodes.iter_mut().zip(externs) {
             n.externs = ex;
             n.refs = BTreeSet::new();
@@ -322,6 +343,7 @@ impl Graph {
             taken_by,
             loose,
             held_by_symbol,
+            key_code,
         })
     }
     pub fn label(&self, i: usize) -> String {
@@ -385,6 +407,8 @@ pub struct Stats {
     pub indirect_jump_nodes: usize,
     pub exempted_indirect_nodes: usize,
     pub trusted_indirect_nodes: usize,
+    /// Out-of-line std `LocalKey<T>` methods resolved to the accessors of `T`.
+    pub local_key_nodes: usize,
     pub named_seed_nodes: BTreeMap<String, usize>,
     pub unresolved_externs: BTreeSet<String>,
     pub dead_rules: Vec<String>,
@@ -512,7 +536,7 @@ fn matching_nodes(g: &Graph, spell: &[Vec<&str>], rule: &Rule) -> Vec<usize> {
         .collect()
 }
 pub fn classify(g: &Graph, rules: &[Rule], root: Option<&Path>) -> Result<Classification> {
-    classify_inner(g, rules, root, false)
+    classify_inner(g, rules, root, false, true)
 }
 /// Census upper bound only: omit unresolved indirect seeds without inventing
 /// target delegations. This result must never be used to write a sidecar.
@@ -521,13 +545,14 @@ pub fn without_indirect_seeds(
     rules: &[Rule],
     root: Option<&Path>,
 ) -> Result<Classification> {
-    classify_inner(g, rules, root, true)
+    classify_inner(g, rules, root, true, true)
 }
 fn classify_inner(
     g: &Graph,
     rules: &[Rule],
     root: Option<&Path>,
     omit_indirect: bool,
+    local_keys: bool,
 ) -> Result<Classification> {
     let nn = g.nodes.len();
     let spell = parallel_map(nn, |i| g.spellings(i));
@@ -631,6 +656,18 @@ fn classify_inner(
                     extra_pred[t].push(i);
                 }
             }
+        }
+    }
+    // An out-of-line std `LocalKey<T>` method calls one of the accessors of
+    // type `T` (crate::local_key): those are its callees, not a seed.
+    let local_key = if local_keys {
+        crate::local_key::resolve(g, &spell)
+    } else {
+        BTreeMap::new()
+    };
+    for (&i, accessors) in &local_key {
+        for &t in accessors {
+            extra_pred[t].push(i);
         }
     }
     let mut forbidden = Vec::new();
@@ -738,6 +775,7 @@ fn classify_inner(
             } else if (n.indirect_calls != 0 || n.indirect_jmps != 0)
                 && !exempt.contains_key(&i)
                 && !trusted.contains(&i)
+                && !local_key.contains_key(&i)
             {
                 Some(
                     if n.indirect_calls != 0 {
@@ -978,6 +1016,7 @@ fn classify_inner(
         indirect_call_nodes: g.nodes.iter().filter(|n| n.indirect_calls != 0).count(),
         indirect_jump_nodes: g.nodes.iter().filter(|n| n.indirect_jmps != 0).count(),
         exempted_indirect_nodes: exempt.len(),
+        local_key_nodes: local_key.len(),
         trusted_indirect_nodes: trusted.len(),
         named_seed_nodes,
         unresolved_externs: g
@@ -1106,6 +1145,90 @@ mod tests {
             "js_back_hot_text",
             &stems
         ));
+    }
+
+    /// An out-of-line `LocalKey<T>::with` calls the accessors of type `T`:
+    /// its class is their join. A type with no accessor, or a method whose key
+    /// was a constant (it names the key's own code), keeps the indirect seed.
+    #[test]
+    fn local_key_with_joins_the_accessors_of_its_type() {
+        let accessor = |key: &str, ty: &str| {
+            format!(
+                "<a::{key}::{{K#0}}::{{closure#1}} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<{ty}>>,)>>::call_once"
+            )
+        };
+        let with = |ty: &str, f: &str| {
+            format!("<std::thread::local::LocalKey<{ty}>>::with::<a::{f}::{{closure#0}}, ()>")
+        };
+        let t = "core::cell::RefCell<a::Stats>";
+        let spec: Vec<(String, Vec<String>, usize, Vec<String>)> = vec![
+            ("js_entry".into(), vec![with(t, "entry")], 0, vec![]),
+            (with(t, "entry"), vec![], 1, vec![]),
+            (accessor("LEAF_KEY", t), vec![], 0, vec![]),
+            (
+                accessor("ALLOC_KEY", t),
+                vec!["alloc_slow".into()],
+                0,
+                vec![],
+            ),
+            ("alloc_slow".into(), vec![], 0, vec![]),
+            (
+                "js_entry_untyped".into(),
+                vec![with("a::Other", "untyped")],
+                0,
+                vec![],
+            ),
+            (with("a::Other", "untyped"), vec![], 1, vec![]),
+            ("js_entry_const".into(), vec![with(t, "konst")], 0, vec![]),
+            (
+                with(t, "konst"),
+                vec![],
+                1,
+                vec!["a::LEAF_KEY::{K#0}::{closure#0}::__RUST_STD_INTERNAL_VAL".into()],
+            ),
+        ];
+        let mut nodes = Vec::new();
+        let mut globals = HashSet::new();
+        for (k, (name, calls, indirect, refs)) in spec.iter().enumerate() {
+            let mut n = Node::new(
+                "fixture.o".into(),
+                ".text".into(),
+                k as u64 * 16,
+                Format::Elf,
+            );
+            n.names = vec![name.clone()];
+            n.calls = calls.iter().cloned().collect();
+            n.refs = refs.iter().cloned().collect();
+            n.indirect_calls = *indirect;
+            if name.starts_with("js_entry") {
+                globals.insert((n.obj.clone(), name.clone()));
+            }
+            nodes.push(n);
+        }
+        let g = Graph::new(nodes, globals, Vec::new()).unwrap();
+        assert_eq!(
+            g.key_code,
+            [false, false, false, false, false, false, false, false, true]
+        );
+        let rules =
+            crate::load_rules("collector exact alloc_slow -- the fixture's allocating init\n")
+                .unwrap();
+        let class = |on: bool, name: &str| {
+            classify_inner(&g, &rules, None, false, on).unwrap().table[name].class
+        };
+        let on = classify_inner(&g, &rules, None, false, true).unwrap();
+        assert_eq!(on.stats.local_key_nodes, 1);
+        assert_eq!(on.indirect_pred[2], [1], "the leaf accessor is a callee");
+        assert_eq!(
+            on.indirect_pred[3],
+            [1],
+            "the allocating accessor is a callee"
+        );
+        assert_eq!(class(true, "js_entry"), Class::AllocOnly);
+        assert_eq!(class(true, "js_entry_untyped"), Class::Reenters);
+        assert_eq!(class(true, "js_entry_const"), Class::Reenters);
+        // Sabotage: without the rule the indirect call is a seed again.
+        assert_eq!(class(false, "js_entry"), Class::Reenters);
     }
 }
 

@@ -1,0 +1,1 @@
+- Compiled programs are smaller: the runtime is built in one codegen unit in the release, dist and prod profiles (Freehand-tui: 2.5% smaller, 1.85 MB less idle memory). Building perry itself takes longer (#17081).

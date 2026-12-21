@@ -72,11 +72,11 @@ widgetSetOpacity(dim, 0.5) // 0.0 to 1.0
 
 // ANCHOR: gradient
 const grad = VStack(0, [])
-// Two RGBA stops + angle (degrees, 0 = top-to-bottom).
+// Two RGBA stops + direction (0 = top to bottom, 1 = left to right).
 widgetSetBackgroundGradient(grad,
     1.0, 0.0, 0.0, 1.0,   // start (red)
     0.0, 0.0, 1.0, 1.0,   // end   (blue)
-    0,                    // angle
+    0,                    // direction
 )
 // ANCHOR_END: gradient
 

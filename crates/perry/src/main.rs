@@ -517,7 +517,8 @@ fn main_inner() -> Result<()> {
     };
 
     let result = match command {
-        Commands::Compile(args) => {
+        Commands::Compile(mut args) => {
+            args.quiet = cli.quiet;
             let target = args.target.as_deref().unwrap_or("native").to_string();
             let r = commands::compile::run(args, cli.format, use_color, cli.verbose);
             if telemetry_active {
@@ -534,7 +535,9 @@ fn main_inner() -> Result<()> {
             }
             r.map(|_| ())
         }
-        Commands::Run(args) => commands::run::run(args, cli.format, use_color, cli.verbose),
+        Commands::Run(args) => {
+            commands::run::run(args, cli.format, use_color, cli.verbose, cli.quiet)
+        }
         #[cfg(feature = "watch-cli")]
         Commands::Dev(args) => commands::dev::run(args, cli.format, use_color, cli.verbose),
         Commands::Check(args) => commands::check::run(args, cli.format, use_color, cli.verbose),

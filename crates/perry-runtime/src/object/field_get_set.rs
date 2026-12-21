@@ -495,7 +495,7 @@ mod buffer_ic_miss_tests {
             (FETCH_HANDLE_BAND_START, "fetch band start"),
             (FETCH_HANDLE_BAND_START + 1, "inside the fetch band"),
             (FETCH_HANDLE_BAND_END - 1, "fetch band end"),
-            (PROXY_ID_BAND_START, "proxy id band"),
+            (UI_STATE_ID_BAND_START, "ui state id band"),
             (HANDLE_BAND_MAX - 1, "last handle-band address"),
             (1, "smallest handle"),
         ];

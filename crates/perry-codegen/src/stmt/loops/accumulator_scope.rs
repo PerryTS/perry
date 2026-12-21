@@ -76,10 +76,12 @@ fn admit_integer_update_accumulators(
 ) -> Vec<(u32, String, String)> {
     let mut writes = std::collections::BTreeMap::new();
     super::stable_packed_accumulator::collect_local_writes(body, &mut writes);
+    let declared = super::stable_packed_accumulator::declared_locals(body);
     let mut in_range: Option<String> = None;
     let mut admitted: Vec<(u32, String, String)> = Vec::new();
     for (id, ws) in &writes {
         if *id == counter_id
+            || declared.contains_key(id)
             || ws.is_empty()
             || !ws.iter().all(|w| w.is_none())
             || !ctx.integer_locals.contains(id)
@@ -323,6 +325,7 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
     offset_reads_inlined: bool,
     masked_reads_validated: bool,
     affine_reads: bool,
+    foreign_reads_tested: bool,
 ) -> PackedAccumulatorScope {
     let element_lets = super::stable_packed_accumulator::collect_numeric_element_lets(
         ctx, body, array_ids, counter_id,
@@ -335,6 +338,7 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
         offset_reads_inlined,
         masked_reads_validated,
         affine_reads,
+        foreign_reads_tested,
         &element_lets,
     );
     // Integer (`c++`) accumulators admit independently of the float set —
@@ -413,11 +417,13 @@ pub(super) fn emit_packed_numeric_accumulator_admission(
     // serves counters well.
     let mut writes = std::collections::BTreeMap::new();
     super::stable_packed_accumulator::collect_local_writes(body, &mut writes);
+    let declared = super::stable_packed_accumulator::declared_locals(body);
     let mut unboxed: Vec<(u32, String, String)> = Vec::new();
     for (id, slot, value) in loaded {
-        let localset_only = writes
-            .get(&id)
-            .is_some_and(|ws| ws.iter().all(|w| w.is_some()));
+        let localset_only = !declared.contains_key(&id)
+            && writes
+                .get(&id)
+                .is_some_and(|ws| ws.iter().all(|w| w.is_some()));
         if !localset_only {
             continue;
         }

@@ -536,6 +536,10 @@ pub fn transform_generator_function_with_extra_captures(
         exit: StateExit::Done,
     });
 
+    if func.was_plain_async {
+        super::linearize::pair_await_sites(&mut states, sent_id, next_local_id);
+    }
+
     // #4438 B2-finally: whether any yielding finally needs the pending-completion
     // record + routing machinery (kept off for generators without one).
     let has_yielding_finally = finallys.iter().any(|f| f.finally_entry_state.is_some());

@@ -117,10 +117,7 @@ pub extern "C" fn js_object_get_field_by_name(
             return JSValue::from_bits(value.to_bits());
         }
     }
-    if let Some(value) = unsafe { super::super::native_get::try_settled_get_by_name(obj, key) } {
-        return value;
-    }
-    get_field_by_name_past_data_probe(obj, key)
+    get_field_by_name_after_site_miss(obj, key)
 }
 
 #[inline(never)]
@@ -540,7 +537,8 @@ mod primitive_proto_accessor_tests_10648 {
     }
 }
 
-/// The generic read after a site's own-key and holder-shape probes declined.
+/// Shared collecting read after the entry-specific receiver checks.
+#[inline(always)]
 pub(crate) fn get_field_by_name_after_site_miss(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
@@ -550,8 +548,22 @@ pub(crate) fn get_field_by_name_after_site_miss(
     // reading its ordinary backing would skip the live outer and its policy:
     // the settled read declines a NativeHost shape, and the host's Get answers
     // at the head of `get_field_by_name_past_data_probe`.
-    if let Some(value) = unsafe { super::super::native_get::try_settled_get_by_name(obj, key) } {
-        return value;
+    use super::super::native_get::{try_settled_get_by_name, NamedRead};
+    match unsafe { try_settled_get_by_name(obj, key) } {
+        Some(NamedRead::Value(value)) => return value,
+        Some(NamedRead::InstanceAccessor { holder, position }) => unsafe {
+            // No safepoint since lookup. Replacement can leave the position
+            // unchanged, so only the live pair decides what to call.
+            let pair = super::super::accessor_pair::slot_accessor(holder, position);
+            if pair.static_get == 0 {
+                if pair.raw_get == 0 && pair.get == 0 {
+                    return JSValue::undefined();
+                }
+                let this = super::accessors::class_getter_this(obj);
+                return super::super::class_registry::invoke_instance_getter(pair, this).0;
+            }
+        },
+        None => {}
     }
     get_field_by_name_past_data_probe(obj, key)
 }

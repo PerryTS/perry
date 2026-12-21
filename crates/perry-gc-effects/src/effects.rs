@@ -202,6 +202,8 @@ fn runs_code(e: &RealmEffect) -> bool {
         RealmEffect::StoresFresh
         | RealmEffect::Identity(_)
         | RealmEffect::StoresBytes(_)
+        | RealmEffect::Detaches(_)
+        | RealmEffect::TransferList(_)
         | RealmEffect::SetsProto { .. } => false,
     }
 }
@@ -230,7 +232,9 @@ fn keeps(e: &RealmEffect) -> bool {
         | RealmEffect::UtilFormat(_)
         | RealmEffect::Coerce { .. }
         | RealmEffect::Identity(_)
-        | RealmEffect::StoresBytes(_) => false,
+        | RealmEffect::StoresBytes(_)
+        | RealmEffect::Detaches(_)
+        | RealmEffect::TransferList(_) => false,
     }
 }
 

@@ -1,0 +1,1 @@
+- util.parseArgs builds its result on a declared layout and reads its option names as fixed atoms. Freehand --version runs 21.8k fewer instructions (-2.9%) and the TUI first frame 17.2k fewer. (#17007).

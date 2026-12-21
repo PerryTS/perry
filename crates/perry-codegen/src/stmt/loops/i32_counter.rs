@@ -52,7 +52,7 @@ pub(super) fn lower(
         carried.push((id, slot));
     }
     let fast_idx = ctx.new_block("for.iv.fast.preheader");
-    let slow_idx = ctx.new_block("for.iv.slow.preheader");
+    let slow_idx = ctx.new_cold_block("for.iv.slow.preheader");
     let merge_idx = ctx.new_block("for.iv.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
@@ -310,6 +310,20 @@ fn carried_int32_locals(
     for e in condition.into_iter().chain(update) {
         deep(e, &mut note);
     }
+    // A declaration in the loop writes its local too (a `var` declarator
+    // stores into the binding the loop carries): no carried slot for it.
+    fn lets<'a>(stmts: &'a [Stmt], f: &mut dyn FnMut(u32, &'a Expr)) {
+        fn one<'a>(s: &'a Stmt, f: &mut dyn FnMut(u32, &'a Expr)) {
+            if let Stmt::Let { id, init, .. } = s {
+                f(*id, perry_hir::walker::let_stored_value(init));
+            }
+            perry_hir::walker::stmt_for_each_child(s, &mut |c| one(c, f));
+        }
+        stmts.iter().for_each(|s| one(s, f));
+    }
+    lets(body, &mut |id, _| {
+        stepped.insert(id);
+    });
     let plain = |id: u32| !stepped.contains(&id) && plain_carried_slot(ctx, counter_id, id);
     let mut set: Vec<u32> = writes.keys().copied().filter(|id| plain(*id)).collect();
     loop {
@@ -419,6 +433,7 @@ fn step_count(stmts: &[Stmt], id: u32) -> Option<u32> {
             }
             Stmt::Labeled { body, .. } => n += step_count(std::slice::from_ref(&**body), id)?,
             Stmt::Let { init, .. } => {
+                bad |= perry_hir::walker::stmt_writes_local_itself(stmt, id);
                 if let Some(e) = init {
                     in_expr(e, id, &mut n, &mut bad);
                 }

@@ -152,10 +152,17 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_string(data: *const u8, len: u32) -> *mut BigIntHeader {
     unsafe {
-        let raw = std::str::from_utf8_unchecked(std::slice::from_raw_parts(data, len as usize));
-        match parse_bigint_string(raw) {
+        let bytes = std::slice::from_raw_parts(data, len as usize);
+        // A lone surrogate is stored as WTF-8, which is not a `str`.
+        match std::str::from_utf8(bytes)
+            .map_err(|_| ())
+            .and_then(parse_bigint_string)
+        {
             Ok(limbs) => bigint_alloc_with_limbs(limbs),
-            Err(()) => throw_bigint_syntax_error(&format!("Cannot convert {raw} to a BigInt")),
+            Err(()) => throw_bigint_syntax_error(&format!(
+                "Cannot convert {} to a BigInt",
+                String::from_utf8_lossy(bytes)
+            )),
         }
     }
 }

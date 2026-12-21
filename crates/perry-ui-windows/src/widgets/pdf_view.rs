@@ -8,47 +8,32 @@
 //! and zoom renders post their result back to the widget without blocking the
 //! UI thread.
 
+use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(target_os = "windows")]
 use std::os::windows::ffi::OsStrExt;
-#[cfg(target_os = "windows")]
 use std::sync::atomic::{AtomicUsize, Ordering};
-#[cfg(target_os = "windows")]
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(target_os = "windows")]
 use windows::core::HSTRING;
-#[cfg(target_os = "windows")]
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
-#[cfg(target_os = "windows")]
 use windows::Storage::StorageFile;
-#[cfg(target_os = "windows")]
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
 const PDF_SUBCLASS_ID: usize = 0x70_64_66_76; // "pdfv"
-#[cfg(target_os = "windows")]
 const PDF_RENDERED_MSG: u32 = 0x0400 + 0x502;
-#[cfg(target_os = "windows")]
 const MAX_RENDER_DIMENSION: u32 = 8192;
 
 struct PdfState {
@@ -58,9 +43,7 @@ struct PdfState {
     scale: f64,
     rendered_png: Option<Arc<[u8]>>,
     render_error: Option<String>,
-    #[cfg(target_os = "windows")]
     document: Option<PdfDocument>,
-    #[cfg(target_os = "windows")]
     pending_request: usize,
 }
 
@@ -68,7 +51,6 @@ thread_local! {
     static PDFS: RefCell<HashMap<i64, PdfState>> = RefCell::new(HashMap::new());
 }
 
-#[cfg(target_os = "windows")]
 struct LoadedPdf {
     path: PathBuf,
     document: PdfDocument,
@@ -76,19 +58,16 @@ struct LoadedPdf {
     first_page: Result<Vec<u8>, String>,
 }
 
-#[cfg(target_os = "windows")]
 struct RenderCompletion {
     handle: i64,
     result: Result<Vec<u8>, String>,
 }
 
-#[cfg(target_os = "windows")]
 fn completed_renders() -> &'static Mutex<HashMap<usize, RenderCompletion>> {
     static COMPLETED: OnceLock<Mutex<HashMap<usize, RenderCompletion>>> = OnceLock::new();
     COMPLETED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(target_os = "windows")]
 fn next_render_request() -> usize {
     static NEXT: AtomicUsize = AtomicUsize::new(1);
     let request = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -97,11 +76,6 @@ fn next_render_request() -> usize {
     } else {
         request
     }
-}
-
-#[cfg(target_os = "windows")]
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn normalized_scale(scale: f64) -> f64 {
@@ -117,58 +91,27 @@ pub fn create(width: f64, height: f64) -> i64 {
     let w = if width > 0.0 { width as i32 } else { 600 };
     let h = if height > 0.0 { height as i32 } else { 400 };
 
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("STATIC");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_BORDER.0),
-                0,
-                0,
-                w,
-                h,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("STATIC");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_BORDER.0),
+            0,
+            0,
+            w,
+            h,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget(hwnd, WidgetKind::Image, control_id);
-            PDFS.with(|pdfs| {
-                pdfs.borrow_mut().insert(
-                    handle,
-                    PdfState {
-                        path: None,
-                        page_count: 0,
-                        current_page: -1,
-                        scale: 1.0,
-                        rendered_png: None,
-                        render_error: None,
-                        document: None,
-                        pending_request: 0,
-                    },
-                );
-            });
-            let _ = SetWindowSubclass(
-                hwnd,
-                Some(pdf_subclass_proc),
-                PDF_SUBCLASS_ID,
-                handle as usize,
-            );
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (w, h);
-        let handle = register_widget(0, WidgetKind::Image, control_id);
+        let handle = register_widget(hwnd, WidgetKind::Image, control_id);
         PDFS.with(|pdfs| {
             pdfs.borrow_mut().insert(
                 handle,
@@ -179,9 +122,17 @@ pub fn create(width: f64, height: f64) -> i64 {
                     scale: 1.0,
                     rendered_png: None,
                     render_error: None,
+                    document: None,
+                    pending_request: 0,
                 },
             );
         });
+        let _ = SetWindowSubclass(
+            hwnd,
+            Some(pdf_subclass_proc),
+            PDF_SUBCLASS_ID,
+            handle as usize,
+        );
         handle
     }
 }
@@ -201,51 +152,37 @@ pub fn load_file(handle: i64, path_ptr: *const u8) -> i64 {
     }
     let path = PathBuf::from(path_string);
 
-    #[cfg(target_os = "windows")]
-    {
-        let scale = PDFS.with(|pdfs| {
-            pdfs.borrow()
-                .get(&handle)
-                .map(|state| state.scale)
-                .unwrap_or(1.0)
-        });
-        match load_pdf_on_worker(path.clone(), scale) {
-            Ok(loaded) => {
-                let first_page_error = loaded.first_page.as_ref().err().cloned();
-                PDFS.with(|pdfs| {
-                    if let Some(state) = pdfs.borrow_mut().get_mut(&handle) {
-                        state.path = Some(loaded.path);
-                        state.page_count = loaded.page_count;
-                        state.current_page = 0;
-                        state.rendered_png = loaded.first_page.ok().map(Arc::<[u8]>::from);
-                        state.render_error = first_page_error.clone();
-                        state.document = Some(loaded.document);
-                        state.pending_request = 0;
-                    }
-                });
-                if let Some(error) = first_page_error {
-                    eprintln!("[perry-ui-windows] PdfView page render failed: {error}");
+    let scale = PDFS.with(|pdfs| {
+        pdfs.borrow()
+            .get(&handle)
+            .map(|state| state.scale)
+            .unwrap_or(1.0)
+    });
+    match load_pdf_on_worker(path.clone(), scale) {
+        Ok(loaded) => {
+            let first_page_error = loaded.first_page.as_ref().err().cloned();
+            PDFS.with(|pdfs| {
+                if let Some(state) = pdfs.borrow_mut().get_mut(&handle) {
+                    state.path = Some(loaded.path);
+                    state.page_count = loaded.page_count;
+                    state.current_page = 0;
+                    state.rendered_png = loaded.first_page.ok().map(Arc::<[u8]>::from);
+                    state.render_error = first_page_error.clone();
+                    state.document = Some(loaded.document);
+                    state.pending_request = 0;
                 }
-                invalidate(handle);
-                1
+            });
+            if let Some(error) = first_page_error {
+                eprintln!("[perry-ui-windows] PdfView page render failed: {error}");
             }
-            Err(error) => {
-                eprintln!("[perry-ui-windows] PdfView load failed: {error}");
-                set_load_error(handle, Some(path), error);
-                0
-            }
+            invalidate(handle);
+            1
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
-        set_load_error(
-            handle,
-            None,
-            "PDF rendering is unavailable on this target".to_string(),
-        );
-        0
+        Err(error) => {
+            eprintln!("[perry-ui-windows] PdfView load failed: {error}");
+            set_load_error(handle, Some(path), error);
+            0
+        }
     }
 }
 
@@ -257,14 +194,10 @@ fn set_load_error(handle: i64, path: Option<PathBuf>, error: String) {
             state.current_page = -1;
             state.rendered_png = None;
             state.render_error = Some(error);
-            #[cfg(target_os = "windows")]
-            {
-                state.document = None;
-                state.pending_request = 0;
-            }
+            state.document = None;
+            state.pending_request = 0;
         }
     });
-    #[cfg(target_os = "windows")]
     invalidate(handle);
 }
 
@@ -292,12 +225,9 @@ pub fn go_to_page(handle: i64, page_index: i64) {
         true
     });
 
-    #[cfg(target_os = "windows")]
     if changed {
         schedule_render(handle);
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = changed;
 }
 
 pub fn get_current_page(handle: i64) -> i64 {
@@ -323,18 +253,14 @@ pub fn set_scale(handle: i64, scale: f64) {
         state.page_count > 0
     });
 
-    #[cfg(target_os = "windows")]
     if changed {
         // Repaint immediately at the new logical zoom using the cached page,
         // then replace it with a resolution-matched render when ready.
         invalidate(handle);
         schedule_render(handle);
     }
-    #[cfg(not(target_os = "windows"))]
-    let _ = changed;
 }
 
-#[cfg(target_os = "windows")]
 fn invalidate(handle: i64) {
     if let Some(hwnd) = super::get_hwnd(handle) {
         unsafe {
@@ -343,7 +269,6 @@ fn invalidate(handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn load_pdf_on_worker(path: PathBuf, scale: f64) -> Result<LoadedPdf, String> {
     std::thread::spawn(move || {
         initialize_mta()?;
@@ -377,7 +302,6 @@ fn load_pdf_on_worker(path: PathBuf, scale: f64) -> Result<LoadedPdf, String> {
     .map_err(|_| "PDF loader worker panicked".to_string())?
 }
 
-#[cfg(target_os = "windows")]
 fn initialize_mta() -> Result<(), String> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
         .ok()
@@ -387,7 +311,6 @@ fn initialize_mta() -> Result<(), String> {
 /// `canonicalize` commonly adds the Win32 verbatim prefix. StorageFile wants a
 /// normal drive or UNC path, so remove only that prefix while retaining the
 /// original UTF-16 path losslessly.
-#[cfg(target_os = "windows")]
 fn storage_path_hstring(path: &Path) -> HSTRING {
     const VERBATIM: &[u16] = &[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
     const VERBATIM_UNC: &[u16] = &[
@@ -412,7 +335,6 @@ fn storage_path_hstring(path: &Path) -> HSTRING {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn schedule_render(handle: i64) {
     let request = next_render_request();
     let job = PDFS.with(|pdfs| {
@@ -451,7 +373,6 @@ fn schedule_render(handle: i64) {
     });
 }
 
-#[cfg(target_os = "windows")]
 fn render_page_png(document: &PdfDocument, page_index: u32, scale: f64) -> Result<Vec<u8>, String> {
     let page = document
         .GetPage(page_index)
@@ -509,7 +430,6 @@ fn render_page_png(document: &PdfDocument, page_index: u32, scale: f64) -> Resul
     Ok(bytes)
 }
 
-#[cfg(target_os = "windows")]
 fn render_dimensions(width: f32, height: f32, scale: f64) -> (u32, u32) {
     let width = if width.is_finite() && width > 0.0 {
         f64::from(width)
@@ -533,7 +453,6 @@ fn render_dimensions(width: f32, height: f32, scale: f64) -> (u32, u32) {
     (rendered_width as u32, rendered_height as u32)
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn pdf_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -572,7 +491,6 @@ unsafe extern "system" fn pdf_subclass_proc(
     DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn accept_render_completion(hwnd: HWND, handle: i64, request: usize) {
     let completion = completed_renders()
         .lock()
@@ -616,7 +534,6 @@ unsafe fn accept_render_completion(hwnd: HWND, handle: i64, request: usize) {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn paint_pdf(hwnd: HWND, handle: i64) {
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::Graphics::GdiPlus::*;
@@ -717,7 +634,6 @@ mod tests {
         assert_eq!(normalized_scale(f64::INFINITY), 1.0);
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn render_size_preserves_page_aspect_ratio_and_caps_allocation() {
         assert_eq!(super::render_dimensions(612.0, 792.0, 1.0), (612, 792));
@@ -731,7 +647,6 @@ mod tests {
         );
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn windows_pdf_backend_decodes_and_renders_a_real_page() {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -752,7 +667,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    #[cfg(target_os = "windows")]
     fn one_page_pdf() -> Vec<u8> {
         let objects = [
             b"<< /Type /Catalog /Pages 2 0 R >>".as_slice(),

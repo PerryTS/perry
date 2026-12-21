@@ -70,7 +70,7 @@ pub(super) fn lower_inline_dyn_typed_array_set(
     // tier declined, so the site carries it once.
     let ta_idx = ctx.new_block("dynarr.ta");
     let array_idx = ctx.new_block("dynarr.array");
-    let slow_idx = ctx.new_block("dynarr.slow");
+    let slow_idx = ctx.new_cold_block("dynarr.slow");
     let done_idx = ctx.new_block("dynarr.done");
     let ta_label = ctx.block_label(ta_idx);
     let array_label = ctx.block_label(array_idx);
@@ -117,6 +117,23 @@ pub(super) fn lower_inline_dyn_typed_array_set(
     Ok(val_double.to_string())
 }
 
+/// A byte declaration alone cannot justify passing an unboxed receiver
+/// to an element helper. Keep the original operands for the guard's miss.
+pub(super) fn lower_dynamic_byte_store(
+    ctx: &mut FnCtx<'_>,
+    object: &perry_hir::Expr,
+    index: &perry_hir::Expr,
+    value: &perry_hir::Expr,
+    strict: bool,
+) -> Result<String> {
+    crate::rooting::with_operands_rooted(ctx, &[object, index, value], |ctx, vals| {
+        if !ctx.block().is_terminated() {
+            emit_dyn_index_set_runtime(ctx, &vals[0], &vals[1], &vals[2], strict);
+        }
+        Ok(vals[2].clone())
+    })
+}
+
 /// The complete dynamic `[[Set]]`, preserving the source function's
 /// assignment strictness, behind the byte-store arm for an admitted
 /// `Uint8Array` (#10515, [`super::u8_buffer_read::emit_u8_cached_dyn_set`]).
@@ -133,7 +150,7 @@ fn emit_dyn_index_set_runtime(
 }
 
 /// The runtime's complete dynamic `[[Set]]`.
-fn emit_dyn_index_set_full(
+pub(super) fn emit_dyn_index_set_full(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     idx_d: &str,
@@ -216,7 +233,9 @@ fn emit_inline_ta_set(
 ) -> Option<OwnDecline> {
     let fast_idx = ctx.new_block("tav.set.fast");
     let store_idx = ctx.new_block("tav.set.store");
-    let own_slow_idx = decline.is_none().then(|| ctx.new_block("tav.set.slow"));
+    let own_slow_idx = decline
+        .is_none()
+        .then(|| ctx.new_cold_block("tav.set.slow"));
     let merge_idx = ctx.new_block("tav.set.merge");
     let fast_label = ctx.block_label(fast_idx);
     let store_label = ctx.block_label(store_idx);

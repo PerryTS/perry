@@ -1,14 +1,9 @@
-//! System APIs — open_url, dark mode, preferences, keychain, notifications
+//! System APIs — open_url, dark mode, notifications
 
 use crate::jni_bridge;
 use jni::JValue;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: usize) -> *const u8;
-    fn js_nanbox_string(ptr: *const u8) -> f64;
-}
 
 /// Open a URL in the default browser via Intent.ACTION_VIEW.
 pub fn open_url(url_ptr: *const u8) {
@@ -103,372 +98,6 @@ pub fn is_dark_mode() -> i64 {
             1
         } else {
             0
-        }
-    })
-}
-
-/// Set a preference value using SharedPreferences.
-pub fn preferences_set(key_ptr: *const u8, value: f64) {
-    let key = unsafe { str_from_header(key_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-
-        let activity = crate::widgets::get_activity(env);
-        let pref_name = env.new_string("perry_prefs").expect("pref name");
-        let prefs = env
-            .call_method(
-                &activity,
-                jni::jni_str!("getSharedPreferences"),
-                jni::jni_sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
-                &[JValue::Object(&pref_name), JValue::Int(0)], // MODE_PRIVATE = 0
-            )
-            .expect("getSharedPreferences")
-            .l()
-            .expect("prefs");
-
-        let editor = env
-            .call_method(
-                &prefs,
-                jni::jni_str!("edit"),
-                jni::jni_sig!("()Landroid/content/SharedPreferences$Editor;"),
-                &[],
-            )
-            .expect("edit")
-            .l()
-            .expect("editor");
-
-        let jkey = env.new_string(key).expect("key string");
-
-        // Check if value is a NaN-boxed string
-        let bits = value.to_bits();
-        let tag = (bits >> 48) as u16;
-        if tag == 0x7FFF {
-            // String value — extract and store as string
-            let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const u8;
-            let s = unsafe { str_from_header(ptr) };
-            let jval = env.new_string(s).expect("value string");
-            let _ = env.call_method(
-                &editor,
-                jni::jni_str!("putString"),
-                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"),
-                &[JValue::Object(&jkey), JValue::Object(&jval)],
-            );
-        } else {
-            // Numeric value
-            let _ = env.call_method(
-                &editor,
-                jni::jni_str!("putFloat"),
-                jni::jni_sig!("(Ljava/lang/String;F)Landroid/content/SharedPreferences$Editor;"),
-                &[JValue::Object(&jkey), JValue::Float(value as f32)],
-            );
-        }
-
-        let _ = env.call_method(&editor, jni::jni_str!("apply"), jni::jni_sig!("()V"), &[]);
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-        }
-    })
-}
-
-/// Get a preference value from SharedPreferences.
-///
-/// IMPORTANT: Android SharedPreferences stores typed values. Calling
-/// `getString` on a float key (or `getFloat` on a string key) throws
-/// ClassCastException and leaves a *pending* JNI exception. That poisons
-/// every subsequent JNI call in `nativeMain` (text/hstack create panics,
-/// half the UI vanishes). Always read via `getAll` and branch on type, and
-/// clear any leftover exception before returning.
-pub fn preferences_get(key_ptr: *const u8) -> f64 {
-    let key = unsafe { str_from_header(key_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 24);
-
-        let finish = |env: &mut jni::Env, result: f64| -> f64 {
-            if env.exception_check() {
-                let _ = env.exception_clear();
-            }
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-            }
-            result
-        };
-
-        let activity = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::widgets::get_activity(env)
-        })) {
-            Ok(a) => a,
-            Err(_) => return finish(env, 0.0),
-        };
-
-        let pref_name = match env.new_string("perry_prefs") {
-            Ok(s) => s,
-            Err(_) => return finish(env, 0.0),
-        };
-        let prefs = match env.call_method(
-            &activity,
-            jni::jni_str!("getSharedPreferences"),
-            jni::jni_sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
-            &[JValue::Object(&pref_name), JValue::Int(0)],
-        ) {
-            Ok(v) => match v.l() {
-                Ok(o) => o,
-                Err(_) => return finish(env, 0.0),
-            },
-            Err(_) => return finish(env, 0.0),
-        };
-
-        let jkey = match env.new_string(key) {
-            Ok(s) => s,
-            Err(_) => return finish(env, 0.0),
-        };
-
-        // getAll avoids ClassCastException from typed getters.
-        let map = match env.call_method(
-            &prefs,
-            jni::jni_str!("getAll"),
-            jni::jni_sig!("()Ljava/util/Map;"),
-            &[],
-        ) {
-            Ok(v) => match v.l() {
-                Ok(o) => o,
-                Err(_) => return finish(env, 0.0),
-            },
-            Err(_) => return finish(env, 0.0),
-        };
-
-        let entry = match env.call_method(
-            &map,
-            jni::jni_str!("get"),
-            jni::jni_sig!("(Ljava/lang/Object;)Ljava/lang/Object;"),
-            &[JValue::Object(&jkey)],
-        ) {
-            Ok(v) => match v.l() {
-                Ok(o) => o,
-                Err(_) => return finish(env, 0.0),
-            },
-            Err(_) => return finish(env, 0.0),
-        };
-
-        if entry.is_null() {
-            // Absent key: `undefined`, per the documented contract (and what
-            // Apple/GTK/Windows return). 0.0 made `typeof v === "number"`
-            // fallbacks silently read 0 for every unset numeric preference.
-            return finish(env, f64::from_bits(0x7FFC_0000_0000_0001));
-        }
-
-        // Branch on runtime type without throwing.
-        if let Ok(true) = env.is_instance_of(&entry, jni::jni_str!("java/lang/String")) {
-            let jstr: jni::objects::JString =
-                unsafe { jni::objects::JString::from_raw(env, entry.into_raw()) };
-            if let Ok(java_str) = jstr.try_to_string(env) {
-                let s: String = java_str.into();
-                let bytes = s.as_bytes();
-                let ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len()) };
-                let result = unsafe { js_nanbox_string(ptr) };
-                return finish(env, result);
-            }
-            return finish(env, 0.0);
-        }
-
-        if let Ok(true) = env.is_instance_of(&entry, jni::jni_str!("java/lang/Float")) {
-            if let Ok(f) = env.call_method(
-                &entry,
-                jni::jni_str!("floatValue"),
-                jni::jni_sig!("()F"),
-                &[],
-            ) {
-                if let Ok(v) = f.f() {
-                    return finish(env, v as f64);
-                }
-            }
-            return finish(env, 0.0);
-        }
-
-        if let Ok(true) = env.is_instance_of(&entry, jni::jni_str!("java/lang/Double")) {
-            if let Ok(d) = env.call_method(
-                &entry,
-                jni::jni_str!("doubleValue"),
-                jni::jni_sig!("()D"),
-                &[],
-            ) {
-                if let Ok(v) = d.d() {
-                    return finish(env, v);
-                }
-            }
-            return finish(env, 0.0);
-        }
-
-        if let Ok(true) = env.is_instance_of(&entry, jni::jni_str!("java/lang/Integer")) {
-            if let Ok(i) =
-                env.call_method(&entry, jni::jni_str!("intValue"), jni::jni_sig!("()I"), &[])
-            {
-                if let Ok(v) = i.i() {
-                    return finish(env, v as f64);
-                }
-            }
-            return finish(env, 0.0);
-        }
-
-        if let Ok(true) = env.is_instance_of(&entry, jni::jni_str!("java/lang/Long")) {
-            if let Ok(l) = env.call_method(
-                &entry,
-                jni::jni_str!("longValue"),
-                jni::jni_sig!("()J"),
-                &[],
-            ) {
-                if let Ok(v) = l.j() {
-                    return finish(env, v as f64);
-                }
-            }
-            return finish(env, 0.0);
-        }
-
-        finish(env, 0.0)
-    })
-}
-
-/// Save a value to the keychain (SharedPreferences with private mode).
-pub fn keychain_save(key_ptr: *const u8, value_ptr: *const u8) {
-    let key = unsafe { str_from_header(key_ptr) };
-    let value = unsafe { str_from_header(value_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-
-        let activity = crate::widgets::get_activity(env);
-        let pref_name = env.new_string("perry_keychain").expect("pref name");
-        let prefs = env
-            .call_method(
-                &activity,
-                jni::jni_str!("getSharedPreferences"),
-                jni::jni_sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
-                &[JValue::Object(&pref_name), JValue::Int(0)],
-            )
-            .expect("getSharedPreferences")
-            .l()
-            .expect("prefs");
-
-        let editor = env
-            .call_method(
-                &prefs,
-                jni::jni_str!("edit"),
-                jni::jni_sig!("()Landroid/content/SharedPreferences$Editor;"),
-                &[],
-            )
-            .expect("edit")
-            .l()
-            .expect("editor");
-
-        let jkey = env.new_string(key).expect("key string");
-        let jval = env.new_string(value).expect("value string");
-        let _ = env.call_method(
-            &editor,
-            jni::jni_str!("putString"),
-            jni::jni_sig!(
-                "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"
-            ),
-            &[JValue::Object(&jkey), JValue::Object(&jval)],
-        );
-        let _ = env.call_method(&editor, jni::jni_str!("apply"), jni::jni_sig!("()V"), &[]);
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-        }
-    })
-}
-
-/// Get a value from the keychain.
-pub fn keychain_get(key_ptr: *const u8) -> f64 {
-    let key = unsafe { str_from_header(key_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-
-        let activity = crate::widgets::get_activity(env);
-        let pref_name = env.new_string("perry_keychain").expect("pref name");
-        let prefs = env
-            .call_method(
-                &activity,
-                jni::jni_str!("getSharedPreferences"),
-                jni::jni_sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
-                &[JValue::Object(&pref_name), JValue::Int(0)],
-            )
-            .expect("getSharedPreferences")
-            .l()
-            .expect("prefs");
-
-        let jkey = env.new_string(key).expect("key string");
-        let result = env.call_method(
-            &prefs,
-            jni::jni_str!("getString"),
-            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
-            &[
-                JValue::Object(&jkey),
-                JValue::Object(&jni::objects::JObject::null()),
-            ],
-        );
-
-        let mut ret_val = f64::from_bits(0x7FFC_0000_0000_0001u64); // undefined
-        if let Ok(val) = result {
-            if let Ok(obj) = val.l() {
-                if !obj.is_null() {
-                    let jstr: jni::objects::JString =
-                        unsafe { jni::objects::JString::from_raw(env, obj.into_raw()) };
-                    let s: String = jstr.try_to_string(env).expect("get string").into();
-                    let bytes = s.as_bytes();
-                    let ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len()) };
-                    ret_val = unsafe { js_nanbox_string(ptr) };
-                }
-            }
-        }
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-        }
-        ret_val
-    })
-}
-
-/// Delete a value from the keychain.
-pub fn keychain_delete(key_ptr: *const u8) {
-    let key = unsafe { str_from_header(key_ptr) };
-    jni_bridge::with_env(|env| {
-        let _ = jni_bridge::push_local_frame(env, 16);
-
-        let activity = crate::widgets::get_activity(env);
-        let pref_name = env.new_string("perry_keychain").expect("pref name");
-        let prefs = env
-            .call_method(
-                &activity,
-                jni::jni_str!("getSharedPreferences"),
-                jni::jni_sig!("(Ljava/lang/String;I)Landroid/content/SharedPreferences;"),
-                &[JValue::Object(&pref_name), JValue::Int(0)],
-            )
-            .expect("getSharedPreferences")
-            .l()
-            .expect("prefs");
-
-        let editor = env
-            .call_method(
-                &prefs,
-                jni::jni_str!("edit"),
-                jni::jni_sig!("()Landroid/content/SharedPreferences$Editor;"),
-                &[],
-            )
-            .expect("edit")
-            .l()
-            .expect("editor");
-
-        let jkey = env.new_string(key).expect("key string");
-        let _ = env.call_method(
-            &editor,
-            jni::jni_str!("remove"),
-            jni::jni_sig!("(Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"),
-            &[JValue::Object(&jkey)],
-        );
-        let _ = env.call_method(&editor, jni::jni_str!("apply"), jni::jni_sig!("()V"), &[]);
-
-        unsafe {
-            let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
     })
 }
@@ -635,11 +264,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationTap(
 
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = id.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-        let id_value = unsafe {
-            let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            js_nanbox_string(ptr)
-        };
+        let id_value = perry_ui::js::string(&rust_str);
         // `action` is always undefined until #97 follow-up wires action buttons.
         const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
         let action_value = f64::from_bits(TAG_UNDEFINED);
@@ -717,11 +342,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationToken(
     }
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = token.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-        let token_value = unsafe {
-            let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            js_nanbox_string(ptr)
-        };
+        let token_value = perry_ui::js::string(&rust_str);
         crate::callback::invoke1(key, token_value);
     });
 }
@@ -741,16 +362,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationReceive(
     }
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = payload_json.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
-
-        unsafe extern "C" {
-            fn js_json_parse(text_ptr: *const u8) -> u64;
-        }
-        let payload_value = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            let bits = js_json_parse(str_ptr);
-            f64::from_bits(bits)
-        };
+        let payload_value = perry_ui::js::json(&rust_str);
         crate::callback::invoke1(key, payload_value);
     });
 }
@@ -776,17 +388,11 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeNotificationBackgroundRec
     }
     jni_bridge::with_unowned_env(&mut env, |env| {
         let rust_str = payload_json.try_to_string(env).unwrap_or_default();
-        let bytes = rust_str.as_bytes();
 
         unsafe extern "C" {
-            fn js_json_parse(text_ptr: *const u8) -> u64;
             fn js_promise_run_microtasks() -> i32;
         }
-        let payload_value = unsafe {
-            let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len());
-            let bits = js_json_parse(str_ptr);
-            f64::from_bits(bits)
-        };
+        let payload_value = perry_ui::js::json(&rust_str);
         crate::callback::invoke1(key, payload_value);
 
         // Drive the microtask pump a few times so an async callback that awaits

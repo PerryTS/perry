@@ -8,12 +8,17 @@
 //! - [`pow`]: glibc's `pow` (ARM optimized-routines), which is what Node's
 //!   `Math.pow` calls on Linux. [`js_pow`] is `Math.pow` on every platform:
 //!   off glibc Linux it is the platform's `pow`, as in Node.
+//! - [`exp2`]: glibc's `exp2` (ARM optimized-routines), for the C name only.
+//! - [`float`]: the single-precision C names, each the double function above
+//!   rounded once to `f32`.
 //!
 //! Nothing here may call a C math function: on glibc Linux those names
 //! resolve to this crate. Only `sqrt` (an instruction) and the `libm` crate's
 //! exact `floor`/`scalbn` are used.
 
+pub mod exp2;
 pub mod fdlibm;
+pub mod float;
 pub mod hypot;
 pub mod pow;
 mod pow_data;

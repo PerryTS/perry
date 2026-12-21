@@ -271,6 +271,24 @@ h.v = (globalThis as any).wid;
 console.log(h.v);
 "#,
     ),
+    // NARROWELSE1: the arms of an `if`, `?:` and `switch` start from the
+    // state before the first one; the after-state is their join.
+    (
+        "narrow_else_arms",
+        r#"function parse(stop: number, c: boolean, k: number): number {
+  let pos = 0;
+  let n = 0;
+  while (pos < stop) {
+    if (c) { pos = pos + 3; } else { n += pos; pos++; }
+    n += c ? (pos = pos + 1) : pos;
+    switch (k) { case 1: pos = pos + 2; break; case 2: n += pos; }
+    pos++;
+  }
+  return pos + n;
+}
+console.log(parse(10, process.argv.length > 5, process.argv.length));
+"#,
+    ),
     (
         "range_natives",
         r#"const arr = [1, 2, 3];
@@ -279,6 +297,22 @@ for (let k = 0; k < 5; k++) i = i + 1;
 let s = "a";
 for (let k = 0; k < 3; k++) s = s + "b";
 console.log(arr.at(i), Number.isInteger(i), Object.is(i, 3), arr.indexOf(i), arr.slice(i), s.padStart(i, s), [s].includes(s));
+"#,
+    ),
+    (
+        // R-MAP-GET-KEY (`Cons::MapKeyed` carries the key's Strings): the
+        // key of `put` gains its constants one call at a time and turns any
+        // String last; each `get` reads the values of its key.
+        "map_get_key",
+        r#"const m = new Map<any, any>();
+const put = (k: any, v: any) => { m.set(k, v); };
+put("a", () => "a");
+const read = (k: string) => m.get(k);
+const r1 = read("a")();
+put(["a", "b"][process.argv.length > 99 ? 1 : 0] + "", () => "late");
+put(String.fromCharCode(98), () => "any");
+put(1, () => "one");
+console.log(r1, read("a")(), m.get("b")(), m.get(1)(), m.get("c"));
 "#,
     ),
 ];
@@ -440,10 +474,14 @@ fn facts_do_not_depend_on_the_worklist_order() {
 }
 
 /// The field `a` of `cloneU`'s `dst` (no birth keys, written by the keyed
-/// store): what its F line says.
+/// store): what its F line says. `a` is a late key of `dst`'s literal
+/// (R-LATE-SLOTS), so the line names its late slot; it is the `a` that is
+/// not definite (the argument literal `{ a: {} }` is born with its `a`).
 fn dst_a(dump: &str) -> String {
     dump.lines()
-        .find(|l| l.starts_with("F@") && l.contains(" F a slot=- "))
+        .find(|l| {
+            l.starts_with("F@") && l.contains(" F a slot=") && l.contains(" definite=0 ")
+        })
         .unwrap_or("")
         .to_string()
 }

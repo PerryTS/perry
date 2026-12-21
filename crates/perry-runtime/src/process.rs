@@ -453,11 +453,13 @@ fn process_exec_argv_value() -> f64 {
 }
 
 pub(crate) fn module_set_value(items: &[&str]) -> f64 {
-    let mut set = crate::set::js_set_alloc(items.len() as u32);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let set = scope.root_raw_mut_ptr(crate::set::js_set_alloc(items.len() as u32));
     for item in items {
-        set = crate::set::js_set_add(set, module_string_value(item));
+        let value = module_string_value(item);
+        set.with_mut_ptr(|p| crate::set::js_set_add(p, value));
     }
-    crate::value::js_nanbox_pointer(set as i64)
+    set.with_mut_ptr(|p: *mut crate::set::SetHeader| crate::value::js_nanbox_pointer(p as i64))
 }
 
 /// The process's arguments, decoded the way Node decodes them: every byte that
@@ -468,8 +470,8 @@ pub(crate) fn module_set_value(items: &[&str]) -> f64 {
 /// with `panic = "abort"` that is a SIGABRT with a raw Rust backtrace where
 /// Node prints the program's own output. Non-UTF-8 filenames are ordinary on
 /// Linux, so `prog $'\xff\xfe\x80abc'` reached it trivially — and
-/// `init_trace_events_runtime` reads argv from `js_gc_init`, so the process
-/// died before a line of JavaScript ran.
+/// `init_trace_events_runtime` then read argv from `js_gc_init`, so the
+/// process died before a line of JavaScript ran.
 ///
 /// Node's decoding is byte-for-byte `String::from_utf8_lossy`: verified
 /// against Node 26.5.1, `$'\xff\xfe\x80abc\xc3\x28'` arrives as the eight
@@ -479,13 +481,88 @@ pub(crate) fn module_set_value(items: &[&str]) -> f64 {
 pub(crate) fn process_args_lossy() -> impl Iterator<Item = String> {
     // An embedded agent's command line is its configuration's.
     let configured = crate::agent_state::argv();
-    let os = configured
-        .is_none()
-        .then(|| std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()));
+    let os = configured.is_none().then(|| {
+        host_args_os()
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+    });
     configured
         .into_iter()
         .flatten()
         .chain(os.into_iter().flatten())
+}
+
+/// argc/argv as the C runtime passed them to the generated `main`.
+///
+/// Rust's `std::env::args_os` is filled by `lang_start`, which a Perry
+/// executable never runs (its `main` is the compiler's), or on glibc alone
+/// by an `.init_array` hook glibc calls with `(argc, argv, envp)`. musl and
+/// bionic make no such call, so on a `--target linux --libc musl` binary
+/// `args_os` is empty. The pointers are kept,
+/// not copied: like std, the strings are read when asked for, and argv
+/// lives as long as the process.
+#[cfg(unix)]
+static MAIN_ARGC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+#[cfg(unix)]
+static MAIN_ARGV: std::sync::atomic::AtomicPtr<*const std::ffi::c_char> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// Record the generated `main`'s argc/argv (its first call, before
+/// `js_gc_init_with_layouts`). Windows ignores them: its C `argv` is the
+/// ANSI code page's, and `args_os` already reads the UTF-16 command line.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_set_process_args(argc: i32, argv: *const *const std::ffi::c_char) {
+    #[cfg(unix)]
+    {
+        use std::sync::atomic::Ordering;
+        MAIN_ARGV.store(argv.cast_mut(), Ordering::Relaxed);
+        MAIN_ARGC.store(argc as isize, Ordering::Release);
+    }
+    #[cfg(not(unix))]
+    let _ = (argc, argv);
+}
+
+/// The host process's raw arguments: the generated `main`'s argv when it
+/// handed one over (Unix), else what Rust's std captured.
+pub(crate) fn host_args_os() -> Vec<std::ffi::OsString> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        use std::sync::atomic::Ordering;
+        let argc = MAIN_ARGC.load(Ordering::Acquire);
+        let argv = MAIN_ARGV.load(Ordering::Relaxed);
+        if argc > 0 && !argv.is_null() {
+            // SAFETY: the C runtime's argv holds `argc` NUL-terminated
+            // strings and outlives every caller; a null entry ends it early.
+            return (0..argc as usize)
+                .map(|i| unsafe { *argv.add(i) })
+                .take_while(|arg| !arg.is_null())
+                .map(|arg| {
+                    let bytes = unsafe { std::ffi::CStr::from_ptr(arg) }.to_bytes();
+                    std::ffi::OsString::from_vec(bytes.to_vec())
+                })
+                .collect();
+        }
+    }
+    std::env::args_os().collect()
+}
+
+#[cfg(all(test, unix))]
+mod main_args_tests {
+    #[test]
+    fn main_argv_wins_over_std_and_is_read_lossily() {
+        let raw: [&[u8]; 3] = [b"/bin/app\0", b"one\0", b"\xff\xfex\0"];
+        let argv: Vec<*const std::ffi::c_char> = raw.iter().map(|a| a.as_ptr().cast()).collect();
+        unsafe { super::js_set_process_args(3, argv.as_ptr()) };
+        let args: Vec<String> = super::process_args_lossy().collect();
+        unsafe { super::js_set_process_args(0, std::ptr::null()) };
+        assert_eq!(args, ["/bin/app", "one", "\u{fffd}\u{fffd}x"]);
+        // Nothing handed over: std's list, as before.
+        assert_eq!(
+            super::host_args_os(),
+            std::env::args_os().collect::<Vec<_>>()
+        );
+    }
 }
 
 pub(crate) fn process_argv0_string() -> String {

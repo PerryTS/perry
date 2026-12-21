@@ -31,7 +31,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let v = lower_expr(ctx, o)?;
             let blk = ctx.block();
             let handle = blk.call(I64, "js_string_from_code_point", &[(DOUBLE, &v)]);
-            Ok(nanbox_string_inline(blk, &handle))
+            Ok(crate::expr::nanbox_string_result(blk, &handle))
         }
         // -------- Callable String.raw(callSite, ...substitutions) (#2789) --------
         Expr::StringRaw {
@@ -50,7 +50,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let cs = raw_group.reread(ctx, cs_root)?;
             let blk = ctx.block();
             let handle = blk.call(I64, "js_string_raw", &[(DOUBLE, &cs), (DOUBLE, &subs_arr)]);
-            let boxed = nanbox_string_inline(blk, &handle);
+            let boxed = crate::expr::nanbox_string_result(blk, &handle);
             raw_group.release(ctx);
             Ok(boxed)
         }
@@ -303,14 +303,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let v = lower_expr(ctx, inner)?;
             let blk = ctx.block();
             let handle = blk.call(I64, "js_atob", &[(DOUBLE, &v)]);
-            Ok(nanbox_string_inline(blk, &handle))
+            Ok(crate::expr::nanbox_string_result(blk, &handle))
         }
         Expr::Btoa(inner) => {
             // btoa(string) — base64-encode a binary string. Same ABI as atob.
             let v = lower_expr(ctx, inner)?;
             let blk = ctx.block();
             let handle = blk.call(I64, "js_btoa", &[(DOUBLE, &v)]);
-            Ok(nanbox_string_inline(blk, &handle))
+            Ok(crate::expr::nanbox_string_result(blk, &handle))
         }
         Expr::ArrayFlat { array } => {
             let arr_box = lower_expr(ctx, array)?;
@@ -391,13 +391,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let v = lower_expr(ctx, o)?;
             let blk = ctx.block();
             let handle = blk.call(I64, "js_string_from_char_code", &[(DOUBLE, &v)]);
-            Ok(nanbox_string_inline(blk, &handle))
+            Ok(crate::expr::nanbox_string_result(blk, &handle))
         }
         Expr::StringFromCharCodeSpread(o) => {
             let v = lower_expr(ctx, o)?;
             let blk = ctx.block();
             let handle = blk.call(I64, "js_string_from_char_code_array", &[(DOUBLE, &v)]);
-            Ok(nanbox_string_inline(blk, &handle))
+            Ok(crate::expr::nanbox_string_result(blk, &handle))
         }
         Expr::ProcessStdin => {
             crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdin")?;

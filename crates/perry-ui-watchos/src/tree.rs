@@ -3,6 +3,8 @@
 //! Stores UI nodes as plain data. The fixed PerryWatchApp.swift queries this
 //! tree via FFI and renders it as SwiftUI views.
 
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::{Cell, RefCell};
 use std::ffi::CString;
 
@@ -37,10 +39,8 @@ pub struct NodeData {
     pub text: Option<CString>,
     pub accessibility_label: Option<CString>,
     pub children: Vec<i64>,
-    /// NaN-boxed closure pointer for button taps, toggle changes, etc.
-    pub action_closure: Option<f64>,
-    /// NaN-boxed closure for on_change events (slider, picker, etc.)
-    pub on_change_closure: Option<f64>,
+    pub on_press: Option<Callback>,
+    pub on_change: Option<Callback>,
     // Style properties
     pub font_size: Option<f64>,
     pub font_weight: Option<f64>,
@@ -123,8 +123,8 @@ impl NodeData {
             text: None,
             accessibility_label: None,
             children: Vec::new(),
-            action_closure: None,
-            on_change_closure: None,
+            on_press: None,
+            on_change: None,
             font_size: None,
             font_weight: None,
             color: None,
@@ -176,19 +176,6 @@ thread_local! {
     static ROOT_NODE: Cell<i64> = Cell::new(0);
     /// Incremented on any tree mutation to signal SwiftUI to re-render
     static TREE_VERSION: Cell<u64> = Cell::new(0);
-}
-
-pub(crate) fn scan_tree_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    NODES.with(|nodes| {
-        for node in nodes.borrow_mut().iter_mut() {
-            if let Some(callback) = node.action_closure.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-            if let Some(callback) = node.on_change_closure.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        }
-    });
 }
 
 fn bump_version() {
@@ -330,21 +317,14 @@ pub extern "C" fn perry_watchos_node_child(id: i64, index: i32) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_node_has_action(id: i64) -> bool {
-    with_node(id, |n| n.action_closure.is_some()).unwrap_or(false)
+    with_node(id, |n| n.on_press.is_some()).unwrap_or(false)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_handle_action(id: i64) {
-    let closure = with_node(id, |n| n.action_closure).flatten();
-    if let Some(closure_f64) = closure {
-        unsafe extern "C" {
-            fn js_nanbox_get_pointer(value: f64) -> i64;
-            fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        }
-        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-        unsafe {
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, 0.0);
-        }
+    // Outside the borrow: the callback may create nodes.
+    if let Some(on_press) = with_node(id, |n| n.on_press.clone()).flatten() {
+        on_press.run();
     }
 }
 
@@ -554,101 +534,45 @@ pub extern "C" fn perry_watchos_node_image_tint(id: i64, component: i32) -> f64 
     .unwrap_or(-1.0)
 }
 
+/// Store what the user did in node `id`, then call its `onChange` with the value.
+fn changed(id: i64, store: impl FnOnce(&mut NodeData), value: impl FnOnce() -> f64) {
+    let on_change = with_node_mut(id, |node| {
+        store(node);
+        node.on_change.clone()
+    });
+    if let Some(on_change) = on_change.flatten() {
+        on_change.call(value);
+    }
+}
+
 /// Called from Swift when slider value changes
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_slider_changed(id: i64, value: f64) {
-    let closure = with_node_mut(id, |n| {
-        n.slider_value = value;
-        n.on_change_closure
-    })
-    .flatten();
-    if let Some(closure_f64) = closure {
-        unsafe extern "C" {
-            fn js_nanbox_get_pointer(value: f64) -> i64;
-            fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        }
-        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-        unsafe {
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, value);
-        }
-    }
+    changed(id, |node| node.slider_value = value, || value);
 }
 
 /// Called from Swift when toggle state changes
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_toggle_changed(id: i64, on: bool) {
-    let closure = with_node_mut(id, |n| {
-        n.toggle_on = on;
-        n.on_change_closure
-    })
-    .flatten();
-    if let Some(closure_f64) = closure {
-        unsafe extern "C" {
-            fn js_nanbox_get_pointer(value: f64) -> i64;
-            fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        }
-        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-        unsafe {
-            js_closure_call1(
-                closure_ptr,
-                perry_ffi::JsThis::UNDEFINED,
-                if on { 1.0 } else { 0.0 },
-            );
-        }
-    }
+    changed(id, |node| node.toggle_on = on, || js::boolean(on));
 }
 
 /// Called from Swift when picker selection changes
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_watchos_picker_changed(id: i64, index: i64) {
-    let closure = with_node_mut(id, |n| {
-        n.picker_selected = index;
-        n.on_change_closure
-    })
-    .flatten();
-    if let Some(closure_f64) = closure {
-        unsafe extern "C" {
-            fn js_nanbox_get_pointer(value: f64) -> i64;
-            fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        }
-        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-        unsafe {
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, index as f64);
-        }
-    }
+    changed(id, |node| node.picker_selected = index, || index as f64);
 }
 
 /// Called from Swift when textarea content changes.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_watchos_textarea_changed(id: i64, text_ptr: *const std::ffi::c_char) {
-    unsafe extern "C" {
-        fn js_nanbox_get_pointer(value: f64) -> i64;
-        fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-        fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-        fn js_nanbox_string(ptr: i64) -> f64;
-    }
-
-    let new_text = if text_ptr.is_null() {
+pub extern "C" fn perry_watchos_textarea_changed(id: i64, text: *const std::ffi::c_char) {
+    let text = if text.is_null() {
         CString::default()
     } else {
-        unsafe { std::ffi::CStr::from_ptr(text_ptr) }.to_owned()
+        unsafe { std::ffi::CStr::from_ptr(text) }.to_owned()
     };
-    let bytes = new_text.as_bytes();
-
-    let closure = with_node_mut(id, |n| {
-        n.text = Some(new_text.clone());
-        n.on_change_closure
-    })
-    .flatten();
-
-    if let Some(closure_f64) = closure {
-        let str_ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) };
-        let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) } as *const u8;
-        unsafe {
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nanboxed);
-        }
-    }
+    let value = text.to_string_lossy().into_owned();
+    changed(id, |node| node.text = Some(text), || js::string(&value));
 }
 
 // =========================================================================

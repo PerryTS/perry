@@ -61,7 +61,14 @@ pub(super) fn timer_call(m: &mut Model, call: CallId, name: &str) {
         // exception.rs `with_uncaught_trap`), which no program
         // `catch` reads (`Model::host_report`).
         let host = m.host_report;
-        let _ = collections::cb_call_in(m, call, cb, this_arg, args, host);
+        // queueMicrotask discards every extra operand. The other
+        // schedulers forward a suffix, including any unstated tail.
+        let list = if name == "queueMicrotask" {
+            ArgList::Complete
+        } else {
+            c.arg_list
+        };
+        let _ = collections::cb_call_in(m, call, cb, this_arg, args, list, host);
         // HTML also accepts string handlers (ToString), which may
         // run arbitrary script. Perry/Node only accept functions;
         // no object handler is retained in either case.

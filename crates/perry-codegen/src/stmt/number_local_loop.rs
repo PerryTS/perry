@@ -266,10 +266,12 @@ impl<'a> LoopFacts<'a> {
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             }
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             } => {
                 if matches!(expr, Expr::IndexGet { .. } | Expr::RegionOut { .. })
                     && crate::expr::ta_element_read::receiver_kind(ctx, object) != Some(1)
@@ -691,7 +693,7 @@ pub(super) fn lower(
     };
 
     let fast_idx = ctx.new_block("for.number_locals.fast.preheader");
-    let slow_idx = ctx.new_block("for.number_locals.slow.preheader");
+    let slow_idx = ctx.new_cold_block("for.number_locals.slow.preheader");
     let merge_idx = ctx.new_block("for.number_locals.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

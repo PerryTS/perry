@@ -122,6 +122,28 @@ fn a_wide_key_is_clamped_and_converted_and_keeps_its_property_key_arm() {
     );
 }
 
+/// A wide key that ends at 2^32 - 2 is an array index: no clamp, its low
+/// 32 bits read unsigned, no property-key arm on a read whose element arms
+/// are behind the unsigned bound, and the cold read's key is the `uitofp`.
+#[test]
+fn a_wide_array_index_is_read_unsigned_with_no_clamp_and_no_property_key_arm() {
+    let with = ir_with(None, Some((0, 4_294_967_294)));
+    assert!(!with.contains(NORMALIZE), "no normalizer\n{with}");
+    assert!(!with.contains("4294967295.0"), "no clamp\n{with}");
+    assert!(with.contains("fptoui double"), "one unsigned conversion\n{with}");
+    let at = with
+        .split("\ndefine ")
+        .find(|f| f.contains("_at$spec") && f.contains("fptoui double"))
+        .expect("the body of the read `at` (its specialization)");
+    if crate::expr::index_key::unsigned_bound() {
+        assert!(!at.contains("aidx.runtime_key"), "no property-key arm\n{at}");
+        assert!(at.contains("uitofp i32"), "the cold key read unsigned\n{at}");
+    }
+    // One past it is no array index: the clamp and the arm stay.
+    let past = ir_with(None, Some((0, 4_294_967_295)));
+    assert!(past.contains("4294967295.0") && past.contains("aidx.runtime_key"), "{past}");
+}
+
 /// Negative control: a wide interval that may be negative is no fact.
 #[test]
 fn a_wide_key_that_may_be_negative_keeps_its_normalizer() {

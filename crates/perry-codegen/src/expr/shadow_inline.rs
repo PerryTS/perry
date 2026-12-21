@@ -133,7 +133,7 @@ fn emit_inline_slot_write(ctx: &mut FnCtx<'_>, slot_idx: u32, what: InlineSlotWr
     // runtime function, which does its own TLS lookup. Where the push provably
     // dominates (every shipped path), `js_shadow_frame_enter`'s `nonnull`
     // return lets LLVM fold this branch away entirely.
-    let slow_idx = ctx.new_block("ss.slow");
+    let slow_idx = ctx.new_cold_block("ss.slow");
     let chk_top_idx = ctx.new_block("ss.chk_top");
     let chk_len_idx = ctx.new_block("ss.chk_len");
     let store_idx = ctx.new_block("ss.store");

@@ -27,6 +27,25 @@
 //! per-unit solve) is never closed. The contents node is
 //! unchanged, so no other reader sees a difference.
 //!
+//! Rule R-MAP-GET-KEY: a closed Map's values are also kept apart per String
+//! constant key. Map keys compare by SameValueZero (ECMA-262 24.1.3.6
+//! Map.prototype.get, 24.1.3.9 Map.prototype.set): a String key matches only
+//! the same String, never a Number, a Symbol or an object. So `set(k, v)`
+//! whose `k` may be finitely many String constants stores `v` under each
+//! of those keys' value node (`map_key_vals`); a `set` whose key may be any
+//! String, and the constructor, store into the Map's **common** node
+//! (`map_common`), which flows into every key's node; a key's Numbers,
+//! Symbols and objects never match a String key. `get(k)` with such a
+//! `k` reads its keys' nodes (and `undefined`); `get` under any other key
+//! reads the whole value node, as before. The value node still holds every
+//! value, so iteration, `values`, `entries`, `forEach` and an escape are
+//! unchanged, and an opened Map's common node takes its whole contents.
+//! The key node's constants only grow; each new constant adds an edge, and a
+//! key that turns into anything else adds the edge to the common node or
+//! from the whole value node (`Cons::MapKeyed`, `map_keyed`). No edge is
+//! taken back. Negative control `PERRY_FACTS_SABOTAGE=mapgetkey`: a key's
+//! node misses the common node.
+//!
 //! `PERRY_FACTS_MAP_VALUES=0` turns it off (`get` reads the contents).
 //! Probe: one `# map_values` line per Map birth (`probe`).
 
@@ -84,6 +103,126 @@ impl Model {
         if let Some(&k) = self.fields.get(&(t, a)) {
             let fa = self.field_any(t);
             self.edge(fa, k);
+        }
+        // R-MAP-GET-KEY: every key's node reads the whole contents again.
+        if let Some(&c) = self.map_common.get(&t) {
+            let v = self.map_vals(t);
+            self.edge(v, c);
+        }
+    }
+
+    /// Rule R-MAP-GET-KEY: what a closed Map `t` holds under a key that no
+    /// String constant names, and what its constructor stored: every key's
+    /// node reads it. Of a Map that is not closed, all its contents.
+    pub(crate) fn map_common(&mut self, t: Tok) -> NodeId {
+        if let Some(&n) = self.map_common.get(&t) {
+            return n;
+        }
+        let n = self.node_named("map-common", || format!("map-common({t})"));
+        self.map_common.insert(t, n);
+        if !self.map_closed.contains(&t) {
+            let v = self.map_vals(t);
+            self.edge(v, n);
+        }
+        n
+    }
+
+    /// Rule R-MAP-GET-KEY: the values a closed Map `t` may hold under the
+    /// String key `a`: what `set` stored under a key that may be `a`, and
+    /// the common node (`map_common`).
+    pub(crate) fn map_key_vals(&mut self, t: Tok, a: Atom) -> NodeId {
+        if let Some(&n) = self.map_key_vals.get(&(t, a)) {
+            return n;
+        }
+        let n = self.node_named("map-key-vals", || format!("map-key-vals({t},{a})"));
+        self.map_key_vals.insert((t, a), n);
+        if !self.map_get_key_sabotage {
+            let c = self.map_common(t);
+            self.edge(c, n);
+        }
+        n
+    }
+
+    /// `Cons::MapKeyed` on key node `n` of a `set` (`get` false: `node` is
+    /// the value) or a `get` (`node` the result) of closed Map `t`. Only a
+    /// String key matches a String key (SameValueZero): the String part of
+    /// the key decides. Its finitely many String constants (no solver
+    /// spelling: a prefix, suffix, infix or exclusion entry names a shape,
+    /// not itself) store under or read each constant's node; any String
+    /// stores into the common node. A `set` under a key that holds no
+    /// String stores nowhere else: no String `get` can find its value. A
+    /// `get` whose key may be anything but those constants (any String, a
+    /// Number, an object) reads the whole value node. An empty key waits.
+    /// Each edge once (`map_keyed_done`).
+    pub(crate) fn map_keyed(&mut self, n: NodeId, t: Tok, node: NodeId, get: bool) {
+        let kn = &self.nodes[n as usize];
+        if kn.prim == 0 && kn.pts.is_empty() {
+            return;
+        }
+        let only_str = kn.prim == prim::STR && kn.pts.is_empty();
+        let strs = kn.strs;
+        let atoms = match kn.prim & prim::STR != 0 {
+            false => Some(Vec::new()),
+            true if strs & !crate::model::STRS_RUN < crate::model::STRS_SET0 => None,
+            true => {
+                let atoms = self.flat_atoms(strs);
+                let named = atoms
+                    .iter()
+                    .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY);
+                named.then_some(atoms)
+            }
+        };
+        match (atoms, get) {
+            (Some(ks), false) => {
+                for a in ks {
+                    if self.map_keyed_done.insert((n, t, node, a)) {
+                        let kv = self.map_key_vals(t, a);
+                        self.edge(node, kv);
+                    }
+                }
+            }
+            (Some(ks), true) if only_str => {
+                for a in ks {
+                    if self.map_keyed_done.insert((n, t, node, a)) {
+                        let kv = self.map_key_vals(t, a);
+                        self.edge(kv, node);
+                    }
+                }
+            }
+            (_, true) => {
+                if self.map_keyed_done.insert((n, t, node, Atom::MAX)) {
+                    let v = self.map_vals(t);
+                    self.edge(v, node);
+                }
+            }
+            (None, false) => {
+                if self.map_keyed_done.insert((n, t, node, Atom::MAX)) {
+                    let c = self.map_common(t);
+                    self.edge(node, c);
+                }
+            }
+        }
+    }
+
+    /// `t.get(k)` of a Map or WeakMap, its result `dst` (`undefined` aside):
+    /// the whole value node, or per String constant of `k` while `t` is a
+    /// closed Map (R-MAP-GET-KEY, `Cons::MapKeyed`).
+    pub(crate) fn map_get(&mut self, t: Tok, key: Option<NodeId>, dst: NodeId) {
+        match key {
+            Some(k) if self.map_values && self.map_closed.contains(&t) => {
+                self.cons(
+                    k,
+                    Cons::MapKeyed {
+                        t,
+                        node: dst,
+                        get: true,
+                    },
+                );
+            }
+            _ => {
+                let v = self.map_vals(t);
+                self.edge(v, dst);
+            }
         }
     }
 
@@ -145,6 +284,21 @@ impl Model {
         match args.get(at) {
             Some(&a) => self.edge(a, v),
             None => self.add_prim(v, prim::UNDEF),
+        }
+        // R-MAP-GET-KEY: the value under its key's constants, or in the
+        // common node. An absent value is `undefined`, which every `get`
+        // returns anyway; an absent key comes with an absent value.
+        if let (Some(&k), Some(&a)) = (args.first(), args.get(at)) {
+            if self.map_closed.contains(&t) {
+                self.cons(
+                    k,
+                    Cons::MapKeyed {
+                        t,
+                        node: a,
+                        get: false,
+                    },
+                );
+            }
         }
     }
 

@@ -94,7 +94,6 @@ pub fn append(
         // expects. Without the upcast the build fails with E0308
         // mismatched-types (introduced in PR #716, surfaced when the
         // release-packages workflow built perry-ui-gtk4 cross-arch).
-        use gtk4::glib::object::Cast;
         if bold != 0 {
             push(pango::AttrInt::new_weight(pango::Weight::Bold).upcast());
         }
@@ -108,8 +107,7 @@ pub fn append(
             push(pango::AttrSize::new((font_size * pango::SCALE as f64) as i32).upcast());
         }
         if a > 0.0 {
-            let to16 = |v: f64| (v.clamp(0.0, 1.0) * 65535.0) as u16;
-            push(pango::AttrColor::new_foreground(to16(r), to16(g), to16(b)).upcast());
+            push(super::text::foreground([r, g, b, a]).upcast());
         }
 
         label.set_text(&buf.text);

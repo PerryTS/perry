@@ -79,6 +79,22 @@ impl HeadersStore {
                 .map(|(_, v)| v.clone())
         }
     }
+    /// The list as a request sends it: one entry per name, in the order the
+    /// names were first added, each holding the value `get` reads (repeated
+    /// `Set-Cookie` entries combined, as undici does on a request).
+    pub(super) fn request_fields(&self) -> Vec<(String, String)> {
+        let mut fields: Vec<(String, String)> = Vec::with_capacity(self.entries.len());
+        for (name, value) in &self.entries {
+            match fields.iter_mut().find(|(sent, _)| sent == name) {
+                Some((_, sent)) => {
+                    sent.push_str(", ");
+                    sent.push_str(value);
+                }
+                None => fields.push((name.clone(), value.clone())),
+            }
+        }
+        fields
+    }
     pub(super) fn has(&self, key: &str) -> bool {
         let lk = key.to_ascii_lowercase();
         self.entries.iter().any(|(k, _)| *k == lk)

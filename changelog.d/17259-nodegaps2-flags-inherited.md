@@ -1,0 +1,1 @@
+- Fixed Node 26 compatibility for `process.allowedNodeEnvironmentFlags`, inherited WebCrypto properties and prototype reads on built-in module exports.

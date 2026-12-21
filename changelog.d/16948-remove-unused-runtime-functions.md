@@ -1,0 +1,1 @@
+Removes 42 functions from `perry-runtime` and `perry-stdlib` that nothing called: the old copying root-scanner wrappers, the Temporal locale-string helpers, unused test probes and other leftovers. No behavior changes.

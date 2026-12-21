@@ -335,6 +335,22 @@ REGISTER_CALL = re.compile(
     r"\s*\((?P<args>(?:[^;()]|\([^()]*\))*)\)",
     re.S,
 )
+# `gc_init`'s own scanners are one link-time table (S4.7): its `entry!` /
+# `budgeted!` rows are registrations too. The macro names are generic, so they
+# count only in the table's own file.
+RUNTIME_ROOT_TABLE = "crates/perry-runtime/src/gc/runtime_root_table.rs"
+TABLE_REGISTER_CALL = re.compile(
+    r"\b(?:entry|budgeted)!\s*\((?P<args>(?:[^;()]|\([^()]*\))*)\)",
+    re.S,
+)
+
+
+def register_calls(path: Path, root: Path, text: str):
+    """Every scanner registration in `text` (comments stripped)."""
+    stripped = strip_comments(text)
+    yield from REGISTER_CALL.finditer(stripped)
+    if repo_relative(path, root) == RUNTIME_ROOT_TABLE:
+        yield from TABLE_REGISTER_CALL.finditer(stripped)
 # `function_bodies` runs over strip_comments output, where every string
 # literal — including the `"C"` in `extern "C" fn` — has been replaced with
 # `""`. The original `extern\s+"C"` alternative therefore never matched, and
@@ -876,8 +892,8 @@ def scan(root: Path) -> tuple[list[dict], int, set[str]]:
     # nothing.
     registered_paths: list[tuple[str, list[str]]] = []
     bare_path = re.compile(r"(?:\w+::)*[A-Za-z_]\w*")
-    for text in texts.values():
-        for match in REGISTER_CALL.finditer(strip_comments(text)):
+    for path, text in texts.items():
+        for match in register_calls(path, root, text):
             for arg in _split_generic_args(match.group("args")):
                 if not bare_path.fullmatch(arg.strip()):
                     continue
@@ -903,7 +919,7 @@ def scan(root: Path) -> tuple[list[dict], int, set[str]]:
     # what fixing a UI crate will look like.
     registering_crates: set[str] = set()
     for path, text in texts.items():
-        if REGISTER_CALL.search(strip_comments(text)):
+        if next(register_calls(path, root, text), None) is not None:
             registering_crates.add(repo_relative(path, root).split("/src/", 1)[0])
 
     def crate_hosts_reachable_code(path: Path) -> bool:

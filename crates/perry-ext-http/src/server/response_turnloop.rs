@@ -114,6 +114,19 @@ pub(crate) fn alloc_server_response_for_turnloop(conn_id: i64, seq: u64, req_han
     register_handle(response)
 }
 
+/// The connection a response answers on and its request's sequence number.
+pub(crate) type ResponseRoute = (crate::server::turnloop_route::ResponseConnection, u64);
+
+/// The route of request `seq` on the live connection `socket`.
+pub(crate) fn response_route(socket: f64, seq: u64) -> Option<ResponseRoute> {
+    perry_ext_net::native_transport::snapshot(socket).map(|incarnation| {
+        (
+            crate::server::turnloop_route::ResponseConnection::Socket { incarnation },
+            seq,
+        )
+    })
+}
+
 /// An HTTP/1 exchange's `ServerResponse`, born on node's ServerResponse
 /// layout like `new ServerResponse(req)`, with its socket in the object's own
 /// `socket` slot. Returns the object word. The birth allocates, so it runs
@@ -125,38 +138,64 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
     req: f64,
     max_requests_per_socket: f64,
 ) -> f64 {
+    let response = birth_on_route(socket, response_route(socket, seq), req);
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_nanbox(response);
+    let handle = crate::server::server::object_handle(response.get());
+    // A [[Set]]: a setter on the prototype runs program code.
+    crate::server::response_payload::set_max_requests_per_socket(handle, max_requests_per_socket);
+    response.get()
+}
+
+fn birth_on_route(socket: f64, route: Option<ResponseRoute>, req: f64) -> f64 {
     let scope = perry_ffi::TransientRootScope::enter();
     let socket = scope.root_nanbox(socket);
-    let req = scope.root_nanbox(req);
+    if let Some((crate::server::turnloop_route::ResponseConnection::Socket { .. }, seq)) = route {
+        let req = scope.root_nanbox(req);
+        let handle = crate::server::response_lean::birth(socket.get(), seq, req.get());
+        if handle != 0 {
+            return crate::server::request::handle_to_pointer_f64(handle);
+        }
+        return birth_native(socket.get(), route, req.get());
+    }
+    birth_native(socket.get(), route, req)
+}
+
+fn birth_native(socket: f64, route: Option<ResponseRoute>, req: f64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let socket = scope.root_nanbox(socket);
     // The request is the response's own `req` field (node's), read back by
     // [`req_handle_of`]: an object address the collector moves is never
     // kept in the native state.
     let mut state = ResponseState::new();
-    state.turnloop = perry_ext_net::native_transport::snapshot(socket.get()).map(|incarnation| {
-        (
-            crate::server::turnloop_route::ResponseConnection::Socket { incarnation },
-            seq,
-        )
-    });
-    let handle = unsafe { crate::server::response_payload::alloc(state, req.get()) };
+    state.turnloop = route;
+    let handle = unsafe { crate::server::response_payload::alloc(state, req) };
     if handle == 0 {
         return f64::from_bits(TAG_UNDEFINED);
     }
     let owner = scope.root_addr(handle);
     crate::server::response_payload::set(owner.get(), ResponseKey::Socket, socket.get());
-    crate::server::response_payload::set_max_requests_per_socket(
-        owner.get(),
-        max_requests_per_socket,
-    );
     crate::server::request::handle_to_pointer_f64(owner.get())
 }
 
-/// The response an exchange hands to its listeners: `response`, or an instance
-/// of the server's `ServerResponse` option taking over its connection (node's
-/// `new server[kServerResponse](req, options)`).
-pub(crate) fn exchange_response(server_handle: i64, req: f64, response: f64) -> f64 {
+/// The response an exchange hands to its listeners: an instance of the
+/// server's `ServerResponse` option (node's `new server[kServerResponse](req,
+/// options)`), else the native birth. A `node:http` server object queues its
+/// socket as `response` ([`born_response`]); a registry server queues a born
+/// response, whose connection an option instance takes over.
+pub(crate) fn exchange_response(
+    server_handle: i64,
+    req: f64,
+    response: f64,
+    route: Option<ResponseRoute>,
+) -> f64 {
     let scope = perry_ffi::TransientRootScope::enter();
-    let response = scope.root_nanbox(taken_over_response(server_handle, req, response));
+    let typed = crate::server::server::object::state(server_handle).is_some();
+    let response = scope.root_nanbox(if typed {
+        born_response(server_handle, req, response, route)
+    } else {
+        taken_over_response(server_handle, req, response)
+    });
     let handle = (response.get().to_bits() & PTR_MASK) as i64;
     if crate::server::response_payload::is_response(handle) {
         crate::server::response_payload::listen_res_on_finish(handle);
@@ -164,79 +203,115 @@ pub(crate) fn exchange_response(server_handle: i64, req: f64, response: f64) -> 
     response.get()
 }
 
-fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
+/// The one response of an exchange on a `node:http` server object.
+fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<ResponseRoute>) -> f64 {
+    use crate::server::server::object;
+    unsafe extern "C" {
+        fn js_node_http_response_copy_request_limit(server: f64, response: f64);
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let req = scope.root_nanbox(req);
+    let socket = scope.root_nanbox(socket);
+    let owner = scope.root_nanbox(object::value(server_handle));
+    let custom = object::message_class(&owner, true).and_then(|class| {
+        let class = scope.root_nanbox(class);
+        let reject = unsafe { perry_ffi::runtime_get(owner.get(), b"rejectNonStandardBodyWrites") };
+        construct_option_class(class.get(), req.get(), socket.get(), reject)
+    });
+    let response = scope.root_nanbox(match custom {
+        Some(custom) => {
+            let custom = scope.root_nanbox(custom);
+            connect_option_instance(custom.get(), socket.get(), route, 0);
+            custom.get()
+        }
+        None => birth_on_route(socket.get(), route, req.get()),
+    });
+    unsafe { js_node_http_response_copy_request_limit(owner.get(), response.get()) };
+    response.get()
+}
+
+/// node's `new server[kServerResponse](req, { highWaterMark:
+/// socket.writableHighWaterMark, rejectNonStandardBodyWrites:
+/// server.rejectNonStandardBodyWrites })`. `None` when the instance carries
+/// no response state.
+fn construct_option_class(class: f64, req: f64, socket: f64, reject: f64) -> Option<f64> {
     unsafe extern "C-unwind" {
         fn js_new_function_construct(class: f64, args: *const f64, len: usize) -> f64;
     }
-    use crate::server::server::object;
     let scope = perry_ffi::TransientRootScope::enter();
-    let req = scope.root_nanbox(req);
-    let response = scope.root_nanbox(response);
-    let owner = scope.root_nanbox(object::value(server_handle));
-    let typed = object::state(server_handle).is_some();
-    let class = if typed {
-        object::message_class(&owner, true)
-    } else {
-        let class = crate::server::server::with_base_server(server_handle, |s| s.response_class)
-            .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-        if class.to_bits() == TAG_UNDEFINED {
-            return response.get();
-        }
-        class
-    };
     let class = scope.root_nanbox(class);
-    let handle_of = |value: f64| (value.to_bits() & PTR_MASK) as i64;
-    // node: `new server[kServerResponse](req, { highWaterMark:
-    // socket.writableHighWaterMark, rejectNonStandardBodyWrites:
-    // server.rejectNonStandardBodyWrites })`.
+    let req = scope.root_nanbox(req);
+    let socket = scope.root_nanbox(socket);
+    let reject = scope.root_nanbox(reject);
     let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-    let socket = scope.root_nanbox(response_socket(handle_of(response.get())));
     let high_water_mark =
         scope.root_nanbox(if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
             unsafe { perry_ffi::runtime_get(socket.get(), b"writableHighWaterMark") }
         } else {
             f64::from_bits(TAG_UNDEFINED)
         });
-    let reject = scope.root_nanbox(if typed {
-        unsafe { perry_ffi::runtime_get(owner.get(), b"rejectNonStandardBodyWrites") }
-    } else {
-        let flag = crate::server::server::with_base_server(server_handle, |s| {
-            s.reject_non_standard_body_writes
-        })
-        .unwrap_or(false);
-        f64::from_bits(JsValue::from_bool(flag).bits())
-    });
     unsafe {
         perry_ffi::runtime_set(options.get(), b"highWaterMark", high_water_mark.get());
         perry_ffi::runtime_set(options.get(), b"rejectNonStandardBodyWrites", reject.get());
     }
     let args = [req.get(), options.get()];
-    let custom = scope
-        .root_nanbox(unsafe { js_new_function_construct(class.get(), args.as_ptr(), args.len()) });
-    if !JsValue::from_bits(custom.get().to_bits()).is_pointer()
-        || !crate::server::response_payload::is_response(handle_of(custom.get()))
-    {
-        return response.get();
-    }
-    let Some(exchange) = response_state_mut(handle_of(response.get()))
-        .map(|state| (state.turnloop.take(), state.req_handle))
-    else {
-        return response.get();
-    };
-    if let Some(state) = response_state_mut(handle_of(custom.get())) {
-        (state.turnloop, state.req_handle) = exchange;
+    let custom = unsafe { js_new_function_construct(class.get(), args.as_ptr(), args.len()) };
+    (JsValue::from_bits(custom.to_bits()).is_pointer()
+        && crate::server::response_payload::is_response((custom.to_bits() & PTR_MASK) as i64))
+    .then_some(custom)
+}
+
+/// Give a standalone option instance the exchange's connection.
+fn connect_option_instance(
+    custom: f64,
+    socket: f64,
+    route: Option<ResponseRoute>,
+    req_handle: i64,
+) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let socket = scope.root_nanbox(socket);
+    let handle = (custom.to_bits() & PTR_MASK) as i64;
+    if let Some(state) = response_state_mut(handle) {
+        state.turnloop = route;
+        state.req_handle = req_handle;
         state.standalone = false;
         state.standalone_req_method = None;
         state.send_date = true;
     }
-    let socket = response_socket(handle_of(response.get()));
-    crate::server::response_payload::set(handle_of(custom.get()), ResponseKey::Socket, socket);
-    if typed {
-        unsafe extern "C" {
-            fn js_node_http_response_copy_request_limit(server: f64, response: f64);
-        }
-        unsafe { js_node_http_response_copy_request_limit(owner.get(), custom.get()) };
-    } else if let Some(max_requests) =
+    crate::server::response_payload::set(handle, ResponseKey::Socket, socket.get());
+}
+
+/// `response`, or an instance of a registry server's `ServerResponse` option
+/// taking over its connection.
+fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let req = scope.root_nanbox(req);
+    let response = scope.root_nanbox(response);
+    let handle_of = |value: f64| (value.to_bits() & PTR_MASK) as i64;
+    let Some((class, reject)) = crate::server::server::with_base_server(server_handle, |s| {
+        (s.response_class, s.reject_non_standard_body_writes)
+    })
+    .filter(|(class, _)| class.to_bits() != TAG_UNDEFINED) else {
+        return response.get();
+    };
+    let class = scope.root_nanbox(class);
+    let socket = scope.root_nanbox(response_socket(handle_of(response.get())));
+    let Some(custom) = construct_option_class(
+        class.get(),
+        req.get(),
+        socket.get(),
+        f64::from_bits(JsValue::from_bool(reject).bits()),
+    ) else {
+        return response.get();
+    };
+    let custom = scope.root_nanbox(custom);
+    let Some((route, req_handle)) = response_state_mut(handle_of(response.get()))
+        .map(|state| (state.turnloop.take(), state.req_handle))
+    else {
+        return response.get();
+    };
+    connect_option_instance(custom.get(), socket.get(), route, req_handle);
+    if let Some(max_requests) =
         crate::server::response_payload::field(handle_of(response.get()), b"_maxRequestsPerSocket")
     {
         crate::server::response_payload::set_max_requests_per_socket(
@@ -251,6 +326,9 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
 /// True when a response's connection died under it (client disconnect /
 /// server close): the connection handle is gone.
 pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
+    if let Some(gone) = crate::server::response_lean::receiver_gone(handle) {
+        return gone;
+    }
     let Some(sr) = response_state(handle) else {
         return false;
     };

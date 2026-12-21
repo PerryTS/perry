@@ -372,7 +372,7 @@ fn replace_case(pattern: &str, subject: &str, replacement: &str) -> String {
             })
         })
     });
-    string_as_str(out).to_owned()
+    string_as_str(out).into_owned()
 }
 
 pub(super) fn first_match(pattern: &str, flags: &str, subject: &str) -> Option<String> {

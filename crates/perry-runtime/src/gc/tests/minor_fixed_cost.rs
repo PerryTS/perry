@@ -182,8 +182,13 @@ fn image_atom_survives_without_a_scanner() {
 #[test]
 fn non_atom_pool_literals_are_immortal_image_strings() {
     let _guard = CopyingNurseryTestGuard::new(0);
+    // The empty text is an atom: the runtime's `""` image.
+    let empty_hash = crate::object::key_bytes_hash(b"".as_ptr(), 0);
+    assert_eq!(
+        crate::string::js_string_pool_atom(b"".as_ptr(), 0, empty_hash, 0) as *const _,
+        crate::object::runtime_layouts::empty_string_atom()
+    );
     for (bytes, wtf8) in [
-        (&b""[..], 0),
         (&[b'x'; 100][..], 0),
         (&[0xed, 0xa0, 0x80][..], 1),
     ] {

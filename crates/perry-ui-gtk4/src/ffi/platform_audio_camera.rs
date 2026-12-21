@@ -1,0 +1,120 @@
+// FFI: Platform detection wrappers (__wrapper_perry_*), audio capture,
+// camera stubs.
+use crate::audio;
+
+// =============================================================================
+// Platform Detection — __wrapper_perry_* required by Perry codegen
+//
+// Perry codegen emits calls to __wrapper_perry_X for every `declare function
+// perry_X(...)` in TypeScript. These wrappers follow Perry's calling convention:
+//   first param: i64 closure_ptr (ignored for FFI wrappers)
+//   remaining params: f64 (NaN-boxed)
+//   return: f64 (NaN-boxed string, plain f64, or TAG_UNDEFINED)
+// =============================================================================
+
+/// TAG_UNDEFINED — returned by void-returning wrappers.
+const TAG_UNDEFINED: f64 = unsafe { std::mem::transmute(0x7FFC_0000_0000_0001_u64) };
+
+/// perry_get_platform() → "linux"
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_get_platform(_closure_ptr: i64) -> f64 {
+    perry_ui::js::string("linux")
+}
+
+/// perry_get_screen_width() → 1920 (desktop default; layout mode computed once at startup)
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_get_screen_width(_closure_ptr: i64) -> f64 {
+    1920.0
+}
+
+/// perry_get_screen_height() → 1080 (desktop default)
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_get_screen_height(_closure_ptr: i64) -> f64 {
+    1080.0
+}
+
+/// perry_get_scale_factor() → 1.0 (non-HiDPI default)
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_get_scale_factor(_closure_ptr: i64) -> f64 {
+    1.0
+}
+
+/// perry_get_orientation() → "landscape" (desktop is always landscape)
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_get_orientation(_closure_ptr: i64) -> f64 {
+    perry_ui::js::string("landscape")
+}
+
+/// perry_has_hardware_keyboard() → true (desktop always has a keyboard)
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_has_hardware_keyboard(_closure_ptr: i64) -> f64 {
+    1.0
+}
+
+/// perry_on_resize(callback) — not implemented: it never calls it.
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_on_resize(_closure_ptr: i64, _callback: f64) -> f64 {
+    TAG_UNDEFINED
+}
+
+/// perry_on_orientation_change(callback) — no-op on desktop (orientation never changes).
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_perry_on_orientation_change(_closure_ptr: i64, _callback: f64) -> f64 {
+    TAG_UNDEFINED
+}
+
+/// perry_ui_poll_open_file() -> i64 — stub for Linux (macOS "Open With" not applicable).
+/// Returns an empty string pointer; the IDE's checkOpenFileRequests() polls this every 500ms.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_poll_open_file() -> i64 {
+    perry_ui::js::raw_string("")
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_system_get_device_model() -> i64 {
+    audio::get_device_model()
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_system_audio_register_callback(callback: f64) {
+    use std::io::{self, Write};
+    writeln!(
+        io::stderr(),
+        "[LIB] perry_system_audio_register_callback called! callback={}",
+        callback
+    )
+    .unwrap();
+    audio::register_audio_callback(callback);
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_system_audio_unregister_callback() {
+    audio::unregister_audio_callback();
+}
+
+/// hone_get_documents_dir() — iOS sandbox documents dir stub.
+/// Returns empty string; only reachable on iOS (__platform__ === 1), which is dead code on Linux.
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_hone_get_documents_dir(_closure_ptr: i64) -> f64 {
+    perry_ui::js::string("")
+}
+
+/// hone_get_app_files_dir() — Android app files dir stub.
+/// Returns empty string; only reachable on Android (__platform__ === 2), dead code on Linux.
+#[unsafe(no_mangle)]
+pub extern "C" fn __wrapper_hone_get_app_files_dir(_closure_ptr: i64) -> f64 {
+    perry_ui::js::string("")
+}
+
+// --- CameraView widget (GTK4 / GStreamer implementation, issue #191) ---
+// On Linux we drive a `v4l2src → videoconvert → appsink` GStreamer pipeline
+// for live preview and per-frame callbacks (`crate::camera`). iOS / Android
+// keep their own AVFoundation / CameraX backends.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_camera_register_frame_callback(handle: i64, callback: f64) {
+    crate::camera::register_frame_callback(handle, callback)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_camera_unregister_frame_callback(handle: i64) {
+    crate::camera::unregister_frame_callback(handle)
+}

@@ -974,12 +974,6 @@ fn send_frame(
     Ok(())
 }
 
-/// Reconstruct a `std::net::TcpStream` from a passed fd (worker side).
-#[cfg(unix)]
-pub fn tcp_stream_from_fd(fd: RawFd) -> std::net::TcpStream {
-    unsafe { std::net::TcpStream::from_raw_fd(fd) }
-}
-
 // ---------------------------------------------------------------------------
 // C ABI surface for the HTTP listen sites. These remain aligned with
 // perry-ffi's helpers and `perry_cluster_worker_listening`.

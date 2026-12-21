@@ -33,8 +33,6 @@
 //!
 //! See `docs/src/platforms/windows-7.md` for the user-facing story.
 
-#![cfg(target_os = "windows")]
-
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicU8, Ordering};
 

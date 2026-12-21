@@ -83,7 +83,14 @@ pub(crate) fn bind_inline_constructor_params(
         .zip(values.iter())
         .zip(param_proofs.into_iter())
     {
-        let boxed_param = ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none();
+        let seeded = crate::scope_env::is_seeded_param(ctx.scope_map, param.id);
+        let boxed_param =
+            ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() && !seeded;
+        if seeded {
+            // A fresh value binding: the body's group statement moves it into
+            // this activation's scope object.
+            ctx.prealloc_boxes.remove(&param.id);
+        }
         let slot = ctx
             .func
             .alloca_entry(if boxed_param { I64 } else { DOUBLE });
@@ -100,7 +107,10 @@ pub(crate) fn bind_inline_constructor_params(
 
     crate::expr::root_inlined_ctor_pointer_locals(ctx, params, &[]);
     for param in params {
-        if ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() {
+        if ctx.boxed_vars.contains(&param.id)
+            && param.arguments_object.is_none()
+            && !crate::scope_env::is_seeded_param(ctx.scope_map, param.id)
+        {
             let slot = ctx.locals[&param.id].clone();
             let value = ctx.block().load(DOUBLE, &slot);
             let bits = ctx.block().bitcast_double_to_i64(&value);
@@ -245,6 +255,27 @@ fn inline_constructor_param_values_with_class(
             // dropping it to `undefined`.
             let appended = cap_iter.next();
             out.push(match capture_fill {
+                Some(CaptureFill { cid, .. }) if env_slot(ctx, cid, slot).is_some() => {
+                    // An unguarded class environment (a definition evaluated
+                    // at most once): its evaluation and every snapshot refresh
+                    // store this capture into slot `slot` with the value the
+                    // decl-site snapshot gets (`static_field_meta`, one lowered
+                    // value for both), and a write of the captured binding
+                    // reaches the slot too. So the slot is the snapshot's
+                    // value or newer: one load. As `js_class_capture_value_or`,
+                    // an `undefined` slot yields the appended value, if any.
+                    let global = env_slot(ctx, cid, slot).unwrap();
+                    let v = ctx.block().load(DOUBLE, &global);
+                    match appended {
+                        Some(a) => {
+                            let bits = ctx.block().bitcast_double_to_i64(&v);
+                            let u = format!("{}", crate::nanbox::TAG_UNDEFINED as i64);
+                            let absent = ctx.block().icmp_eq(I64, &bits, &u);
+                            ctx.block().select(crate::types::I1, &absent, DOUBLE, a, &v)
+                        }
+                        None => v,
+                    }
+                }
                 Some(CaptureFill { cid, .. }) => {
                     let fallback = appended.cloned().unwrap_or_else(|| undef.clone());
                     ctx.block().call(
@@ -279,6 +310,19 @@ fn inline_constructor_param_values_with_class(
         }
     }
     out
+}
+
+/// The class-environment slot global of class `cid`'s capture `index`, when
+/// the class is unguarded (no state global: evaluated at most once) and this
+/// module defines the slot.
+fn env_slot(ctx: &FnCtx<'_>, cid: u32, index: u32) -> Option<String> {
+    let class = ctx.classes.values().find(|c| c.id == cid)?;
+    if ctx.class_ids.get(&class.name) != Some(&cid)
+        || crate::expr::class_env::class_env_state_global(ctx, &class.name).is_some()
+    {
+        return None;
+    }
+    crate::expr::class_env::class_env_global(ctx, &class.name, index)
 }
 
 fn pack_lowered_args_array(ctx: &mut FnCtx<'_>, args: &[String]) -> String {

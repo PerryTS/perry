@@ -79,12 +79,7 @@ fn handle_key_event(is_down: bool, event: *const AnyObject) {
             false
         };
 
-        crate::catch_callback_panic(
-            if is_down { "onKeyDown" } else { "onKeyUp" },
-            std::panic::AssertUnwindSafe(|| {
-                key_dispatch::on_key_event(code, mods, is_down, is_repeat);
-            }),
-        );
+        key_dispatch::on_key_event(code, mods, is_down, is_repeat);
     }
 }
 

@@ -273,7 +273,7 @@ fn user_call_between_element_operations_has_one_loop_body() {
         "no stale array loop clone across the call"
     );
     assert!(
-        ir.contains("native_call") || ir.contains("js_call"),
+        ir.contains("call double @js_closure_call1("),
         "user call remains observable"
     );
 }
@@ -320,7 +320,7 @@ fn a_string_store_does_not_borrow_a_numeric_store_proof() {
     );
     check(&ir);
     assert!(
-        ir.contains("index_set") || ir.contains("put_value"),
+        ir.contains("@js_typed_feedback_array_set_index_or_string("),
         "string store keeps semantic dispatch"
     );
 }

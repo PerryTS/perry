@@ -1,0 +1,47 @@
+//! The `perry_*` functions compiled programs call, for iOS, tvOS and visionOS.
+//!
+//! A function is here when the three systems answer it the same way, or when only
+//! tvOS lacks it. The backend exports the rest, and the stubs tvOS needs.
+
+mod containers;
+mod content;
+mod dialogs;
+mod hone;
+mod inputs;
+#[cfg(not(target_os = "visionos"))]
+mod keyboard;
+mod menus;
+#[cfg(not(target_os = "tvos"))]
+mod pickers;
+#[cfg(not(target_os = "tvos"))]
+mod rich_content;
+mod system;
+mod text;
+mod widget;
+mod windows;
+
+pub use containers::*;
+pub use content::*;
+pub use dialogs::*;
+pub use hone::*;
+pub use inputs::*;
+#[cfg(not(target_os = "visionos"))]
+pub use keyboard::*;
+pub use menus::*;
+#[cfg(not(target_os = "tvos"))]
+pub use pickers::*;
+#[cfg(not(target_os = "tvos"))]
+pub use rich_content::*;
+pub use system::*;
+pub use text::*;
+pub use widget::*;
+pub use windows::*;
+
+use crate::ffi::js_get_string_pointer_unified;
+use crate::input::menu;
+#[cfg(not(target_os = "tvos"))]
+use crate::system::clipboard;
+use crate::system::{background, location, websocket};
+use crate::uikit as widgets;
+#[cfg(target_os = "tvos")]
+use crate::unsupported::clipboard;

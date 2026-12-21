@@ -744,6 +744,19 @@ pub(crate) unsafe fn install_builtin_accessor(
     getter_bits: u64,
     setter_bits: u64,
 ) {
+    install_builtin_accessor_with_attrs(proto, key, getter_bits, setter_bits, BUILTIN_GETTER_ATTRS);
+}
+
+/// [`install_builtin_accessor`] with the given attributes, for an interface
+/// whose accessors are not ECMA-262's `{ enumerable: false }` (WebIDL
+/// attributes are `{ enumerable: true, configurable: true }`).
+pub(crate) unsafe fn install_builtin_accessor_with_attrs(
+    proto: *mut ObjectHeader,
+    key: &str,
+    getter_bits: u64,
+    setter_bits: u64,
+    attrs: PropertyAttrs,
+) {
     if proto.is_null() || (proto as usize) < 0x10000 {
         return;
     }
@@ -756,7 +769,7 @@ pub(crate) unsafe fn install_builtin_accessor(
     // as one edge of the prototype's list instead of arriving default and being
     // rewritten. Mirrors `set_builtin_accessor_descriptor` below, which then
     // finds the entry already in place.
-    let entry = crate::object::key_attrs::AttrsEdit::Data(&[], BUILTIN_GETTER_ATTRS.bits).apply(
+    let entry = crate::object::key_attrs::AttrsEdit::Data(&[], attrs.bits).apply(
         crate::object::key_attrs::AttrsEdit::Accessor(&[], getter_bits != 0, setter_bits != 0)
             .apply(0),
     );
@@ -771,7 +784,7 @@ pub(crate) unsafe fn install_builtin_accessor(
             get: getter_bits,
             set: setter_bits,
         },
-        BUILTIN_GETTER_ATTRS,
+        attrs,
     );
 }
 
@@ -819,12 +832,25 @@ pub(crate) unsafe fn install_own_builtin_accessor(
     if !crate::value::addr_class::is_above_handle_band(obj as usize) || key_str.is_null() {
         return;
     }
+    mark_builtin_accessor_functions_non_constructable(getter_bits, setter_bits);
+    install_own_accessor(obj, key_str, key, getter_bits, setter_bits, attrs);
+}
+
+/// Install the pair without changing the functions' own constructability.
+#[inline]
+pub(crate) unsafe fn install_own_accessor(
+    obj: *mut ObjectHeader,
+    key_str: *const crate::StringHeader,
+    key: &str,
+    getter_bits: u64,
+    setter_bits: u64,
+    attrs: PropertyAttrs,
+) {
     let entry = crate::object::key_attrs::AttrsEdit::Data(&[], attrs.bits).apply(
         crate::object::key_attrs::AttrsEdit::Accessor(&[], getter_bits != 0, setter_bits != 0)
             .apply(0),
     );
     ensure_key_in_keys_array_with_entry(obj, key_str, entry);
-    mark_builtin_accessor_functions_non_constructable(getter_bits, setter_bits);
     set_builtin_accessor_descriptor(
         obj as usize,
         key.to_string(),

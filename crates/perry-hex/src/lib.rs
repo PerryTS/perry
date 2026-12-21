@@ -1,5 +1,8 @@
 //! Strict byte codecs. These deliberately do not implement Node Buffer's
 //! permissive truncation semantics. No runtime, global state or dependencies.
+
+#![forbid(unsafe_code)]
+
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

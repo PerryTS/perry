@@ -103,8 +103,8 @@ fn untyped_scanner_uses_the_same_checked_character_load() {
         ir.contains("cca.slow"),
         "Unicode and coercing indices must keep the decoder"
     );
-    assert!(ir.contains("@js_string_number_index_to_i32"));
-    assert!(ir.contains("@js_string_char_code_at"));
+    assert!(ir.contains("call i32 @js_string_utf16_unit_at_cursor("));
+    assert!(ir.contains("call double @js_string_m_charCodeAt1("));
     assert!(
         !ir.contains("\nmsite."),
         "guarded builtin miss duplicated an ordinary method cache"

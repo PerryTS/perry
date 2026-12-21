@@ -1,0 +1,1 @@
+UI: dropped content, picked images, dialog labels and allowed web view domains stay valid when the garbage collector moves objects; on Windows and Linux a non-string button label no longer shifts the button index, and a drag provider that returns `undefined` no longer drags the text "undefined".

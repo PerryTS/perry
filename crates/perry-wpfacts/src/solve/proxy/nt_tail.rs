@@ -38,15 +38,41 @@ impl Model {
         out
     }
 
+    /// Rule PXNEWT: the birth context of object `t` whose token context is
+    /// `c`. An object `proxy_nt_inst` made has a context of its own (the
+    /// forward it minted, so it is no other birth of that construct), and
+    /// is born in the birth context of the call that forward was made for:
+    /// the maker walk (`made_ctx`) reads that, so a recursion through the
+    /// Proxy reaches the birth site it started at. Every other object is
+    /// born in its token context.
+    pub(crate) fn proxy_nt_born(&mut self, t: Tok, c: CallId) -> CallId {
+        if !self.proxy_nt_toks.contains(&t) || c as usize >= self.calls.len() {
+            return c;
+        }
+        let root = self.calls[c as usize].fwd_of.unwrap_or(c);
+        self.birth_ctx(root)
+    }
+
     /// Rule PXNEWT: OrdinaryCreateFromConstructor(newTarget) of
     /// `Reflect.construct( target, args, p )` (or a Proxy's forward) with
     /// Proxy newTarget `p` and a class or function `target`: an object of
-    /// target's layout per (call, Proxy, target), a birth of its own,
-    /// whose prototype is `proxy_nt_proto(p)` alone (`proxy_nt_toks`).
+    /// target's layout per (birth context, Proxy, target), a birth of its
+    /// own, whose prototype is `proxy_nt_proto(p)` alone (`proxy_nt_toks`).
+    /// The birth context is the one every other birth of the construct has
+    /// (`birth_ctx`), taken at the call a forward was made for (`fwd_of`:
+    /// the forward itself is a call the solve minted, so it names no
+    /// program site). Never the minted call: a forward is new per
+    /// [[Construct]] the solve runs, so an object keyed by it is new per
+    /// level of a recursion (a subclass whose `super()` reaches the Proxy
+    /// again through a bound parent: its constructor runs once per object),
+    /// and the solve has no fixpoint. A recursion reaches the birth context
+    /// it started in (`made_ctx`), and with it this object.
     /// `None`: another unit's layout (one token for all its instances),
     /// which cannot carry a prototype of its own.
     pub(crate) fn proxy_nt_inst(&mut self, call: CallId, p: u32, target: Tok) -> Option<Tok> {
-        if let Some(&i) = self.proxy_nt_inst.get(&(call, p, target)) {
+        let root = self.calls[call as usize].fwd_of.unwrap_or(call);
+        let born = self.birth_ctx(root);
+        if let Some(&i) = self.proxy_nt_inst.get(&(born, p, target)) {
             return Some(i);
         }
         let tm = match self.toks[target as usize] {
@@ -61,7 +87,7 @@ impl Model {
         let ctx = self.proxy_fwd_call(call, ThisArg::Undef, birth);
         let inst = self.site_tok(tm, ctx);
         self.proxy_nt_toks.insert(inst);
-        self.proxy_nt_inst.insert((call, p, target), inst);
+        self.proxy_nt_inst.insert((born, p, target), inst);
         let pr = self.proxy_nt_proto(p);
         let protos = self.proto_node(inst);
         self.edge(pr, protos);
@@ -143,11 +169,11 @@ impl Model {
             Cons::InterpRuns { .. } => {}
             // FB-WALK-SITE: a Proxy is a value too; the walk feeds its sites.
             Cons::WalkLive => self.walk_live(n),
-            Cons::Load { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.load_from(t, t, key, dst);
             }
-            Cons::Load { key, dst, .. } => self.proxy_get_into(p, key, NO_NODE, dst),
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => self.proxy_get_into(p, key, NO_NODE, dst),
             // Not a Map: what an element read of the Proxy reads.
             Cons::MapEntryAt { dst, .. } => {
                 let ek = self.elem_key();
@@ -359,7 +385,29 @@ impl Model {
                 if !self.proxy_made(p, ProxyOp::DelIdx(idx)) {
                     let t = self.proxies[p as usize].target;
                     let ret = self.node_l("proxy-delete-ret");
-                    self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, idx], ret);
+                    // The trap's key is ToPropertyKey of the value (13.5.1.2
+                    // via 13.3.3; 7.1.19): a String or a Symbol is itself,
+                    // any other value (a Number, an object whose
+                    // ToPrimitive runs) some String or Symbol, never the
+                    // Number the program wrote (rule R-NUM-KEY).
+                    let k = self.node_l("proxy-delete-key");
+                    self.cons(
+                        idx,
+                        Cons::TypeIs {
+                            mask: prim::STR | prim::SYMBOL,
+                            dst: k,
+                        },
+                    );
+                    let other = self.proxy_key_arg(Key::any(), idx);
+                    self.cons(
+                        idx,
+                        Cons::Guard {
+                            test: crate::model::guard::NOT_STR,
+                            from: other,
+                            dst: k,
+                        },
+                    );
+                    self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, k], ret);
                     self.proxy_inv(p, Some((Key::any(), idx)), true);
                     self.cons(t, Cons::DeleteIdx { idx, reason });
                 }
@@ -548,7 +596,7 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::PrimNoneOf { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::Defined { .. }
@@ -860,7 +908,7 @@ impl Model {
             }
             Cons::Implicit {
                 reason,
-                proto: Protocol::Any | Protocol::Callback,
+                proto: Protocol::Any | Protocol::Callback | Protocol::BytesOperand,
                 ..
             } => {
                 let t = self.tok(TokKind::Proxy(p));
@@ -930,6 +978,11 @@ impl Model {
                 }
                 let target = self.proxies[p as usize].target;
                 self.cons(target, *c);
+            }
+            // The merged descriptor reads the Proxy (`OwnDescriptor` above).
+            Cons::OwnDescs { .. } => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
             }
             // Rule PXOWN: CopyDataProperties( target, p, excluded ) (7.3.25:
             // `{ ...p }`, object rest; Object.assign 20.1.2.1 the same reads):
@@ -1068,6 +1121,14 @@ impl Model {
                     },
                 );
             }
+            // IterSelf (R-ITER-SELF): GetIterator of a Proxy reads
+            // `@@iterator` through its get trap; the Proxy is kept as its
+            // own iterator whatever the trap gives (no Proxy is excluded
+            // from the self-step).
+            Cons::IterSelf { dst } => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.add_tok(dst, t);
+            }
             // ProtoKey: `E.prototype.key` with E the Proxy is
             // Get( Get( E, "prototype" ), key ): p.[[Get]]( "prototype", p )
             // (10.5.8), whose values the relay reads `key` on.
@@ -1105,7 +1166,7 @@ impl Model {
             // that finds it calls it (10.1.8.1 step 7, 10.1.9.2 step 7:
             // Call( getter, Receiver ), Call( setter, Receiver, « V » )): the
             // accessor group's call of a non-program function value
-            // (`group_call`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
+            // (`sub_bind`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
             // the apply trap or the forward once its target is callable).
             Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => {
                 let function_operand = match *c {
@@ -1252,6 +1313,9 @@ impl Model {
             | Cons::SuperCtor { .. }
             | Cons::SuperCtorParent { .. }
             | Cons::ThisFrom { .. }
+            // R-MAP-GET-KEY: a Proxy key is compared by identity
+            // (SameValueZero); no internal method of it runs.
+            | Cons::MapKeyed { .. }
             | Cons::ViewedBuffer { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 match c.proxy_operand() {

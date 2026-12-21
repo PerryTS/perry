@@ -1,7 +1,7 @@
 // Imported callbacks carry registry IDs. Queue them until the guest has
 // unwound, including when a timer or another callback suspends in JSPI.
 const events = [], terminators = [];
-let timer, busy = false, disposed = false, ready = false, hidden = false;
+let timer, busy = false, disposed = false, ready = false, hidden = false, woken = false;
 let finish, fail;
 let invoke, invokeControl, invokeText, turn;
 const encoder = new TextEncoder();
@@ -40,6 +40,12 @@ const env = createWebDomImports({
             }
         };
         return callback;
+    },
+    // What a suspending import returns; the guest of a program that exited meanwhile
+    // stays suspended.
+    async answer(reply) {
+        const value = await reply;
+        return state.ended ? new Promise(() => {}) : value;
     },
     reserveInput(length) { return getGuest().perry_web_input_reserve(length); },
     onTerminate(id) { terminators.push(id); },
@@ -89,6 +95,7 @@ async function pump() {
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return stop();
     busy = true;
+    woken = false;
     let delay = -1;
     const deadline = performance.now() + 8;
     try {
@@ -123,14 +130,18 @@ async function pump() {
     } finally {
         busy = false;
         if (disposed || !guest.js_event_loop_host_driven()) stop();
-        else if (events.length || page?.queued()) resume.port2.postMessage(null);
+        else if (events.length || page?.queued() || woken) resume.port2.postMessage(null);
         else if (delay >= 0) schedule(delay);
     }
 }
 
 function start() {
-    // A response arriving between turns needs a turn of its own.
-    if (page) page.onEvent = () => schedule(0);
+    // A response, or the page calling a function of the program, needs a turn of its
+    // own, also when it comes while one is ending.
+    if (page) page.onEvent = () => {
+        woken = true;
+        schedule(0);
+    };
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return;
     invoke = WebAssembly.promising(guest.perry_web_callback_invoke);

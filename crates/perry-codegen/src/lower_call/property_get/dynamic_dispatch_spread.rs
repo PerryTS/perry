@@ -513,7 +513,7 @@ fn params(ctx: &mut FnCtx<'_>, p: &Parts<'_>, declared: usize, undefined: &str) 
             (Some(cap), None) => (load(ctx, cap), read_l),
             (Some(cap), Some(prefix)) => {
                 let dense_idx = ctx.new_block("sdispatch.arg_dense");
-                let cold_idx = ctx.new_block("sdispatch.arg_cold");
+                let cold_idx = ctx.new_cold_block("sdispatch.arg_cold");
                 let dense_l = ctx.block_label(dense_idx);
                 let cold_l = ctx.block_label(cold_idx);
                 let below = ctx.block().icmp_ult(I32, &k, prefix);
@@ -672,7 +672,7 @@ impl Tower<'_, '_> {
         vector: &str,
         pre_value: Option<&str>,
     ) -> Result<String> {
-        let generic_idx = ctx.new_block("sdispatch.generic");
+        let generic_idx = ctx.new_cold_block("sdispatch.generic");
         let merge_idx = ctx.new_block("sdispatch.vmerge");
         let generic_l = ctx.block_label(generic_idx);
         let merge_l = ctx.block_label(merge_idx);

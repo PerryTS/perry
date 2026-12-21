@@ -2,6 +2,8 @@
 
 Perry compiles TypeScript apps to **WebAssembly** for the browser with `--target web`. The output is a page directory: `index.html`, `perry-host.js` and the program's `.wasm` module, which runs on Perry's Rust runtime. `web-runtime` and `wasm` are older names of `web`; they still work and print a warning.
 
+Served as exactly `Content-Type: application/wasm`, the module compiles while it downloads (`WebAssembly.compileStreaming`). Under any other type, a parameter such as `; charset=utf-8` included, it compiles once the download ends.
+
 A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 137, Firefox 153, Safari 27 or later. An older browser (Safari 26 and iOS 26 included) shows a message that names these versions and runs nothing.
 
 `--target web-legacy` is the previous backend (`perry-codegen-wasm`): one self-contained HTML file with the module and a JavaScript bridge embedded. It prints a deprecation warning and goes away in the next release. The sections below say where they describe it.
@@ -75,6 +77,17 @@ In a browser, `perry-host.js` answers from the page:
   the page. A line is shown once its newline is written, or at exit.
 - `localStorage` is the origin's `localStorage`. `sessionStorage` lasts for one
   load.
+
+A `perry/ui` program fills the window, and the document does not scroll. The
+page's own CSS can change that, for an app inside a longer document:
+
+```css
+html, body { height: auto; overflow: visible; }
+#perry-root { overflow: visible; }
+```
+
+The styles of `perry/ui` work under `style-src 'self'`; `script-src` needs
+`'self' 'wasm-unsafe-eval'`.
 
 `perry/system` behaves as on `--target web-legacy`. `openURL`, `isDarkMode`,
 `getDeviceIdiom`, `hapticPlay`, `shareUrl` and `notificationSend` use the
@@ -226,23 +239,70 @@ The names the compiler implements itself are not imports: `gc()` collects and th
 timer functions work, as in a native build.
 
 Calling a function the object does not provide throws a `TypeError`, as a native build
-needs every symbol to link; `--target web-legacy` stubs it instead. The program can `catch` it,
+needs every symbol to link; `--target web-legacy` stubs it instead. The compiler prints one warning per
+name the page must provide, with the file and line of its declaration, so a misspelled
+name shows at build time; `perry --quiet compile …` and `perry --quiet run web …` silence it. The program can `catch` it,
 and whatever a function of the page throws. A call passes the arguments the program
-writes, whatever the declaration lists. Host objects handed to the program stay alive for the
-page's lifetime: the host never releases a handle. There is no `bootPerryWasm`:
-the host starts itself.
+writes, whatever the declaration lists. There is no `bootPerryWasm`: the host starts itself.
 
 | Value | Perry to page | Page to Perry |
 | --- | --- | --- |
 | number, boolean, `null`, `undefined`, string | the same value | the same value |
-| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))` | |
+| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))`, except that functions stay | |
+| function of the program, alone or in an object or array | a JavaScript function that calls it | the program's own function |
 | any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
 
-Unlike `--target web-legacy`, the page cannot change the program's objects, the program cannot
-read a handle's properties, a function of the program arrives as `null`, and a
-`bigint` throws a `TypeError`. A `: void` function returns `undefined`. Names starting
-with `js_` or `perry_` and `perry.nativeLibrary` symbols are linked, not imported, and only
-calls in the declaring module reach the page.
+A handle's properties cannot be read, but the page answers for it where the program converts
+it. `String(handle)`, a template and `+` give the page's `String(value)`. `JSON.stringify`
+gives the page's JSON, also for a handle nested in an object of the program. `await` (and
+`Promise.resolve` or `Promise.all`) of a page promise waits for it while the program's timers
+keep running; a rejection arrives as the error a call would throw.
+
+A handle is an ordinary object of the program, so `===`, `Map` keys and `WeakRef` work on it,
+and a property the program sets stays in the program. The host keeps the page's object while
+the program can reach the handle, and releases it some time after a collection finds it
+unreachable. An event listener that keeps no event therefore holds only the recent ones.
+
+Unlike `--target web-legacy`, the page cannot change the program's objects, and a `bigint` throws a
+`TypeError`. A `: void` function returns `undefined`. Names starting with `js_` or `perry_` and
+`perry.nativeLibrary` symbols are linked, not imported, and only calls in the declaring module
+reach the page.
+
+#### Program functions on the page
+
+The page calls a function of the program like any other: `items.map(fn)`,
+`button.addEventListener("click", fn)`, `setTimeout(fn)`. Its `this` and arguments
+cross to the program as a page function's return value does, and its result crosses
+back as the program's values cross to the page. `length` is the declared
+parameter count. One closure is one function: handing the same closure out
+twice gives the page the same function, so `removeEventListener` works, and the page
+passing it back gives the program its own closure.
+
+An `Error` the function throws reaches the page as a new error of the same class
+(`TypeError`, `RangeError`, ...) with the same `name` and `message`; any other value it
+throws is thrown as that value. An error from a page function the program called and
+did not catch therefore reaches the page with its class and message.
+
+The page can call at any time, and always gets the result at once: during a
+`declare function` call the program made, from the page's own events and timers, and
+while the program waits in a top-level `await` or a clipboard read. Promise reactions,
+timers and other work the function schedules run on the program's next turn, which the
+call requests.
+
+The function itself must return without waiting in the host: `clipboardRead()`,
+`loadImage()` or `Bun.sleepSync()` inside it ends the program with an error. Call them
+from a `setTimeout` instead. An `async` function may be passed, but the page gets no
+result from it: a promise of the program crosses as a copy, like any object.
+
+Once a function has crossed, the page drives the event loop, as for `perry/ui`. The
+program outlives its main body while the page holds its functions: it reports
+`process.exitCode` each time the loop goes idle, and `beforeExit` and `exit` listeners do
+not run. `process.exit()` in a function the page calls ends the
+program with that status, even when the page catches what the call throws.
+
+The program keeps each closure alive while the page can reach the function. When the
+page's garbage collector frees it, a `FinalizationRegistry` releases the closure; there
+is nothing to release by hand.
 
 ## Module-Level Constants
 

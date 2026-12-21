@@ -1,0 +1,9 @@
+return value read by index false 4294967296
+returned number false 4294967296
+returned object fields false 5
+returned function called false 42
+callback result false 42
+callback argument false 41
+callback called later false 9
+typed array written false 200
+object written false 5

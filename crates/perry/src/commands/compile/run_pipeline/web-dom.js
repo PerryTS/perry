@@ -10,7 +10,7 @@ function callWasmClosure(callback, ...args) {
 // The shared font-weight conversion uses the legacy runtime's Math alias.
 const __Math = Math;
 
-function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun }) {
+function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun, answer }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
@@ -186,6 +186,37 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     perry_ui_widget_add_child(parent, child);
     const stack = uiGet(parent), element = uiGet(child);
     if (stack && element) adopt(stack, element);
+  }
+
+  // Reports which part of `element` can be seen, as `"<from> <to>"` in pixels below its top. The
+  // ancestors clip it too: a list can be taller than the window and scroll with the page.
+  const visibleReports = new WeakMap();
+  function watchVisible(element, send) {
+    let queued = false;
+    const report = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        if (send.pending()) return report();
+        let top = 0, bottom = innerHeight;
+        for (let clip = element.parentElement; clip; clip = clip.parentElement) {
+          if (getComputedStyle(clip).overflowY === "visible") continue;
+          const box = clip.getBoundingClientRect();
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
+        const start = element.getBoundingClientRect().top;
+        send(`${top - start} ${bottom - start}`);
+      });
+    };
+    visibleReports.set(element, report);
+    const sizes = new ResizeObserver(report);
+    sizes.observe(element);
+    sizes.observe(element.parentElement);
+    addEventListener("resize", report);
+    document.addEventListener("scroll", event => { if (event.target.contains(element)) report(); },
+      { capture: true, passive: true });
   }
 
   const appleKeys = /Mac|iP/.test(globalThis.navigator?.platform ?? "");
@@ -731,9 +762,6 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       style.transition = `${property} ${seconds}s ease`;
       requestAnimationFrame(() => style.setProperty(property, target));
     },
-    perry_dom_scroll_into_view(node) {
-      uiGet(node)?.scrollIntoView({ behavior: "smooth" });
-    },
     perry_dom_toast(text, length) {
       showToast(readSlice(text, length));
     },
@@ -896,7 +924,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     },
     // Without JSPI the host refuses to start the program before any import runs.
     perry_dom_clipboard_read: WebAssembly.Suspending
-      ? new WebAssembly.Suspending(readClipboard) : () => -1,
+      ? new WebAssembly.Suspending(() => answer(readClipboard())) : () => -1,
     perry_dom_canvas(node, name, nameLength, text, textLength, args, count) {
       const element = uiGet(node);
       if (!element) return;
@@ -926,7 +954,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       if (element && source) context2d(element).drawImage(source, ...readNumbers(args, count));
     },
     perry_dom_load_image: WebAssembly.Suspending
-      ? new WebAssembly.Suspending((node, url, length) => loadImage(node, readSlice(url, length)))
+      ? new WebAssembly.Suspending((node, url, length) => answer(loadImage(node, readSlice(url, length))))
       : () => 0,
     perry_dom_on_pick(node, listener) {
       const element = uiGet(node);
@@ -949,6 +977,13 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       });
       // A shift-click would otherwise select the text of the rows.
       element.addEventListener("mousedown", event => { if (event.shiftKey) event.preventDefault(); });
+    },
+    perry_dom_on_visible(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const report = visibleReports.get(element);
+      if (report) report();
+      else watchVisible(element, listen(listener, "List"));
     },
     perry_dom_camera(node, action) {
       const video = uiGet(node);

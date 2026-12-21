@@ -615,3 +615,38 @@ fn a_regexp_with_a_non_writable_lastindex_is_still_found_by_the_probe() {
 }
 
 // ---------------------------------------------------------------------------
+
+/// A builtin `exec` on a birth-layout RegExp reads its matcher from the
+/// layout's own slot: neither the brand check nor the result's program owner
+/// asks the private-slot lookup. Each call that does costs a keyed probe.
+#[test]
+fn builtin_exec_on_a_birth_layout_regexp_needs_no_matcher_lookup() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let re = scope.root_raw_mut_ptr(js_regexp_new(make_string("(\\d+)-(\\w)"), make_string("g")));
+    let receiver = scope.root_nanbox_f64(
+        re.with_const_ptr::<RegExpHeader, _>(|re| crate::value::js_nanbox_pointer(re as i64)),
+    );
+    assert!(instance::birth_layout(receiver.get_nanbox_f64()).is_some());
+    let input = scope.root_nanbox_f64(crate::value::js_nanbox_string(
+        make_string("a12-x b3-y") as i64
+    ));
+    let method = scope.root_nanbox_f64(perex_dispatch::get(&receiver, b"exec").unwrap());
+    // Warm the lazily compiled program outside the counted window.
+    perex_dispatch::call_one(&method, &receiver, &input).unwrap();
+    let before = test_regex_ptr_validation_calls();
+    let result = perex_dispatch::call_one(&method, &receiver, &input).unwrap();
+    let after = test_regex_ptr_validation_calls();
+    assert_eq!(after - before, 0, "exec asked the private matcher slot");
+    let array = crate::value::js_nanbox_get_pointer(result) as *const crate::array::ArrayHeader;
+    unsafe {
+        assert_eq!((*array).length, 3);
+        for (index, expected) in ["3-y", "3", "y"].iter().enumerate() {
+            let value = crate::array::js_array_get_f64(array, index as u32);
+            assert_eq!(
+                crate::value::JSValue::from_bits(value.to_bits()).bits(),
+                crate::value::JSValue::short_string_unchecked(expected.as_bytes()).bits()
+            );
+        }
+    }
+}

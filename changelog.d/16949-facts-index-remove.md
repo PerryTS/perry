@@ -1,0 +1,1 @@
+- An emptied exact-facts bucket now leaves the shape facts index together with its last id, so the index holds only live records; it no longer grows by tens of thousands of entries per document reload under an external host collector. (#16949).

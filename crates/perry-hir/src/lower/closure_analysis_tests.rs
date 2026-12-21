@@ -1,0 +1,94 @@
+//! `widen_mutable_captures_stmts` sees closures, captures and assignments
+//! under every `Expr` variant, not only the ones its walkers enumerate (#10654).
+//! `Math.sin(…)` lowers to `Expr::MathSin`, which no walker here names.
+
+use crate::ir::{Expr, Stmt};
+use crate::lower::expr_function::closure_type_params_tests::{function_body, lower_src};
+use crate::types::LocalId;
+
+fn let_id(stmts: &[Stmt], name: &str) -> LocalId {
+    stmts
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::Let { id, name: n, .. } if n == name => Some(*id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no `let {name}`"))
+}
+
+/// `mutable_captures` of every closure in `stmts` that captures `id`.
+fn mutable_captures_of_capturers(list: &[Stmt], id: LocalId) -> Vec<Vec<LocalId>> {
+    fn expr(e: &Expr, id: LocalId, out: &mut Vec<Vec<LocalId>>) {
+        if let Expr::Closure {
+            captures,
+            mutable_captures,
+            body,
+            ..
+        } = e
+        {
+            if captures.contains(&id) {
+                out.push(mutable_captures.clone());
+            }
+            stmts(body, id, out);
+        }
+        crate::walker::walk_expr_children(e, &mut |child| expr(child, id, out));
+    }
+    fn stmts(list: &[Stmt], id: LocalId, out: &mut Vec<Vec<LocalId>>) {
+        for stmt in list {
+            crate::walker::stmt_any_expr(stmt, &mut |e| {
+                expr(e, id, out);
+                false
+            });
+        }
+    }
+    let mut out = Vec::new();
+    stmts(list, id, &mut out);
+    out
+}
+
+fn assert_all_capturers_mutable(src: &str) {
+    let module = lower_src(src);
+    let body = function_body(&module, "f");
+    let x = let_id(body, "x");
+    let capturers = mutable_captures_of_capturers(body, x);
+    assert!(!capturers.is_empty(), "no closure captures `x`");
+    for mutable in capturers {
+        assert!(mutable.contains(&x), "`x` captured by value: {mutable:?}");
+    }
+}
+
+#[test]
+fn a_write_in_a_closure_under_an_unlisted_variant_widens_its_siblings() {
+    assert_all_capturers_mutable(
+        "function f(): number {
+            let x = 0;
+            const get = () => x;
+            Math.sin((() => { x = 5; return 0; })());
+            return get();
+        }",
+    );
+}
+
+#[test]
+fn a_scope_level_write_under_an_unlisted_variant_widens_capturers() {
+    assert_all_capturers_mutable(
+        "function f(): number {
+            let x = 0;
+            const get = () => x;
+            Math.sin(x = 5);
+            return get();
+        }",
+    );
+}
+
+#[test]
+fn a_capturing_closure_under_an_unlisted_variant_is_widened() {
+    assert_all_capturers_mutable(
+        "function f(): number {
+            let x = 0;
+            const r = Math.sin((() => x)());
+            x = 5;
+            return r;
+        }",
+    );
+}

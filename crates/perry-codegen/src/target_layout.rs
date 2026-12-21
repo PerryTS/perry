@@ -560,12 +560,18 @@ mod tests {
     }
 
     /// With the feature, a wasm32 WASI module compiles end to end and its
-    /// runtime calls come out adapted (the i64-handle call below would be a
-    /// link-time signature mismatch without the pass).
+    /// runtime calls come out adapted: the array allocation below passes 64-bit
+    /// sizes, a link-time signature mismatch without the pass.
     #[cfg(feature = "target-wasi")]
     #[test]
     fn compile_module_lowers_a_wasm32_wasi_module() {
-        let module = perry_hir::Module::new("wasi_smoke");
+        let mut module = perry_hir::Module::new("wasi_smoke");
+        module
+            .init
+            .push(perry_hir::Stmt::Throw(perry_hir::Expr::Array(
+                vec![perry_hir::Expr::DateNow],
+                None,
+            )));
         let opts = crate::CompileOptions {
             target: Some("wasm32-unknown-wasip2".into()),
             emit_ir_only: true,
@@ -581,9 +587,14 @@ mod tests {
             ir.contains("target triple = \"wasm32-unknown-wasip2\""),
             "{ir}"
         );
-        // Every runtime declaration is the runtime's real signature.
+        // The declaration is the runtime's real signature, and the call goes
+        // through the adapter.
         assert!(
-            ir.contains("declare ptr @js_string_from_bytes(ptr, i32)"),
+            ir.contains("declare ptr @js_inline_arena_slow_alloc(ptr, i32, i32)"),
+            "{ir}"
+        );
+        assert!(
+            ir.contains("call ptr @__perry_wabi.js_inline_arena_slow_alloc."),
             "{ir}"
         );
     }
@@ -827,7 +838,11 @@ mod dense_layout_tests {
         assert_eq!(std::mem::offset_of!(Table, lazy_first), 8);
         assert_eq!(std::mem::offset_of!(Table, prototype_serial_end), 16);
         assert_eq!(std::mem::offset_of!(Table, lazy_layouts), 24);
-        assert_eq!(std::mem::offset_of!(Table, seeds), 32);
+        assert_eq!(std::mem::offset_of!(Table, class_decl_end), 12);
+        assert_eq!(std::mem::offset_of!(Table, declarations), 32);
+        assert_eq!(std::mem::offset_of!(Table, surfaced), 40);
+        assert_eq!(std::mem::offset_of!(Table, surfaced_count), 48);
+        assert_eq!(std::mem::offset_of!(Table, seeds), 56);
         assert_eq!(std::mem::size_of::<Request>(), 8);
         assert_eq!(std::mem::offset_of!(Request, layout_word), 4);
     }

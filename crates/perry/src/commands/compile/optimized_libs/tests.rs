@@ -23,23 +23,27 @@ fn missing_ext_archive_names_emitted_symbols_and_their_providers() {
     let emitted = BTreeSet::from([
         "js_bun_tcp_nm_install".to_string(),
         "js_ext_http_nm_install".to_string(),
+        "js_parcel_watcher_subscribe".to_string(),
     ]);
     let definitions = HashSet::new();
     let missing = missing_ext_archive_diagnostics(&emitted, &definitions, &[], None);
     assert_eq!(missing.len(), 2);
     assert!(missing.iter().any(|line| {
         line.contains("js_bun_tcp_nm_install")
-            && line.contains("libperry_ext_net.a")
-            && line.contains("cargo build --release -p perry-ext-net")
+            && line.contains("libperry_stdlib.a")
+            && line.contains("cargo build --release -p perry-stdlib-static")
     }));
     assert!(missing.iter().any(|line| {
-        line.contains("js_ext_http_nm_install")
-            && line.contains("libperry_ext_http.a")
-            && line.contains("cargo build --release -p perry-ext-http")
+        line.contains("js_parcel_watcher_subscribe")
+            && line.contains("libperry_ext_parcel_watcher.a")
+            && line.contains("cargo build --release -p perry-ext-parcel-watcher")
     }));
 
-    let resolved = [PathBuf::from("/archive/libperry_ext_net.a")];
-    let definitions = HashSet::from(["js_ext_http_nm_install".to_string()]);
+    let resolved = [PathBuf::from("/archive/libperry_ext_parcel_watcher.a")];
+    let definitions = HashSet::from([
+        "js_bun_tcp_nm_install".to_string(),
+        "js_ext_http_nm_install".to_string(),
+    ]);
     assert!(missing_ext_archive_diagnostics(&emitted, &definitions, &resolved, None).is_empty());
 }
 
@@ -254,23 +258,23 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     let old_disable_well_known = std::env::var("PERRY_DISABLE_WELL_KNOWN").ok();
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let net = super::super::well_known::lookup_well_known("net").expect("net well-known binding");
-    let ws = super::super::well_known::lookup_well_known("perry/websocket")
-        .expect("perry/websocket well-known binding");
-    let net_lib = dir
+    let argon2 =
+        super::super::well_known::lookup_well_known("argon2").expect("argon2 well-known binding");
+    let ads = super::super::well_known::lookup_well_known("perry/ads").expect("perry/ads binding");
+    let argon2_lib = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
-            &net.lib,
+            &argon2.archive,
             rust_target_triple(None),
         ));
-    let ws_lib = dir
+    let ads_lib = dir
         .path()
         .join(super::super::well_known::ext_staticlib_filename(
-            &ws.lib,
+            &ads.archive,
             rust_target_triple(None),
         ));
-    std::fs::write(&net_lib, b"!<arch>\n").expect("write fake net archive");
-    std::fs::write(&ws_lib, b"!<arch>\n").expect("write fake ws archive");
+    std::fs::write(&argon2_lib, b"!<arch>\n").expect("write fake argon2 archive");
+    std::fs::write(&ads_lib, b"!<arch>\n").expect("write fake ads archive");
 
     set_env_var(
         "PERRY_LIB_DIR",
@@ -280,9 +284,8 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     set_env_var("PERRY_DISABLE_WELL_KNOWN", None);
 
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
-    ctx.native_module_imports.insert("net".to_string());
-    ctx.native_module_imports
-        .insert("perry/websocket".to_string());
+    ctx.native_module_imports.insert("argon2".to_string());
+    ctx.native_module_imports.insert("perry/ads".to_string());
     let libs = resolve_prebuilt_ext_libs(&routed_modules(&ctx), None, OutputFormat::Json);
 
     set_env_var("PERRY_LIB_DIR", old_lib_dir.as_deref());
@@ -293,12 +296,12 @@ fn prebuilt_well_known_archives_resolve_through_perry_lib_dir() {
     );
 
     assert!(
-        libs.contains(&net_lib),
-        "expected the well-known libs to include {net_lib:?}, got {libs:?}"
+        libs.contains(&argon2_lib),
+        "expected the well-known libs to include {argon2_lib:?}, got {libs:?}"
     );
     assert!(
-        libs.contains(&ws_lib),
-        "expected the well-known libs to include {ws_lib:?}, got {libs:?}"
+        libs.contains(&ads_lib),
+        "expected the well-known libs to include {ads_lib:?}, got {libs:?}"
     );
 }
 
@@ -327,8 +330,8 @@ fn https_import_installs_net() {
 }
 
 /// tokio lane L4: perry-stdlib's bundled `net` / `ws` copies are deleted, so
-/// PERRY_DISABLE_WELL_KNOWN=1 must still put those two wrappers on the link
-/// line (there is no copy to revert to) while every other binding keeps
+/// PERRY_DISABLE_WELL_KNOWN=1 must still route those two wrappers (there is
+/// no copy to revert to; the stdlib archive holds them) while every other binding keeps
 /// reverting to perry-stdlib (`events` has no wrapper at all: #10508).
 #[test]
 fn disabled_flip_still_routes_sole_provider_wrappers() {
@@ -343,18 +346,6 @@ fn disabled_flip_still_routes_sole_provider_wrappers() {
     .collect();
 
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut archives = Vec::new();
-    for module in ["net", "perry/websocket"] {
-        let binding = super::super::well_known::lookup_well_known(module).expect("binding");
-        let lib = dir
-            .path()
-            .join(super::super::well_known::ext_staticlib_filename(
-                &binding.lib,
-                rust_target_triple(None),
-            ));
-        std::fs::write(&lib, b"!<arch>\n").expect("write fake archive");
-        archives.push(lib);
-    }
     set_env_var("PERRY_LIB_DIR", dir.path().to_str());
     set_env_var("PERRY_RUNTIME_DIR", None);
     set_env_var("PERRY_DISABLE_WELL_KNOWN", Some("1"));
@@ -370,8 +361,7 @@ fn disabled_flip_still_routes_sole_provider_wrappers() {
         set_env_var(key, value.as_deref());
     }
 
-    assert!(libs.contains(&archives[0]), "net: {libs:?}");
-    assert!(libs.contains(&archives[1]), "ws: {libs:?}");
+    assert!(libs.is_empty(), "{libs:?}");
     assert_eq!(
         routed,
         std::collections::BTreeSet::from(["net".to_string(), "perry/websocket".to_string()])
@@ -454,16 +444,6 @@ fn http_import_installs_the_external_adapters_of_the_prebuilt_stdlib() {
     set_env_var("PERRY_DISABLE_WELL_KNOWN", None);
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.native_module_imports.insert("http".to_string());
-    for module in routed_modules(&ctx) {
-        let binding = super::super::well_known::lookup_well_known(&module).expect("binding");
-        let lib = dir
-            .path()
-            .join(super::super::well_known::ext_staticlib_filename(
-                &binding.lib,
-                rust_target_triple(None),
-            ));
-        std::fs::write(&lib, b"!<arch>\n").expect("write fake archive");
-    }
     let libs = build_optimized_libs(&ctx, None, &[], OutputFormat::Json, 0);
     for (key, value) in &saved {
         set_env_var(key, value.as_deref());
@@ -481,11 +461,9 @@ fn http_import_installs_the_external_adapters_of_the_prebuilt_stdlib() {
     ] {
         assert!(installs.contains(adapter), "{adapter}: {installs:?}");
     }
+    // The wrappers are in the stdlib archive: no other one joins the link.
     assert!(
-        libs.well_known_libs.iter().any(|p| p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.contains("perry_ext_http"))),
+        libs.well_known_libs.is_empty(),
         "{:?}",
         libs.well_known_libs
     );
@@ -629,13 +607,7 @@ fn codegen_install_symbols_match_the_linked_wrappers() {
     let dir = tempfile::tempdir().expect("tempdir");
     for module in modules {
         let binding = super::super::well_known::lookup_well_known(module).expect("binding");
-        let lib = dir
-            .path()
-            .join(super::super::well_known::ext_staticlib_filename(
-                &binding.lib,
-                rust_target_triple(None),
-            ));
-        std::fs::write(&lib, b"!<arch>\n").expect("write fake archive");
+        assert!(binding.in_stdlib_archive(), "{module}");
     }
     set_env_var("PERRY_LIB_DIR", dir.path().to_str());
     set_env_var("PERRY_RUNTIME_DIR", None);
@@ -657,28 +629,17 @@ fn codegen_install_symbols_match_the_linked_wrappers() {
             }
             let routing = &ctx.native_routing;
             let routed = routed_modules(&ctx);
-            // The linker's wrapper archives, by lib stem.
-            let linked: std::collections::BTreeSet<String> = if no_auto {
-                resolve_prebuilt_ext_libs(&routed, None, OutputFormat::Json)
-                    .iter()
-                    .map(|p| {
-                        let name = p.file_name().unwrap().to_str().unwrap();
-                        name.trim_start_matches("lib")
-                            .trim_end_matches(".a")
-                            .to_string()
-                    })
-                    .collect()
-            } else {
-                routed
-                    .iter()
-                    .map(|m| {
-                        super::super::well_known::lookup_well_known(m)
-                            .unwrap()
-                            .lib
-                            .clone()
-                    })
-                    .collect()
-            };
+            // The wrappers the program links, by lib stem: all of these are in
+            // the stdlib archive, which every routed program links.
+            let linked: std::collections::BTreeSet<String> = routed
+                .iter()
+                .map(|m| {
+                    super::super::well_known::lookup_well_known(m)
+                        .unwrap()
+                        .lib
+                        .clone()
+                })
+                .collect();
             let lib_of = |m: &str| {
                 super::super::well_known::lookup_well_known(m)
                     .unwrap()
@@ -754,7 +715,7 @@ fn missing_http_archive_explains_installed_and_source_options() {
     assert!(message.contains("installed Perry"), "{message}");
     assert!(message.contains("matching extension archive"), "{message}");
     assert!(
-        message.contains("cargo build --release -p perry-ext-http"),
+        message.contains("cargo build --release -p perry-stdlib-static"),
         "{message}"
     );
 }
@@ -879,6 +840,11 @@ fn default_members_match_the_build_perry_alias() {
     let bindings: toml::Table = bindings.parse().expect("bindings");
     let bindings = bindings["bindings"].as_table().expect("[bindings]");
     for binding in bindings.values() {
+        // A wrapper in the stdlib archive is built as perry-stdlib-static's
+        // dependency (`each_wrapper_is_linked_from_one_archive`).
+        if binding.get("archive").is_some() {
+            continue;
+        }
         if let Some(krate) = binding.get("crate").and_then(|c| c.as_str()) {
             assert!(
                 members.contains(krate),

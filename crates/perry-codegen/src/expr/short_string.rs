@@ -115,6 +115,33 @@ pub(crate) fn inline_literal(e: &Expr, s: &str) -> Option<String> {
     Some(crate::nanbox::double_literal(f64::from_bits(bits)))
 }
 
+/// The inline string of literal text `s` when it fits (ASCII, at most five
+/// bytes): the one representation of a short ASCII string
+/// (`JSValue::string_value` in the runtime gives produced strings the same).
+pub(crate) fn canonical_literal(s: &str) -> Option<String> {
+    if !enabled() || s.len() as u64 > MAX_LEN || !s.is_ascii() {
+        return None;
+    }
+    let mut bits = SHORT_STRING_TAG | ((s.len() as u64) << LEN_SHIFT);
+    for (i, b) in s.bytes().enumerate() {
+        bits |= u64::from(b) << (i * 8);
+    }
+    Some(crate::nanbox::double_literal(f64::from_bits(bits)))
+}
+
+/// The raw `StringHeader*` of the pool's heap string of literal `s` (the
+/// property atom of the text), for the helpers that take a header. The value
+/// of a short ASCII literal is its inline string ([`canonical_literal`]);
+/// the pool string is the same text.
+pub(crate) fn literal_pool_handle(ctx: &mut FnCtx<'_>, s: &str) -> String {
+    let idx = ctx.strings.intern(s);
+    let handle_global = format!("@{}", ctx.strings.entry(idx).handle_global);
+    let blk = ctx.block();
+    let boxed = blk.load(DOUBLE, &handle_global);
+    let bits = blk.bitcast_double_to_i64(&boxed);
+    blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64)
+}
+
 /// The receiver of `e` when `e` is `recv.charAt(..)`.
 fn char_at_receiver(e: &Expr) -> Option<&Expr> {
     let (Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }) = e else {

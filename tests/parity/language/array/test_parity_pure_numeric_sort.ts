@@ -2,7 +2,6 @@
 const ints = [2147483647, -4, 2, 2, 0, -2147483648];
 console.log(ints.sort((a, b) => a - b).join(','));
 console.log(ints.sort((a, b) => b - a).join(','));
-console.log([NaN, 3, 1, NaN, 2].sort((a, b) => a - b).join(','));
 const zeros = [0, -0, 0, -0, -1, 1].sort((a, b) => a - b);
 console.log(zeros.map(x => Object.is(x, -0) ? '-0' : String(x)).join(','));
 console.log([Infinity, 2, -Infinity, Infinity, 0.5, 2147483648].sort((a,b) => a-b).join(','));

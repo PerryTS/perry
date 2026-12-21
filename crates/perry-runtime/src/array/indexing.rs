@@ -582,7 +582,7 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     unsafe {
         // #11875: the floor is the handle band, not one page. A Proxy held in
         // a `T[]` binding (`sum(new Proxy(arr, {}))`) arrives as a masked
-        // proxy id in `[PROXY_ID_BAND_START, HANDLE_BAND_MAX)`, which the old
+        // proxy id in the handle band, which the old
         // `GC_HEADER_SIZE + 0x1000` floor let through to a header read from
         // unmapped memory (SIGSEGV). Still a single compare.
         if crate::value::addr_class::is_above_handle_band(raw_ptr as usize) {
@@ -1220,6 +1220,9 @@ pub(crate) unsafe fn try_strict_dense_number_store(
     {
         return None;
     }
+    // An UNKNOWN (tag-scanned) layout may hold a pointer in this slot: log the
+    // word the store drops (SATB) while a cycle marks; one byte load otherwise.
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(POINTER_FREE): a number never holds a heap pointer, and
     // the receiver's layout was proved pointer-free or tag-scanned above.
     ptr::write(slot, store_bits);

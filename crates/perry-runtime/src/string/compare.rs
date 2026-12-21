@@ -1566,7 +1566,7 @@ mod search_value_moving_roots_tests {
 
     fn object_string(value: f64) -> String {
         let result = js_string_search_value_to_string(value, 0);
-        string_as_str(result).to_owned()
+        string_as_str(result).into_owned()
     }
 
     #[test]

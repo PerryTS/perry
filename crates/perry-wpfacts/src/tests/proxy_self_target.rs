@@ -73,3 +73,31 @@ console.log(new C().x);
 "#,
     );
 }
+
+/// A subclass whose heritage may be a Proxy of a bound function of itself:
+/// the field it reads may hold a function, a bound function of the field's
+/// values, a Proxy of them with a construct trap, and the subclass (the
+/// solve holds every value the field is given). Its `super()` reaches the
+/// bound parent, whose [[Construct]] reaches the Proxy, whose forward
+/// constructs the subclass with the Proxy as newTarget (rule PXNEWT) inside
+/// the constructor run of the object under construction. That object is
+/// born in the birth context of the forward's root call (`proxy_nt_inst`),
+/// which the maker walk reads (`proxy_nt_born`), never in the forward the
+/// solve minted: the recursion reaches the object it started from (the
+/// solve made a new object per level and never finished before).
+#[test]
+fn a_subclass_of_a_proxy_of_a_bound_self_reaches_its_proxy_birth_again() {
+    converges(
+        r#"
+class Vec { constructor(n?: any) {} }
+const lib: any = { Vec };
+const V = lib.Vec;
+lib.Vec = function Fake(n: any) {};
+lib.Vec = V.bind(null, 8);
+lib.Vec = new Proxy(V, { construct(t: any, args: any[]) { return { proxied: args.length }; } });
+class Sub extends V { constructor() { super(11); } }
+Object.defineProperty(lib, "Vec", { value: Sub, writable: true, configurable: true });
+console.log(typeof new V(3), JSON.stringify(new lib.Vec()));
+"#,
+    );
+}

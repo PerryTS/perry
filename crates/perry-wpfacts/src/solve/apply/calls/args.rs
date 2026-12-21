@@ -22,6 +22,12 @@ impl Model {
                 // function) (`fb_bind_run`), none per receiver.
                 let fb = self.fb_bind && !self.unit_mode;
                 for &t in toks {
+                    // R-THIS-CALLABLE: `this_to` and the instance half do
+                    // nothing with an object or a primitive's value.
+                    if !self.this_acts_on(t) {
+                        self.charge_work(1);
+                        continue;
+                    }
                     // Each receiver binds every call looked up through
                     // this node: solve work per call.
                     self.charge_work(if fb { 1 } else { calls.len() as u64 });

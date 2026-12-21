@@ -367,7 +367,128 @@ fn run_document(realm: u32, failures: &mut Vec<String>) -> Vec<usize> {
     }
     crate::gc::js_gc_register_global_root(image_word(MODULE_GLOBAL) as i64);
     crate::gc::js_gc_register_global_root(image_word(MODULE_GLOBAL) as i64);
+    reloadleak_cases(&scope);
     key_lists
+}
+
+extern "C" fn reloadleak_fn(
+    _closure: *const crate::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    0.0
+}
+
+/// RELOADLEAK1: document operations toggled by RELOADLEAK_CASES (comma list).
+fn reloadleak_cases(scope: &crate::gc::RuntimeHandleScope) {
+    let cases = std::env::var("RELOADLEAK_CASES").unwrap_or_else(|_| "bulk".to_string());
+    if std::env::var("RELOADLEAK_SABOTAGE").is_ok_and(|v| v == "1") {
+        crate::object::shapes::reloadleak_skip_facts_row_delete();
+    }
+    let on = |c: &str| cases.split(',').any(|x| x == c || x == "all");
+    let obj = |v: f64| (v.to_bits() & POINTER_MASK) as *mut crate::ObjectHeader;
+    let num = |n: f64| n;
+    let undef = f64::from_bits(TAG_UNDEFINED);
+    let skey = |s: &str| f64::from_bits(crate::value::JSValue::string_ptr(key(s) as *mut _).bits());
+    if on("sym") {
+        let sym = unsafe { crate::symbol::js_symbol_new(skey("docSym")) };
+        let o = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("before"), 1.0);
+        let _ = crate::value::js_dyn_index_set(f64::from_bits(o.get_nanbox_u64()), sym, num(2.0));
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("after"), 3.0);
+    }
+    if on("heapkey") {
+        let k = crate::string::js_string_concat(key("heap"), key("Key"));
+        let kv = f64::from_bits(crate::value::JSValue::string_ptr(k).bits());
+        let o = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
+        let _ = crate::value::js_dyn_index_set(f64::from_bits(o.get_nanbox_u64()), kv, num(1.0));
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("tail"), 3.0);
+    }
+    if on("nullproto") {
+        let o = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+        let o = scope.root_nanbox_u64(o.to_bits());
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("n1"), 1.0);
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("n2"), 2.0);
+    }
+    if on("docproto") {
+        let p = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(p.get_nanbox_u64())), key("pk"), 1.0);
+        let o = crate::object::js_object_create(f64::from_bits(p.get_nanbox_u64()));
+        let o = scope.root_nanbox_u64(o.to_bits());
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("d1"), 1.0);
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key("d2"), 2.0);
+    }
+    if on("fnprop") || on("fnsym") {
+        let c = crate::closure::js_closure_alloc(crate::fn_info!(reloadleak_fn, 0), 0);
+        let cv = scope.root_nanbox_u64(crate::value::JSValue::pointer(c as *mut u8).bits());
+        let _ = crate::value::js_dyn_index_set(f64::from_bits(cv.get_nanbox_u64()), skey("fp"), num(1.0));
+        if on("fnsym") {
+            let sym = unsafe { crate::symbol::js_symbol_new(skey("fnSym")) };
+            let _ = crate::value::js_dyn_index_set(f64::from_bits(cv.get_nanbox_u64()), sym, num(2.0));
+        }
+    }
+    if on("bulk") {
+        // RELOADLEAK2: a page-sized document mints many records: objects on
+        // a per-document prototype and plain objects with per-document keys.
+        let n: usize = std::env::var("RELOADLEAK_BULK").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let p = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
+        crate::object::js_object_set_field_by_name(obj(f64::from_bits(p.get_nanbox_u64())), key("pk"), 1.0);
+        for i in 0..n {
+            let o = crate::object::js_object_create(f64::from_bits(p.get_nanbox_u64()));
+            let o = scope.root_nanbox_u64(o.to_bits());
+            crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key(&format!("b{}", i % 17)), 1.0);
+            crate::object::js_object_set_field_by_name(obj(f64::from_bits(o.get_nanbox_u64())), key(&format!("c{i}")), 2.0);
+            let q = scope.root_nanbox_u64(boxed(crate::object::js_object_alloc(0, 0)));
+            crate::object::js_object_set_field_by_name(obj(f64::from_bits(q.get_nanbox_u64())), key(&format!("d{i}")), 1.0);
+            let k = crate::string::js_string_concat(key("e"), key(&format!("{i}")));
+            let kv = f64::from_bits(crate::value::JSValue::string_ptr(k).bits());
+            let _ = crate::value::js_dyn_index_set(f64::from_bits(q.get_nanbox_u64()), kv, num(2.0));
+        }
+    }
+    let _ = undef;
+}
+
+/// RELOADLEAK1: one line per document end.
+fn reloadleak_line(realm: u32, prev: &mut Vec<(u32, u8, u64, u64, u64, u32, bool)>, reached: &HashSet<usize>) {
+    let mut by_type: std::collections::BTreeMap<u8, (usize, usize)> = Default::default();
+    for &a in reached {
+        let h = unsafe { &*((a - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader) };
+        let e = by_type.entry(h.obj_type).or_default();
+        e.0 += 1;
+        e.1 += h.size as usize;
+    }
+    eprintln!("RELOADLEAK-TYPES doc={realm} {}", by_type.iter().map(|(t, (n, b))| format!("t{t}={n}/{b}B")).collect::<Vec<_>>().join(" "));
+    let recs = crate::object::shapes::reloadleak_records();
+    let (canon, backings) = crate::object::canonical_keys::reloadleak_canon_counts();
+    let mut b = [0usize; 8];
+    for r in &recs {
+        if r.6 { b[0] += 1; continue; }
+        if r.3 != 0 { b[1] += 1; }
+        for (i, (f, _)) in crate::object::shapes::RELOADLEAK_FLAGS.iter().enumerate() {
+            if r.1 & f != 0 { b[2 + i] += 1; }
+        }
+        if r.2 >> 62 == 1 { b[6] += 1; }
+        if r.2 == u64::MAX { b[7] += 1; }
+    }
+    eprintln!(
+        "RELOADLEAK doc={realm} records={} static={} protoword={} ext={} cache={} old={} seen={} classid={} nullproto={} canon_published={canon} backings={backings} rss_kb={}",
+        recs.len(), b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], rss_kb()
+    );
+    if !prev.is_empty() {
+        let before: HashSet<u32> = prev.iter().map(|r| r.0).collect();
+        for r in recs.iter().filter(|r| !before.contains(&r.0)) {
+            eprintln!(
+                "RELOADLEAK-NEW doc={realm} id={:#x} flags={:#04x} proto_id={:#x} proto_cell={:#x} keys={:#x} n={} static={} keys_realm={}",
+                r.0, r.1, r.2, r.3, r.4, r.5, r.6, crate::gc::test_creation_realm(r.4 as usize)
+            );
+        }
+    }
+    let a = crate::object::shapes::reloadleak_facts_audit();
+    eprintln!(
+        "RELOADLEAK-FACTS doc={realm} by_facts={} occupied={} facts_ids={} facts_dead={} facts_mismatch={} ids_minted={} records={} misses={}",
+        a[0], a[5], a[1], a[2], a[3], a[4], recs.len(),
+        crate::object::shapes::RELOADLEAK_FACTS_MISSES.load(std::sync::atomic::Ordering::Relaxed)
+    );
+    *prev = recs;
 }
 
 /// The host's document end (Feather `RestoreNativeImageState`), then
@@ -455,7 +576,7 @@ fn run_child(name: &str) -> bool {
     true
 }
 
-const CYCLES: u32 = 10;
+fn cycles() -> u32 { std::env::var("RELOADLEAK_DOCS").ok().and_then(|v| v.parse().ok()).unwrap_or(10) }
 
 #[test]
 fn a_dead_document_realm_is_unreachable() {
@@ -475,7 +596,8 @@ fn a_dead_document_realm_is_unreachable() {
             let roots_before = unsafe { perry_gc_global_root_slot_count_v1() };
             let mut previous_template = 0u64;
             let mut held_at_5 = (0usize, 0usize);
-            for realm in 1..=CYCLES {
+            let mut reloadleak_prev: Vec<(u32, u8, u64, u64, u64, u32, bool)> = Vec::new();
+            for realm in 1..=cycles() {
                 let published = build_and_publish_realm(realm);
                 if published != 1 {
                     failures.push(format!("realm {realm}: publish returned {published} (R2: a sole realm publishes)"));
@@ -526,6 +648,7 @@ fn a_dead_document_realm_is_unreachable() {
                     eprintln!("REALMDROP-AFTER realm={realm} source={source} dead_payloads={count}");
                 }
                 reclaim_unreached(&after);
+                reloadleak_line(realm, &mut reloadleak_prev, &after.reached);
                 if crate::object::builtin_proto_host::host_realm_cells_bound() {
                     failures.push(format!("realm {realm} ended: thread realm cells still bound after restart (R2)"));
                 }
@@ -540,7 +663,18 @@ fn a_dead_document_realm_is_unreachable() {
                 if realm == 5 {
                     held_at_5 = held;
                 }
-                if realm == 10 && held != held_at_5 {
+                // F1 (RELOADLEAK2): the exact-facts index holds entries of
+                // live records only, so it is bounded by them: every counted
+                // bucket is an occupied row, and every id in it names a
+                // present record indexed under that bucket.
+                let facts = crate::object::shapes::reloadleak_facts_audit();
+                if facts[0] != facts[5] || facts[2] != 0 || facts[3] != 0 {
+                    failures.push(format!(
+                        "realm {realm} ended: by_facts counts {} buckets, {} occupied, {} ids without a record, {} under a stale key (F1)",
+                        facts[0], facts[5], facts[2], facts[3]
+                    ));
+                }
+                if realm == 10 && (held.0 > held_at_5.0 || held.1 > held_at_5.1) {
                     failures.push(format!(
                         "realm {realm} ended: (records, region pages) {held:?} after 10 documents, {held_at_5:?} after 5 (O1)"
                     ));

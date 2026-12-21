@@ -37,14 +37,16 @@ impl Model {
                 self.atoms[key as usize].clone(),
                 dst
             ),
-            Cons::Load { key, dst, .. } => {
+            Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } => {
                 format!("Load key={:?} dst={:?}", self.packet_key(key), dst)
             }
             Cons::OwnValues { dst, .. } => format!("OwnValues dst={:?}", dst),
             Cons::MapEntryAt { value, dst } => format!("MapEntryAt value={value} dst={dst:?}"),
+            Cons::MapKeyed { t, node, get } => format!("MapKeyed t={t} node={node:?} get={get}"),
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
             Cons::OwnDescriptor { key, fields } => format!("owndescriptor {key:?} {fields:?}"),
+            Cons::OwnDescs { map, rest, dst } => format!("owndescs {map} {rest} {dst}"),
             Cons::IndexHole => format!("IndexHole"),
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),
@@ -58,6 +60,9 @@ impl Model {
             } => format!("SameObject {left} {right} {dst} {same_binding} {primitives}"),
             Cons::GreaterThan { left, right, dst } => format!("GreaterThan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("IntegerEqual {value} {dst}"),
+            Cons::PrimEqual { lit, ne, dst } => format!("PrimEqual {lit} {ne} {dst}"),
+            Cons::PrimNoneOf { kinds, strs, dst } => format!("PrimNoneOf {kinds} {strs} {dst}"),
+            Cons::TypeofValue { dst } => format!("TypeofValue {dst}"),
             Cons::ProxyArmTarget {
                 owner,
                 index,
@@ -188,6 +193,7 @@ impl Model {
                 format!("FieldTruthy key={:?} test={} dst={:?}", key, test, dst)
             }
             Cons::Fulfil { dst } => format!("Fulfil dst={:?}", dst),
+            Cons::IterSelf { dst } => format!("IterSelf dst={:?}", dst),
             Cons::Falsy { dst } => format!("Falsy dst={:?}", dst),
             Cons::NotUndefined { dst } => format!("NotUndefined dst={:?}", dst),
             Cons::NotNull { dst } => format!("NotNull dst={:?}", dst),

@@ -1491,7 +1491,7 @@ fn element_shape_versioned_loop_fires_for_the_7771_element_binding_shape() {
     // through the generic index-get, whose runtime call handles every shape
     // the guard declines (holes, forwarding stubs, descriptors, subclasses).
     assert!(
-        ir.contains("js_array_get_f64"),
+        ir.contains("call double @perry_array_read_cold_shared("),
         "the slow clone must keep the generic element fetch"
     );
 }

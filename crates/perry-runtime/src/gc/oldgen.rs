@@ -614,11 +614,16 @@ pub(super) fn clear_malloc_mark_bits() {
     state.finish_unbounded();
 }
 
+/// The malloc sweep, newest tracked header first, in place over
+/// `MallocState::objects`. Between two steps the mutator only appends to that
+/// list or replaces an entry where it stands (`gc_realloc`), and a minor whose
+/// own malloc sweep is due drains the open cycle first (`minor_in_cycle`). So
+/// `objects[..unvisited]` is exactly what the sweep has left, and the entry a
+/// `swap_remove` moves down is one already visited or born since the start.
 struct MallocSweepCycleState {
     sweep_malloc: bool,
-    headers: Vec<*mut GcHeader>,
-    positions: crate::fast_hash::PtrHashMap<usize, usize>,
-    cursor: usize,
+    unvisited: usize,
+    visited: usize,
     freed_bytes: u64,
     /// GCCOUNT1: malloc objects this sweep freed.
     dead_objects: u64,
@@ -626,46 +631,35 @@ struct MallocSweepCycleState {
 
 impl MallocSweepCycleState {
     fn new(sweep_malloc: bool) -> Self {
-        let headers = malloc_sweep_snapshot_headers();
-        let mut positions = crate::fast_hash::PtrHashMap::with_capacity_and_hasher(
-            headers.len(),
-            crate::fast_hash::PtrHasher,
-        );
-        for (idx, &header) in headers.iter().enumerate() {
-            positions.insert(header as usize, idx);
-        }
         Self {
             sweep_malloc,
-            headers,
-            positions,
-            cursor: 0,
+            unvisited: MALLOC_STATE.with(|s| s.borrow().objects.len()),
+            visited: 0,
             freed_bytes: 0,
             dead_objects: 0,
         }
     }
 
     fn step(&mut self, budget: usize) -> bool {
-        let mut remaining = budget;
-        while remaining > 0 && self.cursor < self.headers.len() {
-            let header = self.headers[self.cursor];
-            self.cursor += 1;
-            remaining -= 1;
-            let Some(header) = self.revalidate_tracked_header(header) else {
+        let units = budget.min(self.unvisited);
+        for _ in 0..units {
+            self.unvisited -= 1;
+            self.visited += 1;
+            // A minor that could not drain this cycle sweeps the list itself.
+            let Some(header) =
+                MALLOC_STATE.with(|s| s.borrow().objects.get(self.unvisited).copied())
+            else {
                 continue;
             };
-            if self.sweep_malloc {
-                self.process_sweep_header(header);
-            } else {
-                unsafe {
+            unsafe {
+                if self.sweep_malloc && malloc_sweep_frees(header) {
+                    self.free_at(self.unvisited, header);
+                } else {
                     crate::gc::mark_state::clear_marked(header);
                 }
             }
         }
-        let done = self.cursor >= self.headers.len();
-        if done {
-            malloc_sweep_clear_snapshot_tracking();
-        }
-        done
+        self.unvisited == 0
     }
 
     fn finish_unbounded(&mut self) -> u64 {
@@ -673,84 +667,34 @@ impl MallocSweepCycleState {
         self.freed_bytes
     }
 
-    fn revalidate_tracked_header(
-        &mut self,
-        snapshot_header: *mut GcHeader,
-    ) -> Option<*mut GcHeader> {
-        let snapshot_key = snapshot_header as usize;
-        let expected_idx = self.positions.get(&snapshot_key).copied()?;
-        let Some((current_header, current_idx)) =
-            malloc_sweep_revalidate_header(snapshot_header, expected_idx)
-        else {
-            self.positions.remove(&snapshot_key);
-            return None;
-        };
-
-        if current_header != snapshot_header {
-            self.positions.remove(&snapshot_key);
-            self.positions.insert(current_header as usize, current_idx);
-        } else if current_idx != expected_idx {
-            self.positions.insert(snapshot_key, current_idx);
-        }
-        Some(current_header)
-    }
-
-    fn process_sweep_header(&mut self, header: *mut GcHeader) {
-        unsafe {
-            if !malloc_sweep_frees(header) {
-                crate::gc::mark_state::clear_marked(header);
-                return;
-            }
-
-            let total_size = (*header).size as usize;
-            let obj_type = (*header).obj_type;
-            let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
-            self.freed_bytes = self.freed_bytes.saturating_add(total_size as u64);
-            self.dead_objects += 1;
-            layout_clear_for_ptr(user_ptr as usize);
-            gc_type_finalize_unmarked_payload(obj_type, user_ptr);
-            if crate::arena::old_sweep_quarantine_enabled() {
-                crate::arena::retire_swept_object(
-                    header as usize,
-                    total_size,
-                    crate::arena::RetiredKind::Malloc,
-                );
-            } else {
-                let layout = Layout::from_size_align(total_size, 8).unwrap();
-                crate::gc::heap_generation::debug_assert_heap_change_open();
-                dealloc(header as *mut u8, layout);
-            }
-            self.remove_tracked_header(header, obj_type, total_size as u64);
-        }
-    }
-
-    fn remove_tracked_header(&mut self, header: *mut GcHeader, obj_type: u8, bytes: u64) {
-        let Some(mut idx) = self.positions.remove(&(header as usize)) else {
-            return;
-        };
+    unsafe fn free_at(&mut self, idx: usize, header: *mut GcHeader) {
+        let total_size = (*header).size as usize;
+        let obj_type = (*header).obj_type;
+        let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
+        self.freed_bytes = self.freed_bytes.saturating_add(total_size as u64);
+        self.dead_objects += 1;
+        layout_clear_for_ptr(user_ptr as usize);
+        gc_type_finalize_unmarked_payload(obj_type, user_ptr);
         MALLOC_STATE.with(|s| {
             let mut s = s.borrow_mut();
-            if idx >= s.objects.len() || s.objects[idx] != header {
-                let Some(found) = s.objects.iter().position(|&candidate| candidate == header)
-                else {
-                    return;
-                };
-                idx = found;
-            }
-
-            let registry_available = s.malloc_registry_available();
-            s.objects.swap_remove(idx);
-            if idx < s.objects.len() {
-                let moved = s.objects[idx];
-                if self.positions.contains_key(&(moved as usize)) {
-                    self.positions.insert(moved as usize, idx);
-                }
-            }
-            if registry_available {
+            let removed = s.objects.swap_remove(idx);
+            debug_assert_eq!(removed, header, "a finalizer reordered the malloc list");
+            if s.malloc_registry_available() {
                 s.set.remove(&(header as usize));
             }
-            s.record_malloc_free(obj_type, bytes);
+            s.record_malloc_free(obj_type, total_size as u64);
         });
+        if crate::arena::old_sweep_quarantine_enabled() {
+            crate::arena::retire_swept_object(
+                header as usize,
+                total_size,
+                crate::arena::RetiredKind::Malloc,
+            );
+        } else {
+            let layout = Layout::from_size_align(total_size, 8).unwrap();
+            crate::gc::heap_generation::debug_assert_heap_change_open();
+            dealloc(header as *mut u8, layout);
+        }
     }
 }
 
@@ -1443,7 +1387,9 @@ impl IncrementalSweepState {
     /// R-WORK-COUNTS-SWEEP: the units this sweep has run: malloc headers
     /// visited plus arena headers walked (the units `step` spends).
     pub(super) fn units_walked(&self) -> usize {
-        self.malloc.cursor.saturating_add(self.arena.units_walked())
+        self.malloc
+            .visited
+            .saturating_add(self.arena.units_walked())
     }
 
     /// See [`SweepBirthWindow`]. Read once the sweep is done.

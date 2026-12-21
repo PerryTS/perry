@@ -31,9 +31,9 @@ mod stdlib_guard;
 
 pub(crate) use member_tail::lower_member_tail;
 pub(crate) use native_dispatch::{
-    is_blob_getter_name, is_classic_stream_getter_name, is_classic_stream_method_name,
-    is_console_instance_method_name, is_dgram_socket_method_name, is_dns_resolver_method_name,
-    is_fetch_response_getter_name, is_headers_method_name, is_http_client_request_method_name,
+    is_classic_stream_getter_name, is_classic_stream_method_name, is_console_instance_method_name,
+    is_dgram_socket_method_name, is_dns_resolver_method_name, is_fetch_response_getter_name,
+    is_headers_method_name, is_http_client_request_method_name,
     is_http_incoming_message_method_name, is_http_incoming_message_runtime_property_name,
     is_http_server_response_method_name, is_http_server_response_runtime_property_name,
     is_native_dispatch_member, is_net_server_method_name, is_net_socket_method_name,
@@ -44,7 +44,7 @@ pub(crate) use private_guard::{
     is_class_expr_self_binding, private_storage_property, wrap_private_guard, PRIV_OP_READ,
     PRIV_OP_WRITE,
 };
-pub(crate) use process_literals::{process_allowed_node_flags_literal, process_features_literal};
+pub(crate) use process_literals::process_features_literal;
 pub(crate) use process_props::{
     is_ws_ready_state_receiver, lower_process_named_property, process_metadata_native_property,
     process_native_property, ws_ready_state_value,
@@ -538,17 +538,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             ("target_defaults".to_string(), Expr::Object(Vec::new())),
                         ]));
                     }
-                    // #1380 / #2589: process.allowedNodeEnvironmentFlags —
-                    // the Set of NODE_OPTIONS / V8 flags Node accepts from
-                    // the environment. Perry binaries are AOT and don't
-                    // honour NODE_OPTIONS-style runtime flags, but consumers
-                    // feature-detect on this being a real, non-empty `Set`
-                    // (`instanceof Set`, `.size > 0`, `.has("--no-warnings")`,
-                    // iteration), so materialise it with a Node-compatible
-                    // flag list rather than the previously-empty Set.
-                    "allowedNodeEnvironmentFlags" => {
-                        return Ok(process_allowed_node_flags_literal())
-                    }
                     "report" => {
                         return Ok(process_native_property(
                             "report",
@@ -715,9 +704,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             ("variables".to_string(), Expr::Object(Vec::new())),
                             ("target_defaults".to_string(), Expr::Object(Vec::new())),
                         ]));
-                    }
-                    "allowedNodeEnvironmentFlags" => {
-                        return Ok(process_allowed_node_flags_literal())
                     }
                     "report" => {
                         return Ok(process_native_property(
@@ -985,6 +971,36 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                         };
                         return Ok(Expr::Number(bytes));
                     }
+                }
+            }
+        }
+    }
+
+    // #1991: `ui.Key.Escape` through `import * as ui from "perry/ui"`. The const enums have no
+    // runtime value, so the member folds to its number here, as the named import's does.
+    if let (ast::Expr::Member(inner), ast::MemberProp::Ident(prop_ident)) =
+        (member.obj.as_ref(), &member.prop)
+    {
+        if let (ast::Expr::Ident(ns_ident), ast::MemberProp::Ident(enum_ident)) =
+            (inner.obj.as_ref(), &inner.prop)
+        {
+            if ctx.lookup_local(ns_ident.sym.as_ref()).is_none()
+                && matches!(
+                    ctx.lookup_native_module(ns_ident.sym.as_ref()),
+                    Some(("perry/ui", None))
+                )
+            {
+                if let Some(members) = perry_ui_model::const_enum_members(enum_ident.sym.as_ref()) {
+                    let name = prop_ident.sym.as_ref();
+                    return match members.iter().find(|m| m.name == name) {
+                        Some(m) => Ok(Expr::Number(m.value as f64)),
+                        None => crate::lower_bail!(
+                            member.span,
+                            "perry/ui.{} has no member '{}'",
+                            enum_ident.sym,
+                            name
+                        ),
+                    };
                 }
             }
         }
@@ -1258,27 +1274,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     // expando side-table (`object/handle_expando.rs`), so the
                     // value persists and reads back. Real stream methods/getters
                     // (handled by `is_stream_api_member` above) keep dispatching.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
-                } else if module_name == "blob" && !is_blob_getter_name(&property_name) {
-                    // #wall (debug `_.colors`): a Blob/File instance is a real
-                    // heap object that also carries user-assigned OWN properties
-                    // (library bookkeeping fields, `x.colors = [...]`, etc.). A
-                    // bare read of any name that is NOT a known native data
-                    // getter (`size`/`type`/`name`/`lastModified`, handled by the
-                    // generic fallback's 0-arg NativeMethodCall → FFI dispatch)
-                    // must be a plain own-property GET — NOT the invoking
-                    // fallback, which lowers to `js_native_call_method_nullsafe(
-                    // inst, "<name>", 0 args)` and *calls* the stored value (an
-                    // array → `TypeError: value is not a function`). Real Blob
-                    // *methods* (`x.text()`, `x.slice()`, `x.arrayBuffer()`)
-                    // arrive through the call-expression path, not this bare
-                    // read, so they still dispatch.
                     let object_expr = lower_expr(ctx, &member.obj)?;
                     return Ok(Expr::PropertyGet {
                         byte_end: 0,

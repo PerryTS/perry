@@ -36,7 +36,13 @@ pub(crate) fn source(m: &mut Model, call: CallId, src: NodeId) -> NodeId {
 /// SpeciesConstructor reads constructor and @@species. Construct the
 /// returned constructor with the algorithm's exact argument list, with
 /// the intrinsic result alongside it for the default/nullish case.
-fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>) {
+fn species(
+    m: &mut Model,
+    t: Tok,
+    call: CallId,
+    args: Vec<NodeId>,
+    arg_list: ArgList,
+) -> (NodeId, NodeId) {
     let recv = m.node_l("typed-exemplar");
     m.add_tok(recv, t);
     let ca = m.atom("constructor");
@@ -50,6 +56,7 @@ fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>) {
     let made = m.solver_call(
         call,
         CallSite {
+            arg_list,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -64,6 +71,7 @@ fn species(m: &mut Model, t: Tok, call: CallId, args: Vec<NodeId>) {
         },
     );
     m.cons(sp, Cons::New { call: made });
+    (ctor, sp)
 }
 
 /// `ArrayBuffer.prototype.slice` / `SharedArrayBuffer.prototype.slice`
@@ -79,7 +87,7 @@ pub(super) fn buffer_slice(m: &mut Model, t: Tok, what: &'static str, call: Call
     ret_tok(m, call, out);
     let num = m.node_l("buffer-length");
     m.add_prim(num, prim::NUM);
-    species(m, t, call, vec![num]);
+    species(m, t, call, vec![num], ArgList::Complete);
 }
 
 /// `Buffer.prototype.subarray` / `slice` (Node; the runtime's
@@ -100,6 +108,7 @@ pub(super) fn buffer_view(m: &mut Model, t: Tok, call: CallId) {
     let recv = m.node_l("buffer-receiver");
     m.add_tok(recv, t);
     let view = site_view(m, call, "Buffer");
+    note_view(m, view, false, t);
     let fa = m.field_any(view);
     m.add_prim(fa, prim::NUM);
     ret_tok(m, call, view);
@@ -132,6 +141,19 @@ fn same_memory(m: &mut Model, call: CallId, recv: NodeId) -> Tok {
         },
     );
     typed_result(m, call, out)
+}
+
+/// R-TA-VIEW (`Model::ta_views`): `view` was made over the memory of
+/// receiver token `src`; `keeps_kind` for a `subarray` view.
+pub(super) fn note_view(m: &mut Model, view: Tok, keeps_kind: bool, src: Tok) {
+    let TokKind::Obj(tm, _) = m.toks[view as usize] else {
+        return;
+    };
+    let e = m.ta_views.entry(tm).or_insert((keeps_kind, Vec::new()));
+    e.0 &= keeps_kind;
+    if !e.1.contains(&src) {
+        e.1.push(src);
+    }
 }
 
 fn typed_result(m: &mut Model, call: CallId, out: Tok) -> Tok {
@@ -176,18 +198,28 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 "at" => ret_prim(m, call, prim::NUM | prim::BIGINT | prim::UNDEF),
                 "copyWithin" | "fill" => ret_tok(m, call, t),
                 "with" => {
-                    fresh(m, call);
-                } // SameType, no species.
+                    // SameType, no species (R-TA-SLICE-OWNER).
+                    let out = fresh(m, call);
+                    crate::ta_slice::record(m, out, t, None);
+                }
                 "slice" => {
-                    fresh(m, call);
-                    species(m, t, call, vec![num]);
+                    let out = fresh(m, call);
+                    let sp = if m.ta_slice_sabotage {
+                        None
+                    } else {
+                        Some(species(m, t, call, vec![num], ArgList::Complete))
+                    };
+                    crate::ta_slice::record(m, out, t, sp);
                 }
                 _ => {
                     let out = same_memory(m, call, recv);
+                    note_view(m, out, true, t);
                     m.cons(recv, Cons::ShareBuffer { ta: out });
                     // Internal [[ViewedArrayBuffer]], offset and length:
                     // represented by the same shared owner token.
-                    species(m, t, call, vec![recv, num, num]);
+                    // A length-tracking view can omit length.
+                    let sp = species(m, t, call, vec![recv, num, num], ArgList::Projected);
+                    crate::ta_slice::note_view_species(m, out, sp);
                 }
             }
         }
@@ -222,7 +254,14 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
         "forEach" | "map" | "filter" | "some" | "every" | "find" | "findLast" | "findIndex"
         | "findLastIndex" => {
             if let Some(&cb) = c.arg(0) {
-                let r = cb_call(m, call, cb, this_arg(), vec![elem, num, recv]);
+                let r = cb_call(
+                    m,
+                    call,
+                    cb,
+                    this_arg(),
+                    vec![elem, num, recv],
+                    ArgList::Complete,
+                );
                 if name == "map" {
                     to_prim(m, r, "typed-array map result ToNumber/ToBigInt");
                 }
@@ -231,7 +270,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
             match name {
                 "map" | "filter" => {
                     fresh(m, call);
-                    species(m, t, call, vec![num]);
+                    species(m, t, call, vec![num], ArgList::Complete);
                 }
                 "forEach" => ret_prim(m, call, prim::UNDEF),
                 "some" | "every" => ret_prim(m, call, prim::BOOL),
@@ -246,14 +285,28 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 m.edge(init, acc);
             }
             if let Some(&cb) = c.arg(0) {
-                let r = cb_call(m, call, cb, ThisArg::Undef, vec![acc, elem, num, recv]);
+                let r = cb_call(
+                    m,
+                    call,
+                    cb,
+                    ThisArg::Undef,
+                    vec![acc, elem, num, recv],
+                    ArgList::Complete,
+                );
                 m.edge(r, acc);
             }
             m.edge(acc, c.ret); // No coercion or escape of the accumulator.
         }
         "sort" | "toSorted" => {
             if let Some(&cb) = c.arg(0) {
-                let r = cb_call(m, call, cb, ThisArg::Undef, vec![elem, elem]);
+                let r = cb_call(
+                    m,
+                    call,
+                    cb,
+                    ThisArg::Undef,
+                    vec![elem, elem],
+                    ArgList::Complete,
+                );
                 to_prim(m, r, "typed-array comparator result ToNumber");
             }
             if name == "sort" {
@@ -279,12 +332,15 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
             // their dictionary reads; replacements run through lookup.
             let a = m.atom("toLocaleString");
             let nested = m.calls.len() as CallId;
+            // The patched primitive path in native_call_method/typed_array.rs
+            // calls with argc zero. Keep the locale projection open.
             let r = m.node_l("typed-locale-result");
             let _nested = m.chain_call(
                 call,
                 0,
                 elem,
                 CallSite {
+                    arg_list: crate::model::ArgList::Projected,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,
@@ -319,6 +375,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 0,
                 recv,
                 CallSite {
+                    arg_list: crate::model::ArgList::Complete,
                     ordered_spreads: Vec::new(),
                     first_arg_fixed: false,
                     spread_pos: None,

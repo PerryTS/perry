@@ -46,7 +46,7 @@ def make_repo(tmp: Path) -> Path:
 
 def write(path: Path, text: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -681,24 +681,17 @@ class SourcePatterns(Repo):
 
 
 class ArchivePreflight(Repo):
-    def test_no_auto_archive_guard_follows_case_basename(self):
-        stem = "test_gap_11301_namespace_member_values"
-        locations = [
-            (stem, f"tests/fixtures/programs/{stem}.ts"),
-            (f"typescript/namespace/{stem}", f"tests/parity/typescript/namespace/{stem}.cts"),
-            (f"node-suite/globals/{stem}", f"tests/parity/node-suite/globals/{stem}.ts"),
-            ("node-suite/http/test_regular", "tests/parity/node-suite/http/test_regular.ts"),
-        ]
-        for cid, relative in locations:
-            path = write(self.root / relative)
-            with self.subTest(case_id=cid):
-                with self.assertRaises(parity.HarnessError) as error:
-                    parity.check_toolchain(self.root, "fast", [(cid, path)])
-                for stem in ("perry_ext_http", "perry_ext_net", "perry_ext_ws"):
-                    self.assertIn(stem, str(error.exception))
+    def test_a_missing_archive_is_named(self):
+        (self.root / "rt/libperry_stdlib.a").unlink()
+        path = write(self.root / "tests/parity/test_gap_x.ts", 'import * as http from "node:http";\n')
+        with self.assertRaises(parity.HarnessError) as error:
+            parity.check_toolchain(self.root, "fast", [("test_gap_x", path)])
+        self.assertIn("libperry_stdlib.a", str(error.exception))
+        self.assertIn("-p perry-stdlib-static", str(error.exception))
 
-    def test_regular_archive_requirements_stay_unchanged(self):
+    def test_every_subject_needs_only_the_runtime_and_stdlib_archives(self):
         for cid, relative in [
+                ("node-suite/http/test_regular", "tests/parity/node-suite/http/test_regular.ts"),
                 ("test_regular", "tests/fixtures/programs/test_regular.ts"),
                 ("language/object/test_regular", "tests/parity/language/object/test_regular.ts"),
                 ("node-suite/crypto/test_regular", "tests/parity/node-suite/crypto/test_regular.ts")]:
@@ -710,34 +703,29 @@ class ArchivePreflight(Repo):
 
 class Lanes(unittest.TestCase):
     def test_port_and_timing_cases_run_serially(self):
-        self.assertTrue(parity.runs_serially("node-suite/timers/a", "", "fast"))
-        self.assertTrue(parity.runs_serially("test_gap_x", 'import net from "node:net";', "fast"))
-        self.assertFalse(parity.runs_serially("test_gap_x", "console.log(1);", "fast"))
+        self.assertTrue(parity.runs_serially("node-suite/timers/a", ""))
+        self.assertTrue(parity.runs_serially("test_gap_x", 'import net from "node:net";'))
+        self.assertFalse(parity.runs_serially("test_gap_x", "console.log(1);"))
         # Streams bind no port and spawn nothing; their verdicts hold under load.
         stream = 'import { Readable } from "node:stream";'
-        self.assertFalse(parity.runs_serially("node-suite/stream/a", stream, "fast"))
-        self.assertFalse(parity.runs_serially("node-suite/console/a", stream, "fast"))
+        self.assertFalse(parity.runs_serially("node-suite/stream/a", stream))
+        self.assertFalse(parity.runs_serially("node-suite/console/a", stream))
         # Instrumentation modules bind no port either; async_hooks follows
         # fs.watch, whose timeout a loaded machine trips, so it stays serial.
         for module in ("perf_hooks", "diagnostics_channel", "v8", "trace_events"):
-            self.assertFalse(parity.runs_serially(f"node-suite/{module}/a", "", "fast"), module)
-        self.assertTrue(parity.runs_serially("node-suite/async_hooks/a", "", "fast"))
+            self.assertFalse(parity.runs_serially(f"node-suite/{module}/a", ""), module)
+        self.assertTrue(parity.runs_serially("node-suite/async_hooks/a", ""))
 
-    def test_fast_mode_ext_routed_cases_run_serially(self):
-        zlib = 'import zlib from "node:zlib";'
-        self.assertTrue(parity.runs_serially("test_gap_x", zlib, "fast"))
-        self.assertFalse(parity.runs_serially("test_gap_x", zlib, "auto"))
-        self.assertFalse(parity.runs_serially("node-suite/zlib/a", zlib, "fast"))
+    def test_only_a_module_that_binds_a_port_is_serial(self):
+        self.assertTrue(parity.runs_serially("test_gap_x", 'import { WebSocketServer } from "ws";'))
+        self.assertFalse(parity.runs_serially("test_gap_x", 'import zlib from "node:zlib";'))
 
-    def test_only_an_auto_optimize_compile_waits_for_the_serial_lane(self):
-        zlib = 'import zlib from "node:zlib";'
-        self.assertTrue(parity.compiles_ahead("node-suite/timers/a", "", "fast"))
-        self.assertTrue(parity.compiles_ahead("test_gap_x", 'import net from "node:net";', "auto"))
-        self.assertFalse(parity.compiles_ahead("test_gap_x", zlib, "fast"))
-        # The ahead rule follows the auto-optimize rule a compile uses.
+    def test_only_auto_mode_rebuilds_a_runtime(self):
         forced = sorted(parity.FORCE_NO_AUTO)[0]
-        self.assertTrue(parity.compiles_ahead(forced, 'import http from "node:http";', "fast"))
-        self.assertTrue(parity.compiles_ahead("test_gap_x", zlib, "web"))
+        self.assertTrue(parity.auto_optimizes("test_gap_x", "auto"))
+        self.assertFalse(parity.auto_optimizes(f"node-suite/http/{forced}", "auto"))
+        for mode in ("fast", "web", "web-legacy"):
+            self.assertFalse(parity.auto_optimizes("test_gap_x", mode), mode)
 
 
 class SerialLane(Repo):
@@ -745,8 +733,6 @@ class SerialLane(Repo):
         for name in ("test_a", "test_b", "test_c"):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts",
                   'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
-        write(self.root / "tests/fixtures/programs/test_z.ts",
-              'import "node:zlib";\n// node-out: hi\n// perry-out: hi\n')
         steps, real = [], parity.run
 
         def logged(cmd, timeout, cwd, env, out_path):
@@ -757,11 +743,24 @@ class SerialLane(Repo):
             code, data = self.run_cli("--unpinned-oracle")
         self.assertEqual(code, 0)
         self.assertEqual(set(self.statuses(data).values()), {"pass"})
-        # Three compiles ahead, then node and the binary per case; the
-        # auto-optimize case keeps its compile between its own two runs.
+        # Three compiles ahead, then node and the binary per case.
         self.assertEqual(steps[:3], ["compile"] * 3)
-        self.assertEqual(steps[3:9], ["node", "perry"] * 3)
-        self.assertEqual(steps[9:], ["node", "compile", "perry"])
+        self.assertEqual(steps[3:], ["node", "perry"] * 3)
+
+    def test_packages_compiled_from_source_start_each_lane(self):
+        for cid in ("language/a/test_a", "npm/b/test_b"):
+            write(self.root / "tests/parity" / f"{cid}.ts",
+                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
+        ran, real = [], parity.run_case
+
+        def logged(ctx, cid, *rest):
+            ran.append(cid)
+            return real(ctx, cid, *rest)
+
+        with mock.patch.object(parity, "run_case", logged):
+            code, _ = self.run_cli("--unpinned-oracle")
+        self.assertEqual(code, 0)
+        self.assertEqual(ran, ["npm/b/test_b", "language/a/test_a"])
 
     def test_a_failed_ahead_compile_leaves_no_work_directory(self):
         for name in ("test_a", "test_b", "test_c"):
@@ -824,17 +823,12 @@ class Companions(unittest.TestCase):
 
 
 class CompileBudget(unittest.TestCase):
-    """An auto-optimize compile may rebuild the runtime, so it gets the toolchain budget."""
-
     def test_budget_per_compile_kind(self):
         plain, toolchain, ordinary = "console.log(1);", parity.TOOLCHAIN_TIMEOUT, parity.COMPILE_TIMEOUT
-        forced = sorted(parity.FORCE_NO_AUTO)[0]
-        self.assertEqual(parity.compile_budget("test_gap_x", plain, auto=True, ext_routed=False), toolchain)
-        self.assertEqual(parity.compile_budget("test_gap_x", plain, auto=False, ext_routed=False), ordinary)
-        self.assertEqual(parity.compile_budget("test_gap_x", "new WebAssembly.Module(b);",
-                                               auto=False, ext_routed=False), toolchain)
-        self.assertEqual(parity.compile_budget(forced, plain, auto=False, ext_routed=True), toolchain)
-        self.assertEqual(parity.compile_budget(forced, plain, auto=False, ext_routed=False), ordinary)
+        self.assertEqual(parity.compile_budget(plain, auto=True), toolchain)
+        self.assertEqual(parity.compile_budget(plain, auto=False), ordinary)
+        self.assertEqual(parity.compile_budget("new WebAssembly.Module(b);", auto=False), toolchain)
+        self.assertEqual(parity.compile_budget('import net from "node:net";', auto=False), toolchain)
 
 
 @unittest.skipIf(os.name == "nt" or not Path("/bin/dash").exists(), "needs a POSIX host with dash")
@@ -865,18 +859,11 @@ class ReviewFixes(Repo):
             self.assertEqual(parity.main(["accept", str(path)], root=self.root), 2)
         self.assertFalse((self.root / "tests/parity/snapshots").exists())
 
-    def test_fast_preflight_needs_ext_archives_for_forced_no_auto_cases(self):
-        name = sorted(parity.FORCE_NO_AUTO)[0]
-        case = self.root / "tests/fixtures/programs" / f"{name}.ts"
-        write(case, 'import http from "node:http";\n')
-        with self.assertRaises(parity.HarnessError):
-            parity.check_toolchain(self.root, "fast", [(name, case)])
-
     def test_submodule_imports_and_nested_node_suite_cases_run_serially(self):
         self.assertTrue(parity.runs_serially(
-            "test_gap_x", 'import { setTimeout } from "node:timers/promises";', "auto"))
+            "test_gap_x", 'import { setTimeout } from "node:timers/promises";'))
         self.assertTrue(parity.runs_serially(
-            "node-suite/process/ipc/child", 'import { fork } from "node:child_process";', "auto"))
+            "node-suite/process/ipc/child", 'import { fork } from "node:child_process";'))
 
     @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
     def test_fork_cap_headroom_scales_with_workers(self):
@@ -885,6 +872,56 @@ class ReviewFixes(Repo):
             caps = [int(re.search(r"ulimit -u (\d+)", parity.process_budget(jobs)[2]).group(1))
                     for jobs in (1, 4)]
         self.assertEqual(caps, [10 + 50, 10 + 200])
+
+    def test_snapshot_and_report_always_write_lf_and_utf8_expected(self):
+        snap = self.root / "tests/parity/snapshots/windows-fast/test-files.json"
+        parity.write_snapshot(snap, {"test_a": {"status": "parity_fail", "issue": None,
+                                                "added": "2026-12-10", "category": "untriaged", "reason": ""}})
+        self.assertNotIn(b"\r\n", snap.read_bytes())
+        report = self.root / "report.json"
+        parity.write_report(report, "windows", "fast", "v1.0.0", False, {"test_a": "parity_fail"})
+        self.assertNotIn(b"\r\n", report.read_bytes())
+        write(self.root / "tests/fixtures/programs/test_utf8.ts", "// perry-out: ✔ ok → done\n")
+        (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected/test_utf8.txt").write_text("✔ ok → done\n", encoding="utf-8")
+        code, data = self.run_cli("test-files")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(data), {"test_utf8": "pass"})
+
+    def test_every_text_read_and_write_names_utf8_and_lf(self):
+        # The host's locale encoding and os.linesep decide any unnamed choice,
+        # which on Windows is cp1252 and CRLF; asserting the arguments holds on every host.
+        write(self.root / "tests/fixtures/programs/test_a.ts", "// perry-out: ok\n")
+        (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected/test_a.txt").write_text("ok\n", encoding="utf-8")
+        (self.root / "tests/parity/expected-exit").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected-exit/test_a.txt").write_text("0\n", encoding="utf-8")
+        calls = []
+        real_read, real_write = Path.read_text, Path.write_text
+
+        def read_text(path, *args, **kwargs):
+            calls.append(("read", path.name, kwargs))
+            return real_read(path, *args, **kwargs)
+
+        def write_text(path, *args, **kwargs):
+            calls.append(("write", path.name, kwargs))
+            return real_write(path, *args, **kwargs)
+
+        report = self.root / "report.json"
+        with mock.patch.object(Path, "read_text", read_text), \
+                mock.patch.object(Path, "write_text", write_text), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            code = parity.main(["run", "--mode", "fast", "--jobs", "1", "--update",
+                                "--report", str(report), "test-files"], root=self.root)
+            parity.write_snapshot(self.root / "snap.json", {})
+        self.assertEqual(code, 0)
+        names = {name for _, name, _ in calls}
+        self.assertEqual(sum(1 for _, name, _ in calls if name == "test_a.txt"), 2)
+        self.assertTrue({".node-version", "report.json", "snap.json"} <= names, names)
+        for op, name, kwargs in calls:
+            self.assertEqual(kwargs.get("encoding"), "utf-8", (op, name))
+            if op == "write":
+                self.assertEqual(kwargs.get("newline"), "\n", (op, name))
 
 
 class UnifiedProfile(unittest.TestCase):

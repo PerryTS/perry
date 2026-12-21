@@ -85,8 +85,14 @@ http-client = ["web-fetch"]
 # adds `streams-brotli` when the HIR references `CompressionStream` or
 # `DecompressionStream` (the format is a runtime string, so it cannot key on
 # the literal "brotli"), and on deferred dynamic code.
+# `streams-compression` is the install that registers the by-value
+# constructors (`const C = CompressionStream; new C(fmt)`) with the runtime.
+# Those reach the codec match, so they are installed only with
+# `streams-brotli`, never with `bundled-streams` alone: a prebuilt archive
+# compiles every codec and the linker keeps whatever an install references.
 bundled-streams = ["dep:flate2"]
-streams-brotli = ["bundled-streams", "dep:brotli"]
+streams-compression = ["bundled-streams"]
+streams-brotli = ["streams-compression", "dep:brotli"]
 
 # WebSocket — the global `WebSocket` client is served only by perry-ext-ws
 # (on turnloop; npm `ws` compiles from source). perry-stdlib's bundled `ws`
@@ -185,6 +191,7 @@ external-tls-server = [
 # is deliberately retained through the flip (Refs #643).
 database = ["database-sqlite"]
 database-sqlite = ["dep:rusqlite"]
+sqlite-owner-bench = ["database-sqlite"]
 
 # Crypto (sha256, md5, bcrypt, jwt, etc.)
 # Implies `async-bridge` (the tokio-free promise pump) because bcrypt/argon2
@@ -198,7 +205,7 @@ database-sqlite = ["dep:rusqlite"]
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
 bundled-argon2 = ["dep:argon2", "async-bridge"]
 
@@ -339,6 +346,8 @@ sha3-utils = { version = "0.5", optional = true }
 md-5 = { version = "0.11", optional = true }
 perry-hex = { workspace = true, optional = true }
 hmac = { version = "0.13", optional = true }
+# Clears native copies of key material on drop (#15740); already in the graph via RustCrypto.
+zeroize = { version = "1.9", optional = true }
 p256 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
 p384 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
 p521 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem", "ecdsa", "ecdh"] }
@@ -419,7 +428,7 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10): these tests
 # link the runtime without a compiled program.
-perry-runtime = { workspace = true, features = ["test-layout-descriptors"] }
+perry-runtime = { workspace = true, features = ["test-layout-descriptors", "declaration-guard"] }
 # Property tests for the container FFI bridge (gated behind `container` feature
 # at the test-file level via `#[cfg(feature = "container")]`).
 proptest = "1"

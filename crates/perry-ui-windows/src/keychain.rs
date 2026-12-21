@@ -1,17 +1,27 @@
-//! Keychain — DPAPI-encrypted key-value store in %APPDATA%/Perry/<exe name>/keychain.dat (Win32)
-//! Delegates to the existing keychain implementation in system.rs.
+//! Secrets, in `%APPDATA%\Perry\<program>\keychain.dat`, protected by DPAPI.
 
-/// Save a value to the keychain.
-pub fn save(key_ptr: *const u8, value_ptr: *const u8) {
-    crate::system::keychain_save(key_ptr, value_ptr);
+use perry_ui::storage::{Cipher, FileStore};
+use std::cell::RefCell;
+
+thread_local! {
+    static KEYCHAIN: RefCell<FileStore> = RefCell::new({
+        let (shared, own) = crate::storage::folders();
+        let cipher = Cipher {
+            seal: crate::dpapi::protect,
+            open: crate::dpapi::unprotect,
+        };
+        FileStore::open(own.join("keychain.dat"), &shared.join("keychain"), cipher)
+    });
 }
 
-/// Get a value from the keychain. Returns NaN-boxed string or TAG_UNDEFINED.
-pub fn get(key_ptr: *const u8) -> f64 {
-    crate::system::keychain_get(key_ptr)
+pub fn save(key: &str, value: &str) {
+    KEYCHAIN.with_borrow_mut(|keychain| keychain.set(key, value.to_string()));
 }
 
-/// Delete a value from the keychain.
-pub fn delete(key_ptr: *const u8) {
-    crate::system::keychain_delete(key_ptr);
+pub fn get(key: &str) -> Option<String> {
+    KEYCHAIN.with_borrow(|keychain| keychain.get(key).map(str::to_string))
+}
+
+pub fn delete(key: &str) {
+    KEYCHAIN.with_borrow_mut(|keychain| keychain.remove(key));
 }

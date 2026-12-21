@@ -117,8 +117,8 @@ pub use jsvalue::{
     alloc_null_proto_object, alloc_object, alloc_set, build_object_shape, js_array_alloc,
     js_array_get, js_array_length, js_array_push, js_array_set, js_object_alloc_with_shape,
     js_object_get_field, js_object_live_slot_count, js_object_set_field, object_field_by_name,
-    object_record_field, object_record_set, set_add, set_delete, string_arg_ptr, JsValue,
-    SHORT_STRING_MAX_LEN,
+    object_record_field, object_record_set, optional_number, set_add, set_delete, string_arg_ptr,
+    JsValue, SHORT_STRING_MAX_LEN,
 };
 
 mod closure;
@@ -413,7 +413,10 @@ mod tests {
 }
 
 /// Class ids shared by runtime and binding crates.
-pub use perry_abi::{native_class_ids, RECEIVER_HANDLE_FLOOR};
+pub use perry_abi::{
+    native_class_ids, RECEIVER_HANDLE_FLOOR, UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START,
+    UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+};
 
 mod native_handle_record;
 pub use native_handle_record::{NativePayloadCell, NativePropertyBag, PayloadRemoval};

@@ -1029,6 +1029,23 @@ pub(super) fn emit_module_artifacts(
         let sym = crate::symbol_names::closure(&module_prefix, func_id);
         user_fn_display_names.push((sym, display.clone()));
     }
+    // R-CLOSURE-SIG: a typed closure's body is `C$sig` (every direct typed
+    // call enters it, its boxed entry tail-calls it), so a return address in
+    // it is the closure's frame.
+    {
+        let known: std::collections::HashSet<String> = user_fn_display_names
+            .iter()
+            .map(|(s, _)| s.clone())
+            .collect();
+        let sig_frames: Vec<(String, String)> = user_fn_display_names
+            .iter()
+            .filter_map(|(sym, display)| {
+                let sig = super::signature_entry::closure_sig_name(sym);
+                (!known.contains(&sig) && llmod.has_function(&sig)).then(|| (sig, display.clone()))
+            })
+            .collect();
+        user_fn_display_names.extend(sig_frames);
+    }
 
     // #4101 + #9468: collecting retained function source text lives in
     // `artifact_source_text::collect_user_fn_source` (split out for the file cap).

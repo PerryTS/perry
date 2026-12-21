@@ -607,7 +607,10 @@ pub(crate) fn delete_dynamic_value(obj_value: f64, key: f64) -> i32 {
 /// or a shared keys edge declines to the ordinary path. The amortized squeeze
 /// also declines so its load-bearing publication/compaction ordering remains
 /// centralized in `js_object_delete_field`.
-unsafe fn try_delete_stable_sso(obj: *mut ObjectHeader, key: JSValue) -> Option<i32> {
+pub(crate) unsafe fn try_delete_stable_sso(
+    obj: *mut ObjectHeader,
+    key: JSValue,
+) -> Option<i32> {
     if obj.is_null() || !key.is_short_string() {
         return None;
     }
@@ -632,6 +635,11 @@ unsafe fn try_delete_stable_sso(obj: *mut ObjectHeader, key: JSValue) -> Option<
 
     let shape = super::shapes::object_shape_descriptor(obj)?;
     if !shape.object_kind.is_ordinary_layout() {
+        return None;
+    }
+    // FAM-SLOT: this lane tombstones by key position and squeezes the list;
+    // an object that keeps fixed slots takes the hole through its overflow.
+    if super::layout_desc::object_keeps_fixed_slots(obj) {
         return None;
     }
     let keys = shape.keys as usize as *mut crate::ArrayHeader;

@@ -158,6 +158,10 @@ unsafe fn read_bytes<const N: usize>(buf: *const BufferHeader, offset: i64) -> [
     }
     let len = (super::store::length(buf as usize) as u32) as i64;
     if offset + (N as i64) > len {
+        // An empty view at offset zero still fits the cleared owner after detach.
+        if len == 0 && super::detach::is_detached_buffer(buf as usize) {
+            throw_dataview_detached();
+        }
         // Failure path only: a view its resizable buffer shrank past has a
         // zeroed length, and the spec's answer for it is a TypeError
         // (IsViewOutOfBounds), not the ordinary RangeError (#10873).
@@ -262,8 +266,16 @@ unsafe fn write_number(
 /// `DataView.prototype.get<Kind>(byteOffset, littleEndian?)`.
 /// `buf_f64` is the NaN-boxed DataView (BufferHeader) pointer.
 pub fn js_data_view_get(buf_f64: f64, offset_value: f64, kind: DataViewKind, little: bool) -> f64 {
+    let offset = match numeric_byte_offset(offset_value) {
+        Some(offset) => offset,
+        None => {
+            // `valueOf` can collect: the view (which does not move) stays alive.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            scope.root_nanbox_f64(buf_f64);
+            to_byte_offset(offset_value)
+        }
+    };
     let buf = unbox_buffer_ptr(buf_f64.to_bits()) as *const BufferHeader;
-    let offset = to_byte_offset(offset_value);
     unsafe {
         match kind {
             DataViewKind::Int8 => (read_bytes::<1>(buf, offset)[0] as i8) as f64,
@@ -373,12 +385,13 @@ pub fn js_data_view_set(
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let buf_handle = scope.root_nanbox_f64(buf_f64);
+    let value = scope.root_nanbox_f64(value);
     let offset = to_byte_offset(offset_value);
     if kind.is_bigint() {
         // SetViewValue for a BigInt accessor: `ToBigInt(value)` (a Number throws
         // `TypeError`) runs before the bounds check, then the raw 8 bytes are
         // stored with the requested endianness (both kinds share the bit layout).
-        let raw = to_bigint_raw_or_throw(value);
+        let raw = to_bigint_raw_or_throw(value.get_nanbox_f64());
         let b = if little {
             raw.to_le_bytes()
         } else {
@@ -388,7 +401,7 @@ pub fn js_data_view_set(
         unsafe { write_bytes(buf, offset, &b) };
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    let n = to_number(value);
+    let n = to_number(value.get_nanbox_f64());
     let buf = unbox_buffer_ptr(buf_handle.get_nanbox_f64().to_bits()) as *mut BufferHeader;
     unsafe { write_number(buf, offset, n, kind, little) };
     f64::from_bits(crate::value::TAG_UNDEFINED)

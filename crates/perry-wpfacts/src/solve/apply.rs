@@ -38,6 +38,7 @@ impl Model {
             | Cons::DeleteIdx { .. }
             | Cons::Meta { .. }
             | Cons::Load { .. }
+            | Cons::ExportsLoad { .. }
             | Cons::ProtoKey { .. }
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }
@@ -51,6 +52,7 @@ impl Model {
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::OwnDescriptor { .. }
+            | Cons::OwnDescs { .. }
             | Cons::Store { .. } => self.apply_loads(n, c, toks, prim),
             Cons::Call { .. }
             | Cons::CallThis { .. }
@@ -75,6 +77,9 @@ impl Model {
             }
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
+            | Cons::PrimEqual { .. }
+            | Cons::PrimNoneOf { .. }
+            | Cons::TypeofValue { .. }
             | Cons::SameObject { .. }
             | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
@@ -102,6 +107,7 @@ impl Model {
             | Cons::Objects { .. }
             | Cons::TypeofObject { .. }
             | Cons::Fulfil { .. }
+            | Cons::IterSelf { .. }
             | Cons::Falsy { .. }
             | Cons::TopIfAny { .. }
             | Cons::RequireSpec { .. }
@@ -165,6 +171,7 @@ impl Model {
             Cons::DefineAnyKey { .. }
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
+            | Cons::MapKeyed { .. }
             | Cons::DeleteEnum { .. }
             | Cons::DeleteSym { .. }
             | Cons::DeleteEnumWhen { .. }

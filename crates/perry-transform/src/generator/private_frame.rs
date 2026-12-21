@@ -191,6 +191,7 @@ fn closed_effects(module: &Module) -> bool {
             | Expr::AsyncStepChain { .. }
             | Expr::AsyncStepResumeNow { .. }
             | Expr::AsyncStepDeclined(..)
+            | Expr::AwaitSite { .. }
             | Expr::AsyncStepAdmitted { .. }
             | Expr::AsyncStepDone { .. }
             | Expr::IterResultSet(..)

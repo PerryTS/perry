@@ -28,6 +28,18 @@ use std::ffi::c_void;
 #[cfg(target_vendor = "apple")]
 pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> {
     crate::snap_funnel!(StackMaps);
+    loaded_sections_named(b"__perry_gcmap")
+}
+
+/// R-INLINE-FRAMES: the cold inline-chain sections (`__perry_gcinl`), read by
+/// `.stack` rendering only. Never by the collector.
+#[cfg(target_vendor = "apple")]
+pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
+    loaded_sections_named(b"__perry_gcinl").unwrap_or_default()
+}
+
+#[cfg(target_vendor = "apple")]
+fn loaded_sections_named(wanted: &[u8]) -> Result<Vec<&'static [u8]>, String> {
     use mach2::dyld::{_dyld_get_image_header, _dyld_get_image_vmaddr_slide, _dyld_image_count};
 
     const LC_SEGMENT_64: u32 = 0x19;
@@ -138,7 +150,7 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
                     for _ in 0..segment.section_count {
                         let section = std::ptr::read_unaligned(section_ptr.cast::<Section64>());
                         if fixed_name_matches(&section.segment_name, b"__PERRY_GCMAP")
-                            && fixed_name_matches(&section.section_name, b"__perry_gcmap")
+                            && fixed_name_matches(&section.section_name, wanted)
                         {
                             if let (Some(address), Ok(size)) = (
                                 (section.address as isize).checked_add(slide),
@@ -146,6 +158,7 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
                             ) {
                                 if address > 0 && size != 0 {
                                     if cfg!(perry_diagnostics)
+                                        && wanted == b"__perry_gcmap"
                                         && crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
                                     {
                                         trace_indexed_image(raw_header.cast(), own);
@@ -174,6 +187,13 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
     Ok(loaded_stack_map_section().into_iter().collect())
 }
 
+/// No inline chains on these targets: the compiler never inlines a body that
+/// can record frames for them (`closed_targets::inline_frames_supported`).
+#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
+    Vec::new()
+}
+
 /// ELF (#7173, #8075): the `.perry_gcmap` sections of every loaded image.
 ///
 /// Linker-provided `__start_`/`__stop_` symbols would need weak linkage
@@ -187,6 +207,18 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
 #[cfg(target_os = "linux")]
 pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> {
     crate::snap_funnel!(StackMaps);
+    loaded_sections_named(b".perry_gcmap")
+}
+
+/// R-INLINE-FRAMES: the cold inline-chain sections (`.perry_gcinl`), read by
+/// `.stack` rendering only. Never by the collector.
+#[cfg(target_os = "linux")]
+pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
+    loaded_sections_named(b".perry_gcinl").unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+fn loaded_sections_named(wanted: &'static [u8]) -> Result<Vec<&'static [u8]>, String> {
     use std::ffi::CStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::Path;
@@ -210,6 +242,7 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
         _p_align: u64,
     }
     struct SectionScan {
+        wanted: &'static [u8],
         sections: Vec<&'static [u8]>,
         unreadable_images: Vec<String>,
     }
@@ -271,7 +304,8 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
                 return 0;
             }
         };
-        let Some((addr, size)) = elf_section_vaddr(&table, b".perry_gcmap") else {
+        let wanted = (*data.cast::<SectionScan>()).wanted;
+        let Some((addr, size)) = elf_section_vaddr(&table, wanted) else {
             return 0;
         };
         let Some(start) = info.dlpi_addr.checked_add(addr) else {
@@ -310,6 +344,7 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
     }
 
     let mut scan = SectionScan {
+        wanted,
         sections: Vec::new(),
         unreadable_images: Vec::new(),
     };

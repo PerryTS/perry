@@ -70,7 +70,7 @@ console.log(n);"
 fn onchange1_u2_store_reaching_the_site_keeps() {
     let src = format!(
         "{CLASS}const h = new H(); const p = new E();
-if (String(Math.random()) === \"x\") p.on(() => {{ n += 2; }});
+if (process.argv[2] === \"x\") p.on(() => {{ n += 2; }});
 const k = (process.argv[2] ?? \"a\").length;
 for (let i = 0; i < k; i++) {{ h.e.fire(); p.ping(); }}
 console.log(n);"
@@ -88,7 +88,7 @@ console.log(n);"
 fn onchange1_u3_computed_store_keeps() {
     let src = format!(
         "{CLASS}const h = new H(); const p = new E();
-const key = String(Math.random()) === \"x\" ? \"cb\" : \"zz\";
+const key = process.argv[2] === \"x\" ? \"cb\" : \"zz\";
 (p as any)[key] = () => {{ n += 3; }};
 const k = (process.argv[2] ?? \"a\").length;
 for (let i = 0; i < k; i++) {{ h.e.fire(); p.ping(); }}
@@ -138,7 +138,7 @@ fn onchange3_a1_born_with_only_is_proven() {
 fn onchange3_a2_later_store_is_the_union() {
     let v = born(
         BORN,
-        "if (String(Math.random()) === \"x\") h.e.on(() => { n += 7; });",
+        "if (process.argv[2] === \"x\") h.e.on(() => { n += 7; });",
     );
     eprintln!("OC3 a2 {v:?}");
     assert!(proven(&v[0]), "{v:?}");
@@ -149,7 +149,7 @@ fn onchange3_a2_later_store_is_the_union() {
 fn onchange3_k1_mixed_keeps() {
     let v = born(
         BORN,
-        "const p = new E(); if (String(Math.random()) === \"x\") p.fire();",
+        "const p = new E(); if (process.argv[2] === \"x\") p.fire();",
     );
     eprintln!("OC3 k1 {v:?}");
     assert!(!proven(&v[0]), "{v:?}");
@@ -168,7 +168,7 @@ fn onchange3_k2_on_after_escape_keeps() {
 fn onchange3_k3_delete_keeps() {
     let v = born(
         BORN,
-        "if (String(Math.random()) === \"x\") delete (h.e as any).cb;",
+        "if (process.argv[2] === \"x\") delete (h.e as any).cb;",
     );
     eprintln!("OC3 k3 {v:?}");
     assert!(!proven(&v[0]), "{v:?}");
@@ -179,7 +179,7 @@ fn onchange3_k3_delete_keeps() {
 fn onchange3_k4_computed_store_keeps() {
     let v = born(
         BORN,
-        "const key = String(Math.random()) === \"x\" ? \"cb\" : \"zz\"; (h.e as any)[key] = process.argv[3];",
+        "const key = process.argv[2] === \"x\" ? \"cb\" : \"zz\"; (h.e as any)[key] = process.argv[3];",
     );
     eprintln!("OC3 k4 {v:?}");
     assert!(!proven(&v[0]), "{v:?}");

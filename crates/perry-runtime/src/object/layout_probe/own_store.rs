@@ -560,7 +560,7 @@ unsafe fn compiled_family_value(c: *const crate::closure::ClosureHeader, pos: u3
         // An anonymous body's `name` is the empty string (reflection's
         // precedence, as the keyed read's `info_value`).
         None if crate::builtins::function_name_is_empty(c) => f64::from_bits(
-            STRING_TAG | &crate::string::PERRY_EMPTY_STRING as *const crate::StringHeader as u64,
+            STRING_TAG | crate::object::runtime_layouts::empty_string_atom() as u64,
         ),
         None => hole(),
     }

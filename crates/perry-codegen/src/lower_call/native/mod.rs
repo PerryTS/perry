@@ -33,18 +33,20 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 // fire from children — `use super::name` (no `pub`) keeps the item
 // scoped to mod.rs only and `super::*` from siblings can't see it.
 pub(super) use super::{
-    apply_inline_style, collect_closure_introduced_ids, extract_options_fields,
-    find_outer_writes_stmt, find_thread_hazard_in_body, get_raw_string_ptr,
-    hazardous_module_global_ids, lower_fetch_native_method, lower_native_module_dispatch,
-    lower_notification_schedule, lower_perry_ui_table_call, native_module_lookup,
-    perry_audio_table_lookup, perry_i18n_table_lookup, perry_ios_table_lookup,
-    perry_media_table_lookup, perry_plugin_instance_method_lookup, perry_plugin_table_lookup,
-    perry_system_table_lookup, perry_ui_instance_method_lookup, perry_ui_table_lookup,
-    perry_updater_table_lookup, ThreadClosureHazard,
+    apply_inline_style, branch_values, collect_closure_introduced_ids, config_defined, config_or,
+    config_reads_of, config_typeof_is, extract_literal_options, find_outer_writes_stmt,
+    find_thread_hazard_in_body, get_raw_string_ptr, hazardous_module_global_ids, if_config_defined,
+    lower_fetch_native_method, lower_native_module_dispatch, lower_notification_schedule,
+    lower_perry_ui_table_call, native_module_lookup, perry_audio_table_lookup,
+    perry_i18n_table_lookup, perry_ios_table_lookup, perry_media_table_lookup,
+    perry_plugin_instance_method_lookup, perry_plugin_table_lookup, perry_system_table_lookup,
+    perry_ui_instance_method_lookup, perry_ui_table_lookup, perry_updater_table_lookup,
+    with_config_reads, ThreadClosureHazard,
 };
 
 mod box_style;
 mod perf_hooks;
+mod runtime_config;
 mod walk_entry;
 
 use box_style::apply_box_style;
@@ -122,6 +124,20 @@ fn native_language_call(
             ],
         ))
     })
+}
+
+/// The pointer to a string option of `App` or `WebView`, null when the option is absent. A short
+/// string has no address of its own, so this may allocate: call it right before the pointer is used.
+fn string_option(
+    ctx: &mut FnCtx<'_>,
+    options: &crate::rooting::RootedGroup<'_>,
+    option: Option<usize>,
+) -> Result<String> {
+    let Some(option) = option else {
+        return Ok("0".to_string());
+    };
+    let value = options.reread(ctx, option)?;
+    Ok(crate::expr::unbox_str_handle(ctx.block(), &value))
 }
 
 pub(crate) fn lower_native_method_call(

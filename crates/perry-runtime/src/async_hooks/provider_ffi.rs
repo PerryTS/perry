@@ -217,6 +217,20 @@ pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_
         return 0;
     }
     let type_name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(type_ptr, type_len));
+    if !super::hooks_active() {
+        // No `init` hook receives the resource: `resource_state::resource`
+        // makes it for the first `executionAsyncResource()` that asks.
+        let id = super::init_resource_metadata(
+            type_name,
+            f64::from_bits(crate::value::TAG_HOLE),
+            true,
+            super::execution_async_id_u64(),
+            super::resource_state::Owner::Scheduler,
+        )
+        .async_id;
+        super::resource_state::acquire_native_lease(id, super::TAG_UNDEFINED_F64);
+        return id;
+    }
     let resource = crate::object::js_object_alloc_null_proto(0, 0);
     let id = init_resource(
         type_name,
@@ -411,4 +425,26 @@ pub(crate) fn provider_enter_at(mark: usize, async_id: u64) {
     if let Err(error) = super::scopes::try_enter_resource_scope_at(mark, provider_ids(async_id)) {
         crate::exception::rethrow_caught(error);
     }
+}
+
+/// Create a provider whose whole life is one scope, and enter that scope.
+/// Without an enabled hook it gets ids only: a state cell is old from birth,
+/// so one per request would fill the old generation.
+pub(crate) unsafe fn provider_begin_at(mark: usize, type_ptr: *const u8, type_len: usize) -> u64 {
+    if super::hooks_active() {
+        let id = js_async_hooks_provider_init(type_ptr, type_len);
+        provider_enter_at(mark, id);
+        return id;
+    }
+    let ids = super::reserve_resource_ids(super::execution_async_id_u64());
+    if let Err(error) = super::scopes::try_enter_unobserved_scope_at(mark, ids) {
+        crate::exception::rethrow_caught(error);
+    }
+    ids.async_id
+}
+
+/// Leave and destroy a provider made by [`provider_begin_at`].
+pub extern "C" fn js_async_hooks_provider_end(async_id: u64) {
+    js_async_hooks_provider_leave(async_id);
+    super::destroy_scheduled(async_id);
 }

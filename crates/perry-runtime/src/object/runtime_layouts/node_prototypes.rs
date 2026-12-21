@@ -486,7 +486,11 @@ runtime_symbol_atom!(NP_SYMBOL_HTTP_SERVER_STATE, "[[HttpServerState]]", 17);
 
 runtime_symbol_atom!(NP_SYMBOL_HTTP_INCOMING_MESSAGE, "IncomingMessage", 18);
 runtime_symbol_atom!(NP_SYMBOL_HTTP_SERVER_RESPONSE, "ServerResponse", 19);
-runtime_symbol_atom!(NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS, "OptimizeEmptyRequestsOption", 20);
+runtime_symbol_atom!(
+    NP_SYMBOL_HTTP_OPTIMIZE_EMPTY_REQUESTS,
+    "OptimizeEmptyRequestsOption",
+    20
+);
 runtime_symbol_atom!(NP_SYMBOL_NET_ASYNC_ID, "async_id_symbol", 21);
 runtime_symbol_atom!(NP_SYMBOL_HTTP_UNIQUE_HEADERS, "kUniqueHeaders", 22);
 // The private keys of the internal slots of a WeakRef (ECMA-262 26.1.3) and a
@@ -507,7 +511,11 @@ runtime_symbol_atom!(NP_SYMBOL_K_EMITTING, "events.emitting", 26);
 runtime_symbol_atom!(NP_SYMBOL_DISPOSE_CAPABILITY, "[[DisposeCapability]]", 27);
 runtime_symbol_atom!(NP_SYMBOL_DISPOSABLE_STATE, "[[DisposableState]]", 28);
 runtime_symbol_atom!(NP_SYMBOL_UNDERLYING_ITERATOR, "[[UnderlyingIterator]]", 29);
-runtime_symbol_atom!(NP_SYMBOL_UNDERLYING_NEXT_METHOD, "[[UnderlyingNextMethod]]", 30);
+runtime_symbol_atom!(
+    NP_SYMBOL_UNDERLYING_NEXT_METHOD,
+    "[[UnderlyingNextMethod]]",
+    30
+);
 runtime_symbol_atom!(NP_SYMBOL_HELPER_OPERATION, "[[HelperOperation]]", 31);
 runtime_symbol_atom!(NP_SYMBOL_HELPER_ARGUMENT, "[[HelperArgument]]", 32);
 runtime_symbol_atom!(NP_SYMBOL_HELPER_COUNTER, "[[HelperCounter]]", 33);
@@ -516,10 +524,13 @@ runtime_symbol_atom!(NP_SYMBOL_INNER_ITERATOR, "[[InnerIterator]]", 35);
 runtime_symbol_atom!(NP_SYMBOL_INNER_NEXT_METHOD, "[[InnerNextMethod]]", 36);
 runtime_symbol_atom!(NP_SYMBOL_CONCAT_INDEX, "[[ConcatIndex]]", 37);
 runtime_symbol_atom!(NP_SYMBOL_TOKEN_TABLE, "[[TokenTable]]", 38);
+runtime_symbol_atom!(NP_SYMBOL_HTTP_RESPONSE_STATE, "[[HttpResponseState]]", 39);
+
+runtime_symbol_atom!(NP_SYMBOL_FLAGS_INTERNAL, "internal properties", 40);
 
 /// The runtime symbol atoms by number, and whether each is a registry symbol
 /// (`Symbol.for(description)`) rather than a symbol of its own.
-static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 39] = [
+static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 41] = [
     (&NP_SYMBOL_K_CAPTURE, false),
     (&NP_SYMBOL_NODEJS_REJECTION, true),
     (&NP_SYMBOL_TO_ASYNC_STREAMABLE, true),
@@ -559,9 +570,11 @@ static RUNTIME_SYMBOL_ATOMS: [(&StaticAtom, bool); 39] = [
     (&NP_SYMBOL_INNER_NEXT_METHOD, false),
     (&NP_SYMBOL_CONCAT_INDEX, false),
     (&NP_SYMBOL_TOKEN_TABLE, false),
+    (&NP_SYMBOL_HTTP_RESPONSE_STATE, false),
+    (&NP_SYMBOL_FLAGS_INTERNAL, false),
 ];
-static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 39] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 39];
+static RUNTIME_SYMBOLS: [std::sync::atomic::AtomicUsize; 41] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 41];
 
 /// The symbol runtime symbol atom `atom` names: created once per process, the
 /// same symbol in every agent (registration binds every layout key to it),
@@ -613,7 +626,9 @@ pub(crate) unsafe fn runtime_symbol_of_atom(
 /// (`None` before its first use: no object can list it yet).
 pub(crate) fn bound_runtime_symbol(atom: &'static StaticAtom) -> Option<usize> {
     let n = atom.index as usize;
-    let bound = RUNTIME_SYMBOLS.get(n)?.load(std::sync::atomic::Ordering::Acquire);
+    let bound = RUNTIME_SYMBOLS
+        .get(n)?
+        .load(std::sync::atomic::Ordering::Acquire);
     (bound != 0).then_some(bound)
 }
 
@@ -629,7 +644,6 @@ pub(crate) fn runtime_symbol_value(atom: &'static StaticAtom) -> f64 {
 pub(crate) fn symbol_value_at<const INDEX: u32>() -> f64 {
     runtime_symbol_value(RUNTIME_SYMBOL_ATOMS[INDEX as usize].0)
 }
-
 
 // `EventEmitter.prototype`: node's own keys, in node's order.
 runtime_layout!(EVENT_EMITTER_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x53500010, 0,

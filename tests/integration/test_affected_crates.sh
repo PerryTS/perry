@@ -48,9 +48,9 @@ PATH="$TMP/bin:/usr/bin:/bin" FAKE_CARGO_LOG="$TMP/cargo.log" \
   "$ROOT/scripts/test_affected_crates.sh" --base 'base with space' --dry-run \
   >"$TMP/dry-run.out"
 grep -Fq 'Changed files since base with space:' "$TMP/dry-run.out"
-grep -Fq 'env CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --lib -p perry-runtime' "$TMP/dry-run.out"
-grep -Fq 'env CARGO_BUILD_JOBS=1 cargo test --bins -p perry' "$TMP/dry-run.out"
-grep -Fq 'env CARGO_BUILD_JOBS=1 cargo test --lib --bins -p perry-parser' "$TMP/dry-run.out"
+grep -Fq '+ cargo test --lib -p perry-runtime' "$TMP/dry-run.out"
+grep -Fq '+ cargo test --bins -p perry' "$TMP/dry-run.out"
+grep -Fq '+ cargo test --lib --bins -p perry-parser' "$TMP/dry-run.out"
 [[ ! -e "$TMP/cargo.log" ]]
 
 PATH="$TMP/bin:/usr/bin:/bin" FAKE_CARGO_LOG="$TMP/cargo.log" FAKE_RUNTIME_ONLY=1 \
@@ -62,9 +62,9 @@ grep -Fq 'cargo test --lib -p perry-runtime' "$TMP/runtime-only.out"
 PATH="$TMP/bin:/usr/bin:/bin" FAKE_CARGO_LOG="$TMP/cargo.log" \
   "$ROOT/scripts/test_affected_crates.sh" --base HEAD >"$TMP/run.out"
 cat >"$TMP/expected.log" <<'EOF'
-jobs=1 threads=1 argv=test --lib -p perry-runtime
-jobs=1 threads= argv=test --bins -p perry
-jobs=1 threads= argv=test --lib --bins -p perry-parser
+jobs= threads= argv=test --lib -p perry-runtime
+jobs= threads= argv=test --bins -p perry
+jobs= threads= argv=test --lib --bins -p perry-parser
 EOF
 cmp "$TMP/expected.log" "$TMP/cargo.log"
 

@@ -47,7 +47,7 @@ pub extern "C" fn js_string_raw(call_site: f64, substitutions: f64) -> *mut Stri
     let raw_handle = raw.to_bits() as i64;
     let subs_handle = substitutions.to_bits() as i64;
 
-    let mut result = String::new();
+    let mut result: Vec<u8> = Vec::new();
     let mut i: u64 = 0;
     loop {
         // ToString(raw[i]) — a Symbol segment throws a TypeError (§7.1.17).
@@ -55,7 +55,7 @@ pub extern "C" fn js_string_raw(call_site: f64, substitutions: f64) -> *mut Stri
         crate::builtins::reject_symbol_to_string(seg);
         let seg_ptr = crate::value::js_jsvalue_to_string(seg);
         if is_valid_string_ptr(seg_ptr) {
-            result.push_str(string_as_str(seg_ptr));
+            result.extend_from_slice(string_as_bytes(seg_ptr));
         }
         if i + 1 == literal_count {
             break;
@@ -70,7 +70,7 @@ pub extern "C" fn js_string_raw(call_site: f64, substitutions: f64) -> *mut Stri
             crate::builtins::reject_symbol_to_string(sub);
             let sub_ptr = crate::value::js_jsvalue_to_string(sub);
             if is_valid_string_ptr(sub_ptr) {
-                result.push_str(string_as_str(sub_ptr));
+                result.extend_from_slice(string_as_bytes(sub_ptr));
             }
         }
         i += 1;

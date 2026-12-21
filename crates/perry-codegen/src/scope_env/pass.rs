@@ -71,6 +71,7 @@ fn plan_body(
         return;
     }
     let facts = analysis::analyze_body(stmts, &declared);
+    let seeds = !super::seed_params(params, stmts, module_boxed, counts).is_empty();
     // One activation record per statement list and initialization kind.
     let mut groups: BTreeMap<(u32, bool), Vec<(u32, u32, usize, usize)>> = BTreeMap::new();
     let mut ids: Vec<u32> = declared.iter().copied().collect();
@@ -88,10 +89,15 @@ fn plan_body(
             .or_default()
             .push((home.num, id, pos.ptr, pos.index));
     }
-    for ((_, tdz), mut members) in groups {
+    for ((token, tdz), mut members) in groups {
         members.sort_unstable();
-        for chunk in members.chunks(super::SCOPE_MAX_SLOTS) {
-            let (_, _, ptr, index) = chunk[0];
+        for (n, chunk) in members.chunks(super::SCOPE_MAX_SLOTS).enumerate() {
+            let (_, _, ptr, mut index) = chunk[0];
+            // Captured-and-mutated parameters join the body's top-level group
+            // (`ScopeMap::build`), which is then allocated at entry.
+            if seeds && token == 0 && !tdz && n == 0 {
+                index = 0;
+            }
             let ids: Vec<u32> = chunk.iter().map(|m| m.1).collect();
             grouped.extend(ids.iter().copied());
             let stmt = if tdz {

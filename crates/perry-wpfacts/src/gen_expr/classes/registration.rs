@@ -31,6 +31,14 @@ impl<'a> Gen<'a> {
                 publish(self);
                 self.prim_node(prim::UNDEF)
             }
+            // Rule R-OWNER-CV: a snapshot before the class's one evaluation,
+            // which snapshots every capture again, reaches no read.
+            Expr::RegisterClassCaptures { captures, .. } if self.owner_dead_snapshot(fx, e) => {
+                for c in captures {
+                    let _ = self.expr(fx, c);
+                }
+                self.prim_node(prim::UNDEF)
+            }
             Expr::RegisterClassCaptures {
                 class_name,
                 captures,
@@ -48,6 +56,16 @@ impl<'a> Gen<'a> {
             // `ClassEnvGet`) and its evaluation's `captured_args` fill. A
             // class keeping per-instance snapshots receives them from that
             // array at `new <class value>()`, the same slots.
+            Expr::RefreshClassExprCaptures {
+                class_value,
+                captures,
+                ..
+            } if self.owner_dead_snapshot(fx, e) => {
+                for c in captures {
+                    let _ = self.expr(fx, c);
+                }
+                self.expr(fx, class_value)
+            }
             Expr::RefreshClassExprCaptures {
                 class_value,
                 captures,

@@ -153,8 +153,35 @@ extern "C" fn im_dump(
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// node's `_read(n)`: the first read marks the message consumed; the body is
-/// already buffered, so there is nothing to start.
+/// perry-ext-http's `readStart(this.socket)`: a server request whose body is
+/// still arriving restarts the read its full buffer stopped.
+pub type HttpIncomingReadFn = unsafe extern "C" fn(socket: f64);
+static HTTP_INCOMING_READ: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+/// # Safety
+/// `f` stays callable for the life of the process.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_register_http_incoming_read_hook(f: HttpIncomingReadFn) {
+    HTTP_INCOMING_READ.store(f as *mut (), std::sync::atomic::Ordering::Release);
+}
+
+fn read_start(receiver: f64) {
+    let p = HTTP_INCOMING_READ.load(std::sync::atomic::Ordering::Acquire);
+    if p.is_null() {
+        return;
+    }
+    let socket = match pristine(receiver) {
+        // SAFETY: a pristine request.
+        Some(obj) => unsafe { slot(obj, s::SOCKET) },
+        None => get(receiver, b"socket"),
+    };
+    // SAFETY: registered by perry-ext-http as an `HttpIncomingReadFn`.
+    unsafe { std::mem::transmute::<*mut (), HttpIncomingReadFn>(p)(socket) };
+}
+
+/// node's `_read(n)`: the first read marks the message consumed, and every
+/// read restarts the socket a full buffer stopped (`readStart`).
 extern "C" fn im_read(
     closure: *const ClosureHeader,
     this: crate::closure::JsThis,
@@ -169,6 +196,7 @@ extern "C" fn im_read(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this.as_f64());
+    read_start(this.get_nanbox_f64());
     let (consuming, state) = match pristine(this.get_nanbox_f64()) {
         // SAFETY: a pristine request.
         Some(obj) => unsafe { (slot(obj, s::CONSUMING), None) },
@@ -237,9 +265,16 @@ extern "C" fn im_destroy(
         None => get(r(), name),
     };
     let socket = scope.root_nanbox_f64(own(s::SOCKET, b"socket"));
-    let live = JSValue::from_bits(socket.get_nanbox_u64()).is_pointer()
-        && !truthy(get(socket.get_nanbox_f64(), b"destroyed"));
-    if live && truthy(own(s::ABORTED, b"aborted")) {
+    let has_socket = JSValue::from_bits(socket.get_nanbox_u64()).is_pointer();
+    let live = || !truthy(get(socket.get_nanbox_f64(), b"destroyed"));
+    // A pristine request's `aborted` is data, so reading it first is
+    // unobservable and spares a completed request the socket's getter.
+    let abort_socket = if pristine(r()).is_some() {
+        has_socket && truthy(own(s::ABORTED, b"aborted")) && live()
+    } else {
+        has_socket && live() && truthy(own(s::ABORTED, b"aborted"))
+    };
+    if abort_socket {
         call(socket.get_nanbox_f64(), b"destroy", &[err.get_nanbox_f64()]);
         // `finished(socket, ...)` on a destroyed socket: its callback runs on
         // the next tick, with `'error'` swallowed meanwhile (eos's `nop`).
@@ -389,9 +424,14 @@ pub(crate) fn dump_unread(receiver: f64) {
             return;
         }
         let state = scope.root_nanbox_f64(state);
-        if JSValue::from_bits(state.get_nanbox_u64()).is_pointer()
-            && truthy(get(state.get_nanbox_f64(), b"resumeScheduled"))
-        {
+        // The request's own state view answers from the request's record.
+        let scheduled = if state_view::is_view_of(state.get_nanbox_f64(), r()) {
+            has_truthy_hidden(r(), Slot::ReadableResumeScheduled)
+        } else {
+            JSValue::from_bits(state.get_nanbox_u64()).is_pointer()
+                && truthy(get(state.get_nanbox_f64(), b"resumeScheduled"))
+        };
+        if scheduled {
             return;
         }
         if pristine(r()).is_some() {

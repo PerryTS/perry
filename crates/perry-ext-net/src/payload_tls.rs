@@ -621,11 +621,10 @@ fn drive(owner: f64) {
             return;
         }
         settle_upgrade(owner.get(), None);
-        events::emit(
-            owner.get(),
-            if server { "secure" } else { "secureConnect" },
-            &[],
-        );
+        events::emit(owner.get(), "secure", &[]);
+        if !server && io::matches(link, &snapshot) {
+            events::emit(owner.get(), "secureConnect", &[]);
+        }
     }
     if !io::matches(link, &snapshot) {
         return;

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Run every runtime unit test serially, bounding test-only retained arenas.
+"""Run every runtime unit test in exact-name batches and check that each one ran.
 
-Arena::drop deliberately keeps test-build blocks mapped (#4665). libtest gives
-successive tests fresh threads, so a single full-suite process retains their
-combined arenas and can fail to fork PTY children with ENOMEM. Exact-name batches
-preserve the inventory and serial execution while releasing those mappings at
-process exit. Full mode also preserves integration tests and doctests.
+`panic-abort-tests` (.cargo/config.toml) makes libtest run each test in its own
+process, so a batch uses libtest's default thread count. Batches bound the length
+of the command line that names the tests, and the script stops at the first batch
+that fails. Full mode also runs the integration tests and doctests.
 """
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -33,7 +33,20 @@ def inventory(output):
     return names
 
 
-def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=subprocess.run):
+def execute(command, *, echo=False, **kwargs):
+    """`subprocess.run`; `echo` also prints stdout as it arrives, so the log of a
+    run cut off by a timeout shows what had finished and libtest's slow-test notices."""
+    if not echo:
+        return subprocess.run(command, **kwargs)
+    lines = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, **kwargs) as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            lines.append(line)
+    return subprocess.CompletedProcess(command, process.returncode, "".join(lines))
+
+
+def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=execute):
     if batch_size <= 0:
         raise ValueError("batch size must be positive")
     cargo = ["cargo", "test", "-p", "perry-runtime", *cargo_args]
@@ -48,12 +61,12 @@ def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=subprocess.ru
     for offset in range(0, len(names), batch_size):
         batch = names[offset:offset + batch_size]
         print(f"Runtime tests {offset + 1}–{offset + len(batch)} / {len(names)}", flush=True)
-        # A process abort has no libtest summary. Keep the active test name
-        # and its diagnostics visible so a release failure is attributable.
-        result = run([*unit, "--", "--exact", "--test-threads=1", "--format", "pretty", "--nocapture",
-                      "--color", "never", *batch],
-                     cwd=ROOT, text=True, stdout=subprocess.PIPE)
-        print(result.stdout, flush=True)
+        # Captured output: libtest prints a failed test's output under its name,
+        # where uncaptured output of parallel tests interleaves. CI sets
+        # RUST_TEST_NOCAPTURE for the whole job.
+        result = run([*unit, "--", "--exact", "--format", "pretty", "--color", "never", *batch],
+                     cwd=ROOT, text=True, echo=True,
+                     env={**os.environ, "RUST_TEST_NOCAPTURE": "0"})
         if result.returncode:
             return result.returncode
         # Subprocess fixtures can print child libtest summaries. The parent

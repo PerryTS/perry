@@ -1,0 +1,1 @@
+`Uint8Array.prototype.set` and `Buffer` `set` convert and store one element at a time, so a throwing element keeps the earlier stores, and they accept a string source. Every typed-array kind reads a string source as UTF-16 code units.

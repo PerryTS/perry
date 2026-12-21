@@ -5,8 +5,10 @@
 //! claim that dropped those paths would exclude a body Node runs. Two paths
 //! carry one transfer where the solver activates twice: a plain call into a
 //! summarized callee (`call` and its `this` binding), a getter under a
-//! constant computed key (`computed` at registration and `accessor` at the
-//! read). Leaving out either alone keeps the body active (a control).
+//! constant computed key (`computed` at registration, `accessor` at the
+//! read, and `call` and `this` where the read is the getter's ordinary call
+//! on its receiver, rule R-ACC-RECV). Leaving out either alone keeps the
+//! body active (a control).
 //! A private method called from the constructor of a class a mixin extends
 //! is the first kind: its call selects the declaring member (CXCHK0 found
 //!  excluded while Node ran it, before private calls were followed).
@@ -76,8 +78,16 @@ const k = "dyn";
 class C { get [k]() { return hit() + 6; } }
 console.log((new C() as any).dyn);
 "#,
-        "computed+accessor",
-        &["computed", "accessor", "call"],
+        // Rule R-ACC-RECV: the read is the getter's ordinary call on its
+        // receiver, so the call binding (`call` and its `this`) carries the
+        // getter's body, and it also carries `hit()` inside that body. Of
+        // all 64 subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`: no set
+        // without `call` does. The set names every path that carries the
+        // getter: registration (`computed`), the group (`accessor`) and the
+        // read's call binding (`call`, `this`).
+        "computed+accessor+call+this",
+        &["computed", "accessor", "this", "call"],
     ),
     (
         "private-method-of-a-mixin-base",
@@ -125,7 +135,12 @@ function hit() { return 1; }
 class G { static get x() { return hit(); } }
 console.log(G.x);
 "#,
-        "accessor",
+        // Rule R-ACC-RECV: the access is the accessor's ordinary call on
+        // the class object, so the call binding (`call` and its `this`)
+        // carries the accessor's body and `hit()` inside it. Of all 64
+        // subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`.
+        "accessor+call+this",
         &["call", "this", "escape", "computed"],
     ),
     (
@@ -137,7 +152,12 @@ class T extends S {}
 T.c = 1;
 console.log("set");
 "#,
-        "accessor",
+        // Rule R-ACC-RECV: the access is the accessor's ordinary call on
+        // the class object, so the call binding (`call` and its `this`)
+        // carries the accessor's body and `hit()` inside it. Of all 64
+        // subsets of {computed, accessor, call, this, escape, for-in},
+        // exactly those holding both `call` and `this` exclude `hit`.
+        "accessor+call+this",
         &["call", "this", "escape", "computed"],
     ),
 ];
@@ -202,6 +222,30 @@ function live() {
 console.log(live());
 "#;
     assert!(!hit_runs(src, None), "hit active through a dead closure");
+}
+
+#[test]
+fn apply_reads_and_converts_length_before_passing_elements() {
+    for target in ["function f(x: any) {}", "function f(...xs: any[]) {}"] {
+        let src = format!(
+            r#"
+function hit() {{ return 1; }}
+function unrelated() {{ return 2; }}
+{target}
+const list = {{
+  get length() {{ return {{ valueOf() {{ return hit(); }} }}; }},
+  get extra() {{ return unrelated(); }},
+  0: 42
+}};
+f.apply(null, list as any);
+"#
+        );
+        assert!(hit_runs(&src, None), "{src}");
+        let control = src
+            .replace("return hit();", "return 1;")
+            .replace("return unrelated();", "return hit();");
+        assert!(!hit_runs(&control, None), "{control}");
+    }
 }
 
 #[test]
@@ -470,4 +514,29 @@ console.log(live(), box.f());
         hit_runs(src, None),
         "hit inactive through a live closure's store"
     );
+}
+
+#[test]
+fn a_specialized_creator_feeds_the_shared_executor_without_running_the_generic() {
+    let src = r#"
+function hit() { console.log("called"); }
+function wrap<T>(p: Promise<T>): Promise<T> {
+  return new Promise<T>(resolve => {
+    p.then(value => { hit(); resolve(value); });
+  });
+}
+wrap<boolean>(Promise.resolve(true));
+"#;
+    let module = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    perry_hir::monomorphize_module(&mut hir);
+    let pf = crate::compute(&[("t.ts".into(), &hir)], &FactsConfig::default());
+    assert!(pf.body_reach.complete);
+    let active = |name: &str| {
+        let f = hir.functions.iter().find(|f| f.name == name).expect(name);
+        pf.body_reach.bodies.iter().any(|(_, id, _)| *id == f.id)
+    };
+    assert!(active("wrap$bool"));
+    assert!(!active("wrap"));
+    assert!(active("hit"));
 }

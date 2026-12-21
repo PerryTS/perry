@@ -212,9 +212,7 @@ fn store_cached_archives(
                 return None;
             }
         };
-        if destination.exists() {
-            let _ = fs::remove_file(&destination);
-        }
+        // Replaced in one step: another compile may be linking the old copy.
         if fs::rename(&temporary, &destination).is_err() {
             let _ = fs::remove_file(&temporary);
             return None;
@@ -233,9 +231,6 @@ fn store_cached_archives(
     let temporary = entry_dir.join(format!("manifest.json.tmp-{nonce}"));
     if fs::write(&temporary, bytes).is_err() {
         return None;
-    }
-    if manifest_path.exists() {
-        let _ = fs::remove_file(&manifest_path);
     }
     if fs::rename(&temporary, &manifest_path).is_err() {
         let _ = fs::remove_file(&temporary);

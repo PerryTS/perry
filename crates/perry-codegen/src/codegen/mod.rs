@@ -163,7 +163,8 @@ pub use program_facts_view::{
     AccessorKind, DirectAbi, ElisionFacts, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
     FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
-    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsSignature, ProgramFactsView,
+    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
+    ProgramFactsView,
 };
 #[cfg(test)]
 mod ordinary_param_guard_tests;
@@ -210,7 +211,7 @@ pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;
 #[cfg(test)]
-mod trusted_box_callback_tests;
+pub(crate) mod trusted_box_callback_tests;
 mod typed_abi;
 mod typed_abi_opt_report;
 mod typed_entry;
@@ -242,8 +243,8 @@ pub(crate) use spec_abi::{
 };
 pub(crate) use typed_abi::{
     emit_typed_arg_guard, emit_typed_arg_to_raw, emit_typed_f64_guard, emit_typed_i1_guard,
-    emit_typed_i32_plain_guard_and_raw, emit_typed_string_guard, generic_closure_body_name,
-    generic_function_body_name, generic_method_body_name, nonnegative_index_fast_array_method_name,
+    emit_typed_i32_plain_guard_and_raw, generic_closure_body_name, generic_function_body_name,
+    generic_method_body_name, nonnegative_index_fast_array_method_name,
     nonnegative_index_fast_array_params, nonnegative_index_method_name,
     typed_arg_is_guard_candidate, typed_f64_closure_name, typed_f64_function_name,
     typed_f64_method_name, typed_f64_receiver_method_info, typed_f64_receiver_method_name,
@@ -329,10 +330,12 @@ fn ensure_layout_plan(hir: &HirModule, opts: &mut CompileOptions) -> Result<()> 
             .iter()
             .map(|(s, id)| crate::layout_ordinals::identity_input(s, *id)),
     );
-    opts.program_layout_ordinals = std::sync::Arc::new(
+    let plan =
         crate::ProgramLayoutOrdinals::assign(crate::layout_ordinals::native_inputs(), inputs)
-            .map_err(|e| anyhow::anyhow!(e))?,
-    );
+            .map_err(|e| anyhow::anyhow!(e))?;
+    plan.check_static_rows(opts.target.as_deref())
+        .map_err(|e| anyhow::anyhow!(e))?;
+    opts.program_layout_ordinals = std::sync::Arc::new(plan);
     Ok(())
 }
 
@@ -413,6 +416,9 @@ fn lower_module(
     // Native roots are the default lowering wherever the runtime can walk the
     // frames, and the shadow stack elsewhere. Same per-module discipline.
     helpers::set_native_roots_for_target(&triple);
+    // CALLLOC1: whether --debug-symbols reads .stack lines from return addresses.
+    helpers::set_error_frames_for_target(&triple);
+    helpers::set_debug_frames_kept(opts.debug_locations && helpers::error_frames_walked());
     // ILP32 (wasm32 WASI only): inline paths that bake in LP64 layouts take
     // their runtime-call arms or ILP32 offsets. Same per-module discipline.
     helpers::set_ilp32_for_target(&triple);
@@ -509,7 +515,7 @@ fn lower_module(
     let mut strings = StringPool::with_prefix(module_prefix.clone());
     strings.set_thread_literal_callback_prefix(thread_literal_callback_prefix.clone());
     strings.set_image_literals(permanent_image);
-    strings.tdz_binding_names = tdz_names::collect(hir);
+    (strings.tdz_binding_names, strings.tdz_seeded) = tdz_names::collect(hir);
     // #5247: install per-module source-location context for the dynamic
     // call-dispatch throw path, but only under `--debug-symbols` (which sets
     // `opts.debug_locations` + `opts.module_source`). Off by default — no
@@ -645,6 +651,7 @@ fn lower_module(
         &module_prefix,
         &mut llmod,
         &mut strings,
+        &class_ids,
         &imported_class_stubs,
         &imported_stub_prefixes,
         &shadowed_parent_stubs,
@@ -1280,6 +1287,7 @@ fn lower_module(
         pshape_arg_methods,
         pshape_tower_routable,
         typed_f64_closures: std::collections::HashSet::new(),
+        closure_signatures: std::collections::HashMap::new(),
         typed_i32_closures: std::collections::HashSet::new(),
         typed_i1_closures: std::collections::HashSet::new(),
         typed_string_closures: std::collections::HashSet::new(),
@@ -1290,6 +1298,7 @@ fn lower_module(
         scope_map: Default::default(),
         string_accumulator_locals: Default::default(),
         contents_stable_bindings: Default::default(),
+        option_stable_bindings: Default::default(),
         loop_pushed_arrays: Default::default(),
         definite_init: Default::default(),
         disable_buffer_fast_path,
@@ -1527,8 +1536,27 @@ fn lower_module(
     // globals. Every capture layout below is computed through this map.
     cross_module.scope_map =
         crate::scope_env::ScopeMap::build(hir, &module_boxed_vars, &module_globals);
+    // R-INT-CELL: one decision per binding for the whole module, before any
+    // body is lowered (`scope_env::int_cell`). The int word never leaves its
+    // cell: never into a global, field, element, capture slot, argument or
+    // return value (it is not a JS value; 0x7FFE_0000_B0B0_0B0B, the word of
+    // -1330639093, is REALM_UNBOUND_POISON).
+    {
+        let i32_controls = &cross_module.compiler_private_async_i32_control_locals;
+        let i1_controls = &cross_module.compiler_private_async_i1_control_locals;
+        let cells = crate::scope_env::int_cell::admit(
+            hir,
+            &cross_module.scope_map,
+            &cross_module.wpfacts,
+            &cross_module.local_generator_funcs,
+            &cross_module.async_step_closures,
+            &|id| i32_controls.contains(&id) || i1_controls.contains(&id),
+        );
+        cross_module.scope_map.admit_int_cells(cells);
+    }
     cross_module.string_accumulator_locals = crate::collectors::string_accumulator_locals(hir);
     cross_module.contents_stable_bindings = crate::collectors::contents_stable_bindings(hir);
+    cross_module.option_stable_bindings = crate::collectors::option_stable_bindings(hir);
     cross_module.loop_pushed_arrays = crate::collectors::loop_pushed_arrays(hir);
     cross_module.capture_type_proofs =
         crate::collectors::typed_locals::capture_proofs(hir, &module_boxed_vars, &module_globals);

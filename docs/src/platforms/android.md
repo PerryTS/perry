@@ -56,7 +56,7 @@ Perry maps UI widgets to Android views via JNI:
 
 - **Dark mode**: `Configuration.uiMode` detection
 - **Preferences**: SharedPreferences
-- **Keychain**: Android Keystore
+- **Keychain**: SharedPreferences private to the app (not encrypted)
 - **Notifications**: NotificationManager
 - **Open URL**: `Intent.ACTION_VIEW`
 - **Alerts**: `PerryBridge.showAlert`
@@ -96,6 +96,25 @@ For full control, provide custom drawable and theme XML files:
 
 See [Project Configuration](../getting-started/project-config.md#splash) for the full config reference.
 
+## Device Check from Native Libraries
+
+A native library linked into the app can refuse a device before any app code runs. An example
+is a GPU engine on a phone without the graphics it needs. The library exports:
+
+```c
+const char *perry_device_unsupported_reason(const char *files_dir, const char *build);
+```
+
+- **NULL:** the app starts.
+- **Anything else:** the reason, as text for the user. The pointer must stay valid for the life
+  of the process. Instead of the app, `PerryActivity` shows the title "`<App>` can't run on
+  this device", the reason, and a Close button.
+
+`files_dir` is the Activity's files directory and `build` the app's version code, for a library
+that keeps state across starts. Without the symbol, the app starts. The check runs once for each
+`PerryActivity`, so possibly more than once in a process, after `libperry_app.so` is loaded and
+before `nativeInit`. At most one library in an app can define the symbol.
+
 ## Manifest Features from Native Libraries
 
 A package with a `perry.nativeLibrary` block can ask for `<uses-feature>` lines in the app's
@@ -129,7 +148,7 @@ app to devices without the feature.
 
 - **Touch-only**: No hover events, no right-click context menus
 - **Single window**: Multi-window maps to Dialog views
-- **Toolbar**: Horizontal LinearLayout
+- **Toolbar**: A row of buttons above the content
 - **Font**: Typeface-based font family support
 
 ## Next Steps

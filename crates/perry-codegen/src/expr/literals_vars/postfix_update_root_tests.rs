@@ -11,6 +11,7 @@ use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt, U
 
 const V: u32 = 1;
 const BUMP: u32 = 2;
+const ARG: u32 = 4;
 
 fn opts() -> CompileOptions {
     let mut o = ir_opts();
@@ -36,7 +37,8 @@ enum Shape {
     /// Captured and mutated by a closure: `probe` takes the boxed-local arm,
     /// the closure the captured arm.
     Boxed,
-    /// The same, after `group_scope_boxes` moves `v` into a scope object.
+    /// The same for `let v: any = arg`, which `group_scope_boxes` moves into a
+    /// scope object (a parameter keeps its own box).
     ScopeEnv,
 }
 
@@ -151,8 +153,28 @@ fn local_module(shape: Shape, use_: Use) -> Module {
     }
     stmts.extend(body(use_, local_update));
     let mut m = Module::new("postfix_update_root.ts");
-    m.functions = vec![probe(stmts)];
-    if matches!(shape, Shape::ScopeEnv) {
+    let scoped = matches!(shape, Shape::ScopeEnv);
+    if scoped {
+        stmts.insert(
+            0,
+            Stmt::Let {
+                lexical: true,
+                byte_offset: 0,
+                id: V,
+                name: "v".to_string(),
+                ty: Type::Any,
+                mutable: true,
+                init: Some(Expr::LocalGet(ARG)),
+            },
+        );
+    }
+    let mut f = probe(stmts);
+    if scoped {
+        f.params[0].id = ARG;
+        f.params[0].name = "arg".to_string();
+    }
+    m.functions = vec![f];
+    if scoped {
         crate::scope_env::group_scope_boxes(&mut m);
     }
     m

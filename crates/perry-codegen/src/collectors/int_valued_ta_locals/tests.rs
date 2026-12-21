@@ -43,6 +43,7 @@ fn idx_get(arr_id: u32, idx: Expr) -> Expr {
 
 fn u8_get(arr_id: u32, idx: Expr) -> Expr {
     Expr::Uint8ArrayGet {
+        element_offset: 0,
         array: Box::new(Expr::LocalGet(arr_id)),
         index: Box::new(idx),
     }
@@ -97,7 +98,7 @@ fn collect(
     ta_lens: &HashMap<u32, i64>,
     guarded: &HashSet<u32>,
 ) -> HashSet<u32> {
-    let not_bigint = NotBigIntFacts::collect(stmts, params, binding_types);
+    let not_bigint = NotBigIntFacts::collect(stmts, params, binding_types, &HashSet::new());
     collect_int_valued_ta_locals(stmts, params, binding_types, ta_lens, guarded, &not_bigint)
 }
 
@@ -291,6 +292,7 @@ fn buffer_read_uses_observation_constrained_i32_proof() {
     // Buffer has the same OOB value contract and native byte sentinel as
     // Uint8Array, so it must follow the same representation proof.
     assert_byte_read_uses_observation_constrained_i32_proof(Expr::BufferIndexGet {
+        element_offset: 0,
         buffer: Box::new(Expr::LocalGet(0)),
         index: Box::new(Expr::Integer(99)),
     });

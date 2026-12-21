@@ -1,0 +1,1 @@
+- The built-in shape records (function families, WeakMap, WeakSet, the empty ordinary layout) come from one perry-abi table that the compiler and the runtime both read, and the static band carries their facts entries. Freehand --version runs 9.6k fewer instructions, TUI first frame 34.8k fewer. (#16993).

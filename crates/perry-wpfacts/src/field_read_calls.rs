@@ -217,25 +217,24 @@ pub(crate) fn collect(
                         })
             })
     };
-    // A summarized body's receiver node has one copy per instance
-    // (`Inst::fresh`), as `element_keys` reads a key's.
-    let mut inst_copies: std::collections::HashMap<crate::model::NodeId, Vec<_>> =
+    // The receivers of the element reads at each (module, offset).
+    let mut read_recvs: std::collections::HashMap<(u32, u32), Vec<crate::model::NodeId>> =
         Default::default();
-    if m.array_fields || !m.rest_tmpls.is_empty() {
-        for inst in 0..m.sum.insts.len() as u32 {
-            m.inst_copies(inst, |orig, copy| {
-                inst_copies.entry(orig).or_default().push(copy)
-            });
+    for e in &g.element_sites {
+        if e.op == crate::derive::ElementOp::Read {
+            read_recvs
+                .entry((e.module, e.byte_offset))
+                .or_default()
+                .push(e.recv);
         }
     }
-    // Every copy of F's element read's receiver.
+    // Every copy of F's element read's receiver: a summarized body's
+    // receiver node has one copy per instance (`Inst::fresh`).
     let recvs_of = |mi: u32, offset: u32| -> Vec<crate::model::NodeId> {
         let mut nodes = Vec::new();
-        for e in &g.element_sites {
-            if e.module == mi && e.byte_offset == offset && e.op == crate::derive::ElementOp::Read {
-                nodes.push(e.recv);
-                nodes.extend(inst_copies.get(&e.recv).into_iter().flatten().copied());
-            }
+        for &recv in read_recvs.get(&(mi, offset)).into_iter().flatten() {
+            nodes.push(recv);
+            nodes.extend(g.copies.of(recv));
         }
         nodes
     };

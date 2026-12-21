@@ -109,7 +109,7 @@ pub(super) fn dtf_icu_parts(
             return Some(parts);
         }
     }
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
+    let locale = super::dtf_format_locale(obj);
     let time_zone = get_string_field(obj, KEY_TIME_ZONE)
         .unwrap_or_else(|| crate::date::host_time_zone_name().to_string());
     let hour12 = {

@@ -1153,7 +1153,7 @@ impl WasmModuleEmitter {
                     self.collect_strings_in_expr(a);
                 }
             }
-            Expr::ErrorNew(msg) => {
+            Expr::ErrorNew(msg, _) => {
                 if let Some(m) = msg {
                     self.collect_strings_in_expr(m);
                 }
@@ -1161,7 +1161,7 @@ impl WasmModuleEmitter {
             Expr::ErrorMessage(e) => {
                 self.collect_strings_in_expr(e);
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 self.collect_strings_in_expr(message);
                 self.collect_strings_in_expr(cause);
             }
@@ -1171,16 +1171,17 @@ impl WasmModuleEmitter {
                 self.collect_strings_in_expr(message);
                 self.collect_strings_in_expr(options);
             }
-            Expr::TypeErrorNew(m)
-            | Expr::RangeErrorNew(m)
-            | Expr::ReferenceErrorNew(m)
-            | Expr::SyntaxErrorNew(m) => {
+            Expr::TypeErrorNew(m, _)
+            | Expr::RangeErrorNew(m, _)
+            | Expr::ReferenceErrorNew(m, _)
+            | Expr::SyntaxErrorNew(m, _) => {
                 self.collect_strings_in_expr(m);
             }
             Expr::AggregateErrorNew {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 self.collect_strings_in_expr(errors);
                 self.collect_strings_in_expr(message);
@@ -1198,7 +1199,6 @@ impl WasmModuleEmitter {
             }
             Expr::NumberCoerce(e)
             | Expr::IsNaN(e)
-            | Expr::IsUndefinedOrBareNan(e)
             | Expr::IsFinite(e)
             | Expr::NumberIsNaN(e)
             | Expr::NumberIsFinite(e)
@@ -1245,32 +1245,6 @@ impl WasmModuleEmitter {
                 self.collect_strings_in_expr(callee);
                 for a in args {
                     self.collect_strings_in_expr(a);
-                }
-            }
-            Expr::FetchWithOptions {
-                url,
-                method,
-                body,
-                headers,
-                headers_dynamic,
-                signal,
-                redirect,
-            } => {
-                self.collect_strings_in_expr(url);
-                self.collect_strings_in_expr(method);
-                self.collect_strings_in_expr(body);
-                for (key, val) in headers {
-                    self.intern_string(key);
-                    self.collect_strings_in_expr(val);
-                }
-                if let Some(hd) = headers_dynamic {
-                    self.collect_strings_in_expr(hd);
-                }
-                if let Some(s) = signal {
-                    self.collect_strings_in_expr(s);
-                }
-                if let Some(r) = redirect {
-                    self.collect_strings_in_expr(r);
                 }
             }
             Expr::FetchGetWithAuth { url, auth_header } => {

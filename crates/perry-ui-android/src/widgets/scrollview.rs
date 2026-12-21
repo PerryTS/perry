@@ -144,50 +144,11 @@ pub fn set_child(scroll_handle: i64, child_handle: i64) {
     }
 }
 
-/// Scroll so that the given child widget is visible.
-pub fn scroll_to(_scroll_handle: i64, child_handle: i64) {
-    if let Some(child_ref) = super::get_widget(child_handle) {
-        jni_bridge::with_env(|env| {
-            let _ = jni_bridge::push_local_frame(env, 8);
-            // Get the child's top position and scroll its parent to it
-            let top = env
-                .call_method(
-                    child_ref.as_obj(),
-                    jni::jni_str!("getTop"),
-                    jni::jni_sig!("()I"),
-                    &[],
-                )
-                .map(|v| v.i().unwrap_or(0))
-                .unwrap_or(0);
-
-            // Get the parent ScrollView
-            let parent = env.call_method(
-                child_ref.as_obj(),
-                jni::jni_str!("getParent"),
-                jni::jni_sig!("()Landroid/view/ViewParent;"),
-                &[],
-            );
-            if let Ok(parent_val) = parent {
-                if let Ok(parent_obj) = parent_val.l() {
-                    if !parent_obj.is_null() {
-                        let _ = env.call_method(
-                            &parent_obj,
-                            jni::jni_str!("smoothScrollTo"),
-                            jni::jni_sig!("(II)V"),
-                            &[JValue::Int(0), JValue::Int(top)],
-                        );
-                    }
-                }
-            }
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
-            }
-        })
-    }
-}
-
 /// Get the vertical scroll offset.
 pub fn get_offset(scroll_handle: i64) -> f64 {
+    if let Some(offset) = super::lazyvstack::offset(scroll_handle) {
+        return offset;
+    }
     if let Some(scroll_ref) = super::get_widget(scroll_handle) {
         return jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);

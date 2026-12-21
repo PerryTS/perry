@@ -24,7 +24,7 @@ pub(super) struct MutableRegisteredRootScanState {
 
 impl MutableRegisteredRootScanState {
     pub(super) fn new() -> Self {
-        let scanners = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+        let scanners = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
         let scanner_states = scanners
             .iter()
             .map(|entry| entry.budgeted_state_factory.map(|factory| factory()))

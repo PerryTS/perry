@@ -456,6 +456,8 @@ fn fill_defaults_in_expr(expr: &mut Expr, cx: &DefaultFill) {
                 fill_defaults_in_expr(arg, cx);
             }
         }
-        _ => {}
+        _ => crate::walker::walk_expr_children_mut(expr, &mut |child| {
+            fill_defaults_in_expr(child, cx)
+        }),
     }
 }

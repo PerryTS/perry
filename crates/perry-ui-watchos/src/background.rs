@@ -21,54 +21,17 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::CStr;
 
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_value_is_promise(value: f64) -> i32;
-}
-
-const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-
-thread_local! {
-    static HANDLERS: RefCell<HashMap<String, f64>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    HANDLERS.with(|handlers| {
-        for handler in handlers.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(handler);
-        }
-    });
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-unsafe fn invoke_handler(handler: f64) {
-    if handler.to_bits() == TAG_UNDEFINED {
-        return;
-    }
-    js_run_stdlib_pump();
-    js_promise_run_microtasks();
-    let ptr = js_nanbox_get_pointer(handler) as *const u8;
-    let result = js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED);
-    js_promise_run_microtasks();
-    let _ = js_value_is_promise(result);
-}
+use perry_ui_apple::system::background_tasks;
 
 pub fn register_task(identifier_ptr: *const u8, handler: f64) {
     let id = unsafe { str_from_header(identifier_ptr) };
     if id.is_empty() {
         return;
     }
-    HANDLERS.with(|h| {
-        h.borrow_mut().insert(id, handler);
-    });
+    background_tasks::register(id, handler);
 }
 
 pub fn schedule(
@@ -134,9 +97,7 @@ pub fn cancel(identifier_ptr: *const u8) {
     }
     // No native cancel on watchOS. Drop the handler so the next OS-fired
     // refresh becomes a no-op.
-    HANDLERS.with(|h| {
-        h.borrow_mut().remove(&id);
-    });
+    background_tasks::remove(&id);
 }
 
 /// Called from PerryWatchApp.swift's `WKApplicationDelegate.handle(_:)`
@@ -148,13 +109,5 @@ pub extern "C" fn perry_watchos_dispatch_background_task(identifier_cstr: *const
     if identifier_cstr.is_null() {
         return;
     }
-    let id = unsafe { CStr::from_ptr(identifier_cstr) }
-        .to_string_lossy()
-        .into_owned();
-    let handler = HANDLERS.with(|h| h.borrow().get(&id).copied());
-    if let Some(h) = handler {
-        unsafe {
-            invoke_handler(h);
-        }
-    }
+    background_tasks::run(&unsafe { CStr::from_ptr(identifier_cstr) }.to_string_lossy());
 }

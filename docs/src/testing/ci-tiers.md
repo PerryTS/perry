@@ -129,16 +129,18 @@ for PR scope and 120 minutes for full workspace scope. A manual
 lane, so it retains a 180-minute cap. The main sweep now runs Perry's bin/unit
 target in the `cargo-test` job while the complete Perry integration inventory
 stays in the nightly/release shards; this avoids repeating the expensive serial
-integration loop on every merge without dropping it from the full-suite gate.
-A run that approaches its cap should trigger a measured build/test optimization,
-not a larger timeout. Keep
-`RUST_TEST_THREADS=1` for `perry-runtime`: its tests share process-global GC,
-arena, timer, and notification state. Keep `CARGO_BUILD_JOBS=1` for the
+integration loop on every merge without dropping it from the full-suite gate. A
+run that approaches its cap should trigger a measured build/test optimization,
+not a larger timeout. `perry-runtime` tests run on libtest's default thread
+count: `panic-abort-tests` in `.cargo/config.toml` gives each test its own
+process. In full workspace scope the job runs every package even after one
+fails, and reports all the failed packages at the end. The `perry-runtime` test
+binary builds on every core; keep `CARGO_BUILD_JOBS=1` for the other
 runtime-linked test binaries until runner memory measurements support increasing
-it. Mr Boxington-backed release jobs use mbx's default cache policy; local
-`make build-dev` and `make build-prod` leave
-`MBX_INCREMENTAL` unset so mbx can keep private incremental state for edited
-crates while sharing unchanged compilations.
+it. Mr Boxington-backed release jobs use mbx's default cache policy; local `make
+build-dev` and `make build-prod` leave `MBX_INCREMENTAL` unset so mbx can keep
+private incremental state for edited crates while sharing unchanged
+compilations.
 
 `e2e-scoped` runs integration suites selected by the diff, but its
 `SUITE_EXCLUSIONS` check is deliberately not scoped: whenever that list is
@@ -320,6 +322,24 @@ cp -R /tmp/snap/. tests/parity/snapshots/linux-fast/
 
 New entries land as `category: untriaged`; give each an issue and a reason before
 merging. A crash is never accepted into a snapshot (`parity.py` refuses).
+
+To generate or re-baseline the Windows `fast`-mode gap snapshot
+(`tests/parity/snapshots/windows-fast/`, #10406), dispatch the isolated
+`windows-parity-snapshots` suite on `test.yml`:
+
+```bash
+gh workflow run test.yml --ref <branch> -f suite=windows-parity-snapshots
+# wait for the run, then:
+gh run download <run-id> -n windows-parity-snapshots -D /tmp/win-snap
+cp -R /tmp/win-snap/. tests/parity/snapshots/
+# resolve any unaccepted crashes reported by `windows-parity-snapshots / accept`,
+# fill in `issue` / `reason` for every new entry, then commit
+```
+
+This suite runs only on `workflow_dispatch` (never on PR, sweep, or full tiers)
+and uploads `tests/parity/snapshots/windows*` even if `parity.py accept` exits 1
+due to unparkable crashes so the non-crash baseline and crash list can be
+inspected together.
 
 The full tier's `parity` job is judged by `tests/parity/snapshots/linux-auto/`.
 Re-baseline it from a full run's shard reports:

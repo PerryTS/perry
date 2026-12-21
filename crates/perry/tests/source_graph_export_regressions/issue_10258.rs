@@ -107,6 +107,7 @@ console.log(show(new Sub(o())), fields(new MemberSub(o())), pair(new ResolvedSub
 
     // Behavioral output alone cannot detect an over-declared signature on
     // platforms that happen to ignore the surplus argument registers.
+    let mut imports = 0;
     for (name, params) in [
         ("Empty", 8),
         ("MemberHeritage", 8),
@@ -129,10 +130,11 @@ console.log(show(new Sub(o())), fields(new MemberSub(o())), pair(new ResolvedSub
             signatures.iter().any(|line| line.starts_with("define ")),
             "missing definition: {symbol}"
         );
-        assert!(
-            signatures.iter().any(|line| line.starts_with("declare ")),
-            "missing import: {symbol}"
-        );
+        // A module declares a constructor only when its code names it.
+        imports += signatures
+            .iter()
+            .filter(|line| line.starts_with("declare "))
+            .count();
         for line in signatures {
             let args = line
                 .split_once(&symbol)
@@ -144,4 +146,5 @@ console.log(show(new Sub(o())), fields(new MemberSub(o())), pair(new ResolvedSub
             assert_eq!(args.matches("double").count(), params + 1, "{line}");
         }
     }
+    assert!(imports > 0, "no module imports a constructor");
 }

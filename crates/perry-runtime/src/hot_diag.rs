@@ -37,7 +37,11 @@ pub(crate) enum Sink {
 }
 
 pub(crate) fn sink_from_env(name: &str) -> Option<Sink> {
-    let raw = std::env::var(name).ok()?;
+    sink_from_value(&std::env::var(name).ok()?)
+}
+
+/// The sink a knob's (UTF-8) value arms, if any.
+pub(crate) fn sink_from_value(raw: &str) -> Option<Sink> {
     let raw = raw.trim();
     match raw {
         "" | "0" | "off" | "false" | "no" => None,
@@ -58,14 +62,19 @@ pub(crate) const HOT_DIAG_KNOBS: &[&str] = &[
 ];
 
 /// Startup check for binaries built without the instruments: a knob that
-/// would arm one (same spelling rules as [`sink_from_env`]) aborts.
+/// would arm one (same spelling rules as [`sink_from_env`]) aborts. `walked`
+/// is the one-pass environment answer of the process's first entry thread
+/// (`crate::startup_knobs`); without it the knobs are read one by one.
 #[cfg(not(perry_hot_diag))]
-pub(crate) fn refuse_knobs_without_hot_diag() {
-    if let Some(knob) = HOT_DIAG_KNOBS
-        .iter()
-        .copied()
-        .find(|knob| sink_from_env(knob).is_some())
-    {
+pub(crate) fn refuse_knobs_without_hot_diag(walked: Option<crate::startup_knobs::StartupKnobs>) {
+    let knob = match walked {
+        Some(walked) => walked.hot_diag,
+        None => HOT_DIAG_KNOBS
+            .iter()
+            .copied()
+            .find(|knob| sink_from_env(knob).is_some()),
+    };
+    if let Some(knob) = knob {
         hot_diag_unavailable(knob);
     }
 }

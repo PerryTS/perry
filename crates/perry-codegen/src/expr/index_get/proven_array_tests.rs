@@ -170,6 +170,7 @@ const BOARD: FactsArrRep = FactsArrRep {
     fixed: true,
     im: false,
     at_rest: false,
+    noptr: false,
 };
 
 /// The forwarding bit of the header word, as the tier tests it.
@@ -208,13 +209,24 @@ fn a_number_context_keeps_its_number_test_without_the_number_fact() {
     let at = body(&ir, "__at").join("\n");
     assert!(!at.contains("arep.cold"), "{at}");
     // The arithmetic that consumes the load keeps its own number test
-    // (P3 B1 removes it with the number fact), so the read adds none.
+    // (P3 B1 removes it with the number fact), so the read adds none. The
+    // key `i & 255` keeps its operator's number test in both (`i` is boxed in
+    // a clone, not a proven Number): only the multiply's test is counted.
+    let guarded_mul = |f: &str| {
+        let mut in_numeric_arm = false;
+        f.lines().any(|l| {
+            if l.ends_with(':') {
+                in_numeric_arm = l.starts_with("guarded_arith.numeric");
+            }
+            in_numeric_arm && l.contains("fmul")
+        })
+    };
     let twice = body(&ir, "__twice").join("\n");
     assert!(!twice.contains("arep.cold"), "{twice}");
-    assert!(twice.contains("guarded_arith.dynamic"), "{twice}");
+    assert!(guarded_mul(&twice), "{twice}");
     let proven = rep_ir(BOARD, Some((0, 127)), true);
     let twice = body(&proven, "__twice").join("\n");
-    assert!(!twice.contains("guarded_arith.dynamic"), "{twice}");
+    assert!(!guarded_mul(&twice), "{twice}");
 }
 
 #[test]
@@ -241,6 +253,7 @@ fn an_at_rest_receiver_decodes_its_i32_word() {
     let rest = FactsArrRep {
         elem: FactsElemRep::I32,
         at_rest: true,
+        noptr: false,
         ..BOARD
     };
     // The loaded slot word itself is truncated to its low half.
@@ -288,6 +301,7 @@ fn an_at_rest_array_with_a_reserved_capacity_never_moves() {
         fixed: false,
         im: false,
         at_rest: true,
+        noptr: false,
         ..BOARD
     };
     assert!(rest.unmoved());
@@ -308,6 +322,7 @@ fn a_growable_array_keeps_its_forwarding_test() {
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: false,
         ..BOARD
     };
     let ir = rep_ir(rep, Some((0, 127)), true);
@@ -342,6 +357,7 @@ fn an_array_without_a_floor_is_bounded_by_its_capacity() {
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: false,
     };
     let ir = rep_ir(rep, Some((0, 7)), true);
     let f = body(&ir, "__at").join("\n");
@@ -386,6 +402,7 @@ fn a_scalar_replaced_literal_never_takes_the_tier() {
                     fixed: true,
                     im: false,
                     at_rest: false,
+                    noptr: false,
                 }),
             );
             for (at, _) in src.match_indices("d[") {
@@ -431,6 +448,7 @@ const GROWABLE: FactsArrRep = FactsArrRep {
     fixed: false,
     im: false,
     at_rest: false,
+    noptr: false,
 };
 
 /// IR of `FIELD_SRC` with `this` a `Board` in every method, `board` of
@@ -601,6 +619,7 @@ fn the_array_rep_join_says_what_both_say() {
         fixed: true,
         im: false,
         at_rest: false,
+        noptr: false,
     };
     let b = FactsArrRep {
         elem: FactsElemRep::F64,
@@ -609,6 +628,7 @@ fn the_array_rep_join_says_what_both_say() {
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: false,
     };
     let j = FactsArrRep::join(a, b);
     assert_eq!(
@@ -703,6 +723,7 @@ fn a_kept_read_of_a_holey_array_keeps_its_capacity_bound() {
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: false,
     };
     let holey = rep_ir_kept(rep, None, false, Some(false));
     let f = body(&holey, "__at").join("\n");
@@ -744,6 +765,7 @@ const HEAL_GROWABLE: FactsArrRep = FactsArrRep {
     fixed: false,
     im: false,
     at_rest: false,
+    noptr: false,
 };
 
 #[test]

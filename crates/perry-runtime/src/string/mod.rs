@@ -150,6 +150,8 @@ pub(crate) mod wtf8;
 #[cfg(test)]
 mod append_holders_tests;
 #[cfg(test)]
+mod as_str_wtf8_tests;
+#[cfg(test)]
 mod case_tests;
 #[cfg(test)]
 mod length_cap_tests;
@@ -185,7 +187,7 @@ pub use alloc::{
     js_string_length, js_string_materialize_to_heap, js_string_new_sso,
 };
 pub use append::{js_string_append, js_string_append_known_heap};
-pub use base64_codec::{js_atob, js_btoa};
+pub use base64_codec::{forgiving_base64_decode, js_atob, js_btoa};
 #[cfg(test)]
 pub(crate) use char_ops::test_string_to_char_array_with_pre_element_alloc_hook;
 pub use char_ops::{
@@ -367,6 +369,45 @@ pub(crate) const STRING_FLAG_JSON_ESCAPE_FREE: u32 = 1 << 1;
 /// binding can also establish it for an otherwise unproved header (#10166).
 /// No header size or payload ABI changes, and no second validity authority.
 pub(crate) const STRING_FLAG_WTF8_VALIDATED: u32 = 1 << 2;
+
+/// Bits 5..7 of `flags`: this string is an asymmetric `KeyObject`, 1 public or
+/// 2 private (0 = an ordinary string). Bits 7..11 hold its key type. The brand
+/// lives in the cell so it moves and dies with it; no producer copies it to
+/// another string. `perry-codegen` tests these bits for `typeof x === "string"`
+/// (`STRING_FLAG_KEY_OBJECT_KIND`).
+const KEY_OBJECT_KIND_SHIFT: u32 = 5;
+const KEY_OBJECT_TYPE_SHIFT: u32 = 7;
+const KEY_OBJECT_KIND_MASK: u32 = 0b11 << KEY_OBJECT_KIND_SHIFT;
+const KEY_OBJECT_TYPE_MASK: u32 = 0b1111 << KEY_OBJECT_TYPE_SHIFT;
+
+/// Brand `s` as an asymmetric `KeyObject`. `kind`: 1 public, 2 private.
+/// `asym_type`: 1 rsa, 2 ec (P-256), 3 ed25519, 4 x25519, 5 ec (P-384),
+/// 6 ec (P-521), 7/8/9 ML-KEM-512/768/1024, 10/11/12 ML-DSA-44/65/87.
+///
+/// # Safety
+/// `s` is a live heap string this caller just allocated.
+pub unsafe fn mark_as_asymmetric_key(s: *mut StringHeader, kind: u8, asym_type: u8) {
+    debug_assert!(matches!(kind, 1 | 2) && asym_type < 16);
+    (*s).flags |=
+        ((kind as u32) << KEY_OBJECT_KIND_SHIFT) | ((asym_type as u32) << KEY_OBJECT_TYPE_SHIFT);
+}
+
+/// The `(kind, asym_type)` of an asymmetric `KeyObject` value, as
+/// [`mark_as_asymmetric_key`] wrote them; `None` for every other value.
+#[inline]
+pub fn asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
+    let value = crate::value::JSValue::from_bits(value.to_bits());
+    let s = value.is_string().then(|| value.as_string_ptr())?;
+    if !is_valid_string_ptr(s) {
+        return None;
+    }
+    let flags = unsafe { (*s).flags };
+    let kind = (flags & KEY_OBJECT_KIND_MASK) >> KEY_OBJECT_KIND_SHIFT;
+    (kind != 0).then(|| {
+        let asym_type = (flags & KEY_OBJECT_TYPE_MASK) >> KEY_OBJECT_TYPE_SHIFT;
+        (kind as u8, asym_type as u8)
+    })
+}
 
 /// Complete a successful checked regex binding's header proof. Legacy byte
 /// producers may have counted WTF-8 without deriving the surrogate flag; the
@@ -559,7 +600,8 @@ pub(crate) fn intern_ascii_literal(bytes: &[u8]) -> *const StringHeader {
 /// Only strings created by `js_string_append` get refcount=1. When a string pointer is
 /// copied to another variable, codegen calls `js_string_addref_if_heap_string` to set refcount=0 (shared).
 ///
-/// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates.
+/// `flags`: STRING_FLAG_HAS_LONE_SURROGATES (=1) marks WTF-8 strings with lone surrogates;
+/// bits 5..11 brand an asymmetric `KeyObject` ([`mark_as_asymmetric_key`]).
 #[repr(C)]
 pub struct StringHeader {
     /// Length in UTF-16 code units (JS `.length` semantics). At offset 0 for inline codegen.
@@ -738,31 +780,6 @@ pub(crate) fn utf16_offset_to_byte_offset(bytes: &[u8], utf16_idx: usize) -> usi
         u16_count += units;
     }
     byte_off // past the end → return full byte length
-}
-
-/// Convert a UTF-8 byte offset to a UTF-16 code unit index.
-///
-/// Bounds-driven (#6085): counts code units over the raw byte prefix instead
-/// of `s[..byte_off].encode_utf16()`, which both assumed UTF-8 validity and
-/// could panic on a non-char-boundary offset in an invalid payload.
-#[inline]
-pub(crate) fn byte_offset_to_utf16_index(s: &str, byte_off: usize) -> usize {
-    if byte_off == 0 {
-        return 0;
-    }
-    let bytes = &s.as_bytes()[..byte_off.min(s.len())];
-    // ASCII fast path mirrors compute_utf16_len.
-    if bytes.iter().all(|&b| b < 0x80) {
-        return bytes.len();
-    }
-    let mut u16_count = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let (advance, units, _) = wtf8_step(bytes, i);
-        i += advance;
-        u16_count += units;
-    }
-    u16_count
 }
 
 /// Heap storage policy for `StringHeader` strings.
@@ -1394,7 +1411,13 @@ pub(crate) unsafe fn short_ascii_sso_bits(p: *const StringHeader) -> Option<u64>
     Some(crate::value::SHORT_STRING_TAG | len_bits | payload)
 }
 
-/// Get string as a Rust `&str` for immediate, non-allocating internal use.
+/// Get string as Rust text for immediate, non-allocating internal use.
+///
+/// A payload may be WTF-8 (a lone surrogate is `ED A0..BF xx`), which is not
+/// UTF-8, so only a header that proves UTF-8 or bytes that validate are
+/// borrowed; anything else is copied with one U+FFFD per lone surrogate (what
+/// Node writes when it encodes one as UTF-8) or ill-formed sequence. A caller that
+/// must keep a lone surrogate reads [`string_as_bytes`] instead.
 ///
 /// The returned lifetime is caller-chosen and is not tied to a GC root. The
 /// borrow must not span any call that may allocate or otherwise poll the
@@ -1403,7 +1426,17 @@ pub(crate) unsafe fn short_ascii_sso_bits(p: *const StringHeader) -> Option<u64>
 /// when the contents must survive such a call. For long scans, root the header
 /// and use [`crate::gc::RuntimeHandle::with_string_bytes`] to re-read the
 /// payload after each possible collection point.
-pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> &'a str {
+pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> std::borrow::Cow<'a, str> {
+    // SAFETY: `s` is a live header (caller contract).
+    let text = unsafe { wtf8::Wtf8Str::from_header(s) };
+    match text.as_str() {
+        Some(text) => std::borrow::Cow::Borrowed(text),
+        None => std::borrow::Cow::Owned(wtf8::to_string_lossy(text.bytes())),
+    }
+}
+
+/// The payload's WTF-8 bytes, under the same borrow rule as [`string_as_str`].
+pub(crate) fn string_as_bytes<'a>(s: *const StringHeader) -> &'a [u8] {
     unsafe {
         let blen = (*s).byte_len as usize;
         let cap = (*s).capacity as usize;
@@ -1413,9 +1446,7 @@ pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> &'a str {
             blen,
             cap
         );
-        let data = string_data(s);
-        let bytes = slice::from_raw_parts(data, blen);
-        str::from_utf8_unchecked(bytes)
+        slice::from_raw_parts(string_data(s), blen)
     }
 }
 
@@ -1488,4 +1519,34 @@ pub(crate) mod form_codec;
 pub(crate) fn alloc_runtime_string(s: &str) -> *mut crate::StringHeader {
     // Use the standard string allocator which sets both utf16_len and byte_len
     crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32)
+}
+
+/// Returns bytes including the trailing NUL. Only an immutable executable
+/// image can outlive a moving collection without copying.
+///
+/// # Safety
+/// The input is a live JS value.
+pub unsafe fn stable_utf8_z(value: f64) -> Option<std::borrow::Cow<'static, [u8]>> {
+    let js = crate::JSValue::from_bits(value.to_bits());
+    if js.is_string() {
+        let s = js.as_string_ptr();
+        if !s.is_null() && is_image_string(s) {
+            let bytes =
+                std::slice::from_raw_parts(s.add(1).cast::<u8>(), (*s).byte_len as usize + 1);
+            if std::str::from_utf8(bytes).is_ok() {
+                return Some(std::borrow::Cow::Borrowed(bytes));
+            }
+        }
+    }
+    with_string_value_bytes(value, |b| {
+        let mut out = if std::str::from_utf8(b).is_ok() {
+            let mut out = Vec::with_capacity(b.len() + 1);
+            out.extend_from_slice(b);
+            out
+        } else {
+            wtf8::to_string_lossy(b).into_bytes()
+        };
+        out.push(0);
+        std::borrow::Cow::Owned(out)
+    })
 }

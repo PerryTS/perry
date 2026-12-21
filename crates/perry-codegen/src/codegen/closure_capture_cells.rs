@@ -35,29 +35,8 @@ pub(crate) fn cache_capture_cells(
     let header_size = crate::target_layout::closure_header_size_bytes(target_triple).to_string();
     for (index, mut ids) in by_index {
         ids.sort_unstable();
-        let mut bits = {
-            let blk = lf.block_mut(0).expect("closure body has an entry block");
-            let closure_ptr = blk.inttoptr(I64, "%this_closure");
-            let captures_base = blk.gep(I8, &closure_ptr, &[(I64, &header_size)]);
-            let capture_slot = blk.gep(I64, &captures_base, &[(I64, &index.to_string())]);
-            blk.load(I64, &capture_slot)
-        };
-        // The cell (or scope object) is movable: root it once for the whole
-        // invocation and derive every cached SSA value from a root load.
-        if let Some(root_index) = lf.reserve_shadow_slot() {
-            let slot = lf.alloca_entry(DOUBLE);
-            let blk = lf.block_mut(0).expect("closure entry");
-            let value = blk.bitcast_i64_to_double(&bits);
-            blk.store(DOUBLE, &value, &slot);
-            blk.call_void(
-                "js_shadow_slot_bind",
-                &[(I32, &root_index.to_string()), (PTR, &slot)],
-            );
-            let value = blk.load(DOUBLE, &slot);
-            bits = blk.bitcast_double_to_i64(&value);
-        }
+        let (bits, rooted) = load_capture_base(lf, index, &header_size);
         let blk = lf.block_mut(0).expect("closure entry");
-        bits = blk.and(I64, &bits, &crate::nanbox::POINTER_MASK.to_string());
         for id in ids {
             let cell_bits = match scope_map.slot(id) {
                 Some(slot) if slot.index > 0 => blk.add(
@@ -74,8 +53,66 @@ pub(crate) fn cache_capture_cells(
                     bits: bits.clone(),
                     ptr,
                     cell_bits,
+                    rooted,
                 },
             );
+        }
+    }
+    out
+}
+
+/// Load capture word `index` in the entry block and root it once for the
+/// invocation: the cell (or scope object) is movable, so every cached SSA
+/// value is derived from a root load, which the reload pass re-reads below
+/// each collection point. Returns the pointer bits and whether a root was
+/// available.
+fn load_capture_base(lf: &mut LlFunction, index: u32, header_size: &str) -> (String, bool) {
+    let mut bits = {
+        let blk = lf.block_mut(0).expect("closure body has an entry block");
+        let closure_ptr = blk.inttoptr(I64, "%this_closure");
+        let captures_base = blk.gep(I8, &closure_ptr, &[(I64, header_size)]);
+        let capture_slot = blk.gep(I64, &captures_base, &[(I64, &index.to_string())]);
+        blk.load(I64, &capture_slot)
+    };
+    let mut rooted = false;
+    if let Some(root_index) = lf.reserve_shadow_slot() {
+        let slot = lf.alloca_entry(DOUBLE);
+        let blk = lf.block_mut(0).expect("closure entry");
+        let value = blk.bitcast_i64_to_double(&bits);
+        blk.store(DOUBLE, &value, &slot);
+        blk.call_void(
+            "js_shadow_slot_bind",
+            &[(I32, &root_index.to_string()), (PTR, &slot)],
+        );
+        let value = blk.load(DOUBLE, &slot);
+        bits = blk.bitcast_double_to_i64(&value);
+        rooted = true;
+    }
+    let blk = lf.block_mut(0).expect("closure entry");
+    let bits = blk.and(I64, &bits, &crate::nanbox::POINTER_MASK.to_string());
+    (bits, rooted)
+}
+
+/// R-SCOPE-BASE-ROOT: the scope object base of each captured scope group in
+/// `groups` (capture indexes), loaded once at entry into a frame root. A
+/// closure's capture slot for a group is written once, at the closure's
+/// birth; only the collector rewrites it, and only at a collection point,
+/// below which the reload pass re-reads the root. So between collection
+/// points the base is the word the capture slot holds, and a store into a
+/// cell (through the object, never through the closure) cannot change it.
+/// A group gets no entry when no root is available: its accesses keep
+/// loading the capture slot.
+pub(crate) fn cache_scope_bases(
+    lf: &mut LlFunction,
+    groups: &[u32],
+    target_triple: &str,
+) -> HashMap<u32, String> {
+    let mut out = HashMap::new();
+    let header_size = crate::target_layout::closure_header_size_bytes(target_triple).to_string();
+    for &index in groups {
+        let (bits, rooted) = load_capture_base(lf, index, &header_size);
+        if rooted {
+            out.insert(index, bits);
         }
     }
     out

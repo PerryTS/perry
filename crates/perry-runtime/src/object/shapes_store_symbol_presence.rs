@@ -57,6 +57,25 @@ pub(crate) struct ListFacts {
 }
 
 impl ListFacts {
+    /// The facts, spelled as their `Debug` form, onto a diagnostic line that
+    /// formats nothing through `core::fmt`.
+    pub(crate) fn report(&self, line: &mut crate::raw_stderr::Line) {
+        let flag = |b: bool| if b { "true" } else { "false" };
+        line.str("ListFacts { immutable: ")
+            .str(flag(self.immutable))
+            .str(", dense: ")
+            .str(flag(self.dense))
+            .str(", no_pointer: ")
+            .str(flag(self.no_pointer))
+            .str(", no_function_method: ")
+            .str(flag(self.no_function_method))
+            .str(", element_descriptors: ")
+            .str(flag(self.element_descriptors))
+            .str(", enum_bits: ")
+            .dec(u64::from(self.enum_bits))
+            .str(" }");
+    }
+
     /// Nothing proven: no keys array, or a mutable list.
     const UNPROVEN: ListFacts = ListFacts {
         immutable: false,
@@ -366,7 +385,7 @@ impl ShapeRecord {
         ((self.keys_node_and_element_kind & RECORD_ENUM_MASK) >> RECORD_ENUM_SHIFT) << 8
     }
 }
-const RECORD_KEYS_NODE_SHIFT: u32 = 8;
+const RECORD_KEYS_NODE_SHIFT: u32 = perry_abi::shape_record::RECORD_KEYS_NODE_SHIFT;
 const _: () = assert!(
     crate::object::canonical_keys::NODE_ID_LIMIT as u64
         == (1u64 << (32 - RECORD_KEYS_NODE_SHIFT)) - 1

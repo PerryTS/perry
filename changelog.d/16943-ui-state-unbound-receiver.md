@@ -1,0 +1,1 @@
+A `perry/ui` `State` read from an object or class field, an array, a `Map` or an outer `let` now reads and writes its value, on native targets and on `--target web`. There `value` was `undefined` and `set` did nothing, without an error.

@@ -495,7 +495,10 @@ pub unsafe extern "C" fn perry_gc_visit_roots(ctx: *mut c_void, visit: EdgeCallb
     flush("native_class_values");
     for index in 0..scanners {
         let (scanner, name) = MUTABLE_ROOT_SCANNERS.with(|s| {
-            let entry = s.borrow()[index];
+            let entry = s
+                .borrow()
+                .get(index)
+                .expect("mutable root scanner index within the length read above");
             (entry.scanner, entry.name)
         });
         scanner(&mut visitor);

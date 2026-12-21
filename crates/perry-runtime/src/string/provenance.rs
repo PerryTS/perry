@@ -122,5 +122,5 @@ fn valid_wtf8_metadata(bytes: &[u8]) -> Option<(u32, bool, bool)> {
 #[inline]
 pub(super) fn combine_string_flags(a: u32, b: u32) -> u32 {
     let proofs = STRING_FLAG_WTF8_VALIDATED | STRING_FLAG_JSON_ESCAPE_FREE;
-    ((a | b) & !proofs) | (a & b & proofs)
+    ((a | b) & STRING_FLAG_HAS_LONE_SURROGATES) | (a & b & proofs)
 }

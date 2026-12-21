@@ -1,27 +1,9 @@
 //! Photo-library image picker (issue #552) — macOS NSOpenPanel filtered
 //! to common image UTIs. Returns an array of absolute filesystem paths.
 
-use crate::ffi::js_array_push_f64;
-use crate::ffi::js_string_from_bytes;
 use objc2::msg_send;
 use objc2_app_kit::NSOpenPanel;
 use objc2_foundation::{MainThreadMarker, NSArray, NSString};
-
-unsafe extern "C" {
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_array_alloc(capacity: u32) -> *mut std::ffi::c_void;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-}
-
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
 
 pub fn pick(max_count: f64, allow_multiple: f64, callback: f64) {
     let _mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
@@ -70,18 +52,8 @@ pub fn pick(max_count: f64, allow_multiple: f64, callback: f64) {
             }
         }
 
-        js_run_stdlib_pump();
-        js_promise_run_microtasks();
+        perry_ui::js::pump();
 
-        let arr = js_array_alloc(paths.len() as u32);
-        let mut cur = arr;
-        for p in &paths {
-            let nb = nanbox_str(p);
-            cur = js_array_push_f64(cur, nb);
-        }
-        let nb_arr = js_nanbox_pointer(cur as i64);
-
-        let cb_ptr = js_nanbox_get_pointer(callback) as *const u8;
-        js_closure_call1(cb_ptr, perry_ffi::JsThis::UNDEFINED, nb_arr);
+        perry_ui::js::call(callback, || perry_ui::js::strings(&paths));
     }
 }

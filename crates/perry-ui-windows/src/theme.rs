@@ -3,6 +3,7 @@
 //! DWM owns only the non-client frame. Standard controls need an explicit
 //! uxtheme class, while owner/custom-drawn controls need matching GDI colors.
 
+use crate::wide::to_wide;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
@@ -30,10 +31,6 @@ const DARK_TEXT: u32 = 0x00F0_F0F0;
 static CACHED_MODE: AtomicU8 = AtomicU8::new(MODE_UNKNOWN);
 static DARK_BACKGROUND_BRUSH: OnceLock<usize> = OnceLock::new();
 static DARK_CONTROL_BRUSH: OnceLock<usize> = OnceLock::new();
-
-fn wide(value: &str) -> Vec<u16> {
-    value.encode_utf16().chain(std::iter::once(0)).collect()
-}
 
 fn detect_dark_mode() -> bool {
     crate::system::is_dark_mode() != 0
@@ -100,7 +97,7 @@ pub fn control_background_color() -> COLORREF {
 /// `DarkMode_Explorer` is the theme class used by modern Win32 apps;
 /// unsupported Windows versions simply ignore the request.
 pub fn apply_control_theme(hwnd: HWND) {
-    let class = wide(if is_dark_mode() {
+    let class = to_wide(if is_dark_mode() {
         "DarkMode_Explorer"
     } else {
         "Explorer"
@@ -114,7 +111,7 @@ pub fn apply_control_theme(hwnd: HWND) {
 /// Forward control notifications through lightweight Perry containers.
 ///
 /// Win32 sends `WM_CTLCOLOR*`, `WM_COMMAND`, and `WM_DRAWITEM` only to a
-/// control's immediate parent. Form/NavStack/ZStack therefore need to relay
+/// control's immediate parent. Form/ZStack therefore need to relay
 /// them until the top-level Perry window can apply widget-specific styling.
 pub unsafe fn handle_container_message(
     hwnd: HWND,

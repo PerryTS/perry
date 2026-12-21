@@ -413,6 +413,7 @@ fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<Stri
     let extra = m.node_l("extra");
     let ret = m.node_l("return");
     m.calls.push(CallSite {
+        arg_list: crate::model::ArgList::Complete,
         ordered_spreads: Vec::new(),
         first_arg_fixed: false,
         spread_pos: None,

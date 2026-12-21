@@ -43,6 +43,7 @@ const GROWABLE: FactsArrRep = FactsArrRep {
     fixed: false,
     im: false,
     at_rest: false,
+    noptr: false,
 };
 
 /// IR of `SRC` with `this` a `B`, `board` of rep `rep`, every `this.at(...)`

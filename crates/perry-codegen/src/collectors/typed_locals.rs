@@ -588,7 +588,8 @@ pub(crate) fn int32_writer_range(expr: &Expr) -> Option<(i64, i64)> {
             if n.is_finite()
                 && n.fract() == 0.0
                 && *n >= i32::MIN as f64
-                && *n <= i32::MAX as f64 =>
+                && *n <= i32::MAX as f64
+                && !(*n == 0.0 && n.is_sign_negative()) =>
         {
             return Some((*n as i64, *n as i64));
         }

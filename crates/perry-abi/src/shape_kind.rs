@@ -144,6 +144,31 @@ macro_rules! define_shape_object_kind {
                 )
             }
 
+            /// The shared kind whose [`Self::code`] is `code` (an embedder kind
+            /// is `None`): a compiler-owned row names its kind by code.
+            #[inline]
+            pub const fn from_shared_code(code: u64) -> Option<Self> {
+                Some(match code {
+                    0 => ShapeObjectKind::Ordinary,
+                    1 => ShapeObjectKind::Class,
+                    2 => ShapeObjectKind::Function,
+                    3 => ShapeObjectKind::FunctionDictionary,
+                    4 => ShapeObjectKind::OrdinaryUnmarked,
+                    5 => ShapeObjectKind::OrdinaryNumericProof,
+                    6 => ShapeObjectKind::NativeNamespace,
+                    7 => ShapeObjectKind::FunctionBoundCall,
+                    8 => ShapeObjectKind::FunctionBoundApply,
+                    9 => ShapeObjectKind::FunctionBound,
+                    10 => ShapeObjectKind::OrdinaryNativeAlias,
+                    11 => ShapeObjectKind::CallableOrdinary,
+                    12 => ShapeObjectKind::OrdinaryUnmarkedNativeAlias,
+                    13 => ShapeObjectKind::Arguments,
+                    14 => ShapeObjectKind::ArgumentsStrict,
+                    15 => ShapeObjectKind::OrdinaryIndexed,
+                    _ => return None,
+                })
+            }
+
             /// The discriminant `facts_key` folds and `ShapeRecord` stores. Stable:
             /// it is written into a record field, so the values may not be reordered.
             #[inline]
@@ -193,6 +218,10 @@ mod tests {
         use extended::ShapeObjectKind as K;
         assert_eq!(K::OrdinaryIndexed.code(), 15);
         assert_eq!(K::Hosted.code(), 16);
+        for code in 0..16 {
+            assert_eq!(K::from_shared_code(code).map(K::code), Some(code));
+        }
+        assert!(K::from_shared_code(16).is_none());
         assert!(!K::Hosted.is_ordinary_layout());
         assert!(!K::Hosted.is_exotic());
         assert!(!K::Hosted.is_function_layout());

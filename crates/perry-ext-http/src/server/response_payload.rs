@@ -15,7 +15,7 @@ unsafe extern "C" {
     fn js_node_http_response_state_get(owner: f64) -> f64;
     fn js_node_http_response_state_set(owner: f64, state: f64);
     fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut perry_ffi::ArrayHeader;
-    fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64;
+    fn js_node_http_server_response_create(proto: f64) -> f64;
     fn js_node_http_server_response_init(this: f64, req: f64);
     fn js_node_http_response_set_status(response: f64, code: f64, message: f64);
     fn js_node_http_response_store_header(response: f64, head: f64);
@@ -34,29 +34,65 @@ fn value(handle: i64) -> f64 {
 /// `ServerResponse.call(this, req)` / `super(req)`.
 pub(crate) fn is_response(handle: i64) -> bool {
     (handle as usize) >= perry_ffi::RECEIVER_HANDLE_FLOOR
-        && payload::has_attached(value(handle), &VTABLE)
+        && (super::response_lean::is_lean(handle) || payload::has_attached(value(handle), &VTABLE))
+}
+/// Attach a native state to a response born without one.
+pub(crate) fn attach_state(handle: i64, state: ResponseState) -> bool {
+    let bytes = retained_bytes(&state);
+    unsafe { payload::attach(value(handle), &FAMILY, state, bytes) }
+}
+/// A response born on its layout with `state` as its private state and no
+/// native payload: its object is its only state. 0 when the prototype was
+/// written, so the birth left the layout. `socket` is stored after the array's
+/// allocation, which may move it.
+pub(crate) unsafe fn alloc_lean(state: &[u64], socket: f64, req: f64) -> i64 {
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        let socket = scope.root_nanbox(socket);
+        let state = js_array_from_jsvalue(state.as_ptr(), state.len() as u32);
+        perry_ffi::js_array_set(
+            state,
+            Key::Socket as u32,
+            JsValue::from_bits(socket.get().to_bits()),
+        );
+        let state = scope.root_nanbox(f64::from_bits(
+            JsValue::from_object_ptr(state.cast::<u8>()).bits(),
+        ));
+        let proto = payload::prototype(&FAMILY, "http");
+        let owner = scope.root_nanbox(js_node_http_server_response_create(proto));
+        js_node_http_response_state_set(owner.get(), state.get());
+        if !super::response_lean::is_lean((owner.get().to_bits() & PTR_MASK) as i64) {
+            return 0;
+        }
+        js_node_http_server_response_init(owner.get(), req.get());
+        (owner.get().to_bits() & PTR_MASK) as i64
+    }
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut ResponseState> {
     unsafe {
         if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
             return None;
         }
+        if super::response_lean::is_lean(handle) {
+            super::response_lean::materialize(handle);
+        }
         payload::get_attached(value(handle), &VTABLE)
     }
 }
-/// `new ServerResponse(req)`: born on node's response layout with node's
-/// constructor fields (`js_node_http_server_response_birth`), then the
-/// native state attached.
+/// `new ServerResponse(req)`: born on node's response layout, the native state
+/// attached (its key is the layout's first), then node's constructor fields.
 pub(crate) unsafe fn alloc(state: ResponseState, req: f64) -> i64 {
     unsafe {
         let scope = TransientRootScope::enter();
         let req = scope.root_nanbox(req);
         let proto = payload::prototype(&FAMILY, "http");
-        let owner = scope.root_nanbox(js_node_http_server_response_birth(proto, req.get()));
+        let owner = scope.root_nanbox(js_node_http_server_response_create(proto));
         let bytes = retained_bytes(&state);
         if !payload::attach(owner.get(), &FAMILY, state, bytes) {
             return 0;
         }
+        js_node_http_server_response_init(owner.get(), req.get());
         (owner.get().to_bits() & PTR_MASK) as i64
     }
 }
@@ -136,6 +172,12 @@ pub(crate) enum Key {
     WritableFinished,
     /// Lowercase header directory retained when the native payload closes.
     HeaderNames,
+    /// The connection's ordinal of the request this answers, while the
+    /// response has no native state.
+    Seq,
+    /// The incarnation of the socket's handle the request arrived on, while
+    /// the response has no native state: the program can reconnect a socket.
+    Incarnation,
 }
 pub(crate) fn js_state(handle: i64) -> f64 {
     let roots = TransientRootScope::enter();
@@ -144,7 +186,7 @@ pub(crate) fn js_state(handle: i64) -> f64 {
     if old.to_bits() != TAG_UNDEFINED {
         return old;
     }
-    let empty = [TAG_UNDEFINED; Key::HeaderNames as usize + 1];
+    let empty = [TAG_UNDEFINED; KEYS];
     let state = unsafe { js_array_from_jsvalue(empty.as_ptr(), empty.len() as u32) };
     let state = roots.root_nanbox(f64::from_bits(
         JsValue::from_object_ptr(state.cast::<u8>()).bits(),
@@ -158,7 +200,8 @@ pub(crate) fn js_state(handle: i64) -> f64 {
     state.get()
 }
 /// Header values occupy the variable tail after the fixed private fields.
-pub(crate) const HEADER_VALUES_START: u32 = Key::HeaderNames as u32 + 1;
+pub(crate) const HEADER_VALUES_START: u32 = KEYS as u32;
+pub(crate) const KEYS: usize = Key::Incarnation as usize + 1;
 pub(crate) fn existing_state(handle: i64) -> f64 {
     unsafe { js_node_http_response_state_get(value(handle)) }
 }
@@ -249,13 +292,18 @@ pub(crate) fn callbacks(handle: i64, key: Key, take: bool) -> Vec<i64> {
 /// them on the object); the object and its fields survive explicit release,
 /// sweep is the backstop.
 pub(crate) fn close(handle: i64) {
+    if super::response_lean::is_lean(handle) {
+        return;
+    }
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
     super::response::header_values::close_headers((owner.get().to_bits() & PTR_MASK) as i64);
     unsafe { payload::close_attached(owner.get(), &VTABLE) };
 }
 fn closed(handle: i64) -> bool {
-    is_response(handle) && unsafe { state(handle) }.is_none()
+    !super::response_lean::is_lean(handle)
+        && is_response(handle)
+        && unsafe { state(handle) }.is_none()
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +429,12 @@ pub(crate) fn listen_res_on_finish(handle: i64) {
     let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
     unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
     let listener = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(listener).bits()));
+    unsafe extern "C" {
+        fn js_node_http_response_first_finish_listener(response: f64, listener: f64) -> bool;
+    }
+    if unsafe { js_node_http_response_first_finish_listener(owner.get(), listener.get()) } {
+        return;
+    }
     let event = roots.root_nanbox(string_value("finish"));
     unsafe { perry_ffi::runtime_call(owner.get(), b"on", &[event.get(), listener.get()]) };
 }

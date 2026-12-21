@@ -198,6 +198,7 @@ pub fn analyze_producer(func: &Function) -> Option<ProducerInfo> {
     let mut out_local: Option<LocalId> = None;
     let mut return_idx: Option<usize> = None;
     let mut return_local: Option<LocalId> = None;
+    let mut out_decl_idx: Option<usize> = None;
 
     for (i, stmt) in func.body.iter().enumerate() {
         match stmt {
@@ -206,6 +207,7 @@ pub fn analyze_producer(func: &Function) -> Option<ProducerInfo> {
                 init: Some(Expr::Array(elems, _)),
                 ..
             } if elems.is_empty() => {
+                out_decl_idx = Some(i);
                 if out_local.is_some() {
                     // Multiple `let X = []` candidates — bail. We
                     // could disambiguate by checking which one is
@@ -261,10 +263,16 @@ pub fn analyze_producer(func: &Function) -> Option<ProducerInfo> {
         unsafe_use: false,
     };
     for (i, stmt) in func.body.iter().enumerate() {
-        // Skip the initial Let (its LocalSet of `out` is fine — it's
-        // the binding) and the final Return (its LocalGet of `out` is
-        // fine — handled by the rewrite).
-        if matches!(stmt, Stmt::Let { id, .. } if *id == out_id) {
+        // Skip the `[]` declaration (it is the binding) and, before it, the
+        // `undefined` entry slot of a `var out` (nothing reads it), and the
+        // final Return (its LocalGet of `out` is fine — handled by the
+        // rewrite). Any other declaration of `out` writes it: the analyzer
+        // rejects it.
+        if Some(i) == out_decl_idx
+            || (Some(i) < out_decl_idx
+                && matches!(stmt, Stmt::Let { id, init: Some(Expr::Undefined) | None, .. }
+                    if *id == out_id))
+        {
             continue;
         }
         if i == return_idx? {

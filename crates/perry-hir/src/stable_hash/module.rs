@@ -68,6 +68,10 @@ impl SH for Module {
             gen_param_prologue_len,
             requested_modules,
             locally_redeclared_imports,
+            // Erased exports bind nothing and emit no code; only the driver's
+            // import check reads them, so they must not invalidate the cache.
+            type_exports: _,
+            type_augmentations: _,
             imported_globals,
         } = self;
         native_class_image.hash(h);

@@ -1,85 +1,61 @@
-// FileChooserDialog is deprecated since GTK 4.10; migrate to FileDialog.
+//! The dialogs that choose a file or a folder.
+
+// `FileChooserDialog` is deprecated since GTK 4.10, in favour of `FileDialog`.
 #![allow(deprecated)]
+
 use gtk4::prelude::*;
 use gtk4::{FileChooserAction, FileChooserDialog, ResponseType, Window};
+use perry_ui::{callback::Callback, dialog::answer_path};
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
+pub fn open_file(callback: f64) {
+    dialog("Open File", FileChooserAction::Open, "Open", callback).show();
 }
 
-/// Open a file dialog. Calls callback with the selected file path (NaN-boxed string).
-/// If user cancels, callback is called with TAG_UNDEFINED.
-pub fn open_dialog(callback: f64) {
-    open_dialog_with_action(callback, "Open File", FileChooserAction::Open, "Open");
-}
-
-/// Open a folder picker. Calls callback with the selected directory path
-/// (NaN-boxed string). If user cancels, callback is called with TAG_UNDEFINED.
-/// Mirrors macOS `perry_ui_open_folder_dialog` (NSOpenPanel with
-/// `canChooseDirectories: YES, canChooseFiles: NO`).
-pub fn open_folder_dialog(callback: f64) {
-    open_dialog_with_action(
-        callback,
+pub fn open_folder(callback: f64) {
+    dialog(
         "Choose Folder",
         FileChooserAction::SelectFolder,
         "Choose",
-    );
+        callback,
+    )
+    .show();
 }
 
-fn open_dialog_with_action(
-    callback: f64,
+pub fn save_file(callback: f64, name: &str) {
+    let dialog = dialog("Save File", FileChooserAction::Save, "Save", callback);
+    if !name.is_empty() {
+        dialog.set_current_name(name);
+    }
+    dialog.show();
+}
+
+fn dialog(
     title: &str,
     action: FileChooserAction,
-    accept_label: &str,
-) {
-    let window: Option<Window> = None; // No parent window reference in GTK4 static context
-
+    accept: &str,
+    callback: f64,
+) -> FileChooserDialog {
+    crate::app::ensure_gtk_init();
     let dialog = FileChooserDialog::new(
         Some(title),
-        window.as_ref(),
+        None::<&Window>,
         action,
         &[
             ("Cancel", ResponseType::Cancel),
-            (accept_label, ResponseType::Accept),
+            (accept, ResponseType::Accept),
         ],
     );
-
     dialog.set_modal(true);
 
-    let callback_f64 = callback;
-
+    let callback = Callback::new(callback);
     dialog.connect_response(move |dialog, response| {
-        let closure_ptr = unsafe { js_nanbox_get_pointer(callback_f64) } as *const u8;
-
-        if response == ResponseType::Accept {
-            if let Some(file) = dialog.file() {
-                if let Some(path) = file.path() {
-                    let path_str = path.to_string_lossy().to_string();
-                    let bytes = path_str.as_bytes();
-                    let str_ptr =
-                        unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64) };
-                    let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-                    unsafe {
-                        js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nanboxed);
-                    }
-                    dialog.close();
-                    return;
-                }
-            }
-        }
-
-        unsafe {
-            js_closure_call1(
-                closure_ptr,
-                perry_ffi::JsThis::UNDEFINED,
-                f64::from_bits(0x7FFC_0000_0000_0001),
-            );
-        }
-        dialog.close();
+        let path = (response == ResponseType::Accept)
+            .then(|| dialog.file()?.path())
+            .flatten()
+            .map(|path| path.to_string_lossy().into_owned());
+        // `close` would answer again, with the response of a closed dialog.
+        dialog.destroy();
+        answer_path(&callback, path.as_deref());
     });
-
-    dialog.show();
+    dialog
 }

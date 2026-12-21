@@ -1,0 +1,1 @@
+A program with more distinct object shapes than a 32-bit target (`--target wasip1`, `wasi`, `web`) can hold is now refused at compile time, with the count and the limit. It used to compile and then panic at startup (`layout image has more static rows than the process dynamic base`). 64-bit targets check their own, larger limit the same way.

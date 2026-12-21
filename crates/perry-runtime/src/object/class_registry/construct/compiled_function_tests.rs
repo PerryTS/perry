@@ -17,6 +17,8 @@ fn compiled_function() -> f64 {
             crate::fn_info!(empty_body, 0; with_declared(0), with_flags(FN_COMPILED_BODY));
         let mut info = unsafe { std::ptr::read(base) };
         info.own_slots = 1;
+        // The copy leaves the metadata tail behind.
+        info.flags &= !crate::codegen_abi::FN_HAS_METADATA;
         Box::leak(Box::new(info)) as *const crate::closure::JsFunctionInfo as usize
     });
     let closure =

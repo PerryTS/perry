@@ -864,34 +864,42 @@ pub(crate) extern "C" fn typed_array_from_thunk(
     } else {
         std::ptr::null()
     };
+    // The source's iterator, the constructor, every callback and every element
+    // coercion can collect, and this frame holds the only reference to these
+    // values. All but the typed-array cell can move, so they are re-read
+    // through their handles.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let ctor_h = scope.root_nanbox_f64(this.as_f64());
+    let this_arg_h = scope.root_nanbox_f64(this_arg);
+    let map_closure_h = scope.root_raw_const_ptr(map_closure);
     // Read the source's RAW kValues — its `@@iterator` invoked, or its
     // `ToLength(length)` + indexed elements evaluated — any throwing user
     // iterator/getter propagates (test262 from/arylk-*-error).
     let raw = unsafe { crate::typedarray_hook_slots::typed_array_from_source_raw_values(source) };
+    let raw = scope.root_nanbox_f64_slice(&raw);
     // Per-element `mappedValue = Call(mapfn, T, «kValue, k»)` then
     // `Set(target, k, mappedValue)` — the map call and the (observable,
     // possibly throwing) element coercion INTERLEAVE per spec, so an abrupt
     // coercion at element k means the map callback never ran for k+1
     // (test262 from/set-value-abrupt-completion).
-    let this_scope = crate::gc::RuntimeHandleScope::new();
-    // #9445: `thisArg` is rooted ONCE here, not once per callback, and re-read
-    // at each call because every callback can move it.
-    let this_arg_h = this_scope.root_nanbox_f64(this_arg);
     let map_at = |k: usize, v: f64| -> f64 {
-        if map_closure.is_null() {
+        if !mapped {
             return v;
         }
-        crate::closure::js_closure_call2(
-            map_closure,
-            crate::closure::JsThis::from_f64(this_arg_h.get_nanbox_f64()),
-            v,
-            k as f64,
-        )
+        map_closure_h.with_const_ptr(|map_closure| {
+            crate::closure::js_closure_call2(
+                map_closure,
+                crate::closure::JsThis::from_f64(this_arg_h.get_nanbox_f64()),
+                v,
+                k as f64,
+            )
+        })
     };
     if let Some(kind) = kind_opt {
         let out = crate::typedarray_hook_slots::typed_array_alloc(kind, raw.len() as u32);
-        for (k, &v) in raw.iter().enumerate() {
-            let m = map_at(k, v);
+        scope.root_raw_mut_ptr(out);
+        for (k, v) in raw.iter().enumerate() {
+            let m = map_at(k, v.get_nanbox_f64());
             unsafe { crate::typedarray_props::species_result_store(out as usize, k, m) };
         }
         return crate::value::js_nanbox_pointer(out as i64);
@@ -902,7 +910,7 @@ pub(crate) extern "C" fn typed_array_from_thunk(
     let len_arg = [f64::from_bits(
         crate::value::JSValue::number(len as f64).bits(),
     )];
-    let ctor = this.as_f64();
+    let ctor = ctor_h.get_nanbox_f64();
     let target = unsafe { super::super::js_new_function_construct(ctor, len_arg.as_ptr(), 1) };
     let addr = crate::typedarray_props::typed_array_addr_from_value(target).unwrap_or_else(|| {
         super::super::object_ops::throw_object_type_error(
@@ -916,11 +924,12 @@ pub(crate) extern "C" fn typed_array_from_thunk(
             b"Derived TypedArray constructor created an array which was too small",
         );
     }
-    for (k, &v) in raw.iter().enumerate() {
-        let m = map_at(k, v);
+    let target_h = scope.root_nanbox_f64(target);
+    for (k, v) in raw.iter().enumerate() {
+        let m = map_at(k, v.get_nanbox_f64());
         unsafe { crate::typedarray_props::species_result_store(addr, k, m) };
     }
-    target
+    target_h.get_nanbox_f64()
 }
 
 /// `%TypedArray%.from`/`.of` run the realm's algorithm on a native-host

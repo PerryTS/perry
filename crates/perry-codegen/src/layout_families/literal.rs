@@ -24,14 +24,61 @@ pub(super) fn own_keys(class: &Class) -> Result<OwnKeys, String> {
     })
 }
 
+/// The facts' layout of one literal class (R-LATE-SLOTS, DEL-KEY): its
+/// birth keys, the late keys after them in slot order, and whether a named
+/// delete removes one of its layout keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FactsLate {
+    pub birth: Vec<String>,
+    pub late: Vec<String>,
+    pub deleted: bool,
+}
+
+/// LAYOUT2 (one layout authority): a literal family the facts describe
+/// takes the facts' late keys verbatim, in their order, in place of the
+/// census's (`add_late_keys` sees only creation groups; the facts follow
+/// every named store, through any binding). Only where the family's own
+/// keys are the facts' birth keys. Returns the families the facts keep
+/// whatever their late keys (a delete meets a family object).
+pub(super) fn facts_late(
+    literals: &mut [RawFamily],
+    owns: &[usize],
+    facts: &BTreeMap<u32, FactsLate>,
+) -> BTreeSet<u32> {
+    let mut kept = BTreeSet::new();
+    for (family, &own) in literals.iter_mut().zip(owns) {
+        let Some(f) = facts.get(&family.class_id) else {
+            continue;
+        };
+        let names: Vec<&str> = family.keys[..own]
+            .iter()
+            .filter_map(FamilyKey::name)
+            .collect();
+        if names.len() != own || names != f.birth.iter().map(String::as_str).collect::<Vec<_>>() {
+            continue;
+        }
+        family.keys.truncate(own);
+        family
+            .keys
+            .extend(f.late.iter().map(|k| FamilyKey::Name(k.clone())));
+        if f.deleted || !f.late.is_empty() {
+            kept.insert(family.class_id);
+        }
+    }
+    kept
+}
+
 pub(super) fn retain_late(
     raw: &mut Vec<RawFamily>,
     owns: &mut Vec<usize>,
     literals: &BTreeSet<u32>,
+    kept: &BTreeSet<u32>,
 ) {
     let mut at = 0;
     raw.retain(|family| {
-        let keep = !literals.contains(&family.class_id) || family.keys.len() > owns[at];
+        let keep = !literals.contains(&family.class_id)
+            || family.keys.len() > owns[at]
+            || kept.contains(&family.class_id);
         if keep {
             at += 1;
         } else {
@@ -323,6 +370,119 @@ mod tests {
             walk_ir.contains("icmp eq i32"),
             "current shape must be compared"
         );
+    }
+
+    /// A laid out literal's added key is stored into the slot its one layout
+    /// reserves: no second descriptor of the family, no new layout word.
+    #[test]
+    fn a_late_key_store_keeps_the_one_layout() {
+        let source = r#"
+            function make(value: any, f: any): any {
+                const item: any = { name: "a", event: "press" };
+                // An opaque call between birth and add keeps the add a store
+                // (a straight-line add is folded into the literal).
+                f(value);
+                item.mouse = value;
+                return item;
+            }
+            function read(item: any): any { return item.event + item.mouse; }
+            const use = (x: any) => x;
+            console.log(read(make(1, use)), read(make("x", use)));
+        "#;
+        let ast = perry_parser::parse_typescript(source, "late-store.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "late-store", "late-store.ts").unwrap();
+        let layouts = compute([("late-store.ts", &hir)], true, &BTreeMap::new());
+        let family = layouts
+            .literal_families
+            .iter()
+            .map(|id| &layouts.families[id])
+            .find(|family| family.keys.iter().any(|(key, _)| key == "mouse"))
+            .expect("the late key must be laid out");
+        let slot = family.keys.iter().find(|(k, _)| k == "mouse").unwrap().1;
+        let opts = crate::CompileOptions {
+            emit_ir_only: true,
+            program_layouts: std::sync::Arc::new(layouts),
+            ..Default::default()
+        };
+        let ir = String::from_utf8(crate::compile_module(&hir, opts).unwrap()).unwrap();
+        assert!(
+            !ir.contains("@perry_layout_fam_"),
+            "the program layouts are the family's only descriptor"
+        );
+        let make = ir
+            .split("\ndefine ")
+            .find(|body| body.lines().next().is_some_and(|l| l.contains("make(")))
+            .expect("make must be emitted");
+        let make = make.split("\n}").next().unwrap();
+        assert!(
+            make.contains("family_set.gc_bookkeeping"),
+            "the add must be an inline slot store (slot {slot}):\n{make}"
+        );
+        assert!(
+            !make.contains("js_put_value_set") && !make.contains("i64 4"),
+            "the add must neither call nor touch the layout word:\n{make}"
+        );
+    }
+
+    /// The slot store asks nothing about integrity levels or inheritors, so
+    /// only an object nothing else can reach may take it: once the object was
+    /// passed on, aliased into another object or captured between its birth
+    /// and the add, the add is the ordinary `[[Set]]`.
+    #[test]
+    fn a_late_key_store_is_inline_only_while_nothing_else_reaches_the_object() {
+        let source = r#"
+            function plain(value: any, f: any): any {
+                const item: any = { name: "a", event: "press" };
+                f(value);
+                item.mouse = value;
+                return item;
+            }
+            function passed(value: any, f: any): any {
+                const item: any = { name: "a", event: "press" };
+                f(item);
+                item.mouse = value;
+                return item;
+            }
+            function boxed(value: any, f: any): any {
+                const item: any = { name: "a", event: "press" };
+                const box: any = { item };
+                f(box);
+                item.mouse = value;
+                return item;
+            }
+            function captured(value: any, f: any): any {
+                const item: any = { name: "a", event: "press" };
+                f(() => item);
+                item.mouse = value;
+                return item;
+            }
+            function read(item: any): any { return item.event + item.mouse; }
+            const use = (x: any) => x;
+            console.log(read(plain(1, use)), read(passed(1, use)), read(boxed(1, use)), read(captured(1, use)));
+        "#;
+        let ast = perry_parser::parse_typescript(source, "late-reach.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "late-reach", "late-reach.ts").unwrap();
+        let layouts = compute([("late-reach.ts", &hir)], true, &BTreeMap::new());
+        let opts = crate::CompileOptions {
+            emit_ir_only: true,
+            program_layouts: std::sync::Arc::new(layouts),
+            ..Default::default()
+        };
+        let ir = String::from_utf8(crate::compile_module(&hir, opts).unwrap()).unwrap();
+        let inline = |name: &str| {
+            let call = format!("__{name}(");
+            let bodies: Vec<_> = ir
+                .split("\ndefine ")
+                .filter(|body| body.lines().next().is_some_and(|l| l.contains(&call)))
+                .filter_map(|body| body.split("\n}").next())
+                .collect();
+            assert!(!bodies.is_empty(), "{name} must be emitted");
+            bodies.iter().any(|body| body.contains("family_set"))
+        };
+        assert!(inline("plain"), "the control must take the inline store");
+        for name in ["passed", "boxed", "captured"] {
+            assert!(!inline(name), "{name}: the object was reachable elsewhere");
+        }
     }
 
     #[test]

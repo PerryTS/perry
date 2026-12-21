@@ -294,8 +294,8 @@ fn pointer_value(addr: usize) -> f64 {
 }
 
 #[inline]
-fn arg_or_undefined(args: &[f64], index: usize) -> f64 {
-    args.get(index).copied().unwrap_or_else(undefined)
+fn arg_or_undefined(args: crate::gc::RootedArgs<'_>, index: usize) -> f64 {
+    args.at(index)
 }
 
 #[inline]
@@ -323,8 +323,13 @@ fn to_integer_or_infinity(value: f64) -> f64 {
 }
 
 #[inline]
-fn uint8_relative_index_arg(args: &[f64], index: usize, len: usize, default: usize) -> usize {
-    let Some(value) = args.get(index).copied() else {
+fn uint8_relative_index_arg(
+    args: crate::gc::RootedArgs<'_>,
+    index: usize,
+    len: usize,
+    default: usize,
+) -> usize {
+    let Some(value) = args.get(index) else {
         return default;
     };
     if is_undefined_arg(value) {
@@ -438,14 +443,13 @@ unsafe fn uint8_species_slice(
     if method == "slice" {
         let made = species::species_create_length(&species::SpeciesChoice::Custom(c), kind, count);
         let made = scope.root_nanbox_f64(made);
-        for n in 0..count {
-            // The constructor ran program code: re-read both cells each step.
+        if count == 0 {
+            return made.get_nanbox_f64();
+        }
+        let live = crate::buffer::store::validated_length(recv.live().0);
+        for n in 0..count.min(live.saturating_sub(start)) {
             let (addr, _) = recv.live();
-            let value = if start + n < uint8_len(addr) {
-                uint8_get(addr, start + n) as f64
-            } else {
-                undefined()
-            };
+            let value = uint8_get(addr, start + n) as f64;
             let out = crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
                 .unwrap_or(0);
             crate::typedarray_props::species_result_store(out, n, value);
@@ -454,7 +458,7 @@ unsafe fn uint8_species_slice(
     }
     let (addr, _) = recv.live();
     let buffer = crate::buffer::ensure_buffer_ab_alias(addr);
-    let offset = crate::buffer::buffer_byte_offset(addr) as usize + start;
+    let offset = crate::buffer::view::lookup(addr).map_or(0, |v| v.offset) as usize + start;
     let length = if end_absent && crate::buffer::view::is_length_tracking(addr) {
         undefined()
     } else {
@@ -502,7 +506,7 @@ unsafe fn uint8_iterator(addr: usize, method: &str) -> f64 {
     crate::array::typed_view_iter(cell, which)
 }
 
-fn uint8_at_index(args: &[f64], len: usize) -> Option<usize> {
+fn uint8_at_index(args: crate::gc::RootedArgs<'_>, len: usize) -> Option<usize> {
     let index = to_integer_or_infinity(arg_or_undefined(args, 0));
     if !index.is_finite() {
         return None;
@@ -530,8 +534,8 @@ fn uint8_search_needle(value: f64) -> Option<u8> {
     Some(number as u8)
 }
 
-fn uint8_from_index(args: &[f64], len: usize) -> usize {
-    let Some(value) = args.get(1).copied() else {
+fn uint8_from_index(args: crate::gc::RootedArgs<'_>, len: usize) -> usize {
+    let Some(value) = args.get(1) else {
         return 0;
     };
     if is_undefined_arg(value) {
@@ -555,11 +559,11 @@ fn uint8_from_index(args: &[f64], len: usize) -> usize {
 /// `%TypedArray%.prototype.lastIndexOf` steps 5-8: an ABSENT `fromIndex`
 /// starts at the last element; a present one is ToIntegerOrInfinity, so an
 /// explicit `undefined` or `NaN` is index 0.
-fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
+fn uint8_last_from_index(args: crate::gc::RootedArgs<'_>, len: usize) -> Option<usize> {
     if len == 0 {
         return None;
     }
-    let Some(value) = args.get(1).copied() else {
+    let Some(value) = args.get(1) else {
         return Some(len - 1);
     };
     let n = to_integer_or_infinity(value);
@@ -583,7 +587,10 @@ fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
 /// `valueOf` on the offset runs even when no byte can match. That `valueOf`
 /// can shrink or detach the buffer: `end` is the length after it, while
 /// `len` stays the length read first, which bounds the spec's loop.
-unsafe fn uint8_forward_range(addr: usize, args: &[f64]) -> Option<(usize, usize, usize)> {
+unsafe fn uint8_forward_range(
+    addr: usize,
+    args: crate::gc::RootedArgs<'_>,
+) -> Option<(usize, usize, usize)> {
     let len = uint8_len(addr);
     if len == 0 {
         return None;
@@ -592,12 +599,12 @@ unsafe fn uint8_forward_range(addr: usize, args: &[f64]) -> Option<(usize, usize
     Some((start, len.min(uint8_len(addr)), len))
 }
 
-unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
+unsafe fn uint8_index_of(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     // An index past `end` fails HasProperty, so it never matches.
     let Some((start, end, _)) = uint8_forward_range(addr, args) else {
         return -1.0;
     };
-    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+    let Some(needle) = args.first().and_then(uint8_search_needle) else {
         return -1.0;
     };
     (start..end)
@@ -605,14 +612,14 @@ unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
         .map_or(-1.0, |i| i as f64)
 }
 
-unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
+unsafe fn uint8_last_index_of(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     // `uint8_last_from_index` short-circuits on `len == 0` and converts
     // `fromIndex` before the needle is checked; the scan starts below the
     // length that conversion may have shrunk.
     let Some(start) = uint8_last_from_index(args, uint8_len(addr)) else {
         return -1.0;
     };
-    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+    let Some(needle) = args.first().and_then(uint8_search_needle) else {
         return -1.0;
     };
     let Some(last) = uint8_len(addr).checked_sub(1) else {
@@ -624,14 +631,14 @@ unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
         .map_or(-1.0, |i| i as f64)
 }
 
-unsafe fn uint8_includes(addr: usize, args: &[f64]) -> f64 {
+unsafe fn uint8_includes(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     let Some((start, end, len)) = uint8_forward_range(addr, args) else {
         return bool_value(false);
     };
-    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+    let Some(needle) = args.first().and_then(uint8_search_needle) else {
         // `includes` reads with [[Get]], so an index the buffer lost reads
         // `undefined` and matches an `undefined` needle.
-        let undefined_needle = args.first().is_none_or(|&v| is_undefined_arg(v));
+        let undefined_needle = args.first().is_none_or(|v| is_undefined_arg(v));
         return bool_value(undefined_needle && start.max(end) < len);
     };
     bool_value((start..end).any(|i| uint8_get(addr, i) == needle))
@@ -645,23 +652,30 @@ unsafe fn uint8_includes(addr: usize, args: &[f64]) -> f64 {
 /// # Safety
 /// `addr` is a live registered byte-indexed buffer.
 pub(crate) unsafe fn uint8_array_to_string(addr: usize) -> f64 {
-    uint8_join(addr, undefined())
+    uint8_join(
+        addr,
+        undefined(),
+        crate::buffer::store::validated_length(addr),
+    )
 }
 
-unsafe fn uint8_join(addr: usize, separator_value: f64) -> f64 {
+unsafe fn uint8_join(addr: usize, separator_value: f64, len: usize) -> f64 {
     let separator = if is_undefined_arg(separator_value) {
-        ",".to_string()
+        b",".to_vec()
     } else {
         let separator = crate::value::js_jsvalue_to_string(separator_value);
-        crate::string::string_as_str(separator as *const crate::string::StringHeader).to_string()
+        crate::string::string_as_bytes(separator as *const crate::string::StringHeader).to_vec()
     };
-    let len = uint8_len(addr);
-    let mut result = String::new();
-    for i in 0..len {
+    let present = len.min(uint8_len(addr));
+    let mut result = Vec::new();
+    for i in 0..present {
         if i > 0 {
-            result.push_str(&separator);
+            result.extend_from_slice(&separator);
         }
-        result.push_str(&uint8_get(addr, i).to_string());
+        result.extend_from_slice(uint8_get(addr, i).to_string().as_bytes());
+    }
+    for _ in present.max(1)..len {
+        result.extend_from_slice(&separator);
     }
     let out = crate::string::js_string_from_bytes(result.as_ptr(), result.len() as u32);
     std::hint::black_box(&result);
@@ -692,16 +706,17 @@ unsafe fn first_arg_with_rest(first: f64, rest: f64) -> Vec<f64> {
     args
 }
 
-fn validate_callback(args: &[f64]) -> *const crate::closure::ClosureHeader {
+fn validate_callback(args: crate::gc::RootedArgs<'_>) -> *const crate::closure::ClosureHeader {
     crate::array::js_validate_array_callback(arg_or_undefined(args, 0))
         as *const crate::closure::ClosureHeader
 }
 
-fn validate_comparator(args: &[f64]) -> *const crate::closure::ClosureHeader {
+fn validate_comparator(args: crate::gc::RootedArgs<'_>) -> *const crate::closure::ClosureHeader {
     if args.is_empty() {
         std::ptr::null()
     } else {
-        crate::array::js_validate_array_comparator(args[0]) as *const crate::closure::ClosureHeader
+        crate::array::js_validate_array_comparator(args.at(0))
+            as *const crate::closure::ClosureHeader
     }
 }
 
@@ -860,7 +875,6 @@ macro_rules! rooted_callback {
     };
 }
 
-rooted_callback!(RootedCallback2, DirectCall2, arg0, arg1);
 rooted_callback!(RootedCallback3, DirectCall3, arg0, arg1, arg2);
 rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 
@@ -874,7 +888,7 @@ rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 pub(crate) unsafe fn uint8_slice_method(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
     cell_plain: bool,
 ) -> f64 {
     uint8_slice_body(addr, method, args, true, Some(cell_plain))
@@ -884,11 +898,15 @@ pub(crate) unsafe fn uint8_slice_method(
 /// caller's own-key answer while neither operand could have run program code
 /// (each is a number or undefined), else a fresh walk of the cell's keys.
 #[inline(always)]
-unsafe fn uint8_cell_plain_after(addr: usize, args: &[f64], cell_plain: Option<bool>) -> bool {
+unsafe fn uint8_cell_plain_after(
+    addr: usize,
+    args: crate::gc::RootedArgs<'_>,
+    cell_plain: Option<bool>,
+) -> bool {
     match cell_plain {
         Some(plain)
-            if args.iter().take(2).all(|arg| {
-                let v = crate::value::JSValue::from_bits(arg.to_bits());
+            if (0..args.len().min(2)).all(|i| {
+                let v = crate::value::JSValue::from_bits(args.at(i).to_bits());
                 v.is_number() || v.is_undefined()
             }) =>
         {
@@ -906,15 +924,20 @@ unsafe fn uint8_cell_plain_after(addr: usize, args: &[f64], cell_plain: Option<b
 unsafe fn uint8_slice_body(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
     uint8_brand: bool,
     cell_plain: Option<bool>,
 ) -> f64 {
-    let len = uint8_len(addr);
+    // subarray defers the detached check to the species constructor.
+    let len = if method == "slice" {
+        crate::buffer::store::validated_length(addr)
+    } else {
+        uint8_len(addr)
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = RootedUint8Buffer::new(&scope, addr);
     let start = uint8_relative_index_arg(args, 0, len, 0);
-    let end_absent = args.get(1).is_none_or(|end| is_undefined_arg(*end));
+    let end_absent = args.get(1).is_none_or(is_undefined_arg);
     let end = uint8_relative_index_arg(args, 1, len, len);
     if uint8_brand
         && !(uint8_cell_plain_after(recv.live().0, args, cell_plain)
@@ -929,8 +952,10 @@ unsafe fn uint8_slice_body(
     }
     let (addr, _) = recv.live();
     let source = addr as *const crate::buffer::BufferHeader;
-    let result = if method == "slice" {
-        crate::buffer::buffer_slice_copy(source, start as i32, end as i32)
+    let result = if method == "slice" && end <= start {
+        uint8_alloc_same_type(0)
+    } else if method == "slice" {
+        crate::buffer::copy_byte_range(source, start as u32, (end - start) as u32)
     } else {
         crate::buffer::js_buffer_slice(source, start as i32, end as i32)
     };
@@ -945,7 +970,7 @@ unsafe fn uint8_slice_body(
 pub(crate) unsafe fn dispatch_uint8_buffer_method(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
     crate::typedarray_hook_slots::uint8_dispatch()(addr, method, args)
 }
@@ -954,9 +979,23 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
 pub(crate) unsafe fn dispatch_installed_uint8_method(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
-    let len = uint8_len(addr);
+    // These methods validate at their own spec steps.
+    match method {
+        "slice" | "subarray" => {
+            let uint8_brand = crate::buffer::is_uint8array_buffer(addr);
+            return Some(uint8_slice_body(addr, method, args, uint8_brand, None));
+        }
+        "set" => {
+            return Some(crate::typedarray_hook_slots::buffer_dispatch()(
+                addr, method, args,
+            ))
+        }
+        "entries" | "keys" | "values" => return Some(uint8_iterator(addr, method)),
+        _ => {}
+    }
+    let len = crate::buffer::store::validated_length(addr);
     // Root the receiver for the whole dispatch. Its ADDRESS is then taken from
     // the root once per arm — after the callback validation, before the loop —
     // rather than being carried in from the parameter; see `RootedUint8Buffer`
@@ -969,24 +1008,12 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
     let addr = ();
 
     let result = match method {
-        "set" => {
-            let mut args_ptr = std::ptr::null();
-            if !args.is_empty() {
-                args_ptr = args.as_ptr();
-            }
-            let (addr, _) = recv.live();
-            super::dispatch_buffer_method(addr, method, args_ptr, args.len())
-        }
         "at" => match uint8_at_index(args, len) {
-            Some(index) => uint8_get(recv.live().0, index) as f64,
+            Some(index) => {
+                crate::buffer::js_buffer_index_get_value(recv.live().0 as *const _, index as i32)
+            }
             None => undefined(),
         },
-        "entries" | "keys" | "values" => uint8_iterator(recv.live().0, method),
-        "slice" | "subarray" => {
-            let (addr, _) = recv.live();
-            let uint8_brand = crate::buffer::is_uint8array_buffer(addr);
-            return Some(uint8_slice_body(addr, method, args, uint8_brand, None));
-        }
         "copyWithin" => {
             let to = uint8_relative_index_arg(args, 0, len, 0);
             let from = uint8_relative_index_arg(args, 1, len, 0);
@@ -994,6 +1021,8 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let count = final_.saturating_sub(from).min(len.saturating_sub(to));
             let (addr, receiver) = recv.live();
             if count > 0 {
+                let live = crate::buffer::store::validated_length(addr);
+                let count = count.min(live.saturating_sub(from.max(to)));
                 let block: Vec<u8> = (0..count).map(|i| uint8_get(addr, from + i)).collect();
                 for (i, value) in block.into_iter().enumerate() {
                     uint8_set(addr, to + i, value);
@@ -1009,7 +1038,8 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let start = uint8_relative_index_arg(args, 1, len, 0);
             let end = uint8_relative_index_arg(args, 2, len, len);
             let (addr, receiver) = recv.live();
-            for i in start..end {
+            let live = crate::buffer::store::validated_length(addr);
+            for i in start..end.min(live) {
                 uint8_set(addr, i, value);
             }
             receiver
@@ -1184,8 +1214,8 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
         "includes" => uint8_includes(recv.live().0, args),
         "indexOf" => uint8_index_of(recv.live().0, args),
         "lastIndexOf" => uint8_last_index_of(recv.live().0, args),
-        "join" => uint8_join(recv.live().0, arg_or_undefined(args, 0)),
-        "toLocaleString" => uint8_join(recv.live().0, undefined()),
+        "join" => uint8_join(recv.live().0, arg_or_undefined(args, 0), len),
+        "toLocaleString" => uint8_join(recv.live().0, undefined(), len),
         "reduce" | "reduceRight" => {
             let cb = RootedCallback4::new(&scope, validate_callback(args));
             if len == 0 && args.len() < 2 {
@@ -1200,7 +1230,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 } else {
                     Box::new(0..len)
                 };
-                (args[1], iter)
+                (args.at(1), iter)
             } else if reverse {
                 (
                     uint8_get(addr, len - 1) as f64,
@@ -1245,25 +1275,33 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             // comparator runs. The receiver root covers in-place `sort`.
             let out = (method == "toSorted")
                 .then(|| RootedUint8Buffer::new(&scope, uint8_copy_to_new(addr) as usize));
-            let out_addr = out.as_ref().map_or(addr, |root| root.live().0);
-            let mut values: Vec<u8> = (0..len).map(|i| uint8_get(out_addr, i)).collect();
+            // Read and written through the roots: the sort's buffers and the
+            // comparator can trigger a GC.
+            let at = || {
+                out.as_ref()
+                    .map_or_else(|| recv.live().0, |root| root.live().0)
+            };
             if cmp.is_null() {
+                let mut values: Vec<u8> = (0..len).map(|i| uint8_get(at(), i)).collect();
                 values.sort_unstable();
+                for (i, value) in values.into_iter().enumerate() {
+                    uint8_set(at(), i, value);
+                }
             } else {
-                let cmp = RootedCallback2::new(&scope, cmp);
-                values.sort_by(|a, b| {
-                    let r = cmp.call(*a as f64, *b as f64);
-                    if r < 0.0 {
-                        std::cmp::Ordering::Less
-                    } else if r > 0.0 {
-                        std::cmp::Ordering::Greater
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                });
-            }
-            for (i, value) in values.into_iter().enumerate() {
-                uint8_set(out_addr, i, value);
+                crate::array::sort_numbers(
+                    cmp,
+                    len,
+                    &mut |values| {
+                        for (i, value) in values.iter_mut().enumerate() {
+                            *value = f64::from(uint8_get(at(), i));
+                        }
+                    },
+                    &mut |sorted| {
+                        for (i, &value) in sorted.iter().enumerate() {
+                            uint8_set(at(), i, value as u8);
+                        }
+                    },
+                );
             }
             if method == "sort" {
                 receiver
@@ -1315,19 +1353,17 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
 #[inline]
 unsafe fn brand_then_dispatch(this: crate::closure::JsThis, method: &str, args: &[f64]) -> f64 {
     let receiver = ta_receiver_or_throw(this, method);
-    let args_ptr = if args.is_empty() {
-        std::ptr::null()
-    } else {
-        args.as_ptr()
-    };
+    // The thunk's arguments are register values: the entry roots them, and the
+    // receiver with them (a temporary has no other root).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(args);
+    scope.root_nanbox_f64(pointer_value(match receiver {
+        TypedArrayProtoReceiver::TypedArray(ta) => ta as usize,
+        TypedArrayProtoReceiver::Uint8Buffer(addr) => addr,
+    }));
     match receiver {
         TypedArrayProtoReceiver::TypedArray(ta) => {
-            match super::native_call_method::dispatch_typed_array_method(
-                ta,
-                method,
-                args_ptr,
-                args.len(),
-            ) {
+            match super::native_call_method::dispatch_typed_array_method(ta, method, args) {
                 // Brand check passed and the tower handled the method.
                 Some(r) => r,
                 // The only `TYPED_ARRAY_PROTO_METHODS` entry the tower doesn't yet

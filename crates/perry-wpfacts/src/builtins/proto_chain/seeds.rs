@@ -81,6 +81,20 @@ pub(crate) fn stand_in_proto_value(m: &mut Model, t: Tok, dst: NodeId) {
             let p = native_proto(m, &format!("{ns:?}"));
             m.add_tok(dst, p);
         }
+        // A host object whose declaration names its [[Prototype]]
+        // (`members::NsProto::Realm`: `node:crypto.webcrypto`'s is
+        // `Crypto.prototype`): that prototype's token.
+        TokKind::Builtin(ns)
+            if matches!(
+                members::ns_statics(ns).prototype,
+                members::NsProto::Realm(_)
+            ) =>
+        {
+            if let members::NsProto::Realm(proto) = members::ns_statics(ns).prototype {
+                let p = loads::realm_proto_tok(m, proto);
+                m.add_tok(dst, p);
+            }
+        }
         TokKind::Obj(_, _) | TokKind::Builtin(_) => {
             let what = match &m.toks[t as usize] {
                 TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {

@@ -1,481 +1,201 @@
-//! Context menus and menu bars — CreatePopupMenu, CreateMenu, TrackPopupMenu, SetMenu
+//! The menu bar and the menus that open at a point, for a widget or the tray.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(target_os = "windows")]
-use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
+use perry_ui::menu::{self, Action, Item};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
+use crate::wide::to_wide;
 
-use perry_ffi::copy_string_from_raw as str_from_header;
+pub use perry_ui::menu::{
+    add_item, add_item_with_shortcut, add_separator, add_submenu, clear, create, menubar_add_menu,
+    menubar_create,
+};
 
-struct MenuItem {
-    id: u16,
-    callback_ptr: *const u8,
-}
+/// A command has 16 bits, and the controls of the program use the low ones.
+const FIRST_COMMAND: u16 = 40_000;
+const COMMANDS_COUNT: u16 = 25_000;
 
-struct MenuEntry {
-    #[cfg(target_os = "windows")]
-    hmenu: HMENU,
-    #[cfg(not(target_os = "windows"))]
-    hmenu: isize,
-    items: Vec<MenuItem>,
-}
+/// The action of each command, for one menu that the system shows.
+#[derive(Default)]
+struct Commands(HashMap<u16, u32>);
 
-// Maps widget handle -> menu handle for context menus
-struct ContextMenuBinding {
-    widget_handle: i64,
-    menu_handle: i64,
-}
+impl Commands {
+    /// A new number each time: a command that waits in the queue does not run what replaced it.
+    fn add(&mut self, action: u32) -> u16 {
+        static ADDED: AtomicU32 = AtomicU32::new(0);
+        let added = ADDED.fetch_add(1, Ordering::Relaxed) % u32::from(COMMANDS_COUNT);
+        let command = FIRST_COMMAND + added as u16;
+        self.0.insert(command, action);
+        command
+    }
 
-struct MenuBarEntry {
-    #[cfg(target_os = "windows")]
-    hmenu: HMENU,
-    #[cfg(not(target_os = "windows"))]
-    hmenu: isize,
+    fn action(&self, command: u16) -> Option<u32> {
+        self.0.get(&command).copied()
+    }
 }
 
 thread_local! {
-    static MENUS: RefCell<Vec<MenuEntry>> = RefCell::new(Vec::new());
-    static NEXT_MENU_ITEM_ID: RefCell<u16> = RefCell::new(40_000); // Start high to avoid conflicts
-    static CONTEXT_MENU_BINDINGS: RefCell<Vec<ContextMenuBinding>> = RefCell::new(Vec::new());
-    // Global map from menu item ID -> callback pointer
-    static MENU_CALLBACKS: RefCell<Vec<(u16, *const u8)>> = RefCell::new(Vec::new());
-    static MENUBARS: RefCell<Vec<MenuBarEntry>> = RefCell::new(Vec::new());
-    /// Pending menubar handle to attach when window is created
-    static PENDING_MENUBAR: RefCell<Option<i64>> = RefCell::new(None);
+    static ATTACHED: Cell<i64> = const { Cell::new(0) };
+    /// Whether the menus changed after the menu bar was filled.
+    static CHANGED: Cell<bool> = const { Cell::new(false) };
+    /// The commands of the menu bar.
+    static BAR_COMMANDS: RefCell<Commands> = RefCell::default();
+    /// The context menu of each widget.
+    static CONTEXT_MENUS: RefCell<HashMap<i64, i64>> = RefCell::default();
 }
 
-pub(crate) fn scan_windows_menu_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    MENUS.with(|menus| {
-        for menu in menus.borrow_mut().iter_mut() {
-            for item in &mut menu.items {
-                visitor.visit_raw_const_ptr_slot(&mut item.callback_ptr);
-            }
-        }
-    });
-    MENU_CALLBACKS.with(|callbacks| {
-        for (_, callback) in callbacks.borrow_mut().iter_mut() {
-            visitor.visit_raw_const_ptr_slot(callback);
-        }
-    });
-}
-
-/// Create a context menu. Returns menu handle (1-based).
-pub fn create() -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        let hmenu = unsafe { CreatePopupMenu().unwrap() };
-        MENUS.with(|menus| {
-            let mut menus = menus.borrow_mut();
-            menus.push(MenuEntry {
-                hmenu,
-                items: Vec::new(),
-            });
-            menus.len() as i64
-        })
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        MENUS.with(|menus| {
-            let mut menus = menus.borrow_mut();
-            menus.push(MenuEntry {
-                hmenu: 0,
-                items: Vec::new(),
-            });
-            menus.len() as i64
-        })
+/// Show the menu bar in the main window, now or when `attach_pending_menubar` runs.
+pub fn menubar_attach(bar: i64) {
+    ATTACHED.set(bar);
+    menu::on_change(changed);
+    if let Some(window) = crate::app::get_main_hwnd() {
+        attach_pending_menubar(window);
     }
 }
 
-/// Add an item to a context menu with title and callback.
-pub fn add_item(menu_handle: i64, title_ptr: *const u8, callback: f64) {
-    let title = unsafe { str_from_header(title_ptr) };
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-
-    let id = NEXT_MENU_ITEM_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
-
-    MENUS.with(|menus| {
-        let mut menus = menus.borrow_mut();
-        let idx = (menu_handle - 1) as usize;
-        if idx < menus.len() {
-            #[cfg(target_os = "windows")]
-            {
-                let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-                unsafe {
-                    let _ = AppendMenuW(
-                        menus[idx].hmenu,
-                        MF_STRING,
-                        id as usize,
-                        windows::core::PCWSTR(wide.as_ptr()),
-                    );
-                }
-            }
-            menus[idx].items.push(MenuItem { id, callback_ptr });
-        }
-    });
-
-    MENU_CALLBACKS.with(|cb| {
-        cb.borrow_mut().push((id, callback_ptr));
-    });
-
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(menu_handle, 5, 0, callback, title_ptr);
-        }
-    }
-}
-
-/// Add an item to a menu with title, callback, and keyboard shortcut.
-/// Shortcut is formatted as tab-separated display text (e.g., "New\tCtrl+N").
-pub fn add_item_with_shortcut(
-    menu_handle: i64,
-    title_ptr: *const u8,
-    callback: f64,
-    shortcut_ptr: *const u8,
-) {
-    let title = unsafe { str_from_header(title_ptr) };
-    let shortcut = unsafe { str_from_header(shortcut_ptr) };
-    // Convert "Cmd+N" to "Ctrl+N" for Windows display
-    let display_shortcut = shortcut.replace("Cmd", "Ctrl").replace("Option", "Alt");
-    let display_title = format!("{}\t{}", title, display_shortcut);
-    let callback_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-
-    let id = NEXT_MENU_ITEM_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
-
-    MENUS.with(|menus| {
-        let mut menus = menus.borrow_mut();
-        let idx = (menu_handle - 1) as usize;
-        if idx < menus.len() {
-            #[cfg(target_os = "windows")]
-            {
-                let wide: Vec<u16> = display_title
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
-                unsafe {
-                    let _ = AppendMenuW(
-                        menus[idx].hmenu,
-                        MF_STRING,
-                        id as usize,
-                        windows::core::PCWSTR(wide.as_ptr()),
-                    );
-                }
-            }
-            menus[idx].items.push(MenuItem { id, callback_ptr });
-        }
-    });
-
-    MENU_CALLBACKS.with(|cb| {
-        cb.borrow_mut().push((id, callback_ptr));
-    });
-
-    #[cfg(feature = "geisterhand")]
-    {
-        unsafe extern "C" {
-            fn perry_geisterhand_register(
-                handle: i64,
-                widget_type: u8,
-                callback_kind: u8,
-                closure_f64: f64,
-                label_ptr: *const u8,
-            );
-        }
-        unsafe {
-            perry_geisterhand_register(menu_handle, 5, 0, callback, title_ptr);
-        }
-    }
-}
-
-/// Add a separator to a menu.
-pub fn add_separator(menu_handle: i64) {
-    MENUS.with(|menus| {
-        let menus = menus.borrow_mut();
-        let idx = (menu_handle - 1) as usize;
-        if idx < menus.len() {
-            #[cfg(target_os = "windows")]
-            {
-                unsafe {
-                    let _ = AppendMenuW(
-                        menus[idx].hmenu,
-                        MF_SEPARATOR,
-                        0,
-                        windows::core::PCWSTR::null(),
-                    );
-                }
-            }
-        }
-    });
-}
-
-/// Add a submenu to a menu.
-pub fn add_submenu(menu_handle: i64, title_ptr: *const u8, submenu_handle: i64) {
-    let title = unsafe { str_from_header(title_ptr) };
-    MENUS.with(|menus| {
-        let menus = menus.borrow();
-        let idx = (menu_handle - 1) as usize;
-        let sub_idx = (submenu_handle - 1) as usize;
-        if idx < menus.len() && sub_idx < menus.len() {
-            #[cfg(target_os = "windows")]
-            {
-                let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-                unsafe {
-                    let _ = AppendMenuW(
-                        menus[idx].hmenu,
-                        MF_POPUP,
-                        menus[sub_idx].hmenu.0 as usize,
-                        windows::core::PCWSTR(wide.as_ptr()),
-                    );
-                }
-            }
-        }
-    });
-}
-
-/// Create a menu bar. Returns bar handle (1-based).
-pub fn menubar_create() -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        let hmenu = unsafe { CreateMenu().unwrap() };
-        MENUBARS.with(|bars| {
-            let mut bars = bars.borrow_mut();
-            bars.push(MenuBarEntry { hmenu });
-            bars.len() as i64
-        })
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        MENUBARS.with(|bars| {
-            let mut bars = bars.borrow_mut();
-            bars.push(MenuBarEntry { hmenu: 0 });
-            bars.len() as i64
-        })
-    }
-}
-
-/// Add a menu to the menu bar with a title.
-pub fn menubar_add_menu(bar_handle: i64, title_ptr: *const u8, menu_handle: i64) {
-    let title = unsafe { str_from_header(title_ptr) };
-    MENUBARS.with(|bars| {
-        let bars = bars.borrow();
-        let bar_idx = (bar_handle - 1) as usize;
-        if bar_idx < bars.len() {
-            MENUS.with(|menus| {
-                let menus = menus.borrow();
-                let menu_idx = (menu_handle - 1) as usize;
-                if menu_idx < menus.len() {
-                    #[cfg(target_os = "windows")]
-                    {
-                        let wide: Vec<u16> =
-                            title.encode_utf16().chain(std::iter::once(0)).collect();
-                        unsafe {
-                            let _ = AppendMenuW(
-                                bars[bar_idx].hmenu,
-                                MF_POPUP,
-                                menus[menu_idx].hmenu.0 as usize,
-                                windows::core::PCWSTR(wide.as_ptr()),
-                            );
-                        }
-                    }
-                }
-            });
-        }
-    });
-}
-
-/// Attach a menu bar to the main application window.
-/// If the window doesn't exist yet, stores the handle as pending.
-pub fn menubar_attach(bar_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = crate::app::get_main_hwnd() {
-            attach_menubar_to_hwnd(bar_handle, hwnd);
-        } else {
-            // Window not created yet — store for later
-            PENDING_MENUBAR.with(|p| *p.borrow_mut() = Some(bar_handle));
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = bar_handle;
-    }
-}
-
-/// Actually attach a menubar HMENU to a window HWND.
-#[cfg(target_os = "windows")]
-fn attach_menubar_to_hwnd(bar_handle: i64, hwnd: HWND) {
-    MENUBARS.with(|bars| {
-        let bars = bars.borrow();
-        let bar_idx = (bar_handle - 1) as usize;
-        if bar_idx < bars.len() {
-            unsafe {
-                let _ = SetMenu(hwnd, Some(bars[bar_idx].hmenu));
-                let _ = DrawMenuBar(hwnd);
-            }
-        }
-    });
-}
-
-/// Called from app_create after the window is created — attaches any pending menu bar.
-#[cfg(target_os = "windows")]
-pub fn attach_pending_menubar(hwnd: HWND) {
-    let pending = PENDING_MENUBAR.with(|p| p.borrow_mut().take());
-    if let Some(bar_handle) = pending {
-        attach_menubar_to_hwnd(bar_handle, hwnd);
-    }
-}
-
-/// Set a context menu on a widget (right-click menu).
-pub fn set_context_menu(widget_handle: i64, menu_handle: i64) {
-    CONTEXT_MENU_BINDINGS.with(|bindings| {
-        bindings.borrow_mut().push(ContextMenuBinding {
-            widget_handle,
-            menu_handle,
-        });
-    });
-}
-
-/// Handle WM_CONTEXTMENU — find the menu bound to the widget and show it.
-#[cfg(target_os = "windows")]
-pub fn handle_context_menu(parent_hwnd: HWND, child_hwnd: HWND, x: i32, y: i32) {
-    // Find which widget this HWND belongs to
-    let widget_handle = crate::widgets::find_handle_by_hwnd(child_hwnd);
-    if widget_handle == 0 {
+pub fn attach_pending_menubar(window: HWND) {
+    let bar = ATTACHED.get();
+    if bar == 0 {
         return;
     }
-
-    // Find menu binding for this widget
-    let menu_handle = CONTEXT_MENU_BINDINGS.with(|bindings| {
-        let bindings = bindings.borrow();
-        for b in bindings.iter() {
-            if b.widget_handle == widget_handle {
-                return b.menu_handle;
-            }
+    unsafe {
+        let Ok(handle) = CreateMenu() else { return };
+        fill_bar(handle, bar);
+        let previous = GetMenu(window);
+        if SetMenu(window, Some(handle)).is_err() {
+            let _ = DestroyMenu(handle);
+            return;
         }
-        0i64
-    });
-
-    if menu_handle == 0 {
-        return;
-    }
-
-    MENUS.with(|menus| {
-        let menus = menus.borrow();
-        let idx = (menu_handle - 1) as usize;
-        if idx < menus.len() {
-            unsafe {
-                let result = TrackPopupMenu(
-                    menus[idx].hmenu,
-                    TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
-                    x,
-                    y,
-                    Some(0),
-                    parent_hwnd,
-                    None,
-                );
-                if result.as_bool() {
-                    let selected_id = result.0 as u16;
-                    dispatch_menu_item(selected_id);
-                }
-            }
+        let _ = DrawMenuBar(window);
+        if !previous.is_invalid() {
+            let _ = DestroyMenu(previous);
         }
-    });
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn handle_context_menu(_parent_hwnd: isize, _child_hwnd: isize, _x: i32, _y: i32) {}
-
-/// Remove all items from a menu.
-pub fn clear(menu_handle: i64) {
-    // Collect item IDs before clearing so we can remove their callbacks
-    let item_ids: Vec<u16> = MENUS.with(|menus| {
-        let mut menus = menus.borrow_mut();
-        let idx = (menu_handle - 1) as usize;
-        if idx < menus.len() {
-            let ids: Vec<u16> = menus[idx].items.iter().map(|i| i.id).collect();
-            #[cfg(target_os = "windows")]
-            {
-                let hmenu = menus[idx].hmenu;
-                unsafe {
-                    while GetMenuItemCount(Some(hmenu)) > 0 {
-                        let _ = RemoveMenu(hmenu, 0, MF_BYPOSITION);
-                    }
-                }
-            }
-            menus[idx].items.clear();
-            ids
-        } else {
-            Vec::new()
-        }
-    });
-    if !item_ids.is_empty() {
-        MENU_CALLBACKS.with(|cb| {
-            cb.borrow_mut().retain(|&(id, _)| !item_ids.contains(&id));
-        });
     }
 }
 
-/// Look up the HMENU for a menu handle. Used by `tray::handle_callback_message`
-/// so a tray right-click can pop the same menu the user built with
-/// `menuCreate` / `menuAddItem`. Returns `None` if the handle is unknown
-/// or out of range.
-#[cfg(target_os = "windows")]
-pub fn get_hmenu(menu_handle: i64) -> Option<HMENU> {
-    MENUS.with(|menus| {
-        let menus = menus.borrow();
-        let idx = (menu_handle - 1) as usize;
-        menus.get(idx).map(|m| m.hmenu)
-    })
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn get_hmenu(_menu_handle: i64) -> Option<isize> {
-    None
-}
-
-/// Dispatch a menu item click to its callback.
-pub fn dispatch_menu_item(id: u16) {
-    // Extract callback BEFORE calling it — the JS callback may re-enter
-    // menuAddItem (e.g. building context menus), which needs borrow_mut().
-    // Holding the borrow across js_closure_call0 would panic.
-    let callback_ptr = MENU_CALLBACKS.with(|cb| {
-        let callbacks = cb.borrow();
-        for &(item_id, ptr) in callbacks.iter() {
-            if item_id == id {
-                return Some(ptr);
-            }
+/// The items wait until the menu bar opens, because it can be open now. Its titles cannot.
+fn changed() {
+    CHANGED.set(true);
+    if let Some(window) = crate::app::get_main_hwnd() {
+        let shown = unsafe { GetMenuItemCount(Some(GetMenu(window))) };
+        if shown != menu::bar(ATTACHED.get()).len() as i32 {
+            attach_pending_menubar(window);
         }
-        None
+    }
+}
+
+/// For `WM_INITMENU`, which Windows sends before it opens `handle`.
+pub fn refresh_menubar(window: HWND, handle: HMENU) {
+    unsafe {
+        if GetMenu(window) == handle && CHANGED.take() {
+            while DeleteMenu(handle, 0, MF_BYPOSITION).is_ok() {}
+            fill_bar(handle, ATTACHED.get());
+        }
+    }
+}
+
+unsafe fn fill_bar(handle: HMENU, bar: i64) {
+    CHANGED.set(false);
+    let mut commands = Commands::default();
+    for (title, menu) in menu::bar(bar) {
+        append_submenu(handle, &title, menu, &mut commands);
+    }
+    BAR_COMMANDS.set(commands);
+}
+
+unsafe fn append_submenu(handle: HMENU, title: &str, menu: i64, commands: &mut Commands) {
+    if let Ok(submenu) = CreatePopupMenu() {
+        fill(submenu, menu, commands);
+        append(handle, MF_POPUP, submenu.0 as usize, title);
+    }
+}
+
+unsafe fn fill(handle: HMENU, menu: i64, commands: &mut Commands) {
+    for item in menu::items(menu) {
+        match item {
+            Item::Action(action) => {
+                let command = commands.add(action.id);
+                append(handle, MF_STRING, command as usize, &label(&action));
+            }
+            Item::Separator => append(handle, MF_SEPARATOR, 0, ""),
+            Item::Submenu { title, menu } => append_submenu(handle, &title, menu, commands),
+        }
+    }
+}
+
+unsafe fn append(handle: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
+    let text = to_wide(text);
+    let _ = AppendMenuW(handle, flags, id, PCWSTR(text.as_ptr()));
+}
+
+/// The title, with the shortcut in the right column.
+fn label(action: &Action) -> String {
+    let Some(shortcut) = &action.shortcut else {
+        return action.title.clone();
+    };
+    let mut key = shortcut.key.clone();
+    if let Some(first) = key.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let mut keys = shortcut.modifiers("Ctrl", "Alt", "Shift");
+    keys.push(&key);
+    format!("{}\t{}", action.title, keys.join("+"))
+}
+
+/// Run the action of the menu bar that has this shortcut.
+pub fn run_shortcut(key: u16, control: bool, shift: bool, alt: bool) -> bool {
+    let action = menu::action_for(ATTACHED.get(), |shortcut| {
+        crate::app::find_key(&shortcut.key).is_some_and(|found| {
+            key == found.code
+                && control == (shortcut.command || shortcut.control || found.control)
+                && alt == (shortcut.option || found.alt)
+                && shift == (shortcut.shift || found.shift)
+        })
     });
-    if let Some(ptr) = callback_ptr {
-        unsafe { js_closure_call0(ptr, perry_ffi::JsThis::UNDEFINED) };
+    if let Some(action) = action {
+        menu::run(action);
+    }
+    action.is_some()
+}
+
+pub fn set_context_menu(widget: i64, menu: i64) {
+    CONTEXT_MENUS.with_borrow_mut(|menus| menus.insert(widget, menu));
+}
+
+/// For `WM_CONTEXTMENU`.
+pub fn handle_context_menu(parent: HWND, child: HWND, x: i32, y: i32) {
+    let widget = crate::widgets::find_handle_by_hwnd(child);
+    let menu = CONTEXT_MENUS.with_borrow(|menus| menus.get(&widget).copied());
+    if let Some(menu) = menu {
+        open(menu, parent, x, y, TPM_LEFTALIGN | TPM_TOPALIGN);
+    }
+}
+
+/// Open a menu, and run the action that the user chooses.
+pub fn open(menu: i64, window: HWND, x: i32, y: i32, flags: TRACK_POPUP_MENU_FLAGS) {
+    unsafe {
+        let Ok(handle) = CreatePopupMenu() else {
+            return;
+        };
+        let mut commands = Commands::default();
+        fill(handle, menu, &mut commands);
+        let command = TrackPopupMenu(handle, TPM_RETURNCMD | flags, x, y, Some(0), window, None);
+        let _ = DestroyMenu(handle);
+        if let Some(action) = commands.action(command.0 as u16) {
+            menu::run(action);
+        }
+    }
+}
+
+/// For the `WM_COMMAND` of the menu bar.
+pub fn dispatch_menu_item(command: u16) {
+    let action = BAR_COMMANDS.with_borrow(|commands| commands.action(command));
+    if let Some(action) = action {
+        menu::run(action);
     }
 }

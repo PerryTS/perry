@@ -147,7 +147,7 @@ pub fn gather_cross_module_functions(module: &Module) -> HashMap<String, Functio
                     RequiredExternImport {
                         local: local.clone(),
                         imported: imported.clone(),
-                        resolved_path: path.clone(),
+                        origin: ImportOrigin::new(&import.source, path),
                     },
                 );
             }
@@ -242,11 +242,7 @@ pub fn gather_cross_module_functions(module: &Module) -> HashMap<String, Functio
             continue;
         }
         required.sort_by(|a, b| {
-            (&a.resolved_path, &a.imported, &a.local).cmp(&(
-                &b.resolved_path,
-                &b.imported,
-                &b.local,
-            ))
+            (&a.origin, &a.imported, &a.local).cmp(&(&b.origin, &b.imported, &b.local))
         });
         required.dedup();
         out.insert(
@@ -590,7 +586,7 @@ pub(crate) fn localize_cross_module_functions(
     type CandidateKey = (String, String);
 
     let mut used_locals: HashSet<String> = HashSet::new();
-    let mut binding_for_import: BTreeMap<CandidateKey, String> = BTreeMap::new();
+    let mut binding_for_import: BTreeMap<(ImportOrigin, String), String> = BTreeMap::new();
     let mut aliases_by_candidate: BTreeMap<CandidateKey, BTreeSet<String>> = BTreeMap::new();
     let mut selected = BTreeSet::new();
     let mut queue = VecDeque::new();
@@ -603,13 +599,13 @@ pub(crate) fn localize_cross_module_functions(
             match specifier {
                 ImportSpecifier::Named { imported, local } => {
                     used_locals.insert(local.clone());
-                    if import.type_only {
+                    if import.type_only || import.runtime_erased {
                         continue;
                     }
-                    let key = (path.clone(), imported.clone());
                     binding_for_import
-                        .entry(key.clone())
+                        .entry((ImportOrigin::new(&import.source, path), imported.clone()))
                         .or_insert_with(|| local.clone());
+                    let key = (path.clone(), imported.clone());
                     if candidates.contains_key(&key) {
                         aliases_by_candidate
                             .entry(key.clone())
@@ -638,15 +634,15 @@ pub(crate) fn localize_cross_module_functions(
     used_locals.extend(module.classes.iter().map(|class| class.name.clone()));
     used_locals.extend(module.globals.iter().map(|global| global.name.clone()));
 
-    let mut pending_imports: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
+    let mut pending_imports: BTreeMap<ImportOrigin, BTreeSet<(String, String)>> = BTreeMap::new();
     let mut alias_counter = 0usize;
     while let Some(key) = queue.pop_front() {
         let Some(candidate) = candidates.get(&key) else {
             continue;
         };
         for required in &candidate.required_extern_imports {
-            let dependency_key = (required.resolved_path.clone(), required.imported.clone());
-            let local = if let Some(local) = binding_for_import.get(&dependency_key) {
+            let binding_key = (required.origin.clone(), required.imported.clone());
+            let local = if let Some(local) = binding_for_import.get(&binding_key) {
                 local.clone()
             } else {
                 let local = loop {
@@ -660,13 +656,17 @@ pub(crate) fn localize_cross_module_functions(
                         break candidate_local;
                     }
                 };
-                binding_for_import.insert(dependency_key.clone(), local.clone());
+                binding_for_import.insert(binding_key, local.clone());
                 pending_imports
-                    .entry(required.resolved_path.clone())
+                    .entry(required.origin.clone())
                     .or_default()
                     .insert((required.imported.clone(), local.clone()));
                 local
             };
+            let dependency_key = (
+                required.origin.resolved_path.clone(),
+                required.imported.clone(),
+            );
             if candidates.contains_key(&dependency_key)
                 && selected.len() < MAX_LOCALIZED_FUNCTION_ROOTS
             {
@@ -681,17 +681,17 @@ pub(crate) fn localize_cross_module_functions(
         }
     }
 
-    for (path, specifiers) in pending_imports {
+    for (origin, specifiers) in pending_imports {
         // The host must be an import that binds at runtime. A declaration of
         // per-specifier type imports only (`import { type T } from "./a"`,
         // `runtime_erased`) binds nothing: a specifier added to it is never
         // declared, and the inlined body's call links against a missing
         // `__perry_xmod_*` symbol.
-        if let Some(import) = module.imports.iter_mut().find(|import| {
-            !import.type_only
-                && !import.runtime_erased
-                && import.resolved_path.as_deref() == Some(path.as_str())
-        }) {
+        if let Some(import) = module
+            .imports
+            .iter_mut()
+            .find(|import| !import.type_only && !import.runtime_erased && origin.matches(import))
+        {
             for (imported, local) in specifiers {
                 if !import.specifiers.iter().any(|specifier| {
                     matches!(
@@ -709,14 +709,14 @@ pub(crate) fn localize_cross_module_functions(
             }
         } else {
             module.imports.push(perry_hir::Import {
-                source: path.clone(),
+                source: origin.source().to_owned(),
                 specifiers: specifiers
                     .into_iter()
                     .map(|(imported, local)| ImportSpecifier::Named { imported, local })
                     .collect(),
                 is_native: false,
                 module_kind: perry_hir::ModuleKind::NativeCompiled,
-                resolved_path: Some(path),
+                resolved_path: Some(origin.resolved_path),
                 type_only: false,
                 runtime_erased: false,
                 is_dynamic: false,
@@ -758,9 +758,9 @@ pub(crate) fn localize_cross_module_functions(
             .required_extern_imports
             .iter()
             .filter_map(|required| {
-                let dependency_key = (required.resolved_path.clone(), required.imported.clone());
+                let binding_key = (required.origin.clone(), required.imported.clone());
                 binding_for_import
-                    .get(&dependency_key)
+                    .get(&binding_key)
                     .map(|local| (required.local.clone(), local.clone()))
             })
             .collect();
@@ -1128,13 +1128,9 @@ pub fn gather_cross_module_methods_with_extern_imports(
 ) -> HashMap<(String, String), MethodCandidate> {
     let mut out: HashMap<(String, String), MethodCandidate> = HashMap::new();
     let nonexported = collect_nonexported_class_names(module);
-    // Pre-build a name → resolved_path map from this module's imports so we
-    // can resolve each ExternFuncRef in a method body to its source-of-truth.
-    // The destination module needs that resolved_path to add the matching
-    // Import (the codegen's import_function_prefixes lookup keys on it).
-    let mut import_name_to_path: HashMap<String, String> = HashMap::new();
+    let mut origins = HashMap::new();
     for imp in &module.imports {
-        let Some(path) = imp.resolved_path.clone() else {
+        let Some(path) = &imp.resolved_path else {
             continue;
         };
         for spec in &imp.specifiers {
@@ -1143,7 +1139,7 @@ pub fn gather_cross_module_methods_with_extern_imports(
             if let perry_hir::ImportSpecifier::Named { imported, local } = spec
                 && imported == local
             {
-                import_name_to_path.insert(local.clone(), path.clone());
+                origins.insert(local.clone(), ImportOrigin::new(&imp.source, path));
             }
         }
     }
@@ -1182,11 +1178,11 @@ pub fn gather_cross_module_methods_with_extern_imports(
             // ExternFuncRef'd without a corresponding import statement),
             // skip the candidate entirely. The inline-time path needs a
             // concrete source path to copy over.
-            let mut required: Vec<(String, String)> = Vec::with_capacity(extern_names.len());
+            let mut required = Vec::with_capacity(extern_names.len());
             let mut resolvable = true;
             for name in &extern_names {
-                if let Some(p) = import_name_to_path.get(name) {
-                    required.push((name.clone(), p.clone()));
+                if let Some(origin) = origins.get(name) {
+                    required.push((name.clone(), origin.clone()));
                 } else {
                     resolvable = false;
                     break;

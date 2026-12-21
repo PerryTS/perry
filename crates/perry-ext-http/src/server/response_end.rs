@@ -40,6 +40,9 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
             (chunk, pick_trailing_callback(arg2, arg3))
         };
 
+        if super::response_lean::end(response_root.get(), real_chunk, callback) {
+            return;
+        }
         let is_standalone = super::response::response_state(response_root.get())
             .map(|sr| sr.standalone)
             .unwrap_or(false);
@@ -83,6 +86,9 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
 /// connection's encoder + fire `'finish'` and `'close'` listeners.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
+    if super::response_lean::end(handle, chunk, 0) {
+        return;
+    }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     if super::response::response_state(response_root.get()).is_some_and(|sr| sr.standalone) {
@@ -117,6 +123,9 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, callback: i64) {
     unsafe {
+        if super::response_lean::end(handle, chunk, callback) {
+            return;
+        }
         let callback_scope = perry_ffi::TransientRootScope::enter();
         let callback_root = callback_scope.root_addr(callback);
         let response_scope = perry_ffi::TransientRootScope::enter();
@@ -490,6 +499,50 @@ pub(crate) fn flush_callback(handle: i64, end_callback: i64) -> f64 {
     f64::from_bits(JsValue::from_object_ptr(closure.get() as *mut RawClosureHeader).bits())
 }
 
+/// [`flush_callback`] of a response whose object is its only state: the
+/// response and the end callback are all the tail needs.
+pub(crate) fn lean_flush_callback(response: f64, end_callback: i64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let response = scope.root_nanbox(response);
+    let end_callback = scope.root_addr(end_callback);
+    let closure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(lean_tail, 1), 2);
+    let callback = if end_callback.get() == 0 {
+        TAG_UNDEFINED
+    } else {
+        JsValue::from_object_ptr(end_callback.get() as *mut RawClosureHeader).bits()
+    };
+    // SAFETY: the fresh closure has two capture slots; nothing allocates here.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(closure, 0, response.get());
+        perry_ffi::set_closure_capture_f64(closure, 1, f64::from_bits(callback));
+    }
+    f64::from_bits(JsValue::from_object_ptr(closure).bits())
+}
+
+extern "C" fn lean_tail(closure: *const RawClosureHeader, _this: JsThis, error: f64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    // SAFETY: the closure was allocated with two capture slots.
+    let owner = scope.root_nanbox(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+    let callback = unsafe { perry_ffi::closure_capture_f64(closure, 1) }.to_bits();
+    let callback = if callback == TAG_UNDEFINED {
+        0
+    } else {
+        (callback & PTR_MASK) as i64
+    };
+    let handle = (owner.get().to_bits() & PTR_MASK) as i64;
+    let tail = EndTail::root(&scope, handle, &[], callback, &[], &[]);
+    if JsValue::from_bits(error.to_bits()).is_pointer() {
+        tail.run_end_callback_with(error);
+        tail.emit_close();
+    } else {
+        tail.mark_finished();
+        tail.run_end_callback();
+        tail.emit_finish();
+        queue_close_tick(f64::from_bits(TAG_UNDEFINED), owner.get());
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 fn closure_value(
     scope: &perry_ffi::TransientRootScope,
     callback: &perry_ffi::TransientRootedAddr,
@@ -505,6 +558,9 @@ fn closure_array(
     scope: &perry_ffi::TransientRootScope,
     callbacks: &[perry_ffi::TransientRootedAddr],
 ) -> perry_ffi::TransientRootedNanbox {
+    if callbacks.is_empty() {
+        return scope.root_nanbox(f64::from_bits(TAG_UNDEFINED));
+    }
     // SAFETY: each allocation result is rooted before the next one; every
     // callback is re-read from its root at the moment it is pushed.
     unsafe {
@@ -521,10 +577,11 @@ fn closure_array(
 }
 
 fn array_addrs(array: f64) -> Vec<i64> {
-    let array = JsValue::from_bits(array.to_bits()).as_pointer::<ArrayHeader>();
-    if array.is_null() {
+    let array = JsValue::from_bits(array.to_bits());
+    if !array.is_pointer() {
         return Vec::new();
     }
+    let array = array.as_pointer::<ArrayHeader>();
     // SAFETY: the array is a capture of the running closure, so it is live.
     unsafe {
         (0..perry_ffi::js_array_length(array))
@@ -633,14 +690,12 @@ pub(crate) fn render_head(handle: i64) -> Option<Vec<u8>> {
     let method = sr.standalone_req_method.as_deref().unwrap_or("GET");
     let framing = wire::framing_for(&headers, sr.status_code, method, 1, None, false);
     wire::align_headers(&mut headers, framing, false);
-    wire::encode_head(
-        sr.status_code,
-        sr.status_message.as_deref(),
-        &headers,
-        framing,
-    )
-    .ok()
-    .map(|head| head.bytes)
+    let message = sr.status_message.as_deref();
+    wire::plain_head(sr.status_code, message, &headers, framing).or_else(|| {
+        wire::encode_head(sr.status_code, message, &headers, framing)
+            .ok()
+            .map(|head| head.bytes)
+    })
 }
 
 /// Call a closure pointer with no args, ignoring the result.

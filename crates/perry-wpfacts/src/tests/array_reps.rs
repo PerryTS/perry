@@ -62,6 +62,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: true,
         im: false,
         at_rest: false,
+        noptr: true,
     }),
     Rep::Arr(ArrRep {
         elem: ElemRep::F64,
@@ -70,6 +71,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: true,
         im: false,
         at_rest: false,
+        noptr: true,
     }),
     Rep::Arr(ArrRep {
         elem: ElemRep::Boxed,
@@ -78,6 +80,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: false,
     }),
     Rep::Arr(ArrRep {
         elem: ElemRep::I32,
@@ -86,6 +89,7 @@ const SAMPLES: [Rep; 7] = [
         fixed: false,
         im: false,
         at_rest: false,
+        noptr: true,
     }),
 ];
 
@@ -127,6 +131,7 @@ fn two_arrays_join_to_what_both_have() {
             fixed: false,
             im: false,
             at_rest: false,
+            noptr: true,
         })
     );
     let j = Rep::join(SAMPLES[3], SAMPLES[4]);
@@ -139,6 +144,7 @@ fn two_arrays_join_to_what_both_have() {
             fixed: true,
             im: false,
             at_rest: false,
+            noptr: true,
         })
     );
 }
@@ -147,7 +153,7 @@ fn two_arrays_join_to_what_both_have() {
 fn an_array_slot_is_encoded_boxed() {
     for r in SAMPLES {
         let want = match r {
-            Rep::F64 => Enc::F64,
+            Rep::F64 | Rep::I64 => Enc::F64,
             Rep::I32 => Enc::I32,
             Rep::Boxed | Rep::Arr(_) => Enc::Boxed,
             Rep::Record(_) => Enc::Record,

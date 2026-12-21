@@ -7,9 +7,10 @@ pub(super) fn emit_record(
     prefix: &str,
     cross: &CrossModuleCtx,
 ) {
-    // repr(C) AsyncModule is sixteen eight-byte words. The accessor computes
-    // addresses at execution time so worker TLS never appears in a relocation.
+    // Storage for the runtime's AsyncModule. The accessor computes addresses at
+    // execution time so worker TLS never appears in a relocation.
     let record = format!("__perry_async_module_{prefix}");
+    const { assert!(perry_abi::ASYNC_MODULE_WORDS == 16) };
     llmod.add_internal_module_state_global(&record, "[16 x i64]", "zeroinitializer");
     let body = format!("{prefix}__init_body");
     let visit = format!("{prefix}__async_dependencies");

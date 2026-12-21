@@ -71,6 +71,7 @@ mod response;
 mod response_cork;
 mod response_end;
 mod response_fast;
+pub(crate) mod response_lean;
 mod response_methods;
 mod response_payload;
 mod server;
@@ -93,6 +94,11 @@ pub use server::*;
 
 static GC_REGISTERED: Once = Once::new();
 
+/// `IncomingMessage.prototype._read`'s `readStart(this.socket)`.
+unsafe extern "C" fn incoming_read(socket: f64) {
+    turnloop_serve::resume_body(socket);
+}
+
 /// Register the http-server GC root scanner exactly once. User
 /// closures (request handler, per-request event listeners on
 /// IncomingMessage / ServerResponse, server-level event listeners)
@@ -108,6 +114,10 @@ pub(crate) fn ensure_gc_scanner_registered() {
             fn js_register_http_incoming_body_reader(f: unsafe extern "C" fn(f64) -> f64);
         }
         unsafe { js_register_http_incoming_body_reader(request::incoming_body_reader) };
+        unsafe extern "C" {
+            fn js_register_http_incoming_read_hook(f: unsafe extern "C" fn(f64));
+        }
+        unsafe { js_register_http_incoming_read_hook(incoming_read) };
         // The pump below walks the server handles every tick (keepalive
         // probe + drain). Index them so that walk costs O(servers), not
         // O(every live handle): each keep-alive connection holds a
@@ -763,6 +773,7 @@ mod tests {
             server_handle: handle(),
             request: req,
             response: res,
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
@@ -792,6 +803,7 @@ mod tests {
             server_handle: 0,
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response: pending_response,
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
@@ -826,6 +838,7 @@ mod tests {
                 code: "HPE_INVALID_METHOD".into(),
                 kind: client_error::ClientErrorKind::Timeout,
                 read_ended: false,
+                head_sent: false,
             });
         let handle = register_handle(http);
 

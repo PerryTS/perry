@@ -117,4 +117,4 @@ default = ["ffi-exports"]
 # backend to reuse the implementation modules and provide its own dispatching
 # exports without duplicate `perry_ui_*` symbols in the final archive.
 ffi-exports = []
-geisterhand = []
+geisterhand = ["perry-ui/geisterhand"]

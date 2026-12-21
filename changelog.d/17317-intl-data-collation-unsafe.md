@@ -1,0 +1,1 @@
+- perry-runtime builds with intl-collation again: perry-intl-data denies unsafe code and allows it only on the generated ICU baked collation data (#17317).

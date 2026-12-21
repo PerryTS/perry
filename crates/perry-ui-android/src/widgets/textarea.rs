@@ -88,3 +88,6 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         handle
     })
 }
+
+/// It is the same `EditText` as a text field.
+pub use super::textfield::{get_string, set_string_value as set_string};

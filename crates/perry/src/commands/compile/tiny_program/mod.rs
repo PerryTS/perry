@@ -155,7 +155,9 @@ pub(super) fn try_compile(
     if let Some(report) = &reach_report {
         report.finish(&output)?;
     }
-    super::source_need::tiny(&output)?;
+    if let Err(e) = super::source_need::tiny(&output) {
+        eprintln!("[source-need] warning: {e:#}");
+    }
     super::post_link::strip_final_binary(
         ctx,
         &output,

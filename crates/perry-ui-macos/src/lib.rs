@@ -1,56 +1,28 @@
 #![cfg(target_os = "macos")]
 
+pub use perry_ui_apple::crash_log;
+pub use perry_ui_apple::system::{location, network};
+
 pub mod app;
-pub mod audio;
-pub mod audio_playback;
 pub mod background;
 pub mod clipboard;
-pub mod crash_log;
 pub mod deeplinks;
 mod display_link;
 pub mod drag_drop;
 pub mod ffi;
 pub mod file_dialog;
-mod gc;
-pub mod geolocation;
 pub mod image_picker;
-pub mod keychain;
-pub mod location;
-pub mod media_playback;
 pub mod memory_pressure;
 pub mod menu;
-pub mod network;
-pub mod notifications;
 pub mod pointer;
 pub mod srgb;
 pub mod state;
 pub mod tray;
+pub mod unsupported;
 pub mod widgets;
+pub mod window;
 
 pub mod screenshot;
-
-#[cfg(feature = "geisterhand")]
-pub mod geisterhand_style;
-
-/// Run a closure, catching any Rust panics so they don't abort across the FFI boundary.
-/// The global panic hook (installed by crash_log) writes to crash.log first;
-/// if we catch the panic here (non-fatal), we clear the log so it doesn't
-/// get reported as a crash on next launch.
-pub fn catch_callback_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f: F) {
-    if let Err(e) = std::panic::catch_unwind(f) {
-        // Panic hook already wrote to crash.log — clear it since we caught this one
-        crash_log::clear_crash_log();
-
-        let msg = if let Some(s) = e.downcast_ref::<&str>() {
-            s.to_string()
-        } else if let Some(s) = e.downcast_ref::<String>() {
-            s.clone()
-        } else {
-            format!("{:?}", e)
-        };
-        eprintln!("[perry] panic in {} (caught): {}", label, msg);
-    }
-}
 
 // =============================================================================
 // FFI exports — these are the functions called from codegen-generated code.
@@ -63,9 +35,10 @@ pub fn catch_callback_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f
 mod lib_ffi {
     pub mod advanced_widgets;
     pub mod core_widgets;
-    pub mod dialogs_lifecycle;
     pub mod interactivity;
-    pub mod style_and_canvas;
+    pub mod notifications;
+    pub mod shared;
+    pub mod style;
     pub mod system;
     pub mod system_aux;
     pub mod window_misc;
@@ -79,9 +52,10 @@ mod lib_ffi {
 // purely about Rust path resolution inside the crate.
 pub use lib_ffi::advanced_widgets::*;
 pub use lib_ffi::core_widgets::*;
-pub use lib_ffi::dialogs_lifecycle::*;
 pub use lib_ffi::interactivity::*;
-pub use lib_ffi::style_and_canvas::*;
+pub use lib_ffi::notifications::*;
+pub use lib_ffi::shared::*;
+pub use lib_ffi::style::*;
 pub use lib_ffi::system::*;
 pub use lib_ffi::system_aux::*;
 pub use lib_ffi::window_misc::*;

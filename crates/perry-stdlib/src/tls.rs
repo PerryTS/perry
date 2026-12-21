@@ -8,17 +8,17 @@
 //! `perry-tls-session`'s sans-I/O rustls session above them. There is no tokio
 //! in this module (turnloop P8 lane L).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
 use perry_runtime::{
-    js_array_alloc, js_array_is_array, js_array_push, js_closure_call0, js_closure_call1,
-    js_closure_call2, js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc,
-    js_object_get_field_by_name, js_object_set_field_by_name, js_string_from_bytes, ClosureHeader,
-    JSValue, ObjectHeader, StringHeader,
+    js_array_alloc, js_array_is_array, js_array_push, js_closure_call2,
+    js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc, js_object_get_field_by_name,
+    js_object_set_field_by_name, js_string_from_bytes, ClosureHeader, JSValue, ObjectHeader,
+    StringHeader,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
@@ -28,6 +28,8 @@ const TLS_DISPATCH_MISSING_BITS: u64 = TAG_UNDEFINED_BITS;
 mod client_verifier;
 mod dispatch;
 mod event_pump;
+mod listeners;
+pub use listeners::*;
 mod liveness;
 // Drives the turnloop listener, so it borrows the HTTP client's loop-owner
 // lease (the one serializer for tests that must own this agent's loop).
@@ -67,9 +69,6 @@ pub use socket_api::{
 static NEXT_TLS_HANDLE_ID: OnceLock<Mutex<i64>> = OnceLock::new();
 static TLS_SERVERS: OnceLock<Mutex<HashMap<i64, TlsServerState>>> = OnceLock::new();
 static TLS_SOCKETS: OnceLock<Mutex<HashMap<i64, TlsSocketState>>> = OnceLock::new();
-static TLS_LISTENERS: OnceLock<Mutex<HashMap<i64, HashMap<String, Vec<i64>>>>> = OnceLock::new();
-static TLS_ONCE_FLAGS: OnceLock<Mutex<HashMap<i64, HashMap<String, HashSet<i64>>>>> =
-    OnceLock::new();
 static TLS_PENDING_EVENTS: OnceLock<Mutex<Vec<PendingTlsEvent>>> = OnceLock::new();
 static RUSTLS_PROVIDER_INSTALLED: Once = Once::new();
 
@@ -319,14 +318,6 @@ fn sockets() -> &'static Mutex<HashMap<i64, TlsSocketState>> {
     TLS_SOCKETS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn listeners() -> &'static Mutex<HashMap<i64, HashMap<String, Vec<i64>>>> {
-    TLS_LISTENERS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn once_flags() -> &'static Mutex<HashMap<i64, HashMap<String, HashSet<i64>>>> {
-    TLS_ONCE_FLAGS.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
 fn pending_events() -> &'static Mutex<Vec<PendingTlsEvent>> {
     TLS_PENDING_EVENTS.get_or_init(|| Mutex::new(Vec::new()))
 }
@@ -364,7 +355,7 @@ fn ensure_tls_gc_scanner_registered() {
     });
 }
 
-/// #11471: `TLS_SERVERS`, `TLS_LISTENERS` and `TLS_ONCE_FLAGS` are
+/// #11471: `TLS_SERVERS` and `TLS_LISTENERS` are
 /// process-global but hold raw closure addresses from the thread that created
 /// the server or called `.on()`/`.once()`. Registered before the first insert
 /// into any of them (`register_listener`, `js_tls_create_server` via
@@ -379,39 +370,14 @@ fn ensure_tls_thread_exit_hook_registered() {
 }
 
 /// Thread-exit hook (#11471): an exiting thread's arena is about to be freed,
-/// so drop every listener / once-flag closure address inside it, and every
+/// so drop every listener closure address inside it, and every
 /// server record whose SNICallback / ALPNCallback lives there. Such a server
 /// was created by that thread (its turnloop listener was on that thread's
 /// loop), so the whole record goes, releasing its keep-alive count exactly as
 /// the `'close'` path does. Runs in a TLS destructor: process-global locks
 /// only, taken one at a time, poison tolerated.
 fn release_tls_tables_in_freed_ranges(freed: &perry_runtime::arena::thread_exit::FreedRanges) {
-    if let Some(all) = TLS_LISTENERS.get() {
-        let mut all = all
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for per_handle in all.values_mut() {
-            per_handle.retain(|_, callbacks| {
-                let before = callbacks.len();
-                callbacks.retain(|cb| !freed.holds_i64(*cb));
-                // An event whose listeners all died goes; one that was already
-                // empty is left exactly as the live paths left it.
-                before == callbacks.len() || !callbacks.is_empty()
-            });
-        }
-    }
-    if let Some(all) = TLS_ONCE_FLAGS.get() {
-        let mut all = all
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for per_handle in all.values_mut() {
-            per_handle.retain(|_, callbacks| {
-                callbacks.retain(|cb| !freed.holds_i64(*cb));
-                !callbacks.is_empty()
-            });
-        }
-        all.retain(|_, per_handle| !per_handle.is_empty());
-    }
+    release_listeners(freed);
     if let Some(all) = TLS_SERVERS.get() {
         let mut all = all
             .lock()
@@ -461,8 +427,7 @@ pub(crate) mod thread_exit_probe {
                 sni_errors: HashMap::new(),
             },
         );
-        listeners().lock().unwrap().insert(id, HashMap::new());
-        register_listener(id, "secureConnection".to_string(), listener, true);
+        register_listener(id, "secureConnection".into(), listener, true, false);
         id
     }
 
@@ -471,29 +436,16 @@ pub(crate) mod thread_exit_probe {
     }
 
     pub(crate) fn listener_present(id: i64, cb: i64) -> bool {
-        listeners_for(id, "secureConnection").contains(&cb)
+        has_listener(id, cb, false)
     }
 
     pub(crate) fn once_flag_present(id: i64, cb: i64) -> bool {
-        once_flags()
-            .lock()
-            .unwrap()
-            .get(&id)
-            .and_then(|m| m.get("secureConnection"))
-            .is_some_and(|set| set.contains(&cb))
+        has_listener(id, cb, true)
     }
 }
 
 fn scan_tls_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
-    if let Ok(mut all) = listeners().lock() {
-        for per_handle in all.values_mut() {
-            for callbacks in per_handle.values_mut() {
-                for cb in callbacks.iter_mut() {
-                    visitor.visit_i64_slot(cb);
-                }
-            }
-        }
-    }
+    scan_listeners(visitor);
     if let Ok(mut all) = servers().lock() {
         for server in all.values_mut() {
             if server.sni_callback != 0 {
@@ -562,133 +514,6 @@ fn tls_server_begin_close(server_id: i64) {
     if emit_close {
         push_tls_event(PendingTlsEvent::ServerClose(server_id));
     }
-}
-
-fn listeners_for(handle: i64, event: &str) -> Vec<i64> {
-    listeners()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .and_then(|m| m.get(event).cloned())
-        .unwrap_or_default()
-}
-
-fn register_listener(handle: i64, event: String, cb: i64, once: bool) {
-    if cb == 0 {
-        return;
-    }
-    ensure_tls_thread_exit_hook_registered();
-    listeners()
-        .lock()
-        .unwrap()
-        .entry(handle)
-        .or_default()
-        .entry(event.clone())
-        .or_default()
-        .push(cb);
-    if once {
-        once_flags()
-            .lock()
-            .unwrap()
-            .entry(handle)
-            .or_default()
-            .entry(event)
-            .or_default()
-            .insert(cb);
-    }
-}
-
-fn drain_once_listeners(handle: i64, event: &str) {
-    let to_drop = {
-        let mut flags = once_flags().lock().unwrap();
-        let Some(per_handle) = flags.get_mut(&handle) else {
-            return;
-        };
-        let Some(set) = per_handle.remove(event) else {
-            return;
-        };
-        if per_handle.is_empty() {
-            flags.remove(&handle);
-        }
-        set
-    };
-    if to_drop.is_empty() {
-        return;
-    }
-    if let Some(per_handle) = listeners().lock().unwrap().get_mut(&handle) {
-        if let Some(callbacks) = per_handle.get_mut(event) {
-            callbacks.retain(|cb| !to_drop.contains(cb));
-            if callbacks.is_empty() {
-                per_handle.remove(event);
-            }
-        }
-    }
-}
-
-fn remove_listener(handle: i64, event: &str, cb: i64) {
-    if let Some(per_handle) = listeners().lock().unwrap().get_mut(&handle) {
-        if let Some(callbacks) = per_handle.get_mut(event) {
-            if let Some(pos) = callbacks.iter().position(|item| *item == cb) {
-                callbacks.remove(pos);
-            }
-            if callbacks.is_empty() {
-                per_handle.remove(event);
-            }
-        }
-    }
-    if let Some(per_handle) = once_flags().lock().unwrap().get_mut(&handle) {
-        if let Some(callbacks) = per_handle.get_mut(event) {
-            callbacks.remove(&cb);
-            if callbacks.is_empty() {
-                per_handle.remove(event);
-            }
-        }
-    }
-}
-
-fn remove_all_listeners(handle: i64, event: Option<&str>) {
-    if let Some(per_handle) = listeners().lock().unwrap().get_mut(&handle) {
-        if let Some(event) = event {
-            per_handle.remove(event);
-        } else {
-            per_handle.clear();
-        }
-    }
-    if let Some(per_handle) = once_flags().lock().unwrap().get_mut(&handle) {
-        if let Some(event) = event {
-            per_handle.remove(event);
-        } else {
-            per_handle.clear();
-        }
-    }
-}
-
-fn listener_count(handle: i64, event: &str) -> f64 {
-    listeners()
-        .lock()
-        .unwrap()
-        .get(&handle)
-        .and_then(|m| m.get(event))
-        .map(|callbacks| callbacks.len() as f64)
-        .unwrap_or(0.0)
-}
-
-fn event_names_json(handle: i64) -> String {
-    let all = listeners().lock().unwrap();
-    let mut parts = Vec::new();
-    // A TLS server is layered on a net.Server and Node exposes that parent's
-    // internal raw-connection listener through eventNames().
-    if is_tls_server_handle(handle) {
-        parts.push("\"connection\"".to_string());
-    }
-    if let Some(per_handle) = all.get(&handle) {
-        for (name, callbacks) in per_handle {
-            if !callbacks.is_empty() {
-                parts.push(format!("\"{}\"", json_escape(name)));
-            }
-        }
-    }
-    format!("[{}]", parts.join(","))
 }
 
 fn json_escape(input: &str) -> String {
@@ -1064,10 +889,6 @@ unsafe fn failed_server_socket(server_handle: i64, servername: Option<String>) -
             server_handle: Some(server_handle),
         },
     );
-    listeners()
-        .lock()
-        .unwrap()
-        .insert(socket_id, HashMap::new());
     socket_id
 }
 
@@ -1219,7 +1040,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         if let Some(socket) = sockets().lock().unwrap().remove(&socket_id) {
             liveness::step(liveness::socket_keeps_alive(&socket), false);
         }
-        listeners().lock().unwrap().remove(&socket_id);
+        clear_listeners(socket_id);
         if selected
             .as_ref()
             .is_none_or(|selected| !client_protocols.contains(selected))
@@ -1324,14 +1145,13 @@ pub unsafe extern "C" fn js_tls_create_server(options_bits: i64, listener_bits: 
             sni_errors: HashMap::new(),
         },
     );
-    listeners().lock().unwrap().insert(id, HashMap::new());
     let listener = if is_closure_value(listener_value) {
         pointer_addr(listener_value).unwrap_or(0) as i64
     } else {
         0
     };
     if listener != 0 {
-        register_listener(id, "secureConnection".to_string(), listener, false);
+        register_listener(id, "secureConnection".into(), listener, false, false);
     }
     id
 }
@@ -1415,7 +1235,7 @@ pub unsafe extern "C" fn js_tls_server_listen(
         });
         let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
         if cb != 0 {
-            register_listener(handle, "listening".to_string(), cb, true);
+            register_listener(handle, "listening".into(), cb, true, false);
         }
         (config, server.cert_resolver.clone(), server.allow_half_open)
     };
@@ -1437,7 +1257,7 @@ pub unsafe extern "C" fn js_tls_server_listen(
 pub unsafe extern "C" fn js_tls_server_close(handle: i64, callback_bits: i64) -> i64 {
     let cb = pointer_addr(f64_from_raw_bits(callback_bits)).unwrap_or(0) as i64;
     if cb != 0 {
-        register_listener(handle, "close".to_string(), cb, true);
+        register_listener(handle, "close".into(), cb, true, false);
     }
     let listener_open = servers()
         .lock()
@@ -1470,58 +1290,6 @@ pub unsafe extern "C" fn js_tls_server_address(handle: i64) -> *mut StringHeader
         _ => "null".to_string(),
     };
     string_header_from_string(&json)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_on(handle: i64, event_ptr: i64, cb_bits: i64) -> i64 {
-    let Some(event) = string_from_header(event_ptr as *const StringHeader) else {
-        return handle;
-    };
-    let cb = pointer_addr(f64_from_raw_bits(cb_bits)).unwrap_or(0) as i64;
-    register_listener(handle, event, cb, false);
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_once(handle: i64, event_ptr: i64, cb_bits: i64) -> i64 {
-    let Some(event) = string_from_header(event_ptr as *const StringHeader) else {
-        return handle;
-    };
-    let cb = pointer_addr(f64_from_raw_bits(cb_bits)).unwrap_or(0) as i64;
-    register_listener(handle, event, cb, true);
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_remove_listener(
-    handle: i64,
-    event_ptr: i64,
-    cb_bits: i64,
-) -> i64 {
-    if let Some(event) = string_from_header(event_ptr as *const StringHeader) {
-        let cb = pointer_addr(f64_from_raw_bits(cb_bits)).unwrap_or(0) as i64;
-        remove_listener(handle, &event, cb);
-    }
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_remove_all_listeners(handle: i64, event_ptr: i64) -> i64 {
-    let event = string_from_header(event_ptr as *const StringHeader);
-    remove_all_listeners(handle, event.as_deref());
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_listener_count(handle: i64, event_ptr: i64) -> f64 {
-    string_from_header(event_ptr as *const StringHeader)
-        .map(|event| listener_count(handle, &event))
-        .unwrap_or(0.0)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_server_event_names(handle: i64) -> *mut StringHeader {
-    string_header_from_string(&event_names_json(handle))
 }
 
 #[unsafe(no_mangle)]

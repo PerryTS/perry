@@ -1,5 +1,6 @@
 //! Typed-array element sites (`ta_elements`, R-TA-SITE): the owner kind of
-//! every receiver value at an element site.
+//! every receiver value at an element site, with the R-TA-SITE-NULLISH bit
+//! when the receiver may also be `null` or `undefined`.
 //!
 //! The negative control: `PERRY_FACTS_SABOTAGE=taelement` (read by `solve`
 //! when set) publishes every refused site, so `refused_*` go red.
@@ -92,12 +93,48 @@ const wv: Uint8Array | null = new Uint8Array(wmem.buffer);
 wv![0] = 1;
 const mz: Float64Array | null = N > 100 ? new Float64Array(2) : null;
 function nullable(): number { return mz![0]; }
+// R-TA-SITE-DECL: a `Uint8Array`-declared binding lowers to `Uint8ArrayGet` /
+// `Uint8ArraySet`, which carry their element site too.
+function declRead(dp: Uint8Array): number { dp[1] = 7; return dp[2]; }
+const dvo = new Uint8Array(8);
+function declView(dv: Uint8Array): number { dv[0] = 1; return dv[1]; }
+// R-TA-SITE-NULLISH: an owner read from an array of owners (a hole or an
+// out-of-bounds read adds `undefined`), and an owner beside a Number.
+function makeRows(): Int32Array[][] {
+  const out: Int32Array[][] = [];
+  for (let i = 0; i < 2; i++) out.push([new Int32Array(64), new Int32Array(64)]);
+  return out;
+}
+const rows = makeRows();
+function deq(zz: any, i: number): number { return zz[i] * 2; }
+function deqSet(zs: any, i: number): void { zs[i] = 3; }
+const tn: any = N > 100 ? new Int16Array(2) : 5;
+function numMix(): number { return tn[0]; }
 const tp: any = (globalThis as any)["x" + N];
 tp[0] = 2;
 const bi = new BigInt64Array(2);
 bi[0] = 1n;
+// R-TA-OWNER-BUFFER: `Buffer.alloc(n)` is a Uint8 owner beside
+// `new Uint8Array(n)`; `Buffer.allocUnsafe` may view the pool.
+const ba: any = N > 100 ? new Uint8Array(N) : Buffer.alloc(N);
+ba[1] = 4;
+const bu: any = Buffer.allocUnsafe(8);
+bu[0] = 1;
+// R-TA-OWNER-COPY: `new K(src)` over a typed array, a Buffer or an Array
+// allocates its own buffer; an argument that may be an ArrayBuffer is a view.
+const cpa: any = new Uint8Array(ca);
+cpa[2] = 1;
+const cpl: any = new Int16Array([1, 2, 3]);
+cpl[1] = 5;
+const cpb: any = new Uint16Array(Buffer.from("ab"));
+cpb[0] = 6;
+function anySrc(x: any): any { const rs: any = new Uint8Array(x); rs[0] = 1; return rs; }
+anySrc(ca);
+anySrc(new ArrayBuffer(4));
 console.log(unionLet(N), rebuild(N), param(new Uint8ClampedArray(2)),
-  mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable());
+  mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable(),
+  declRead(new Uint8Array(4)), declView(dvo.subarray(2)),
+  deq(rows[1][N], 3), deqSet(rows[0][N + 1], 4), numMix());
 "#;
 
 #[test]
@@ -111,9 +148,43 @@ fn accepted_sites_carry_the_owner_kind() {
         ("holder.fa[3]", 1),
         ("pa[0] = 300", 8),
         ("pa[0];", 8),
+        ("dp[1] = 7", 1),
+        ("dp[2]", 1),
+        ("ba[1]", 1),
+        ("cpa[2]", 1),
+        ("cpl[1]", 2),
+        ("cpb[0]", 3),
     ] {
         assert_eq!(kind(&pf, text), Some(k), "{text}: {}", line(&pf, text));
     }
+    // R-TA-VIEW: `sbase.subarray(2)` and `dvo.subarray(2)` are views of
+    // closed owners (no buffer read, no transfer): their sites are proven
+    // as views, the declared `Uint8Array` binding's too.
+    for (text, l) in [
+        ("sv[0]", "kind=7 view"),
+        ("dv[0] = 1", "kind=1 view"),
+        ("dv[1]", "kind=1 view"),
+    ] {
+        assert_eq!(line(&pf, text), l, "{text}");
+    }
+}
+
+/// R-TA-SITE-NULLISH: one owner kind beside `null` / `undefined` keeps the
+/// kind with the nullish bit; the dump says so.
+#[test]
+fn nullish_sites_carry_the_kind_and_the_bit() {
+    let pf = solve(None);
+    for (text, k) in [("zz[i]", 4), ("zs[i] = 3", 4), ("mz![0]", 7)] {
+        assert_eq!(
+            kind(&pf, text),
+            Some(k | crate::ta_elements::NULLISH),
+            "{text}: {}",
+            line(&pf, text)
+        );
+        assert_eq!(line(&pf, text), format!("kind={k} nullish"), "{text}");
+    }
+    // An owner site with no nullish value carries no bit.
+    assert_eq!(kind(&pf, "ca[1]"), Some(7));
 }
 
 #[test]
@@ -121,14 +192,15 @@ fn refused_sites_name_why() {
     let pf = solve(None);
     for (text, why) in [
         ("mx[0]", "refused=receiver:mixed-kinds"),
-        ("sv[0]", "refused=receiver:not-"),
         ("vb[0]", "refused=receiver:not-owner"),
         ("rb![0]", "refused=receiver:not-owner"),
         ("shb![0]", "refused=receiver:not-owner"),
         ("wv![0]", "refused=receiver:not-owner"),
-        ("mz![0]", "refused=receiver:primitive"),
+        ("tn[0]", "refused=receiver:primitive"),
         ("tp[0]", "refused=receiver:"),
         ("bi[0]", "refused=receiver:bigint"),
+        ("bu[0]", "refused=receiver:not-"),
+        ("rs[0]", "refused=receiver:not-owner"),
     ] {
         assert_eq!(kind(&pf, text), None, "{text}: {}", line(&pf, text));
         assert!(
@@ -142,7 +214,7 @@ fn refused_sites_name_why() {
 #[test]
 fn sabotage_publishes_refused_sites() {
     let pf = solve(Some("taelement"));
-    for text in ["mx[0]", "vb[0]", "mz![0]", "wv![0]"] {
+    for text in ["mx[0]", "vb[0]", "mz![0]", "wv![0]", "dv[1]"] {
         assert!(kind(&pf, text).is_some(), "{text}: {}", line(&pf, text));
     }
 }

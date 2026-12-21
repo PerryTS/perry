@@ -219,16 +219,12 @@ from `test.yml` and currently carries 64 steps.
 ```bash
 ./scripts/run_lint_gates.sh
 cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static
-RUST_TEST_THREADS=1 cargo test --release -p perry-runtime
-RUST_TEST_THREADS=1 cargo test --release -p perry-stdlib
+cargo test --release -p perry-runtime
+cargo test --release -p perry-stdlib
 # plus each integration suite the train touches:
 RUST_TEST_THREADS=1 cargo test --release -p perry --test <suite> --no-fail-fast
 ```
 
-- `perry-runtime` and `perry-stdlib` are **not parallel-safe** — they share
-  process-global side tables. `RUST_TEST_THREADS=1` always. A failure whose
-  message is about a *fixture precondition* ("must start proven") is another
-  thread wiping a global, not a defect in the code under test.
 - The runtime/stdlib `.a` come from the **`-static` wrapper crates**. Building
   `-p perry-runtime -p perry-stdlib` does not emit them, so you link a stale
   archive and **both arms of an A/B behave identically** — a vacuous

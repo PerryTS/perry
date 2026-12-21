@@ -290,10 +290,12 @@ impl Probe<'_> {
             | Expr::BufferIndexGet {
                 buffer: object,
                 index,
+                ..
             }
             | Expr::Uint8ArrayGet {
                 array: object,
                 index,
+                ..
             } => self.receiver(object, index),
             Expr::IndexSet {
                 object,
@@ -305,11 +307,13 @@ impl Probe<'_> {
                 buffer: object,
                 index,
                 value,
+                ..
             }
             | Expr::Uint8ArraySet {
                 array: object,
                 index,
                 value,
+                ..
             } => {
                 self.receiver(object, index);
                 self.expr(value);
@@ -684,8 +688,9 @@ impl<'a> Scan<'a> {
             Expr::BufferIndexGet {
                 buffer: array,
                 index,
+                ..
             }
-            | Expr::Uint8ArrayGet { array, index } => {
+            | Expr::Uint8ArrayGet { array, index, .. } => {
                 if let Expr::LocalGet(recv) = array.as_ref() {
                     self.note_key(*recv, index);
                 } else {
@@ -697,11 +702,13 @@ impl<'a> Scan<'a> {
                 buffer: array,
                 index,
                 value,
+                ..
             }
             | Expr::Uint8ArraySet {
                 array,
                 index,
                 value,
+                ..
             } => {
                 if let Expr::LocalGet(recv) = array.as_ref() {
                     self.note_key(*recv, index);
@@ -829,10 +836,12 @@ fn key_never_string_shape(e: &Expr, deps: &mut Vec<KeyDep>) -> bool {
         | Expr::Uint8ArrayGet {
             array: object,
             index,
+            ..
         }
         | Expr::BufferIndexGet {
             buffer: object,
             index,
+            ..
         } => match object.as_ref() {
             Expr::LocalGet(arr) => {
                 deps.push(KeyDep::Array(*arr));

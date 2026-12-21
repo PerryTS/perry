@@ -61,6 +61,8 @@ if ! command -v mbx >/dev/null 2>&1; then
   echo "Mr Boxington is required; install the pinned version with make mbx-deps" >&2
   exit 1
 fi
+source scripts/release_rustflags.sh
+release_flags "$target"
 cargo_build=(mbx build)
 wasi_features=()
 if [[ "${PERRY_RELEASE_WASI:-0}" == 1 ]]; then
@@ -116,7 +118,7 @@ CARGO_PROFILE_PROD_LTO=false \
 # sources, for the host CTEVAL runs on (Linux x86_64); the smoke compile below
 # runs CTEVAL with them.
 if [[ "$target" == x86_64-* ]]; then
-  PERRY_CTEVAL_CARGO="${cargo_build[*]}" PERRY_CTEVAL_SIDECARS=0 \
+  PERRY_CTEVAL_RUSTFLAGS="$RUSTFLAGS" PERRY_CTEVAL_CARGO="${cargo_build[*]}" PERRY_CTEVAL_SIDECARS=0 \
     bash scripts/build_cteval_runtime.sh "$target" prod
 fi
 

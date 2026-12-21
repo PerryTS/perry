@@ -1,5 +1,6 @@
 use super::*;
 
+mod rooted_args;
 #[cfg(not(any(target_os = "android", target_env = "ohos")))]
 mod stack;
 #[cfg(any(target_os = "android", target_env = "ohos"))]
@@ -7,6 +8,9 @@ mod stack;
 mod stack;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use rooted_args::sabotage::RawArgsSabotage;
+pub(crate) use rooted_args::RootedArgs;
 use stack::{RuntimeHandleStack, StackRef};
 
 struct RuntimeHandleStackHotGuard;
@@ -212,16 +216,6 @@ impl RuntimeHandleScope {
         self.push(RuntimeHandleSlot::Nanbox(bits))
     }
 
-    pub fn root_nanbox_u64_slice<'scope>(
-        &'scope self,
-        values: &[u64],
-    ) -> Vec<RuntimeHandle<'scope>> {
-        values
-            .iter()
-            .map(|bits| self.root_nanbox_u64(*bits))
-            .collect()
-    }
-
     /// Root every word immediately, then read its current value when the
     /// iterator is consumed. Stable stack indices survive handle-stack growth
     /// and moving collection without allocating temporary handle/value vectors.
@@ -246,10 +240,6 @@ impl RuntimeHandleScope {
     #[inline(never)]
     pub fn refreshed_nanbox_f64_slice(handles: &[RuntimeHandle<'_>]) -> Vec<f64> {
         handles.iter().map(RuntimeHandle::get_nanbox_f64).collect()
-    }
-
-    pub fn refreshed_nanbox_u64_slice(handles: &[RuntimeHandle<'_>]) -> Vec<u64> {
-        handles.iter().map(RuntimeHandle::get_nanbox_u64).collect()
     }
 
     #[inline(always)]

@@ -29,6 +29,7 @@
 //!   `ClientRequestHandle` or `IncomingMessageHandle` live and rewrites
 //!   moved pointers after copied-minor GC so a malloc-triggered sweep
 //!   between scheduling and tick can't free them (issue #35 pattern).
+#![feature(used_with_arg)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod agent;
@@ -75,6 +76,7 @@ mod client_abort;
 // #10428: erased-receiver dispatch for client handles without the stdlib pump.
 mod client_dispatch_ext;
 mod client_events;
+mod client_incoming_emitter;
 mod client_incoming_read;
 mod client_surface;
 
@@ -774,6 +776,8 @@ fn make_request_handle(
 
 unsafe extern "C" {
     fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64;
+    fn js_async_hooks_provider_begin(type_ptr: *const u8, type_len: usize) -> u64;
+    fn js_async_hooks_provider_end(async_id: u64);
     fn js_async_hooks_provider_enter(async_id: u64);
     fn js_async_hooks_provider_leave(async_id: u64);
     fn js_async_hooks_provider_destroy(async_id: u64);

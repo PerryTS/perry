@@ -101,8 +101,8 @@ SDK runtime cannot be initialized, Perry reports the reason when
 
 - **Menu bar**: HMENU / SetMenu
 - **Dark mode**: Windows Registry detection
-- **Preferences**: Windows Registry
-- **Keychain**: CredWrite/CredRead/CredDelete (Windows Credential Manager)
+- **Preferences**: a file per program in `%APPDATA%\Perry`
+- **Keychain**: a file per program, encrypted with DPAPI
 - **Notifications**: Toast notifications
 - **File dialogs**: IFileOpenDialog / IFileSaveDialog (COM)
 - **Alerts**: MessageBoxW

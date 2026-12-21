@@ -771,6 +771,7 @@ fn number_facts_from_reads(
         &empty_ids,
         &empty_ids,
         &empty_fields,
+        &ctx.reassigned_locals,
         Some(&assumptions),
     );
     let mut locals: Vec<u32> = numeric
@@ -1121,7 +1122,7 @@ pub(crate) fn lower_split(
     };
 
     let fast = ctx.new_block("rloop.fast");
-    let slow = ctx.new_block("rloop.slow");
+    let slow = ctx.new_cold_block("rloop.slow");
     let join = ctx.new_block("rloop.join");
     let fast_l = ctx.block_label(fast);
     let slow_l = ctx.block_label(slow);

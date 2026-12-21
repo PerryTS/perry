@@ -108,9 +108,9 @@ pub(crate) const ROWS: &[Feature] = &[
         web: S,
         web_name: None,
     },
-    // #675: App Group / cross-process shared storage. macOS has the
-    // real NSUserDefaults(suiteName:) impl; iOS has the in-process
-    // HashMap MVP; every other platform is a first-call-warning stub.
+    // #675: App Group / cross-process shared storage. macOS
+    // and the other Apple systems use NSUserDefaults(suiteName:); every other
+    // platform is a first-call-warning stub.
     Feature {
         name: "perry_system_app_group_set",
         category: SystemApi,
@@ -155,9 +155,9 @@ pub(crate) const ROWS: &[Feature] = &[
         web: S,
         web_name: None,
     },
-    // Bug-report-flow utility: stable OS-version string. macOS has
-    // the real impl via NSProcessInfo; every other platform is a
-    // first-call-warning stub awaiting its native implementation.
+    // Bug-report-flow utility: stable OS-version string. The
+    // Apple systems ask NSProcessInfo; every other platform is a
+    // first-call-warning stub.
     Feature {
         name: "perry_system_get_os_version",
         category: SystemApi,

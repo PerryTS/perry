@@ -452,7 +452,7 @@ fn witness(
         return Ok(());
     }
     let recv = lower_expr(ctx, &Expr::LocalGet(w.source))?;
-    let miss = ctx.new_block("forof.im.verify_miss");
+    let miss = ctx.new_cold_block("forof.im.verify_miss");
     let next = ctx.new_block("forof.im.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);

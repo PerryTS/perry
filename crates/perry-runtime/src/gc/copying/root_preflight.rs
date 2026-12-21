@@ -30,7 +30,7 @@ impl CopiedMinorEligibility {
             }
         });
         let scanners: Vec<MutableRootScannerEntry> =
-            MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+            MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
         {
             let mut visitor = RuntimeRootVisitor::for_copying_check(&mut checker);
             for entry in scanners {

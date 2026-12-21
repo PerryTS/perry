@@ -48,9 +48,11 @@ mod build_and_run;
 mod elf_linker;
 mod function_layout;
 mod glibc_version;
+mod handed_imports;
 mod harmonyos_objects;
 mod hot_data_order;
 mod hot_text_order;
+mod hot_text_start;
 mod hot_text_order_macho;
 pub(crate) mod lazy_imports;
 mod link_cache;
@@ -67,7 +69,6 @@ pub(super) mod wasi;
 mod watchos_frameworks;
 mod windows_link;
 mod winui_assets;
-mod wrapper_hooks;
 
 use archive_cache::{prepare_well_known_archives, PreparedArchiveInputs};
 pub(super) use build_and_run::build_and_run_link;
@@ -80,7 +81,6 @@ pub(super) use staticlib::staticlib_link_args;
 pub(super) use windows_link::WINDOWS_APP_MANIFEST; // consumed only by windows_link_tests
 #[cfg(test)]
 pub(super) use windows_link::{embed_app_manifest, linker_is_msvc_link_exe};
-pub(super) use wrapper_hooks::absent_hook_object; // windows_link_tests (#6023)
 
 /// Whether the final link takes perry-runtime from the UI library instead of
 /// `libperry_runtime`: Android, watchOS and visionOS link the UI staticlib,

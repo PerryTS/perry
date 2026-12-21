@@ -7,7 +7,8 @@
 //! guideline).
 //!
 //! Contract: a general `Expr::PropertyGet` carrying a non-zero `byte_offset`
-//! emits a `js_set_call_location` call in `lower_generic_property_get` under a
+//! marks its line (CALLLOC1; a `js_set_call_location` store before) in
+//! `lower_generic_property_get` under a
 //! debug-location context (`--debug-symbols`), and emits NONE without it (the
 //! default build stays overhead-free / byte-identical).
 
@@ -226,11 +227,15 @@ fn emit_guarded_length_read() -> String {
 #[test]
 fn property_read_emits_call_location_under_debug_symbols() {
     let ir = emit(true, Some(SRC));
-    // Match the CALL, not the always-present `declare` in the runtime preamble.
+    // CALLLOC1: where frames are walked the read's line is a marker that the
+    // DWARF line table carries, not a per-call store.
     assert!(
-        ir.contains("call void @js_set_call_location"),
-        "expected a js_set_call_location call for the nullish read under \
-         --debug-symbols:\n{ir}"
+        ir.contains("; perrydbg "),
+        "expected a line marker for the nullish read under --debug-symbols:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call void @js_set_call_location"),
+        "no per-call location store where frames are walked:\n{ir}"
     );
 }
 
@@ -666,7 +671,7 @@ mod nested_namespace_members {
     /// empty stub. Slicing the stub is its own way of asserting nothing, which
     /// is the mistake this helper exists to avoid making twice.
     fn entry_body(ir: &str) -> String {
-        let start = ir.find("define i32 @main()").expect("main must be emitted");
+        let start = ir.find("define i32 @main(").expect("main must be emitted");
         let end = ir[start..].find("\n}").expect("main must terminate") + start;
         ir[start..end].to_string()
     }

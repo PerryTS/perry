@@ -588,14 +588,21 @@ pub struct Promise {
     /// its rejection is never reported as unhandled. It is a bit on the promise
     /// itself, so it moves with the promise when a collection relocates it.
     pub(crate) internally_handled: u8,
-    /// RULE 3 (single-path object model): the five bytes between
-    /// `internally_handled` and `value` are struct padding, and payload `+4` — the
+    /// What the manifest declares of a native `promise<T>` result while it is
+    /// pending, or 0: that its rejection is an `Error` (every build), and in
+    /// verify-facts builds the payload kind (VFPROM1). Its settlement
+    /// checks the value (`wpfacts_check::native_promise_settles`); every other
+    /// promise pays one load of this byte, on `state`'s cache line. Byte 3,
+    /// below the ShapeId word.
+    pub(crate) vf_payload: u8,
+    /// RULE 3 (single-path object model): the four bytes between
+    /// `vf_payload` and `value` are struct padding, and payload `+4` — the
     /// word the emitted read path loads as a ShapeId — falls inside them.
     /// Neither `gc_malloc` nor the arena zeroes reused memory and Rust does
     /// not guarantee writing implicit padding, so a Promise born at a dead
     /// shaped object's address inherited that object's LIVE ShapeId there.
     /// Naming the padding makes `ptr::write(p, Promise::new())` zero it.
-    pub(crate) _shape_word_pad: [u8; 5],
+    pub(crate) _shape_word_pad: [u8; 4],
     /// The resolved value (if fulfilled). During rejection settlement this
     /// carries the producer completion until it is called and cleared.
     pub(crate) value: f64,
@@ -636,7 +643,8 @@ impl Promise {
             state: PromiseState::Pending,
             native_pinned: 0,
             internally_handled: 0,
-            _shape_word_pad: [0; 5],
+            vf_payload: 0,
+            _shape_word_pad: [0; 4],
             value: 0.0,
             reason: 0.0,
             on_fulfilled: ptr::null(),
@@ -879,14 +887,11 @@ pub(crate) fn enqueue_queue_microtask(callback: i64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =
         scope.root_raw_const_ptr(callback as *const crate::closure::ClosureHeader);
-    let resource = crate::object::js_object_alloc(0, 0);
-    let resource_handle = scope.root_raw_mut_ptr(resource);
     let mut context = capture_context();
     let context_roots = crate::async_context::root_snapshot(&scope, &context);
-    let resource_value = resource_handle
-        .with_mut_ptr::<u8, _>(|resource| crate::value::js_nanbox_pointer(resource as i64));
+    let resource = f64::from_bits(crate::value::TAG_HOLE);
     let (ids, callback) = callback_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
-        crate::async_hook_slots::init_scheduled_resource("Microtask", resource_value, None)
+        crate::async_hook_slots::init_scheduled_resource("Microtask", resource, None)
     });
     // The queue entry owns the job's state; keep it reachable until queued.
     if let Some(state) = crate::async_hook_slots::resource_state::get(ids.async_id) {
@@ -899,8 +904,7 @@ pub(crate) fn enqueue_queue_microtask(callback: i64) {
             context,
             async_id: ids.async_id,
             trigger_async_id: ids.trigger_async_id,
-            resource: resource_handle
-                .with_mut_ptr::<u8, _>(|resource| crate::value::js_nanbox_pointer(resource as i64)),
+            resource,
         });
     });
     crate::event_pump::js_notify_promise_progress();

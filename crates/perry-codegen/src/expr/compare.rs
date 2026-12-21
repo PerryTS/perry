@@ -17,6 +17,11 @@ mod short_string;
 
 #[path = "compare_typeof_literal.rs"]
 mod typeof_literal;
+#[path = "compare_typeof_set.rs"]
+mod typeof_set;
+
+#[path = "compare_null_test.rs"]
+mod null_test;
 use typeof_literal::lower_typeof_literal_inline;
 
 #[cfg(all(test, feature = "llvm-inprocess"))]
@@ -277,7 +282,17 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     let n = bytes.len();
 
     let bits = ctx.block().bitcast_double_to_i64(val);
-    let lit_bits = ctx.block().bitcast_double_to_i64(lit_box);
+    // The identity and atom tests below are against the pooled heap string
+    // (the property atom of this spelling). A short ASCII literal's value is
+    // its inline string, which the SSO arm tests, so take the pool handle.
+    let lit_box = if sso_immediate(&bytes).is_some() && lit.is_ascii() {
+        let idx = ctx.strings.intern(lit);
+        let handle_global = format!("@{}", ctx.strings.entry(idx).handle_global);
+        ctx.block().load(crate::types::DOUBLE, &handle_global)
+    } else {
+        lit_box.to_string()
+    };
+    let lit_bits = ctx.block().bitcast_double_to_i64(&lit_box);
 
     // Blocks, in the order control flows through them. Only the ones this
     // literal's length needs are created — an empty block would have no
@@ -292,7 +307,7 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     let b0_idx = (n >= 1 && !words).then(|| ctx.new_block("streqlit.b0"));
     let bl_idx = (n >= 2 && !words).then(|| ctx.new_block("streqlit.bl"));
     let bm_idx = (n == 3).then(|| ctx.new_block("streqlit.bm"));
-    let slow_idx = (n > 16).then(|| ctx.new_block("streqlit.slow"));
+    let slow_idx = (n > 16).then(|| ctx.new_cold_block("streqlit.slow"));
     let true_idx = ctx.new_block("streqlit.true");
     let false_idx = ctx.new_block("streqlit.false");
     let merge_idx = ctx.new_block("streqlit.merge");
@@ -559,7 +574,7 @@ fn lower_dynamic_compare_bits(
     let both_plain = ctx.block().and(I1, &l_plain, &r_plain);
 
     let fast_idx = ctx.new_block("dyncmp.num");
-    let slow_idx = ctx.new_block("dyncmp.slow");
+    let slow_idx = ctx.new_cold_block("dyncmp.slow");
     let merge_idx = ctx.new_block("dyncmp.merge");
     let fast_l = ctx.block_label(fast_idx);
     let slow_l = ctx.block_label(slow_idx);
@@ -603,7 +618,7 @@ fn lower_dynamic_compare_bits(
         let both_present = ctx.block().and(I1, &a_present, &b_present);
         let both_strings = ctx.block().and(I1, &tags_match, &both_present);
         let string_idx = ctx.new_block("dyncmp.string");
-        let coerce_idx = ctx.new_block("dyncmp.coerce");
+        let coerce_idx = ctx.new_cold_block("dyncmp.coerce");
         let string_label = ctx.block_label(string_idx);
         let coerce_label = ctx.block_label(coerce_idx);
         ctx.block()
@@ -771,7 +786,7 @@ fn lower_loose_eq_inline_any(ctx: &mut FnCtx<'_>, l: &str, r: &str) -> String {
     let num_idx = ctx.new_block("looseeq.num");
     let other_idx = ctx.new_block("looseeq.other");
     let nullish_idx = ctx.new_block("looseeq.nullish");
-    let slow_idx = ctx.new_block("looseeq.slow");
+    let slow_idx = ctx.new_cold_block("looseeq.slow");
     let true_idx = ctx.new_block("looseeq.true");
     let false_idx = ctx.new_block("looseeq.false");
     let merge_idx = ctx.new_block("looseeq.merge");
@@ -852,7 +867,7 @@ fn lower_strict_eq_inline_any(
 
     let same_idx = ctx.new_block("anyeq.same");
     let diff_idx = ctx.new_block("anyeq.diff");
-    let slow_idx = ctx.new_block("anyeq.slow");
+    let slow_idx = ctx.new_cold_block("anyeq.slow");
     let true_idx = ctx.new_block("anyeq.true");
     let false_idx = ctx.new_block("anyeq.false");
     let merge_idx = ctx.new_block("anyeq.merge");
@@ -1061,7 +1076,7 @@ fn lower_relational_against_number(
     let primitive = ctx.block().or(I1, &is_plain_number, &is_singleton);
 
     let fast_idx = ctx.new_block("relnum.fast");
-    let slow_idx = ctx.new_block("relnum.slow");
+    let slow_idx = ctx.new_cold_block("relnum.slow");
     let merge_idx = ctx.new_block("relnum.merge");
     let fast_l = ctx.block_label(fast_idx);
     let slow_l = ctx.block_label(slow_idx);
@@ -1144,7 +1159,7 @@ fn lower_short_heap_string_eq(
     let heap_two_idx = ctx.new_block("streq.heap.two");
     let heap_middle_idx = ctx.new_block("streq.heap.middle");
     let heap_middle_byte_idx = ctx.new_block("streq.heap.middle.byte");
-    let heap_slow_idx = ctx.new_block("streq.heap.slow");
+    let heap_slow_idx = ctx.new_cold_block("streq.heap.slow");
     let heap_valid_l = ctx.block_label(heap_valid_idx);
     let heap_len_l = ctx.block_label(heap_len_idx);
     let heap_first_l = ctx.block_label(heap_first_idx);
@@ -1327,7 +1342,33 @@ fn lower_string_strict_eq_inline(
         .block()
         .icmp_eq(I64, &r_tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
     let both_sso = ctx.block().and(I1, &l_sso, &r_sso);
-    ctx.block().cond_br(&both_sso, &false_l, &boxed_l);
+    let mixed_idx = ctx.new_block("streq.mixed");
+    let mixed_len_idx = ctx.new_block("streq.mixed.len");
+    let mixed_l = ctx.block_label(mixed_idx);
+    let mixed_len_l = ctx.block_label(mixed_len_idx);
+    ctx.block().cond_br(&both_sso, &false_l, &mixed_l);
+
+    // An inline string against a heap string: an inline string holds at most
+    // five bytes, so a longer heap string is a different string. Shorter heap
+    // strings (and every non-string) keep the content call.
+    ctx.current_block = mixed_idx;
+    let sso_heap = ctx.block().and(I1, &l_sso, &r_heap);
+    let heap_sso = ctx.block().and(I1, &l_heap, &r_sso);
+    let mixed = ctx.block().or(I1, &sso_heap, &heap_sso);
+    let heap_bits = ctx.block().select(I1, &l_heap, I64, &l_bits, &r_bits);
+    let heap_ptr = ctx.block().and(I64, &heap_bits, POINTER_MASK_I64);
+    let heap_valid = ctx.block().icmp_ugt(I64, &heap_ptr, "4095");
+    let mixed_valid = ctx.block().and(I1, &mixed, &heap_valid);
+    ctx.block().cond_br(&mixed_valid, &mixed_len_l, &boxed_l);
+
+    ctx.current_block = mixed_len_idx;
+    let hp = ctx.block().inttoptr(I64, &heap_ptr);
+    let hlenp = ctx
+        .block()
+        .gep_inbounds(I8, &hp, &[(I64, STRING_HEADER_BYTE_LEN_OFFSET)]);
+    let hlen = ctx.block().load(I32, &hlenp);
+    let longer = ctx.block().icmp_ugt(I32, &hlen, "5");
+    ctx.block().cond_br(&longer, &false_l, &boxed_l);
 
     ctx.current_block = boxed_idx;
     let boxed_res = if legacy_unified {
@@ -1382,9 +1423,14 @@ fn lower_facts_number_compare(
     r: &str,
 ) -> Result<Option<String>> {
     use super::facts_canonical::{self, Num};
-    if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
-        return Ok(None);
-    }
+    // Between Numbers and `undefined` loose equality is strict equality
+    // (7.2.14 IsLooselyEqual: the same type compares strictly; `undefined`
+    // equals only `null` and `undefined`, never a Number).
+    let op = match op {
+        CompareOp::LooseEq => CompareOp::Eq,
+        CompareOp::LooseNe => CompareOp::Ne,
+        op => op,
+    };
     let fl = facts_canonical::of(ctx, left);
     let fr = facts_canonical::of(ctx, right);
     if fl.is_none() && fr.is_none() {
@@ -1493,6 +1539,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
         Expr::Compare {
             op, left, right, ..
         } => {
+            // R-DEAD-NULLTEST: a proven Number against `null`/`undefined`.
+            if let Some(value) = null_test::try_lower(ctx, *op, left, right)? {
+                return Ok(value);
+            }
             // An integer product, sum or difference the intervals bound is
             // compared as integers (`int_product`).
             if let Some(bit) = crate::try_lower!(
@@ -1527,7 +1577,12 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                             Some(value) => value,
                             None => lower_expr(ctx, operand)?,
                         };
-                    let bit = lower_typeof_literal_inline(ctx, &value, expected_tag, negate);
+                    // R-TYPEOF-SET: a local of plain objects is a tag test.
+                    let bit =
+                        match typeof_set::try_lower(ctx, operand, &value, expected_tag, negate) {
+                            Some(bit) => bit,
+                            None => lower_typeof_literal_inline(ctx, &value, expected_tag, negate),
+                        };
                     let tagged = ctx.block().select(
                         I1,
                         &bit,
@@ -2139,6 +2194,13 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // which handles cross-type coercion (null==undefined,
                 // "1"==1, false==0, etc.). Strict === already handled
                 // above by the typed fast paths.
+                // Between Numbers and `undefined` the facts' compare is exact
+                // for `==` too (`lower_facts_number_compare`).
+                if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
+                    if let Some(v) = lower_facts_number_compare(ctx, *op, left, right, &l, &r)? {
+                        return Ok(v);
+                    }
+                }
                 if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
                     let result_bits = lower_loose_eq_inline_any(ctx, &l, &r);
                     let blk = ctx.block();

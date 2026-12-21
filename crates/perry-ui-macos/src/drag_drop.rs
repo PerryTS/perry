@@ -8,8 +8,7 @@
 //! current class — `PerryDragDrop_<ClassName>` — that implements the dragging
 //! methods, then `object_setClass` the instance to it. The subclass inherits
 //! all original behavior (so an `NSButton` stays a button) and the added
-//! methods read per-view state from thread-local side tables keyed by the view
-//! pointer (the same pattern as `widgets/canvas.rs`). This is order-independent
+//! methods find the callbacks in `perry_ui::drag_drop` by the address of the view. This is order-independent
 //! and works regardless of where the widget sits in the view hierarchy.
 //!
 //! Drop destination: `draggingEntered:`/`draggingUpdated:` advertise a copy
@@ -23,29 +22,17 @@
 //! advertises copy. When no provider is set, `mouseDown:` forwards to the
 //! original class's implementation so interactive controls keep working.
 
-use crate::ffi::js_array_push_f64;
-use crate::ffi::js_string_from_bytes;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Imp, Sel};
-use objc2::{msg_send, sel};
+use objc2::{class, msg_send, sel};
 use objc2_app_kit::NSView;
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSArray, NSString};
+use perry_ui::drag_drop::{self, Dragged, Dropped, Offer};
+use perry_ui_apple::callbacks::action::when_gone;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{c_void, CString};
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_pointer(ptr: i64) -> f64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
-    fn js_object_set_field_by_name(obj: *mut c_void, key: *const c_void, value: f64);
-    fn js_array_alloc(capacity: u32) -> *mut c_void;
-    fn js_jsvalue_to_string(value: f64) -> *const u8;
-}
+use std::ffi::CString;
 
 // NSDragOperation bits (NSDragOperationCopy = 1).
 const NS_DRAG_OPERATION_NONE: usize = 0;
@@ -56,54 +43,9 @@ const UTI_FILE_URL: &str = "public.file-url";
 const UTI_URL: &str = "public.url";
 
 thread_local! {
-    /// Drop callback (NaN-boxed closure) per droppable view pointer.
-    static DROP_CB: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    /// Drag-source providers (NaN-boxed closures) per source view pointer.
-    static DRAG_TEXT: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_FILE: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-    static DRAG_URL: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
     /// Original `mouseDown:` IMP per dynamic subclass pointer, for forwarding
     /// when the view is not (also) a drag source.
     static ORIG_MOUSEDOWN: RefCell<HashMap<usize, Imp>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    for callbacks in [&DROP_CB, &DRAG_TEXT, &DRAG_FILE, &DRAG_URL] {
-        callbacks.with(|callbacks| {
-            for callback in callbacks.borrow_mut().values_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        });
-    }
-}
-
-/// Extract a `&str` from a runtime `StringHeader` pointer (same layout as
-/// `clipboard.rs` / `button.rs`).
-use perry_ffi::copy_string_from_raw as str_from_header;
-
-unsafe fn nanbox_str(s: &str) -> f64 {
-    let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-    js_nanbox_string(ptr as i64)
-}
-
-fn js_key(name: &[u8]) -> *const c_void {
-    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as u32) as *const c_void }
-}
-
-/// Call a provider closure and convert its return value to a Rust string.
-unsafe fn call_provider(cb: f64) -> Option<String> {
-    let p = js_nanbox_get_pointer(cb) as *const u8;
-    if p.is_null() {
-        return None;
-    }
-    let ret = js_closure_call0(p, perry_ffi::JsThis::UNDEFINED);
-    let sh = js_jsvalue_to_string(ret);
-    if sh.is_null() {
-        None
-    } else {
-        Some(unsafe { str_from_header(sh) })
-    }
 }
 
 // --- dynamic subclass management ---------------------------------------------
@@ -186,8 +128,7 @@ extern "C-unwind" fn dragging_op(
     _cmd: Sel,
     _sender: *mut AnyObject,
 ) -> usize {
-    let has = DROP_CB.with(|m| m.borrow().contains_key(&(this as usize)));
-    if has {
+    if drag_drop::accepted(this as i64).is_some() {
         NS_DRAG_OPERATION_COPY
     } else {
         NS_DRAG_OPERATION_NONE
@@ -199,49 +140,24 @@ extern "C-unwind" fn prepare_for_drag(
     _cmd: Sel,
     _sender: *mut AnyObject,
 ) -> Bool {
-    let has = DROP_CB.with(|m| m.borrow().contains_key(&(this as usize)));
-    Bool::new(has)
+    Bool::new(drag_drop::accepted(this as i64).is_some())
 }
 
 extern "C-unwind" fn perform_drag(this: *mut AnyObject, _cmd: Sel, sender: *mut AnyObject) -> Bool {
-    let cb = DROP_CB.with(|m| m.borrow().get(&(this as usize)).copied());
-    let Some(cb) = cb else {
-        return Bool::NO;
-    };
     unsafe {
         let pasteboard: *mut AnyObject = msg_send![sender, draggingPasteboard];
         if pasteboard.is_null() {
             return Bool::NO;
         }
 
-        let obj = js_object_alloc(0, 3);
-        if obj.is_null() {
-            return Bool::NO;
-        }
-
-        // text
-        if let Some(text) = read_string_for_type(pasteboard, UTI_TEXT) {
-            js_object_set_field_by_name(obj, js_key(b"text"), nanbox_str(&text));
-        }
-        // files (absolute paths of dropped file URLs)
-        let files = read_file_paths(pasteboard);
-        if !files.is_empty() {
-            let mut arr = js_array_alloc(files.len() as u32);
-            for f in &files {
-                arr = js_array_push_f64(arr, nanbox_str(f));
-            }
-            js_object_set_field_by_name(obj, js_key(b"files"), js_nanbox_pointer(arr as i64));
-        }
-        // web urls
-        if let Some(url) = read_string_for_type(pasteboard, UTI_URL) {
-            let mut arr = js_array_alloc(1);
-            arr = js_array_push_f64(arr, nanbox_str(&url));
-            js_object_set_field_by_name(obj, js_key(b"urls"), js_nanbox_pointer(arr as i64));
-        }
-
-        let payload = js_nanbox_pointer(obj as i64);
-        let cb_ptr = js_nanbox_get_pointer(cb) as *const u8;
-        js_closure_call1(cb_ptr, perry_ffi::JsThis::UNDEFINED, payload);
+        let dropped = Dropped {
+            text: read_string_for_type(pasteboard, UTI_TEXT),
+            files: read_file_paths(pasteboard),
+            urls: read_string_for_type(pasteboard, UTI_URL)
+                .into_iter()
+                .collect(),
+        };
+        drag_drop::deliver(this as i64, &dropped);
     }
     Bool::YES
 }
@@ -298,12 +214,7 @@ extern "C-unwind" fn source_op_mask(
 }
 
 extern "C-unwind" fn mouse_down(this: *mut AnyObject, cmd: Sel, event: *mut AnyObject) {
-    let key = this as usize;
-    let has_source = DRAG_TEXT.with(|m| m.borrow().contains_key(&key))
-        || DRAG_FILE.with(|m| m.borrow().contains_key(&key))
-        || DRAG_URL.with(|m| m.borrow().contains_key(&key));
-
-    if has_source {
+    if drag_drop::is_source(this as i64) {
         unsafe { start_drag(this, event) };
         return;
     }
@@ -323,56 +234,33 @@ extern "C-unwind" fn mouse_down(this: *mut AnyObject, cmd: Sel, event: *mut AnyO
 }
 
 unsafe fn start_drag(view: *mut AnyObject, event: *mut AnyObject) {
-    let key = view as usize;
-
-    // Build an NSPasteboardItem with whatever representations are registered.
-    let item: *mut AnyObject = msg_send![AnyClass::get(c"NSPasteboardItem").unwrap(), new];
-    let mut wrote_any = false;
-
-    if let Some(cb) = DRAG_TEXT.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(s) = call_provider(cb) {
-            let v = NSString::from_str(&s);
-            let t = NSString::from_str(UTI_TEXT);
-            let _: Bool = msg_send![item, setString: &*v, forType: &*t];
-            wrote_any = true;
-        }
-    }
-    if let Some(cb) = DRAG_FILE.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(path) = call_provider(cb) {
-            // public.file-url wants a file URL string.
-            let url: *mut AnyObject = msg_send![AnyClass::get(c"NSURL").unwrap(), fileURLWithPath: &*NSString::from_str(&path)];
-            if !url.is_null() {
-                let abs: *mut NSString = msg_send![url, absoluteString];
-                if !abs.is_null() {
-                    let t = NSString::from_str(UTI_FILE_URL);
-                    let _: Bool = msg_send![item, setString: &*abs, forType: &*t];
-                    wrote_any = true;
-                }
-            }
-        }
-    }
-    if let Some(cb) = DRAG_URL.with(|m| m.borrow().get(&key).copied()) {
-        if let Some(s) = call_provider(cb) {
-            let v = NSString::from_str(&s);
-            let t = NSString::from_str(UTI_URL);
-            let _: Bool = msg_send![item, setString: &*v, forType: &*t];
-            wrote_any = true;
-        }
-    }
-
-    if !wrote_any {
+    let Some(Dragged { text, file, url }) = drag_drop::dragged(view as i64) else {
         return;
-    }
+    };
+    let item: Retained<AnyObject> = msg_send![class!(NSPasteboardItem), new];
+    let set = |uti: &str, value: Option<Retained<NSString>>| {
+        if let Some(value) = value {
+            let uti = NSString::from_str(uti);
+            let _: Bool = msg_send![&*item, setString: &*value, forType: &*uti];
+        }
+    };
+    set(UTI_TEXT, text.map(|text| NSString::from_str(&text)));
+    set(UTI_URL, url.map(|url| NSString::from_str(&url)));
+    let file = file.and_then(|path| {
+        let path = NSString::from_str(&path);
+        let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), fileURLWithPath: &*path];
+        url.and_then(|url| msg_send![&*url, absoluteString])
+    });
+    set(UTI_FILE_URL, file);
 
-    // NSDraggingItem from the pasteboard writer, with a snapshot of the view.
-    let drag_item: *mut AnyObject = msg_send![AnyClass::get(c"NSDraggingItem").unwrap(), alloc];
-    let drag_item: *mut AnyObject = msg_send![drag_item, initWithPasteboardWriter: item];
-    if drag_item.is_null() {
-        return;
-    }
+    // With a snapshot of the view under the pointer.
+    let drag_item: Retained<AnyObject> = msg_send![
+        msg_send![class!(NSDraggingItem), alloc],
+        initWithPasteboardWriter: &*item
+    ];
     let bounds: CGRect = msg_send![view, bounds];
     let image = snapshot_view(view, bounds);
-    let _: () = msg_send![drag_item, setDraggingFrame: bounds, contents: image];
+    let _: () = msg_send![&*drag_item, setDraggingFrame: bounds, contents: image.as_deref()];
 
     let items = NSArray::from_slice(&[&*drag_item]);
     let _session: *mut AnyObject = msg_send![
@@ -383,37 +271,38 @@ unsafe fn start_drag(view: *mut AnyObject, event: *mut AnyObject) {
     ];
 }
 
-/// Render the view into an NSImage for the drag cursor. Returns nil on failure
-/// (AppKit then drags without a preview, which is acceptable).
-unsafe fn snapshot_view(view: *mut AnyObject, bounds: CGRect) -> *mut AnyObject {
-    let rep: *mut AnyObject = msg_send![view, bitmapImageRepForCachingDisplayInRect: bounds];
-    if rep.is_null() {
-        return std::ptr::null_mut();
-    }
-    let _: () = msg_send![view, cacheDisplayInRect: bounds, toBitmapImageRep: rep];
-    let img: *mut AnyObject = msg_send![AnyClass::get(c"NSImage").unwrap(), alloc];
-    let img: *mut AnyObject = msg_send![img, initWithSize: bounds.size];
-    if img.is_null() {
-        return std::ptr::null_mut();
-    }
-    let _: () = msg_send![img, addRepresentation: rep];
-    img
+/// `None` drags without a preview.
+unsafe fn snapshot_view(view: *mut AnyObject, bounds: CGRect) -> Option<Retained<AnyObject>> {
+    let rep: Option<Retained<AnyObject>> =
+        msg_send![view, bitmapImageRepForCachingDisplayInRect: bounds];
+    let rep = rep?;
+    let _: () = msg_send![view, cacheDisplayInRect: bounds, toBitmapImageRep: &*rep];
+    let image: Option<Retained<AnyObject>> =
+        msg_send![msg_send![class!(NSImage), alloc], initWithSize: bounds.size];
+    let image = image?;
+    let _: () = msg_send![&*image, addRepresentation: &*rep];
+    Some(image)
 }
 
-// --- FFI ---------------------------------------------------------------------
+// --- registration ----------------------------------------------------------
+
+perry_ui::export_drag_drop!(crate::drag_drop);
 
 fn view_ptr(handle: i64) -> Option<*mut AnyObject> {
     let view = crate::widgets::get_widget(handle)?;
     Some(Retained::as_ptr(&view) as *mut AnyObject)
 }
 
-/// Register `widget` as a drop destination.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
+/// The registry knows a view by its address, which a later view can get.
+fn release_with(view: *mut AnyObject) {
+    when_gone(unsafe { &*view }, move || drag_drop::release(view as i64));
+}
+
+pub fn on_drop(widget: i64, callback: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
-    DROP_CB.with(|m| {
-        m.borrow_mut().insert(ptr as usize, callback);
-    });
+    if drag_drop::accept(ptr as i64, callback) {
+        release_with(ptr);
+    }
     unsafe {
         ensure_swizzled(ptr);
         let view: &NSView = &*(ptr as *const NSView);
@@ -426,32 +315,10 @@ pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
     }
 }
 
-/// Register `widget` as a drag source offering plain text.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
+pub fn offer(widget: i64, offer: Offer, provider: f64) {
     let Some(ptr) = view_ptr(widget) else { return };
-    DRAG_TEXT.with(|m| {
-        m.borrow_mut().insert(ptr as usize, provider);
-    });
-    unsafe { ensure_swizzled(ptr) };
-}
-
-/// Register `widget` as a drag source offering a file path.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
-    let Some(ptr) = view_ptr(widget) else { return };
-    DRAG_FILE.with(|m| {
-        m.borrow_mut().insert(ptr as usize, provider);
-    });
-    unsafe { ensure_swizzled(ptr) };
-}
-
-/// Register `widget` as a drag source offering a web URL.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
-    let Some(ptr) = view_ptr(widget) else { return };
-    DRAG_URL.with(|m| {
-        m.borrow_mut().insert(ptr as usize, provider);
-    });
+    if drag_drop::offer(ptr as i64, offer, provider) {
+        release_with(ptr);
+    }
     unsafe { ensure_swizzled(ptr) };
 }

@@ -1,0 +1,1 @@
+Whole-program facts now trace the callback that a forked process passes to `process.send`. Verification could stop a child at the entry to that callback after the IPC message had already reached the parent.

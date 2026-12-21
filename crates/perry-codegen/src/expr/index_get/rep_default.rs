@@ -151,7 +151,7 @@ pub(crate) fn try_lower(
                 };
                 super::array_rep::witness_read(ctx, &arr, &idx, tested, false, read.number);
             }
-            let cold_idx = ctx.new_block("arep.default.cold");
+            let cold_idx = ctx.new_cold_block("arep.default.cold");
             let merge_idx = ctx.new_block("arep.default.merge");
             let cold_label = ctx.block_label(cold_idx);
             let merge_label = ctx.block_label(merge_idx);

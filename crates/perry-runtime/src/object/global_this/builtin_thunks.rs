@@ -78,9 +78,11 @@ pub(crate) extern "C" fn global_this_structured_clone_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
-    _options: f64,
+    options: f64,
 ) -> f64 {
-    crate::builtins::js_structured_clone(value)
+    // The direct call's body (`js_structured_clone_with_options`): a value
+    // call honours `{ transfer }` exactly as `structuredClone(v, o)` does.
+    crate::thread_hook_slots::structured_clone(value, options)
 }
 
 pub(crate) extern "C" fn global_this_atob_thunk(

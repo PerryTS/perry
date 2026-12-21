@@ -5,7 +5,7 @@ use super::REACH_ALL;
 use super::{
     call_nodes, cons_fields, is_slot, map_call, map_cons, read_dst, Summary, CALL, CAP_OWN, SLOT,
 };
-use crate::model::{CallId, CallSite, Cons, FnIdx, Key, NodeId, TmplId, Tok, NO_NODE};
+use crate::model::{CallId, CallSite, Cons, FnIdx, Key, NodeId, TmplId, NO_NODE};
 use crate::pts::{FxHashMap, FxHashSet};
 
 /// An environment operand addresses the supplied lexical port, not its
@@ -125,7 +125,7 @@ pub(crate) struct BodyInput {
     pub this: Operand,
     /// The rest parameter's local (`Absolute(NO_NODE)`: none).
     pub rest: Operand,
-    pub seeds: Vec<(u32, Vec<Tok>, u16, bool)>,
+    pub seeds: Vec<super::Seed>,
     pub edges: Vec<(Operand, Operand)>,
     pub cons: Vec<(Operand, BodyCons)>,
     pub calls: Vec<(CallId, BodyCall)>,
@@ -300,7 +300,7 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
         }
     }
     let mut seeded = vec![false; n];
-    for &(i, _, _, _) in &s.seeds {
+    for &(i, ..) in &s.seeds {
         seeded[i as usize] = true;
     }
     // Uses as a rule holder or field, or a call operand.
@@ -503,8 +503,8 @@ pub fn compress(s: &mut Summary, keep: &FxHashSet<NodeId>) {
     s.seeds = s
         .seeds
         .drain(..)
-        .filter(|(i, _, _, _)| !dead[*i as usize])
-        .map(|(i, t, p, refuted)| (map[i as usize], t, p, refuted))
+        .filter(|(i, ..)| !dead[*i as usize])
+        .map(|(i, t, p, refuted, strs)| (map[i as usize], t, p, refuted, strs))
         .collect();
     s.params = s.params.iter().map(|&p| rn(p)).collect();
     s.ret = rn(s.ret);

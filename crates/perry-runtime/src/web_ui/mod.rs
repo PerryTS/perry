@@ -5,6 +5,7 @@ use crate::ui_text_registry::{
     js_register_widget_hidden_handler,
 };
 use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
+use perry_ui_model::control_size::ControlSize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -17,6 +18,7 @@ pub(crate) mod events;
 mod forms;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 pub mod keyed;
+mod lazy;
 pub mod owners;
 mod table;
 #[cfg(test)]
@@ -72,7 +74,8 @@ trait Host {
     /// Fixes the node's size on one axis.
     fn set_size(node: i64, axis: Axis, points: f64);
     /// Colours are RGBA in `0..=1`.
-    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], horizontal: bool);
+    /// `direction` is the CSS gradient line: `to bottom`, `to right` or `<n>deg`.
+    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], direction: &str);
     fn set_bordered(node: i64, bordered: bool);
     /// 1 underlines, 2 strikes through, anything else clears.
     fn set_decoration(node: i64, decoration: i64);
@@ -98,7 +101,6 @@ trait Host {
     fn pop_page(node: i64);
     /// Transitions a style from its current value, or `from` when unset.
     fn animate(node: i64, name: &str, from: &str, to: &str, seconds: f64);
-    fn scroll_into_view(node: i64);
     fn toast(message: &[u8]);
     /// Screen readers speak `message`; nothing shows on the page.
     fn announce(message: &[u8]);
@@ -113,9 +115,12 @@ fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
     unsafe { text.with_string_bytes(write) };
 }
 
-/// A table, camera or WebView reports what happened inside it as text.
+/// A table, list, camera or WebView reports what happened inside it as text.
 pub(crate) fn on_widget_event(widget: i64, event: &str) {
-    if !table::on_event(widget, event) && !webview::on_event(widget, event) {
+    if !table::on_event(widget, event)
+        && !lazy::on_event(widget, event)
+        && !webview::on_event(widget, event)
+    {
         camera::on_event(widget, event);
     }
 }
@@ -296,7 +301,31 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
     a2: f64,
     direction: f64,
 ) {
-    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], direction >= 0.5);
+    let line = if direction >= 0.5 {
+        "to right"
+    } else {
+        "to bottom"
+    };
+    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], line);
+}
+
+/// `gradient.angle`: the CSS angle itself, 0 bottom to top, 90 left to right.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn perry_ui_widget_set_background_gradient_angle(
+    widget: i64,
+    r1: f64,
+    g1: f64,
+    b1: f64,
+    a1: f64,
+    r2: f64,
+    g2: f64,
+    b2: f64,
+    a2: f64,
+    angle: f64,
+) {
+    let line = format!("{}deg", crate::ui_gradient::css_angle(angle));
+    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], &line);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -409,25 +438,6 @@ pub extern "C" fn perry_ui_frame_split_add_child(split: i64, child: i64) {
     Web::append(split, child);
 }
 
-/// Renders every row at once, not only the visible ones.
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
-    let scope = gc::RuntimeHandleScope::new();
-    let render = scope.root_nanbox_f64(render);
-    let list = Web::create(Kind::Column);
-    Web::set_style(list, "overflow", "auto");
-    web_state::retain_rows(list, render.get_nanbox_f64());
-    render_foreach(list, render.get_nanbox_f64(), count);
-    list
-}
-
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_lazyvstack_update(list: i64, count: i64) {
-    if let Some(render) = web_state::rows(list) {
-        render_foreach(list, render, count as f64);
-    }
-}
-
 /// The handle-based `ForEach(state, render)`.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_for_each_init(container: i64, state: i64, render: f64) {
@@ -537,18 +547,14 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll: i64) -> f64 {
     Web::property(scroll, "scrollTop")
 }
 
-/// As on the web target, the first coordinate is the vertical offset.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll: i64, offset: f64, _unused: f64) {
-    Web::set_property(scroll, "scrollTop", offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll: i64, _x: f64, y: f64) {
+    Web::set_property(scroll, "scrollTop", y);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, child: f64, _unused: f64) {
-    let child = value::js_nanbox_get_pointer(child);
-    if child != 0 {
-        Web::scroll_into_view(child);
-    }
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll: i64, _x: f64, y: f64) {
+    Web::set_property(scroll, "scrollTop", y);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -688,14 +694,13 @@ pub extern "C" fn perry_ui_accessibility_announce(text: i64) {
     with_text(&text, Web::announce);
 }
 
-/// 0 regular, 1 small, 2 mini, 3 large.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_widget_set_control_size(widget: i64, size: i64) {
-    let font = match size {
-        1 => "0.85em",
-        2 => "0.75em",
-        3 => "1.2em",
-        _ => "",
+    let font = match ControlSize::from(size) {
+        ControlSize::Mini => "0.75em",
+        ControlSize::Small => "0.85em",
+        ControlSize::Regular => "",
+        ControlSize::Large => "1.2em",
     };
     Web::set_style(widget, "font-size", font);
 }

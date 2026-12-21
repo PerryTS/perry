@@ -723,10 +723,8 @@ fn nounwind_comes_from_the_table_and_memory_from_the_contracts() {
     m.declare_function("js_object_get_field_slow", DOUBLE, &[I64, I64]);
     m.declare_function("js_stack_overflow", VOID, &[]);
     m.declare_function("not_in_the_table", VOID, &[]);
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
 
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     for line in [
         "declare i64 @js_nanbox_get_pointer(double) nounwind willreturn readnone\n",
         "declare i32 @js_is_truthy(double) nounwind willreturn readonly\n",
@@ -757,9 +755,7 @@ fn the_all_unsafe_table_makes_nothing_nounwind() {
     m.declare_function("js_nanbox_get_pointer", I64, &[DOUBLE]);
     m.declare_function("js_is_truthy", I32, &[DOUBLE]);
     m.declare_function("js_nanbox_string", DOUBLE, &[I64]);
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     assert!(!ir.contains("nounwind"), "{ir}");
     // A memory contract needs the table's `Leaf` too (`helper_decl_attrs`).
     assert!(
@@ -1102,9 +1098,7 @@ fn read_site_collecting_declarations_preserve_the_original_contract() {
         DOUBLE,
         &[I64, I64, I64, PTR],
     );
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     assert!(
         ir.contains("declare double @js_object_get_field_site_slow(i64, i64, ptr) cold\n"),
         "{ir}"
@@ -1134,57 +1128,60 @@ fn module_frames_preserve_existing_callable_ordinals() {
     assert_eq!(facts.facts("aaa_module").metadata.unwrap().1, 1);
 }
 
-/// N4: the slow-arm helpers are `cold` under `PERRY_COLD_PATHS` (default on)
-/// and ordinary without it; the older list does not depend on the switch.
+/// `PERRY_COLD_PATHS` parses as a switch; the declared-cold list does not
+/// depend on it, and no helper is cold by name at its call sites (the emitter
+/// states its slow arms: `LlFunction::create_cold_block`).
 #[test]
-fn cold_arm_helpers_follow_the_cold_path_switch() {
+fn cold_helpers_are_declared_and_the_switch_parses() {
     use super::{cold_paths_enabled_from_env, is_cold_helper};
     assert!(cold_paths_enabled_from_env(None));
     assert!(cold_paths_enabled_from_env(Some("1")));
     for off in ["0", "off", "false"] {
         assert!(!cold_paths_enabled_from_env(Some(off)), "{off}");
     }
+    assert!(is_cold_helper("js_object_get_field_slow"));
     for name in [
         "js_gc_loop_safepoint",
         "perry_array_read_cold_shared",
-        "js_array_note_numeric_write_value",
-        "js_array_live_head",
-        "js_array_forwarded_head",
+        "js_dynamic_bitand",
+        "js_write_barrier_slot",
+        "js_array_push_f64",
     ] {
-        assert!(is_cold_helper(name, true), "{name}");
-        assert!(!is_cold_helper(name, false), "{name} with the switch off");
+        assert!(!is_cold_helper(name), "{name}");
     }
-    for on in [true, false] {
-        assert!(is_cold_helper("js_object_get_field_slow", on));
-        // Negative controls: helpers that are also called on ordinary paths.
-        for name in [
-            "js_dynamic_bitand",
-            "js_write_barrier_slot",
-            "js_array_push_f64",
-        ] {
-            assert!(!is_cold_helper(name, on), "{name}");
-        }
-    }
-
     let mut m = module_under("js_gc_loop_safepoint\tReenters\tno\n");
     m.declare_function("js_gc_loop_safepoint", VOID, &[]);
-    m.declare_function(
-        "perry_array_read_cold_shared",
-        DOUBLE,
-        &[DOUBLE, DOUBLE, I64],
-    );
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
-    let ir = m.to_ir();
-    let cold = super::cold_paths_enabled();
-    for (decl, attrs) in [
-        ("declare void @js_gc_loop_safepoint()", " nounwind"),
-        (
-            "declare double @perry_array_read_cold_shared(double, double, i64)",
-            "",
-        ),
+    let ir = declarations(&m);
+    assert!(ir.contains("declare void @js_gc_loop_safepoint() nounwind\n"), "{ir}");
+}
+
+/// Every declaration `m` holds, whether or not its text refers to it.
+fn declarations(m: &LlModule) -> String {
+    m.declarations
+        .iter()
+        .map(|(_, line)| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn a_whole_module_declares_only_what_its_text_names() {
+    let mut m = LlModule::new("x86_64-unknown-linux-gnu");
+    for name in [
+        "js_called",
+        "js_in_initializer",
+        "js_unused",
+        "perry_defined",
     ] {
-        let line = format!("{decl}{attrs}{}\n", if cold { " cold" } else { "" });
-        assert!(ir.contains(&line), "missing {line:?} in:\n{ir}");
+        m.declare_function(name, VOID, &[]);
     }
+    m.add_global("table", "ptr", "@js_in_initializer");
+    let f = m.define_function("perry_defined", VOID, vec![]);
+    let blk = f.create_block("entry");
+    blk.call_void("js_called", &[]);
+    blk.ret_void();
+    let ir = m.to_ir();
+    assert!(ir.contains("declare void @js_called()"), "{ir}");
+    assert!(ir.contains("declare void @js_in_initializer()"), "{ir}");
+    assert!(!ir.contains("@js_unused"), "{ir}");
+    assert!(!ir.contains("declare void @perry_defined"), "{ir}");
 }

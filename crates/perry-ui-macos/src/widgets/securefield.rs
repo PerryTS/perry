@@ -1,91 +1,9 @@
-use crate::ffi::js_string_from_bytes;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, ClassType, DefinedClass};
-use objc2_app_kit::{NSSecureTextField, NSTextField, NSTextView, NSView};
-use objc2_foundation::{
-    MainThreadMarker, NSEdgeInsets, NSNotification, NSNotificationCenter, NSObject, NSRange,
-    NSString,
-};
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-thread_local! {
-    static SECUREFIELD_CALLBACKS: RefCell<HashMap<usize, (f64, *const AnyObject)>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn scan_macos_securefield_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    SECUREFIELD_CALLBACKS.with(|callbacks| {
-        for (callback, _) in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-pub struct PerrySecureFieldObserverIvars {
-    callback_key: std::cell::Cell<usize>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerrySecureFieldObserver"]
-    #[ivars = PerrySecureFieldObserverIvars]
-    pub struct PerrySecureFieldObserver;
-
-    impl PerrySecureFieldObserver {
-        #[unsafe(method(textDidChange:))]
-        fn text_did_change(&self, notification: &NSNotification) {
-            let key = self.ivars().callback_key.get();
-            crate::catch_callback_panic("securefield callback", std::panic::AssertUnwindSafe(|| {
-                SECUREFIELD_CALLBACKS.with(|cbs| {
-                    if let Some(&(closure_f64, tf_ptr)) = cbs.borrow().get(&key) {
-                        if tf_ptr.is_null() {
-                            return;
-                        }
-
-                        let notif_obj = notification.object();
-                        if let Some(obj) = notif_obj {
-                            let obj_ptr = &*obj as *const AnyObject;
-                            if obj_ptr != tf_ptr {
-                                return;
-                            }
-                        } else {
-                            return;
-                        }
-
-                        let text_field = tf_ptr as *const NSTextField;
-                        let text: Retained<NSString> = unsafe { (*text_field).stringValue() };
-                        let rust_str = text.to_string();
-                        let bytes = rust_str.as_bytes();
-
-                        let str_ptr = unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) };
-                        let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-
-                        let closure_ptr = unsafe { js_nanbox_get_pointer(closure_f64) };
-                        unsafe {
-                            js_closure_call1(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED, nanboxed);
-                        }
-                    }
-                });
-            }));
-        }
-    }
-);
-
-impl PerrySecureFieldObserver {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerrySecureFieldObserverIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
+use objc2::runtime::{AnyClass, Sel};
+use objc2::{define_class, msg_send, ClassType};
+use objc2_app_kit::{NSSecureTextField, NSTextView, NSView};
+use objc2_foundation::{MainThreadMarker, NSEdgeInsets, NSRange, NSString};
+use perry_ui::geisterhand::{self, Event, Widget};
 
 define_class!(
     #[unsafe(super(NSSecureTextField))]
@@ -104,6 +22,15 @@ define_class!(
         #[unsafe(method(cellClass))]
         fn cell_class() -> &'static AnyClass {
             super::padding::PerryInsetSecureTextFieldCell::class()
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first_responder(&self) -> bool {
+            let focused = unsafe { msg_send![super(self), becomeFirstResponder] };
+            if focused {
+                super::textfield::post_did_focus(self);
+            }
+            focused
         }
 
         #[unsafe(method(setStringValue:))]
@@ -169,45 +96,16 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let view: Retained<NSView> = Retained::cast_unchecked(text_field);
         let handle = super::register_widget(view);
 
-        // Get the raw pointer to the text field for notification matching
-        let tf_view = super::get_widget(handle).unwrap();
-        let tf_raw: *const AnyObject = Retained::as_ptr(&tf_view) as *const AnyObject;
+        let field = super::get_widget(handle).unwrap();
+        super::textfield::on_change(&field, handle, on_change);
 
-        // Set up notification observer for text changes
-        let observer = PerrySecureFieldObserver::new();
-        let observer_addr = Retained::as_ptr(&observer) as usize;
-        observer.ivars().callback_key.set(observer_addr);
-
-        SECUREFIELD_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(observer_addr, (on_change, tf_raw));
-        });
-
-        #[cfg(feature = "geisterhand")]
-        {
-            unsafe extern "C" {
-                fn perry_geisterhand_register(h: i64, wt: u8, ck: u8, cb: f64, lbl: *const u8);
-            }
-            // Re-use WIDGET_TEXTFIELD (=1) + CB_ON_CHANGE (=1): NSSecureTextField
-            // is-a NSTextField at the AppKit layer, so the runtime's SetText pump
-            // (`perry_ui_textfield_set_string` + REGISTRY-driven onChange dispatch)
-            // works against secure fields the same way it does against regular
-            // text fields. Without this registration, `/type/<secure_handle>`
-            // would set the string but never fire onChange — issue #640's "Add
-            // Shop" form has at least one password input that suffered exactly
-            // this when the geisterhand smoke harness drove it.
-            unsafe {
-                perry_geisterhand_register(handle, 1, 1, on_change, placeholder_ptr);
-            }
-        }
-
-        // Register for NSControlTextDidChangeNotification
-        let center = NSNotificationCenter::defaultCenter();
-        let notif_name = NSString::from_str("NSControlTextDidChangeNotification");
-        let sel = Sel::register(c"textDidChange:");
-        let _: () = msg_send![&center, addObserver: &*observer, selector: sel, name: &*notif_name, object: tf_raw];
-
-        // Prevent observer from being deallocated
-        std::mem::forget(observer);
+        geisterhand::register(
+            handle,
+            Widget::TextField,
+            Event::Change,
+            on_change,
+            placeholder_ptr,
+        );
 
         handle
     }

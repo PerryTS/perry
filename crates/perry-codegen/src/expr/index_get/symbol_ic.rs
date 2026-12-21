@@ -91,7 +91,7 @@ pub(crate) fn emit_keyed_probe(
     let served = ctx
         .block()
         .icmp_ne(I64, &probed_bits, crate::nanbox::TAG_HOLE_I64);
-    let slow_idx = ctx.new_block("keyprobe.slow");
+    let slow_idx = ctx.new_cold_block("keyprobe.slow");
     let merge_idx = ctx.new_block("keyprobe.merge");
     let slow_l = ctx.block_label(slow_idx);
     let merge_l = ctx.block_label(merge_idx);

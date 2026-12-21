@@ -9,85 +9,19 @@
 //! See `picker.rs` for the sibling `NSPopUpButton` widget — combobox is
 //! the editable + filterable variant.
 
-use crate::ffi::js_string_from_bytes;
+use objc2::msg_send;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
-use objc2_foundation::{MainThreadMarker, NSObject, NSString};
-use std::cell::RefCell;
-use std::collections::HashMap;
+use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::callback::Callback;
+use perry_ui::js;
+use perry_ui_apple::callbacks::action::{on_action, on_notification};
+use perry_ui_apple::widgets::text_input;
 
-thread_local! {
-    static COMBOBOX_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
-}
+use perry_ffi::copy_string_from_raw as str_from_header;
 
-pub(crate) fn scan_macos_combobox_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    COMBOBOX_CALLBACKS.with(|callbacks| {
-        for callback in callbacks.borrow_mut().values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
-        }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-pub struct PerryComboboxTargetIvars {
-    pub handle: std::cell::Cell<i64>,
-}
-
-define_class!(
-    #[unsafe(super(NSObject))]
-    #[name = "PerryComboboxTarget"]
-    #[ivars = PerryComboboxTargetIvars]
-    pub struct PerryComboboxTarget;
-
-    impl PerryComboboxTarget {
-        #[unsafe(method(comboboxChanged:))]
-        fn combobox_changed(&self, _sender: &AnyObject) {
-            fire_callback(self as *const Self as usize, self.ivars().handle.get());
-        }
-
-        #[unsafe(method(comboboxSelectionChanged:))]
-        fn combobox_selection_changed(&self, _note: &AnyObject) {
-            fire_callback(self as *const Self as usize, self.ivars().handle.get());
-        }
-    }
-);
-
-impl PerryComboboxTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryComboboxTargetIvars {
-            handle: std::cell::Cell::new(0),
-        });
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-fn fire_callback(target_addr: usize, handle: i64) {
-    crate::catch_callback_panic(
-        "combobox callback",
-        std::panic::AssertUnwindSafe(|| {
-            let cb = COMBOBOX_CALLBACKS.with(|cbs| cbs.borrow().get(&target_addr).copied());
-            let Some(callback) = cb else { return };
-            let Some(view) = super::get_widget(handle) else {
-                return;
-            };
-            unsafe {
-                let ns_str: Retained<NSString> = msg_send![&*view, stringValue];
-                let bytes = ns_str.to_string();
-                let header_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let arg = js_nanbox_string(header_ptr as i64);
-                let closure_ptr = js_nanbox_get_pointer(callback) as *const u8;
-                js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-            }
-        }),
-    );
-}
+pub use perry_ui_apple::widgets::text_input::{get_value, set_string as set_value};
 
 /// Create an `NSComboBox` with completion enabled. `initial_ptr` is a
 /// StringHeader for the starting text (may be empty). `on_change` is a
@@ -117,38 +51,28 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
             let _: () = msg_send![&*combobox, setStringValue: &*ns_initial];
         }
 
-        // Cast Retained<AnyObject> → Retained<NSView> for the registry.
-        let view: Retained<NSView> = Retained::cast_unchecked(combobox);
-        let handle = super::register_widget(view);
-
-        let target = PerryComboboxTarget::new();
-        target.ivars().handle.set(handle);
-        let target_addr = Retained::as_ptr(&target) as usize;
-        COMBOBOX_CALLBACKS.with(|cbs| {
-            cbs.borrow_mut().insert(target_addr, on_change);
+        let changed = Callback::new(on_change);
+        // Choosing an item does not run the action, and the field still has its old text then.
+        on_notification(&combobox, "NSComboBoxSelectionDidChangeNotification", {
+            let changed = changed.clone();
+            move |note| {
+                let item: Option<Retained<NSString>> = unsafe {
+                    let combobox: Retained<AnyObject> = msg_send![note, object];
+                    msg_send![&*combobox, objectValueOfSelectedItem]
+                };
+                if let Some(item) = item {
+                    changed.call(|| js::string(&item.to_string()));
+                }
+            }
+        });
+        // Return.
+        on_action(&combobox, move |combobox| {
+            let text = text_input::read(combobox);
+            changed.call(|| js::string(&text));
         });
 
-        let combobox_view = super::get_widget(handle).unwrap();
-        let sel = Sel::register(c"comboboxChanged:");
-        let _: () = msg_send![&*combobox_view, setTarget: &*target];
-        let _: () = msg_send![&*combobox_view, setAction: sel];
-
-        // Listen for dropdown selection notifications too — picking an
-        // item without pressing Return wouldn't otherwise fire the
-        // target-action.
-        let nc_cls = AnyClass::get(c"NSNotificationCenter").unwrap();
-        let nc: *mut AnyObject = msg_send![nc_cls, defaultCenter];
-        let sel_sel = Sel::register(c"comboboxSelectionChanged:");
-        let name = NSString::from_str("NSComboBoxSelectionDidChangeNotification");
-        let _: () = msg_send![
-            nc,
-            addObserver: &*target,
-            selector: sel_sel,
-            name: &*name,
-            object: &*combobox_view
-        ];
-
-        std::mem::forget(target);
+        let view: Retained<NSView> = Retained::cast_unchecked(combobox);
+        let handle = super::register_widget(view);
 
         let _ = mtm;
         handle
@@ -165,30 +89,3 @@ pub fn add_item(handle: i64, value_ptr: *const u8) {
         }
     }
 }
-
-/// Replace the editable text content of the combobox.
-pub fn set_value(handle: i64, value_ptr: *const u8) {
-    let value = unsafe { str_from_header(value_ptr) };
-    if let Some(view) = super::get_widget(handle) {
-        let ns_val = NSString::from_str(&value);
-        unsafe {
-            let _: () = msg_send![&*view, setStringValue: &*ns_val];
-        }
-    }
-}
-
-/// Get the current editable text content as a NaN-boxed string handle
-/// (`STRING_TAG`-tagged f64).
-pub fn get_value(handle: i64) -> f64 {
-    let Some(view) = super::get_widget(handle) else {
-        return f64::from_bits(0x7FFC_0000_0000_0001); // undefined
-    };
-    unsafe {
-        let ns_str: Retained<NSString> = msg_send![&*view, stringValue];
-        let bytes = ns_str.to_string();
-        let header_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-        js_nanbox_string(header_ptr as i64)
-    }
-}
-
-use perry_ffi::copy_string_from_raw as str_from_header;

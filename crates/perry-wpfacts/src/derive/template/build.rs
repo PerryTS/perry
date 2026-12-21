@@ -13,6 +13,30 @@ pub(in crate::derive) fn template_facts(
     // Only code that may write a token beyond a builtin contract changes
     // its layout; a contract writes only what it states (Phase B).
     let escape = ts.iter().find_map(|&t| m.writer_escape_why(t));
+    // R-LATE-SLOTS: the keys named stores write onto the template's objects
+    // after birth, in the order of each key's first store site.
+    let late_cand = late_candidates(m, tm, &tpl, &ts);
+    // R-DEL-HOLE: a named delete of a key the layout holds (a birth or late
+    // key) is no HARD mark (`Model::laid_out_delete`); of any other key it
+    // is one in `Model::hard` (`Model::settle_deleted_keys`, read below as
+    // any other mark). The list is in key text order (the model's set is
+    // unordered for the facts: atom numbers follow the solve's order).
+    let mut deleted: Vec<Atom> = m
+        .deleted_keys
+        .get(&tm)
+        .map(|ks| ks.iter().copied().collect())
+        .unwrap_or_default();
+    deleted.sort_by(|a, b| m.atoms[*a as usize].cmp(&m.atoms[*b as usize]));
+    // The settle step ran on this very state (`solve_fixpoint` ends on it):
+    // a delete of a key outside the layout has its mark.
+    debug_assert!(
+        ts.iter().any(|t| m.hard.contains_key(t))
+            || deleted
+                .iter()
+                .all(|a| tpl.birth_keys.contains(a) || late_cand.contains(a)),
+        "R-DEL-HOLE: an unsettled delete of a key outside the layout of {}",
+        tpl.display
+    );
     let hard = ts
         .iter()
         .find_map(|t| m.hard.get(t))
@@ -20,7 +44,7 @@ pub(in crate::derive) fn template_facts(
         .or_else(|| {
             ts.iter().find_map(|&t| layout_exit(m, tm, t)).map(|a| {
                 format!(
-                    "accessor defined on the layout key {} (layout exit)",
+                    "definition on the layout key {} (layout exit)",
                     m.atoms[a as usize]
                 )
             })
@@ -149,6 +173,13 @@ pub(in crate::derive) fn template_facts(
     // (`compute_birth_keys`, #8969): present wherever a read finds a value (a
     // read before the claim throws the brand check).
     let mut keys: Vec<Atom> = tpl.birth_keys.clone();
+    // R-LATE-SLOTS: on a prefix-stable literal each late key is a slot after
+    // the birth keys, in `late_cand` order: the hole until a store adds the
+    // key (object model §3.2). Codegen's literal family takes the same list
+    // (`TemplateFacts::late_keys`), so the slots agree.
+    let late: Vec<Atom> = if prefix_stable { late_cand } else { Vec::new() };
+    let deleted: Vec<Atom> = if prefix_stable { deleted } else { Vec::new() };
+    keys.extend(late.iter().copied());
     // Fields written later (non-birth) are reported too.
     for t in &ts {
         if let Some(fk) = m.field_keys.get(t) {
@@ -159,7 +190,7 @@ pub(in crate::derive) fn template_facts(
             }
         }
     }
-    let mut fixed_layout = prefix_stable && adds == 0;
+    let mut fixed_layout = prefix_stable && adds == 0 && late.is_empty() && deleted.is_empty();
     // Who can make each key present: a writer that runs after construction
     // (or one of a computed key, which can be any key), and any writer at
     // all.
@@ -192,7 +223,7 @@ pub(in crate::derive) fn template_facts(
     };
     for (i, &a) in keys.iter().enumerate() {
         let birth = i < tpl.birth_keys.len();
-        let is_accessor = accessor_keys.contains(&a);
+        let is_accessor = m.accessor_key_in(&accessor_keys, a);
         // A class evaluated more than once (`Expr::ClassExprFresh`) is
         // constructed through its class object: the runtime allocates the
         // declared width empty and appends each key when it is stored, so
@@ -209,6 +240,14 @@ pub(in crate::derive) fn template_facts(
         let declared = owned && tpl.declared.contains(&a);
         let reserved =
             birth && (tpl.per_evaluation || tpl.reserved.contains(&a)) && !definite && !is_accessor;
+        // A late key (R-LATE-SLOTS) or a deleted layout key (R-DEL-HOLE): its
+        // slot is known, its presence is not (the hole until a store adds
+        // it, again after a delete): the reservation meaning.
+        let late_key = !birth && i < tpl.birth_keys.len() + late.len();
+        let gone = deleted.contains(&a) && !m.del_definite_sabotage;
+        let definite = definite && !gone;
+        let declared = declared && !gone;
+        let reserved = reserved || ((late_key || gone) && !is_accessor);
         if birth && !definite && !declared && !reserved {
             slot_ok = false;
             fixed_layout = false;
@@ -237,7 +276,8 @@ pub(in crate::derive) fn template_facts(
         if !in_order {
             fixed_layout = false;
         }
-        let slot = (birth && (definite || declared || reserved) && slot_ok && in_order)
+        let slot = (birth && (definite || declared || reserved) && slot_ok && in_order
+            || late_key && reserved && slot_ok)
             .then_some(i as u32);
         if tpl.per_evaluation && birth && !added {
             slot_ok = false;
@@ -264,6 +304,7 @@ pub(in crate::derive) fn template_facts(
             .count();
         let readonly = escape.is_none()
             && hard.is_none()
+            && !gone
             && w.post.is_empty()
             && any_post == 0
             && !is_accessor;
@@ -402,7 +443,13 @@ pub(in crate::derive) fn template_facts(
         chain: chain_problem,
         prefix_stable,
         fixed_layout,
+        own_slot_chain: own_slot_chain(m, tm, &chain),
         adds_keys: adds,
+        late_keys: late.iter().map(|a| m.atoms[*a as usize].clone()).collect(),
+        deleted: deleted
+            .iter()
+            .map(|a| m.atoms[*a as usize].clone())
+            .collect(),
         birth_keys: tpl
             .birth_keys
             .iter()
@@ -428,6 +475,99 @@ pub(in crate::derive) fn template_facts(
     }
 }
 
+/// R-LATE-SLOTS: the late keys of literal template `tm`: every key that is
+/// not a birth key and that some named store after birth writes onto one of
+/// its objects (a data key a program store names: not internal, private,
+/// numeric, `__proto__` or `constructor`), ordered by its first store site,
+/// then by spelling. A store under a key the solve proves to be one String
+/// names that key; any other computed store, or a contract's, makes no late
+/// key: the runtime gives such a key the overflow.
+pub(crate) fn late_candidates(m: &Model, tm: TmplId, tpl: &Template, ts: &[Tok]) -> Vec<Atom> {
+    let literal = matches!(
+        tpl.kind,
+        TmplKind::Lit { .. }
+            | TmplKind::Class {
+                literal_shape: true,
+                ..
+            }
+    );
+    if !literal || tpl.per_evaluation {
+        return Vec::new();
+    }
+    // An object an accessor is defined on carries descriptors: the runtime
+    // adds a key to it off the family layout (the descriptor lane, class id 0,
+    // the family word gone), so no late slot holds on any object of the
+    // template. A late key's slot is the family's only while every add of it
+    // is a family add.
+    if !m.late_accessor_sabotage
+        && ts
+            .iter()
+            .any(|t| m.accessor_keys.get(t).is_some_and(|k| !k.is_empty()))
+    {
+        return Vec::new();
+    }
+    // A data definition (`Object.defineProperty` and its kin: rule D2,
+    // `Model::defined_keys`) under a key that is no birth key. The runtime
+    // fills a late key's hole from a definition, or gives the object its
+    // overflow; a definition that meets the key PRESENT ([[DefineOwnProperty]]
+    // of an existing property, 10.1.6.3 step 5 on: the same site run twice on
+    // one object, a definition after the key's store, a second definition)
+    // changes a property whose attributes the family's shape carries, and the
+    // object leaves its family (class id 0). The solve does not order a
+    // definition against the key's presence, so no late slot holds on any
+    // object of the template.
+    if !m.late_define_sabotage && m.defined_keys.get(&tm).is_some_and(|k| !k.is_empty()) {
+        return Vec::new();
+    }
+    let mut out: Vec<(SiteId, &str, Atom)> = Vec::new();
+    for t in ts {
+        let Some(fk) = m.field_keys.get(t) else {
+            continue;
+        };
+        for &a in fk {
+            if tpl.birth_keys.contains(&a) || out.iter().any(|&(_, _, b)| b == a) {
+                continue;
+            }
+            let k = m.atoms[a as usize].as_str();
+            if m.is_internal_atom(a)
+                || m.is_private_atom(a)
+                || k.is_empty()
+                || k == "__proto__"
+                || k == "constructor"
+                || k == crate::model::NUM_KEY
+                || k == crate::model::ELEM
+                || crate::solve::numeric_key(k)
+                || (symbol_spelled(k) && !m.late_symbol_sabotage)
+            {
+                continue;
+            }
+            let Some(first) = m
+                .writers
+                .get(&(tm, a))
+                .and_then(|w| w.post.iter().next().copied())
+            else {
+                continue;
+            };
+            out.push((first, k, a));
+        }
+    }
+    out.sort();
+    out.into_iter().map(|(_, _, a)| a).collect()
+}
+
+/// The spelling of a Symbol key: a well-known symbol, a `Symbol.for` key, the
+/// Symbols of one `Symbol(desc)` site, or the any-Symbol shape. A late key is
+/// a String key (R-LATE-SLOTS): the family's sibling key lists, by which the
+/// runtime fills a late slot out of order, are lists of String keys, so a
+/// String key added while a Symbol's slot before it is still the hole takes
+/// the object off its family.
+fn symbol_spelled(k: &str) -> bool {
+    k == crate::model::SYM_ANY
+        || k.starts_with(crate::builtins::WK_PREFIX)
+        || k.starts_with(crate::model::SF_PREFIX)
+        || k.starts_with(crate::model::SY_PREFIX)
+}
+
 /// An accessor defined on a key the object's layout holds leaves the layout.
 /// A literal's layout holds its birth keys and every key a program store
 /// writes (an optional slot, the hole until the store runs); the runtime
@@ -436,11 +576,60 @@ pub(in crate::derive) fn template_facts(
 /// `layout_desc::prepare_hole_define`, `object_ops::define_property`), so no
 /// layout claim of the template survives it. (An accessor on a birth key is
 /// E5 HARD at the definition already: `Cons::DefineKey`.)
+///
+/// A data or generic definition (`Object.defineProperty`,
+/// `Reflect.defineProperty`, `Object.defineProperties`; rules D2 / D3,
+/// `Model::late_defined`) of such a key leaves the layout as well when it
+/// meets the key present ([[DefineOwnProperty]] of an existing property,
+/// ECMA-262 10.1.6.3 step 5 on: after the key's store, a second definition,
+/// the same definition run twice on one object), with any attributes, the
+/// default ones included: the runtime keeps the layout only for the
+/// definition that meets the slot's hole (`layout_desc::prepare_hole_define`).
+/// The solve orders no definition against the key's presence, and the
+/// layout is the template's (every birth site shares it), so a definition
+/// of a key some program store writes may meet it present. A key no store
+/// writes is no layout key (the value a definition stores is the
+/// definition's own, `Model::define_site`): its definitions, the first and
+/// the later ones, keep the layout.
 pub(in crate::derive) fn layout_exit(m: &Model, tm: TmplId, t: Tok) -> Option<Atom> {
+    accessor_exit(m, tm, t).or_else(|| {
+        if m.defcls_sabotage {
+            return None;
+        }
+        // A program store of the key: the value a definition stores is the
+        // definition's own.
+        let stored = |a: Atom| {
+            m.writers.get(&(tm, a)).is_some_and(|w| {
+                w.ctor
+                    .iter()
+                    .chain(w.post.iter())
+                    .any(|&s| !m.define_site(s))
+            })
+        };
+        // The solve fills the list in worklist order: the key reported is
+        // the first by name.
+        m.late_defined
+            .get(&tm)?
+            .iter()
+            .copied()
+            .filter(|&a| stored(a))
+            .min_by_key(|&a| &m.atoms[a as usize])
+    })
+}
+
+/// The accessor case of [`layout_exit`]: an accessor defined on a key the
+/// layout holds. It decides alone where the claim is no layout claim: a
+/// data or generic definition installs no code and leaves every other key
+/// own writable data or absent (`store::value_free_layout`).
+pub(in crate::derive) fn accessor_exit(m: &Model, tm: TmplId, t: Tok) -> Option<Atom> {
+    // R-MAP-KEYS: an accessor of the numeric class may be under any
+    // numeric name the layout holds: no layout claim survives it.
+    let num = m.atom_index.get(crate::model::NUM_KEY).copied();
     m.accessor_keys.get(&t)?.iter().copied().find(|&a| {
-        m.writers
-            .get(&(tm, a))
-            .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty())
+        Some(a) == num
+            || m.writers
+                .get(&(tm, a))
+                .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty())
     })
 }
 

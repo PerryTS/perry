@@ -194,6 +194,10 @@ pub fn compute_required_features(
     features
 }
 
+pub(crate) fn reaches_bs3_owner(mut imports: impl Iterator<Item = impl AsRef<str>>) -> bool {
+    perry_hir::bs3_owner() && imports.any(|name| name.as_ref() == "better-sqlite3")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

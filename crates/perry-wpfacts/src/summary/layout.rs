@@ -54,6 +54,7 @@ impl Model {
         while let TokKind::Obj(_, c) = self.toks[x as usize] {
             // The walk is solve work: the bound covers a chain that grows.
             self.charge_work(1);
+            let c = self.proxy_nt_born(x, c);
             match self.made_entry(c) {
                 Some((s, _)) if s == site => return c,
                 Some((_, Maker::Obj(m, _))) => x = m,
@@ -187,14 +188,9 @@ impl Model {
         if it.fresh == NO_NODE {
             return;
         }
-        let s = &self.sum.of[&it.f];
-        let mut next = it.fresh;
-        for (i, &orig) in s.orig.iter().enumerate() {
-            if s.outer.contains(&(i as u32)) {
-                continue;
-            }
-            f(orig, next);
-            next += 1;
+        let origs = self.sum.of[&it.f].fresh_slots();
+        for (orig, copy) in origs.zip(it.fresh..) {
+            f(orig, copy);
         }
     }
 

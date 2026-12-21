@@ -430,6 +430,7 @@ fn incoming_import_values_cannot_choose_a_body_transfer() {
             fn_ctor: true,
             guard: None,
             live: None,
+            ret_live: None,
         };
         let prior = g.m.packet_body(f);
         g.expr(
@@ -458,6 +459,7 @@ fn token_receiver_remains_an_explicit_call_input() {
         let callee = m.node_l("callee");
         let ret = m.funcs[0].ret;
         m.calls.push(crate::model::CallSite {
+            arg_list: crate::model::ArgList::Complete,
             ordered_spreads: Vec::new(),
             first_arg_fixed: false,
             spread_pos: None,
@@ -510,6 +512,7 @@ fn class_action_bytes(expr: &perry_hir::Expr, seed: bool, inert: bool) -> String
         fn_ctor: true,
         guard: None,
         live: None,
+        ret_live: None,
     };
     let prior = g.m.packet_body(f);
     g.expr(&fx, expr);
@@ -642,6 +645,7 @@ fn generator_link_bytes(seed: bool, inert: bool, is_async: bool) -> String {
         fn_ctor: true,
         guard: None,
         live: None,
+        ret_live: None,
     };
     let prior = g.m.packet_body(f);
     g.expr(

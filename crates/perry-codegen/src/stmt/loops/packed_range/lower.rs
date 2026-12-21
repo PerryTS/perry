@@ -32,7 +32,7 @@ fn emit_range_loop_accumulator_admission(
         matched.arrays.iter().map(|a| a.array_id).collect();
     let masked_reads_validated = matched.arrays.iter().any(|a| a.stat.is_some());
     let affine_reads = matched.arrays.iter().any(|a| a.affine);
-    emit_packed_numeric_accumulator_admission(
+    let scope = emit_packed_numeric_accumulator_admission(
         ctx,
         body,
         &array_ids,
@@ -45,7 +45,10 @@ fn emit_range_loop_accumulator_admission(
         true,
         masked_reads_validated,
         affine_reads,
-    )
+        false,
+    );
+    clone_body::assert_tested_as_judged(&scope.accumulators, matched.counter_id, &matched.numbers);
+    scope
 }
 
 pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
@@ -143,7 +146,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
     }
 
     let fast_pre_idx = ctx.new_block("packed_f64_range.loop.fast.preheader");
-    let slow_pre_idx = ctx.new_block("packed_f64_range.loop.slow.preheader");
+    let slow_pre_idx = ctx.new_cold_block("packed_f64_range.loop.slow.preheader");
     let merge_idx = ctx.new_block("packed_f64_range.loop.merge");
     let fast_pre_label = ctx.block_label(fast_pre_idx);
     let slow_pre_label = ctx.block_label(slow_pre_idx);
@@ -210,7 +213,10 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
         // The TA tiers' fast copies hoist a data pointer and serve READS only;
         // a store-admitting body would fall to a generic per-store call inside
         // the "call-free" copy. Store loops skip straight to the plain tiers.
+        //
+        // Their preheaders test no accumulator either.
         let ta_tiers_apply = !has_stores
+            && matched.proven_without_number_tests
             && matched
                 .arrays
                 .iter()
@@ -268,6 +274,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
                 true,
                 |data_ptr| crate::expr::MaskedWindowElem::TaI32 { data_ptr },
                 &bound_i32,
+                &slow_pre_label,
                 &merge_label,
             )?;
             ctx.current_block = ta_u32_pre_idx;
@@ -283,6 +290,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
                 false,
                 |data_ptr| crate::expr::MaskedWindowElem::TaU32 { data_ptr },
                 &bound_i32,
+                &slow_pre_label,
                 &merge_label,
             )?;
             ctx.current_block = ta_f64_pre_idx;
@@ -298,6 +306,7 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
                 false,
                 |data_ptr| crate::expr::MaskedWindowElem::TaF64 { data_ptr },
                 &bound_i32,
+                &slow_pre_label,
                 &merge_label,
             )?;
             ctx.current_block = ta_plain_idx;
@@ -379,15 +388,19 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
             );
             let saved_stride = ctx.poll_stride_counter_slot.take();
             ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();
-            lower_for_after_init_with_i32_bound(
-                ctx,
-                init,
-                condition,
-                update,
-                fast_body,
-                "for.packed_f64_range_fast_i32",
-                Some((matched.counter_id, bound_i32.clone())),
-            )?;
+            let copy = clone_body::begin_copy(ctx);
+            clone_body::lower_checked_copy(ctx, |ctx| {
+                lower_for_after_init_with_i32_bound(
+                    ctx,
+                    init,
+                    condition,
+                    update,
+                    fast_body,
+                    "for.packed_f64_range_fast_i32",
+                    Some((matched.counter_id, bound_i32.clone())),
+                )
+            })?;
+            clone_body::enter_only_if_leaf(ctx, copy, "range", matched.counter_id, &slow_pre_label);
             ctx.poll_stride_counter_slot = saved_stride;
             ctx.receiver_descriptors.dematerialize_scope(scope_i32);
             acc_scope.finish(ctx);
@@ -425,15 +438,19 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
         );
         let saved_stride = ctx.poll_stride_counter_slot.take();
         ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();
-        lower_for_after_init_with_i32_bound(
-            ctx,
-            init,
-            condition,
-            update,
-            fast_body,
-            "for.packed_f64_range_fast",
-            Some((matched.counter_id, bound_i32.clone())),
-        )?;
+        let copy = clone_body::begin_copy(ctx);
+        clone_body::lower_checked_copy(ctx, |ctx| {
+            lower_for_after_init_with_i32_bound(
+                ctx,
+                init,
+                condition,
+                update,
+                fast_body,
+                "for.packed_f64_range_fast",
+                Some((matched.counter_id, bound_i32.clone())),
+            )
+        })?;
+        clone_body::enter_only_if_leaf(ctx, copy, "range", matched.counter_id, &slow_pre_label);
         ctx.poll_stride_counter_slot = saved_stride;
         ctx.receiver_descriptors.dematerialize_scope(scope_f64);
         acc_scope.finish(ctx);
@@ -481,15 +498,19 @@ pub(in crate::stmt::loops) fn lower_packed_f64_range_versioned_for(
         );
         let saved_stride = ctx.poll_stride_counter_slot.take();
         ctx.poll_stride_counter_slot = ctx.i32_counter_slots.get(&matched.counter_id).cloned();
-        lower_for_after_init_with_i32_bound(
-            ctx,
-            init,
-            condition,
-            update,
-            fast_body,
-            "for.packed_f64_range_fast",
-            Some((matched.counter_id, bound_i32.clone())),
-        )?;
+        let copy = clone_body::begin_copy(ctx);
+        clone_body::lower_checked_copy(ctx, |ctx| {
+            lower_for_after_init_with_i32_bound(
+                ctx,
+                init,
+                condition,
+                update,
+                fast_body,
+                "for.packed_f64_range_fast",
+                Some((matched.counter_id, bound_i32.clone())),
+            )
+        })?;
+        clone_body::enter_only_if_leaf(ctx, copy, "range", matched.counter_id, &slow_pre_label);
         ctx.poll_stride_counter_slot = saved_stride;
         ctx.receiver_descriptors
             .dematerialize_scope(packed_scope_id);

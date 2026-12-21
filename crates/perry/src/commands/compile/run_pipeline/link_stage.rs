@@ -771,8 +771,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     if let Some(report) = &reach_report {
         report.finish(&exe_path)?;
     }
-    if let Some(report) = &source_need {
-        report.finish(&exe_path)?;
+    if let Some(report) = source_need {
+        if let Err(e) = report.finish(&exe_path) {
+            eprintln!("[source-need] warning: {e:#}");
+        }
     }
 
     // Finish editing the executable before copying/sealing an app bundle.

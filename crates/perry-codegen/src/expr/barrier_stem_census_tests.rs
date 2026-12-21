@@ -101,6 +101,7 @@ pub(super) enum StemKind {
 pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[
     ("apush", StemKind::GenerationTested),
     ("append", StemKind::ValueAndGenerationTested),
+    ("capture_set", StemKind::ValueAndGenerationTested),
     ("class_field_set", StemKind::PointerTestedStore),
     ("ctor_prologue", StemKind::ValueAndGenerationTested),
     ("dynarr.set", StemKind::ValueAndGenerationTested),
@@ -700,8 +701,74 @@ fn stem_is_init_store(stem: &str) -> bool {
     matches!(stem, "append" | "ctor_prologue" | "l2b" | "idxset.extend")
 }
 
+/// The word `value` copies: follows bitcasts, `add i64 %v, 0` and the pointer
+/// mask back to the instruction that made it. A rooted base (a closure's
+/// captured scope base, R-SCOPE-BASE-ROOT) is reloaded from its frame root at
+/// every use, so the barrier's slot and the store's address are two copies of
+/// one reload, never one SSA name.
+fn word_root(function: &str, value: &str) -> String {
+    let mut v = value.to_string();
+    while let Some(d) = def_of(function, &v) {
+        let copy = d.starts_with("bitcast ")
+            || (d.starts_with("add i64 ") && d.ends_with(", 0"))
+            || (d.starts_with("and i64 ")
+                && d.ends_with(&format!(", {}", crate::nanbox::POINTER_MASK_I64)));
+        match copy.then(|| operand(d, 0)).flatten() {
+            Some(next) => v = next,
+            None => break,
+        }
+    }
+    v
+}
+
+/// The address register `reg` names, spelled by its def chain. The
+/// root-reload pass re-derives an entry-cached capture cell from its shadow
+/// root in every block (`load ptr addrspace(1)` of the root, the relocation
+/// `asm`, bitcasts, the pointer mask, a constant offset), so a barrier's slot
+/// and the store's pointer can be distinct registers for one word: they name
+/// the same slot when their chains reach the same root at the same offset.
+/// Any other register is its own key.
+fn slot_key(function: &str, reg: &str) -> String {
+    let mask = format!(", {}", crate::nanbox::POINTER_MASK);
+    let mut reg = reg.to_string();
+    let mut offset: i64 = 0;
+    for _ in 0..16 {
+        let Some(def) = def_of(function, &reg) else {
+            break;
+        };
+        let next = if def.starts_with("load ptr addrspace(1), ptr ") {
+            return format!("root {} +{offset}", operand(def, 0).unwrap_or_default());
+        } else if def.starts_with("bitcast ")
+            || def.starts_with("call i64 asm \"\", \"=r,0\"(ptr addrspace(1) ")
+            || (def.starts_with("and i64 ") && def.ends_with(&mask))
+        {
+            operand(def, 0)
+        } else if def.starts_with("add i64 ") {
+            match def
+                .rsplit(", ")
+                .next()
+                .and_then(|n| n.trim().parse::<i64>().ok())
+            {
+                Some(n) => {
+                    offset += n;
+                    operand(def, 0)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        match next {
+            Some(next) => reg = next,
+            None => break,
+        }
+    }
+    format!("{reg} +{offset}")
+}
+
 /// The slot address the barrier call in block `barrier` passes (its second
-/// argument), and every `store` in `body` whose pointer is `inttoptr` of it.
+/// argument), and every `store` in `body` whose pointer is `inttoptr` of a
+/// copy of it ([`word_root`]).
 fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<String> {
     let Some(call) = block_body_exact(function, barrier).and_then(|b| {
         b.lines()
@@ -720,7 +787,10 @@ fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<Stri
             l.rsplit("ptr ").next().map(str::trim).is_some_and(|p| {
                 def_of(function, p).is_some_and(|d| {
                     d.starts_with("inttoptr i64 ")
-                        && operand(d, 0).as_deref() == Some(slot.as_str())
+                        && operand(d, 0).is_some_and(|p| {
+                            word_root(function, &p) == word_root(function, &slot)
+                                || slot_key(function, &p) == slot_key(function, &slot)
+                        })
                 })
             })
         })
@@ -1776,6 +1846,7 @@ fn probe_ir(stem: &str) -> String {
         "apush" => apush_ir(),
         "frame_slot" => frame_slot_probe::ir(),
         "append" => append_ir(),
+        "capture_set" => crate::codegen::trusted_box_callback_tests::capture_update_ir(),
         "family_set" | "l2s" | "l2i" => family_store_ir(),
         "l2b" => super::field_hole_tests::birth_ir(),
         "heal_field" => super::index_get::proven_array_tests::heal_field_ir(),
@@ -2262,5 +2333,18 @@ fn idxset_bounded_without_the_quiet_facts_stores_through_the_inbounds_barrier() 
     );
     if let Err(err) = verify_stem_ir(&ir, "idxset.inbounds", StemKind::ValueAndGenerationTested) {
         panic!("the refused loop's store must keep a live verified barrier: {err}\n{ir}");
+    }
+}
+
+/// The census probes `capture_set` on a captured update; an ASSIGNMENT to a
+/// trusted captured cell is the other writer of that stem
+/// (`bind_lowered_value_to_local`), held to the same floor: the barrier before
+/// the store, its SATB numeric arm included.
+#[test]
+fn a_trusted_captured_assignment_takes_the_capture_set_barrier_before_its_store() {
+    assert_default_barrier_env_not_disabled();
+    let ir = crate::codegen::trusted_box_callback_tests::capture_assign_ir();
+    if let Err(err) = verify_stem_ir(&ir, "capture_set", StemKind::ValueAndGenerationTested) {
+        panic!("capture_set (assignment) failed its IR witness: {err}\n{ir}");
     }
 }

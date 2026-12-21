@@ -139,7 +139,14 @@ pub(crate) fn reassigned_locals(stmts: &[Stmt]) -> HashSet<u32> {
 /// Explicit value writers of uncaptured local bindings. Parameters/catches,
 /// implicit updates, with-fallback writes and boxes cannot supply this proof.
 /// Hoisted undefined values must still be declined by the consumer.
-pub(crate) fn index_alias_writers(stmts: &[Stmt], params: &[Param]) -> HashMap<u32, Vec<Expr>> {
+///
+/// `written_elsewhere` names the module bindings other bodies write: `stmts`
+/// does not list all their writers.
+pub(crate) fn index_alias_writers(
+    stmts: &[Stmt],
+    params: &[Param],
+    written_elsewhere: &HashSet<u32>,
+) -> HashMap<u32, Vec<Expr>> {
     let mut scan = ModuleScan::default();
     walk_stmts(stmts, 0, &mut scan);
     let parameters: HashSet<u32> = params.iter().map(|p| p.id).collect();
@@ -150,6 +157,7 @@ pub(crate) fn index_alias_writers(stmts: &[Stmt], params: &[Param]) -> HashMap<u
         .into_iter()
         .filter_map(|(id, values)| {
             (candidates.contains(&id)
+                && !written_elsewhere.contains(&id)
                 && values.iter().flatten().any(|value| match value {
                     Expr::LocalGet(_) => true,
                     Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => {
@@ -358,6 +366,26 @@ impl StringAppendLocals {
     pub(crate) fn is_append_target(&self, id: &u32) -> bool {
         self.self_appended.contains(id)
     }
+}
+
+/// [`reassigned_locals`] for a body that can bind module globals (the top level,
+/// or a function the top level was split into): its own writes and the module
+/// bindings a function or class body writes
+/// (`ModuleDispatchFacts::globals_written_by_functions`), for the bindings
+/// `stmts` declares. A type taken from an initialiser must not outlive either.
+pub(crate) fn reassigned_locals_and_globals(
+    stmts: &[Stmt],
+    written_by_functions: &HashSet<u32>,
+) -> HashSet<u32> {
+    let mut scan = ModuleScan::default();
+    walk_stmts(stmts, 0, &mut scan);
+    let mut ids = scan.writes;
+    ids.extend(
+        scan.let_counts
+            .keys()
+            .filter(|id| written_by_functions.contains(id)),
+    );
+    ids
 }
 
 /// Single-id convenience over [`reassigned_locals`].
@@ -975,42 +1003,61 @@ fn walk_stmt(s: &Stmt, depth: u32, scan: &mut ModuleScan) {
 fn scan_whole_module(hir: &Module) -> ModuleScan {
     let mut scan = ModuleScan::default();
     walk_stmts(&hir.init, 0, &mut scan);
+    scan_function_bodies(hir, &mut scan);
+    scan
+}
+
+/// Every local a body other than the module's top level writes: the module's
+/// functions and its classes' constructors, methods, accessors, computed
+/// members and field initialisers, with the closures inside them. A
+/// `with (o) { x = v }` fallback counts as a write.
+///
+/// An analysis of the top-level body alone judges a module binding by the
+/// writes it can see there. These are the ones it cannot.
+pub(crate) fn locals_written_by_functions(hir: &Module) -> HashSet<u32> {
+    let mut scan = ModuleScan::default();
+    scan_function_bodies(hir, &mut scan);
+    let mut ids = scan.writes;
+    ids.extend(scan.with_fallback_writes);
+    ids
+}
+
+fn scan_function_bodies(hir: &Module, scan: &mut ModuleScan) {
     for f in &hir.functions {
-        record_param_bindings(&f.params, &mut scan);
-        walk_stmts(&f.body, 0, &mut scan);
+        record_param_bindings(&f.params, scan);
+        walk_stmts(&f.body, 0, scan);
     }
     for c in &hir.classes {
         if let Some(ctor) = &c.constructor {
-            record_param_bindings(&ctor.params, &mut scan);
-            walk_stmts(&ctor.body, 0, &mut scan);
+            record_param_bindings(&ctor.params, scan);
+            walk_stmts(&ctor.body, 0, scan);
         }
         for m in c.methods.iter().chain(c.static_methods.iter()) {
-            record_param_bindings(&m.params, &mut scan);
-            walk_stmts(&m.body, 0, &mut scan);
+            record_param_bindings(&m.params, scan);
+            walk_stmts(&m.body, 0, scan);
         }
         for (_, g) in &c.getters {
-            record_param_bindings(&g.params, &mut scan);
-            walk_stmts(&g.body, 0, &mut scan);
+            record_param_bindings(&g.params, scan);
+            walk_stmts(&g.body, 0, scan);
         }
         for (_, s) in &c.setters {
-            record_param_bindings(&s.params, &mut scan);
-            walk_stmts(&s.body, 0, &mut scan);
+            record_param_bindings(&s.params, scan);
+            walk_stmts(&s.body, 0, scan);
         }
         for cm in &c.computed_members {
-            record_expr_use(&cm.key_expr, 0, &mut scan);
-            record_param_bindings(&cm.function.params, &mut scan);
-            walk_stmts(&cm.function.body, 0, &mut scan);
+            record_expr_use(&cm.key_expr, 0, scan);
+            record_param_bindings(&cm.function.params, scan);
+            walk_stmts(&cm.function.body, 0, scan);
         }
         for field in c.fields.iter().chain(c.static_fields.iter()) {
             if let Some(key) = &field.key_expr {
-                record_expr_use(key, 0, &mut scan);
+                record_expr_use(key, 0, scan);
             }
             if let Some(init) = &field.init {
-                record_expr_use(init, 0, &mut scan);
+                record_expr_use(init, 0, scan);
             }
         }
     }
-    scan
 }
 
 /// Length of an array-literal expression when every element occupies exactly
@@ -1104,7 +1151,11 @@ fn judge_ctor_arg(
 }
 
 /// The integer-local facts of one body (see [`judge_sites_in_body`]).
-fn body_integer_locals(stmts: &[Stmt], params: &[perry_hir::Param]) -> HashSet<u32> {
+fn body_integer_locals(
+    stmts: &[Stmt],
+    params: &[perry_hir::Param],
+    written_elsewhere: &HashSet<u32>,
+) -> HashSet<u32> {
     let binding_types = HashMap::new();
     let numeric_locals = super::collect_numeric_typed_locals(stmts, params, &binding_types);
     let empty = HashSet::new();
@@ -1115,7 +1166,13 @@ fn body_integer_locals(stmts: &[Stmt], params: &[perry_hir::Param]) -> HashSet<u
         &empty,
         &numeric_locals,
         &empty,
-        &super::not_bigint_locals::NotBigIntFacts::collect(stmts, params, &binding_types),
+        &super::not_bigint_locals::NotBigIntFacts::collect(
+            stmts,
+            params,
+            &binding_types,
+            written_elsewhere,
+        ),
+        written_elsewhere,
     )
 }
 
@@ -1133,7 +1190,13 @@ fn judge_sites_in_body(
     // Use the same transitive, all-writes range proof as canonical i32 slots.
     // Empty auxiliary sets only under-approximate clamp/flat-array cases; they
     // cannot admit a local the integer-local provenance judge would reject.
-    let mut integer_locals = body_integer_locals(stmts, params);
+    let none = HashSet::new();
+    let written_elsewhere = if body.is_none() {
+        env.written_by_functions
+    } else {
+        &none
+    };
+    let mut integer_locals = body_integer_locals(stmts, params, written_elsewhere);
     integer_locals.extend(env.proven_int32.iter().copied());
     let mut ready: HashSet<u32> = ta_ready_at_entry(env.ta, env.definite, body);
     for s in stmts {
@@ -1155,6 +1218,9 @@ pub(crate) struct JudgeEnv<'a> {
     /// values (`ElisionFacts::int32_inputs`): integer locals beside the
     /// body's own proof, as codegen admits them (`collectors::hir_facts`).
     proven_int32: &'a std::collections::BTreeSet<u32>,
+    /// [`locals_written_by_functions`]: what the top-level body's own writes
+    /// do not show.
+    written_by_functions: &'a HashSet<u32>,
 }
 
 /// The `TaPtr` bindings ready when `body` (`None` = module init, else the
@@ -1376,10 +1442,12 @@ pub fn collect_spec_abi_facts_with(
     // An element store keyed by a local is length-safe only when that local is
     // provably an integer: a string key `"length"` truncates the receiver.
     // Local ids are module-unique, so the per-body integer facts union.
+    let written_by_functions = locals_written_by_functions(hir);
     if !scan.index_set_local_keys.is_empty() {
-        let mut integer_ids: HashSet<u32> = body_integer_locals(&hir.init, &[]);
+        let mut integer_ids: HashSet<u32> =
+            body_integer_locals(&hir.init, &[], &written_by_functions);
         for f in &hir.functions {
-            integer_ids.extend(body_integer_locals(&f.body, &f.params));
+            integer_ids.extend(body_integer_locals(&f.body, &f.params, &HashSet::new()));
         }
         let pending = std::mem::take(&mut scan.index_set_local_keys);
         for (recv, key) in pending {
@@ -1538,6 +1606,7 @@ pub fn collect_spec_abi_facts_with(
         number_arrays: &number_array_bindings,
         definite,
         proven_int32,
+        written_by_functions: &written_by_functions,
     };
     judge_sites_in_body(&hir.init, &[], None, &env, &mut call_sites);
     for f in &hir.functions {

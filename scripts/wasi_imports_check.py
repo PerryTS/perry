@@ -24,7 +24,9 @@ and its parameter and result types, read from the type section. A relocatable
 object imports every symbol it leaves undefined from `env`; the linker
 resolves those against the other archive members and libc. So in an archive
 `env` is tolerated, while a linked module (where nothing is left to resolve)
-may import only the allowed functions.
+may import only the allowed functions. An archive may also hold `ffi_page`, what
+the runtime asks the page about its objects (`web_ffi.rs`): only a
+`--target web` program links that member.
 
 Liveness: the check fails when it finds no preview 1 import, so an empty or
 wrong input cannot pass.
@@ -40,6 +42,7 @@ ARCHIVE_MAGIC = b"!<arch>\n"
 PREVIEW1 = "wasi_snapshot_preview1"
 PERRY_NET = "perry_net"
 PERRY_HOST = "perry_host"
+ARCHIVE_ONLY = ("env", "ffi_page")
 
 # Every function of wasi_snapshot_preview1 (the witx definition) with its core
 # signature: `i` is i32, `l` is i64; before the dash the parameters, after it
@@ -218,7 +221,7 @@ def violations(imports: list[Import], is_archive: bool, allow_perry_net: bool,
         allowed[PERRY_HOST] = ALLOWED[PERRY_HOST]
     found = []
     for module, name, kind, signature in imports:
-        if module == "env" and is_archive:
+        if module in ARCHIVE_ONLY and is_archive:
             continue
         where = f"{module}.{name}"
         if module not in allowed:
@@ -367,6 +370,10 @@ def self_test() -> int:
         ("module without imports fails (liveness)", wasm(), False, 1),
         ("module of perry_net imports alone fails (liveness)", wasm(*net), True, 1),
         ("archive tolerates env", archive(wasm(fd_write), wasm(func("env", "memcpy"))), False, 0),
+        ("ffi_page import in a linked module fails",
+         wasm(fd_write, func("ffi_page", "perry_page_string")), False, 1),
+        ("archive tolerates ffi_page",
+         archive(wasm(fd_write), wasm(func("ffi_page", "perry_page_string"))), False, 0),
         ("archive with the perry_net member passes when allowed",
          archive(wasm(fd_write), wasm(*net)), True, 0),
         ("archive with the perry_net member fails by default",

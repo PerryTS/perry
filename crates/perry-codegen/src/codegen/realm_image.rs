@@ -25,7 +25,7 @@
 
 use crate::block::LlBlock;
 use crate::module::LlModule;
-use crate::types::{DOUBLE, I64, I8, VOID};
+use crate::types::{DOUBLE, I64, I8, PTR, VOID};
 
 #[cfg(test)]
 pub(crate) mod arrays;
@@ -437,6 +437,7 @@ pub(crate) fn emit_key_list_cell(
         name,
         &ArrayCell {
             exported: true,
+            coalesced: false,
             shared: true,
             reserved: perry_abi::GC_LAYOUT_SIDE_MASK | perry_abi::GC_LAYOUT_ALL_POINTERS,
             length: count,
@@ -459,6 +460,27 @@ pub(crate) fn emit_layout_key_list(
     name: &str,
     keys: &[(String, u64, u8, u32)],
     owner: &str,
+) -> String {
+    emit_layout_key_list_in(llmod, name, keys, owner, false)
+}
+
+/// [`emit_layout_key_list`] of a coalesced descriptor (one definition per
+/// program): the list is coalesced under its own name as well.
+pub(crate) fn emit_coalesced_layout_key_list(
+    llmod: &mut LlModule,
+    name: &str,
+    keys: &[(String, u64, u8, u32)],
+    owner: &str,
+) -> String {
+    emit_layout_key_list_in(llmod, name, keys, owner, true)
+}
+
+fn emit_layout_key_list_in(
+    llmod: &mut LlModule,
+    name: &str,
+    keys: &[(String, u64, u8, u32)],
+    owner: &str,
+    coalesced: bool,
 ) -> String {
     if keys.is_empty() {
         return "null".into();
@@ -497,7 +519,7 @@ pub(crate) fn emit_layout_key_list(
         .collect::<Vec<_>>();
     // Existing descriptor births perform their target's fixups before linking
     // the list. Realm emission consumes the returned fixups for its tag walk.
-    emit_image_key_list(llmod, name, &entries, Some(owner)).0
+    emit_image_key_list_in(llmod, name, &entries, Some(owner), coalesced).0
 }
 
 /// One canonical key, with its actual image value. A symbol key names its
@@ -518,6 +540,16 @@ pub(crate) fn emit_image_key_list(
     name: &str,
     keys: &[ImageKeySlot],
     owner: Option<&str>,
+) -> (String, Vec<TagFixup>) {
+    emit_image_key_list_in(llmod, name, keys, owner, false)
+}
+
+fn emit_image_key_list_in(
+    llmod: &mut LlModule,
+    name: &str,
+    keys: &[ImageKeySlot],
+    owner: Option<&str>,
+    coalesced: bool,
 ) -> (String, Vec<TagFixup>) {
     if keys.is_empty() {
         return ("null".into(), Vec::new());
@@ -550,6 +582,7 @@ pub(crate) fn emit_image_key_list(
             words.len(),
             perry_abi::GC_LAYOUT_POINTER_FREE,
             owner,
+            coalesced,
         ));
         slots.insert(0, Slot::Cell(attrs_name, POINTER_TAG));
         reserved |= perry_abi::GC_ARRAY_KEY_ATTRS;
@@ -561,6 +594,7 @@ pub(crate) fn emit_image_key_list(
         keys.len(),
         reserved,
         owner,
+        coalesced,
     ));
     (user_address(name), fixups)
 }
@@ -570,6 +604,11 @@ pub(crate) fn emit_image_key_list(
 /// holder is a raw edge, independent of the indexed element slots.
 pub(crate) struct ArrayCell<'a> {
     pub(crate) exported: bool,
+    /// One definition per program for every module that emits the same
+    /// content under the same name (`weak_odr`, in its owner's COMDAT, or
+    /// its own without one): the key list of a descriptor that is itself
+    /// coalesced (a namespace layout).
+    pub(crate) coalesced: bool,
     pub(crate) shared: bool,
     pub(crate) reserved: u16,
     pub(crate) length: u32,
@@ -619,6 +658,7 @@ fn emit_array_cell(
     count: usize,
     reserved: u16,
     owner: Option<&str>,
+    coalesced: bool,
 ) -> Vec<TagFixup> {
     let count = u32::try_from(count).expect("realm array length fits u32");
     emit_array_cell_with_fields(
@@ -626,6 +666,7 @@ fn emit_array_cell(
         name,
         &ArrayCell {
             exported: false,
+            coalesced,
             shared: true,
             reserved,
             length: count,
@@ -643,7 +684,13 @@ pub(crate) fn emit_array_cell_with_fields(
     name: &str,
     cell: &ArrayCell<'_>,
 ) -> Vec<TagFixup> {
-    let linkage = if cell.exported { "" } else { "internal " };
+    let linkage = if cell.coalesced {
+        "weak_odr "
+    } else if cell.exported {
+        ""
+    } else {
+        "internal "
+    };
     let flags = if cell.shared {
         KEY_LIST_FLAGS
     } else {
@@ -692,12 +739,20 @@ pub(crate) fn emit_array_cell_with_fields(
             });
         }
     }
-    llmod.add_raw_global(format!(
+    let line = format!(
         "@{name} = {linkage}global {{ i8, i8, i16, i32, i32, i32, ptr, {pad_ty}i32, i32, {{ {} }} }} \
          {{ i8 {GC_TYPE_ARRAY}, i8 {flags}, i16 {reserved}, i32 {size}, i32 {length}, i32 {capacity}, ptr {named}, {pad_init}i32 {dense_prefix}, i32 0, {{ {} }} {{ {} }} }}, \
          section \"{}\", align 8{associated}",
         types.join(", "), types.join(", "), inits.join(", "), section(&triple)
-    ));
+    );
+    if cell.coalesced {
+        match cell.owner {
+            Some(owner) => llmod.add_coalesced_global_in(name, line, owner),
+            None => llmod.add_coalesced_global(name, line),
+        }
+    } else {
+        llmod.add_raw_global(line);
+    }
     fixups
 }
 
@@ -708,10 +763,64 @@ pub(crate) fn emit_tag_fixups(blk: &mut LlBlock, fixups: &[TagFixup]) {
     for fixup in fixups {
         let offset = fixup.offset.to_string();
         let slot = blk.gep(I8, &format!("@{}", fixup.cell), &[(I64, offset.as_str())]);
-        let raw = blk.load(I64, &slot);
-        let tagged = blk.or(I64, &raw, &crate::nanbox::i64_literal(fixup.tag));
-        blk.store(I64, &tagged, &slot);
+        tag_slot(blk, &slot, &crate::nanbox::i64_literal(fixup.tag));
     }
+}
+
+fn tag_slot(blk: &mut LlBlock, slot: &str, tag: &str) {
+    let raw = blk.load(I64, slot);
+    let tagged = blk.or(I64, &raw, tag);
+    blk.store(I64, &tagged, slot);
+}
+
+/// [`emit_tag_fixups`] as the function `name`, which walks a constant table of
+/// `{slot, tag}`. Every program tags a few hundred slots, and as straight-line
+/// code they were most of what LLVM compiled for a small `main`.
+pub(crate) fn define_tag_fixup_function(module: &mut LlModule, name: &str, fixups: &[TagFixup]) {
+    let rows: Vec<String> = fixups
+        .iter()
+        .map(|f| {
+            format!(
+                "{{ ptr, i64 }} {{ ptr getelementptr (i8, ptr @{}, i64 {}), i64 {} }}",
+                f.cell,
+                f.offset,
+                crate::nanbox::i64_literal(f.tag)
+            )
+        })
+        .collect();
+    let row = "{ ptr, i64 }";
+    module.add_raw_global(format!(
+        "@{name}_slots = private constant [{} x {row}] [{}]",
+        rows.len(),
+        rows.join(", ")
+    ));
+    let func = module.define_function(name, VOID, vec![]);
+    func.linkage = "internal".into();
+    func.no_inline = true;
+    func.startup = true;
+    let next = func.create_block("entry").alloca(I64);
+    func.block_mut(0).unwrap().store(I64, "0", &next);
+    let body = func.create_block("slot").label.clone();
+    func.block_mut(0).unwrap().br(&body);
+    let done = func.create_block("done");
+    done.ret_void();
+    let done = done.label.clone();
+    let blk = func.block_mut(1).unwrap();
+    let index = blk.load(I64, &next);
+    // A row spelled as an array: the native reader has no struct types.
+    let entry = blk.gep(
+        "[2 x i64]",
+        &format!("@{name}_slots"),
+        &[(I64, index.as_str())],
+    );
+    let slot = blk.load(PTR, &entry);
+    let tag = blk.gep(I8, &entry, &[(I64, "8")]);
+    let tag = blk.load(I64, &tag);
+    tag_slot(blk, &slot, &tag);
+    let following = blk.add(I64, &index, "1");
+    blk.store(I64, &following, &next);
+    let more = blk.icmp_ult(I64, &following, &rows.len().to_string());
+    blk.cond_br(&more, &body, &done);
 }
 
 /// `PERRY_REALM_TEST_FIXTURE=1`: emit WRT step 1's fixture. A compile-time
@@ -787,6 +896,40 @@ mod tests {
         emit_test_fixture_install(block, &fixture);
         block.ret_void();
         module.to_ir()
+    }
+
+    #[test]
+    fn the_tag_function_lists_every_slot_once_and_walks_them_all() {
+        let slot = |cell: &str, offset, tag| TagFixup {
+            cell: cell.into(),
+            offset,
+            tag,
+        };
+        let mut module = LlModule::new("aarch64-apple-darwin");
+        module.add_raw_global("@a = external global i64".into());
+        module.add_raw_global("@b = external global i64".into());
+        define_tag_fixup_function(
+            &mut module,
+            "tags",
+            &[slot("a", 32, POINTER_TAG), slot("b", 8, 1 << 48)],
+        );
+        let ir = module.to_ir();
+        let row = "{ ptr, i64 }";
+        let pointer = crate::nanbox::POINTER_TAG_I64;
+        assert!(
+            ir.contains(&format!(
+                "@tags_slots = private constant [2 x {row}] [\
+                 {row} {{ ptr getelementptr (i8, ptr @a, i64 32), i64 {pointer} }}, \
+                 {row} {{ ptr getelementptr (i8, ptr @b, i64 8), i64 {} }}]",
+                1u64 << 48
+            )),
+            "{ir}"
+        );
+        assert!(ir.contains("define internal void @tags()"), "{ir}");
+        assert!(ir.contains("icmp ult i64") && ir.contains(", 2\n"), "{ir}");
+        // Split modules build this function with the native reader.
+        let native = crate::dialect::tests::reader_module_print(&ir);
+        assert!(native.contains("define internal void @tags()"), "{native}");
     }
 
     /// A key longer than the spelled-name limit names its image string
@@ -909,6 +1052,7 @@ mod tests {
                 "accessor",
                 &ArrayCell {
                     exported: false,
+                    coalesced: false,
                     shared: false,
                     reserved: 0,
                     length: 4,
@@ -936,6 +1080,7 @@ mod tests {
                 "perry_realm_Array_prototype",
                 &ArrayCell {
                     exported: true,
+                    coalesced: false,
                     shared: false,
                     reserved: perry_abi::GC_LAYOUT_POINTER_FREE,
                     length: 0,

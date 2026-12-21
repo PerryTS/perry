@@ -1,0 +1,1 @@
+- `Intl.DateTimeFormat` with `timeZoneName: "shortOffset"` or `"longOffset"` writes the zone's offset at the formatted instant in the default build: `9:07 AM GMT-5` for `America/New_York`, `GMT+5:30` for `Asia/Kolkata`, `GMT+0` / `GMT+00:00` for `UTC`, instead of a bare `GMT`.

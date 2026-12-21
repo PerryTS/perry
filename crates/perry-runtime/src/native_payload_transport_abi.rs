@@ -4,12 +4,23 @@ use super::*;
 use crate::native_payload as np;
 
 /// An HTTP constructor's private child is reached only from its own receiver.
-unsafe fn own_http_record(
+/// `K` is the key `atom` names on the server's layout, whose instances hold it
+/// in that fixed slot with or without the shadow bit. A hole there is not read
+/// as absence: the key-list lookup answers it.
+unsafe fn own_http_record<K: crate::object::slot_value::LayoutKey>(
     value: f64,
     atom: &'static crate::object::layout_desc::StaticAtom,
 ) -> Option<f64> {
-    let key = crate::object::runtime_layouts::bound_runtime_symbol(atom)?;
+    use crate::object::{layout_desc::layout_id_of_word, runtime_layouts, ObjectHeader};
     let owner = np::any_object(value)?;
+    if layout_id_of_word((*owner).parent_class_id) == runtime_layouts::HTTP_SERVER::WORD {
+        let fields = (owner as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+        let bits = *fields.add(K::SLOT as usize);
+        if bits != crate::value::TAG_HOLE {
+            return Some(f64::from_bits(bits));
+        }
+    }
+    let key = runtime_layouts::bound_runtime_symbol(atom)?;
     crate::object::shaped_symbols::own_private(owner, key).map(f64::from_bits)
 }
 
@@ -34,7 +45,7 @@ pub(super) unsafe fn http_transport_record(value: f64, family: &PerryPayloadFami
     if family.class_id != crate::native_class_ids::NET_SERVER {
         return None;
     }
-    own_http_record(
+    own_http_record::<crate::object::runtime_layouts::HTTP_SERVER::NP_SYMBOL_HTTP_TRANSPORT>(
         value,
         &crate::object::runtime_layouts::NP_SYMBOL_HTTP_TRANSPORT,
     )
@@ -49,8 +60,9 @@ pub(super) unsafe fn http_transport_record(value: f64, family: &PerryPayloadFami
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_state_create(value: f64) -> f64 {
     use crate::object::{runtime_layouts::NP_SYMBOL_HTTP_SERVER_STATE, ObjectHeader};
-    if let Some(child) = own_http_record(value, &NP_SYMBOL_HTTP_SERVER_STATE) {
-        return child;
+    let existing = js_node_http_server_state_get(value);
+    if existing.to_bits() != crate::value::TAG_UNDEFINED {
+        return existing;
     }
     let Some(owner) = np::any_object(value) else {
         return bytes_undefined();
@@ -70,7 +82,7 @@ pub unsafe extern "C" fn js_node_http_server_state_create(value: f64) -> f64 {
 /// Called on the receiver's agent with a live value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_state_get(value: f64) -> f64 {
-    own_http_record(
+    own_http_record::<crate::object::runtime_layouts::HTTP_SERVER::NP_SYMBOL_HTTP_SERVER_STATE>(
         value,
         &crate::object::runtime_layouts::NP_SYMBOL_HTTP_SERVER_STATE,
     )
@@ -688,6 +700,27 @@ mod tests {
                     42.0
                 );
             }
+        }
+    }
+
+    #[test]
+    fn payload_attaches_beside_a_stream_record() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let owner = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::object::js_object_alloc(0, 0) as i64,
+        ));
+        let family = family();
+        crate::node_stream::js_node_http_request_set_lean_flags(owner.get_nanbox_f64(), 1.0);
+        let ptr = Box::into_raw(Box::new(vec![7u8]));
+        unsafe {
+            assert_eq!(
+                js_perry_payload_attach(owner.get_nanbox_f64(), &family, ptr.cast(), 1),
+                0
+            );
+            assert_eq!(
+                js_perry_payload_get(owner.get_nanbox_f64(), &family),
+                ptr.cast()
+            );
         }
     }
 

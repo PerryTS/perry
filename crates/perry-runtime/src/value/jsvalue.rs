@@ -278,6 +278,21 @@ impl JSValue {
         }
     }
 
+    /// The value of a freshly produced string: the inline (SSO) form when the
+    /// content is at most `SHORT_STRING_MAX_LEN` ASCII bytes, the heap pointer
+    /// otherwise. Equal short ASCII strings are then equal bits. Use
+    /// [`Self::string_ptr`] when the header itself must stay referenced (a
+    /// root slot, an in-place builder).
+    #[inline]
+    pub fn string_value(ptr: *mut crate::string::StringHeader) -> Self {
+        // SAFETY: `short_ascii_sso_bits` rejects null and forged low payloads
+        // and only reads the header and at most five payload bytes.
+        match unsafe { crate::string::short_ascii_sso_bits(ptr) } {
+            Some(bits) => Self { bits },
+            None => Self::string_ptr(ptr),
+        }
+    }
+
     /// Try to encode a byte slice as an inline SSO string. Returns
     /// `Some(Self)` when `bytes.len() <= SHORT_STRING_MAX_LEN`,
     /// `None` otherwise. Skips all heap allocation on success.

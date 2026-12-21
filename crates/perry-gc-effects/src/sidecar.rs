@@ -2,19 +2,18 @@
 //!
 //! The file holds the effects table of each link combination perry can pick for
 //! that archive (the runtime alone, the runtime with its stdlib), keyed by the
-//! size and SHA-256 of every archive in the combination. The archive file names
+//! [`archive_key`] of every archive in the combination. The archive file names
 //! in the directory are the only input: no variant list exists anywhere.
 #[cfg(feature = "analyzer")]
 use crate::{analyze, Classification, Rule};
-use crate::{parse_table, table::table_text, Table};
+use crate::{archive_digest::archive_digest, parse_table, table::table_text, Table};
 use anyhow::{bail, Context, Result};
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 #[cfg(feature = "analyzer")]
 use std::time::Instant;
 
 /// First line of every sidecar. A different version reads as a missing sidecar.
-pub const SIDECAR_MAGIC: &str = "# perry-gc-effects sidecar v2";
+pub const SIDECAR_MAGIC: &str = "# perry-gc-effects sidecar v3";
 /// File name extension appended to the runtime archive file name.
 pub const SIDECAR_SUFFIX: &str = ".gc-effects";
 
@@ -47,17 +46,18 @@ pub fn sidecar_path(archive: &Path) -> PathBuf {
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-/// SHA-256 and size of the archive bytes.
+/// Size and digest of the archive, debug section contents aside.
 pub fn archive_key(path: &Path) -> Result<ArchiveKey> {
-    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let (size, digest) =
+        archive_digest(path).with_context(|| format!("read {}", path.display()))?;
     Ok(ArchiveKey {
         name: path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned(),
-        size: bytes.len() as u64,
-        sha256: hex(&Sha256::digest(&bytes)),
+        size,
+        sha256: hex(&digest),
     })
 }
 
@@ -115,7 +115,7 @@ impl Sidecar {
     /// The table of `combination`, if every archive of the link set (runtime
     /// first) has exactly the bytes the table was computed from. `keys` are
     /// the [`archive_key`]s of the archives perry links, in the same order.
-    /// Only size and SHA-256 bind: a staged copy may carry another file name
+    /// Only size and digest bind: a staged copy may carry another file name
     /// (`libperry_runtime_ios.a`), and the bytes are the key.
     pub fn verified_table(
         &self,
@@ -218,7 +218,7 @@ impl Sidecar {
                 });
             } else {
                 if !l.starts_with('#') && !l.trim().is_empty() && l.split('\t').count() != 5 {
-                    bail!("{label}: v2 row must carry throw_class and passes: {l:?}");
+                    bail!("{label}: a row must carry throw_class and passes: {l:?}");
                 }
                 cur.2.push_str(l);
                 cur.2.push('\n');
@@ -426,6 +426,7 @@ pub fn write_sidecars(sidecars: &[(PathBuf, Sidecar)]) -> Result<()> {
 mod tests {
     use super::*;
     use crate::{Class, Entry};
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn unicode_symbol_names_round_trip_through_sidecars() {
@@ -471,7 +472,7 @@ mod tests {
     fn format_round_trips_and_has_no_target_or_archives_header() {
         let s = sample();
         let text = s.render();
-        assert!(text.starts_with("# perry-gc-effects sidecar v2\n# analyzer 0.5.0 abc123\n# target linux-x86_64\n[combination runtime]\narchive libperry_runtime.a 10 sha256:"));
+        assert!(text.starts_with("# perry-gc-effects sidecar v3\n# analyzer 0.5.0 abc123\n# target linux-x86_64\n[combination runtime]\narchive libperry_runtime.a 10 sha256:"));
         assert_eq!(
             text.matches("# target").count(),
             1,
@@ -485,7 +486,7 @@ mod tests {
     #[test]
     fn other_versions_and_damage_do_not_parse() {
         let text = sample().render();
-        assert!(Sidecar::parse(&text.replace("sidecar v2", "sidecar v999"), "t").is_err());
+        assert!(Sidecar::parse(&text.replace("sidecar v3", "sidecar v999"), "t").is_err());
         assert!(Sidecar::parse("", "t").is_err());
         assert!(Sidecar::parse(&text.replace("sha256:", "md5:"), "t").is_err());
         assert!(Sidecar::parse(&text.replace("js_a\tLeaf\tno", "js_a\tLeaf"), "t").is_err());

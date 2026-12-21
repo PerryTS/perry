@@ -11,13 +11,35 @@ use super::*;
 use crate::NativeResult;
 
 fn facts_of(src: &str, externs: &[(&str, NativeResult)]) -> ProgramFacts {
+    solve_signature(src, externs, &[crate::NativeParam::Checked])
+}
+
+fn solve_signature(
+    src: &str,
+    externs: &[(&str, NativeResult)],
+    params: &[crate::NativeParam],
+) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    cfg.native_externs = externs.iter().map(|(n, r)| (n.to_string(), *r)).collect();
+    cfg.native_externs = externs
+        .iter()
+        .map(|(n, r)| {
+            let symbol = n.to_string();
+            (
+                (String::new(), symbol.clone()),
+                crate::NativeSignature {
+                    symbol,
+                    params: params.to_vec(),
+                    result: *r,
+                    handed: false,
+                },
+            )
+        })
+        .collect();
     crate::compute(&list, &cfg)
 }
 
@@ -152,5 +174,36 @@ console.log(z, keep.length);
         pf.native_extern_sites.is_empty(),
         "{:?}",
         pf.native_extern_sites
+    );
+}
+
+#[test]
+fn nativeabi_json_does_not_expose_a_sibling_to_a_raw_slot() {
+    use crate::NativeParam::*;
+    let src = r#"
+declare function js_lib_send(json: any, raw: any): number;
+class D { descriptor = 1; }
+class B { buffer = 2; }
+const d = new D();
+const b = new B();
+js_lib_send(d, b);
+const z = d.descriptor + b.buffer;
+console.log(z);
+"#;
+    let pf = solve_signature(
+        src,
+        &[("js_lib_send", NativeResult::Number)],
+        &[Json, Foreign],
+    );
+    assert_eq!(pf.native_extern_sites.len(), 1);
+    assert!(
+        proven(&verdict(&pf, src, "descriptor", "const z")),
+        "{}",
+        pf.dump_text()
+    );
+    assert!(
+        !proven(&verdict(&pf, src, "buffer", "const z")),
+        "{}",
+        pf.dump_text()
     );
 }

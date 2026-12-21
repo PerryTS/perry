@@ -46,6 +46,8 @@
 //! after a callback (e.g. `count++` re-rendering a `Text(count)`) need a
 //! push channel from the .so back to ArkUI; that's a future phase.
 
+#![forbid(unsafe_code)]
+
 use anyhow::Result;
 use perry_hir::ir::{Class, Expr, Module, Stmt};
 use std::collections::HashMap;

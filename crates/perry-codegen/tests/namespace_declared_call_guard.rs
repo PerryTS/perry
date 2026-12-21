@@ -60,10 +60,12 @@ fn namespace_declared_callee_survives_mutation_and_uses_a_spill_guard() {
     assert!(!generic_blocks.is_empty());
     for block in generic_blocks {
         let entry = block.split("\n\n").next().unwrap();
+        // CALLLOC1: the outer call's line marker, not a per-call store.
         assert!(
-            entry.contains("@js_set_call_location("),
+            entry.contains("; perrydbg "),
             "a generic call must restore its outer source location after arguments: {entry}"
         );
+        assert!(!entry.contains("@js_set_call_location("));
     }
 }
 

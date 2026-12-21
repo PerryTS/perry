@@ -16,7 +16,7 @@ pub extern "C" fn js_fs_open_as_blob_sync(path_value: f64, options_value: f64) -
         let content_type = open_as_blob_content_type(options_value);
 
         validate::validate_path("path", path_value);
-        let path = match decode_path_value(path_value) {
+        let path = match decode_path_value(path_value).and_then(crate::fs::FsPath::into_utf8) {
             Some(path) => path,
             None => validate::throw_invalid_path_arg("path", path_value),
         };

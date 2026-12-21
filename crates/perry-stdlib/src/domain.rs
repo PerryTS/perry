@@ -614,14 +614,6 @@ extern "C" fn domain_intercept_thunk(_c: *const ClosureHeader, this: JsThis, cb:
     unsafe { js_domain_intercept(receiver_raw(this), cb) }
 }
 
-pub fn domain_module_property(property: &str) -> Option<f64> {
-    match property {
-        "_stack" => Some(active_stack_value()),
-        "active" => Some(active_domain_value()),
-        _ => None,
-    }
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_domain_native_dispatch(
     method_ptr: *const u8,

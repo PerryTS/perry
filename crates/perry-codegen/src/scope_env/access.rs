@@ -44,6 +44,10 @@ pub(crate) fn load_base(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<(ScopeSlo
         return Ok(Some((slot, capture.bits)));
     }
     if let Some(&capture_idx) = ctx.closure_captures.get(&id) {
+        // R-SCOPE-BASE-ROOT: the base rooted at the closure's entry.
+        if let Some(base) = ctx.scope_capture_bases.get(&capture_idx) {
+            return Ok(Some((slot, base.clone())));
+        }
         let closure_ptr = crate::expr::current_closure_ptr_value(ctx, "scoped capture")?;
         let offset = crate::target_layout::closure_header_size_bytes(ctx.target_triple)
             + 8 * capture_idx as u64;
@@ -55,6 +59,14 @@ pub(crate) fn load_base(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option<(ScopeSlo
         return Ok(Some((slot, base)));
     }
     if let Some(root) = ctx.locals.get(&id).cloned() {
+        // R-SCOPE-PARAM: until the group statement has moved a seeded
+        // parameter into the object, `ctx.locals[id]` is its entry value slot
+        // (a NaN-boxed value, not a base). The statement is first in the
+        // body, and parameter defaults read the value slot, never the cell.
+        debug_assert!(
+            !slot.param || ctx.prealloc_boxes.contains(&id),
+            "scope base of seeded parameter {id} loaded before its group statement"
+        );
         let base = ctx.block().load(I64, &root);
         return Ok(Some((slot, base)));
     }
@@ -76,6 +88,10 @@ pub(crate) fn cell_addr(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str) -> Str
 pub(crate) fn read_bits(ctx: &mut FnCtx<'_>, id: u32, slot: ScopeSlot, base: &str) -> String {
     let addr = cell_addr(ctx, slot, base);
     let ptr = ctx.block().inttoptr(I64, &addr);
+    if slot.int32 {
+        // R-INT-CELL: the i32 word, read as the Number it is.
+        return super::int_cell::read_bits(ctx, id, &ptr);
+    }
     let bits = ctx.block().load(I64, &ptr);
     if !slot.tdz {
         return bits;
@@ -114,8 +130,13 @@ pub(crate) fn read_bits(ctx: &mut FnCtx<'_>, id: u32, slot: ScopeSlot, base: &st
 }
 
 /// Store `bits` into the slot and shade the edge with the scope object as the
-/// barrier parent.
-pub(crate) fn write_bits(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str, bits: &str) {
+/// barrier parent. Reached only through [`write_cell_bits`], which takes an
+/// int cell's own arm first: a NaN-boxed word never lands in an int cell.
+fn write_bits(ctx: &mut FnCtx<'_>, slot: ScopeSlot, base: &str, bits: &str) {
+    assert!(
+        !slot.int32,
+        "R-INT-CELL: a value word stored into an int cell"
+    );
     // Abrupt RHS completion performed no store. Preserve the opaque emitter's
     // terminated-path guard before creating the precise barrier diamond.
     if ctx.block().is_terminated() {
@@ -154,8 +175,42 @@ pub(crate) fn write_scoped(ctx: &mut FnCtx<'_>, id: u32, bits: &str) -> Result<b
     let Some((slot, base)) = load_base(ctx, id)? else {
         return Ok(false);
     };
-    write_bits(ctx, slot, &base, bits);
+    write_cell_bits(ctx, id, slot, &base, bits);
     Ok(true)
+}
+
+/// Store `bits` into `id`'s slot. A Number cell (R-NUM-CELL,
+/// `FnCtx::facts_number_cells`) takes a plain store: the word it drops and
+/// the word it writes are both Numbers, never heap pointers, so neither the
+/// generational nor the snapshot barrier has an edge to record.
+pub(crate) fn write_cell_bits(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    slot: ScopeSlot,
+    base: &str,
+    bits: &str,
+) {
+    if slot.int32 {
+        // R-INT-CELL: ToInt32 of the stored value as the i32 word; no
+        // barrier (both words are in the 0x7FFE band).
+        if ctx.block().is_terminated() {
+            return;
+        }
+        let addr = cell_addr(ctx, slot, base);
+        let ptr = ctx.block().inttoptr(I64, &addr);
+        super::int_cell::write_bits(ctx, id, &ptr, bits);
+        return;
+    }
+    if !ctx.facts_number_cells.contains(&id) {
+        write_bits(ctx, slot, base, bits);
+        return;
+    }
+    if ctx.block().is_terminated() {
+        return;
+    }
+    let addr = cell_addr(ctx, slot, base);
+    let ptr = ctx.block().inttoptr(I64, &addr);
+    ctx.block().store(I64, bits, &ptr);
 }
 
 /// Write a relocated array head (`new_box`, a NaN-boxed pointer) back to a

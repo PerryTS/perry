@@ -1,4 +1,4 @@
-//! Which module-scope names are assigned anywhere in the module.
+//! Which module bindings and nested class declarations are assigned.
 //!
 //! A top-level `function f` stays a bare `FuncRef` (direct calls) only while
 //! nothing can store into its binding. Any store does: a plain or compound
@@ -20,20 +20,29 @@ use swc_ecma_visit::{Visit, VisitWith};
 
 use crate::lower_decl::{collect_var_binding_names_from_pat, collect_var_binding_names_from_stmt};
 
-/// Names whose module-scope binding is a store target somewhere in `module`.
-/// A plain `f = f` stores the value the binding already holds and is skipped.
-pub(super) fn collect_module_assigned_names(module: &ast::Module) -> HashSet<String> {
-    let mut scan = Scan {
-        scopes: Vec::new(),
-        out: HashSet::new(),
-    };
+#[derive(Debug, Default)]
+pub(crate) struct AssignedBindings {
+    pub(crate) module: HashSet<String>,
+    pub(crate) nested_classes: HashSet<u32>,
+}
+
+pub(super) fn collect_assigned_bindings(module: &ast::Module) -> AssignedBindings {
+    let mut scan = Scan::default();
     module.visit_with(&mut scan);
     scan.out
 }
 
+#[derive(Default)]
 struct Scan {
-    scopes: Vec<HashSet<String>>,
-    out: HashSet<String>,
+    scopes: Vec<Scope>,
+    out: AssignedBindings,
+}
+
+#[derive(Default)]
+struct Scope {
+    names: HashSet<String>,
+    // The declaration span distinguishes siblings before lowering renames them.
+    classes: std::collections::HashMap<String, u32>,
 }
 
 fn pat_names(pat: &ast::Pat, out: &mut HashSet<String>) {
@@ -82,15 +91,19 @@ fn decl_names(decl: &ast::Decl, lexical_only: bool, out: &mut HashSet<String>) {
     }
 }
 
-/// Block-scoped declarations directly in `stmts`.
-fn lexical_names(stmts: &[ast::Stmt]) -> HashSet<String> {
-    let mut out = HashSet::new();
-    for stmt in stmts {
-        if let ast::Stmt::Decl(decl) = stmt {
-            decl_names(decl, true, &mut out);
+impl Scope {
+    fn add_lexicals(&mut self, stmts: &[ast::Stmt]) {
+        for stmt in stmts {
+            if let ast::Stmt::Decl(decl) = stmt {
+                if let ast::Decl::Class(c) = decl {
+                    self.classes
+                        .insert(c.ident.sym.to_string(), c.ident.span.lo.0);
+                } else {
+                    decl_names(decl, true, &mut self.names);
+                }
+            }
         }
     }
-    out
 }
 
 /// Parameters plus every `var` of a function-like body.
@@ -110,18 +123,35 @@ fn function_names<'a>(
 
 impl Scan {
     fn scoped(&mut self, names: HashSet<String>, f: impl FnOnce(&mut Self)) {
-        if names.is_empty() {
+        self.in_scope(
+            Scope {
+                names,
+                ..Scope::default()
+            },
+            f,
+        );
+    }
+
+    fn in_scope(&mut self, scope: Scope, f: impl FnOnce(&mut Self)) {
+        if scope.names.is_empty() && scope.classes.is_empty() {
             return f(self);
         }
-        self.scopes.push(names);
+        self.scopes.push(scope);
         f(self);
         self.scopes.pop();
     }
 
     fn record(&mut self, name: &str) {
-        if !self.scopes.iter().any(|scope| scope.contains(name)) {
-            self.out.insert(name.to_string());
+        for scope in self.scopes.iter().rev() {
+            if scope.names.contains(name) {
+                return;
+            }
+            if let Some(&span) = scope.classes.get(name) {
+                self.out.nested_classes.insert(span);
+                return;
+            }
         }
+        self.out.module.insert(name.to_string());
     }
 
     fn record_pat(&mut self, pat: &ast::Pat) {
@@ -282,28 +312,36 @@ impl Visit for Scan {
         self.scoped(names, |s| function.visit_children_with(s));
     }
 
+    fn visit_class_decl(&mut self, class: &ast::ClassDecl) {
+        // The class body resolves its own name to the immutable inner binding.
+        let names = HashSet::from([class.ident.sym.to_string()]);
+        self.scoped(names, |s| class.visit_children_with(s));
+    }
+
     fn visit_class_expr(&mut self, class: &ast::ClassExpr) {
         let names = class.ident.iter().map(|i| i.sym.to_string()).collect();
         self.scoped(names, |s| class.visit_children_with(s));
     }
 
     fn visit_function_body(&mut self, body: &ast::FunctionBody) {
-        let names = lexical_names(&body.stmts);
-        self.scoped(names, |s| body.visit_children_with(s));
+        let mut scope = Scope::default();
+        scope.add_lexicals(&body.stmts);
+        self.in_scope(scope, |s| body.visit_children_with(s));
     }
 
     fn visit_block_stmt(&mut self, block: &ast::BlockStmt) {
-        let names = lexical_names(&block.stmts);
-        self.scoped(names, |s| block.visit_children_with(s));
+        let mut scope = Scope::default();
+        scope.add_lexicals(&block.stmts);
+        self.in_scope(scope, |s| block.visit_children_with(s));
     }
 
     fn visit_switch_stmt(&mut self, switch: &ast::SwitchStmt) {
         switch.discriminant.visit_with(self);
-        let mut names = HashSet::new();
+        let mut scope = Scope::default();
         for case in &switch.cases {
-            names.extend(lexical_names(&case.cons));
+            scope.add_lexicals(&case.cons);
         }
-        self.scoped(names, |s| switch.cases.visit_with(s));
+        self.in_scope(scope, |s| switch.cases.visit_with(s));
     }
 
     fn visit_catch_clause(&mut self, clause: &ast::CatchClause) {
@@ -360,13 +398,40 @@ impl Visit for Scan {
 
 #[cfg(test)]
 mod tests {
-    use super::collect_module_assigned_names;
+    use super::collect_assigned_bindings;
 
     fn assigned(src: &str) -> Vec<String> {
         let module = perry_parser::parse_typescript(src, "t.ts").expect("parse");
-        let mut names: Vec<String> = collect_module_assigned_names(&module).into_iter().collect();
+        let mut names: Vec<String> = collect_assigned_bindings(&module)
+            .module
+            .into_iter()
+            .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn only_the_written_class_binding_uses_runtime_heritage() {
+        let src = r#"
+            function first() {
+                class P {}
+                const change = () => { (P as any) = class Replacement {}; };
+                change();
+                class Written extends P {}
+            }
+            function second() {
+                class P { m() { P = null; } }
+                function change(P: any) { P = null; }
+                class Stable extends P {}
+            }
+        "#;
+        let ast = perry_parser::parse_typescript(src, "t.ts").expect("parse");
+        let module = crate::lower::lower_module(&ast, "t", "t.ts").expect("lower");
+        let class = |name| module.classes.iter().find(|c| c.name == name).unwrap();
+        assert!(class("Written").extends_expr.is_some());
+        assert!(class("Written").extends.is_none());
+        assert!(class("Stable").extends.is_some());
+        assert!(class("Stable").extends_expr.is_none());
     }
 
     #[test]

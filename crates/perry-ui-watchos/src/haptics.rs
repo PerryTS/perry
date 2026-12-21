@@ -23,19 +23,6 @@
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 
-unsafe extern "C" {
-    // Returns non-zero when called on the process's main thread.
-    fn pthread_main_np() -> std::ffi::c_int;
-    // dispatch_get_main_queue() is a macro; the actual symbol is
-    // _dispatch_main_q (same idiom as the iOS crate's widgets).
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
 /// Map a Perry `HapticType` name to the WKHapticType raw value.
 fn wk_haptic_type(name: &str) -> i64 {
     match name {
@@ -62,32 +49,11 @@ unsafe fn play(kind: i64) {
     }
 }
 
-unsafe extern "C" fn play_trampoline(ctx: *mut std::ffi::c_void) {
-    // The WKHapticType raw value (0..=8) rides in the context pointer
-    // itself — no allocation, and it fits a 32-bit pointer on the
-    // ILP32 arm64_32 watch target.
-    play(ctx as usize as i64);
-}
-
 /// Play a haptic effect via the Taptic Engine.
 ///
-/// `WKInterfaceDevice` is main-thread-only. Perry's watch FFI already
-/// runs on the main thread (main-thread Timer pump), so the direct
-/// path is the norm; the `dispatch_async` hop is a safety net for
-/// calls arriving from a background thread (fire-and-forget is fine
-/// for a haptic).
+/// `WKInterfaceDevice` belongs to the main thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_haptic_play(type_ptr: i64) {
     let kind = wk_haptic_type(&unsafe { crate::str_from_header(type_ptr as *const u8) });
-    unsafe {
-        if pthread_main_np() != 0 {
-            play(kind);
-        } else {
-            dispatch_async_f(
-                &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                kind as usize as *mut std::ffi::c_void,
-                play_trampoline,
-            );
-        }
-    }
+    perry_ui_apple::queue::on_main(move || unsafe { play(kind) });
 }

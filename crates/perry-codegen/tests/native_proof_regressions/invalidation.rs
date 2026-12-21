@@ -1507,8 +1507,10 @@ fn bitwise_truncated_division_does_not_emit_sdiv_i32() {
         ir.contains("fdiv double"),
         "`(a / b) | 0` should lower through JS double division:\n{ir}"
     );
+    // AArch64 converts with the JavaScript semantics in one instruction.
     assert!(
-        ir.contains("@llvm.fabs.f64"),
+        ir.contains("call i32 @llvm.aarch64.fjcvtzs(")
+            || ir.contains("call double @llvm.fabs.f64("),
         "ToInt32 after division should keep the NaN/Infinity guard:\n{ir}"
     );
 }

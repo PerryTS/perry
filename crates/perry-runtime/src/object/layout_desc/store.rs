@@ -76,6 +76,10 @@ unsafe fn later_late_key_present(
                     && orders_with(keys, pos, p)
             });
     }
+    // A private field has no place in that order either way.
+    if super::super::key_attrs::entry_is_private(super::super::key_attrs::keys_entry(keys, pos)) {
+        return false;
+    }
     let (words, len) = super::super::key_attrs::storage_slot_words(keys);
     let (names, named) = super::super::keys_lookup::keys_array_dense_slots(keys);
     let category = |p: u32| {
@@ -172,6 +176,15 @@ pub(crate) unsafe fn family_store(
     bytes: &[u8],
     value: u64,
 ) -> bool {
+    family_store_inner::<false>(obj, key_bits, bytes, value)
+}
+
+unsafe fn family_store_inner<const CHAIN_CLEAR: bool>(
+    obj: *mut ObjectHeader,
+    key_bits: u64,
+    bytes: &[u8],
+    value: u64,
+) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     let family = family_desc_of(obj).is_some();
     if !family && !super::super::key_view::object_may_have_holes(obj) {
@@ -198,7 +211,7 @@ pub(crate) unsafe fn family_store(
     if (*gc)._reserved
         & (crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND)
         != 0
-        || super::super::shape_store::chain_blocks(receiver, bytes)
+        || (!CHAIN_CLEAR && super::super::shape_store::chain_blocks(receiver, bytes))
     {
         FAMILY_DIAG.declined.fetch_add(1, Relaxed);
         return false;
@@ -705,6 +718,20 @@ pub(super) unsafe fn family_add(
 /// # Safety
 /// As [`family_store`].
 pub(crate) unsafe fn family_store_value(target: f64, key: f64, value: f64) -> bool {
+    family_store_value_inner::<false>(target, key, value)
+}
+
+/// The chain admits creation at the receiver. Only family admission can
+/// decide whether and where the receiver can actually add this key.
+pub(crate) unsafe fn family_store_chain_clear(target: f64, key: f64, value: f64) -> bool {
+    family_store_value_inner::<true>(target, key, value)
+}
+
+unsafe fn family_store_value_inner<const CHAIN_CLEAR: bool>(
+    target: f64,
+    key: f64,
+    value: f64,
+) -> bool {
     let bits = target.to_bits();
     if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
@@ -732,7 +759,7 @@ pub(crate) unsafe fn family_store_value(target: f64, key: f64, value: f64) -> bo
         owned = bytes.to_vec();
         &owned
     };
-    family_store(obj, key.to_bits(), bytes, value.to_bits())
+    family_store_inner::<CHAIN_CLEAR>(obj, key.to_bits(), bytes, value.to_bits())
 }
 
 /// `family_desc_of(obj).is_some() || object_may_have_holes(obj)`, answered

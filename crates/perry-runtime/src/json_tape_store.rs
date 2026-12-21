@@ -289,7 +289,7 @@ pub(crate) fn owner_moved(old_addr: usize, new_addr: usize) {
 ///
 /// Cost: O(registry), i.e. proportional to live-plus-recently-allocated lazy
 /// arrays, not to program history.
-pub(crate) fn finalize_dead_copied_minor_from_space_lazy_tapes() -> usize {
+pub(crate) fn finalize_dead_copied_minor_from_space_lazy_tapes(traced: bool) -> usize {
     if registry_is_empty() {
         return 0;
     }
@@ -301,6 +301,7 @@ pub(crate) fn finalize_dead_copied_minor_from_space_lazy_tapes() -> usize {
                 crate::gc::owner_is_dead_copied_minor_from_space_of_type(
                     addr,
                     crate::gc::GC_TYPE_LAZY_ARRAY,
+                    traced,
                 )
             })
             .collect()

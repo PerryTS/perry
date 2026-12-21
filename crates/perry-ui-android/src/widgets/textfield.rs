@@ -2,6 +2,7 @@ use crate::app::str_from_header;
 use crate::callback;
 use crate::jni_bridge;
 use jni::JValue;
+use perry_ui::geisterhand::{self, Event, Widget};
 
 /// Create an EditText with placeholder and onChange callback. Returns widget handle.
 pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
@@ -67,6 +68,13 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let global =
             jni_bridge::new_global_ref(env, edit_text).expect("Failed to create global ref");
         let handle = super::register_widget(global);
+        geisterhand::register(
+            handle,
+            Widget::TextField,
+            Event::Change,
+            on_change,
+            placeholder_ptr,
+        );
         unsafe {
             let _ = jni_bridge::pop_local_frame(env, &jni::objects::JObject::null());
         }
@@ -126,12 +134,8 @@ pub fn set_string_str(handle: i64, text: &str) {
     }
 }
 
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-}
-
 /// Get the current text of an EditText. Returns a raw StringHeader pointer.
-pub fn get_string_value(handle: i64) -> *const u8 {
+pub fn get_string(handle: i64) -> *const u8 {
     if let Some(view_ref) = super::get_widget(handle) {
         let result = jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 16);
@@ -156,18 +160,14 @@ pub fn get_string_value(handle: i64) -> *const u8 {
                                     jni::objects::JString::from_raw(env, jstr.into_raw())
                                 };
                                 if let Ok(rust_str) = jstr.try_to_string(env) {
-                                    // Copy to owned String before pop_local_frame frees JNI refs.
-                                    let bytes = rust_str.as_bytes();
-                                    let str_ptr = unsafe {
-                                        js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64)
-                                    };
+                                    let text = perry_ui::js::raw_string(&rust_str);
                                     unsafe {
                                         let _ = jni_bridge::pop_local_frame(
                                             env,
                                             &jni::objects::JObject::null(),
                                         );
                                     }
-                                    return Some(str_ptr);
+                                    return Some(text as *const u8);
                                 }
                             }
                         }
@@ -183,7 +183,7 @@ pub fn get_string_value(handle: i64) -> *const u8 {
             return str_ptr;
         }
     }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) }
+    perry_ui::js::raw_string("") as *const u8
 }
 
 /// Set whether the text field is borderless (stub).
@@ -214,10 +214,7 @@ pub fn set_borderless(handle: i64, borderless: f64) {
 
 /// Set the background color of the text field.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = (((a * 255.0) as u32) << 24
-        | ((r * 255.0) as u32) << 16
-        | ((g * 255.0) as u32) << 8
-        | ((b * 255.0) as u32)) as i32;
+    let argb = super::argb([r, g, b, a]);
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
@@ -270,10 +267,7 @@ pub fn set_font_size(handle: i64, size: f64) {
 
 /// Set the text color of the text field (placeholder: the same, faded).
 pub fn set_text_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    let argb = (((a * 255.0) as u32) << 24
-        | ((r * 255.0) as u32) << 16
-        | ((g * 255.0) as u32) << 8
-        | ((b * 255.0) as u32)) as i32;
+    let argb = super::argb([r, g, b, a]);
     if let Some(view_ref) = super::get_widget(handle) {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);

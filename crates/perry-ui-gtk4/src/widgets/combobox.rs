@@ -7,30 +7,15 @@
 
 use gtk4::glib::Type as GType;
 use gtk4::prelude::*;
+use perry_ui::callback::Callback;
+use perry_ui::js;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
-    fn js_nanbox_string(ptr: i64) -> f64;
-}
 
 thread_local! {
     /// Per-handle backing store so `add_item` can append more rows
     /// after construction.
     static MODELS: RefCell<HashMap<i64, gtk4::ListStore>> = RefCell::new(HashMap::new());
-}
-
-fn fire_change(callback: f64, text: &str) {
-    let bytes = text.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        let arg = js_nanbox_string(header as i64);
-        let closure_ptr = js_nanbox_get_pointer(callback) as *const u8;
-        js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, arg);
-    }
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -54,18 +39,16 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
     entry.set_completion(Some(&completion));
 
     if on_change != 0.0 {
-        let on_a = on_change;
-        entry.connect_activate(move |e| {
-            fire_change(on_a, &e.text().to_string());
-        });
-        let on_m = on_change;
+        let on_change = Callback::new(on_change);
+        let on_enter = on_change.clone();
+        entry.connect_activate(move |entry| on_enter.call(|| js::string(&entry.text())));
         completion.connect_match_selected(move |c, model, iter| {
             if let Ok(text) = model.get_value(iter, 0).get::<String>() {
                 if let Some(entry) = c.entry() {
                     entry.set_text(&text);
                     entry.set_position(-1);
                 }
-                fire_change(on_m, &text);
+                on_change.call(|| js::string(&text));
             }
             gtk4::glib::Propagation::Stop
         });
@@ -96,17 +79,11 @@ pub fn set_value(handle: i64, value_ptr: *const u8) {
     }
 }
 
+/// The text of the field, or `undefined` for a handle that is not a combobox.
 pub fn get_value(handle: i64) -> f64 {
-    let Some(widget) = super::get_widget(handle) else {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    };
-    let Some(entry) = widget.downcast_ref::<gtk4::Entry>() else {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    };
-    let text = entry.text().to_string();
-    let bytes = text.as_bytes();
-    unsafe {
-        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-        js_nanbox_string(header as i64)
-    }
+    let widget = super::get_widget(handle);
+    let entry = widget
+        .as_ref()
+        .and_then(|widget| widget.downcast_ref::<gtk4::Entry>());
+    js::optional_string(entry.map(|entry| entry.text()).as_deref())
 }
