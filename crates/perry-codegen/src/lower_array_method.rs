@@ -177,12 +177,12 @@ fn lowered_arg_count(property: &str, args: &[Expr]) -> usize {
         // not a rooting fix.
         "reverse" => 0,
         // One: separator, depth, callback, comparator or index.
-        "join" | "flat" | "sort" | "at" | "findLast" | "findLastIndex" => 1,
+        "join" | "flat" | "sort" | "at" => 1,
         // Two: callback + thisArg, value + fromIndex, start + end, source +
         // offset, index + value.
-        "some" | "every" | "find" | "findIndex" | "map" | "filter" | "forEach" | "flatMap"
-        | "reduce" | "reduceRight" | "includes" | "indexOf" | "lastIndexOf" | "slice" | "set"
-        | "subarray" => 2,
+        "some" | "every" | "find" | "findIndex" | "findLast" | "findLastIndex" | "map"
+        | "filter" | "forEach" | "flatMap" | "reduce" | "reduceRight" | "includes" | "indexOf"
+        | "lastIndexOf" | "slice" | "set" | "subarray" => 2,
         // `arr.with(i, v)` only claims its two arguments when the guarded arm
         // below actually fires; otherwise it falls through to the catch-all,
         // which is variadic.
@@ -267,24 +267,14 @@ pub(crate) fn lower_array_method(
             "some" | "every" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
                     let gen_fn = if property == "some" {
                         "js_arraylike_some"
                     } else {
                         "js_arraylike_every"
                     };
-                    return Ok(blk.call(
-                        DOUBLE,
-                        gen_fn,
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    return this_arg_call(ctx, object, recv_box, property, arg_vals, gen_fn);
                 }
 
                 // `arr.some()` / `arr.every()` with no callback must throw a
@@ -404,19 +394,15 @@ pub(crate) fn lower_array_method(
                 ))
             }
             // An explicit `thisArg` binds the mapper's `this`; the dense helper
-            // takes none, so route through the generic engine, as `map` does.
-            "flatMap" if args.len() >= 2 => {
-                let blk = ctx.block();
-                Ok(blk.call(
-                    DOUBLE,
-                    "js_arraylike_flatMap",
-                    &[
-                        (DOUBLE, recv_box),
-                        (DOUBLE, &arg_vals[0]),
-                        (DOUBLE, &arg_vals[1]),
-                    ],
-                ))
-            }
+            // takes none, so [`this_arg_call`] calls the receiver's method.
+            "flatMap" if args.len() >= 2 => this_arg_call(
+                ctx,
+                object,
+                recv_box,
+                property,
+                arg_vals,
+                "js_arraylike_flatMap",
+            ),
             "flat" | "flatMap" => Ok(emit_array_method_on_values(
                 ctx, property, recv_box, arg_vals,
             )),
@@ -426,19 +412,16 @@ pub(crate) fn lower_array_method(
             "find" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_find",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -456,19 +439,16 @@ pub(crate) fn lower_array_method(
             "findIndex" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_findIndex",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -485,6 +465,17 @@ pub(crate) fn lower_array_method(
                 Ok(blk.sitofp(I32, &i32_v, DOUBLE))
             }
             "findLast" => {
+                // An explicit `thisArg` binds the predicate's `this`, as for `find`.
+                if args.len() >= 2 {
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
+                        "js_arraylike_findLast",
+                    );
+                }
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
@@ -498,6 +489,17 @@ pub(crate) fn lower_array_method(
                 ))
             }
             "findLastIndex" => {
+                // An explicit `thisArg` binds the predicate's `this`, as for `find`.
+                if args.len() >= 2 {
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
+                        "js_arraylike_findLastIndex",
+                    );
+                }
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
                 let cb_box = arg_or_undefined(arg_vals, 0);
                 let blk = ctx.block();
@@ -556,19 +558,16 @@ pub(crate) fn lower_array_method(
             "map" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_map",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -593,19 +592,16 @@ pub(crate) fn lower_array_method(
             "filter" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_filter",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -624,19 +620,16 @@ pub(crate) fn lower_array_method(
             "forEach" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's
                 // `this`; the dense helpers don't take one (they bind undefined),
-                // so route through the generic array-like engine, which does
-                // (real-array receivers keep a fast element path there).
+                // so [`this_arg_call`] calls the receiver's method with it.
                 if args.len() >= 2 {
-                    let blk = ctx.block();
-                    return Ok(blk.call(
-                        DOUBLE,
+                    return this_arg_call(
+                        ctx,
+                        object,
+                        recv_box,
+                        property,
+                        arg_vals,
                         "js_arraylike_forEach",
-                        &[
-                            (DOUBLE, recv_box),
-                            (DOUBLE, &arg_vals[0]),
-                            (DOUBLE, &arg_vals[1]),
-                        ],
-                    ));
+                    );
                 }
 
                 // 0-arg → runtime TypeError (pad undefined), not compile-fail.
@@ -1085,7 +1078,10 @@ pub(crate) fn lower_array_method(
 /// `argc` arguments without a compile-time arity error.
 pub(crate) fn is_array_method_on_values(property: &str, argc: usize) -> bool {
     match property {
-        "flat" | "flatMap" | "toReversed" | "toSorted" | "toSpliced" => true,
+        "flat" | "toReversed" | "toSorted" | "toSpliced" => true,
+        // `js_array_flatMap` takes no `thisArg`; a second argument binds the
+        // mapper's `this` (23.1.3.14), so that call keeps its method call.
+        "flatMap" => argc <= 1,
         "reduceRight" => argc <= 2,
         "copyWithin" => argc >= 1,
         _ => false,
@@ -1227,6 +1223,37 @@ pub(crate) fn emit_array_method_on_values(
         _ => blk.call(I64, "js_array_to_reversed", &[(I64, &recv_handle)]),
     };
     nanbox_pointer_inline(ctx.block(), &result)
+}
+
+/// `recv.<m>(callback, thisArg)`: the callback is called with `thisArg` as
+/// its `this` (23.1.3.* / 23.2.3.*), which the dense one-argument helpers
+/// cannot pass. `generic` is the `Array.prototype` algorithm over an
+/// array-like (`js_arraylike_*`); it is the receiver's method only when the
+/// receiver is an Array. A typed-array receiver's method is
+/// `%TypedArray%.prototype.<m>` (its own element read, length and
+/// TypedArraySpeciesCreate), and a receiver whose static type admits both
+/// (`Uint32Array | number[]`) is decided by its value: both call the
+/// receiver's own method through the dispatcher, which binds `thisArg`.
+fn this_arg_call(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    recv_box: &str,
+    property: &str,
+    arg_vals: &[String],
+    generic: &str,
+) -> Result<String> {
+    if !crate::type_analysis::is_plain_array_expr(ctx, object) {
+        return emit_native_method_dispatch(ctx, recv_box, property, arg_vals);
+    }
+    Ok(ctx.block().call(
+        DOUBLE,
+        generic,
+        &[
+            (DOUBLE, recv_box),
+            (DOUBLE, &arg_vals[0]),
+            (DOUBLE, &arg_vals[1]),
+        ],
+    ))
 }
 
 /// `js_native_call_method(recv, name, name_len, argv, argc)` over already-lowered

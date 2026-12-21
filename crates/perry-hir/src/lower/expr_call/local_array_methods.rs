@@ -386,30 +386,21 @@ pub(super) fn try_local_array_methods(
                 if is_not_string {
                     if let Some(array_id) = ctx.lookup_local(&arr_name) {
                         // thisArg routing: the dense `Expr::Array<Method>` fast
-                        // paths drop a 2nd positional `thisArg`, so
-                        // `arr.every(cb, thisArg)` ran the callback with
-                        // `this === undefined`. Route the callback iterators
-                        // through the spec-complete `Expr::ArrayLikeMethod`
-                        // lowering (which binds the callback `this`) when an
-                        // explicit thisArg is supplied with no spread.
-                        // Map/Set/URLSearchParams keep their own forEach contract
-                        // (thisArg binding via `js_{map,set}_foreach`); folding
-                        // `set.forEach(cb, thisArg)` into the array-like path ran
-                        // the callback against an array view → zero iterations
-                        // (test262 Set/Map forEach this-arg-explicit). The 1-arg
-                        // `match` below already excludes them; mirror that here.
-                        let recv_is_non_array_collection = {
-                            let is_nac = |ty: &Type| {
-                                matches!(ty, Type::Generic { base, .. } if base == "Map" || base == "Set")
-                                    || matches!(ty, Type::Named(n) if n == "URLSearchParams")
-                            };
-                            match ctx.lookup_local_type(&arr_name) {
-                                Some(ty) if is_nac(ty) => true,
-                                Some(Type::Union(variants)) => variants.iter().any(is_nac),
-                                _ => false,
-                            }
-                        };
-                        if !recv_is_non_array_collection
+                        // paths drop a 2nd positional `thisArg`. On an Array the
+                        // spec-complete `Expr::ArrayLikeMethod` (the
+                        // `Array.prototype` algorithm) binds it. Any other
+                        // binding (a typed array builds its own kind, a
+                        // Map/Set keeps its own `forEach`, an unknown type)
+                        // keeps its method call, which binds `thisArg` there.
+                        let recv_is_array = matches!(
+                            ctx.lookup_local_type(&arr_name),
+                            Some(Type::Array(_) | Type::Tuple(_))
+                        ) || matches!(
+                            ctx.lookup_local_type(&arr_name),
+                            Some(Type::Generic { base, .. })
+                                if base == "Array" || base == "ReadonlyArray"
+                        );
+                        if recv_is_array
                             && matches!(
                                 method_name,
                                 "map"
@@ -616,7 +607,12 @@ pub(super) fn try_local_array_methods(
                                     }
                                     _ => false,
                                 };
-                                if !is_map_or_set && !args.is_empty() {
+                                // One callback and nothing else: `Expr::ArrayForEach`
+                                // has no `thisArg` (a second argument stays a call).
+                                if !is_map_or_set
+                                    && args.len() == 1
+                                    && call.args[0].spread.is_none()
+                                {
                                     let cb = args.into_iter().next().unwrap();
                                     let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                                     return Ok(Ok(Expr::ArrayForEach {
@@ -680,7 +676,10 @@ pub(super) fn try_local_array_methods(
                                                 index: Box::new(args.into_iter().next().unwrap()),
                                             }));
                                         }
-                                    } else if method_name != "at" && !args.is_empty() {
+                                    } else if method_name != "at"
+                                        && args.len() == 1
+                                        && call.args[0].spread.is_none()
+                                    {
                                         let cb = args.into_iter().next().unwrap();
                                         let cb = ctx.maybe_wrap_builtin_callback(cb, &call.args[0]);
                                         let array = Box::new(Expr::LocalGet(array_id));
