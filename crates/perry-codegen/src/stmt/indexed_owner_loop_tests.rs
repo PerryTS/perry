@@ -1139,3 +1139,124 @@ fn an_assign_init_loop_is_admitted_only_as_a_proof_only_region() {
         "a self-reading start is refused"
     );
 }
+
+/// The plain-owner state mask of `byte_cell::plain_owner`: the role bits,
+/// OUT_OF_LINE, RESIZABLE and DETACHED.
+const PLAIN_OWNER_MASK: u64 = 0xe0 | (1 << 23) | (1 << 24) | (1 << 30);
+
+/// The preheader of the region of `ir`'s one admitted function: every line
+/// before its fast block.
+fn region_preheader(ir: &str) -> String {
+    ir.split("\ndefine")
+        .find(|f| f.contains("\nindexed.owner.fast."))
+        .map(|f| f[..f.find("\nindexed.owner.fast.").unwrap()].to_owned())
+        .expect("an admitted region")
+}
+
+/// R-REGION-VIEW: a declared (unproven) receiver may be a view over an
+/// ArrayBuffer. The region admits an owner of the kind, or a fixed-length
+/// view of the kind (the view brand, whose type compare also rejects a
+/// length-tracking view) over a plain owner (neither resizable, detached,
+/// shared nor a native arena), and enters the call-free copy.
+#[test]
+fn a_declared_receiver_admits_a_fixed_length_view_of_a_plain_owner() {
+    for (kind, k) in [
+        ("Uint8Array", 1u8),
+        ("Int16Array", 2),
+        ("Uint32Array", 5),
+        ("Float64Array", 7),
+    ] {
+        let ir = ir(kind, rmw());
+        assert_eq!(fast_blocks(&ir).len(), 1, "{kind}: region entered");
+        let pre = region_preheader(&ir);
+        let brand = crate::expr::byte_cell::brand_for_kind(k);
+        let view = (brand | crate::runtime_abi::BYTES_TYPE_VIEW) as u64;
+        assert!(
+            pre.lines()
+                .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {view}"))),
+            "{kind}: the view brand is admitted:\n{pre}"
+        );
+        assert!(
+            pre.contains(&format!(", {PLAIN_OWNER_MASK}")),
+            "{kind}: the view's owner must be plain:\n{pre}"
+        );
+        for special in [15, 18] {
+            assert!(
+                pre.lines().any(|l| l.contains("icmp eq i64")
+                    && l.trim_end().ends_with(&format!(", {special}"))),
+                "{kind}: shared and arena owners miss:\n{pre}"
+            );
+        }
+        assert!(
+            pre.contains(&format!(", {}", (1u64 << 16) | (1 << 24) | (1 << 30))),
+            "{kind}: frozen, resizable and detached cells miss:\n{pre}"
+        );
+    }
+}
+
+/// Negative control: `PERRY_REGION_VIEWS=0` admits only the owner brand at
+/// a declared receiver, as before views reached the region.
+#[test]
+fn region_views_off_switch_admits_owners_only() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_REGION_VIEWS", "0") };
+    let ir = ir("Uint32Array", rmw());
+    let pre = region_preheader(&ir);
+    let view =
+        (crate::expr::byte_cell::brand_for_kind(5) | crate::runtime_abi::BYTES_TYPE_VIEW) as u64;
+    assert!(
+        !pre.lines()
+            .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(&format!(", {view}"))),
+        "no view admission:\n{pre}"
+    );
+    assert!(!pre.contains(&format!(", {PLAIN_OWNER_MASK}")), "{pre}");
+}
+
+/// A masked read of a declared typed array is the region's: the
+/// packed-Array tiers, whose typed-array copies send a view to the
+/// per-access loop, are not tried first.
+#[test]
+fn a_declared_typed_array_loop_takes_the_region_before_the_packed_tiers() {
+    let body = vec![store_at(
+        7,
+        get(3),
+        index(1, bin(BinaryOp::BitAnd, get(3), Expr::Integer(3))),
+    )];
+    let ir = ir("Int32Array", body.clone());
+    assert_eq!(fast_blocks(&ir).len(), 1, "region entered:\n{ir}");
+    assert!(!ir.contains("packed_f64_range"), "no packed tier:\n{ir}");
+}
+
+/// A `.length` bound over a declared receiver: an owner without a bag links
+/// nothing and a view without one links its owner; either passes the bag
+/// test, nothing else does.
+#[test]
+fn a_length_bound_admits_an_unbagged_view() {
+    let ir = ir_loop(
+        Type::Named("Uint16Array".into()),
+        Expr::Integer(0),
+        CompareOp::Lt,
+        Expr::PropertyGet {
+            byte_offset: 0,
+            byte_end: 0,
+            object: Box::new(get(1)),
+            property: "length".into(),
+        },
+        rmw(),
+        Default::default(),
+    );
+    assert_eq!(fast_blocks(&ir).len(), 1, "region entered:\n{ir}");
+    let pre = region_preheader(&ir);
+    let link = format!(", {}", crate::runtime_abi::BYTES_LINK);
+    let tested = pre
+        .lines()
+        .skip_while(|l| !(l.contains("add i64") && l.ends_with(&link)));
+    let tested: Vec<_> = tested.collect();
+    assert!(
+        tested
+            .iter()
+            .any(|l| l.contains("icmp eq i64") && l.ends_with(", 0"))
+            && tested.iter().any(|l| l.contains("or i1")),
+        "no-bag test is link == 0 or link == owner:\n{pre}"
+    );
+}

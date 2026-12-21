@@ -259,3 +259,43 @@ fn descent_is_a_byte_compare_and_a_branch_in_the_machine_code() {
         lines[at + 1]
     );
 }
+
+const RANGED: &str = r#"
+export function ranged(a: Int32Array, x: number, i: number): number {
+  const k = (x >>> 4) & 255;
+  if (a[i] < k) return 1;
+  return a[i] === k ? 2 : 0;
+}
+export function unranged(a: Int32Array, x: number, i: number): number {
+  const k = x * 2;
+  return a[i] < k ? 1 : 0;
+}
+"#;
+
+/// A binding whose every value is an integer of a proven range (here
+/// `0..=255`) is an integer operand: the element compares against it as one
+/// signed `icmp`. A binding without a range keeps the double compare.
+#[test]
+fn a_ranged_binding_compares_as_an_integer() {
+    let ir = ir(RANGED);
+    let f = body(&ir, "ranged");
+    assert!(
+        f.contains("icmp slt i64") && f.contains("icmp eq i64"),
+        "ranged:\n{f}"
+    );
+    assert!(f.matches("tael.icmp.done").count() >= 2, "ranged:\n{f}");
+    assert!(
+        !body(&ir, "unranged").contains("tael.icmp."),
+        "unranged:\n{}",
+        body(&ir, "unranged")
+    );
+}
+
+#[test]
+fn ranged_binding_off_switch_goes_red() {
+    rerun_with(
+        "a_ranged_binding_compares_as_an_integer",
+        "PERRY_INT_CMP_RANGED",
+        "0",
+    );
+}

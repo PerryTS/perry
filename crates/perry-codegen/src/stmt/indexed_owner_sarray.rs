@@ -67,6 +67,7 @@ pub(super) fn admit(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Storage {
     let data = ctx.block().array_elements_addr_with_capacity(&handle, &cap);
     scan(ctx, &data, &len, slow);
     Storage {
+        owner: handle.clone(),
         raw: handle,
         data,
         len,

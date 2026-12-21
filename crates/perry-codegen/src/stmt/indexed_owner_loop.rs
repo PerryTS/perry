@@ -563,6 +563,31 @@ pub(super) fn indexes_proven_owner(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
     found
 }
 
+/// Does the loop body index a binding whose declaration names a numeric
+/// typed array (no facts)? Such a receiver may be a view, which the
+/// packed-Array tiers send to their per-access copy, so the region is tried
+/// before them (`stmt/loops/for_loop/tiers.rs`); its header guards decide.
+pub(super) fn indexes_declared_typed(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
+    if ctx.disable_buffer_fast_path || !admit_views() {
+        return false;
+    }
+    let mut found = false;
+    perry_hir::tdz_check::for_each_stmts_expr(body, &mut |e| {
+        if let Expr::IndexGet { object, .. }
+        | Expr::IndexSet { object, .. }
+        | Expr::PutValueSet { target: object, .. } = e
+        {
+            if let Expr::LocalGet(id) = object.as_ref() {
+                found |= ctx
+                    .local_type_hint(id)
+                    .and_then(crate::expr::typed_element::type_kind)
+                    .is_some_and(|k| !matches!(k, 9 | 10));
+            }
+        }
+    });
+    found
+}
+
 fn numeric_function<'a>(
     ctx: &'a FnCtx<'_>,
     callee: &Expr,
@@ -779,6 +804,8 @@ fn integer_extent(ctx: &mut FnCtx<'_>, n: &str, slow: &str) -> String {
 
 struct Storage {
     raw: String,
+    /// The owner cell: `raw` itself unless `raw` is a view.
+    owner: String,
     data: String,
     len: String,
     kind: u8,
@@ -788,6 +815,9 @@ struct Storage {
 fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
     let boxed = boxed_binding(ctx, id);
     let proven = owner_proof(ctx, id, kind).is_some();
+    if !proven && admit_views() {
+        return admit_cell(ctx, &boxed, kind, slow);
+    }
     // A check build tests what the facts claim of a proven owner: the brand
     // here, the extents below.
     let verify = proven && crate::verify_facts::enabled();
@@ -887,9 +917,49 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
     };
     let data = crate::expr::byte_cell::owner_data(ctx, &raw, &word, "indexed.owner.data");
     Storage {
+        owner: raw.clone(),
         raw,
         data,
         len,
+        kind,
+        metadata: String::new(),
+    }
+}
+
+/// `PERRY_REGION_VIEWS=0` admits only owners at an unproven receiver and
+/// keeps the packed-Array tiers ahead of the region for declared typed
+/// arrays (the lowering before views reached the region).
+fn admit_views() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_REGION_VIEWS").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// An unproven receiver: the cell's header admits an owner of `kind`, or a
+/// fixed-length view of `kind` over a plain owner (`byte_cell::resolve`:
+/// neither resizable, detached, shared nor a native arena, so the view's
+/// length word is its exact length and its bytes cannot move or shrink
+/// while the call-free region runs). A frozen, resizable or detached cell
+/// misses.
+fn admit_cell(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8, slow: &str) -> Storage {
+    let brand = crate::expr::byte_cell::brand_for_kind(kind);
+    let access = crate::expr::byte_cell::resolve(ctx, boxed, &[brand], slow);
+    let disallowed = ctx.block().and(
+        I64,
+        &access.word,
+        &((1u64 << 16) | (1 << 24) | (1 << 30)).to_string(),
+    );
+    let plain = ctx.block().icmp_eq(I64, &disallowed, "0");
+    branch_guard(ctx, &plain, slow);
+    Storage {
+        raw: access.raw,
+        owner: access.owner,
+        data: access.data,
+        len: access.len,
         kind,
         metadata: String::new(),
     }
@@ -1976,13 +2046,17 @@ pub(super) fn lower(
         // brand alone does not prove an observable `.length` property read:
         // its bag may shadow it or install a custom prototype, and a builtin
         // prototype mutation withdraws the existing intrinsic contract.
-        let raw = &storage[&id].raw;
+        let (raw, owner) = (&storage[&id].raw, &storage[&id].owner);
         let link_addr = ctx
             .block()
             .add(I64, raw, &crate::runtime_abi::BYTES_LINK.to_string());
         let link_ptr = ctx.block().inttoptr(I64, &link_addr);
         let link = ctx.block().load(I64, &link_ptr);
-        let no_bag = ctx.block().icmp_eq(I64, &link, "0");
+        // An owner without a bag links nothing; a view without one links
+        // its owner (an owner never links itself).
+        let unlinked = ctx.block().icmp_eq(I64, &link, "0");
+        let owner_link = ctx.block().icmp_eq(I64, &link, owner);
+        let no_bag = ctx.block().or(I1, &unlinked, &owner_link);
         let builtin = if claimed {
             // The check of the claim reads the runtime's word itself, never
             // a constant another claim folds it to.

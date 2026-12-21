@@ -2480,6 +2480,10 @@ enum IntOperand<'e> {
         index: &'e Expr,
         kind: u8,
     },
+    /// A binding read whose every value is an integer of a proven range
+    /// (`range_facts::int_range_expr`), such as `const k = x & 4095`. Its
+    /// Number is that integer, so its i64 is exact.
+    Ranged(&'e Expr),
 }
 
 /// Re-evaluating it is unobservable and yields the same value: a binding
@@ -2579,9 +2583,30 @@ fn int_operand<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<IntOperand<'e>> {
         }
         Expr::LocalGet(id) => super::literals_vars::facts_const_number::value(ctx, *id)
             .filter(|n| (*n as f64).abs() <= SAFE_INTEGER)
-            .map(|n| IntOperand::Constant(n, Some(e))),
+            .map(|n| IntOperand::Constant(n, Some(e)))
+            .or_else(|| {
+                super::range_facts::int_range_expr(ctx, e)
+                    .filter(|r| {
+                        int_cmp_ranged()
+                            && (r.min as f64).abs() <= SAFE_INTEGER
+                            && (r.max as f64).abs() <= SAFE_INTEGER
+                    })
+                    .map(|_| IntOperand::Ranged(e))
+            }),
         _ => None,
     }
+}
+
+/// `PERRY_INT_CMP_RANGED=0` keeps a ranged binding read off the integer
+/// compare (the element is then compared as a double).
+fn int_cmp_ranged() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_INT_CMP_RANGED").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
 }
 
 /// R-TA-INT-CMP: a compare whose operands are integer-kind element reads, or
@@ -2615,7 +2640,10 @@ pub(crate) fn try_lower_int_compare<'f>(
     };
     if matches!(
         (&l, &r),
-        (IntOperand::Constant(..), IntOperand::Constant(..))
+        (
+            IntOperand::Constant(..) | IntOperand::Ranged(_),
+            IntOperand::Constant(..) | IntOperand::Ranged(_)
+        )
     ) {
         return Ok(None);
     }
@@ -2690,6 +2718,16 @@ pub(crate) fn try_lower_int_compare<'f>(
                     super::lower_expr(ctx, read)?;
                 }
                 lanes.push(value.to_string());
+            }
+            IntOperand::Ranged(read) => {
+                let d = super::lower_expr(ctx, read)?;
+                let blk = ctx.block();
+                let k = match blk.exact_double_source(&d) {
+                    Some(k) => k,
+                    None => blk.fptosi(DOUBLE, &d, I64),
+                };
+                lanes.push(k);
+                notes.push("ranged".to_string());
             }
         }
     }
