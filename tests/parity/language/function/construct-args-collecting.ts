@@ -2,7 +2,9 @@
 // collect before they read the last one: Date.UTC and new Date(y, m, ...)
 // convert field after field, Reflect.construct with a Proxy newTarget runs a
 // `prototype` get before the constructor replay, and new Error(msg, { cause })
-// converts the message before it stores the cause. Each conversion here
+// converts the message before it stores the cause; performance.mark and
+// new PerformanceMark convert the name before they read the options, and
+// performance.measure reads one option after another. Each conversion here
 // allocates enough to collect, then writes the object read next, so a read
 // from the object's old address is visible.
 let sink = 0;
@@ -45,6 +47,17 @@ const ce = (e: any): string => e.message + "," + String(e.cause.v) + "," + Strin
 row("new Error(tm('m', c), { cause: c })", () => { const c = mk(1); return ce(new Error(tm("m", c), { cause: c })); });
 const EC: any = Error;
 row("new (Error as any)(tm('m', c), { cause: c })", () => { const c = mk(1); return ce(new EC(tm("m", c), { cause: c })); });
+
+const pm = (m: any): string => m.name + "," + String(m.detail.v) + "," + String(m.detail.pad[1]);
+row("performance.mark(tm('pm', o.detail), o)", () => { const o = { detail: mk(1) }; return pm(performance.mark(tm("pm", o.detail), o)); });
+row("new PerformanceMark(tm('pm', o.detail), o)", () => { const o = { detail: mk(1) }; return pm(new PerformanceMark(tm("pm", o.detail), o)); });
+const PMC: any = (globalThis as any).PerformanceMark;
+row("new (PerformanceMark as any)(tm('pm', o.detail), o)", () => { const o = { detail: mk(1) }; return pm(new PMC(tm("pm", o.detail), o)); });
+// The first option read collects; every later one reads the options where they are now.
+const gm = (key: string, extra: any): any => { const o: any = { ...extra, detail: mk(1) }; Object.defineProperty(o, key, { enumerable: true, get() { churn(); o.detail = mk(5); return 2; } }); return o; };
+row("performance.measure('pe', { start: collecting getter, end, detail })", () => { const m: any = performance.measure("pe", gm("start", { end: 7 })); return pm(m) + "," + m.startTime + "," + m.duration; });
+row("performance.measure('pd', { start, duration: collecting getter, detail })", () => { const m: any = performance.measure("pd", gm("duration", { start: 3 })); return pm(m) + "," + m.startTime + "," + m.duration; });
+row("new PerformanceMark('ps', { startTime: collecting getter, detail })", () => { const m: any = new PerformanceMark("ps", gm("startTime", {})); return pm(m) + "," + m.startTime + "," + m.duration; });
 
 // An allocation sits between these entries and their argument reads.
 const P: any = new Proxy(function () {}, { apply(_t: any, _th: any, a: any[]) { return a; } });
