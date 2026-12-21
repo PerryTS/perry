@@ -1,0 +1,1 @@
+The `perry-ext-net` unit tests run the installs a linked `net` program runs before main (the compiled runtime hooks, `events` and `net`), so the socket and BlockList prototypes resolve and events reach the socket's `emit`; 27 of 43 tests failed with `TypeError: Illegal receiver` without them.
