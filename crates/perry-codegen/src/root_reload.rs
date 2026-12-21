@@ -428,6 +428,12 @@ struct Facts {
     is_phi: bool,
     /// Successor block labels, for the CFG.
     succs: Vec<String>,
+    /// A terminator this pass knows the successors of ([`is_known_terminator`]).
+    terminator: bool,
+    /// The inline block labels (`<name>:` lines inside a builder block) this
+    /// instruction defines: one for a label line, every one of a multi-line
+    /// `Raw` (a helper body emitted as one text, `expr/inline_birth/shared.rs`).
+    inline_labels: Vec<String>,
 }
 
 #[cfg(test)]
@@ -493,6 +499,7 @@ pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {
         .map(|s| s.trim_start_matches('%').to_string())
         .collect();
 
+    let fname = func.name.clone();
     let blocks = func.blocks_mut();
     if blocks.is_empty() {
         return 0;
@@ -508,6 +515,7 @@ pub(crate) fn apply_to_function(func: &mut LlFunction) -> usize {
         .enumerate()
         .map(|(i, b)| (b.label.as_str(), i))
         .collect();
+    assert_closed_cfg(&fname, blocks, &facts, &label_index);
 
     // ── The reloadable values ───────────────────────────────────────────────
     // Seeded with the root loads, then closed forward over pure bit ops. The
@@ -1033,6 +1041,7 @@ fn facts_of(
     let mut transparent = false;
     let mut capture_get_key = None;
     let mut succs = Vec::new();
+    let mut terminator = false;
 
     let reg = |s: &str| -> Option<String> {
         s.strip_prefix('%')
@@ -1130,14 +1139,21 @@ fn facts_of(
             collecting = !gc_leaf;
         }
         LlInst::AsmBarrier => {}
-        LlInst::Br { label, .. } => succs.push(label.clone()),
+        LlInst::Br { label, .. } => {
+            terminator = true;
+            succs.push(label.clone());
+        }
         LlInst::CondBr { cond, t, f, .. } => {
+            terminator = true;
             use_op(&mut uses, cond);
             succs.push(t.clone());
             succs.push(f.clone());
         }
-        LlInst::Ret { val, .. } => use_op(&mut uses, val),
-        LlInst::RetVoid | LlInst::Unreachable => {}
+        LlInst::Ret { val, .. } => {
+            terminator = true;
+            use_op(&mut uses, val);
+        }
+        LlInst::RetVoid | LlInst::Unreachable => terminator = true,
         LlInst::Gep { dst, ptr, idxs, .. } => {
             result = reg(dst);
             use_op(&mut uses, ptr);
@@ -1164,6 +1180,8 @@ fn facts_of(
         collecting,
         is_phi,
         succs,
+        terminator,
+        inline_labels: Vec::new(),
     }
 }
 
@@ -1176,7 +1194,6 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
     let mut result = None;
     let mut load_of = None;
     let mut stores_to = None;
-    let mut succs = Vec::new();
 
     let body = text.trim_start();
     let (lhs, rhs) = match body.split_once(" = ") {
@@ -1243,21 +1260,17 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
     // unwind edge and the normal edge alike — there is no "after the call"
     // position that has to be picked correctly.
     let is_invoke = rhs.starts_with("invoke ");
-    if rhs.starts_with("br label %") {
-        let target = &rhs["br label %".len()..];
-        // A latch carries `, !llvm.loop !N` after its target.
-        let target = target.split(',').next().unwrap_or(target);
-        succs.push(target.trim().to_string());
-    } else if rhs.starts_with("br i1 ") || rhs.starts_with("switch ") || is_invoke {
-        for part in rhs.split("label %").skip(1) {
-            succs.push(
-                part.split(|c: char| c == ',' || c == ']' || c.is_whitespace())
-                    .next()
-                    .unwrap_or("")
-                    .to_string(),
-            );
-        }
+    // One `Raw` can hold several lines, and inline blocks with them (a helper
+    // body). Its successors are the `label %` operands of EVERY terminator line,
+    // and it ends in a terminator when its LAST line is one; the other facts
+    // above stay those of the whole text.
+    let lines: Vec<&str> = raw_lines(text).collect();
+    let mut succs = Vec::new();
+    for line in &lines {
+        line_succs(line_rhs(line), &mut succs);
     }
+    let terminator = lines.last().is_some_and(|l| is_known_terminator(line_rhs(l)));
+    let inline_labels = lines.iter().filter_map(|l| label_line(l)).map(str::to_string).collect();
 
     // Any call that is not a named non-collecting helper collects. `invoke` is
     // a call; it reaches this by name exactly like `call` does.
@@ -1313,6 +1326,168 @@ fn raw_facts(gc: &crate::gc_call_effects::GcEffects, text: &str, slots: &HashSet
         collecting,
         is_phi,
         succs,
+        terminator,
+        inline_labels,
+    }
+}
+
+/// The instruction and label lines of a rendered `Raw`, trimmed, without
+/// blank and comment lines.
+fn raw_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with(';'))
+}
+
+/// A line's instruction after any `%x = `.
+fn line_rhs(line: &str) -> &str {
+    match line.split_once(" = ") {
+        Some((l, r)) if l.starts_with('%') && !l.contains(' ') => r,
+        _ => line,
+    }
+}
+
+/// The name a `<name>:` label line defines.
+fn label_line(line: &str) -> Option<&str> {
+    (line.ends_with(':') && !line.contains(' ')).then(|| line.trim_end_matches(':'))
+}
+
+/// The `label %` operands of one terminator line (`rhs` after any `%x = `).
+fn line_succs(rhs: &str, succs: &mut Vec<String>) {
+    if rhs.starts_with("br label %") {
+        let target = &rhs["br label %".len()..];
+        // A latch carries `, !llvm.loop !N` after its target.
+        let target = target.split(',').next().unwrap_or(target);
+        succs.push(target.trim().to_string());
+    } else if rhs.starts_with("br i1 ")
+        || rhs.starts_with("switch ")
+        || rhs.starts_with("invoke ")
+        || is_funclet_terminator(rhs)
+    {
+        for part in rhs.split("label %").skip(1) {
+            succs.push(
+                part.split(|c: char| c == ',' || c == ']' || c.is_whitespace())
+                    .next()
+                    .unwrap_or("")
+                    .to_string(),
+            );
+        }
+    }
+}
+
+/// The WebAssembly exception-handling terminators (`stmt/wasm_eh.rs`): an
+/// `invoke`'s unwind edge reaches its handler through `catchswitch` (to the
+/// `catchpad` blocks and the outer unwind destination) and `catchret` (to the
+/// catch body), and a `cleanupret` continues unwinding. Their `label %`
+/// operands are the successors. Without them a catch body has no predecessor
+/// in the walk, so no collection point reaches a use there and a register
+/// loaded from a shadow slot before the throwing call is used unreloaded
+/// (stale after a moving collection).
+fn is_funclet_terminator(rhs: &str) -> bool {
+    rhs.starts_with("catchswitch ") || rhs.starts_with("catchret ") || rhs.starts_with("cleanupret ")
+}
+
+/// Every terminator Perry emits, rendered (`rhs` after any `%x = `). The walk
+/// knows the successors of each: `br`, `switch`, `invoke` and the funclet
+/// terminators name them as `label %` operands; `ret`, `unreachable` and
+/// `resume` have none.
+fn is_known_terminator(rhs: &str) -> bool {
+    rhs == "ret void"
+        || rhs.starts_with("ret ")
+        || rhs == "unreachable"
+        || rhs.starts_with("resume ")
+        || rhs.starts_with("br ")
+        || rhs.starts_with("switch ")
+        || rhs.starts_with("invoke ")
+        || is_funclet_terminator(rhs)
+}
+
+/// The walk fails closed: every LLVM block of the function ends in a terminator
+/// it knows ([`is_known_terminator`]), and every `label %` operand names a
+/// builder block or an inline label that follows it in its own builder block
+/// (an `invoke`'s continuation). A terminator it did not know would give its
+/// block no successors, and every use behind it would be taken as unreachable
+/// from a collection point, so its register would never be re-read (the wasm
+/// catch bodies behind `catchswitch`/`catchret`). That is a compiler bug, so it
+/// stops the compile instead of emitting IR this pass did not check.
+fn assert_closed_cfg(
+    fname: &str,
+    blocks: &[crate::block::LlBlock],
+    facts: &[Vec<Facts>],
+    label_index: &HashMap<&str, usize>,
+) {
+    let mut inline: HashMap<&str, (usize, usize)> = HashMap::new();
+    for (bi, fb) in facts.iter().enumerate() {
+        for (ii, f) in fb.iter().enumerate() {
+            for l in &f.inline_labels {
+                inline.insert(l.as_str(), (bi, ii));
+            }
+        }
+    }
+    let render = |bi: usize, ii: usize| -> String {
+        let mut out = String::new();
+        blocks[bi].insts()[ii].render_into(&mut out);
+        out.trim().to_string()
+    };
+    for (bi, fb) in facts.iter().enumerate() {
+        let label = &blocks[bi].label;
+        for (ii, f) in fb.iter().enumerate() {
+            if !f.inline_labels.is_empty() {
+                // Every label line follows a known terminator: the line before
+                // it in the same text, or the instruction before it.
+                let text = render(bi, ii);
+                let mut prev: Option<&str> = None;
+                for line in raw_lines(&text) {
+                    if label_line(line).is_some() {
+                        let ok = match prev {
+                            Some(p) => is_known_terminator(line_rhs(p)),
+                            None => ii > 0 && fb[ii - 1].terminator,
+                        };
+                        if !ok {
+                            panic!(
+                                "root_reload: in @{fname}, inline label `{line}` of block %{label} \
+                                 follows `{}`, not a known terminator",
+                                match prev {
+                                    Some(p) => p.to_string(),
+                                    None if ii > 0 => render(bi, ii - 1),
+                                    None => String::new(),
+                                },
+                            );
+                        }
+                    }
+                    prev = Some(line);
+                }
+            }
+            for succ in &f.succs {
+                if label_index.contains_key(succ.as_str()) {
+                    continue;
+                }
+                match inline.get(succ.as_str()) {
+                    // A label later in its own builder block (an `invoke`'s
+                    // continuation), or one defined by the same text (a helper
+                    // body's own blocks, which the walk sees as one instruction).
+                    Some(&(tb, ti)) if tb == bi && ti >= ii => {}
+                    Some(_) => panic!(
+                        "root_reload: in @{fname}, `{}` in block %{label} branches to inline \
+                         label %{succ} outside its own fall-through, which the walk cannot model",
+                        render(bi, ii),
+                    ),
+                    None => panic!(
+                        "root_reload: in @{fname}, `{}` in block %{label} names label %{succ}, \
+                         which is no block",
+                        render(bi, ii),
+                    ),
+                }
+            }
+        }
+        match fb.last() {
+            Some(f) if f.terminator => {}
+            Some(_) => panic!(
+                "root_reload: in @{fname}, block %{label} ends in `{}`, not a known terminator",
+                render(bi, fb.len() - 1),
+            ),
+            None => panic!("root_reload: in @{fname}, block %{label} is empty"),
+        }
     }
 }
 
