@@ -726,6 +726,37 @@ pub(crate) fn verify_number_input(ctx: &mut FnCtx<'_>, number: &str, value: &str
     ctx.current_block = ok;
 }
 
+/// A facts-verification build: a claim of the facts that the region relies
+/// on without a test of its own holds (`ok`), or the witness reports the
+/// site. The region keeps its code; the miss never enters the original loop.
+fn verify_claim(
+    ctx: &mut FnCtx<'_>,
+    ok: &str,
+    fact: crate::verify_facts::Fact,
+    what: &str,
+    value: &str,
+    operands: serde_json::Value,
+) {
+    crate::verify_facts::covered(fact, || operands);
+    crate::verify_facts::tick(ctx);
+    let miss = ctx.new_cold_block("indexed.owner.verify_miss");
+    let miss_l = ctx.block_label(miss);
+    let next = ctx.new_block("indexed.owner.verified");
+    let next_l = ctx.block_label(next);
+    ctx.block().cond_br(ok, &next_l, &miss_l);
+    ctx.current_block = miss;
+    let site = crate::verify_facts::site_arg(ctx, what, fact, &[]);
+    let _ = crate::verify_facts::check(
+        ctx,
+        crate::types::I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, value)],
+        &site,
+    );
+    ctx.block().unreachable();
+    ctx.current_block = next;
+}
+
 fn branch_guard(ctx: &mut FnCtx<'_>, pass: &str, slow: &str) {
     let next = ctx.new_block("indexed.owner.admitted");
     let next_l = ctx.block_label(next);
@@ -757,7 +788,10 @@ struct Storage {
 fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
     let boxed = boxed_binding(ctx, id);
     let proven = owner_proof(ctx, id, kind).is_some();
-    let (raw, ok) = if proven {
+    // A check build tests what the facts claim of a proven owner: the brand
+    // here, the extents below.
+    let verify = proven && crate::verify_facts::enabled();
+    let (raw, ok) = if proven && !verify {
         (
             crate::expr::unbox_to_i64(ctx.block(), &boxed),
             "true".to_owned(),
@@ -769,7 +803,16 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
             crate::expr::byte_cell::brand_for_kind(kind),
         )
     };
-    if !proven {
+    if verify {
+        verify_claim(
+            ctx,
+            &ok,
+            crate::verify_facts::Fact::OwnerBrand,
+            &format!("indexed owner local {id}: not a plain owner of kind {kind}"),
+            &boxed,
+            serde_json::json!({"local":id,"kind":kind}),
+        );
+    } else if !proven {
         branch_guard(ctx, &ok, slow);
     }
     let word = crate::expr::byte_cell::header_word(ctx.block(), &raw);
@@ -794,6 +837,22 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
     // still reaches the proven minimum: test that once at entry.
     let len = match owner_proof(ctx, id, kind).map(|o| (o.min_len, o.exact_len)) {
         Some((min_len, exact_len)) => {
+            if verify {
+                // A detach clears the length to 0 (the region's own exit
+                // below); any other length under the minimum is a false claim.
+                let reaches = ctx.block().icmp_uge(I32, &live, &min_len.to_string());
+                let cleared = ctx.block().icmp_eq(I32, &live, "0");
+                let holds = ctx.block().or(I1, &reaches, &cleared);
+                let length = ctx.block().uitofp(I32, &live, DOUBLE);
+                verify_claim(
+                    ctx,
+                    &holds,
+                    crate::verify_facts::Fact::MinimumExtent,
+                    &format!("indexed owner local {id}: live length below the minimum {min_len}"),
+                    &length,
+                    serde_json::json!({"local":id,"length":min_len}),
+                );
+            }
             if min_len > 0 {
                 let attached = ctx.block().icmp_uge(I32, &live, &min_len.to_string());
                 let next = ctx.new_block("indexed.owner.attached");
@@ -807,6 +866,20 @@ fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) -> Storage {
                 ctx.current_block = detached;
                 ctx.block().br(slow);
                 ctx.current_block = next;
+            }
+            if let Some(n) = exact_len.filter(|_| verify) {
+                // Past the entry test the owner is attached: its length is
+                // the birth length the region uses as a constant.
+                let same = ctx.block().icmp_eq(I32, &live, &n.to_string());
+                let length = ctx.block().uitofp(I32, &live, DOUBLE);
+                verify_claim(
+                    ctx,
+                    &same,
+                    crate::verify_facts::Fact::ExactExtent,
+                    &format!("indexed owner local {id}: live length is not the exact length {n}"),
+                    &length,
+                    serde_json::json!({"local":id,"length":n}),
+                );
             }
             exact_len.map(|n| n.to_string()).unwrap_or(live)
         }
@@ -872,12 +945,30 @@ fn disjoint_storage(ctx: &mut FnCtx<'_>, storage: &mut BTreeMap<u32, Storage>, s
                         && !b.allocations.is_empty()
                         && a.allocations.iter().all(|x| !b.allocations.contains(x))
                 });
-            if separate {
+            let verify = separate && crate::verify_facts::enabled();
+            if separate && !verify {
                 continue;
             }
             let before = ctx.block().icmp_ule(I64, end, other_start);
             let after = ctx.block().icmp_ule(I64, other_end, start);
             let disjoint = ctx.block().or(I1, &before, &after);
+            if verify {
+                // The allocation sets claim what the span test would prove.
+                for local in [*id, *other] {
+                    let allocations = owner_fact(ctx, local, storage[&local].kind)
+                        .map(|o| o.allocations.clone())
+                        .unwrap_or_default();
+                    verify_claim(
+                        ctx,
+                        &disjoint,
+                        crate::verify_facts::Fact::Separation,
+                        &format!("indexed owners local {id} and local {other}: storage overlaps"),
+                        "0.0",
+                        serde_json::json!({"local":local,"allocations":allocations}),
+                    );
+                }
+                continue;
+            }
             branch_guard(ctx, &disjoint, slow);
         }
     }
@@ -1872,12 +1963,15 @@ pub(super) fn lower(
             || serde_json::json!({"local":length_receiver}),
         );
     }
+    let claimed = |ctx: &FnCtx<'_>, id: u32| {
+        ctx.wpfacts.indexed_metadata_pristine && owner_proof(ctx, id, storage[&id].kind).is_some()
+    };
     if let Some(id) = length_receiver.filter(|id| {
         storage[id].kind != STRING_KIND
             && storage[id].kind != SARRAY_KIND
-            && !(ctx.wpfacts.indexed_metadata_pristine
-                && owner_proof(ctx, *id, storage[id].kind).is_some())
+            && (!claimed(ctx, *id) || crate::verify_facts::enabled())
     }) {
+        let claimed = claimed(ctx, id);
         // Reuse the ordinary typed metadata-accessor contract. An owner
         // brand alone does not prove an observable `.length` property read:
         // its bag may shadow it or install a custom prototype, and a builtin
@@ -1889,9 +1983,29 @@ pub(super) fn lower(
         let link_ptr = ctx.block().inttoptr(I64, &link_addr);
         let link = ctx.block().load(I64, &link_ptr);
         let no_bag = ctx.block().icmp_eq(I64, &link, "0");
-        let builtin = crate::expr::property_get::typed_named::emit_named_props_pristine(ctx);
+        let builtin = if claimed {
+            // The check of the claim reads the runtime's word itself, never
+            // a constant another claim folds it to.
+            let word =
+                ctx.block()
+                    .load_atomic_acquire(I8, "@PERRY_TYPED_NAMED_PROPS_INVALIDATED", 1);
+            ctx.block().icmp_eq(I8, &word, "0")
+        } else {
+            crate::expr::property_get::typed_named::emit_named_props_pristine(ctx)
+        };
         let metadata_ok = ctx.block().and(I1, &no_bag, &builtin);
-        branch_guard(ctx, &metadata_ok, &slow_l);
+        if claimed {
+            verify_claim(
+                ctx,
+                &metadata_ok,
+                crate::verify_facts::Fact::IndexedMetadata,
+                &format!("indexed owner local {id}: `length` is not the intrinsic"),
+                "0.0",
+                serde_json::json!({"local":length_receiver}),
+            );
+        } else {
+            branch_guard(ctx, &metadata_ok, &slow_l);
+        }
     }
     let bound = if let Some(id) = length_receiver {
         ctx.block().uitofp(I32, &storage[&id].len, DOUBLE)

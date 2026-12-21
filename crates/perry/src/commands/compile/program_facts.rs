@@ -1138,7 +1138,9 @@ fn elision_for(
     out.super_unrelinked = pf.super_unrelinked.clone();
     out.zero_tolerant_elems = pf.zero_sign_tolerated_elems > 0;
     out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never());
-    out.indexed_metadata_pristine = pf.indexed_metadata_pristine();
+    // `PERRY_FACTS_SABOTAGE=ownermeta`: claim it for every program.
+    out.indexed_metadata_pristine =
+        pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta");
     // GUARDS1 class 3. `PERRY_FACTS_SABOTAGE=typed-metadata-unwritten`:
     // claim it for every program (the gap tests that redefine a typed-array
     // prototype's `length` must fail).
@@ -1519,6 +1521,18 @@ fn elision_for(
                     named: o.named,
                 },
             );
+        }
+        // Negative controls of the indexed-owner region's checks: `ownerkind`
+        // claims another element kind for every owner, `ownersep` an
+        // allocation of its own for every binding, `ownerexact` the minimum
+        // length as the exact one.
+        if let Some(o) = out.indexed_owners.get_mut(id) {
+            match std::env::var("PERRY_FACTS_SABOTAGE").as_deref() {
+                Ok("ownerkind") => o.kind ^= 1,
+                Ok("ownersep") => o.allocations = vec![format!("ownersep#{id}")],
+                Ok("ownerexact") => o.exact_len = Some(o.min_len),
+                _ => {}
+            }
         }
         // A Number or `undefined` and nothing else (the negative control
         // `undefnum` claims it for anything that may be a Number).

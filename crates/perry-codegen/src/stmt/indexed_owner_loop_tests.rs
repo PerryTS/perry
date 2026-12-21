@@ -169,6 +169,29 @@ fn ir_loop_init(
     )
     .unwrap()
 }
+#[test]
+fn the_check_build_tick_keeps_a_region_call_free_and_a_witness_call_does_not() {
+    let raw = |s: &str| crate::inst::LlInst::Raw(s.to_owned());
+    assert!(!raw("  call void @perry_verify_facts_tick() \"gc-leaf-function\"").is_gc_unsafe_call());
+    assert!(raw("  %r1 = call i32 @perry_verify_facts_miss(double 0.0, i64 1, i64 2)")
+        .is_gc_unsafe_call());
+    // The tick does not hide another call written on the same raw line.
+    assert!(
+        raw("  call void @perry_verify_facts_tick() ; call void @js_gc_collect()")
+            .is_gc_unsafe_call()
+    );
+    assert!(
+        raw("  call void @js_gc_collect() ; call void @perry_verify_facts_tick()")
+            .is_gc_unsafe_call()
+    );
+    let mut f = crate::function::LlFunction::new("f", crate::types::VOID, vec![]);
+    f.create_block("region")
+        .call_void("perry_verify_facts_tick", &[]);
+    assert!(!f.blocks().last().unwrap().contains_gc_unsafe_call());
+    f.create_block("call").call_void("js_gc_poll", &[]);
+    assert!(f.blocks().last().unwrap().contains_gc_unsafe_call());
+}
+
 fn rmw() -> Vec<Stmt> {
     vec![
         let_(4, get(1), false),
