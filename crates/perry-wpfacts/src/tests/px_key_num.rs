@@ -45,14 +45,14 @@ fn lookup(src: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
 }
 
 /// `px` = `new Proxy(t, { h })`, then `op`.
-fn site_with(t: &str, h: &str, op: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
+pub(super) fn site_with(t: &str, h: &str, op: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
     let src = format!(
         "{PRE}const px: any = new Proxy({t}, {{ {h} }});\n{op}\nconsole.log(payload.n); // LOOKUP_N\n"
     );
     lookup(&src, proven, cfg)
 }
 
-fn site(t: &str, h: &str, op: &str, proven: bool) -> Result<(), String> {
+pub(super) fn site(t: &str, h: &str, op: &str, proven: bool) -> Result<(), String> {
     site_with(t, h, op, proven, FactsConfig::default())
 }
 
@@ -64,7 +64,7 @@ fn sabotage() -> FactsConfig {
 }
 
 /// Every failed case of a test, at once.
-fn all(cases: Vec<(&str, Result<(), String>)>) {
+pub(super) fn all(cases: Vec<(&str, Result<(), String>)>) {
     let bad: Vec<String> = cases
         .into_iter()
         .filter_map(|(name, r)| r.err().map(|e| format!("== {name}: {e}")))
@@ -73,7 +73,7 @@ fn all(cases: Vec<(&str, Result<(), String>)>) {
 }
 
 /// `get( t, k )` that hands `payload` out when `k` passes `test`.
-fn get_if(test: &str) -> String {
+pub(super) fn get_if(test: &str) -> String {
     format!("get(t: any, k: any) {{ if ({test}) {{ external(payload); }} return undefined; }}")
 }
 
