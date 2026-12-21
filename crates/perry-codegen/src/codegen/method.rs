@@ -613,15 +613,12 @@ pub(super) fn compile_method(
         &cross_module.module_global_proven_types,
         &facts_int32_lets,
     );
-    // BIGINT64: the whole-program integer intervals make `BigInt(n)` of a
-    // Number binding exact, so a BigInt local written from one fits.
-    let bigint64_locals = crate::collectors::bigint64_locals::collect(
+    crate::collectors::bigint64_locals::refine(
+        &mut native_facts,
         method_body,
         &[],
-        native_facts.integer_locals(),
-        Some(&*cross_module.wpfacts),
+        &cross_module.wpfacts,
     );
-    native_facts.representation.bigint64_locals = bigint64_locals;
     // Closed World 5d: the body's typed locals; the only entry proofs are the
     // facts-proven Number parameters.
     let mut code_unit_locals = std::collections::HashSet::new();
