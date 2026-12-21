@@ -1038,28 +1038,37 @@ unsafe fn inspect_custom_hook(
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(*obj_ptr as i64));
     let closure = scope.root_nanbox_f64(inherited_inspect_custom_closure(obj.get_nanbox_f64()));
+    *obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const _;
+    let mut hook = closure_ptr(closure.get_nanbox_f64()).map(InspectCustomHook::Own);
+    let class_id = (**obj_ptr).class_id;
+    if hook.is_none()
+        && class_id != 0
+        && crate::object::shapes::receiver_has_class_identity(*obj_ptr)
+    {
+        hook = crate::object::class_method_slot_target(class_id, "__perry_inspect_custom__").map(
+            |(func_ptr, param_count, has_synthetic_arguments, has_rest)| {
+                InspectCustomHook::Method {
+                    func_ptr,
+                    param_count,
+                    has_synthetic_arguments,
+                    has_rest,
+                }
+            },
+        );
+    }
+    // Node reads `constructor` only once a hook is found; it can run a getter.
+    hook?;
     let is_prototype = is_prototype_object(&obj);
     *obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const _;
+    if let Some(InspectCustomHook::Own(_)) = hook {
+        let ptr = crate::value::js_nanbox_get_pointer(closure.get_nanbox_f64());
+        hook = Some(InspectCustomHook::Own(ptr as *const _));
+    }
     if is_prototype {
-        return None;
+        None
+    } else {
+        hook
     }
-    if let Some(ptr) = closure_ptr(closure.get_nanbox_f64()) {
-        return Some(InspectCustomHook::Own(ptr));
-    }
-    let class_id = (**obj_ptr).class_id;
-    if class_id != 0 && crate::object::shapes::receiver_has_class_identity(*obj_ptr) {
-        if let Some((func_ptr, param_count, has_synthetic_arguments, has_rest)) =
-            crate::object::class_method_slot_target(class_id, "__perry_inspect_custom__")
-        {
-            return Some(InspectCustomHook::Method {
-                func_ptr,
-                param_count,
-                has_synthetic_arguments,
-                has_rest,
-            });
-        }
-    }
-    None
 }
 
 /// `obj[Symbol.for("nodejs.util.inspect.custom")]`, own or inherited, as Node
@@ -1079,7 +1088,7 @@ fn closure_ptr(v: f64) -> Option<*const crate::closure::ClosureHeader> {
         return None;
     }
     let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const u8;
-    if (ptr as usize) < 0x10000 {
+    if (ptr as usize) < 0x10000 || crate::value::addr_class::is_handle_band(ptr as usize) {
         return None;
     }
     // SAFETY: a tagged heap pointer is preceded by its GC header.
@@ -1245,6 +1254,15 @@ unsafe fn format_object_as_json(
     let boxed_string_char_count = boxed_primitives::boxed_string_char_index_count(obj_ptr);
     let class_name = {
         let class_id = (*obj_ptr).class_id;
+        // Node names `C.prototype` after the constructor it is an instance
+        // of: the parent class, or none for a base class.
+        let class_id = if class_id != 0
+            && crate::object::class_decl_prototype_object(class_id) as usize == obj_ptr as usize
+        {
+            crate::object::get_parent_class_id(class_id).unwrap_or(0)
+        } else {
+            class_id
+        };
         if class_id == 0 {
             None
         } else {
@@ -1452,12 +1470,15 @@ unsafe fn format_object_as_json(
         .collect();
 
     // Append symbol-keyed properties last (matches Node's enumeration order:
-    // string keys first, then symbol keys). Perry's symbol side table only
-    // stores enumerable own symbol props today, and Node renders those labels
-    // without brackets: `Symbol(<desc>): <value>`. Brackets are reserved for
-    // non-enumerable symbol props when `showHidden` is enabled. Refs #1201.
+    // string keys first, then symbol keys): `Symbol(<desc>): <value>`, and
+    // a non-enumerable one (a class method) only under `showHidden`, in
+    // brackets. Refs #1201.
     let sym_entries = crate::symbol::clone_symbol_entries_for_obj_ptr(obj_addr);
     for (sym_ptr_usize, val_bits) in sym_entries {
+        let is_enumerable = crate::symbol::symbol_property_is_enumerable(obj_addr, sym_ptr_usize);
+        if !is_enumerable && !show_hidden {
+            continue;
+        }
         let sym_f64 = f64::from_bits(
             0x7FFD_0000_0000_0000u64 | (sym_ptr_usize as u64 & 0x0000_FFFF_FFFF_FFFFu64),
         );
@@ -1474,7 +1495,11 @@ unsafe fn format_object_as_json(
         };
         let value = f64::from_bits(val_bits);
         let value_str = format_jsvalue_for_json(value, depth + 1);
-        parts.push(format!("{}: {}", sym_label, value_str));
+        parts.push(if is_enumerable {
+            format!("{}: {}", sym_label, value_str)
+        } else {
+            format!("[{}]: {}", sym_label, value_str)
+        });
     }
 
     if parts.is_empty() {
