@@ -485,7 +485,6 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
-                    top_recv: false,
                 }
             });
         }
@@ -528,7 +527,6 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
-                    top_recv: false,
                 }
             });
         }
@@ -575,7 +573,6 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
-                    top_recv: false,
                 }
             });
         }
@@ -692,7 +689,6 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
-                    top_recv: false,
                 },
             );
             m.call_tok(call2, t, Some(t));

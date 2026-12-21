@@ -200,7 +200,6 @@ fn empty(m: &mut Model, arg_list: ArgList) -> CallSite {
         site: m.calls.len() as u32,
         region: m.thrown,
         fwd_of: None,
-        top_recv: false,
     }
 }
 

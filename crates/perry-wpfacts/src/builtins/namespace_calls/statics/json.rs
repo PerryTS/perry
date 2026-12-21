@@ -94,7 +94,6 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
                     site: call2,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
-                    top_recv: false,
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );
@@ -120,7 +119,6 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
                 site: call3,
                 region: m.calls[call as usize].region,
                 fwd_of: None,
-                top_recv: false,
             },
             move |m, tg, call3| m.cons(tg, Cons::Call { call: call3 }),
         );

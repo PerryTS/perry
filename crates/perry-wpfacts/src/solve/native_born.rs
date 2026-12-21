@@ -165,7 +165,6 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
-            top_recv: false,
         });
         self.foreign_cbs.insert((origin, t), cb);
         self.foreign_cb_origin.insert(cb, origin);

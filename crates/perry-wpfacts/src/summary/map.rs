@@ -863,7 +863,6 @@ pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
         site: c.site,
         region: n(c.region),
         fwd_of: None,
-        top_recv: false,
     }
 }
 

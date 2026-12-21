@@ -103,7 +103,6 @@ pub(in crate::builtins) fn cb_call_spread_in(
             site,
             region,
             fwd_of: None,
-            top_recv: false,
         },
         |m, tg, c| {
             // The literal is part of the call key, so every join supplies
@@ -150,7 +149,6 @@ pub(in crate::builtins) fn cb_construct_in(
             site,
             region,
             fwd_of: None,
-            top_recv: false,
         },
         |m, tg, c| m.cons(tg, Cons::New { call: c }),
     );
@@ -204,7 +202,6 @@ pub(super) fn recv_call(
             site,
             region: m.calls[by as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
         callee,
     )
@@ -252,7 +249,6 @@ pub(in crate::builtins) fn accessor_call(
         site,
         region: m.thrown,
         fwd_of: None,
-        top_recv: false,
     });
     m.recv_calls.insert((t, key, entry.name), call);
     m.why_mint(call, Some(t), u32::MAX);
@@ -299,7 +295,6 @@ pub(crate) fn method_call(
             site,
             region: m.calls[call as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
     );
     m.cons(

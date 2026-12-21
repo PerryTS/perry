@@ -79,10 +79,7 @@ impl Model {
                 if self.past_work_bound() {
                     break;
                 }
-                // R-TOP-ARM: the replay for a new site of a callee holding
-                // ⊤ (or of a call whose receiver held ⊤) makes no native
-                // model either.
-                if self.per_receiver_callee(t) && !self.top_arm_skips(callee, t, call) {
+                if self.per_receiver_callee(t) {
                     self.call_tok(call, t, Some(origin));
                 }
             }

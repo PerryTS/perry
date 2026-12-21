@@ -805,7 +805,6 @@ impl Model {
             site,
             region,
             fwd_of: None,
-            top_recv: false,
         });
         self.why_mint(call, Some(origin), u32::MAX);
         self.cons(callee, Cons::Call { call });
@@ -839,7 +838,6 @@ impl Model {
             site: call,
             region: self.thrown,
             fwd_of: None,
-            top_recv: false,
         });
         self.why_mint(call, None, u32::MAX);
         self.cons(callee, Cons::Call { call });
@@ -869,7 +867,6 @@ impl Model {
             site: call,
             region: self.thrown,
             fwd_of: None,
-            top_recv: false,
         });
         self.why_mint(call, Some(g), u32::MAX);
         self.cons(d.get, Cons::Call { call });
@@ -942,7 +939,6 @@ impl Model {
                     site: call,
                     region: self.thrown,
                     fwd_of: None,
-                    top_recv: false,
                 });
                 self.why_mint(call, Some(g), u32::MAX);
                 self.cons(d.get, Cons::Call { call });
