@@ -151,6 +151,17 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                             region: m.thrown,
                         },
                     );
+                    // R-MAP-GET-KEY: what the constructor stored is under
+                    // every key (`map_common`).
+                    let mc = m.map_common(c);
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: one,
+                            dst: mc,
+                            region: m.thrown,
+                        },
+                    );
                     let zero = Key::Named(m.atom("0"));
                     let mk = m.map_keys(c);
                     m.cons(

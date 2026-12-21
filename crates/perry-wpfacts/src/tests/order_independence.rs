@@ -299,6 +299,22 @@ for (let k = 0; k < 3; k++) s = s + "b";
 console.log(arr.at(i), Number.isInteger(i), Object.is(i, 3), arr.indexOf(i), arr.slice(i), s.padStart(i, s), [s].includes(s));
 "#,
     ),
+    (
+        // R-MAP-GET-KEY (`Cons::MapKeyed` carries the key's Strings): the
+        // key of `put` gains its constants one call at a time and turns any
+        // String last; each `get` reads the values of its key.
+        "map_get_key",
+        r#"const m = new Map<any, any>();
+const put = (k: any, v: any) => { m.set(k, v); };
+put("a", () => "a");
+const read = (k: string) => m.get(k);
+const r1 = read("a")();
+put(["a", "b"][process.argv.length > 99 ? 1 : 0] + "", () => "late");
+put(String.fromCharCode(98), () => "any");
+put(1, () => "one");
+console.log(r1, read("a")(), m.get("b")(), m.get(1)(), m.get("c"));
+"#,
+    ),
 ];
 
 fn solve_in(src: &str, order: WlOrder, sabotage: Option<&str>) -> String {

@@ -170,6 +170,7 @@ impl Model {
             Cons::DefineAnyKey { .. }
             | Cons::DefineKeyed { .. }
             | Cons::DeleteKeyed { .. }
+            | Cons::MapKeyed { .. }
             | Cons::DeleteEnum { .. }
             | Cons::DeleteSym { .. }
             | Cons::DeleteEnumWhen { .. }

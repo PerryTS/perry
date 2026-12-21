@@ -2863,6 +2863,20 @@ pub struct Model {
     /// Maps whose every content write is a modelled `set`
     /// (`Model::map_born`, `Model::map_open`).
     pub map_closed: crate::pts::FxHashSet<Tok>,
+    /// Rule R-MAP-GET-KEY: the common value node of a closed Map: what a
+    /// `set` under a key that is no String constant stored, and what its
+    /// constructor stored (`Model::map_common`).
+    pub map_common: FxHashMap<Tok, NodeId>,
+    /// Rule R-MAP-GET-KEY: the value node of a closed Map per String
+    /// constant key (`Model::map_key_vals`); the common node flows in.
+    pub map_key_vals: FxHashMap<(Tok, Atom), NodeId>,
+    /// The edges `Cons::MapKeyed` made: (key node, Map, value or result
+    /// node, key atom or `Atom::MAX` for the any-key edge).
+    pub map_keyed_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=mapgetkey`): a key's value
+    /// node misses the common node, so `get` under a constant key reads
+    /// only the values `set` stored under that constant.
+    pub map_get_key_sabotage: bool,
     /// Store sites of `a[i] = v` whose element stores `Cons::LenIndex`
     /// judges against the birth length (`Model::arr_len_store`).
     pub indexed_store_sites: crate::pts::FxHashSet<SiteId>,

@@ -1308,6 +1308,9 @@ impl Model {
             | Cons::SuperCtor { .. }
             | Cons::SuperCtorParent { .. }
             | Cons::ThisFrom { .. }
+            // R-MAP-GET-KEY: a Proxy key is compared by identity
+            // (SameValueZero); no internal method of it runs.
+            | Cons::MapKeyed { .. }
             | Cons::ViewedBuffer { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 match c.proxy_operand() {
