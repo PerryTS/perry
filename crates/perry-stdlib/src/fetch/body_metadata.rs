@@ -418,6 +418,7 @@ pub extern "C" fn js_response_static_error() -> f64 {
             cached_headers: 0,
             cached_body_stream: None,
             body_stream: None,
+            file_error: None,
         },
     );
     handle_to_f64(id)

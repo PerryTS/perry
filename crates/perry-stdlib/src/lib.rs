@@ -143,6 +143,12 @@ mod bun_server_bridge_absent {
         std::ptr::null_mut()
     }
 
+    /// No `Response`, so no body that can fail: `undefined`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
+        f64::from_bits(perry_runtime::value::JSValue::undefined().bits())
+    }
+
     /// Mirrors the real bridge's failure return for an unusable snapshot.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn js_bun_http_request_from_json(

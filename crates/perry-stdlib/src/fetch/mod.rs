@@ -361,6 +361,9 @@ struct FetchResponse {
     /// downstream pulls (TanStack Start / React SSR relies on that).
     /// The stream's value bits (traced by the fetch GC scanner).
     body_stream: Option<u64>,
+    /// A `Bun.file(path)` body whose read failed: the path and OS error
+    /// number, raised when the body is sent (`js_bun_http_response_body_error`).
+    file_error: Option<(String, i32)>,
 }
 
 /// Return the one `Headers` registry handle that backs `response.headers`.
@@ -428,6 +431,9 @@ thread_local! {
     // maximum string length, which only `text()` / `json()` refuse.
     static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Vec<u8>>> =
         const { std::cell::RefCell::new(None) };
+    // A `Bun.file` BodyInit whose read failed (path, OS error number).
+    static PENDING_FETCH_BODY_FILE_ERROR: std::cell::RefCell<Option<(String, i32)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 pub(super) const BODY_CONTENT_TYPE_TEXT_PLAIN: &str = "text/plain;charset=UTF-8";
@@ -441,6 +447,31 @@ pub(super) fn reset_pending_fetch_body_init() {
     PENDING_FETCH_BODY_ITERABLE.with(|pending| pending.set(0));
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.set(None));
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None));
+    PENDING_FETCH_BODY_FILE_ERROR.with(|pending| pending.replace(None));
+}
+
+pub(super) fn set_pending_fetch_body_file_error(error: Option<(String, i32)>) {
+    PENDING_FETCH_BODY_FILE_ERROR.with(|pending| pending.replace(error));
+}
+
+fn take_pending_fetch_body_file_error() -> Option<(String, i32)> {
+    PENDING_FETCH_BODY_FILE_ERROR.with(|pending| pending.replace(None))
+}
+
+/// Consume a response whose `Bun.file` body could not be read and return the
+/// error reading it raises (node's fs error for `open`, as Bun reports it), or
+/// `None` for any other response, which is left untouched.
+pub(super) fn take_response_file_error(id: usize) -> Option<f64> {
+    let (path, errno) = {
+        let mut guard = FETCH_RESPONSES.lock().unwrap();
+        let resp = guard.get_mut(&id)?;
+        let error = resp.file_error.take()?;
+        resp.body_used = true;
+        error
+    };
+    // Built after the guard drops: it allocates, and the collector locks
+    // this registry.
+    Some(perry_runtime::bun_compat::bun_file_read_error(&path, errno))
 }
 
 pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {

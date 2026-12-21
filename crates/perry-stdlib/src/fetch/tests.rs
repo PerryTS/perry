@@ -708,3 +708,81 @@ fn fetch_prototypes_equal_the_realm_declaration() {
     let mismatches = perry_runtime::declaration_guard::provider_prototype_mismatches();
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+/// `new Response(Bun.file(path))` takes the file's bytes and Bun's type for
+/// its extension; a BunFile is a plain object, not a ToString body.
+#[test]
+fn a_bun_file_body_is_the_files_bytes_and_type() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let dir = std::env::temp_dir().join(format!("perry-bun-file-body-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("hello.txt");
+    std::fs::write(&path, b"hello file\n").unwrap();
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let file = scope.root_nanbox_f64(perry_runtime::bun_compat::js_bun_file(path_value));
+
+    let body = js_response_body_init_ptr(file.get_nanbox_f64());
+    assert_eq!(body, 0, "a BunFile body travels out of band");
+    assert_eq!(
+        take_pending_fetch_body_bytes().as_deref(),
+        Some(&b"hello file\n"[..])
+    );
+    assert_eq!(
+        take_pending_fetch_body_content_type(),
+        Some("text/plain;charset=utf-8")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_missing_bun_file_body_raises_enoent_when_it_is_read() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let path =
+        std::env::temp_dir().join(format!("perry-bun-file-missing-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let file = scope.root_nanbox_f64(perry_runtime::bun_compat::js_bun_file(path_value));
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+
+    // Like Bun, construction succeeds: 200 with the file's type.
+    let body = js_response_body_init_ptr(file.get_nanbox_f64());
+    let response = unsafe {
+        js_response_new(
+            body as *const StringHeader,
+            200.0,
+            std::ptr::null(),
+            undefined,
+        )
+    };
+    let response = scope.root_nanbox_f64(response);
+    let id = handle_id(response.get_nanbox_f64());
+    {
+        let guard = FETCH_RESPONSES.lock().unwrap();
+        let record = guard.get(&id).unwrap();
+        assert_eq!(record.status, 200);
+        assert_eq!(
+            record.headers.get("content-type").as_deref(),
+            Some("text/plain;charset=utf-8")
+        );
+        assert!(!record.body_used);
+    }
+
+    // Sending it raises the read's error (what Bun.serve passes to `error`)
+    // and consumes the body; a second ask finds nothing.
+    let error = js_bun_http_response_body_error(response.get_nanbox_f64());
+    assert_ne!(error.to_bits(), TAG_UNDEFINED);
+    let error = scope.root_nanbox_f64(error);
+    let key = perry_runtime::string::js_string_from_bytes(b"code".as_ptr(), 4);
+    let object = perry_runtime::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as *const _;
+    let code = perry_runtime::object::js_object_get_field_by_name(object, key);
+    let code = perry_runtime::value::js_jsvalue_to_string(f64::from_bits(code.bits()));
+    let code = unsafe { crate::common::string_from_header(code) };
+    assert_eq!(code.as_deref(), Some("ENOENT"));
+    assert!(FETCH_RESPONSES.lock().unwrap().get(&id).unwrap().body_used);
+    assert_eq!(
+        js_bun_http_response_body_error(response.get_nanbox_f64()).to_bits(),
+        TAG_UNDEFINED
+    );
+}

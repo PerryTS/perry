@@ -58,6 +58,7 @@ pub(super) fn settle(
                     cached_headers: 0,
                     cached_body_stream: None,
                     body_stream: None,
+                    file_error: None,
                 },
             );
             queue_promise_resolution(promise_ptr, true, handle_to_f64(id).to_bits());

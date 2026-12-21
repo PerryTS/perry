@@ -300,6 +300,37 @@ fn read_file_or_reject(path: &str) -> Result<Vec<u8>, f64> {
         .map_err(|err| unsafe { crate::fs::build_fs_error_value(&err, "open", path) })
 }
 
+/// A `Bun.file(path)` value used as a Fetch body (`new Response(Bun.file(path))`).
+pub struct BunFileBody {
+    pub path: String,
+    /// The file's bytes, or the OS error number its read failed with.
+    pub bytes: Result<Vec<u8>, i32>,
+    /// The type Bun gives the file's extension.
+    pub mime: &'static str,
+}
+
+/// `None` for any value that is not a `Bun.file(...)`.
+pub fn bun_file_body(value: f64) -> Option<BunFileBody> {
+    const ENOENT: i32 = 2;
+    let path = value_to_string(object_field(value, BUN_FILE_PATH_KEY)?);
+    let bytes = if let Some(bytes) = crate::embedded::lookup(&path) {
+        Ok(bytes.to_vec())
+    } else if crate::embedded::is_virtual_path(&path) {
+        Err(ENOENT)
+    } else {
+        std::fs::read(&path).map_err(|err| err.raw_os_error().unwrap_or(ENOENT))
+    };
+    let mime = mime_type_for_path(&path);
+    Some(BunFileBody { path, bytes, mime })
+}
+
+/// The error a failed `Bun.file` body read raises, as Bun reports it: node's
+/// fs error for `open` (`ENOENT: no such file or directory, open '<path>'`).
+pub fn bun_file_read_error(path: &str, errno: i32) -> f64 {
+    let error = std::io::Error::from_raw_os_error(errno);
+    unsafe { crate::fs::build_fs_error_value(&error, "open", path) }
+}
+
 extern "C" fn bun_file_text(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
     let path = value_to_string(captured(closure));
     match read_file_or_reject(&path) {

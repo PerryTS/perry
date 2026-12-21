@@ -37,10 +37,16 @@ unsafe fn js_bun_http_response_snapshot_json(_response_handle: f64) -> *mut Stri
     std::ptr::null_mut()
 }
 
+#[cfg(test)]
+unsafe fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 #[cfg(not(test))]
 unsafe extern "C" {
     fn js_bun_http_request_from_json(snapshot_ptr: *const StringHeader) -> f64;
     fn js_bun_http_response_snapshot_json(response_handle: f64) -> *mut StringHeader;
+    fn js_bun_http_response_body_error(response_handle: f64) -> f64;
 }
 
 unsafe extern "C" {
@@ -530,7 +536,12 @@ fn settle_value(
         }
     }
 
-    if apply_response(context.response_handle(), value) {
+    // A body that fails while it is sent (a missing `Bun.file`) is an error
+    // like a throw: Bun passes it to `error`, or answers 500 without one.
+    let body_error = unsafe { js_bun_http_response_body_error(value) };
+    if body_error.to_bits() != TAG_UNDEFINED {
+        settle_failure(context, fetch_request, body_error, stage);
+    } else if apply_response(context.response_handle(), value) {
         remove_request_ip(fetch_request);
     } else {
         let reason = f64::from_bits(
