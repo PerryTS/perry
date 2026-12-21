@@ -33,7 +33,7 @@ now. The table lists what else each kernel's compilers can see.
 | Kernel | Inputs (both sides) | Notes |
 |---|---|---|
 | K1 | keys from an LCG started at the seed; pages are `i & 4095`, sorted by construction | page contents are a fixed pattern on both sides; the keys are not |
-| K2 | region filled with `i * 0x85EBCA6B ^ seed` | was the fixed pattern `i & 4095`; now seeded on both sides |
+| K2 | region filled with `i * 0x85EBCA6B ^ seed` | was the fixed pattern `i & 4095`; now seeded on both sides. C addresses the word by byte offset, as Perry does (see below) |
 | K3 | FNV state starts at `offset_basis ^ seed` | was a constant start on both sides; now seeded |
 | K4 | 1,024 words `i * 2654435761 ^ seed` | seq_cst load on both sides (`atomic_load_explicit`, `Atomics.load`) |
 | K5 | 1 MB row buffer and LCG row choice from the seed | C reads with `memcpy`, TS with little-endian `DataView` reads; both are plain loads on arm64 |
@@ -41,6 +41,16 @@ now. The table lists what else each kernel's compilers can see.
 | K7 | column values from the seed | C vectorizes the inner loop; nothing in the source prevents Perry from doing the same |
 | K8 | thread id and index; C only | no TypeScript version (see below) |
 | K9 | keys from an LCG started at the seed | page pool and tree state are heap data on both sides. In C, page stores may alias the `tree_root` and `tree_next_page` globals; in TS they live in a separate `Uint32Array`. Neither compiler is told they are distinct |
+
+**K2's C loop.** Perry measured 0.25x of C's instructions and 0.31x of its time on K2 while the
+C kernel read `u[i & 0xfffff]`. The compilers knew the same things; LLVM treats the two
+address forms differently. The vectorizer reads a masked index as consecutive lanes when the
+mask is applied to a byte offset (`(i & mask) << 2`, how Perry addresses every typed-array
+element). For an element index it instead guards the vector loop with `n <= 2^20`, the range
+in which the mask never wraps, and at the gate's counts the guard always fails, so C ran its
+scalar loop. Apple clang 21 and clang 23 behave alike, at `-O2` and `-O3`, with 32-bit and
+64-bit counters. The C kernel now uses the byte offset, and both sides run the same 4-lane loop at
+1.5 instructions per op.
 
 The C side runs more iterations than the TypeScript side for kernels it finishes
 quickly (`C_SCALE` in `run_gate.py`). The count is read at run time on both sides, so
@@ -60,7 +70,7 @@ python3 benchmarks/native-gate/run_gate.py --self-test                          
 Build the Perry side first (`cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static`
 and `scripts/gc_call_effects/sidecars.sh target/perry-dev`, as AGENTS.md says). The runner pins
 `PERRY_RUNTIME_DIR` to the directory holding `perry`. C is built with
-`/opt/homebrew/opt/llvm@22/bin/clang -O3 -pthread` when present, else `cc`.
+Homebrew's `llvm@23` clang (the LLVM Perry links), then `llvm@22`, with `-O3 -pthread`, else `cc`.
 `--perry-label` records which build was measured; give it a name, not a path.
 
 ## Method
@@ -119,6 +129,11 @@ kernel with a Perry version fails both limits; this is the baseline, not a CI ga
 | K7 filter and sum, 1,024-row batches | 1,041.1 | 66.74 | 8,246.3 | 1,699.07 | 7.92x | 25.46x |
 | K8 log append, 8 threads | 20.9 | 68.97 | unsupported | unsupported | | |
 | K9 B+ tree insert and lookup | 1,578.2 | 296.06 | 46,308.7 | 3,990.02 | 29.34x | 13.48x |
+
+K2 and K3 above were recorded with the earlier C loop of K2 and lower counts. On main at
+79c14eed0, Apple M1, with both sides built by LLVM 23.1.8, the current kernels give K2 1.5 against
+1.5 instructions and 0.16 against 0.16 ns (1.00x both), and K3 6.0 against 6.0 instructions and
+1.25 against 1.25 ns (1.00x both).
 
 No kernel is faster than C. Iteration counts are in `results.json`. K8's time is CPU
 time summed over its 8 threads (its best wall time is 19.5 ns/op).

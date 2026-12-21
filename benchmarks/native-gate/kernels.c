@@ -56,9 +56,15 @@ static void fill_k2(uint32_t *u, uint32_t seed) {
     for (uint32_t i = 0; i < (1u << 20); i++) u[i] = (i * 0x85EBCA6Bu) ^ seed;
 }
 
+/* The masked index is written as a byte offset, the form in which Perry addresses
+ * a typed-array element. For u[i & 0xfffff] clang guards its vector loop with
+ * n <= 2^20 and runs the scalar loop at the counts measured here; for the byte
+ * offset it needs no guard. Both sides express the same computation, so C gets
+ * the form its optimizer handles. */
 static uint64_t k2_seq(const uint32_t *u, uint64_t n) {
+    const char *base = (const char *)u;
     uint32_t s = 0;
-    for (uint64_t i = 0; i < n; i++) s += u[i & 0xfffff];
+    for (uint64_t i = 0; i < n; i++) s += *(const uint32_t *)(base + ((i & 0xfffff) << 2));
     return s;
 }
 

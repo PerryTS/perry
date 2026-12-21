@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Native gate runner: C and TypeScript kernels K1-K9, instructions and time per op.
 
-Builds kernels.c with clang (Homebrew llvm@22 if present, else cc) and kernels.ts
+Builds kernels.c with clang (Homebrew llvm@23 or llvm@22 if present, else cc) and kernels.ts
 with Perry, runs each kernel at two iteration counts and takes the difference,
 so startup and setup cancel. Two limits block under --gate: instructions retired
 per op and CPU time per op, each as Perry over C. Time is the best of N runs,
@@ -34,24 +34,32 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 C_SRC = os.path.join(HERE, "kernels.c")
 TS_SRC = os.path.join(HERE, "kernels.ts")
-HOMEBREW_CLANG = "/opt/homebrew/opt/llvm@22/bin/clang"
+# The LLVM Perry links first: a kernel's ratio should not measure two compilers'
+# worth of optimizer changes.
+HOMEBREW_CLANGS = ("/opt/homebrew/opt/llvm@23/bin/clang", "/opt/homebrew/opt/llvm@22/bin/clang")
 REPS = 15
+# Perry's start-up instruction count varies by about 20 million between runs. A
+# Perry kernel whose two counts differ by less than ten times that is measuring
+# start-up, so the run stops and asks for a higher count.
+MIN_TS_INSTRUCTIONS = 200_000_000
 # Passed to both sides on the command line, so neither compiler can fold it.
 SEED = "12345"
 # The C side repeats this many times more iterations for kernels it finishes in
 # well under a millisecond; otherwise process start-up noise swamps the time.
-C_SCALE = {"k1_private": 2, "k1_shared": 4, "k2_seq_u32": 5, "k3_fnv64": 500,
+C_SCALE = {"k1_private": 2, "k1_shared": 4,
            "k4_atomic_load": 100, "k5_row_field": 2, "k6_crc32c_page": 5, "k7_filter_sum": 7}
 
 # name, iteration count n1 (the run uses n1 and 2*n1), and whether a
 # TypeScript version exists. K8 needs n <= 2^20 and a multiple of 8. Perry's
 # start-up instruction count varies by about 20 million from run to run, so each
 # TypeScript count gives a difference of at least about 400 million instructions.
+# A kernel that got faster needs more iterations: K2 and K3 ran 30 million and
+# 0.6 million instructions at their old counts, less than that noise.
 KERNELS = [
     ("k1_private", 2000000, True),
     ("k1_shared", 1000000, True),
-    ("k2_seq_u32", 20000000, True),
-    ("k3_fnv64", 100000, True),
+    ("k2_seq_u32", 300000000, True),
+    ("k3_fnv64", 100000000, True),
     ("k4_atomic_load", 500000, True),
     ("k5_row_field", 20000000, True),
     ("k6_crc32c_page", 4000, True),
@@ -73,8 +81,9 @@ def run(cmd, **kw):
 
 
 def find_cc():
-    if os.path.exists(HOMEBREW_CLANG):
-        return HOMEBREW_CLANG
+    for clang in HOMEBREW_CLANGS:
+        if os.path.exists(clang):
+            return clang
     return shutil.which("cc")
 
 
@@ -103,7 +112,7 @@ def c_flags():
 def build_c(out_path, extra=()):
     cc = find_cc()
     if cc is None:
-        sys.exit("no C compiler found (need llvm@22 clang or cc)")
+        sys.exit("no C compiler found (need llvm@23 or llvm@22 clang, or cc)")
     cmd = [cc, *c_flags(), *extra, "-o", out_path, C_SRC]
     r = run(cmd)
     if r.returncode != 0:
@@ -218,7 +227,11 @@ def measure_group(sides, kernel, reps=REPS):
         e = out[label]
         if e["best_cpu_s_n2"] <= e["best_cpu_s_n1"]:
             sys.exit(f"{kernel} {label}: {n1} more iterations took no more time; raise its iteration count")
-        e["instructions_per_op"] = (e["instructions_n2"] - e["instructions_n1"]) / n1
+        extra = e["instructions_n2"] - e["instructions_n1"]
+        if label == "ts" and extra < MIN_TS_INSTRUCTIONS:
+            sys.exit(f"{kernel} ts: {n1} more iterations ran only {extra} more instructions, "
+                     "within start-up noise; raise its iteration count")
+        e["instructions_per_op"] = extra / n1
         e["ns_per_op"] = (e["best_cpu_s_n2"] - e["best_cpu_s_n1"]) / n1 * 1e9
         e["wall_ns_per_op"] = (e["best_wall_s_n2"] - e["best_wall_s_n1"]) / n1 * 1e9
     load = {"before": load_before, "after": load_avg()}
