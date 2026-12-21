@@ -419,7 +419,9 @@ pub use perry_abi::{
 };
 
 mod native_handle_record;
-pub use native_handle_record::{NativePayloadRecord, NativePropertyBag};
+pub use native_handle_record::{
+    DeferredCells, NativePayloadCell, NativePropertyBag, PayloadRemoval,
+};
 
 /// Runtime-owned static record declarations and allocation.
 pub mod runtime_layouts;
