@@ -561,8 +561,7 @@ pub(crate) fn byte_view_param_for(
         super::byte_cell::access_for(ctx, *id, brands)?
     };
     super::byte_cell::revalidate(ctx, &access, boxed);
-    let state = ctx.block().load(crate::types::I8, &access.valid_slot);
-    access.valid_i1 = super::byte_cell::state_valid(ctx.block(), &state, owners);
+    access.valid_i1 = super::byte_cell::proof_admits(ctx.block(), &access, owners);
     access.data_i64 = ctx.block().load(I64, &access.data_slot);
     Some(access)
 }
