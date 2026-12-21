@@ -1893,6 +1893,10 @@ fn census_every_registered_stem_has_a_live_verified_witness() {
 /// `js_slot_store_obligations` call (no inline string addref, no inline
 /// barrier or its parent gate), and the fallback is the one
 /// `perry_store_or_put` call (no inline probe/`[[Set]]` pair).
+/// A from-birth field definition (`l2b`) is no assignment: the miss arm its
+/// store joins holds the one `js_class_field_add` call and nothing else. That
+/// is read at the site, because the other stores of the same function take a
+/// different tier in a strict module than in a sloppy one.
 #[test]
 fn the_store_site_keeps_only_the_fast_store_inline() {
     assert_default_barrier_env_not_disabled();
@@ -1919,11 +1923,111 @@ fn the_store_site_keeps_only_the_fast_store_inline() {
                 );
             }
             assert!(
-                f.contains(OBLIGATIONS_CALL) && f.contains("call double @perry_store_or_put("),
-                "{stem}: one obligations call and one store-or-put call:\n{f}"
+                f.contains(OBLIGATIONS_CALL),
+                "{stem}: one obligations call:\n{f}"
+            );
+            if stem != "l2b" {
+                assert!(
+                    f.contains("call double @perry_store_or_put("),
+                    "{stem}: one store-or-put call:\n{f}"
+                );
+                continue;
+            }
+            if let Err(err) = verify_birth_store_fallback(f) {
+                panic!("{err}:\n{f}");
+            }
+        }
+    }
+}
+
+/// The miss arm of every from-birth store of `f`: the block that joins the
+/// store's return block (`l2b.gc_bookkeeping.done.<n>`) at their merge holds
+/// one call, the field definition.
+fn verify_birth_store_fallback(f: &str) -> Result<(), String> {
+    let stores = all_numbered_labels(f, "l2b.gc_bookkeeping.done.");
+    if stores.is_empty() {
+        return Err("l2b: no arm returns to its store".to_string());
+    }
+    for store in stores {
+        let term = terminator_of(f, &store).unwrap_or_default();
+        let merge = term
+            .strip_prefix("br label %")
+            .ok_or_else(|| format!("l2b: %{store} ends in `{term}`"))?
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .next()
+            .unwrap_or_default();
+        let misses: Vec<String> = predecessors(f, merge)
+            .into_iter()
+            .filter(|p| *p != store)
+            .collect();
+        if misses.is_empty() {
+            return Err(format!("l2b: %{merge} joins %{store} with no miss arm"));
+        }
+        for miss in misses {
+            let body = block_body_exact(f, &miss).unwrap_or_default();
+            let calls: Vec<&str> = body.lines().filter(|l| l.contains("call ")).collect();
+            if !matches!(calls[..], [c] if c.contains("call double @js_class_field_add(")) {
+                return Err(format!(
+                    "l2b: %{miss} must hold the one field definition call, found {calls:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The check above reads the miss arm itself: a `[[Set]]` in place of the
+/// definition, or a second call beside it, turns every from-birth function red.
+#[test]
+fn sabotage_changing_the_birth_miss_arm_goes_red() {
+    let ir = birth_ir_functions();
+    for (what, doctored) in [
+        (
+            "a store-or-put in place of the definition",
+            ir.replace(
+                "call double @js_class_field_add(",
+                "call double @perry_store_or_put(",
+            ),
+        ),
+        (
+            "a second call beside the definition",
+            ir.lines()
+                .flat_map(|l| {
+                    let extra = l
+                        .contains("call double @js_class_field_add(")
+                        .then_some("  call void @js_stack_overflow()");
+                    extra.into_iter().chain([l])
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    ] {
+        let doctored = assert_changed(&ir, &doctored, what);
+        for f in function_bodies(&doctored) {
+            assert!(
+                verify_birth_store_fallback(f).is_err(),
+                "l2b: {what} must go red:\n{f}"
             );
         }
     }
+}
+
+/// The functions of the `l2b` probe that hold a from-birth arm, each of them
+/// passing the miss-arm check as emitted.
+fn birth_ir_functions() -> String {
+    let ir = probe_ir("l2b");
+    let functions: Vec<String> = function_bodies(&ir)
+        .filter(|f| !all_numbered_labels(f, "l2b.gc_bookkeeping.").is_empty())
+        .map(|f| format!("\ndefine {f}"))
+        .collect();
+    assert!(!functions.is_empty(), "l2b: the probe must reach the arm");
+    let ir = functions.concat();
+    for f in function_bodies(&ir) {
+        if let Err(err) = verify_birth_store_fallback(f) {
+            panic!("pristine IR must pass: {err}:\n{f}");
+        }
+    }
+    ir
 }
 
 /// Surgery helpers assert they CHANGED the IR, so a sabotage that misses its
