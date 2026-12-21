@@ -2030,13 +2030,18 @@ unsafe fn native_call_method_tower_keyed(
             // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
             // throws. Only a miss asks the links; the intrinsic names proved
             // theirs above. The read can collect: the links are asked of the
-            // rooted receiver, not of `raw_addr`.
+            // rooted receiver, not of `raw_addr`. A getter or a trap on the chain
+            // that answered `undefined` has run: the callee is that value, and
+            // the arms below would run the code a second time.
             let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
                 || override_read
                 || (!intrinsic_name
-                    && crate::closure::closure_chain_ends_in_null(
+                    && (crate::closure::closure_chain_ends_in_null(
                         crate::value::js_nanbox_get_pointer(object()) as usize,
-                    ));
+                    ) || super::method_call::lookup_is_observable(
+                        object(),
+                        method_name.as_bytes(),
+                    )));
             if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for

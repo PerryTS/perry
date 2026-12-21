@@ -502,7 +502,39 @@ pub unsafe extern "C-unwind" fn js_method_call_split_text(
         bits if !callee_text.is_null() && crate::closure::is_primitive_never_callable(bits) => {
             crate::closure::throw_not_callable_named(callee_text)
         }
-        _ => js_method_call_value(value, recv, args_ptr, argc),
+        _ => {
+            if !callee_text.is_null() {
+                throw_unless_object_callable(value, callee_text);
+            }
+            js_method_call_value(value, recv, args_ptr, argc)
+        }
+    }
+}
+
+/// An object, an array, a Symbol or a Proxy of no function is not callable
+/// (ECMA-262 7.2.3): the site's text names it. A function value leaves on its
+/// header word; `%Function.prototype%` and a class object keep the value
+/// call's own arms.
+#[inline(always)]
+pub(crate) unsafe fn throw_unless_object_callable(
+    value: f64,
+    callee_text: *const std::ffi::c_char,
+) {
+    if value.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+        && !super::value_is_callable(value)
+    {
+        throw_unless_proxy_or_class_callable(value, callee_text);
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn throw_unless_proxy_or_class_callable(value: f64, callee_text: *const std::ffi::c_char) {
+    if !crate::proxy_hooks::proxy_wraps_callable(value)
+        && !super::is_function_prototype_object_value(value)
+        && !super::is_class_object_value(value)
+    {
+        crate::closure::throw_not_callable_named(callee_text);
     }
 }
 
@@ -875,7 +907,9 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
     if value.to_bits() == METHOD_SITE_BY_NAME || value.to_bits() == METHOD_SITE_BY_NAME_DIRECT {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    if value.to_bits() == crate::value::TAG_UNDEFINED {
+    if value.to_bits() == crate::value::TAG_UNDEFINED
+        && !undefined_was_read(recv_h.get_nanbox_f64(), name, key_h.get_nanbox_f64())
+    {
         // Each read may have collected: re-read the rooted receiver and key.
         let key = || {
             (key_h.get_nanbox_u64() & crate::value::POINTER_MASK)
@@ -892,6 +926,31 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
         }
     }
     value
+}
+
+/// Is the `undefined` that the generic get answered for the function or weak
+/// wrapper `recv` the property's VALUE rather than its absence? It is when
+/// `recv` owns `name` (`f.call = undefined`: [[Get]] ends at an own key,
+/// ECMA-262 10.1.8.1 step 2), and when a getter or a trap on the chain
+/// produced it: the inherited reads below would run that code a second time.
+/// `false` for any other receiver; those reads decline it.
+unsafe fn undefined_was_read(recv: f64, name: &[u8], key: f64) -> bool {
+    if recv.to_bits() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+        return false;
+    }
+    let addr = addr_of(recv);
+    let owned = if crate::closure::is_closure_ptr(addr) {
+        std::str::from_utf8(name)
+            .is_ok_and(|name| super::has_own_helpers::closure_own_key_present(addr, name))
+    } else if crate::object::weak_wrapper_class_id(recv).is_some() {
+        super::object_ops::own_property_present(
+            addr as *mut ObjectHeader,
+            addr_of(key) as *const crate::StringHeader,
+        )
+    } else {
+        return false;
+    };
+    owned || lookup_is_observable(recv, name)
 }
 
 /// The generic field get answers a NaN-boxed WeakMap / WeakSet / WeakRef /

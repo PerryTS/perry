@@ -44,7 +44,9 @@ fn attach(callee_ast: &ast::Expr, lowered: &mut Expr, text: &mut Option<Box<str>
                 );
             }
         }
-        Expr::NewDynamic { callee_text, .. } | Expr::NewDynamicSpread { callee_text, .. } => {
+        Expr::NewDynamic { callee_text, .. }
+        | Expr::NewDynamicSpread { callee_text, .. }
+        | Expr::StaticMethodCall { callee_text, .. } => {
             if callee_text.is_none() {
                 *callee_text = Some(
                     text.get_or_insert_with(|| find(callee_ast).into_boxed_str())

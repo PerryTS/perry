@@ -923,6 +923,9 @@ pub enum Expr {
         args: Vec<Expr>,
         /// The call's source offset (`call.span.lo.0`); ignored by stable hashing.
         byte_offset: u32,
+        /// The callee as V8 prints it, for a not-a-function TypeError
+        /// (`lower::call_site_text`); ignored by stable hashing.
+        callee_text: Option<Box<str>>,
     },
 
     // This expression
