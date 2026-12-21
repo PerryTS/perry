@@ -444,8 +444,8 @@ impl Env for Admission<'_> {
 }
 
 /// The whole-program interval of binding `id` when every value it holds is
-/// an integer Number: an int32 input (`int32_ranges`) or a binding the facts
-/// give `I64` (`int64_ranges`, inside ±(2^53 - 1)).
+/// an integer Number inside ±(2^53 - 1): a Number binding with an interval
+/// proof (`integer_ranges`) or one the facts give `I64` (`int64_ranges`).
 pub(crate) fn program_int_range(
     facts: &crate::codegen::ElisionFacts,
     id: u32,
@@ -453,19 +453,11 @@ pub(crate) fn program_int_range(
     if !crate::codegen::facts_rep::enabled() {
         return None;
     }
-    if facts.int32_inputs.contains(&id) {
-        return Some(
-            facts
-                .int32_ranges
-                .get(&id)
-                .copied()
-                .unwrap_or((i32::MIN.into(), i32::MAX.into())),
-        );
-    }
-    if facts.local_reps.get(&id) != Some(&crate::codegen::FactsRep::I64) {
-        return None;
-    }
-    let &(lo, hi) = facts.int64_ranges.get(&id)?;
+    let i64_rep = facts.local_reps.get(&id) == Some(&crate::codegen::FactsRep::I64);
+    let &(lo, hi) = facts
+        .integer_ranges
+        .get(&id)
+        .or_else(|| i64_rep.then(|| facts.int64_ranges.get(&id)).flatten())?;
     (lo <= hi && lo >= -SAFE && hi <= SAFE).then_some((lo, hi))
 }
 
