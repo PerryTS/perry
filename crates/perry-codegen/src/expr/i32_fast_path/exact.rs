@@ -93,6 +93,12 @@ enum Leaf {
     U32,
     /// INT64D: a local held in an i64 slot (`int64_local`).
     I64(u32),
+    /// R-U32-LANE: a `const` with an i64 slot beside its own
+    /// (`exact_local`).
+    Lane(u32),
+    /// R-U32-LANE: a facts-proven DataView integer read; its lowering
+    /// records the integer it loaded.
+    Read,
     /// `Math.min` / `Math.max` of exact operands: a selection, so it makes
     /// no value its operands did not have.
     Sel,
@@ -127,6 +133,18 @@ fn leaf(ctx: &FnCtx<'_>, e: &Expr) -> Option<(Leaf, u32)> {
         Expr::LocalGet(id) if ctx.i64_local_slots.contains_key(id) => {
             let range = crate::expr::int64_local::range(ctx, *id)?;
             Some((Leaf::I64(*id), range_bits(range)))
+        }
+        Expr::LocalGet(id) if crate::expr::exact_local::bits(ctx, *id).is_some() => {
+            Some((Leaf::Lane(*id), crate::expr::exact_local::bits(ctx, *id)?))
+        }
+        Expr::Call { .. }
+            if crate::expr::exact_local::enabled()
+                && crate::lower_call::dataview_intrinsic::int_read_bits(ctx, e).is_some() =>
+        {
+            Some((
+                Leaf::Read,
+                crate::lower_call::dataview_intrinsic::int_read_bits(ctx, e)?,
+            ))
         }
         _ if super::temps::exact(ctx, e) => Some((
             Leaf::I32,
@@ -198,12 +216,15 @@ fn has_wide(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::Binary { left, right, .. } if chain_bits(ctx, e).is_some() => {
             has_wide(ctx, left) || has_wide(ctx, right)
         }
-        Expr::LocalGet(id) => ctx.i64_local_slots.contains_key(id),
+        Expr::LocalGet(id) => {
+            ctx.i64_local_slots.contains_key(id) || ctx.exact_lane_locals.contains_key(id)
+        }
         Expr::MathMin(args) | Expr::MathMax(args)
             if matches!(leaf(ctx, e), Some((Leaf::Sel, _))) =>
         {
             args.iter().any(|a| has_wide(ctx, a))
         }
+        Expr::Call { .. } => matches!(leaf(ctx, e), Some((Leaf::Read, _))),
         _ => false,
     }
 }
@@ -295,6 +316,22 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
                 Width::I64 => k,
             })
         }
+        Leaf::Lane(id) => {
+            let Some(k) = crate::expr::exact_local::load(ctx, id) else {
+                anyhow::bail!("exact_sum: lane leaf without a slot");
+            };
+            Ok(match width {
+                Width::I32 => ctx.block().trunc(I64, &k, I32),
+                Width::I64 => k,
+            })
+        }
+        Leaf::Read => {
+            let (k, _) = lower_read(ctx, e)?;
+            Ok(match width {
+                Width::I32 => ctx.block().trunc(I64, &k, I32),
+                Width::I64 => k,
+            })
+        }
         Leaf::Sel => {
             let (Expr::MathMin(args) | Expr::MathMax(args)) = e else {
                 anyhow::bail!("exact_sum: not a selection");
@@ -319,6 +356,19 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
             Ok(acc)
         }
     }
+}
+
+/// A [`Leaf::Read`] leaf, lowered once by its own lowering: its integer and
+/// its Number. The integer is the one the read recorded; a read that took
+/// the runtime entry alone recorded none, and its Number, an integer of at
+/// most 32 bits, converts exactly.
+fn lower_read(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
+    let d = crate::expr::lower_expr(ctx, e)?;
+    let k = match ctx.block().exact_double_source(&d) {
+        Some(k) => k,
+        None => ctx.block().fptosi(DOUBLE, &d, I64),
+    };
+    Ok((k, d))
 }
 
 /// A [`Leaf::I32`] leaf as its i32.
@@ -396,7 +446,8 @@ fn lower_pair(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
             let k = ctx.block().fptosi(DOUBLE, &d, I64);
             Ok((k, d))
         }
-        Leaf::I64(_) | Leaf::Sel => {
+        Leaf::Read => lower_read(ctx, e),
+        Leaf::I64(_) | Leaf::Lane(_) | Leaf::Sel => {
             let k = lower(ctx, e, Width::I64)?;
             let d = ctx.block().sitofp(I64, &k, DOUBLE);
             Ok((k, d))
@@ -472,6 +523,8 @@ fn native_leaves(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             native_leaves(ctx, left) && native_leaves(ctx, right)
         }
         Expr::Integer(_) => true,
+        Expr::LocalGet(id) if ctx.exact_lane_locals.contains_key(id) => true,
+        Expr::Call { .. } => matches!(leaf(ctx, e), Some((Leaf::Read, _))),
         Expr::LocalGet(_) => never_neg_zero(ctx, e),
         Expr::MathMin(args) | Expr::MathMax(args)
             if matches!(leaf(ctx, e), Some((Leaf::Sel, _))) =>

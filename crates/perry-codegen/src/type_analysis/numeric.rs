@@ -174,6 +174,8 @@ fn string_method_call_returns_number(ctx: &FnCtx<'_>, object: &Expr, property: &
 /// "raw f64?" or "non-pointer?" about a `LocalGet` asks this.
 pub(crate) fn local_is_number(ctx: &FnCtx<'_>, id: u32) -> bool {
     ctx.number_by_construction_locals.contains(&id)
+        // R-U32-LANE: the binding's Number is `sitofp` of its i64 slot.
+        || ctx.exact_lane_locals.contains_key(&id)
         || ctx.facts_number_locals.contains(&id)
         || ctx.receiver_descriptors.local_is_number_in_scope(id)
 }

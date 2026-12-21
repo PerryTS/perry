@@ -485,6 +485,7 @@ pub(crate) fn lower_conditional(
         ctx.proven_local_types.insert(*id, proof.clone());
     }
     let then_val = lower_expr(ctx, then_expr)?;
+    let then_int = exact_arm(ctx, &then_val);
     let then_after_label = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);
@@ -503,6 +504,7 @@ pub(crate) fn lower_conditional(
         ctx.proven_local_types.insert(*id, proof.clone());
     }
     let else_val = lower_expr(ctx, else_expr)?;
+    let else_int = exact_arm(ctx, &else_val);
     let else_after_label = ctx.block().label.clone();
     if !ctx.block().is_terminated() {
         ctx.block().br(&merge_label);
@@ -517,13 +519,38 @@ pub(crate) fn lower_conditional(
     }
 
     ctx.current_block = merge_idx;
-    Ok(ctx.block().phi(
+    let value = ctx.block().phi(
         DOUBLE,
         &[
             (&then_val, &then_after_label),
             (&else_val, &else_after_label),
         ],
-    ))
+    );
+    // R-U32-LANE: exactly one arm ran, and each arm's Number is `sitofp` of
+    // its integer, so the conditional's Number is `sitofp` of their phi.
+    if let (Some(t), Some(e)) = (then_int, else_int) {
+        let blk = ctx.block();
+        let int = blk.phi(
+            crate::types::I64,
+            &[(&t, &then_after_label), (&e, &else_after_label)],
+        );
+        blk.note_exact_double(&value, &int);
+    }
+    Ok(value)
+}
+
+/// R-U32-LANE: the i64 whose `sitofp` is the arm value `value`, in the arm's
+/// last block: the integer recorded beside it (`note_exact_double`), or the
+/// sign extension of the i32 this block widened it from.
+fn exact_arm(ctx: &mut FnCtx<'_>, value: &str) -> Option<String> {
+    if !crate::expr::exact_local::enabled() || ctx.block().is_terminated() {
+        return None;
+    }
+    if let Some(int) = ctx.block().exact_double_source(value) {
+        return Some(int);
+    }
+    let int = ctx.block().signed_i32_source(value)?;
+    Some(ctx.block().sext(crate::types::I32, &int, crate::types::I64))
 }
 
 /// Lower `a && b` / `a || b` with short-circuit evaluation.
