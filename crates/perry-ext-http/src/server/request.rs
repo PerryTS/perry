@@ -1687,7 +1687,7 @@ mod add_header_line_tests {
     /// The runtime and the http module as a program that imports it has
     /// them: the constructor bag the birth reads is installed.
     fn standalone_fixture() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
     }
 

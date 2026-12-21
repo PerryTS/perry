@@ -91,6 +91,7 @@ fn turn_until(mut done: impl FnMut() -> bool) {
 }
 fn run(valid: bool) {
     std::thread::spawn(move || {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         assert!(super::super::enabled());
         crate::server::ensure_gc_scanner_registered();
