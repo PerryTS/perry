@@ -19,6 +19,12 @@ pub fn has_any_mutation(stmts: &[perry_hir::Stmt], id: u32) -> bool {
     stmts_declare_local(stmts, id) || any_top_level_expr(stmts, &mut |e| expr_has_mutation(e, id))
 }
 
+/// Whether `stmts` declare `id` again: a `Let` of it or a catch clause binding
+/// it, at any depth outside closure bodies.
+pub fn declares_local(stmts: &[perry_hir::Stmt], id: u32) -> bool {
+    stmts_declare_local(stmts, id)
+}
+
 /// Whether a statement of `stmts`, or one nested in it (closure bodies
 /// excluded), writes `id` itself: a `Let` of it, or a catch clause binding it.
 fn stmts_declare_local(stmts: &[perry_hir::Stmt], id: u32) -> bool {

@@ -338,8 +338,8 @@ pub(crate) fn lower_update(
     Some(number_of(ctx, if prefix { &new } else { &old }))
 }
 
-/// Give parameter `id`, a Number on every entry that the body never writes,
-/// its i64 slot, seeded from the entry value; `false` when it takes none.
+/// Give parameter `id`, a Number on every entry and at every write of the
+/// body, its i64 slot, seeded from the entry value; `false` when it takes none.
 pub(crate) fn bind_param(ctx: &mut FnCtx<'_>, id: u32) -> bool {
     if !admits(ctx, id) {
         return false;

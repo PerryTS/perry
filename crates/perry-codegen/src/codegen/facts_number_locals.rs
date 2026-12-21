@@ -22,6 +22,14 @@
 //! Number `total` while `x.length` may be `undefined`, and that write must
 //! keep its guarded `+`.
 //!
+//! A parameter the body assigns or steps (`pos++`, `pos = end`) is a proven
+//! `let` whose first write is the call's argument
+//! (`facts_number_written_params`): the binding's node took that argument
+//! from every entry and each of the body's writes, so the proof does not
+//! depend on the body leaving the parameter alone. It joins the `let` set,
+//! not the by-construction one: same slot, same reads, same witness at the
+//! entry and at each store.
+//!
 //! `PERRY_FACTS_NUMBER_LOCALS=0` turns the proof off for A/B comparison.
 
 use std::collections::{HashMap, HashSet};
@@ -40,19 +48,18 @@ pub(crate) fn enabled() -> bool {
     })
 }
 
-/// The parameters of `params` that enter as Numbers and stay one for the
-/// whole `body`: never rebound, never mutated, so the entry conversion is the
-/// only write the body sees.
-pub(crate) fn facts_number_params(
+/// The plain parameters of `params` whose binding holds only Numbers: not a
+/// rest parameter, no default initializer, not the hidden `arguments`
+/// binding, not a cell.
+fn number_param_candidates(
     facts: &super::ElisionFacts,
     params: &[Param],
-    body: &[Stmt],
     boxed_vars: &HashSet<u32>,
-) -> HashSet<u32> {
+) -> Vec<u32> {
     if !enabled() || facts.number_inputs.is_empty() {
-        return HashSet::new();
+        return Vec::new();
     }
-    let candidates: Vec<u32> = params
+    params
         .iter()
         .filter(|p| {
             !p.is_rest
@@ -62,7 +69,19 @@ pub(crate) fn facts_number_params(
                 && !boxed_vars.contains(&p.id)
         })
         .map(|p| p.id)
-        .collect();
+        .collect()
+}
+
+/// The parameters of `params` that enter as Numbers and stay one for the
+/// whole `body`: never rebound, never mutated, so the entry conversion is the
+/// only write the body sees.
+pub(crate) fn facts_number_params(
+    facts: &super::ElisionFacts,
+    params: &[Param],
+    body: &[Stmt],
+    boxed_vars: &HashSet<u32>,
+) -> HashSet<u32> {
+    let candidates = number_param_candidates(facts, params, boxed_vars);
     if candidates.is_empty() {
         return HashSet::new();
     }
@@ -70,6 +89,54 @@ pub(crate) fn facts_number_params(
     candidates
         .into_iter()
         .filter(|id| !rebound.contains(id) && !crate::collectors::has_any_mutation(body, *id))
+        .collect()
+}
+
+/// The parameters of `params` that `body` assigns or steps and that still
+/// hold only Numbers (module docs). The binding's node is inclusion-based
+/// over every write: each entry's argument (the `undefined` of a short call
+/// and the ⊤ of an unknown caller included) and each assignment of the body,
+/// so a member holds a Number at every read whatever the body writes. Each
+/// is a proven `let` from here on: the caller adds the set to its `let` set
+/// before the root slots are bound.
+///
+/// Left out by shape, each keeping its slot and guarded lowering:
+/// - a `resumable` body (generator, async, their step and resume frames),
+///   whose parameters may live in saved state;
+/// - a sloppy body with a mapped `arguments` object, whose indices alias its
+///   parameters;
+/// - a parameter redeclared in the body (`var p`, a catch binding of its id):
+///   only plain assignments and steps are the `let` store path;
+/// - a destructuring parameter (`Param::is_pattern`): every member is a plain
+///   identifier parameter by this filter, whether or not the body can name
+///   the pattern's hidden binding.
+pub(crate) fn facts_number_written_params(
+    facts: &super::ElisionFacts,
+    params: &[Param],
+    body: &[Stmt],
+    boxed_vars: &HashSet<u32>,
+    resumable: bool,
+) -> HashSet<u32> {
+    if resumable || !super::arguments::mapped_arguments_params(params).is_empty() {
+        return HashSet::new();
+    }
+    let candidates = number_param_candidates(facts, params, boxed_vars);
+    if candidates.is_empty() {
+        return HashSet::new();
+    }
+    let plain: HashSet<u32> = params
+        .iter()
+        .filter(|p| !p.is_pattern())
+        .map(|p| p.id)
+        .collect();
+    let rebound = crate::collectors::reassigned_locals(body);
+    candidates
+        .into_iter()
+        .filter(|id| {
+            plain.contains(id)
+                && rebound.contains(id)
+                && !crate::collectors::declares_local(body, *id)
+        })
         .collect()
 }
 
@@ -154,9 +221,15 @@ fn emit_witness(ctx: &mut crate::expr::FnCtx<'_>, value: &str, id: u32) {
 }
 
 /// At body entry, after the parameters are bound: each proven parameter's
-/// converted argument is a plain Number.
-pub(crate) fn emit_param_witnesses(ctx: &mut crate::expr::FnCtx<'_>, params: &HashSet<u32>) {
-    let mut ids: Vec<u32> = params.iter().copied().collect();
+/// converted argument is a plain Number. `written` are the parameters the
+/// body also writes (`facts_number_written_params`): the same claim, checked
+/// at the same place.
+pub(crate) fn emit_param_witnesses(
+    ctx: &mut crate::expr::FnCtx<'_>,
+    params: &HashSet<u32>,
+    written: &HashSet<u32>,
+) {
+    let mut ids: Vec<u32> = params.union(written).copied().collect();
     ids.sort_unstable();
     for id in ids {
         note_consumed(id);
