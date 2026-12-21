@@ -437,6 +437,10 @@ pub fn transform_generator_function_with_extra_captures(
         crate::async_to_generator::hoist_awaits_in_stmts(&mut func.body, next_local_id);
     }
 
+    // A captured catch parameter becomes a `let` of its catch body first, so
+    // the passes below give it one binding per entry, as they do any `let`.
+    bind_catch_params_per_entry(&mut func.body, next_local_id);
+
     // #6354: a per-iteration binding a closure WRITES that also outlives a
     // suspend is fixed by neither #6345 path (a value snapshot would drop the
     // write, so it stays in `mutable_captures` and keeps its shared box). Back

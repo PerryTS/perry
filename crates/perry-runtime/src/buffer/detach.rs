@@ -172,7 +172,7 @@ pub(super) fn decommit_payload_pages_zeroed(data: *mut u8, len: usize) -> bool {
 
 fn throw_type_error(message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::named(b"TypeError", msg))
+    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
 /// `ArrayBuffer.prototype.transfer(newLength?)` and `transferToFixedLength`
@@ -197,7 +197,11 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
         _ => None,
     };
     if is_detached_buffer(addr) {
-        throw_type_error("Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer");
+        throw_type_error(if preserve_resizability {
+            "Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer"
+        } else {
+            "Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer"
+        });
     }
     #[cfg(feature = "native-host-objects")]
     if super::external::has_detach_key(addr) {

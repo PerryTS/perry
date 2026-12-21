@@ -324,6 +324,43 @@ pub(crate) fn iterator_close(iter: f64) {
     });
 }
 
+/// IteratorClose with the throw completion `thrown`, then rethrow it. `iter` is
+/// the value after the call that threw: the caller reads it from its root. The
+/// iterator's `return` is user code that can collect, so the pending value is
+/// held in a root and read back after the call.
+pub(crate) fn iterator_close_and_rethrow(iter: f64, thrown: crate::exception::Caught) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let thrown = thrown.root(&scope);
+    iterator_close(iter);
+    crate::exception::rethrow_caught(thrown.caught())
+}
+
+/// The Map / WeakMap constructors' answer to a yielded value that is not an
+/// object: IteratorClose, then the TypeError that names the value.
+pub(crate) fn close_and_throw_not_entry_object(iter: Option<f64>, entry: f64) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let entry = scope.root_nanbox_f64(entry);
+    if let Some(iter) = iter {
+        iterator_close(iter);
+    }
+    throw_not_entry_object(entry.get_nanbox_f64())
+}
+
+/// `Get(entry, "0")`, then `Get(entry, "1")`: the entry is read from its root
+/// for the second one, and the key from its own after it.
+pub(crate) fn entry_key_value(entry: crate::gc::RuntimeHandle<'_>) -> (f64, f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let get = |index: f64| {
+        crate::object::js_object_get_index_polymorphic(
+            entry.get_nanbox_f64().to_bits() as i64,
+            index,
+        )
+    };
+    let key = scope.root_nanbox_f64(get(0.0));
+    let value = get(1.0);
+    (key.get_nanbox_f64(), value)
+}
+
 /// IteratorStepValue on the record `(iter, next)`: the one step
 /// ([`crate::array::js_iterator_step`]). `next` was read once, at GetIterator
 /// ([`iterator_next_method`]). `None` when done.
@@ -394,3 +431,7 @@ fn value_display(value: f64) -> String {
         String::from_utf8_lossy(std::slice::from_raw_parts(data, byte_len)).into_owned()
     }
 }
+
+#[cfg(test)]
+#[path = "collection_iter_rooting_tests.rs"]
+mod rooting_tests;

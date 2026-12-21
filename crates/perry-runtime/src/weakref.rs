@@ -1781,18 +1781,20 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
         map_handle: crate::gc::RuntimeHandle<'_>,
         adder_handle: crate::gc::RuntimeHandle<'_>,
         entry: f64,
-        iter_to_close: Option<f64>,
+        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
     ) {
-        if !crate::collection_iter::is_entry_object(entry) {
-            if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
-            }
-            crate::collection_iter::throw_not_entry_object(entry);
+        // The entry's "0" / "1" getters and the adder are user code: every value
+        // needed after one of them is read back from its root.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let entry = scope.root_nanbox_f64(entry);
+        if !crate::collection_iter::is_entry_object(entry.get_nanbox_f64()) {
+            crate::collection_iter::close_and_throw_not_entry_object(
+                iter_to_close.map(|iter| iter.get_nanbox_f64()),
+                entry.get_nanbox_f64(),
+            );
         }
-        let entry_bits = entry.to_bits() as i64;
         let result = crate::collection_iter::call_capturing_throw(|| {
-            let key = crate::object::js_object_get_index_polymorphic(entry_bits, 0.0);
-            let val = crate::object::js_object_get_index_polymorphic(entry_bits, 1.0);
+            let (key, val) = crate::collection_iter::entry_key_value(entry);
             let adder = adder_handle.get_nanbox_f64();
             let map = map_handle.get_nanbox_f64();
             crate::collection_iter::call_with_this_capturing_throw(adder, map, &[key, val])
@@ -1800,7 +1802,7 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
         });
         if let Err(exc) = result {
             if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
+                crate::collection_iter::iterator_close_and_rethrow(iter.get_nanbox_f64(), exc);
             }
             crate::exception::rethrow_caught(exc);
         }
@@ -1834,7 +1836,7 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, entry, Some(iter));
+                add_entry(map_handle, adder_handle, entry, Some(iter_handle));
             }
         }
     }
@@ -1890,13 +1892,13 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
-    let add_value = |element: f64, iter_to_close: Option<f64>| {
+    let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_nanbox_f64();
         let result = crate::collection_iter::call_with_this_capturing_throw(adder, set, &[element]);
         if let Err(exc) = result {
             if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
+                crate::collection_iter::iterator_close_and_rethrow(iter.get_nanbox_f64(), exc);
             }
             crate::exception::rethrow_caught(exc);
         }
@@ -1930,7 +1932,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_value(element, Some(iter));
+                add_value(element, Some(iter_handle));
             }
         }
     }
