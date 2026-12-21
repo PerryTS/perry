@@ -27,6 +27,7 @@ use absence::{
     object_proto_unwritten, own_data_or_absent, own_data_or_absent_tok, prim_absent,
 };
 pub(crate) use callee::namespace_callee;
+pub(crate) use callee::ns_binding;
 use callee::{body_name, callee_set, intrinsic_callee, ns_call_binding, ns_export};
 use closed_methods::closed_methods;
 pub use closed_methods::ClassTarget;

@@ -654,6 +654,7 @@ fn generate<'a>(
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
+    g.ns_var_early_sabotage = cfg.sabotage.as_deref() == Some("nsvarearly");
     g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
     g.ext_bytes_sabotage = cfg.sabotage.as_deref() == Some("extbytes");
     g.ui_row_sabotage = cfg.sabotage.as_deref() == Some("uirow");

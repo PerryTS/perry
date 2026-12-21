@@ -321,6 +321,20 @@ impl Model {
         // closedness (`closed_param`): it settles nothing and never turns
         // off, while an argument marker's depends on members that may still
         // join after this load (CHB5).
+        // Rule R-NS-GET (ECMA-262 10.4.6.8): a module namespace's [[Get]] of
+        // a name that resolves to one binding (`derive::ns_binding`) is that
+        // binding's value: no `undefined` (the name is bound; a binding read
+        // before its module runs carries its own `undefined`, R-NS-VAR-EARLY
+        // in `link_exports`), no prototype (null, 10.4.6.1), no accessor.
+        // Every other namespace load (a computed key, an absent, ambiguous
+        // or unknown name) takes the path below.
+        if let Key::Named(a) = key
+            && let Some(b) = crate::derive::ns_binding(self, t, a)
+        {
+            let f = self.field_r(b, a);
+            self.edge(f, dst);
+            return;
+        }
         self.note_chain_miss(t, key);
         let closed = self.closed_param(t);
         let present = closed

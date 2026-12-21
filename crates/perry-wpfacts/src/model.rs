@@ -2550,6 +2550,10 @@ pub struct Model {
     /// exports itself (those shadow every `export *`).
     pub star_from: FxHashMap<Tok, Vec<Tok>>,
     pub ns_own: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// The names of `ns_own` a module exports to its other units only
+    /// (`DeclUnitView::unit_exports`, §12.3): no namespace key, so no
+    /// namespace read resolves them (`derive::callee::resolve_export`).
+    pub ns_unit_only: crate::pts::FxHashSet<(Tok, Atom)>,
     pub all_fields: FxHashMap<Tok, NodeId>,
     /// `Model::hole`: what an Array's iteration reads at a hole.
     pub holes: FxHashMap<Tok, NodeId>,

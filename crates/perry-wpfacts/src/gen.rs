@@ -524,6 +524,9 @@ pub struct Gen<'a> {
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=nsvarearly` (negative control): rule
+    /// R-NS-VAR-EARLY (`link_exports`) gives no export its `undefined`.
+    pub ns_var_early_sabotage: bool,
     /// Negative control `extresult` (`Gen::native_call`).
     pub ext_result_sabotage: bool,
     /// Negative control `extbytes` (`native_call`).
@@ -1167,6 +1170,7 @@ impl<'a> Gen<'a> {
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             native_export_sabotage: false,
+            ns_var_early_sabotage: false,
             ext_result_sabotage: false,
             ext_bytes_sabotage: false,
             ui_row_sabotage: false,

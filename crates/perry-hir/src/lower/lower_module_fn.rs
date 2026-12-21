@@ -1834,6 +1834,7 @@ pub fn lower_module_full_with_browser_context(
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
+    module.module_lexical_ids = ctx.module_lexical_ids.clone();
 
     Ok((module, ctx.next_class_id))
 }
