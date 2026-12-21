@@ -2,7 +2,7 @@
 """HWS: linked-symbol absence, live positive witnesses, and retainer diagnostics.
 
 Run after build-perry and gc_call_effects/sidecars.sh. Requires the pinned Node,
-LLVM nm/cxxfilt, and (on ELF) LLVM 22 lld. Every RUNTIME_INSTALLS hook must own a
+LLVM nm/cxxfilt, and (on ELF) LLVM 23 lld. Every RUNTIME_INSTALLS hook must own a
 fixture; adding a hook without coverage fails closed. Rules are fixture comments,
 not another runtime feature inventory. Unhooked rules explicitly say so.
 
@@ -131,13 +131,13 @@ def checked(cmd, **kwargs):
 
 
 def tool(name):
-    prefix = os.environ.get("LLVM_SYS_221_PREFIX")
+    prefix = os.environ.get("LLVM_SYS_231_PREFIX")
     candidate = Path(prefix)/"bin"/name if prefix else None
     value = (os.environ.get(name.upper().replace("-", "_"))
              or (str(candidate) if candidate and candidate.is_file() else None)
              or shutil.which(name))
     if not value:
-        raise RuntimeError(f"required tool {name} missing (use setup-llvm22)")
+        raise RuntimeError(f"required tool {name} missing (use setup-llvm23)")
     return value
 
 

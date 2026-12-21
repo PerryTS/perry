@@ -949,7 +949,7 @@ pub(crate) fn finish_native_pieces(
 /// Route `.ll -> .o` through the LLVM C API inside this process (no clang
 /// subprocess, no `.ll` on disk).
 ///
-/// **ON BY DEFAULT.** Perry links LLVM 22 statically and ships self-contained,
+/// **ON BY DEFAULT.** Perry links LLVM 23 statically and ships self-contained,
 /// so there is no "find a compatible clang" step to get wrong. It is also
 /// load-bearing rather than a preference: the explicit statepoint bridge is
 /// gone (#7348), leaving RS4GC as the only native-root backend, and RS4GC
@@ -1162,8 +1162,8 @@ fn compile_ll_inprocess_in(
     bail!(
         "PERRY_LLVM_INPROCESS is set, but this perry was built without the \
          `llvm-inprocess` cargo feature. Rebuild with \
-         `cargo build -p perry --features llvm-inprocess` (needs LLVM 22: \
-         `brew install llvm`, and LLVM_SYS_221_PREFIX if llvm-config is not \
+         `cargo build -p perry --features llvm-inprocess` (needs LLVM 23: \
+         `brew install llvm`, and LLVM_SYS_231_PREFIX if llvm-config is not \
          on PATH). Native targets require this backend."
     )
 }

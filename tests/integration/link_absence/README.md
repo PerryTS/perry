@@ -9,7 +9,7 @@ PERRY_RUNTIME_DIR="$PWD/target/release" python3 scripts/link_absence.py \
   --perry target/release/perry --output target/link-absence
 ```
 
-Use the repository's `.node-version` and LLVM 22 (`LLVM_SYS_221_PREFIX` locates
+Use the repository's `.node-version` and LLVM 23 (`LLVM_SYS_231_PREFIX` locates
 its tools). ELF diagnostics also require `ld.lld` from that directory. The
 required full-tier `binary-size` matrix runs this command on Ubuntu and macOS;
 its artifacts include compile logs, Node/native output and `report.json`.

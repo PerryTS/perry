@@ -406,7 +406,7 @@ jobs:
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --component rustfmt --component clippy
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: ${{ !cancelled() }}
 
       - uses: ./.github/actions/perry-rust-cache
@@ -448,13 +448,13 @@ jobs:
           CARGO_TARGET_DIR: target/windows-typecheck
         run: |
           rustup target add x86_64-pc-windows-msvc
-          export PATH="$LLVM_SYS_221_PREFIX/bin:$PATH"
+          export PATH="$LLVM_SYS_231_PREFIX/bin:$PATH"
           # cc-rs archives the Windows C objects with `llvm-lib` (cargo-xwin
           # sets AR to it) and resolves it through PATH. Fail here, naming the
           # directory, rather than inside psm/ring/zstd-sys's build scripts.
           if ! command -v llvm-lib >/dev/null; then
-            echo "::error::llvm-lib is not on PATH (LLVM_SYS_221_PREFIX=${LLVM_SYS_221_PREFIX:-unset})"
-            ls -1 "${LLVM_SYS_221_PREFIX:-/usr/lib/llvm-22}/bin"
+            echo "::error::llvm-lib is not on PATH (LLVM_SYS_231_PREFIX=${LLVM_SYS_231_PREFIX:-unset})"
+            ls -1 "${LLVM_SYS_231_PREFIX:-/usr/lib/llvm-23}/bin"
             exit 1
           fi
           # perry-stdlib's `crypto` feature pulls openssl-sys, whose vendored
@@ -1351,7 +1351,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -1440,7 +1440,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --component clippy
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -1519,7 +1519,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -1597,7 +1597,7 @@ jobs:
           fi
       - name: Activate prebuilt Rust build tools
         run: sh scripts/setup-blaze.sh --github-env
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-mbx-cache
         with:
           cache-generation: blaze-nightly-2026-10-25
@@ -1898,7 +1898,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -2111,7 +2111,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.scope.outputs.rust_work == 'true'
         run: rustup toolchain install nightly-2026-08-20 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: steps.scope.outputs.rust_work == 'true'
 
       - name: Install the pinned integration-test Node oracle
@@ -2305,7 +2305,7 @@ jobs:
 
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - name: Setup Node.js
         uses: ./.github/actions/perry/actions/setup-node # v7
@@ -2456,7 +2456,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - name: Set up ARM64 MSVC environment
         # The native ARM64 runner has the Windows SDK installed, but its
@@ -2588,7 +2588,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Install clang
         run: |
           # Third-party sources we never install from can fail `apt-get update`,
@@ -2706,7 +2706,7 @@ jobs:
       # every matrix shard would add cost without increasing their coverage.
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         with:
           key: gc-stress
@@ -2807,7 +2807,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - name: Install clang
         run: |
@@ -3048,7 +3048,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       # Verdict logic first, cheaply: if the census can't tell a regression
       # from a pass, the compile-based run below is not worth the minutes.
@@ -3206,7 +3206,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - name: Install clang
         run: |
@@ -3280,7 +3280,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -3344,7 +3344,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -3420,7 +3420,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
 
       - name: Setup Node.js
@@ -3528,7 +3528,7 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Download the shared fast-mode build
         if: fromJSON(needs.plan.outputs.plan).gap.mode == 'fast' && needs.lint.result == 'success'
         uses: ./.github/actions/perry/actions/download-artifact # v8
@@ -3620,7 +3620,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         with:
           key: gc-effects-${{ matrix.target }}
@@ -3638,11 +3638,11 @@ jobs:
           echo "$RUNNER_TEMP/cargo-xwin-bin" >> "$GITHUB_PATH"
           # cargo-xwin 0.23.0 finds no x86_64 headers in the newest SDK, Win11SDK_10.0.26100.
           echo "XWIN_SDK_VERSION=10.0.22621" >> "$GITHUB_ENV"
-          echo "$LLVM_SYS_221_PREFIX/bin" >> "$GITHUB_PATH"
+          echo "$LLVM_SYS_231_PREFIX/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-pc-windows-msvc
       - name: Install Windows cross-build tools
         if: matrix.target == 'windows-x86_64'
-        uses: ./.github/actions/setup-llvm22
+        uses: ./.github/actions/setup-llvm23
       - name: Install Perl for the vendored OpenSSL cross-build
         if: matrix.target == 'windows-x86_64'
         run: |
@@ -3728,7 +3728,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.scope.outputs.selectors != ''
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: steps.scope.outputs.selectors != ''
       - uses: ./.github/actions/perry-rust-cache
         if: steps.scope.outputs.selectors != ''
@@ -3815,7 +3815,7 @@ jobs:
           df -h / | tail -1
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         with:
           key: gap-suite-build
@@ -3901,7 +3901,7 @@ jobs:
       # perry asks rustc for its sysroot when it links; nothing is compiled.
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Setup Node.js
         uses: ./.github/actions/perry/actions/setup-node # v7
         with:
@@ -4043,7 +4043,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -4433,7 +4433,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -4514,7 +4514,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -4616,7 +4616,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -4691,7 +4691,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry-rust-cache
         with:
@@ -4873,7 +4873,7 @@ jobs:
 
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - name: Set up MSVC environment (Windows)
         # Populates LIB / INCLUDE / PATH so link.exe can find user32.lib
@@ -5102,7 +5102,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - name: Install linker retention diagnostics (ELF)
         if: runner.os == 'Linux'
@@ -5246,7 +5246,7 @@ jobs:
         fi
     - name: Install Rust toolchain with the WASI targets
       run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - uses: ./.github/actions/perry-rust-cache
       with:
         key: wasi-native
@@ -5301,7 +5301,7 @@ jobs:
         fi
     - name: Install Rust toolchain with the WASI targets
       run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - uses: ./.github/actions/perry-rust-cache
       with:
         key: wasi-component-units
@@ -5346,7 +5346,7 @@ jobs:
         fi
     - name: Install Rust toolchain with the WASI targets
       run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - uses: ./.github/actions/perry-rust-cache
       with:
         key: wasi-execution
@@ -5430,7 +5430,7 @@ jobs:
         fi
     - name: Install Rust toolchain with the WASI targets
       run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - uses: ./.github/actions/perry-rust-cache
       with:
         key: wasi-execution-p1
@@ -5548,7 +5548,7 @@ jobs:
         if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
           git config http.https://github.com/.extraheader "$auth_header"
         fi
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - name: Install pinned Node
       uses: ./.github/actions/perry/actions/setup-node
       with:
@@ -5647,7 +5647,7 @@ jobs:
         if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
           git config http.https://github.com/.extraheader "$auth_header"
         fi
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - name: Install pinned Node
       uses: ./.github/actions/perry/actions/setup-node
       with:
@@ -5717,7 +5717,7 @@ jobs:
         fi
     - name: Install Rust toolchain with the WASI targets
       run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2 --target wasm32-wasip1
-    - uses: ./.github/actions/setup-llvm22
+    - uses: ./.github/actions/setup-llvm23
     - uses: ./.github/actions/perry-rust-cache
       with:
         key: wasi-components
@@ -5921,7 +5921,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --component llvm-tools-preview
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Install cargo-llvm-cov
         uses: ./.github/actions/perry/taiki-e/install-action
         with:
@@ -6046,7 +6046,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         with:
           key: security-audit
@@ -6265,7 +6265,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         with:
           key: security-audit
@@ -6789,7 +6789,7 @@ jobs:
           rustup target add wasm32-unknown-unknown wasm32-wasip2
           rustc -vV
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$EXPECTED_HOST_TARGET"
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Set up MSVC environment
         if: runner.os == 'Windows'
         shell: pwsh
@@ -6917,7 +6917,7 @@ jobs:
           git checkout --force --detach FETCH_HEAD
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Build compiler + runtime archives (release, fast mode)
         shell: bash
         run: |
@@ -6981,7 +6981,7 @@ jobs:
           git checkout --force --detach FETCH_HEAD
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Build instrumented runtime archives (release)
         shell: bash
         run: |
@@ -7046,7 +7046,7 @@ jobs:
           git checkout --force --detach FETCH_HEAD
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Setup Node.js
         uses: ./.github/actions/perry/actions/setup-node # v7
         with:

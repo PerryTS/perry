@@ -1,11 +1,11 @@
 #!/bin/bash
-# Install LLVM 22 packages from apt.llvm.org inside the bullseye image builds
-# (scripts/linux-glibc-2.31.Dockerfile, scripts/linux-musl-llvm22.Dockerfile).
+# Install LLVM 23 packages from apt.llvm.org inside the bullseye image builds
+# (scripts/linux-glibc-2.31.Dockerfile, scripts/linux-musl-llvm23.Dockerfile).
 #
-# usage: install-llvm22-bullseye.sh <key file> <package>...
+# usage: install-llvm23-bullseye.sh <key file> <package>...
 #
 # The signing key is COPYed from the build context (the file vendored for the
-# setup-llvm22 action) instead of curled: a runner whose resolver cannot find
+# setup-llvm23 action) instead of curled: a runner whose resolver cannot find
 # apt.llvm.org (2026-11-03, run 41649955891: `curl: (6) Could not resolve host:
 # apt.llvm.org`) then still gets past the key. The packages themselves need
 # the mirror, so `apt-get update`/`install` are retried and, if they still
@@ -24,8 +24,8 @@ if [ "$got" != "$KEY_FPR" ]; then
   exit 1
 fi
 install -m 0644 "$key_file" /etc/apt/trusted.gpg.d/apt.llvm.org.asc
-printf '%s\n' 'deb https://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-22 main' \
-  > /etc/apt/sources.list.d/llvm22.list
+printf '%s\n' 'deb https://apt.llvm.org/bullseye/ llvm-toolchain-bullseye-23 main' \
+  > /etc/apt/sources.list.d/llvm23.list
 
 fail() {
   echo "error: $1 failed after 5 attempts; apt.llvm.org resolver state:" >&2

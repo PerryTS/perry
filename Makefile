@@ -4,7 +4,7 @@ RUSTUP_TOOLCHAIN := $(shell sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.t
 CARGO_BIN := $(if $(CARGO_HOME),$(CARGO_HOME),$(HOME)/.cargo)/bin
 # Development uses full unwind tables; Blaze refuses compact sync tables.
 PERRY_DEV_RUSTFLAGS ?= -C force-unwind-tables=yes
-LLVM_SYS_221_PREFIX ?= $(shell brew --prefix llvm@22 2>/dev/null)
+LLVM_SYS_231_PREFIX ?= $(shell brew --prefix llvm@23 2>/dev/null)
 
 # Apply clippy's machine-applicable autofixes across the workspace via
 # cargo-fixit (crate-ci/cargo-fixit, pinned in external-tools.json under the
@@ -42,12 +42,12 @@ mbx-deps:
 # unchanged dependencies. Explicit Cargo incremental mode disables that sharing.
 .PHONY: build-dev build-fast build-prod
 build-dev:
-	LLVM_SYS_221_PREFIX="$(LLVM_SYS_221_PREFIX)" RUSTFLAGS="$(PERRY_DEV_RUSTFLAGS)" sh scripts/setup-blaze.sh cargo build -p perry
+	LLVM_SYS_231_PREFIX="$(LLVM_SYS_231_PREFIX)" RUSTFLAGS="$(PERRY_DEV_RUSTFLAGS)" sh scripts/setup-blaze.sh cargo build -p perry
 
 build-fast: build-dev
 
 build-prod:
-	PATH="$(CARGO_BIN):$$PATH" LLVM_SYS_221_PREFIX="$(LLVM_SYS_221_PREFIX)" env -u RUSTC rustup run $(RUSTUP_TOOLCHAIN) mbx build --profile prod -p perry
+	PATH="$(CARGO_BIN):$$PATH" LLVM_SYS_231_PREFIX="$(LLVM_SYS_231_PREFIX)" env -u RUSTC rustup run $(RUSTUP_TOOLCHAIN) mbx build --profile prod -p perry
 
 # Dedicated Linux agent hosts must provision compressed, quota-bounded ZFS
 # before building. Both paths are explicit to avoid using the root filesystem.

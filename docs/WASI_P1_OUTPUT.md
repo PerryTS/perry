@@ -20,7 +20,7 @@ tool. An external `wasm-ld` always wins. The built-in lld runs in a child
 `perry` process, since lld exits on a fatal error. A source build carries it
 when `target-wasi` is on and static `liblldWasm.a` and `liblldCommon.a` are in
 `$PERRY_LLD_DIR/lib` (headers in `$PERRY_LLD_DIR/include`) or in
-`$LLVM_SYS_221_PREFIX/lib` (Debian/Ubuntu: `liblld-22 liblld-22-dev`);
+`$LLVM_SYS_231_PREFIX/lib` (Debian/Ubuntu: `liblld-23 liblld-23-dev`);
 Homebrew's `lld@22` ships dylibs only. Windows builds never carry it: their
 LLVM is `LLVM-C.dll` with the `/MD` CRT, which LLVM's static `/MT` libraries
 cannot join.

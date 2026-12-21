@@ -58,10 +58,10 @@ stdout/stderr, and JSON results; it excludes the downloaded bundle and executabl
 
 ## Run locally on macOS
 
-From the repository root, with LLVM 22 and the pinned Rust toolchain available:
+From the repository root, with LLVM 23 and the pinned Rust toolchain available:
 
 ```bash
-export LLVM_SYS_221_PREFIX="$(brew --prefix llvm@22)"
+export LLVM_SYS_231_PREFIX="$(brew --prefix llvm)"
 export CARGO_BUILD_JOBS=4
 cc_work="$(mktemp -d)"
 python3 -m unittest discover -s tests/tooling/compat -p test_cc_parity_gate.py -v
