@@ -47,6 +47,10 @@ pub(crate) fn is_constructor_function(value: f64) -> bool {
     if !is_callable_function(value) {
         return false;
     }
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(constructor) = crate::web_ffi::members::is_constructor(value) {
+        return constructor;
+    }
     if crate::object::builtin_closure_is_non_constructable_value(value) {
         return false;
     }

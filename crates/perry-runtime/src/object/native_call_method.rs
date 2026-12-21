@@ -1375,10 +1375,6 @@ pub(crate) unsafe fn native_call_method_tower(
     } else {
         std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len)
     };
-    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
-    if let Some(result) = crate::web_ffi::members::call_method(object, bytes, args_ptr, args_len) {
-        return result;
-    }
     native_call_method_tower_keyed(
         object,
         class_holder::MethodKey {
@@ -1406,6 +1402,12 @@ unsafe fn native_call_method_tower_keyed(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(result) =
+        crate::web_ffi::members::call_method(object, key.bytes, args_ptr, args_len)
+    {
+        return result;
+    }
     // #9675: a LEGACY BARE managed receiver — a real GC pointer that was never
     // NaN-boxed — must be reboxed under its true tag HERE, before the root
     // below and before the first probe. See `bare_receiver` for why the tail

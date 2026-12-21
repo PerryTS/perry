@@ -206,12 +206,14 @@ pub mod page {
     pub unsafe fn perry_page_settled(_: *mut Settled) -> i32 {
         0
     }
-    /// Page object 1 is a function; every page object has `name`, its text.
+    /// Page object 1 is a constructor and 3 a function; every page object has
+    /// `name`, its text, and `make`, page object 1.
     pub unsafe fn perry_page_get(page: u32, key: u64) -> u64 {
-        if super::text_of(f64::from_bits(key)) == "name" {
-            return perry_page_string(page);
+        match super::text_of(f64::from_bits(key)).as_str() {
+            "name" => perry_page_string(page),
+            "make" => crate::web_ffi::perry_web_ffi_page_object(1),
+            _ => crate::value::TAG_UNDEFINED,
         }
-        crate::value::TAG_UNDEFINED
     }
     pub unsafe fn perry_page_has(_: u32, key: u64) -> i32 {
         (super::text_of(f64::from_bits(key)) == "name") as i32
@@ -226,7 +228,11 @@ pub mod page {
         crate::value::TAG_UNDEFINED
     }
     pub unsafe fn perry_page_kind(page: u32) -> i32 {
-        (page == 1) as i32
+        match page {
+            1 => 2,
+            3 => 1,
+            _ => 0,
+        }
     }
 }
 
@@ -333,6 +339,57 @@ fn a_throwing_program_getter_leaves_the_page_answering() {
         crate::object::js_in_operator(object.get_nanbox_f64(), boxed("name")).to_bits(),
         value::TAG_TRUE
     );
+}
+
+extern "C" fn local_name(_: *const ClosureHeader, this: JsThis) -> f64 {
+    value::js_dyn_index_get(this.as_f64(), boxed("name"))
+}
+static LOCAL_NAME: JsFunctionInfo = JsFunctionInfo::of(local_name as JsBody0<ClosureHeader>);
+
+#[test]
+fn what_the_program_has_answers_first_and_its_getters_still_ask_the_page() {
+    gc::register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let constructor = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let object = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let function = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let read = |key: &str| value::js_dyn_index_get(object.get_nanbox_f64(), boxed(key));
+
+    crate::object::object_ops::js_object_define_getter(
+        object.get_nanbox_f64(),
+        boxed("local"),
+        closure(&LOCAL_NAME),
+    );
+    assert_eq!(text_of(read("local")), "the page object number 2");
+    let undefined = f64::from_bits(value::TAG_UNDEFINED);
+    value::js_dyn_index_set(object.get_nanbox_f64(), boxed("name"), undefined);
+    assert_eq!(read("name").to_bits(), value::TAG_UNDEFINED);
+
+    let constructs = crate::object::property_ops::is_constructor_function;
+    assert!(constructs(constructor.get_nanbox_f64()));
+    assert!(!constructs(function.get_nanbox_f64()));
+
+    let args = [boxed("a")];
+    let name = boxed("make");
+    let made = unsafe {
+        crate::object::js_native_call_method_str_key(
+            object.get_nanbox_f64(),
+            value::js_nanbox_get_pointer(name) as i64,
+            args.as_ptr(),
+            1,
+        )
+    };
+    assert_eq!(made, 2.0);
+
+    assert!(members::iterator(object.get_nanbox_f64()).is_some());
+    let iterator = crate::symbol::well_known_symbol("iterator");
+    let iterator = f64::from_bits(value::JSValue::pointer(iterator as *const u8).bits());
+    value::js_dyn_index_set(object.get_nanbox_f64(), iterator, closure(&LOCAL_NAME));
+    assert_eq!(members::iterator(object.get_nanbox_f64()), None);
+
+    let number = 1.1f64.to_bits() as usize as *const crate::ObjectHeader;
+    let key = string::js_string_from_bytes(b"name".as_ptr(), 4);
+    assert!(members::read(number, key).is_none());
 }
 
 /// JSON text of a tape, keys and strings unescaped: enough to compare with the JSON

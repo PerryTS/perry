@@ -311,11 +311,17 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
             return encode(construct ? Reflect.construct(target, list) : Reflect.apply(target, decode(self), list));
         }),
         perry_page_iterator: raising(page => {
-            const value = held.get(page >>> 0);
-            if (typeof value?.[Symbol.iterator] !== "function") throw new TypeError("object is not iterable");
-            return encode(value[Symbol.iterator]());
+            const value = held.get(page >>> 0), method = value?.[Symbol.iterator];
+            if (typeof method !== "function") throw new TypeError("object is not iterable");
+            return encode(Reflect.apply(method, value, []));
         }),
-        perry_page_kind: page => Number(typeof held.get(page >>> 0) === "function"),
+        // 0: no function, 1: a function, 2: a constructor (`Reflect.construct` refuses
+        // any other new.target before it calls anything).
+        perry_page_kind: page => {
+            const value = held.get(page >>> 0);
+            if (typeof value !== "function") return 0;
+            try { Reflect.construct(Object, [], value); return 2; } catch { return 1; }
+        },
         perry_page_release(page) {
             const value = held.get(page >>> 0);
             held.delete(page >>> 0);

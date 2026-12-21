@@ -14,7 +14,7 @@ use crate::closure::JsThis;
 use crate::feature_hooks::Hook;
 use crate::gc::RuntimeHandleScope;
 use crate::object::prototype_chain::ResolutionMarker;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue, TAG_UNDEFINED};
+use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue};
 use crate::{ObjectHeader, StringHeader};
 
 // `perry-host.js` documents each reply. A page error is thrown into the program.
@@ -38,6 +38,7 @@ pub(super) struct PageOps {
     read_value: fn(f64, f64) -> Option<f64>,
     has: fn(f64, f64) -> Option<f64>,
     is_function: fn(f64) -> bool,
+    is_constructor: fn(f64) -> Option<bool>,
     call_page: unsafe fn(f64, f64, *const f64, usize, bool) -> Option<f64>,
     call_method: unsafe fn(f64, &[u8], *const f64, usize) -> Option<f64>,
     iterator: fn(f64) -> Option<f64>,
@@ -49,20 +50,17 @@ pub(super) static PAGE_OPS: PageOps = PageOps {
     read_value: page_read,
     has: page_has,
     is_function: |value| page_id(value).is_some_and(|page| unsafe { perry_page_kind(page) != 0 }),
+    is_constructor: |value| Some(unsafe { perry_page_kind(page_id(value)?) } == 2),
     call_page: page_call,
     call_method: page_call_method,
-    iterator: |value| {
-        Some(f64::from_bits(unsafe {
-            perry_page_iterator(page_id(value)?)
-        }))
-    },
+    iterator: page_iterator,
 };
 
 /// `obj[key]` of a page object: the program's answer, else the page's.
 #[inline(always)]
 pub(crate) fn read(obj: *const ObjectHeader, key: *const StringHeader) -> Option<JSValue> {
     let ops = OPS.peek()?;
-    if key.is_null() {
+    if key.is_null() || obj as u64 & !crate::value::POINTER_MASK != 0 {
         return None;
     }
     let value = (ops.read_value)(js_nanbox_pointer(obj as i64), js_nanbox_string(key as i64))?;
@@ -85,6 +83,12 @@ pub(crate) fn has(obj: f64, key: f64) -> Option<f64> {
 #[inline(always)]
 pub(crate) fn is_function(value: f64) -> bool {
     OPS.peek().is_some_and(|ops| (ops.is_function)(value))
+}
+
+/// Whether the page function `value` can be constructed; `None` for any other value.
+#[inline(always)]
+pub(crate) fn is_constructor(value: f64) -> Option<bool> {
+    (OPS.peek()?.is_constructor)(value)
 }
 
 /// Calls the page function `callee`, or constructs it.
@@ -139,20 +143,33 @@ fn side_marker(page: u32) -> u64 {
     f64::from(page).to_bits()
 }
 
+/// The key both sides are asked by, converted once; a symbol is the program's alone.
+fn page_key(key: f64) -> Option<f64> {
+    let key = if JSValue::from_bits(key.to_bits()).is_pointer() {
+        unsafe { crate::object::js_to_property_key(key) }
+    } else {
+        key
+    };
+    // SAFETY: `key` is a value of the running program.
+    (unsafe { crate::symbol::js_is_symbol(key) } == 0).then_some(key)
+}
+
 fn page_read(obj: f64, key: f64) -> Option<f64> {
     let id = page_id(obj)?;
-    // SAFETY: `key` is a value of the running program.
-    if is_program_side(id) || unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+    if is_program_side(id) {
         return None;
     }
     let scope = RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(obj);
-    let key = scope.root_nanbox_f64(key);
+    let key = scope.root_nanbox_f64(page_key(key)?);
+    // A property the program has answers, even when it holds `undefined`.
     let own = program_side(id, || {
-        crate::value::js_dyn_index_get(obj.get_nanbox_f64(), key.get_nanbox_f64())
+        crate::object::js_in_operator(obj.get_nanbox_f64(), key.get_nanbox_f64())
     });
-    if own.to_bits() != TAG_UNDEFINED {
-        return Some(own);
+    if own.to_bits() == crate::value::TAG_TRUE {
+        return Some(program_side(id, || {
+            crate::value::js_dyn_index_get(obj.get_nanbox_f64(), key.get_nanbox_f64())
+        }));
     }
     Some(f64::from_bits(unsafe {
         perry_page_get(id, key.get_nanbox_u64())
@@ -166,13 +183,26 @@ fn page_has(obj: f64, key: f64) -> Option<f64> {
     }
     let scope = RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(obj);
-    let key = scope.root_nanbox_f64(key);
+    let key = scope.root_nanbox_f64(page_key(key)?);
     let own = program_side(id, || {
         crate::object::js_in_operator(obj.get_nanbox_f64(), key.get_nanbox_f64())
     });
     let present = own.to_bits() == crate::value::TAG_TRUE
         || unsafe { perry_page_has(id, key.get_nanbox_u64()) != 0 };
     Some(f64::from_bits(JSValue::bool(present).bits()))
+}
+
+/// The page's iterator, unless the program gave the object its own `@@iterator`.
+fn page_iterator(value: f64) -> Option<f64> {
+    let id = page_id(value)?;
+    let symbol = crate::symbol::well_known_symbol("iterator");
+    if !symbol.is_null() {
+        let symbol = f64::from_bits(JSValue::pointer(symbol as *const u8).bits());
+        if crate::object::js_in_operator(value, symbol).to_bits() == crate::value::TAG_TRUE {
+            return None;
+        }
+    }
+    Some(f64::from_bits(unsafe { perry_page_iterator(id) }))
 }
 
 /// Passes the arguments to the page as one array of the program's, which the host
