@@ -248,7 +248,7 @@ pub use self::immutable::{
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) use self::indexing::cteval_read_runs_no_code;
 pub(crate) use self::indexing::{
-    array_custom_prototype, array_has_own_index, array_holes_are_absent, array_iteration_is_exotic,
+    array_step_get, array_custom_prototype, array_has_own_index, array_holes_are_absent, array_iteration_is_exotic,
     array_iteration_is_exotic_cleaned, array_iteration_is_exotic_resolved, array_spec_get,
     array_spec_has_index, array_spec_set, array_value_length, try_strict_dense_index_set,
 };
