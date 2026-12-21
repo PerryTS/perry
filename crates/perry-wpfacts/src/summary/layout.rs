@@ -188,14 +188,9 @@ impl Model {
         if it.fresh == NO_NODE {
             return;
         }
-        let s = &self.sum.of[&it.f];
-        let mut next = it.fresh;
-        for (i, &orig) in s.orig.iter().enumerate() {
-            if s.outer.contains(&(i as u32)) {
-                continue;
-            }
-            f(orig, next);
-            next += 1;
+        let origs = self.sum.of[&it.f].fresh_slots();
+        for (orig, copy) in origs.zip(it.fresh..) {
+            f(orig, copy);
         }
     }
 

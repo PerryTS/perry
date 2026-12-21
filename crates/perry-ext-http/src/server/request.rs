@@ -49,6 +49,10 @@ pub struct IncomingMessage {
     /// before invoking the user handler, so Readable-stream consumers
     /// can drain it on a single tick.
     pub body_bytes: Vec<u8>,
+    /// The body was still arriving when the handler was dispatched: its
+    /// connection pushes the rest as it is decoded, and `body_bytes` stays
+    /// empty.
+    pub(crate) body_open: bool,
     /// True once `'end'` has been emitted (or would have been —
     /// on a 0-listener request, body is implicitly complete).
     pub complete: bool,
@@ -129,6 +133,7 @@ impl IncomingMessage {
             http_version: "1.1".to_string(),
             http2_compat: false,
             body_bytes: body,
+            body_open: false,
             complete: false,
             destroyed: false,
             aborted: false,

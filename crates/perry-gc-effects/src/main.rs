@@ -160,6 +160,13 @@ fn run() -> Result<()> {
             min_symbols,
             lib_dir,
         } => {
+            // The archive key must describe exactly what the linker reads.
+            if matches!(
+                lib_dir.file_name().and_then(|s| s.to_str()),
+                Some("release" | "prod" | "dist")
+            ) {
+                perry_gc_effects::callsite_cfi::compact_archives(&lib_dir)?;
+            }
             let commit = std::process::Command::new("git")
                 .arg("-C")
                 .arg(&root)

@@ -445,24 +445,6 @@ pub extern "C" fn js_box_set_bits(ptr: *mut Box, value_bits: i64) {
     }
 }
 
-/// Raw store paired with [`js_box_get_bits_trusted`]. The generated caller
-/// immediately emits the ordinary child-shading write barrier after this
-/// store, so this helper deliberately performs only the cell write. Public
-/// closure bodies retain the validating, self-barriering setter.
-///
-/// # Safety
-///
-/// `ptr` must be non-null and must name a live Perry box cell whose capture
-/// edge remains live for the duration of the call. If `value_bits` may name a
-/// GC object, the caller must shade it against this box before any operation
-/// that can collect.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_box_set_bits_trusted_no_barrier(ptr: *mut Box, value_bits: i64) {
-    unsafe {
-        (*ptr).value = value_bits as u64;
-    }
-}
-
 /// Compatibility wrapper for legacy f64-lowered boxed locals.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_box_set(ptr: *mut Box, value: f64) {
@@ -533,10 +515,6 @@ static KEEP_JS_BOX_GET_BITS_NAMED: extern "C" fn(*mut Box, f64) -> i64 = js_box_
 #[used(compiler)]
 static KEEP_JS_BOX_GET_BITS_TRUSTED_NAMED: unsafe extern "C" fn(*mut Box, f64) -> i64 =
     js_box_get_bits_trusted_named;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_BOX_SET_BITS_TRUSTED_NO_BARRIER: unsafe extern "C" fn(*mut Box, i64) =
-    js_box_set_bits_trusted_no_barrier;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_BOX_ALLOC: extern "C" fn(f64) -> *mut Box = js_box_alloc;

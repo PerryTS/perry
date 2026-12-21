@@ -161,6 +161,8 @@ fn empty_module(name: &str) -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
@@ -759,7 +761,7 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
                 "source length: {info}"
             );
             assert!(
-                info.contains("{ ptr, i32 } { ptr @__perry_function_metadata_"),
+                info.contains("{ ptr, i32, i32 } { ptr @__perry_function_metadata_"),
                 "explicit owner and ordinal: {info}"
             );
             let source_pool =

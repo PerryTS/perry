@@ -60,7 +60,7 @@ const NOOP_CONSTRUCTOR_INFO: *const crate::closure::JsFunctionInfo =
 const TYPED_ARRAY_CONSTRUCTOR_INFO: *const crate::closure::JsFunctionInfo =
     crate::fn_info!(typed_array_constructor_call_thunk, 1; with_declared(0));
 const CONSTRUCT_ONLY_INFO: *const crate::closure::JsFunctionInfo =
-    crate::fn_info!(#[realm(realm_decl! { DataView, kind = constructor, provider = builtin_constructor, births = [ArrayBuffer], spec = {length = 1}, emit = metadata(realm_function_metadata); ArrayBuffer, kind = constructor, provider = builtin_constructor, members = { isView; prototype; [Symbol.species] = accessor(get = "ArrayBuffer[\"@@species\"].<get>"); }, spec = {length = 1}, emit = metadata(realm_function_metadata); SharedArrayBuffer, kind = constructor, provider = builtin_constructor, members = { [Symbol.species] = accessor(get = "SharedArrayBuffer[\"@@species\"].<get>"); }, spec = {length = 1}, emit = metadata(realm_function_metadata); })] export crate::object::global_this::ctor_thunks::construct_only_builtin_call_thunk, 0);
+    crate::fn_info!(#[realm(realm_decl! { DataView, kind = constructor, provider = builtin_constructor, births = [ArrayBuffer], spec = {length = 1}, emit = metadata(realm_function_metadata); ArrayBuffer, kind = constructor, provider = builtin_constructor, members = { isView; prototype; [Symbol.species] = accessor(get = "ArrayBuffer[\"@@species\"].<get>"); }, spec = {length = 1}, emit = metadata(realm_function_metadata); SharedArrayBuffer, kind = constructor, provider = builtin_constructor, members = { [Symbol.species] = accessor(get = "SharedArrayBuffer[\"@@species\"].<get>"); }, spec = {length = 1}, emit = metadata(realm_function_metadata); Iterator, kind = constructor, provider = builtin_constructor, instance = "%IteratorPrototype%", members = { from; concat; }; })] export crate::object::global_this::ctor_thunks::construct_only_builtin_call_thunk, 0);
 const WEBCRYPTO_CONSTRUCTOR_INFO: *const crate::closure::JsFunctionInfo =
     crate::fn_info!(#[realm(realm_decl! { Crypto, kind = constructor, provider = builtin_constructor, births = [ArrayBuffer, CryptoKey, DOMException, Promise, SubtleCrypto, Uint8Array]; CryptoKey, kind = constructor, provider = builtin_constructor; SubtleCrypto, kind = constructor, provider = builtin_constructor, members = { supports, attrs = writable | enumerable | configurable; prototype; }, births = [ArrayBuffer, CryptoKey, DOMException, Promise, Uint8Array]; })] export crate::object::global_this::ctor_thunks::webcrypto_illegal_constructor_thunk, 0);
 
@@ -358,16 +358,6 @@ builtin_constructors! {
 
 /// Is `name` one of the built-in CONSTRUCTORS installed on `globalThis`?
 ///
-/// #7518: `try_dispatch_value_called_proto_method` needs this to tell a built-in
-/// *prototype method* invoked as a value — the #3716 uncurry-this idiom, which it
-/// must re-dispatch by name on the call's `this` — from a global *constructor*
-/// invoked as a value, which it must not: `this.EventTarget(…)` resolves
-/// to nothing and the by-name tower's catch-all throws
-/// `TypeError: EventTarget is not a function`.
-///
-/// Both are backed by the same `global_this_builtin_noop_thunk`, and constructors carry a
-/// recorded builtin `.length` ([`builtin_constructor_spec_length`] below), so the
-/// distinction has to be stated rather than inferred.
 pub(crate) fn is_global_this_builtin_constructor_name(name: &str) -> bool {
     GLOBAL_THIS_BUILTIN_CONSTRUCTORS
         .iter()
@@ -614,7 +604,7 @@ pub(crate) unsafe fn declaration_of_constructor(
 }
 
 #[cfg(test)]
-mod realm_info_export_tests {
+pub(crate) mod realm_info_export_tests {
     include!(concat!(env!("OUT_DIR"), "/realm_info_exports_test.rs"));
     use super::*;
 

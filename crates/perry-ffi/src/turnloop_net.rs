@@ -333,6 +333,7 @@ unsafe extern "C" {
     fn js_perry_net_queued_bytes(id: i64) -> usize;
     fn js_perry_net_is_live(id: i64) -> i32;
     fn js_perry_net_live_handles() -> usize;
+    fn js_perry_net_issue_submitted();
     fn js_perry_net_local_address(
         id: i64,
         out: *mut u8,
@@ -875,6 +876,18 @@ pub fn live_handles() -> usize {
     )
 }
 
+/// Issue the operations submitted so far, so that a connect is on the wire
+/// before the poll phase. Their completions are still dispatched there.
+pub fn issue_submitted() {
+    runtime_call!(
+        {
+            // SAFETY: takes no arguments and runs no JS.
+            unsafe { js_perry_net_issue_submitted() }
+        },
+        ()
+    )
+}
+
 /// Map an OS error code onto Node's `code`/`errno`/`syscall` triple.
 ///
 /// For the transports P1 did not move: they hold a `std::io::Error` and still
@@ -1232,6 +1245,22 @@ unsafe extern "C" {
         link: usize,
         err: *mut RawNetError,
     ) -> i32;
+    fn js_perry_net_accepted_local_address(
+        slot: i64,
+        out: *mut u8,
+        cap: usize,
+        out_len: *mut usize,
+        out_port: *mut u16,
+        out_family: *mut i32,
+    ) -> i32;
+    fn js_perry_net_accepted_peer_address(
+        slot: i64,
+        out: *mut u8,
+        cap: usize,
+        out_len: *mut usize,
+        out_port: *mut u16,
+        out_family: *mut i32,
+    ) -> i32;
     fn js_perry_net_link_local_address(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1250,6 +1279,25 @@ unsafe extern "C" {
         out_port: *mut u16,
         out_family: *mut i32,
     ) -> i32;
+}
+
+/// The addresses for a server's TCP `drop` event without installing a Socket.
+///
+/// # Safety
+/// `event` must be a live link accept completion, before `link_install_accepted`.
+pub unsafe fn accepted_addresses(event: &NetCompletion) -> Option<(Endpoint, Endpoint)> {
+    runtime_call!(
+        {
+            Some((
+                endpoint(event.conn, js_perry_net_accepted_local_address)?,
+                endpoint(event.conn, js_perry_net_accepted_peer_address)?,
+            ))
+        },
+        {
+            let _ = event;
+            None
+        }
+    )
 }
 
 /// Install a link-routed binding's completion sink (no id allocator: the sink

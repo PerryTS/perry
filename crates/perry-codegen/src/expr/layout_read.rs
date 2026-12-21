@@ -683,6 +683,38 @@ pub(crate) fn begin(
     property: &str,
     receiver: Option<RunReceiver>,
 ) -> Option<LayoutRead> {
+    begin_slot(ctx, receiver_bits, property, receiver, true)
+}
+
+/// [`begin`] for a method site, whose value goes straight to the closure
+/// test (`method_site::emit_function_value_call`): the slot's word is the
+/// arm's value as it is. A hole (the key deleted at its slot) needs no
+/// compare of its own there: `TAG_HOLE` is no heap pointer, so the closure
+/// test's band compare sends it to the site's complete call, which reads the
+/// key again from the receiver's prototypes ([`hole_fails_closure_band`]).
+pub(crate) fn begin_method_value(
+    ctx: &mut FnCtx<'_>,
+    receiver_bits: &str,
+    property: &str,
+) -> Option<LayoutRead> {
+    begin_slot(ctx, receiver_bits, property, None, false)
+}
+
+/// `TAG_HOLE` lies outside the heap-pointer band every function-value test
+/// starts with (`bits - RECEIVER_BIAS <u RECEIVER_SPAN`).
+pub(crate) const fn hole_fails_closure_band() -> bool {
+    use crate::expr::receiver_range::{RECEIVER_BIAS, RECEIVER_SPAN};
+    crate::nanbox::TAG_HOLE.wrapping_sub(RECEIVER_BIAS) >= RECEIVER_SPAN
+}
+const _: () = assert!(hole_fails_closure_band());
+
+fn begin_slot(
+    ctx: &mut FnCtx<'_>,
+    receiver_bits: &str,
+    property: &str,
+    receiver: Option<RunReceiver>,
+    hole_is_miss: bool,
+) -> Option<LayoutRead> {
     let (bit, slot) = admitted(ctx, property)?;
     // A key the builtin constructors' bags declare (`prototype`) is read on a
     // function through its bag; the bag is no run receiver.
@@ -693,7 +725,7 @@ pub(crate) fn begin(
     let follow = receiver.and_then(|r| live_run(ctx, r));
     let load_idx = ctx.new_block("l2c.load");
     let hit_idx = ctx.new_block("l2c.hit");
-    let miss_idx = ctx.new_block("l2c.miss");
+    let miss_idx = ctx.new_cold_block("l2c.miss");
     let merge_idx = ctx.new_block("l2c.merge");
     let load_label = ctx.block_label(load_idx);
     let hit_label = ctx.block_label(hit_idx);
@@ -763,8 +795,12 @@ pub(crate) fn begin(
         (header + 8 * slot as u64) as i64,
     );
     let value = blk.load(I64, &value_ptr);
-    let hole = blk.icmp_eq(I64, &value, TAG_HOLE_I64);
-    blk.cond_br(&hole, &miss_label, &hit_label);
+    if hole_is_miss {
+        let hole = blk.icmp_eq(I64, &value, TAG_HOLE_I64);
+        blk.cond_br(&hole, &miss_label, &hit_label);
+    } else {
+        blk.br(&hit_label);
+    }
 
     ctx.current_block = hit_idx;
     let merge_label = ctx.block_label(merge_idx);
@@ -830,7 +866,7 @@ pub(crate) fn begin_global(ctx: &mut FnCtx<'_>, property: &str) -> Option<Layout
     let word_idx = ctx.new_block("l2g.word");
     let load_idx = ctx.new_block("l2g.load");
     let hit_idx = ctx.new_block("l2g.hit");
-    let miss_idx = ctx.new_block("l2g.miss");
+    let miss_idx = ctx.new_cold_block("l2g.miss");
     let merge_idx = ctx.new_block("l2g.merge");
     let word_label = ctx.block_label(word_idx);
     let load_label = ctx.block_label(load_idx);
@@ -908,7 +944,7 @@ pub(crate) fn begin_global_accessor(ctx: &mut FnCtx<'_>, property: &str) -> Opti
     let key_idx = ctx.strings.intern(property);
     let key_handle_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
     let hit_idx = ctx.new_block("gacc.hit");
-    let miss_idx = ctx.new_block("gacc.miss");
+    let miss_idx = ctx.new_cold_block("gacc.miss");
     let merge_idx = ctx.new_block("gacc.merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
@@ -981,7 +1017,7 @@ pub(crate) fn begin_global_unbuilt(ctx: &mut FnCtx<'_>, property: &str) -> Optio
     let position = perry_abi::realm_data_global(property)?;
     crate::expr::note_site("global-unbuilt");
     let hit_idx = ctx.new_block("gunb.hit");
-    let miss_idx = ctx.new_block("gunb.miss");
+    let miss_idx = ctx.new_cold_block("gunb.miss");
     let merge_idx = ctx.new_block("gunb.merge");
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
@@ -1062,7 +1098,7 @@ pub(crate) fn begin_store(
     let follow = receiver.and_then(|r| live_run(ctx, r));
     let load_idx = ctx.new_block("l2s.load");
     let hit_idx = ctx.new_block("l2s.hit");
-    let miss_idx = ctx.new_block("l2s.miss");
+    let miss_idx = ctx.new_cold_block("l2s.miss");
     let merge_idx = ctx.new_block("l2s.merge");
     let load_label = ctx.block_label(load_idx);
     let hit_label = ctx.block_label(hit_idx);
@@ -1804,7 +1840,7 @@ pub(crate) fn begin_family_init_store(
     let word_idx = ctx.new_block("l2i.word");
     let load_idx = ctx.new_block("l2i.load");
     let hit_idx = ctx.new_block("l2i.hit");
-    let miss_idx = ctx.new_block("l2i.miss");
+    let miss_idx = ctx.new_cold_block("l2i.miss");
     let merge_idx = ctx.new_block("l2i.merge");
     let word_label = ctx.block_label(word_idx);
     let load_label = ctx.block_label(load_idx);

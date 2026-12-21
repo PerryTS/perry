@@ -159,18 +159,21 @@ try {
 // PERRY-SKIP: crypto.getCipherInfo — Node prints `[Object: null prototype] { ... }` which Perry won't match
 // try { console.log("getCipherInfo aes-256-cbc:", crypto.getCipherInfo("aes-256-cbc")); } catch (e: any) { console.log("getCipherInfo error:", e.message); }
 
-// getCiphers / getCurves / getHashes — only print length + first 5 joined
+// getCiphers / getCurves / getHashes — Perry lists only what it implements
+// (#16810), so the lengths differ from node's OpenSSL inventory by design.
+// Print names both list, and that the cipher list is sorted.
 try {
   const ciphers = crypto.getCiphers();
-  console.log("getCiphers length:", ciphers.length, "first5:", ciphers.slice(0, 5).join(","));
+  console.log("getCiphers has:", ["aes-128-cbc", "aes-256-gcm", "aes128", "chacha20-poly1305", "id-aes128-wrap"].map((n) => ciphers.includes(n)).join(","));
+  console.log("getCiphers sorted:", ciphers.every((n, i) => i === 0 || ciphers[i - 1] < n));
 } catch (e: any) { console.log("getCiphers error:", e.message); }
 try {
   const curves = crypto.getCurves();
-  console.log("getCurves length:", curves.length, "first5:", curves.slice(0, 5).join(","));
+  console.log("getCurves has:", ["prime256v1", "secp256k1", "secp384r1", "secp521r1"].map((n) => curves.includes(n)).join(","));
 } catch (e: any) { console.log("getCurves error:", e.message); }
 try {
   const hashes = crypto.getHashes();
-  console.log("getHashes length:", hashes.length, "first5:", hashes.slice(0, 5).join(","));
+  console.log("getHashes has:", ["RSA-SHA256", "md5", "sha1", "sha256", "sha512"].map((n) => hashes.includes(n)).join(","));
 } catch (e: any) { console.log("getHashes error:", e.message); }
 
 // HKDF

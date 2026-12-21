@@ -162,6 +162,16 @@ pub(crate) fn cp_errno_number(_code: &str) -> f64 {
     return 0.0;
 }
 
+/// One extra field of a child_process error, in the order Node attaches it: a
+/// value the caller already holds (rooted by the builder from its entry on),
+/// or a string the builder makes right before it stores it, with the error
+/// rooted, so no made string waits across another allocation.
+#[derive(Clone, Copy)]
+pub(crate) enum CpErrField<'a> {
+    Value(f64),
+    Str(&'a str),
+}
+
 /// Build an error-like heap object. `ErrorHeader` rejects dynamic-property
 /// writes, so for the rich shape Node attaches we use a regular object whose
 /// class extends `Error` (so `instanceof Error` / `typeof` still report
@@ -170,13 +180,29 @@ fn cp_make_error_with_class(
     class_id: u32,
     name: &str,
     message: &str,
-    extra: &[(&str, f64)],
+    extra: &[(&str, CpErrField)],
 ) -> f64 {
+    // Every key and string value allocates and may collect: the values the
+    // caller made, the error object and each value are rooted, the object is
+    // read back for every store, and each `Str` extra is made right before
+    // its store.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let extra_values: Vec<_> = extra
+        .iter()
+        .map(|(_, field)| match field {
+            CpErrField::Value(value) => Some(scope.root_nanbox_f64(*value)),
+            CpErrField::Str(_) => None,
+        })
+        .collect();
     crate::object::js_register_class_extends_error(class_id);
-    let obj = crate::object::js_object_alloc(class_id, (extra.len() + 2) as u32);
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(
+        class_id,
+        (extra.len() + 2) as u32,
+    ));
     let set = |key: &str, value: f64| {
+        let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        js_object_set_field_by_name(obj, kp, value);
+        js_object_set_field_by_name(obj.get_raw_mut_ptr(), kp, value.get_nanbox_f64());
     };
     set("name", cp_box_string(name));
     set("message", cp_box_string(message));
@@ -186,20 +212,55 @@ fn cp_make_error_with_class(
     // `name`/`message` are non-enumerable on a Node Error (only the diagnostic
     // props are enumerable), so keep them out of `Object.keys(err)`.
     let attrs = crate::object::PropertyAttrs::new(true, false, true);
-    crate::object::set_property_attrs(obj as usize, "name".to_string(), attrs);
-    crate::object::set_property_attrs(obj as usize, "message".to_string(), attrs);
-    crate::object::set_property_attrs(obj as usize, "constructor".to_string(), attrs);
-    for (k, v) in extra {
-        set(k, *v);
+    for key in ["name", "message", "constructor"] {
+        let addr = obj.get_raw_mut_ptr::<u8>() as usize;
+        crate::object::set_property_attrs(addr, key.to_string(), attrs);
     }
-    cp_box_ptr(obj as *const u8)
+    for ((k, field), value) in extra.iter().zip(&extra_values) {
+        let value = match (field, value) {
+            (CpErrField::Str(text), _) => cp_box_string(text),
+            (CpErrField::Value(_), Some(value)) => value.get_nanbox_f64(),
+            (CpErrField::Value(_), None) => unreachable!("every value extra is rooted"),
+        };
+        set(k, value);
+    }
+    cp_box_ptr(obj.get_raw_mut_ptr::<u8>())
 }
 
-pub(crate) fn cp_make_error(message: &str, extra: &[(&str, f64)]) -> f64 {
+pub(crate) fn cp_make_error(message: &str, extra: &[(&str, CpErrField)]) -> f64 {
     cp_make_error_with_class(crate::error::CLASS_ID_ERROR, "Error", message, extra)
 }
 
-fn cp_make_range_error(message: &str, extra: &[(&str, f64)]) -> f64 {
+/// A launch failure's error, `{errno, code, syscall, path[, spawnargs]}` in
+/// Node's key order. Each value is made right before it is stored, with the
+/// error rooted (`CpErrField::Str`), so no made value waits across another
+/// allocation.
+pub(crate) fn cp_make_launch_error(
+    message: &str,
+    code: &str,
+    syscall: &str,
+    path: &str,
+    spawnargs: Option<&[String]>,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let err = scope.root_nanbox_f64(cp_make_error(
+        message,
+        &[
+            ("errno", CpErrField::Value(cp_errno_number(code))),
+            ("code", CpErrField::Str(code)),
+            ("syscall", CpErrField::Str(syscall)),
+            ("path", CpErrField::Str(path)),
+        ],
+    ));
+    if let Some(args) = spawnargs {
+        let items: Vec<&str> = args.iter().map(String::as_str).collect();
+        let value = cp_box_string_array(&items);
+        cp_set_field(err.get_nanbox_f64(), b"spawnargs", value);
+    }
+    err.get_nanbox_f64()
+}
+
+fn cp_make_range_error(message: &str, extra: &[(&str, CpErrField)]) -> f64 {
     cp_make_error_with_class(
         crate::error::CLASS_ID_RANGE_ERROR,
         "RangeError",
@@ -209,11 +270,15 @@ fn cp_make_range_error(message: &str, extra: &[(&str, f64)]) -> f64 {
 }
 
 pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
+    // Each key and value string allocates: the error object and each value
+    // are rooted across them (see `cp_make_error_with_class`).
+    let scope = crate::gc::RuntimeHandleScope::new();
     crate::object::js_register_class_extends_error(CP_ABORT_ERROR_CLASS_ID);
-    let obj = crate::object::js_object_alloc(CP_ABORT_ERROR_CLASS_ID, 4);
+    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(CP_ABORT_ERROR_CLASS_ID, 4));
     let set = |key: &str, value: f64| {
+        let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        js_object_set_field_by_name(obj, kp, value);
+        js_object_set_field_by_name(obj.get_raw_mut_ptr(), kp, value.get_nanbox_f64());
     };
     set("code", cp_box_string("ABORT_ERR"));
     set("name", cp_box_string("AbortError"));
@@ -222,35 +287,43 @@ pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
         set("cmd", cp_box_string(cmd));
     }
     let hidden = crate::object::PropertyAttrs::new(true, false, true);
-    crate::object::set_property_attrs(obj as usize, "message".to_string(), hidden);
-    cp_box_ptr(obj as *const u8)
+    let addr = obj.get_raw_mut_ptr::<u8>() as usize;
+    crate::object::set_property_attrs(addr, "message".to_string(), hidden);
+    cp_box_ptr(obj.get_raw_mut_ptr::<u8>())
 }
 
 /// `[null, stdout, stderr]` — the Node `output` array shared by spawnSync and
 /// the execSync throw error.
 pub(crate) fn cp_output_array(stdout: f64, stderr: f64) -> f64 {
+    // The array allocates and may collect: both outputs are rooted across it
+    // and pushed from the roots (three slots fit, so the pushes do not grow).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stdout = scope.root_nanbox_f64(stdout);
+    let stderr = scope.root_nanbox_f64(stderr);
     let mut arr = crate::array::js_array_alloc(3);
     arr = crate::array::js_array_push_f64(arr, TAG_NULL_F64);
-    arr = crate::array::js_array_push_f64(arr, stdout);
-    arr = crate::array::js_array_push_f64(arr, stderr);
+    arr = crate::array::js_array_push_f64(arr, stdout.get_nanbox_f64());
+    arr = crate::array::js_array_push_f64(arr, stderr.get_nanbox_f64());
     cp_box_ptr(arr as *const u8)
 }
 
 /// The `(code, signal, killed)` callback-error fields, matching Node: `code` is
 /// the numeric exit code, or the signal name when the child was killed by a
 /// signal (and on spawn failure, the errno string); `signal` is the signal name
-/// or `null`; `killed` is `true` only when terminated by a signal.
-fn cp_error_code_signal(run: &CpRun) -> (f64, f64, f64) {
+/// or `null`; `killed` is `true` only when terminated by a signal. Strings are
+/// made by the error builder, at their store.
+fn cp_error_code_signal(run: &CpRun) -> (CpErrField<'static>, CpErrField<'static>, f64) {
+    use CpErrField::{Str, Value};
     if let Some((errno_code, _)) = run.spawn_error {
-        return (cp_box_string(errno_code), TAG_NULL_F64, TAG_FALSE_F64);
+        return (Str(errno_code), Value(TAG_NULL_F64), TAG_FALSE_F64);
     }
     match (run.code, run.signal) {
         (_, Some(sig)) => {
-            let name = cp_box_string(cp_signal_name(sig));
-            (name, name, TAG_TRUE_F64)
+            let name = cp_signal_name(sig);
+            (Str(name), Str(name), TAG_TRUE_F64)
         }
-        (Some(c), None) => (c as f64, TAG_NULL_F64, TAG_FALSE_F64),
-        (None, None) => (TAG_NULL_F64, TAG_NULL_F64, TAG_FALSE_F64),
+        (Some(c), None) => (Value(c as f64), Value(TAG_NULL_F64), TAG_FALSE_F64),
+        (None, None) => (Value(TAG_NULL_F64), Value(TAG_NULL_F64), TAG_FALSE_F64),
     }
 }
 
@@ -261,19 +334,20 @@ fn cp_error_code_signal(run: &CpRun) -> (f64, f64, f64) {
 /// `path`/message use the file alone, while `.cmd` keeps the display string —
 /// `execFile("x", ["a"])` ENOENT reads `syscall: "spawn x"`, `cmd: "x a"`). #1935.
 fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: &str) -> f64 {
+    use CpErrField::{Str, Value};
     if let Some((errno_code, _)) = run.spawn_error {
         let syscall = format!("spawn {file}");
         let message = format!("{syscall} {errno_code}");
         return cp_make_error(
             &message,
             &[
-                ("code", cp_box_string(errno_code)),
-                ("errno", cp_errno_number(errno_code)),
-                ("syscall", cp_box_string(&syscall)),
-                ("path", cp_box_string(file)),
-                ("cmd", cp_box_string(cmd)),
-                ("killed", TAG_FALSE_F64),
-                ("signal", TAG_NULL_F64),
+                ("code", Str(errno_code)),
+                ("errno", Value(cp_errno_number(errno_code))),
+                ("syscall", Str(&syscall)),
+                ("path", Str(file)),
+                ("cmd", Str(cmd)),
+                ("killed", Value(TAG_FALSE_F64)),
+                ("signal", Value(TAG_NULL_F64)),
             ],
         );
     }
@@ -289,8 +363,8 @@ fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: 
                 return cp_make_range_error(
                     &message,
                     &[
-                        ("code", cp_box_string("ERR_CHILD_PROCESS_STDIO_MAXBUFFER")),
-                        ("cmd", cp_box_string(cmd)),
+                        ("code", Str("ERR_CHILD_PROCESS_STDIO_MAXBUFFER")),
+                        ("cmd", Str(cmd)),
                     ],
                 );
             }
@@ -303,10 +377,10 @@ fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: 
                 return cp_make_error(
                     &message,
                     &[
-                        ("code", TAG_NULL_F64),
-                        ("killed", TAG_TRUE_F64),
-                        ("signal", cp_box_string(signal)),
-                        ("cmd", cp_box_string(cmd)),
+                        ("code", Value(TAG_NULL_F64)),
+                        ("killed", Value(TAG_TRUE_F64)),
+                        ("signal", Str(signal)),
+                        ("cmd", Str(cmd)),
                     ],
                 );
             }
@@ -322,9 +396,9 @@ fn cp_exec_callback_error(run: &CpRun, options: &CpRunOptions, cmd: &str, file: 
         &message,
         &[
             ("code", code),
-            ("killed", killed),
+            ("killed", Value(killed)),
             ("signal", signal),
-            ("cmd", cp_box_string(cmd)),
+            ("cmd", Str(cmd)),
         ],
     )
 }
@@ -358,33 +432,46 @@ pub(crate) fn cp_exec_callback_args(
     file: &str,
     mode: &CpOutput,
 ) -> Result<(f64, f64, f64), StringTooLong> {
+    // Each output and the error allocate and may collect: the outputs are
+    // rooted as they are made and read back after the error is built.
+    let scope = crate::gc::RuntimeHandleScope::new();
     let (stdout_bytes, stderr_bytes) = cp_exec_callback_output_bytes(run, options);
-    let stdout_box = cp_try_box_output(stdout_bytes, mode)?;
-    let stderr_box = cp_try_box_output(stderr_bytes, mode)?;
+    let stdout_box = scope.root_nanbox_f64(cp_try_box_output(stdout_bytes, mode)?);
+    let stderr_box = scope.root_nanbox_f64(cp_try_box_output(stderr_bytes, mode)?);
     let err_val = if run.success() {
         TAG_NULL_F64
     } else {
         cp_exec_callback_error(run, options, cmd, file)
     };
-    Ok((err_val, stdout_box, stderr_box))
+    Ok((err_val, stdout_box.get_nanbox_f64(), stderr_box.get_nanbox_f64()))
 }
 
 /// The error Node throws from a failed execSync/execFileSync — carries
 /// `status`/`signal`/`pid`/`output`/`stdout`/`stderr`/`cmd`. #1938.
 pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) -> f64 {
+    use CpErrField::{Str, Value};
+    // The output array and the error allocate and may collect: both outputs
+    // are rooted from entry and the array as it is made; the signal and code
+    // strings are made by the error builder at their stores.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stdout = scope.root_nanbox_f64(stdout);
+    let stderr = scope.root_nanbox_f64(stderr);
     let status = match run.code {
         Some(c) => c as f64,
         None => TAG_NULL_F64,
     };
     let signal = match run.signal {
-        Some(s) => cp_box_string(cp_signal_name(s)),
-        None => TAG_NULL_F64,
+        Some(s) => Str(cp_signal_name(s)),
+        None => Value(TAG_NULL_F64),
     };
     let pid = match run.pid {
         Some(p) => p as f64,
         None => TAG_NULL_F64,
     };
-    let output = cp_output_array(stdout, stderr);
+    let output = scope.root_nanbox_f64(cp_output_array(
+        stdout.get_nanbox_f64(),
+        stderr.get_nanbox_f64(),
+    ));
     if let Some(run_error) = run.run_error {
         let code = run_error.code();
         let syscall = format!("spawnSync {cmd}");
@@ -392,15 +479,15 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) ->
         let err = cp_make_error(
             &message,
             &[
-                ("code", cp_box_string(code)),
-                ("errno", cp_errno_number(code)),
-                ("syscall", cp_box_string(&syscall)),
-                ("status", status),
+                ("code", Str(code)),
+                ("errno", Value(cp_errno_number(code))),
+                ("syscall", Str(&syscall)),
+                ("status", Value(status)),
                 ("signal", signal),
-                ("output", output),
-                ("pid", pid),
-                ("stdout", stdout),
-                ("stderr", stderr),
+                ("output", Value(output.get_nanbox_f64())),
+                ("pid", Value(pid)),
+                ("stdout", Value(stdout.get_nanbox_f64())),
+                ("stderr", Value(stderr.get_nanbox_f64())),
             ],
         );
         return err;
@@ -415,15 +502,15 @@ pub(crate) fn cp_sync_error(run: &CpRun, cmd: &str, stdout: f64, stderr: f64) ->
     // Field order matches Node's insertion order (status, signal, output, pid,
     // stdout, stderr) so `Object.keys(err)` is byte-identical.
     let mut fields = vec![
-        ("status", status),
+        ("status", Value(status)),
         ("signal", signal),
-        ("output", output),
-        ("pid", pid),
-        ("stdout", stdout),
-        ("stderr", stderr),
+        ("output", Value(output.get_nanbox_f64())),
+        ("pid", Value(pid)),
+        ("stdout", Value(stdout.get_nanbox_f64())),
+        ("stderr", Value(stderr.get_nanbox_f64())),
     ];
     if let Some((code, _)) = &run.spawn_error {
-        fields.push(("code", cp_box_string(code)));
+        fields.push(("code", Str(code)));
     }
     cp_make_error(&message, &fields)
 }

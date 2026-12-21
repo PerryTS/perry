@@ -42,7 +42,9 @@ impl<'a> Gen<'a> {
                 self.equality_demand(left, right, l, r);
                 match self.typeof_decided_value(op, left, right, lo.or(ro)) {
                     Some(b) => b,
-                    None => self.prim_node(prim::BOOL),
+                    None => self
+                        .prim_eq_value(op, left, right, l, r)
+                        .unwrap_or_else(|| self.strict_presence(op, l, r)),
                 }
             }
             // `==` / `!=` (IsLooselyEqual): ToPrimitive on an object
@@ -73,6 +75,95 @@ impl<'a> Gen<'a> {
                 ),
             ),
         }
+    }
+
+    /// R-EQ-PRESENCE. IsStrictlyEqual (ECMA-262 7.2.15) can only
+    /// return true for two values of the same type. In particular both
+    /// are nullish or neither is. Admit inequality in either case. The
+    /// two gates per case see late additions on either operand, including
+    /// markers and top. No identity or coercion rule is changed.
+    fn strict_presence(&mut self, op: &CompareOp, l: NodeId, r: NodeId) -> NodeId {
+        if !matches!(op, CompareOp::Eq | CompareOp::Ne) {
+            return self.prim_node(prim::BOOL);
+        }
+        let (yes, no) = match op {
+            CompareOp::Eq => (prim::TRUE, prim::FALSE),
+            _ => (prim::FALSE, prim::TRUE),
+        };
+        let out = self.tmp("strict-presence");
+        self.m.add_prim(out, no);
+        let equal = self.prim_node(yes);
+        for test in [guard::NULLISH, guard::NOT_NULLISH] {
+            if self.m.eq_presence_sabotage && test == guard::NOT_NULLISH {
+                continue;
+            }
+            let pass = self.tmp("strict-presence-left");
+            self.m.cons(
+                l,
+                Cons::Guard {
+                    test,
+                    from: equal,
+                    dst: pass,
+                },
+            );
+            self.m.cons(
+                r,
+                Cons::Guard {
+                    test,
+                    from: pass,
+                    dst: out,
+                },
+            );
+        }
+        out
+    }
+
+    /// Rule R-PRIM-EQ: `x === lit` / `x !== lit` (either order) with
+    /// `lit` a String, Boolean, `null` or `undefined` literal: the Boolean
+    /// is decided by the values of `x` (`Cons::PrimEqual`). `None`: another
+    /// compare (a Number or BigInt literal, two non-literals, two
+    /// literals), handled by the strict presence test when applicable.
+    fn prim_eq_value(
+        &mut self,
+        op: &CompareOp,
+        left: &Expr,
+        right: &Expr,
+        l: NodeId,
+        r: NodeId,
+    ) -> Option<NodeId> {
+        use crate::model::prim_lit;
+        if !matches!(op, CompareOp::Eq | CompareOp::Ne) {
+            return None;
+        }
+        let is_lit = |e: &Expr| {
+            matches!(
+                e,
+                Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::String(_)
+            )
+        };
+        let (x, lit) = match (is_lit(left), is_lit(right)) {
+            (false, true) => (l, right),
+            (true, false) => (r, left),
+            _ => return None,
+        };
+        let lit = match lit {
+            Expr::Undefined => prim_lit::UNDEF,
+            Expr::Null => prim_lit::NULL,
+            Expr::Bool(true) => prim_lit::TRUE,
+            Expr::Bool(false) => prim_lit::FALSE,
+            Expr::String(s) => prim_lit::STR0 + self.m.str_const_atom(s)?,
+            _ => return None,
+        };
+        let out = self.tmp("primeq");
+        self.m.cons(
+            x,
+            Cons::PrimEqual {
+                lit,
+                ne: matches!(op, CompareOp::Ne),
+                dst: out,
+            },
+        );
+        Some(out)
     }
 
     /// `prim_op` with ToPrimitive whose operands are also compared by

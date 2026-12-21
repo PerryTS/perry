@@ -17,11 +17,9 @@
 //!   chokidar / `tsc --watch` style consumer opens one `fs.watch` per
 //!   directory — thousands of them. One instance per watcher would fail
 //!   with EMFILE at the 129th directory.
-//! * **Recursive watchers get their own instance.** notify keys its per-path
-//!   bookkeeping (inotify's wd map, FSEvents' `recursive_info`) by path, so a
-//!   recursive root and a non-recursive watch of one of its subdirectories on
-//!   the SAME instance would overwrite each other's mode and, on unwatch,
-//!   remove each other's descriptors. Separate instances have separate maps.
+//! * **Recursive watchers get their own instance.** notify holds one watch per
+//!   path and a second one replaces its mode, so a recursive and a
+//!   non-recursive watch of the same root cannot share an instance.
 //!
 //! Every event carries its [`Source`], so the router only offers a shared
 //! instance's events to shared watchers (root == path, or root == parent) and
@@ -385,6 +383,11 @@ pub(super) fn drain_queue() -> Vec<RawEvent> {
     QUEUE.with(|queue| queue.drain())
 }
 
+#[cfg(unix)]
+const ENOSPC_CODE: i32 = libc::ENOSPC;
+#[cfg(not(unix))]
+const ENOSPC_CODE: i32 = 28;
+
 // ============================================================================
 // Native instances — `notify` everywhere but macOS (see `watch_fsevents`).
 // ============================================================================
@@ -425,10 +428,6 @@ mod native {
     const ENOENT_CODE: i32 = libc::ENOENT;
     #[cfg(not(unix))]
     const ENOENT_CODE: i32 = 2;
-    #[cfg(unix)]
-    const ENOSPC_CODE: i32 = libc::ENOSPC;
-    #[cfg(not(unix))]
-    const ENOSPC_CODE: i32 = 28;
 
     fn errno_error(code: i32) -> WatchError {
         WatchError {
@@ -438,7 +437,7 @@ mod native {
     }
 
     pub(super) fn watch_error_from_notify(error: notify::Error) -> (Vec<PathBuf>, WatchError) {
-        let notify::Error { kind, paths } = error;
+        let notify::Error { kind, paths, .. } = error;
         let error = match kind {
             notify::ErrorKind::Io(err) => WatchError::from_io(&err),
             notify::ErrorKind::PathNotFound => errno_error(ENOENT_CODE),
@@ -448,6 +447,7 @@ mod native {
             notify::ErrorKind::InvalidConfig(_) => {
                 WatchError::generic("invalid watcher configuration")
             }
+            kind => WatchError::generic(notify::Error::new(kind).to_string()),
         };
         (paths, error)
     }
@@ -687,6 +687,14 @@ pub(super) fn error_concerns_root(root: &Path, paths: &[PathBuf]) -> bool {
         || paths
             .iter()
             .any(|path| path == root || path.parent() == Some(root))
+}
+
+/// Whether an own-instance error concerns its recursive watcher rooted at
+/// `root`. notify reports every descendant its walk could not watch (an
+/// unreadable directory, a symlink loop) and keeps covering the rest of the
+/// tree; only the OS watch limit (`ENOSPC`) ends the walk.
+pub(super) fn error_concerns_own_root(root: &Path, paths: &[PathBuf], error: &WatchError) -> bool {
+    paths.is_empty() || error.errno == Some(ENOSPC_CODE) || paths.iter().any(|path| path == root)
 }
 
 // ============================================================================
@@ -942,6 +950,21 @@ mod tests {
             root,
             &[PathBuf::from("/w/elsewhere/x")]
         ));
+    }
+
+    #[test]
+    fn a_descendant_the_walk_skipped_does_not_fail_its_recursive_watcher() {
+        let root = Path::new("/w/root");
+        let child = [PathBuf::from("/w/root/link")];
+        let skipped = WatchError::generic("symbolic link loop");
+        assert!(!error_concerns_own_root(root, &child, &skipped));
+        assert!(error_concerns_own_root(root, &[root.into()], &skipped));
+        assert!(error_concerns_own_root(root, &[], &skipped));
+        let limit = WatchError {
+            errno: Some(ENOSPC_CODE),
+            message: String::new(),
+        };
+        assert!(error_concerns_own_root(root, &child, &limit));
     }
 
     #[test]

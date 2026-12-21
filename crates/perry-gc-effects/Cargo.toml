@@ -26,12 +26,13 @@ name = "profile"
 required-features = ["analyzer"]
 
 # The analyzer (archive reader, call graph, rules) is the default. Without it
-# the crate is the sidecar format alone: the archive key, the table rows and
+# the crate provides call-site CFI, the archive key, the table rows and
 # their parser, which perry reads at compile time (perry never links the analyzer).
 [features]
 default = ["analyzer"]
 analyzer = [
     "dep:clap",
+    "dep:tempfile",
     "dep:perry-abi",
     "dep:rustc-demangle",
     "dep:perry-perex",
@@ -46,6 +47,9 @@ analyzer = [
 
 [dependencies]
 anyhow.workspace = true
+gimli = { version = "0.34", default-features = false, features = ["read"] }
+iced-x86 = { version = "1.22", default-features = false, features = ["std", "decoder"] }
+tempfile = { workspace = true, optional = true }
 perry-abi = { workspace = true, optional = true }
 sha2 = "0.11"
 clap = { workspace = true, optional = true }

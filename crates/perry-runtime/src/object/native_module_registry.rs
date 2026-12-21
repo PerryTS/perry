@@ -212,6 +212,10 @@ pub extern "C" fn js_nm_install_console() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_crypto() {
     super::native_module::constant_getters::crypto();
+    nm_register_ctor(
+        NmBucket::Crypto,
+        super::native_module_dispatch::nm_ctor_crypto,
+    );
     js_nm_install_stream();
     nm_register_attach(
         NmBucket::Crypto,
@@ -237,6 +241,7 @@ pub extern "C" fn js_nm_install_dgram() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_nm_install_dns() {
     super::native_module::constant_getters::dns();
+    nm_register_attach(NmBucket::Dns, crate::dns::resolver::attach);
     NM_DISPATCH_REGISTRY[NmBucket::Dns as usize].store(
         nm_dispatch_dns as NmDispatchFn as *mut (),
         Ordering::Relaxed,

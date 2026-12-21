@@ -2,9 +2,10 @@ use super::*;
 // `js_nanbox_string` is re-exported from the parent only when the regex engine
 // is on (it's part of the gated engine `use` cluster). The string-replacement
 // helpers below are always compiled, so import it directly here.
+use crate::string::wtf8::{match_positions, Wtf8Str};
 use crate::value::js_nanbox_string;
 
-pub(super) unsafe fn call_replace_callback(callback: f64, args: &[f64]) -> String {
+pub(super) unsafe fn call_replace_callback(callback: f64, args: &[f64]) -> Vec<u8> {
     let ret = crate::closure::native_call_value_this(
         callback,
         crate::closure::plain_call_receiver(),
@@ -19,9 +20,9 @@ pub(super) unsafe fn call_replace_callback(callback: f64, args: &[f64]) -> Strin
     crate::builtins::reject_symbol_to_string(ret);
     let ptr = crate::builtins::js_string_coerce(ret) as *const StringHeader;
     if is_valid_ptr(ptr) {
-        string_as_str(ptr).to_string()
+        string_as_bytes(ptr).to_vec()
     } else {
-        String::new()
+        Vec::new()
     }
 }
 
@@ -124,19 +125,20 @@ pub(super) fn copy_replace_source(s: *const StringHeader) -> *mut StringHeader {
 
 /// Invoke a string-pattern replacer callback with `(matched, offset, whole)`.
 ///
-/// `matched` must be an OWNED (or static) Rust string — never a slice of a GC
+/// `matched` must be OWNED (or static) bytes — never a slice of a GC
 /// heap string, because boxing it below allocates and an alloc-point minor
 /// can be MOVING under the evacuation policy. The subject travels as a rooted
 /// handle and is NaN-boxed directly (same string value, CURRENT address) —
 /// no per-call copy, and no borrow of the heap string crosses user code.
 unsafe fn call_string_replace_callback(
     callback: f64,
-    matched: &str,
+    matched: &[u8],
     offset: usize,
     whole_handle: &crate::gc::RuntimeHandle<'_>,
-) -> String {
+) -> Vec<u8> {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let matched_value = js_nanbox_string(js_string_from_str(matched) as i64);
+    let matched_value =
+        js_nanbox_string(crate::string::js_string_from_builder_bytes(matched) as i64);
     let matched_handle = scope.root_nanbox_f64(matched_value);
     let args = [
         matched_handle.get_nanbox_f64(),
@@ -151,9 +153,9 @@ unsafe fn call_string_replace_callback(
 /// GC discipline: the replacer callback is user
 /// code — it can allocate and trigger a minor GC that sweeps the subject
 /// (bare Rust locals are invisible without a conservative stack scan) or
-/// moves it. The subject is rooted in a `RuntimeHandleScope` and the `&str`
+/// moves it. The subject is rooted in a `RuntimeHandleScope` and its byte
 /// view is re-derived from the rooted handle after every callback; the
-/// pattern is copied to an owned Rust string up front.
+/// pattern is copied to owned bytes up front.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_string_fn(
     s: *const StringHeader,
@@ -169,43 +171,44 @@ pub extern "C" fn js_string_replace_string_fn(
     // Root the callback too: a GC it triggers can relocate its own closure
     // header, and the raw `f64` parameter would keep the pre-move address.
     let callback_handle = scope.root_nanbox_f64(callback);
-    let cur_str = || string_as_str(s_handle.get_raw_const_ptr::<StringHeader>());
-    let pattern_str: String = if is_valid_ptr(pattern) {
-        string_as_str(pattern).to_string()
+    let cur_text = || unsafe { Wtf8Str::from_header(s_handle.get_raw_const_ptr()) };
+    let cur_bytes = || cur_text().bytes();
+    let pattern_bytes: Vec<u8> = if is_valid_ptr(pattern) {
+        string_as_bytes(pattern).to_vec()
     } else {
-        String::new()
+        Vec::new()
     };
 
     unsafe {
-        if pattern_str.is_empty() {
+        if pattern_bytes.is_empty() {
             let replacement =
-                call_string_replace_callback(callback_handle.get_nanbox_f64(), "", 0, &s_handle);
-            let source = cur_str().as_bytes();
+                call_string_replace_callback(callback_handle.get_nanbox_f64(), b"", 0, &s_handle);
+            let source = cur_bytes();
             let mut result = Vec::with_capacity(replacement.len() + source.len());
-            result.extend_from_slice(replacement.as_bytes());
+            result.extend_from_slice(&replacement);
             result.extend_from_slice(source);
             return finish_replace_bytes(&result);
         }
 
-        let str_data = cur_str();
-        let Some(byte_idx) = str_data.find(pattern_str.as_str()) else {
+        let str_data = cur_bytes();
+        let Some(byte_idx) = match_positions(cur_text(), &pattern_bytes).next() else {
             return s_handle
                 .with_const_ptr(|s_now: *const StringHeader| copy_replace_source(s_now));
         };
-        let char_offset = super::utf16::byte_index_to_utf16_index(str_data, byte_idx);
+        let char_offset = crate::string::compute_utf16_len_wtf8(&str_data[..byte_idx]) as usize;
         let replacement = call_string_replace_callback(
             callback_handle.get_nanbox_f64(),
-            &pattern_str,
+            &pattern_bytes,
             char_offset,
             &s_handle,
         );
         // Re-derive the subject: the callback may have moved it.
-        let str_data = cur_str();
-        let mut result = String::with_capacity(str_data.len() + replacement.len());
-        result.push_str(&str_data[..byte_idx]);
-        result.push_str(&replacement);
-        result.push_str(&str_data[byte_idx + pattern_str.len()..]);
-        finish_replace_bytes(result.as_bytes())
+        let str_data = cur_bytes();
+        let mut result = Vec::with_capacity(str_data.len() + replacement.len());
+        result.extend_from_slice(&str_data[..byte_idx]);
+        result.extend_from_slice(&replacement);
+        result.extend_from_slice(&str_data[byte_idx + pattern_bytes.len()..]);
+        finish_replace_bytes(&result)
     }
 }
 
@@ -230,55 +233,51 @@ pub extern "C" fn js_string_replace_all_string_fn(
     // header, and the raw `f64` parameter would keep the pre-move address
     // for every call after the first.
     let callback_handle = scope.root_nanbox_f64(callback);
-    let cur_str = || string_as_str(s_handle.get_raw_const_ptr::<StringHeader>());
-    let pattern_str: String = if is_valid_ptr(pattern) {
-        string_as_str(pattern).to_string()
+    let cur_text = || unsafe { Wtf8Str::from_header(s_handle.get_raw_const_ptr()) };
+    let cur_bytes = || cur_text().bytes();
+    let pattern_bytes: Vec<u8> = if is_valid_ptr(pattern) {
+        string_as_bytes(pattern).to_vec()
     } else {
-        String::new()
+        Vec::new()
     };
 
     unsafe {
-        if pattern_str.is_empty() {
+        if pattern_bytes.is_empty() {
             // Owned byte/unit snapshot: callbacks may move the subject, and JS
             // empty-pattern matches occur at UTF-16 (not Unicode scalar)
             // boundaries, including between an astral surrogate pair.
-            let source = cur_str().as_bytes().to_vec();
+            let source = cur_bytes().to_vec();
             let units = snapshot_utf16_units(&source);
             let mut result = Vec::with_capacity(source.len());
-            result.extend_from_slice(
-                call_string_replace_callback(callback_handle.get_nanbox_f64(), "", 0, &s_handle)
-                    .as_bytes(),
-            );
+            result.extend_from_slice(&call_string_replace_callback(
+                callback_handle.get_nanbox_f64(),
+                b"",
+                0,
+                &s_handle,
+            ));
             for (index, unit) in units.iter().enumerate() {
                 append_utf16_units(&mut result, &source, std::slice::from_ref(unit));
-                result.extend_from_slice(
-                    call_string_replace_callback(
-                        callback_handle.get_nanbox_f64(),
-                        "",
-                        index + 1,
-                        &s_handle,
-                    )
-                    .as_bytes(),
-                );
+                result.extend_from_slice(&call_string_replace_callback(
+                    callback_handle.get_nanbox_f64(),
+                    b"",
+                    index + 1,
+                    &s_handle,
+                ));
             }
             return finish_replace_bytes(&result);
         }
 
-        // Precompute every match position (byte index + char offset) before
-        // the first callback runs.
+        // Precompute every match position (byte index + UTF-16 offset, the
+        // JS string index a callback receives) before the first callback runs.
         let matches: Vec<(usize, usize)> = {
-            let str_data = cur_str();
+            let str_data = cur_bytes();
             let mut char_pos = 0usize;
             let mut last_byte = 0usize;
-            str_data
-                .match_indices(pattern_str.as_str())
-                .map(|(byte_idx, _)| {
-                    // Advance in UTF-16 code units — the offset handed to a
-                    // `String.prototype.replace` callback is a JS string index.
-                    char_pos += str_data[last_byte..byte_idx]
-                        .chars()
-                        .map(char::len_utf16)
-                        .sum::<usize>();
+            match_positions(cur_text(), &pattern_bytes)
+                .map(|byte_idx| {
+                    char_pos +=
+                        crate::string::compute_utf16_len_wtf8(&str_data[last_byte..byte_idx])
+                            as usize;
                     last_byte = byte_idx;
                     (byte_idx, char_pos)
                 })
@@ -288,22 +287,22 @@ pub extern "C" fn js_string_replace_all_string_fn(
             return s_handle
                 .with_const_ptr(|s_now: *const StringHeader| copy_replace_source(s_now));
         }
-        let mut result = String::new();
+        let mut result = Vec::new();
         let mut last_end = 0usize;
         for (byte_idx, char_offset) in matches {
             // Between-match text is re-sliced from the CURRENT subject
             // address (the previous callback may have moved it).
-            result.push_str(&cur_str()[last_end..byte_idx]);
-            result.push_str(&call_string_replace_callback(
+            result.extend_from_slice(&cur_bytes()[last_end..byte_idx]);
+            result.extend_from_slice(&call_string_replace_callback(
                 callback_handle.get_nanbox_f64(),
-                &pattern_str,
+                &pattern_bytes,
                 char_offset,
                 &s_handle,
             ));
-            last_end = byte_idx + pattern_str.len();
+            last_end = byte_idx + pattern_bytes.len();
         }
-        result.push_str(&cur_str()[last_end..]);
-        finish_replace_bytes(result.as_bytes())
+        result.extend_from_slice(&cur_bytes()[last_end..]);
+        finish_replace_bytes(&result)
     }
 }
 
@@ -314,40 +313,51 @@ pub extern "C" fn js_string_replace_all_string_fn(
 /// `$<name>` are left verbatim. A `$` not starting a recognised escape is also
 /// left verbatim.
 fn expand_string_pattern_replacement(
-    repl: &str,
-    full: &str,
+    repl: &[u8],
+    full: &[u8],
     match_start: usize,
-    matched: &str,
-) -> String {
-    let mut out = String::with_capacity(repl.len());
-    let mut chars = repl.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '$' {
-            out.push(c);
+    matched: &[u8],
+    out: &mut Vec<u8>,
+) {
+    if !repl.contains(&b'$') {
+        out.extend_from_slice(repl);
+        return;
+    }
+    let mut i = 0usize;
+    while i < repl.len() {
+        if repl[i] != b'$' || i + 1 == repl.len() {
+            out.push(repl[i]);
+            i += 1;
             continue;
         }
-        match chars.peek() {
-            Some('$') => {
-                out.push('$');
-                chars.next();
-            }
-            Some('&') => {
-                out.push_str(matched);
-                chars.next();
-            }
-            Some('`') => {
-                out.push_str(&full[..match_start]);
-                chars.next();
-            }
-            Some('\'') => {
-                out.push_str(&full[match_start + matched.len()..]);
-                chars.next();
-            }
+        match repl[i + 1] {
+            b'$' => out.push(b'$'),
+            b'&' => out.extend_from_slice(matched),
+            b'`' => out.extend_from_slice(&full[..match_start]),
+            b'\'' => out.extend_from_slice(&full[match_start + matched.len()..]),
             // `$` followed by anything else (incl. a digit, since a string
             // pattern has no captures) stays literal.
-            _ => out.push('$'),
+            _ => {
+                out.push(b'$');
+                i += 1;
+                continue;
+            }
         }
+        i += 2;
     }
+}
+
+/// Replace the first `limit` occurrences of `pattern` in `text`.
+fn replace_string_pattern(text: Wtf8Str<'_>, pattern: &[u8], repl: &[u8], limit: usize) -> Vec<u8> {
+    let source = text.bytes();
+    let mut out = Vec::with_capacity(source.len());
+    let mut last = 0usize;
+    for pos in match_positions(text, pattern).take(limit) {
+        out.extend_from_slice(&source[last..pos]);
+        expand_string_pattern_replacement(repl, source, pos, pattern, &mut out);
+        last = pos + pattern.len();
+    }
+    out.extend_from_slice(&source[last..]);
     out
 }
 
@@ -363,45 +373,30 @@ pub extern "C" fn js_string_replace_string(
         return js_string_from_str("");
     }
 
-    let str_data = string_as_str(s);
-    let pattern_str = if is_valid_ptr(pattern) {
-        string_as_str(pattern)
+    let text = unsafe { Wtf8Str::from_header(s) };
+    let pattern_bytes: &[u8] = if is_valid_ptr(pattern) {
+        string_as_bytes(pattern)
     } else {
-        ""
+        b""
     };
-    let repl_str = if is_valid_ptr(replacement) {
-        string_as_str(replacement)
+    let repl_bytes: &[u8] = if is_valid_ptr(replacement) {
+        string_as_bytes(replacement)
     } else {
-        "undefined"
+        b"undefined"
     };
 
-    if pattern_str.is_empty() {
-        let source = str_data.as_bytes();
+    if pattern_bytes.is_empty() {
+        let source = text.bytes();
         let units = snapshot_utf16_units(source);
-        let mut result = Vec::with_capacity(source.len().saturating_add(repl_str.len()));
-        append_empty_pattern_replacement(&mut result, repl_str.as_bytes(), source, &units, 0);
+        let mut result = Vec::with_capacity(source.len().saturating_add(repl_bytes.len()));
+        append_empty_pattern_replacement(&mut result, repl_bytes, source, &units, 0);
         append_utf16_units(&mut result, source, &units);
         return finish_replace_bytes(&result);
     }
 
     // String.replace with a string pattern only replaces the first occurrence.
-    // Fast path: a replacement with no `$` needs no substitution.
-    if !repl_str.contains('$') {
-        let result = str_data.replacen(pattern_str, repl_str, 1);
-        return finish_replace_bytes(result.as_bytes());
-    }
-    let result = match str_data.find(pattern_str) {
-        Some(pos) => {
-            let expanded = expand_string_pattern_replacement(repl_str, str_data, pos, pattern_str);
-            let mut out = String::with_capacity(str_data.len() + expanded.len());
-            out.push_str(&str_data[..pos]);
-            out.push_str(&expanded);
-            out.push_str(&str_data[pos + pattern_str.len()..]);
-            out
-        }
-        None => str_data.to_string(),
-    };
-    finish_replace_bytes(result.as_bytes())
+    let result = replace_string_pattern(text, pattern_bytes, repl_bytes, 1);
+    finish_replace_bytes(&result)
 }
 
 /// Replace ALL occurrences with a simple string pattern (not regex)
@@ -416,35 +411,29 @@ pub extern "C" fn js_string_replace_all_string(
         return js_string_from_str("");
     }
 
-    let str_data = string_as_str(s);
-    let pattern_str = if is_valid_ptr(pattern) {
-        string_as_str(pattern)
+    let text = unsafe { Wtf8Str::from_header(s) };
+    let pattern_bytes: &[u8] = if is_valid_ptr(pattern) {
+        string_as_bytes(pattern)
     } else {
-        ""
+        b""
     };
-    let repl_str = if is_valid_ptr(replacement) {
-        string_as_str(replacement)
+    let repl_bytes: &[u8] = if is_valid_ptr(replacement) {
+        string_as_bytes(replacement)
     } else {
-        "undefined"
+        b"undefined"
     };
 
-    if pattern_str.is_empty() {
-        let source = str_data.as_bytes();
+    if pattern_bytes.is_empty() {
+        let source = text.bytes();
         let units = snapshot_utf16_units(source);
         let insertion_count = units.len().saturating_add(1);
         let mut result = Vec::with_capacity(
             source
                 .len()
-                .saturating_add(repl_str.len().saturating_mul(insertion_count)),
+                .saturating_add(repl_bytes.len().saturating_mul(insertion_count)),
         );
         for position in 0..=units.len() {
-            append_empty_pattern_replacement(
-                &mut result,
-                repl_str.as_bytes(),
-                source,
-                &units,
-                position,
-            );
+            append_empty_pattern_replacement(&mut result, repl_bytes, source, &units, position);
             if position < units.len() {
                 append_utf16_units(&mut result, source, std::slice::from_ref(&units[position]));
             }
@@ -452,22 +441,8 @@ pub extern "C" fn js_string_replace_all_string(
         return finish_replace_bytes(&result);
     }
 
-    // Fast path: a replacement with no `$` needs no substitution.
-    if !repl_str.contains('$') {
-        let result = str_data.replace(pattern_str, repl_str);
-        return finish_replace_bytes(result.as_bytes());
-    }
-    let mut result = String::with_capacity(str_data.len());
-    let mut last = 0;
-    for (pos, m) in str_data.match_indices(pattern_str) {
-        result.push_str(&str_data[last..pos]);
-        result.push_str(&expand_string_pattern_replacement(
-            repl_str, str_data, pos, m,
-        ));
-        last = pos + m.len();
-    }
-    result.push_str(&str_data[last..]);
-    finish_replace_bytes(result.as_bytes())
+    let result = replace_string_pattern(text, pattern_bytes, repl_bytes, usize::MAX);
+    finish_replace_bytes(&result)
 }
 
 /// `replaceValue` whose function-ness is only knowable at RUNTIME (a closure

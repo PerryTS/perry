@@ -437,6 +437,7 @@ pub(crate) fn emit_key_list_cell(
         name,
         &ArrayCell {
             exported: true,
+            coalesced: false,
             shared: true,
             reserved: perry_abi::GC_LAYOUT_SIDE_MASK | perry_abi::GC_LAYOUT_ALL_POINTERS,
             length: count,
@@ -459,6 +460,27 @@ pub(crate) fn emit_layout_key_list(
     name: &str,
     keys: &[(String, u64, u8, u32)],
     owner: &str,
+) -> String {
+    emit_layout_key_list_in(llmod, name, keys, owner, false)
+}
+
+/// [`emit_layout_key_list`] of a coalesced descriptor (one definition per
+/// program): the list is coalesced under its own name as well.
+pub(crate) fn emit_coalesced_layout_key_list(
+    llmod: &mut LlModule,
+    name: &str,
+    keys: &[(String, u64, u8, u32)],
+    owner: &str,
+) -> String {
+    emit_layout_key_list_in(llmod, name, keys, owner, true)
+}
+
+fn emit_layout_key_list_in(
+    llmod: &mut LlModule,
+    name: &str,
+    keys: &[(String, u64, u8, u32)],
+    owner: &str,
+    coalesced: bool,
 ) -> String {
     if keys.is_empty() {
         return "null".into();
@@ -497,7 +519,7 @@ pub(crate) fn emit_layout_key_list(
         .collect::<Vec<_>>();
     // Existing descriptor births perform their target's fixups before linking
     // the list. Realm emission consumes the returned fixups for its tag walk.
-    emit_image_key_list(llmod, name, &entries, Some(owner)).0
+    emit_image_key_list_in(llmod, name, &entries, Some(owner), coalesced).0
 }
 
 /// One canonical key, with its actual image value. A symbol key names its
@@ -518,6 +540,16 @@ pub(crate) fn emit_image_key_list(
     name: &str,
     keys: &[ImageKeySlot],
     owner: Option<&str>,
+) -> (String, Vec<TagFixup>) {
+    emit_image_key_list_in(llmod, name, keys, owner, false)
+}
+
+fn emit_image_key_list_in(
+    llmod: &mut LlModule,
+    name: &str,
+    keys: &[ImageKeySlot],
+    owner: Option<&str>,
+    coalesced: bool,
 ) -> (String, Vec<TagFixup>) {
     if keys.is_empty() {
         return ("null".into(), Vec::new());
@@ -550,6 +582,7 @@ pub(crate) fn emit_image_key_list(
             words.len(),
             perry_abi::GC_LAYOUT_POINTER_FREE,
             owner,
+            coalesced,
         ));
         slots.insert(0, Slot::Cell(attrs_name, POINTER_TAG));
         reserved |= perry_abi::GC_ARRAY_KEY_ATTRS;
@@ -561,6 +594,7 @@ pub(crate) fn emit_image_key_list(
         keys.len(),
         reserved,
         owner,
+        coalesced,
     ));
     (user_address(name), fixups)
 }
@@ -570,6 +604,11 @@ pub(crate) fn emit_image_key_list(
 /// holder is a raw edge, independent of the indexed element slots.
 pub(crate) struct ArrayCell<'a> {
     pub(crate) exported: bool,
+    /// One definition per program for every module that emits the same
+    /// content under the same name (`weak_odr`, in its owner's COMDAT, or
+    /// its own without one): the key list of a descriptor that is itself
+    /// coalesced (a namespace layout).
+    pub(crate) coalesced: bool,
     pub(crate) shared: bool,
     pub(crate) reserved: u16,
     pub(crate) length: u32,
@@ -619,6 +658,7 @@ fn emit_array_cell(
     count: usize,
     reserved: u16,
     owner: Option<&str>,
+    coalesced: bool,
 ) -> Vec<TagFixup> {
     let count = u32::try_from(count).expect("realm array length fits u32");
     emit_array_cell_with_fields(
@@ -626,6 +666,7 @@ fn emit_array_cell(
         name,
         &ArrayCell {
             exported: false,
+            coalesced,
             shared: true,
             reserved,
             length: count,
@@ -643,7 +684,13 @@ pub(crate) fn emit_array_cell_with_fields(
     name: &str,
     cell: &ArrayCell<'_>,
 ) -> Vec<TagFixup> {
-    let linkage = if cell.exported { "" } else { "internal " };
+    let linkage = if cell.coalesced {
+        "weak_odr "
+    } else if cell.exported {
+        ""
+    } else {
+        "internal "
+    };
     let flags = if cell.shared {
         KEY_LIST_FLAGS
     } else {
@@ -692,12 +739,20 @@ pub(crate) fn emit_array_cell_with_fields(
             });
         }
     }
-    llmod.add_raw_global(format!(
+    let line = format!(
         "@{name} = {linkage}global {{ i8, i8, i16, i32, i32, i32, ptr, {pad_ty}i32, i32, {{ {} }} }} \
          {{ i8 {GC_TYPE_ARRAY}, i8 {flags}, i16 {reserved}, i32 {size}, i32 {length}, i32 {capacity}, ptr {named}, {pad_init}i32 {dense_prefix}, i32 0, {{ {} }} {{ {} }} }}, \
          section \"{}\", align 8{associated}",
         types.join(", "), types.join(", "), inits.join(", "), section(&triple)
-    ));
+    );
+    if cell.coalesced {
+        match cell.owner {
+            Some(owner) => llmod.add_coalesced_global_in(name, line, owner),
+            None => llmod.add_coalesced_global(name, line),
+        }
+    } else {
+        llmod.add_raw_global(line);
+    }
     fixups
 }
 
@@ -997,6 +1052,7 @@ mod tests {
                 "accessor",
                 &ArrayCell {
                     exported: false,
+                    coalesced: false,
                     shared: false,
                     reserved: 0,
                     length: 4,
@@ -1024,6 +1080,7 @@ mod tests {
                 "perry_realm_Array_prototype",
                 &ArrayCell {
                     exported: true,
+                    coalesced: false,
                     shared: false,
                     reserved: perry_abi::GC_LAYOUT_POINTER_FREE,
                     length: 0,

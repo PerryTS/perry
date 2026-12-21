@@ -41,7 +41,7 @@
 
 use crate::bindings::ModuleBindings;
 use crate::model::{Model, NodeId, TmplKind, Tok, TokKind, TOP};
-use crate::pts::{FxHashMap, FxHashSet};
+use crate::pts::{FxHashSet};
 use crate::r#gen::Gen;
 
 const UNDEF: u16 = crate::model::prim::UNDEF;
@@ -127,7 +127,7 @@ fn intrinsic_generator(
 fn unborn_iterator(
     m: &Model,
     t: Tok,
-    copies: &FxHashMap<NodeId, Vec<NodeId>>,
+    copies: &crate::copies::Copies,
     generator: &dyn Fn(Tok) -> bool,
 ) -> bool {
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
@@ -137,7 +137,7 @@ fn unborn_iterator(
         return false;
     };
     std::iter::once(src)
-        .chain(copies.get(&src).into_iter().flatten().copied())
+        .chain(copies.of(src).iter().copied())
         .all(|n| {
             m.nodes.get(n as usize).is_some_and(|node| {
                 node.prim & !(UNDEF | NULL) == 0
@@ -184,19 +184,13 @@ pub(crate) fn collect(
         }
     }
     owned.extend(m.accessors.keys().map(|&(t, _)| t));
-    let mut copies: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     for (mi, mb) in bindings.iter_mut().enumerate().take(g.mods.len()) {
         for (id, b) in mb.locals.iter_mut() {
             let Some(&n) = g.mods[mi].locals.get(id) else {
                 continue;
             };
             let mut nodes = vec![n];
-            nodes.extend(copies.get(&n).into_iter().flatten().copied());
+            nodes.extend(g.copies.of(n).iter().copied());
             let mut toks: Vec<Tok> = Vec::new();
             let mut prim = 0;
             for &c in &nodes {
@@ -219,7 +213,7 @@ pub(crate) fn collect(
             let generator = |t: Tok| intrinsic_generator(m, t, &keys, op, &owned);
             let ok = sabotage
                 || toks.iter().all(|&t| {
-                    t != TOP && (generator(t) || unborn_iterator(m, t, &copies, &generator))
+                    t != TOP && (generator(t) || unborn_iterator(m, t, &g.copies, &generator))
                 });
             b.generator_source = ok;
             if let Some(p) = probe.as_deref_mut() {

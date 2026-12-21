@@ -110,7 +110,8 @@ pub unsafe extern "C" fn js_webcrypto_native_dispatch(
             js_webcrypto_key_object_to_crypto_key(arg(0), arg(1), arg(2), arg(3))
         }
         // Internal bridge for `asymmetricKeyObject.export({ format: "jwk" })`.
-        "keyObjectExportJwk" if args_len >= 1 => js_webcrypto_key_object_export_jwk(arg(0)),
+        "keyObjectExportJwk" if args_len >= 2 => js_webcrypto_key_object_export_jwk(arg(0), arg(1)),
+        "keyObjectExportPem" if args_len >= 2 => js_webcrypto_key_object_export_pem(arg(0), arg(1)),
         // Internal bridge for `crypto.KeyObject.from(<asymmetric CryptoKey>)`
         // (#6302) — the runtime owns the secret-key shape but the asymmetric
         // key encoders live here. Not a `crypto.subtle` method name.

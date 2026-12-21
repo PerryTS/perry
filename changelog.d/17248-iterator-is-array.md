@@ -1,0 +1,1 @@
+- Fixed destructuring, spread, for-of and other iterator consumers to call `next()` when `Symbol.iterator` returns an array.

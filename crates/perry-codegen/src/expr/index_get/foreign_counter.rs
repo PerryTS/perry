@@ -6,6 +6,7 @@
 //! own per-element exit is declined.
 
 use super::super::*;
+use super::guarded_array::lower_packed_f64_loop_index_get;
 use super::packed_f64_loop_fact;
 
 /// An active packed-loop fact for `arr_id` plus a foreign i32 index local:
@@ -261,4 +262,51 @@ pub(crate) fn emit_affine_index_i64_with(
         }
         _ => None,
     }
+}
+
+/// `a[i * size + k]` against a receiver-only affine fact, in value and number
+/// context alike.
+pub(crate) fn lower_affine_packed_read(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    arr_id: u32,
+    index: &Expr,
+) -> Result<Option<String>> {
+    // #9253: `a[i * size + k]` against a receiver-only affine fact. The
+    // entry guard proved the receiver once in the preheader; the index is
+    // materialised in i64 and range-clamped, then the shared bounds-checked
+    // element load does one `icmp ult idx, len` and takes the fact's side
+    // exit. That leaves per iteration only the compare and the raw load,
+    // instead of re-deriving tag/handle/header/flags/16M-sanity per access.
+    if let Some(fact) = affine_packed_loop_read(ctx, arr_id, index) {
+        let arr_box = lower_expr(ctx, object)?;
+        if let Some(idx64) = emit_affine_index_i64(ctx, index, fact.index_local_id) {
+            // Window proven at the loop's endpoints by the entry guard: a
+            // linear tree's value stays between its endpoint evaluations,
+            // both checked `< length <= 16M < 2^31`, so the clamp and the
+            // per-read bounds check are both implied — the read is a bare
+            // trunc + raw load, which is what lets LLVM strength-reduce
+            // and vectorize the loop.
+            if fact.window_validated {
+                let idx_i32 = ctx.block().trunc(I64, &idx64, I32);
+                return Ok(Some(lower_packed_f64_loop_index_get(
+                    ctx, arr_id, &arr_box, &idx_i32, &fact, false,
+                )));
+            }
+            // Unsigned: a negative index reads as a huge unsigned value and
+            // takes the side exit, so no static non-negativity proof is
+            // needed. The i32 ceiling keeps the truncation below exact.
+            let fits = ctx.block().icmp_ult(I64, &idx64, "2147483647");
+            let cont_idx = ctx.new_block("packed_f64_affine.index_fits");
+            let cont_label = ctx.block_label(cont_idx);
+            ctx.block()
+                .cond_br(&fits, &cont_label, &fact.store_side_exit_label);
+            ctx.current_block = cont_idx;
+            let idx_i32 = ctx.block().trunc(I64, &idx64, I32);
+            return Ok(Some(lower_packed_f64_loop_index_get(
+                ctx, arr_id, &arr_box, &idx_i32, &fact, true,
+            )));
+        }
+    }
+    Ok(None)
 }

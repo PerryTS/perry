@@ -1,0 +1,1 @@
+- Release binaries are smaller (Freehand: 320 KB): the runtime shares its cold sort code and no longer carries Rust panic source locations (#17106).

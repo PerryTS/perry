@@ -1464,6 +1464,14 @@ fn packed_f64_array_loop_range_guard(
         // touches. The clone reads only `[min_idx, max_idx_exclusive)`, so a
         // window-scoped proof is the whole requirement; it records nothing, so
         // the array-wide claim above stays the authority for everyone else.
+        // The window proof does not test GC_ARRAY_ELEMENT_SHAPE (0x0800) and
+        // rests on two facts: (1) the window never reaches past `length`
+        // (checked above), and (2) the loop never raises `length`. A window
+        // holds only numbers or holes, and a slot covered by an element-shape
+        // proof holds an object, so the window cannot overlap the proven
+        // prefix [0, min(length, verified_len)). If either fact changes
+        // (a window past `length`, or a loop that appends), this guard must
+        // test 0x0800 and refuse.
         crate::array::array_window_is_numeric_raw_f64_allow_holes(arr, min_idx, max_idx_exclusive)
     }
 }

@@ -89,6 +89,42 @@ pub(in crate::derive) fn field_kind(m: &Model, ts: &[Tok], a: Atom, definite: bo
     k
 }
 
+/// The template-wide half of `private_own_slot` (`TemplateFacts::own_slot_chain`):
+/// no native constructor births an instance, and no computed accessor, HARD
+/// operation or escape stands on the instances or on their prototype chain
+/// (`chain`: `chain_tokens` of `tm`).
+pub(in crate::derive) fn own_slot_chain(m: &Model, tm: TmplId, chain: &[Tok]) -> bool {
+    let tpl = &m.tmpls[tm as usize];
+    if native_root(m, tm).is_some() {
+        return false;
+    }
+    let star = m.atom_index.get(crate::STAR_KEY).copied();
+    let computed =
+        |t: Tok| star.is_some_and(|a| m.accessor_keys.get(&t).is_some_and(|ks| ks.contains(&a)));
+    if star.is_some_and(|a| tpl.accessor_keys.contains(&a))
+        || m.tmpl_toks(tm).into_iter().any(computed)
+    {
+        return false;
+    }
+    for &p in chain {
+        // A literal-shape prototype is a layout, not a runtime object
+        // (DEC217(a)). Its fabricated constructor escape cannot let unknown
+        // code change a private sibling's own slot. Its real ancestors and
+        // every recorded accessor/HARD operation still have to be checked.
+        let layout = matches!(m.toks[p as usize], TokKind::Proto(p)
+            if matches!(m.tmpls[p as usize].kind,
+                TmplKind::Class { literal_shape: true, .. }));
+        if p == TOP
+            || m.hard.contains_key(&p)
+            || computed(p)
+            || (!layout && !matches!(m.toks[p as usize], TokKind::ObjectProto) && m.is_escaped(p))
+        {
+            return false;
+        }
+    }
+    true
+}
+
 /// DEC220: an own-slot read depends on its receiver's objects. Another
 /// birth sharing their layout may escape or be reconfigured independently.
 /// Layout contracts and all chain/accessor obligations remain template-wide.
@@ -105,36 +141,9 @@ pub(in crate::derive) fn private_own_slot(
         || layout_exit(m, tf.id, t).is_some()
         || m.objproto_accessor
         || tf.sabotaged
+        || !tf.own_slot_chain
     {
         return None;
-    }
-    let tpl = &m.tmpls[tf.id as usize];
-    if native_root(m, tf.id).is_some() {
-        return None;
-    }
-    let star = m.atom_index.get(crate::STAR_KEY).copied();
-    let computed =
-        |t: Tok| star.is_some_and(|a| m.accessor_keys.get(&t).is_some_and(|ks| ks.contains(&a)));
-    if star.is_some_and(|a| tpl.accessor_keys.contains(&a))
-        || m.tmpl_toks(tf.id).into_iter().any(computed)
-    {
-        return None;
-    }
-    for p in chain_tokens(m, tf.id) {
-        // A literal-shape prototype is a layout, not a runtime object
-        // (DEC217(a)). Its fabricated constructor escape cannot let unknown
-        // code change a private sibling's own slot. Its real ancestors and
-        // every recorded accessor/HARD operation still have to be checked.
-        let layout = matches!(m.toks[p as usize], TokKind::Proto(tm)
-            if matches!(m.tmpls[tm as usize].kind,
-                TmplKind::Class { literal_shape: true, .. }));
-        if p == TOP
-            || m.hard.contains_key(&p)
-            || computed(p)
-            || (!layout && !matches!(m.toks[p as usize], TokKind::ObjectProto) && m.is_escaped(p))
-        {
-            return None;
-        }
     }
     tf.fields
         .iter()

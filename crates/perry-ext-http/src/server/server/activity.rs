@@ -123,6 +123,7 @@ mod tests {
                     code: "HPE_INVALID_EOF_STATE".into(),
                     kind: crate::server::client_error::ClientErrorKind::Timeout,
                     read_ended: true,
+                    head_sent: false,
                 })
             });
             assert_eq!(count.load(Ordering::Relaxed), 1);

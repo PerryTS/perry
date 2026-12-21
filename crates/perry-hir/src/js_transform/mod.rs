@@ -17,3 +17,6 @@ mod local_natives;
 pub use cross_module_natives::{fix_cross_module_native_instances, ExportedNativeInstance};
 pub use imports::{transform_js_imports, JsImportInfo};
 pub use local_natives::fix_local_native_instances;
+
+#[cfg(test)]
+mod walker_coverage_tests;

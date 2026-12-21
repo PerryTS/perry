@@ -10,7 +10,7 @@ mod species;
 
 pub(in crate::builtins) use arrays::{array_method, array_method_on};
 pub(crate) use builtin_objects::{dataview_access, name_fold_own};
-pub(in crate::builtins) use builtin_objects::{bobj_method, worker_post_message};
+pub(in crate::builtins) use builtin_objects::{bobj_method, transfer_list, worker_post_message};
 pub(crate) use calls::to_prim;
 pub(in crate::builtins) use calls::{
     accessor_call, cb_call, cb_call_in, cb_call_spread_in, cb_construct_in,
@@ -18,7 +18,8 @@ pub(in crate::builtins) use calls::{
 pub(in crate::builtins) use function_proto::{bound_into_result, function_method};
 pub(crate) use iteration::ASYNC_FROM_SYNC_MEMBERS;
 pub(in crate::builtins) use iteration::{
-    async_from_sync_call, async_from_sync_member, entry_pairs, iter_over, iterate, iterator_method,
+    async_from_sync_call, async_from_sync_member, entry_pairs, iter_over, iterate, iterate_in,
+    iterator_method,
 };
 pub(crate) use iteration::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub(crate) use species::construct_into;

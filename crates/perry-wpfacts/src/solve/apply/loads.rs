@@ -227,6 +227,10 @@ impl Model {
                     self.descriptor_holder(t, key, [value, get, set]);
                 }
             }
+            Cons::OwnDescs { map, rest, dst } => {
+                let toks: Vec<Tok> = toks.iter().copied().collect();
+                self.own_descs(&toks, prim, map, rest, dst);
+            }
             Cons::Store {
                 key,
                 src,

@@ -1,7 +1,6 @@
 //! Arguments a native host passes to its C compiler driver, beside the archives
 //! of `<output>.linkdeps.json`, to link a `--output-type staticlib` archive.
 
-use std::path::PathBuf;
 use std::process::Command;
 
 use perry_codegen::target_os_of;
@@ -11,7 +10,6 @@ use super::CompilationContext;
 pub(in crate::commands::compile) fn staticlib_link_args(
     ctx: &CompilationContext,
     target: Option<&str>,
-    well_known_libs: &[PathBuf],
     compiled_features: &[String],
 ) -> Vec<String> {
     let mut cmd = Command::new("cc");
@@ -21,9 +19,6 @@ pub(in crate::commands::compile) fn staticlib_link_args(
         // Perry's own link drops unreached code, and with it references to
         // wrapper archives the program does not link.
         cmd.arg("-Wl,-dead_strip");
-    }
-    if os != Some("windows") {
-        super::wrapper_hooks::add_link_args(&mut cmd, apple, false, false, well_known_libs);
     }
     match os {
         Some("linux") => {
@@ -57,13 +52,13 @@ pub(in crate::commands::compile) fn staticlib_link_args(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
-    fn args(target: &str, needs_stdlib: bool, needs_ui: bool, libs: &[&str]) -> Vec<String> {
+    fn args(target: &str, needs_stdlib: bool, needs_ui: bool) -> Vec<String> {
         let mut ctx = CompilationContext::new(PathBuf::from("."));
         ctx.needs_stdlib = needs_stdlib;
         ctx.needs_ui = needs_ui;
-        let libs: Vec<PathBuf> = libs.iter().map(PathBuf::from).collect();
-        staticlib_link_args(&ctx, Some(target), &libs, &[])
+        staticlib_link_args(&ctx, Some(target), &[])
     }
 
     fn has(args: &[String], arg: &str) -> bool {
@@ -73,10 +68,9 @@ mod tests {
     #[test]
     fn apple_hosts_admit_no_weak_reference_by_name() {
         for target in ["macos", "macos-x86_64", "ios", "tvos-simulator"] {
-            let args = args(target, false, false, &[]);
+            let args = args(target, false, false);
             assert!(has(&args, "-Wl,-dead_strip"), "{target}");
             assert!(!args.iter().any(|arg| arg.contains("-U")), "{target}");
-            assert!(!has(&args, "-Wl,-u,_js_ext_net_nm_install"), "{target}");
             // The program image defines every runtime layout it does not
             // reach (perry-codegen `realm_image/layouts/absent.rs`): no
             // layout symbol is left to a load-time lookup.
@@ -88,31 +82,14 @@ mod tests {
     }
 
     #[test]
-    fn a_listed_net_wrapper_is_forced_into_the_host_link() {
-        let libs = ["/x/libperry_ext_net.a"];
-        assert!(has(
-            &args("macos", true, false, &libs),
-            "-Wl,-u,_js_ext_net_nm_install"
-        ));
-        assert_eq!(
-            args("linux", true, false, &libs),
-            ["-Wl,-u,js_ext_net_nm_install", "-lm", "-lpthread", "-ldl"]
-        );
-        assert!(!has(
-            &args("windows", true, false, &libs),
-            "-Wl,-u,js_ext_net_nm_install"
-        ));
-    }
-
-    #[test]
     fn macos_hosts_get_the_frameworks_perrys_own_link_uses() {
-        let runtime_only = args("macos", false, false, &[]);
+        let runtime_only = args("macos", false, false);
         assert!(!has(&runtime_only, "-framework"));
-        let stdlib = args("macos", true, false, &[]);
+        let stdlib = args("macos", true, false);
         assert!(has(&stdlib, "Security") && has(&stdlib, "-lobjc"));
-        assert_eq!(args("macos-x86_64", true, false, &[]), stdlib);
+        assert_eq!(args("macos-x86_64", true, false), stdlib);
         assert!(!has(&stdlib, "AppKit"));
-        assert!(has(&args("macos", false, true, &[]), "AppKit"));
+        assert!(has(&args("macos", false, true), "AppKit"));
     }
 
     #[test]
@@ -127,7 +104,7 @@ mod tests {
             ("android", "-llog"),
             ("harmonyos", "-lace_napi.z"),
         ] {
-            assert!(has(&args(target, false, false, &[]), library), "{target}");
+            assert!(has(&args(target, false, false), library), "{target}");
         }
     }
 }

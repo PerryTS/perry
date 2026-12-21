@@ -146,6 +146,7 @@ mod class_decl_self_binding;
 mod fresh_class_extends_renamed;
 mod instanceof_rhs;
 mod literal_shape;
+mod typed_array_from_map_fn;
 
 #[test]
 fn static_source_import_is_visible_before_its_declaration() {

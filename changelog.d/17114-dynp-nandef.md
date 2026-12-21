@@ -1,0 +1,1 @@
+- fix(hir): a destructuring default is taken only for `undefined`: `[b = 5] = [NaN]` keeps NaN in assignments and for-of/catch heads as in declarations, and an object assignment pattern used as an expression keeps its defaults and evaluates its source once.

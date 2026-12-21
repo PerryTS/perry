@@ -1,8 +1,12 @@
 //! `buf.write` argument handling (#11291). Only the non-throwing shapes are
 //! covered here; the error paths throw through `js_throw` and are covered
 //! end to end by `test_gap_11291_buffer_write_args.ts`.
-use super::buffer_write_args;
 use crate::value::TAG_UNDEFINED;
+
+fn buffer_write_args(buf_len: i32, rest: &[f64]) -> (i32, i32, i32) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    super::buffer_write_args(buf_len, scope.root_args(rest))
+}
 
 fn undef() -> f64 {
     f64::from_bits(TAG_UNDEFINED)

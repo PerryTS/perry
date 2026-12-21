@@ -37,12 +37,18 @@ fn number_param(id: u32, name: &str) -> Param {
 }
 
 fn call(fid: u32, args: Vec<Expr>) -> Expr {
+    call_at(0, fid, args)
+}
+
+/// A call at source offset `byte_offset`, the key the whole-program facts
+/// name it by. Offset 0 names no site.
+fn call_at(byte_offset: u32, fid: u32, args: Vec<Expr>) -> Expr {
     Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::FuncRef(fid)),
         args,
         type_args: Vec::new(),
-        byte_offset: 0,
+        byte_offset,
         callee_text: None,
     }
 }
@@ -77,6 +83,9 @@ fn plain_function(id: u32, name: &str, param: u32, body: Vec<Stmt>) -> Function 
     }
 }
 
+/// The source offsets of `f(n-1)` and `f(n-2)` in [`recursive_module`].
+const RECURSIVE_CALLS: [u32; 2] = [101, 102];
+
 /// `function f(n: number): number { return n < 2 ? n : f(n-1) + f(n-2); }`
 /// plus a module-init `f(40)` — the fib shape the campaign measured.
 fn recursive_module() -> Module {
@@ -97,8 +106,8 @@ fn recursive_module() -> Module {
                 else_expr: Box::new(Expr::Binary {
                     byte_offset: 0,
                     op: BinaryOp::Add,
-                    left: Box::new(call(1, vec![sub(10, 1)])),
-                    right: Box::new(call(1, vec![sub(10, 2)])),
+                    left: Box::new(call_at(RECURSIVE_CALLS[0], 1, vec![sub(10, 1)])),
+                    right: Box::new(call_at(RECURSIVE_CALLS[1], 1, vec![sub(10, 2)])),
                 }),
             }),
             0,
@@ -153,12 +162,31 @@ fn non_recursive_module() -> Module {
 }
 
 fn compile_ir_for(module: &Module, target: Option<&str>) -> String {
+    compile_ir_with(module, target, crate::ElisionFacts::default())
+}
+
+/// `module` compiled with what the solver proves of [`recursive_module`]:
+/// both recursive calls yield a Number (`ModuleBindings::number_calls`). The
+/// declared `: number` proves nothing.
+fn compile_ir_with_number_results(module: &Module) -> String {
+    let facts = crate::ElisionFacts {
+        number_calls: RECURSIVE_CALLS.into(),
+        ..Default::default()
+    };
+    compile_ir_with(module, None, facts)
+}
+
+fn compile_ir_with(module: &Module, target: Option<&str>, facts: crate::ElisionFacts) -> String {
     let opts = CompileOptions {
         emit_ir_only: true,
         output_type: "executable".to_string(),
         disable_constfn_shapes: false,
         unloadable_image: false,
         target: target.map(str::to_string),
+        program_facts: crate::codegen::ProgramFactsView {
+            elision: std::sync::Arc::new(facts),
+            ..Default::default()
+        },
         ..Default::default()
     };
     String::from_utf8(compile_module(module, opts).expect("module compiles"))
@@ -167,6 +195,42 @@ fn compile_ir_for(module: &Module, target: Option<&str>) -> String {
 
 fn compile_ir(module: &Module) -> String {
     compile_ir_for(module, None)
+}
+
+/// The define whose symbol is `symbol`, up to its closing brace.
+fn define_body<'a>(ir: &'a str, symbol: &str) -> &'a str {
+    ir.split("\ndefine ")
+        .find(|f| {
+            f.lines()
+                .next()
+                .is_some_and(|l| l.contains(&format!("@{symbol}(")))
+        })
+        .map(|f| f.split("\n}").next().unwrap_or(f))
+        .unwrap_or_else(|| panic!("subject not live: no define of {symbol} in the IR:\n{ir}"))
+}
+
+fn root_slots(body: &str) -> usize {
+    body.matches("alloca ptr addrspace(1)").count() + body.matches("@js_shadow_slot_bind(").count()
+}
+
+/// [`recursive_module`] entered with a computed Number instead of an i32
+/// literal: `let k = 33.5; f(k)`.
+fn recursive_module_entered_with_a_double() -> Module {
+    let mut module = recursive_module();
+    module.init.clear();
+    module.init.push(Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id: 30,
+        name: "k".to_string(),
+        ty: Type::Number,
+        mutable: true,
+        init: Some(Expr::Number(33.5)),
+    });
+    module
+        .init
+        .push(Stmt::Expr(call(1, vec![Expr::LocalGet(30)])));
+    module
 }
 
 /// The UB tripwire: for every `preserve_nonecc` define, every call/invoke of
@@ -468,12 +532,14 @@ fn a_promoted_define_without_the_convention_is_rejected() {
 /// campaign asked for: with the default convention the first instruction is
 /// the pinned CSR spill (`stp ... [sp, ...]!` / `sub sp, ...`); a change
 /// that silently stops applying the convention re-grows that frame and goes
-/// red here instead of quietly reverting the win.
+/// red here instead of quietly reverting the win. The recursive results are
+/// Numbers by the facts, as in a whole-program build; unproven, the first one
+/// is a root across the second call and the frame is its own.
 #[cfg(feature = "llvm-inprocess")]
 #[test]
 fn the_clone_entry_is_shrink_wrapped_frameless() {
     let _pin = crate::codegen::helpers::NativeRootsPin::native();
-    let ir = compile_ir(&recursive_module());
+    let ir = compile_ir_with_number_results(&recursive_module());
     assert!(
         ir.contains(CLONE_DEFINE),
         "subject not live — no preserve_nonecc clone in the IR:\n{ir}"
@@ -530,42 +596,15 @@ fn the_clone_entry_is_shrink_wrapped_frameless() {
 /// for the whole clone and owns no root slot. Rooted, every read of `n` went
 /// through the root reload and the clone ran 44% more instructions than
 /// v0.5.1520 (its double moved through an integer register at each use).
+/// The recursive results are Numbers by the facts, as in a whole-program build.
 /// The public body has no entry proof and keeps the conservative root.
 #[test]
 fn a_guarded_number_parameter_owns_no_root_in_the_clone() {
     let _pin = crate::codegen::helpers::NativeRootsPin::native();
-    let mut module = recursive_module();
-    module.init.clear();
-    module.init.push(Stmt::Let {
-        lexical: false,
-        byte_offset: 0,
-        id: 30,
-        name: "k".to_string(),
-        ty: Type::Number,
-        mutable: true,
-        init: Some(Expr::Number(33.5)),
-    });
-    module
-        .init
-        .push(Stmt::Expr(call(1, vec![Expr::LocalGet(30)])));
-    let ir = compile_ir(&module);
-
-    let body = |marker: &str| -> String {
-        ir.split("\ndefine ")
-            .find(|f| {
-                f.lines()
-                    .next()
-                    .is_some_and(|l| l.contains(&format!("{marker}(")))
-            })
-            .map(|f| f.split("\n}").next().unwrap_or(f).to_string())
-            .unwrap_or_else(|| panic!("subject not live: no define of {marker} in the IR:\n{ir}"))
-    };
-    let roots = |f: &str| {
-        f.matches("alloca ptr addrspace(1)").count() + f.matches("@js_shadow_slot_bind(").count()
-    };
-    let clone = body("@perry_fn_spec_preserve_none_ts__f$spec_b");
+    let ir = compile_ir_with_number_results(&recursive_module_entered_with_a_double());
+    let clone = define_body(&ir, "perry_fn_spec_preserve_none_ts__f$spec_b");
     assert_eq!(
-        roots(&clone),
+        root_slots(clone),
         0,
         "the proven Number parameter is not a root:\n{clone}"
     );
@@ -573,9 +612,39 @@ fn a_guarded_number_parameter_owns_no_root_in_the_clone() {
         !clone.contains("asm \"\", \"=r,0\""),
         "no read of n goes through the root reload:\n{clone}"
     );
-    let public = body("@perry_fn_spec_preserve_none_ts__f$generic");
+    let public = define_body(&ir, "perry_fn_spec_preserve_none_ts__f$generic");
     assert!(
-        roots(&public) >= 1,
+        root_slots(public) >= 1,
         "the body without an entry proof keeps n rooted:\n{public}"
     );
+}
+
+/// `f` is declared `: number`, which proves nothing: a body may return any
+/// value. Without the facts the result of `f(n-1)` may be a heap value, so
+/// both clones root it across `f(n-2)`.
+#[test]
+fn a_declared_number_return_alone_leaves_the_recursive_result_rooted() {
+    let _pin = crate::codegen::helpers::NativeRootsPin::native();
+    for (module, clone) in [
+        (recursive_module(), CLONE_SYMBOL),
+        (
+            recursive_module_entered_with_a_double(),
+            "perry_fn_spec_preserve_none_ts__f$spec_b",
+        ),
+    ] {
+        let rooted = compile_ir(&module);
+        let rooted = define_body(&rooted, clone);
+        assert_eq!(
+            root_slots(rooted),
+            1,
+            "the unproven result is one root:\n{rooted}"
+        );
+        let proven = compile_ir_with_number_results(&module);
+        let proven = define_body(&proven, clone);
+        assert_eq!(
+            root_slots(proven),
+            0,
+            "the proven result is none:\n{proven}"
+        );
+    }
 }

@@ -1,0 +1,2 @@
+- `crypto.getCiphers()` lists every name `createCipheriv` accepts, in node's sorted order, and `createCipheriv` / `getCipherInfo` accept OpenSSL's aliases of the implemented ciphers: `aes128` / `aes192` / `aes256` (AES-CBC), `aes-128-wrap` (`id-aes128-wrap`) and `id-aes128-gcm` (`aes-128-gcm`) for each key size (#16810).
+- `createCipheriv` / `createDecipheriv` in AES key-wrap mode use the IV the caller passes instead of always RFC 3394's default one, and wrapping fewer than 16 bytes throws as in node.

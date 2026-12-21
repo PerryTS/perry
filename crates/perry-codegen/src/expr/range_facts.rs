@@ -413,7 +413,14 @@ pub(crate) fn facts_local_ranges() -> bool {
 /// control `PERRY_FACTS_SABOTAGE=localrange` claims the interval's lower
 /// bound alone.
 pub(crate) fn facts_local_range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
-    if !facts_local_ranges() || ctx.wpfacts_off || !ctx.facts_int32_locals.contains(&id) {
+    if !facts_local_ranges() || ctx.wpfacts_off {
+        return None;
+    }
+    // INT64D: an i64-slot local's interval is the same proof, one width up.
+    if let Some(range) = super::int64_local::range(ctx, id) {
+        return Some(range);
+    }
+    if !ctx.facts_int32_locals.contains(&id) {
         return None;
     }
     let &(min, max) = ctx.wpfacts.int32_ranges.get(&id)?;
@@ -554,6 +561,13 @@ fn int_range_expr_inner(
             if !ctx.clamp3_functions.contains(fid) {
                 return None;
             }
+            // The call returns `v` itself where it lies between the bounds:
+            // a fraction, NaN or a string `v` is no integer of the range.
+            if int_range_expr_inner(ctx, &args[0], seen).is_none()
+                && !is_integer_chain(ctx, &args[0])
+            {
+                return None;
+            }
             let lo = int_range_expr_inner(ctx, &args[1], seen)?;
             let hi = int_range_expr_inner(ctx, &args[2], seen)?;
             if lo.max <= hi.min {
@@ -567,6 +581,22 @@ fn int_range_expr_inner(
         }
         _ => None,
     }
+}
+
+/// The ctx-free i32 chain admits `e`: its value is an integer Number.
+fn is_integer_chain(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    super::can_lower_expr_as_i32(
+        e,
+        &ctx.i32_counter_slots,
+        ctx.flat_const_arrays,
+        &ctx.array_row_aliases,
+        ctx.native_facts.integer_locals(),
+        &ctx.const_number_locals,
+        ctx.clamp3_functions,
+        ctx.clamp_u8_functions,
+        ctx.integer_returning_functions,
+        ctx.i32_identity_functions,
+    )
 }
 
 pub(crate) fn int_range_expr(ctx: &FnCtx<'_>, expr: &Expr) -> Option<IntRange> {

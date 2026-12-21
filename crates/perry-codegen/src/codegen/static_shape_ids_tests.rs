@@ -1298,3 +1298,27 @@ fn constfn_slots_past_word_zero_hash_apart_round_trip_and_keep_old_hashes() {
     assert_eq!(back.constfn, shape.constfn);
     assert_eq!(back.rep, shape.rep);
 }
+
+/// R-CLASS-ROW: a class content without keys (the birth before its
+/// constructor adds the fields) is a seed line with keys `-`; `-` names no
+/// keys only for a keyless class content.
+#[test]
+fn keyless_class_seed_round_trips_through_the_sidecar_line() {
+    let shape = BirthShape {
+        keys: Vec::new(),
+        key_count: 0,
+        live: 4,
+        proto: BirthProto::Class(0x51),
+        typed: None,
+        rep: 0,
+        constfn: Vec::new(),
+        private: Vec::new(),
+        brands: Vec::new(),
+        attrs: Vec::new(),
+    };
+    let line = encode_static_seed(0x1000_0058, &shape);
+    assert_eq!(line, "268435544 0 4 - 0x0 - c81");
+    assert_eq!(decode_static_seed(&line), Some((0x1000_0058, shape)));
+    assert_eq!(decode_static_seed("268435544 0 4 - 0x0 - -"), None, "a literal");
+    assert_eq!(decode_static_seed("268435544 1 4 - 0x0 - c81"), None, "keys counted");
+}

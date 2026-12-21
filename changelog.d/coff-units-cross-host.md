@@ -1,0 +1,1 @@
+Fixed: a Windows build made on macOS or Linux (`--target windows`) failed for every module large enough to be split into codegen units (`ld: Missing -arch option`). The units are COFF objects there too, so they are now merged with `llvm-lib`, as on a Windows host. perry also no longer runs the host's `strip` on the finished Windows program.

@@ -114,6 +114,7 @@ fn sum_function() -> Function {
                         Box::new(add(
                             Expr::LocalGet(S),
                             Expr::Uint8ArrayGet {
+                                element_offset: 0,
                                 array: Box::new(Expr::LocalGet(ARR)),
                                 index: Box::new(Expr::LocalGet(I)),
                             },
@@ -262,6 +263,7 @@ fn paint_function() -> Function {
         params: vec![param(ARR, "a", Type::Named("Uint8Array".to_string()))],
         return_type: Type::Void,
         body: count_body(vec![Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(Expr::LocalGet(ARR)),
             index: Box::new(Expr::LocalGet(I)),
             value: Box::new(bit_and(Expr::LocalGet(I), Expr::Integer(255))),
@@ -291,6 +293,7 @@ fn fill_from_param_function() -> Function {
         ],
         return_type: Type::Void,
         body: count_body(vec![Stmt::Expr(Expr::Uint8ArraySet {
+            element_offset: 0,
             array: Box::new(Expr::LocalGet(ARR)),
             index: Box::new(Expr::LocalGet(I)),
             value: Box::new(add(Expr::LocalGet(V), Expr::LocalGet(I))),

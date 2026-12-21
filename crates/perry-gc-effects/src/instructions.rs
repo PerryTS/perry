@@ -50,6 +50,11 @@ pub(crate) struct Insn {
     pub mn: String,
     pub ops: String,
     pub relocs: Vec<(String, String)>,
+    /// The entries of the jump table this rip-relative instruction addresses
+    /// (ELF x86-64: the table's `R_X86_64_PC32` entries into this
+    /// instruction's own text section, as section addresses); `None` when it
+    /// addresses none, or one that cannot be read.
+    pub jump_table: Option<Vec<u64>>,
 }
 impl Insn {
     pub fn new(addr: u64, text: &str) -> Self {
@@ -84,6 +89,7 @@ impl Insn {
             mn: mn.to_owned(),
             ops,
             relocs: Vec::new(),
+            jump_table: None,
         }
     }
 }
@@ -334,15 +340,47 @@ struct Cfg<'a> {
     starts: Vec<usize>,
     block_of: Vec<usize>,
     pred: Vec<BTreeSet<usize>>,
+    /// The `(instruction, register)` queries of [`Cfg::pinned`] on the
+    /// current recursion stack (a register copy followed back to itself).
+    active: std::cell::RefCell<HashSet<(usize, String)>>,
+}
+/// What one register query found along every path it walked: `Err` some path
+/// gives a value no relocation names; `Ok(Some(s))` every path that defines
+/// the register loads `s`; `Ok(None)` no path defines it outside a query
+/// already in progress (a copy cycle, which brings no value of its own).
+type Pin = Result<Option<String>, ()>;
+/// Join one path's finding into the paths' agreed symbol; `Ok(true)` when the
+/// path closed a copy cycle (no value of its own).
+fn join_pin(sym: &mut Option<String>, g: Pin) -> Result<bool, ()> {
+    match g? {
+        None => Ok(true),
+        Some(g) if sym.as_ref().is_some_and(|s| s != &g) => Err(()),
+        Some(g) => {
+            *sym = Some(g);
+            Ok(false)
+        }
+    }
 }
 impl<'a> Cfg<'a> {
     fn new(insns: &'a [Insn], arch: Arch, switch_at: &HashSet<usize>) -> Self {
+        Self::with_tables(insns, arch, switch_at, &HashMap::new())
+    }
+    /// The CFG with each switch in `tables` (switch index -> the instruction
+    /// indices its jump table names) jumping to exactly those targets. A
+    /// switch without one may jump to any block: it is a predecessor of all.
+    fn with_tables(
+        insns: &'a [Insn],
+        arch: Arch,
+        switch_at: &HashSet<usize>,
+        tables: &HashMap<usize, Vec<usize>>,
+    ) -> Self {
         let addr_ix: HashMap<_, _> = insns
             .iter()
             .enumerate()
             .map(|(i, ins)| (ins.addr, i))
             .collect();
         let mut leaders = BTreeSet::from([0]);
+        leaders.extend(tables.values().flatten().copied());
         let flows: Vec<_> = insns.iter().map(|ins| flow(ins, arch)).collect();
         for (k, (kind, tgt)) in flows.iter().enumerate() {
             if *kind == Flow::None {
@@ -365,7 +403,16 @@ impl<'a> Cfg<'a> {
         for b in 0..starts.len() {
             let last = starts.get(b + 1).copied().unwrap_or(insns.len()) - 1;
             if switch_at.contains(&last) {
-                sw.insert(b);
+                match tables.get(&last) {
+                    Some(targets) => {
+                        for &t in targets {
+                            pred[block_of[t]].insert(b);
+                        }
+                    }
+                    None => {
+                        sw.insert(b);
+                    }
+                }
                 continue;
             }
             let (kind, tgt) = flows[last];
@@ -386,6 +433,7 @@ impl<'a> Cfg<'a> {
             starts,
             block_of,
             pred,
+            active: Default::default(),
         }
     }
     fn end(&self, b: usize) -> usize {
@@ -397,8 +445,27 @@ impl<'a> Cfg<'a> {
                 && (!w.mn.starts_with("xchg") || w.ops == "%ax, %ax")
         })
     }
+    /// The one GOT/TLVP symbol `reg` holds before instruction `i` on every
+    /// path, or `None`.
     fn pinned(&self, i: usize, reg: &str, arch: Arch, depth: usize, tlvp: bool) -> Option<String> {
+        self.pin(i, reg, arch, depth, tlvp).ok().flatten()
+    }
+    /// [`Cfg::pinned`] as a [`Pin`]. A query already on the recursion stack
+    /// (a register copied back to itself around a loop: `rbx -> rbp -> rbx`)
+    /// answers `Ok(None)`: the cycle carries only values that entered it
+    /// along the other paths, which the outer query walks itself.
+    fn pin(&self, i: usize, reg: &str, arch: Arch, depth: usize, tlvp: bool) -> Pin {
+        let key = (i, format!("{reg}{}", if tlvp { "@tlvp" } else { "" }));
+        if !self.active.borrow_mut().insert(key.clone()) {
+            return Ok(None);
+        }
+        let result = self.pin_paths(i, reg, arch, depth, tlvp);
+        self.active.borrow_mut().remove(&key);
+        result
+    }
+    fn pin_paths(&self, i: usize, reg: &str, arch: Arch, depth: usize, tlvp: bool) -> Pin {
         let mut sym = None;
+        let mut cycle = false;
         let mut seen = HashSet::new();
         let mut work = vec![(self.block_of[i], i)];
         while let Some((b, upto)) = work.pop() {
@@ -408,12 +475,12 @@ impl<'a> Cfg<'a> {
                 if !writes(ins, reg, arch) {
                     continue;
                 }
-                let mut g = if flow(ins, arch).0 == Flow::Call {
-                    None
+                let mut g: Pin = if flow(ins, arch).0 == Flow::Call {
+                    Err(())
                 } else {
-                    got_symbol(ins, tlvp)
+                    got_symbol(ins, tlvp).map(Some).ok_or(())
                 };
-                if g.is_none() && depth < 6 && !tlvp {
+                if g.is_err() && depth < 6 && !tlvp {
                     let src = if arch == Arch::X86 && ins.mn == "movq" {
                         rx!(r"^%(r\w+), %(r\w+)$")
                             .captures(&ins.ops)
@@ -426,7 +493,7 @@ impl<'a> Cfg<'a> {
                         None
                     };
                     if let Some(src) = src.filter(|s| s != reg) {
-                        g = self.pinned(k, &src, arch, depth + 1, false);
+                        g = self.pin(k, &src, arch, depth + 1, false);
                     } else {
                         let slot = if arch == Arch::X86 && ins.mn == "movq" {
                             rx!(r"^(-?0x[0-9a-f]+\(%rbp\)), %r\w+$")
@@ -444,11 +511,7 @@ impl<'a> Cfg<'a> {
                         }
                     }
                 }
-                let g = g?;
-                if sym.as_ref().is_some_and(|s| s != &g) {
-                    return None;
-                }
-                sym = Some(g);
+                cycle |= join_pin(&mut sym, g)?;
                 found = true;
                 break;
             }
@@ -457,7 +520,7 @@ impl<'a> Cfg<'a> {
             }
             if b == 0 {
                 if ARG_REGS.contains(&reg) {
-                    return None;
+                    return Err(());
                 }
                 continue;
             }
@@ -465,7 +528,7 @@ impl<'a> Cfg<'a> {
                 if self.padding(b) {
                     continue;
                 }
-                return None;
+                return Err(());
             }
             for &p in &self.pred[b] {
                 if seen.insert(p) {
@@ -473,10 +536,11 @@ impl<'a> Cfg<'a> {
                 }
             }
         }
-        sym
+        settle(sym, cycle)
     }
-    fn slot_pinned(&self, i: usize, slot: &str, arch: Arch, depth: usize) -> Option<String> {
+    fn slot_pinned(&self, i: usize, slot: &str, arch: Arch, depth: usize) -> Pin {
         let mut sym = None;
+        let mut cycle = false;
         let mut seen = HashSet::new();
         let mut work = vec![(self.block_of[i], i)];
         while let Some((b, upto)) = work.pop() {
@@ -510,11 +574,11 @@ impl<'a> Cfg<'a> {
                 } else {
                     continue;
                 };
-                let g = self.pinned(k, &src?, arch, depth + 1, false)?;
-                if sym.as_ref().is_some_and(|s| s != &g) {
-                    return None;
-                }
-                sym = Some(g);
+                let g = match src {
+                    Some(src) => self.pin(k, &src, arch, depth + 1, false),
+                    None => Err(()),
+                };
+                cycle |= join_pin(&mut sym, g)?;
                 found = true;
                 break;
             }
@@ -525,7 +589,7 @@ impl<'a> Cfg<'a> {
                 if self.padding(b) {
                     continue;
                 }
-                return None;
+                return Err(());
             }
             for &p in &self.pred[b] {
                 if seen.insert(p) {
@@ -533,7 +597,16 @@ impl<'a> Cfg<'a> {
                 }
             }
         }
-        sym
+        settle(sym, cycle)
+    }
+}
+/// A walk's answer: no symbol and no copy cycle means no path defined the
+/// value at all, which pins nothing.
+fn settle(sym: Option<String>, cycle: bool) -> Pin {
+    if sym.is_none() && !cycle {
+        Err(())
+    } else {
+        Ok(sym)
     }
 }
 fn idiom(insns: &[Insn], i: usize, arch: Arch, fmt: Format) -> Option<&'static str> {
@@ -599,6 +672,68 @@ fn idiom(insns: &[Insn], i: usize, arch: Arch, fmt: Format) -> Option<&'static s
     }
     None
 }
+/// The targets of each x86 switch whose jump table is known: the PIC form
+/// `leaq T(%rip), %b; movslq (%b,%i,4), %r; addq %b, %r; jmpq *%r`, where
+/// the `leaq` carries [`Insn::jump_table`] and nothing writes `%b` between it
+/// and the `movslq`. Every target must be an instruction of this function;
+/// otherwise the switch is left out (it may then jump anywhere).
+fn switch_tables(insns: &[Insn], switch_at: &HashSet<usize>) -> HashMap<usize, Vec<usize>> {
+    let addr_ix: HashMap<_, _> = insns
+        .iter()
+        .enumerate()
+        .map(|(i, ins)| (ins.addr, i))
+        .collect();
+    let entered: HashSet<u64> = insns
+        .iter()
+        .filter_map(|w| flow(w, Arch::X86).1)
+        .chain(insns.iter().filter_map(|w| w.jump_table.as_ref()).flatten().copied())
+        .collect();
+    let mut out = HashMap::new();
+    for &i in switch_at {
+        let lo = i.saturating_sub(8);
+        let Some((m, base)) = (lo..i).rev().find_map(|k| {
+            (insns[k].mn == "movslq")
+                .then(|| rx!(r"^\(%(r\w+),%r\w+,4\), %r\w+$").captures(&insns[k].ops))
+                .flatten()
+                .map(|c| (k, x86_family(&c[1])))
+        }) else {
+            continue;
+        };
+        let target = x86_family(insns[i].ops.trim_start_matches('*'));
+        let adds_base = (m + 1..i).any(|k| {
+            insns[k].mn.starts_with("add")
+                && rx!(r"^%(r\w+), %(r\w+)$")
+                    .captures(&insns[k].ops)
+                    .is_some_and(|c| x86_family(&c[1]) == base && x86_family(&c[2]) == target)
+        });
+        if !adds_base || (m + 1..i).any(|k| writes(&insns[k], &base, Arch::X86)) {
+            continue;
+        }
+        let Some(lea) = (lo..m).rev().find(|&k| writes(&insns[k], &base, Arch::X86)) else {
+            continue;
+        };
+        let ins = &insns[lea];
+        if !ins.mn.starts_with("lea") || !ins.ops.contains("(%rip)") {
+            continue;
+        }
+        // One straight-line run from the `leaq` to the jump: nothing enters
+        // it and nothing leaves it in between.
+        let straight = (lea + 1..=i).all(|k| {
+            !entered.contains(&insns[k].addr) && (k == i || flow(&insns[k], Arch::X86).0 == Flow::None)
+        });
+        if !straight {
+            continue;
+        }
+        let Some(table) = &ins.jump_table else {
+            continue;
+        };
+        let targets: Option<Vec<usize>> = table.iter().map(|a| addr_ix.get(a).copied()).collect();
+        if let Some(targets) = targets.filter(|t| !t.is_empty()) {
+            out.insert(i, targets);
+        }
+    }
+    out
+}
 fn tlv_thunk(cfg: &Cfg<'_>, i: usize, reg: &str) -> bool {
     for k in (i.saturating_sub(7)..i).rev() {
         let w = &cfg.insns[k];
@@ -654,7 +789,7 @@ pub(crate) fn analyze_node(node: &mut Node, insns: &[Insn], arch: Arch) {
                 got_symbol(ins, false)
             } else {
                 rx!(r"^\*%(\w+)$").captures(&ins.ops).and_then(|c| {
-                    cfg.get_or_insert_with(|| Cfg::new(insns, arch, &switch_at))
+                    cfg.get_or_insert_with(|| Cfg::with_tables(insns, arch, &switch_at, &switch_tables(insns, &switch_at)))
                         .pinned(i, &x86_family(&c[1]), arch, 0, false)
                 })
             };
@@ -689,7 +824,7 @@ pub(crate) fn analyze_node(node: &mut Node, insns: &[Insn], arch: Arch) {
             }
             let reg = a64_family(ins.ops.split(',').next().unwrap().trim())
                 .unwrap_or_else(|| ins.ops.clone());
-            let cfg = cfg.get_or_insert_with(|| Cfg::new(insns, arch, &switch_at));
+            let cfg = cfg.get_or_insert_with(|| Cfg::with_tables(insns, arch, &switch_at, &switch_tables(insns, &switch_at)));
             if let Some(g) = cfg.pinned(i, &reg, arch, 0, false) {
                 node.calls.insert(node.fmt.norm(&g));
                 continue;
@@ -730,6 +865,7 @@ mod tests {
             mn: mn.into(),
             ops: ops.into(),
             relocs: Vec::new(),
+            jump_table: None,
         }
     }
     #[test]
@@ -907,6 +1043,76 @@ mod tests {
             analyze_node(&mut n, &body, Arch::Arm64);
             assert_eq!(n.indirect_jmps, usize::from(clobber));
             assert_eq!(n.calls.contains("__tlv_get_addr"), !clobber);
+        }
+    }
+    /// Addresses are the indices, so `jmp 0xN` targets instruction N.
+    fn fixture(body: &[(&str, &str)]) -> Vec<Insn> {
+        body.iter()
+            .enumerate()
+            .map(|(k, (mn, ops))| ins(k as u64, mn, ops))
+            .collect()
+    }
+    /// A GOT pointer that a loop parks in another callee-saved register and
+    /// copies back (`PagedColumn::drop`: `rbx -> rbp`, `rbx` reused for data,
+    /// `rbp -> rbx`). The copy cycle brings no value, so both registers still
+    /// hold the GOT symbol at every call. Twin: one copy source written from
+    /// memory inside the loop -> unknown.
+    #[test]
+    fn register_copy_cycle_keeps_the_got_symbol() {
+        for sabotage in [false, true] {
+            let mut body = fixture(&[
+                ("movq", "0x0(%rip), %rbx"),
+                ("movq", "%rbx, %rbp"),
+                ("movq", "(%rax), %rbx"),
+                ("callq", "*%rbp"),
+                if sabotage { ("movq", "(%rcx), %rbp") } else { ("nop", "") },
+                ("movq", "%rbp, %rbx"),
+                ("callq", "*%rbx"),
+                ("jmp", "0x1"),
+            ]);
+            body[0].relocs.push(("R_X86_64_GOTPCREL".into(), "mi_free".into()));
+            let cfg = Cfg::new(&body, Arch::X86, &HashSet::new());
+            let want = (!sabotage).then_some("mi_free");
+            assert_eq!(cfg.pinned(3, "rbp", Arch::X86, 0, false).as_deref(), want, "{sabotage}");
+            assert_eq!(cfg.pinned(6, "rbx", Arch::X86, 0, false).as_deref(), want, "{sabotage}");
+            let mut n = Node::new("fixture.o".into(), ".text".into(), 0, Format::Elf);
+            analyze_node(&mut n, &body, Arch::X86);
+            assert_eq!(n.indirect_calls, if sabotage { 2 } else { 0 }, "{sabotage}");
+        }
+    }
+    /// `ShapeTable::init_in`: `rbx` = memcpy@GOT, two `callq *%rbx` with a
+    /// call between, in a function that also holds a jump-table switch whose
+    /// block loads `rbx` from memory. With
+    /// the table read, the switch jumps only to its targets and the second
+    /// call keeps memcpy. Twins: the table names the second call's block (its
+    /// `rbx` then comes from the switch path, unknown), or no table is known
+    /// (the switch may jump anywhere): both unresolved.
+    #[test]
+    fn jump_table_targets_bound_the_switch_successors() {
+        for table in [Some(vec![10]), Some(vec![2, 10]), None] {
+            let mut body = fixture(&[
+                ("movq", "0x0(%rip), %rbx"),
+                ("callq", "*%rbx"),
+                ("callq", "*%rbx"),
+                ("retq", ""),
+                ("movq", "(%rcx), %rbx"),
+                ("leaq", "0x0(%rip), %rdi"),
+                ("movslq", "(%rdi,%rsi,4), %rax"),
+                ("addq", "%rdi, %rax"),
+                ("jmpq", "*%rax"),
+                ("retq", ""),
+                ("movq", "%rdx, %rax"),
+                ("retq", ""),
+            ]);
+            body[0].relocs.push(("R_X86_64_GOTPCREL".into(), "memcpy".into()));
+            body[5].relocs.push(("other".into(), ".rodata.fixture".into()));
+            body[5].jump_table = table.clone();
+            let mut n = Node::new("fixture.o".into(), ".text".into(), 0, Format::Elf);
+            analyze_node(&mut n, &body, Arch::X86);
+            assert_eq!(n.switches, 1);
+            assert!(n.calls.contains("memcpy"));
+            let exact = table.as_deref() == Some(&[10][..]);
+            assert_eq!(n.indirect_calls, usize::from(!exact), "{table:?}");
         }
     }
 }

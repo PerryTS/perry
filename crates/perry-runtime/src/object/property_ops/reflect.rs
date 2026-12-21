@@ -127,7 +127,15 @@ fn reflect_get_key<const CANONICAL: bool>(
             }
             let text = crate::value::js_get_string_pointer_unified(property_key)
                 as *const crate::StringHeader;
-            let name = crate::string::string_as_str(text).to_owned();
+            // An expando name is always UTF-8, so a key holding a lone
+            // surrogate can only be inherited.
+            let Ok(name) = String::from_utf8(crate::string::string_as_bytes(text).to_vec()) else {
+                return crate::object::global_this::host_promise_intrinsics::inherited_property(
+                    target,
+                    property_key,
+                    recv,
+                );
+            };
             return crate::object::global_this::host_promise_intrinsics::property_with_receiver(
                 target, &name, recv,
             );

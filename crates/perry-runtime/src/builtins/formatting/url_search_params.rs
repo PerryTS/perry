@@ -13,7 +13,9 @@
 //!   yielded, one per line when the same items inspected as an array would
 //!   break; `URLSearchParams Iterator {  }` when nothing is left.
 
-use super::array_layout::{inspect_string_value, BREAK_LENGTH};
+use super::array_layout::{
+    inspect_string_pieces, inspect_string_value, BREAK_LENGTH, STRING_PIECE_SEPARATOR,
+};
 use super::value_repr::{array_body, hidden_length_entry, ArrayEntry};
 use super::{
     inspect_compact_enabled, inspect_custom_inspect_enabled, inspect_depth_limit,
@@ -73,26 +75,57 @@ pub(super) unsafe fn format_url_search_params(
 }
 
 fn format_params(name: &str, pairs: &[(String, String)]) -> String {
+    custom_inspect_params(
+        || name.to_string(),
+        pairs,
+        BREAK_LENGTH as f64,
+        |quoted| quoted,
+    )
+}
+
+/// The params rendering of Node's `URLSearchParams.prototype[util.inspect.custom]`
+/// after its receiver and depth checks: `stylize` styles each quoted name and
+/// value, and the entries break onto their own lines once their joined,
+/// uncoloured length exceeds `break_length` (NaN: never). `stylize` and `name`
+/// can run user code, so the name is read last, as in Node.
+pub(crate) fn custom_inspect_params(
+    name: impl FnOnce() -> String,
+    pairs: &[(String, String)],
+    break_length: f64,
+    mut stylize: impl FnMut(String) -> String,
+) -> String {
     if pairs.is_empty() {
-        return format!("{name} {{}}");
+        return format!("{} {{}}", name());
     }
+    // An absent `breakLength` is `inspect`'s default for the strings.
+    let string_break = if break_length.is_nan() {
+        128.0
+    } else {
+        break_length
+    };
+    let mut string = |s: &str| {
+        inspect_string_pieces(s, 0, string_break)
+            .into_iter()
+            .map(&mut stylize)
+            .collect::<Vec<_>>()
+            .join(STRING_PIECE_SEPARATOR)
+    };
     let output: Vec<String> = pairs
         .iter()
-        .map(|(k, v)| {
-            format!(
-                "{} => {}",
-                inspect_string_value(k, 0),
-                inspect_string_value(v, 0)
-            )
-        })
+        .map(|(k, v)| format!("{} => {}", string(k), string(v)))
         .collect();
-    // Node sums each entry's `.length` plus a ", " between entries.
+    // Node sums each entry's `removeColors(entry).length` plus a ", " between
+    // entries.
     let length: usize = output
         .iter()
-        .map(|entry| entry.encode_utf16().count() + 2)
+        .map(|entry| {
+            let plain = super::strip_vt::strip_vt_control_sequences(entry.as_bytes());
+            String::from_utf8_lossy(&plain).encode_utf16().count() + 2
+        })
         .sum::<usize>()
         - 2;
-    if length > BREAK_LENGTH {
+    let name = name();
+    if length as f64 > break_length {
         format!("{name} {{\n  {} }}", output.join(",\n  "))
     } else {
         format!("{name} {{ {} }}", output.join(", "))

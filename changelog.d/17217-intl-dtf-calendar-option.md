@@ -1,0 +1,1 @@
+- `Intl.DateTimeFormat` formats in the `calendar` option's calendar when it is not the locale's own: `th-TH` with `calendar: "gregory"` gives `5/3/2024` and `5 มีนาคม ค.ศ. 2024` instead of the Buddhist year, matching `resolvedOptions().calendar`; `formatRange` follows the same calendar.

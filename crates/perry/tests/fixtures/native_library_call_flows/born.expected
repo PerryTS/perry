@@ -1,0 +1,12 @@
+promise object 1
+value object 5 1 false
+kind false false number 1.5
+callback 7 object undefined
+kept true 4
+echo true 9
+call 11
+thenable 21
+array true array-method 0
+error true native set:native
+native-promise true 5
+throw true thrown 3 11

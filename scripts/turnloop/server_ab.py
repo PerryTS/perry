@@ -127,12 +127,10 @@ def cross_enabled():
     return CROSS["enabled"]
 PACKAGES = [
     "perry", "perry-runtime-static", "perry-stdlib-static",
-    "perry-ext-http", "perry-ext-net", "perry-ext-ws",
 ]
 FEATURES = ["perry-stdlib/external-http-server-pump", "perry-stdlib/external-http-client-pump"]
 ARCHIVES = [
     "libperry_runtime.a", "libperry_stdlib.a",
-    "libperry_ext_http.a", "libperry_ext_net.a", "libperry_ext_ws.a",
 ]
 IS_LINUX = sys.platform.startswith("linux")
 HOSTNAME = socket.gethostname()

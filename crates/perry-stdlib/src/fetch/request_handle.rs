@@ -2,8 +2,6 @@
 //! url/method/body/headers from the registry and resolving the final fetch
 //! inputs (with `init` overrides). Split out of `mod.rs` to keep it small.
 
-use std::collections::HashMap;
-
 /// Resolved inputs for a fetch call, after applying any `init` overrides over a
 /// `Request` object's own fields.
 pub(crate) struct FetchInputs {
@@ -12,8 +10,20 @@ pub(crate) struct FetchInputs {
     /// Request body as raw bytes — preserved byte-for-byte so binary payloads
     /// are never corrupted by a lossy UTF-8 round-trip.
     pub body: Option<Vec<u8>>,
-    pub custom_headers: HashMap<String, String>,
+    /// The header fields in the order they are sent, one per (lowercase) name.
+    pub custom_headers: Vec<(String, String)>,
     pub redirect: super::FetchRedirectMode,
+}
+
+impl FetchInputs {
+    /// Add `name: value` unless the request already names that header, an
+    /// empty value included.
+    pub(crate) fn default_header(&mut self, name: &str, value: &str) {
+        if !self.custom_headers.iter().any(|(sent, _)| sent == name) {
+            self.custom_headers
+                .push((name.to_string(), value.to_string()));
+        }
+    }
 }
 
 /// Fields recovered from a `Request` object for the `fetch(Request)` form.
@@ -21,7 +31,7 @@ struct RequestFetchFields {
     url: String,
     method: String,
     body: Option<Vec<u8>>,
-    headers: HashMap<String, String>,
+    headers: Vec<(String, String)>,
     redirect: String,
 }
 
@@ -48,12 +58,7 @@ fn request_fields_from_handle(
     } else {
         None
     };
-    let headers = req
-        .headers
-        .entries
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let headers = req.headers.request_fields();
     Some(Ok(RequestFetchFields {
         url: req.url.clone(),
         method: req.method.clone(),
@@ -65,7 +70,7 @@ fn request_fields_from_handle(
     }))
 }
 
-/// Resolve the final fetch inputs from the pre-extracted `init` header strings,
+/// Resolve the final fetch inputs from the pre-extracted `init` strings,
 /// recovering Request-object fields for the `fetch(Request)` form. `init`
 /// members win over the Request's own fields (the WHATWG rule). Returns
 /// `Err(error_bits)` for a missing/invalid URL.
@@ -73,7 +78,6 @@ pub(crate) fn resolve_fetch_inputs(
     url_from_header: Option<String>,
     method_from_header: Option<String>,
     body_bytes: Option<Vec<u8>>,
-    headers_json: Option<String>,
     url_handle: usize,
     pending_redirect: i32,
 ) -> Result<FetchInputs, u64> {
@@ -111,36 +115,10 @@ pub(crate) fn resolve_fetch_inputs(
     // bytes), so use it as-is and only fall back to the Request's own body.
     let body = body_bytes.or_else(|| request_fields.as_mut().and_then(|rf| rf.body.take()));
 
-    // Start from the `Request`'s own headers (the `fetch(Request)` form), then
-    // let any `init.headers` override per-key. WHATWG says init headers win, but
-    // an absent/empty init must NOT wipe the Request's headers — codegen always
-    // passes a headers JSON ("{}" when the init has none), so the old strict
-    // `match` (Some("{}") => empty) silently dropped every header axios sets on
-    // its `Request` (auth token, anthropic-version, …), causing 401s.
-    let mut custom_headers: HashMap<String, String> = request_fields
-        .as_ref()
-        .map(|rf| rf.headers.clone())
+    let custom_headers = request_fields
+        .as_mut()
+        .map(|rf| std::mem::take(&mut rf.headers))
         .unwrap_or_default();
-    if let Some(j) = headers_json {
-        if let Ok(init_headers) = serde_json::from_str::<HashMap<String, String>>(&j) {
-            // `request_fields.headers` are stored canonically lowercased (the
-            // Headers object lowercases keys), but `serde_json` preserves the
-            // JSON's original casing. Lowercase the init keys before merging so
-            // an init `Authorization` actually overrides the Request's
-            // `authorization` instead of both surviving and being forwarded.
-            custom_headers.extend(
-                init_headers
-                    .into_iter()
-                    .map(|(k, v)| (k.to_ascii_lowercase(), v)),
-            );
-        }
-    }
-
-    // Fetch supplies this transport default; Request.headers itself stays empty
-    // when the init did not specify headers. Preserve an explicit empty value.
-    custom_headers
-        .entry("accept".to_string())
-        .or_insert_with(|| "*/*".to_string());
 
     let redirect = match pending_redirect {
         1 => super::FetchRedirectMode::Follow,
@@ -167,53 +145,65 @@ pub(crate) fn resolve_fetch_inputs(
         },
     };
 
-    Ok(FetchInputs {
+    let mut inputs = FetchInputs {
         url,
         method,
         body,
         custom_headers,
         redirect,
-    })
+    };
+    // Fetch supplies this transport default; Request.headers itself stays empty
+    // when the init did not specify headers. Preserve an explicit empty value.
+    inputs.default_header("accept", "*/*");
+    Ok(inputs)
 }
 
 #[cfg(test)]
 mod tests {
     use super::resolve_fetch_inputs;
 
+    /// The fields go out in list order (a map would shuffle them), repeated
+    /// `set-cookie` entries combined, and the `accept` default comes last and
+    /// only when the request does not name it.
     #[test]
-    fn init_headers_are_lowercased_so_they_override() {
-        let _band = crate::fetch::handle_band_test_lock();
-        // `url_from_header` set => the Request registry is not consulted, so
-        // this exercises only the `init.headers` merge path. The init keys must
-        // be lowercased so they collapse onto (and override) the canonical
-        // lowercase keys the Request's Headers object stores.
-        let inputs = resolve_fetch_inputs(
-            Some("https://example.com/".to_string()),
-            Some("GET".to_string()),
-            None,
-            Some(r#"{"Authorization":"Bearer tok","Content-Type":"application/json"}"#.to_string()),
-            0,
-            0,
-        )
-        .expect("inputs resolve");
-
+    fn request_headers_are_sent_in_list_order() {
+        let mut store = super::super::HeadersStore::default();
+        for (name, value) in [
+            ("x-h", "8"),
+            ("set-cookie", "a=1"),
+            ("X-C", "3"),
+            ("x-a", "1"),
+            ("set-cookie", "b=2"),
+            ("x-h", "9"),
+            ("x-b", ""),
+        ] {
+            store.append(name, value);
+        }
+        let mut inputs = super::FetchInputs {
+            url: String::new(),
+            method: String::new(),
+            body: None,
+            custom_headers: store.request_fields(),
+            redirect: super::super::FetchRedirectMode::Follow,
+        };
+        inputs.default_header("x-b", "kept empty");
+        inputs.default_header("accept", "*/*");
+        let sent: Vec<String> = inputs
+            .custom_headers
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
         assert_eq!(
-            inputs
-                .custom_headers
-                .get("authorization")
-                .map(String::as_str),
-            Some("Bearer tok"),
+            sent,
+            [
+                "x-h=8, 9",
+                "set-cookie=a=1, b=2",
+                "x-c=3",
+                "x-a=1",
+                "x-b=",
+                "accept=*/*"
+            ]
         );
-        assert_eq!(
-            inputs
-                .custom_headers
-                .get("content-type")
-                .map(String::as_str),
-            Some("application/json"),
-        );
-        // The original mixed-case keys must not survive as duplicates.
-        assert!(!inputs.custom_headers.contains_key("Authorization"));
-        assert!(!inputs.custom_headers.contains_key("Content-Type"));
     }
 
     #[test]
@@ -225,7 +215,6 @@ mod tests {
             resolve_fetch_inputs(
                 Some("https://example.com/".to_string()),
                 Some("GET".to_string()),
-                None,
                 None,
                 0,
                 pending,

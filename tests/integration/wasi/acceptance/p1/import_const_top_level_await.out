@@ -1,0 +1,4 @@
+["key",1,true] undefined
+early key threw true
+cycle key ReferenceError: Cannot access 'CYCLE_KEY' before initialization
+exit 0

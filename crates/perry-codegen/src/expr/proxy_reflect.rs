@@ -775,9 +775,12 @@ pub(crate) fn put_value_index_fast_path(
     // A field declared as a typed array takes `index_set::lower`'s declared
     // element-kind store (expr/typed_element.rs).
     let recv_declared_element = super::typed_element::declared_kind(ctx, target).is_some();
-    // R-TA-SITE: the facts prove every receiver value an owner of one kind
-    // (expr/typed_element.rs `site_kind`).
-    let recv_site_kind = super::typed_element::site_kind(ctx, element_offset).is_some();
+    // R-TA-SITE / R-TA-SITE-NULLISH: the facts prove every receiver value an
+    // owner of one kind, or also `null` / `undefined` (expr/typed_element.rs
+    // `hold_site_kind`). `index_set::lower` reaches `typed_element::try_lower_store`,
+    // whose receiver test sends a nullish receiver to the shared exit
+    // (`js_dyn_index_set_strict`), which throws the TypeError of `[[Set]]`.
+    let recv_site_kind = super::typed_element::hold_site_kind(ctx, element_offset).is_some();
     (recv_unknown || recv_typed_array || recv_declared_element || recv_site_kind)
         && !key_is_static_string_or_symbol
 }
@@ -842,11 +845,14 @@ fn try_lower_process_env_put_value_set(
     })
 }
 
-pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
-    super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr))
+/// `value_discarded`: this expression's own value is discarded (#7590; the
+/// statement's expression, as `dispatch` takes it), which only `PutValueSet`
+/// reads.
+pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
+    super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr, value_discarded))
 }
 
-fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     crate::verify_facts::dead_site(ctx, expr);
@@ -1104,8 +1110,9 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     },
                     // #7590: a `PutValue` routed through the index-set fast
                     // path returns the assigned value to ITS caller, which may
-                    // well consume it. Never the discarded form.
-                    false,
+                    // well consume it: discarded only when `dispatch` took
+                    // this expression as a statement's own, discarded value.
+                    value_discarded,
                     // Preserve the reference's own strictness. Module init is
                     // a synthetic non-strict function even though module code
                     // carries strict PutValue references.

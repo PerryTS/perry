@@ -226,6 +226,42 @@ struct Birth {
     /// (key, field node, writers, generation prims, generation tokens).
     fields: Vec<(Key, NodeId, Vec<NodeId>, u16, Vec<Tok>)>,
     own: Vec<NodeId>,
+    /// The birth rules naming the template token (`cons_toks`:
+    /// the view whose [[ViewedArrayBuffer]] a constructor argument gives,
+    /// the buffer it allocates): (holder, index). Each run's copy acts on
+    /// the run's own object (`fill_instance`).
+    named: Vec<(NodeId, u32)>,
+}
+
+/// A load on the instance regenerates each derived view from that
+/// instance's fields. The template's view must never supply a shared
+/// input to a different invocation (in particular, a rest spread).
+fn derived_views(m: &Model, t: Tok) -> impl Iterator<Item = NodeId> + '_ {
+    [&m.all_fields, &m.num_fields, &m.proto_node, &m.named_any]
+        .into_iter()
+        .filter_map(move |map| map.get(&t).copied())
+}
+
+fn views_are_local(
+    m: &Model,
+    t: Tok,
+    preds: &FxHashMap<NodeId, Vec<NodeId>>,
+    is_own: impl Fn(NodeId) -> bool,
+) -> bool {
+    derived_views(m, t).all(|n| preds.get(&n).is_none_or(|v| v.iter().copied().all(&is_own)))
+}
+
+#[test]
+fn an_external_input_to_the_numeric_view_prevents_a_local_birth() {
+    let mut m = Model::default();
+    let (array, element, indices, external) = (1, 2, 3, 4);
+    m.num_fields.insert(array, indices);
+    let mut preds = FxHashMap::default();
+    preds.insert(indices, vec![element]);
+    let owned = |n| n == element || n == indices;
+    assert!(views_are_local(&m, array, &preds, owned));
+    preds.get_mut(&indices).unwrap().push(external);
+    assert!(!views_are_local(&m, array, &preds, owned));
 }
 
 /// Literals each function births whose template token only its own body
@@ -255,6 +291,24 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             }
         }
     }
+    // The rules that name a candidate token as an operand, wherever their
+    // holder is: `new Uint8Array(64)` names its view and buffer on the
+    // argument node, a constant outside every slice.
+    let mut named: FxHashMap<Tok, Vec<(NodeId, u32)>> = FxHashMap::default();
+    if !m.birth_toks_off {
+        for (n, node) in m.nodes.iter().enumerate() {
+            for (i, c) in node.cons.iter().enumerate() {
+                for t in cons_toks(c) {
+                    if holders.contains_key(&t) {
+                        let v = named.entry(t).or_default();
+                        if !v.contains(&(n as NodeId, i as u32)) {
+                            v.push((n as NodeId, i as u32));
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut fields_of: FxHashMap<Tok, Vec<(Key, NodeId)>> = FxHashMap::default();
     for (&(t, a), &n) in &m.fields {
         if holders.contains_key(&t) {
@@ -273,10 +327,8 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         }
     }
     for t in holders.keys() {
-        for map in [&m.all_fields, &m.proto_node, &m.named_any] {
-            if let Some(&n) = map.get(t) {
-                own_of.insert(n, *t);
-            }
+        for n in derived_views(m, *t) {
+            own_of.insert(n, *t);
         }
     }
     for (&n, &t) in &lookup_own {
@@ -411,13 +463,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
             fields.push((k, n, ws, m.nodes[n as usize].prim, direct));
         }
         // Only the template's own nodes reach its other nodes.
-        for map in [&m.all_fields, &m.proto_node, &m.named_any] {
-            if let Some(&n) = map.get(&t) {
-                if preds.get(&n).is_some_and(|v| v.iter().any(|&p| !is_own(p))) {
-                    ok = false;
-                }
-            }
-        }
+        ok &= views_are_local(m, t, &preds, is_own);
         if ok {
             out.entry(f).or_default().push(Birth {
                 tok: t,
@@ -425,6 +471,7 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
                 holders: hs.clone(),
                 fields,
                 own,
+                named: named.remove(&t).unwrap_or_default(),
             });
         }
     }
@@ -960,6 +1007,19 @@ fn plan(
                     return;
                 }
                 match disposition(m, lex, &dof, &oset, f, h, c) {
+                    // SITEW: eager generation may already have applied
+                    // Accessor to the template closure. Its derived install
+                    // carries that template token. Replay the generating
+                    // constraint instead, with each run's own closure and
+                    // holder. Both endpoints must belong to this slice.
+                    Ok(true)
+                        if matches!(*c, Cons::AccessorInstall { key, setter, from, .. }
+                            if dof.get(&from) == Some(&f)
+                            && dof.get(&h) == Some(&f)
+                            && m.nodes[from as usize].cons.iter().any(|rule| {
+                                matches!(*rule, Cons::Accessor { holder, key: k, setter: s }
+                                    if holder == h && k == key && s == setter)
+                            })) => {}
                     // A hole mark the body's own computed store derived on
                     // its object: each run's copy of that store derives it
                     // on the run's copy of the object from the run's own key
@@ -1861,7 +1921,7 @@ fn written_slots(s: &Summary) -> FxHashSet<NodeId> {
     for (_, cs) in &s.calls {
         written.insert(cs.ret);
     }
-    for (sl, toks, _, _) in &s.seeds {
+    for (sl, toks, ..) in &s.seeds {
         if !toks.is_empty() {
             written.insert(SLOT | sl);
         }
@@ -1938,10 +1998,33 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
     // every instance's token (R-OBS-BIRTH, `fill.rs`).
     let mut lit_own: FxHashSet<NodeId> = FxHashSet::default();
     let dset: FxHashSet<NodeId> = d.iter().copied().collect();
+    let in_body: FxHashSet<(NodeId, u32)> = e.cons.iter().copied().collect();
+    let mut birth_rules: Vec<(NodeId, u32)> = Vec::new();
     for b in births.get(&f).map(|v| v.as_slice()).unwrap_or(&[]) {
         if !b.holders.iter().all(|x| dset.contains(x)) {
             continue;
         }
+        // A rule naming the literal outside the body's rules (its holder
+        // outside the slice) is replayed by each run on the run's object.
+        // One the body cannot carry keeps the literal merged: its template
+        // token for every run, which every such rule acts on.
+        let mut rules: Vec<(NodeId, u32)> = Vec::new();
+        let mut whole = true;
+        for &(h, i) in &b.named {
+            if in_body.contains(&(h, i)) || birth_rules.contains(&(h, i)) {
+                continue;
+            }
+            let c = &m.nodes[h as usize].cons[i as usize];
+            if !gen_kind(c) || disposition(m, lex, dof, &oset, f, h, c) != Ok(true) {
+                whole = false;
+                break;
+            }
+            rules.push((h, i));
+        }
+        if !whole {
+            continue;
+        }
+        birth_rules.extend(rules);
         strip.insert(b.tok);
         lit_own.extend(b.own.iter().copied());
         obs_toks.push((b.tok, b.own.clone()));
@@ -1958,7 +2041,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         for &h in &roots {
             s.births.push((slot[&h], b.tm));
         }
-        for (k, _, ws, prim, direct) in &b.fields {
+        for (k, field, ws, prim, direct) in &b.fields {
             let mut srcs: Vec<Operand> = ws.iter().map(|&w| enc(w)).collect();
             // What a call of the body made in the template run is that run's
             // object (as for the slice's seeds below).
@@ -1970,7 +2053,12 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             if *prim != 0 || !toks.is_empty() {
                 let sl = s.orig.len() as u32;
                 s.orig.push(NO_NODE);
-                s.seeds.push((sl, toks, *prim, false));
+                // Keep the string component of the generation value with
+                // its primitive mask. This slot has no observation node:
+                // each run writes to its own born object, never back to
+                // the template field. Later writes have their own edges.
+                let strs = m.nodes[*field as usize].strs;
+                s.seeds.push((sl, toks, *prim, false, strs));
                 srcs.push(Operand::Slot(sl));
             }
             for &h in &roots {
@@ -2044,7 +2132,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             .collect();
         if !toks.is_empty() || node.prim != 0 || node.own_refuted() {
             s.seeds
-                .push((slot[&x], toks, node.prim, node.own_refuted()));
+                .push((slot[&x], toks, node.prim, node.own_refuted(), STRS_NONE));
         }
         for &y in node.succ.iter() {
             if !lit_own.contains(&y) && role(&lex, &dof, &oset, f, y) != Role::Inner {
@@ -2071,6 +2159,18 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         s.cons_reach.resize(s.cons.len(), REACH_ALL);
     }
     for &(h, i) in &e.cons {
+        let c = &m.nodes[h as usize].cons[i as usize];
+        s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
+        if let Some(st) = m.stop_top.as_ref() {
+            let p = st.cons_pos.get(&(h, i)).copied();
+            s.cons_pos.push(p.unwrap_or(crate::topstop::NOPOS));
+        }
+        if sw {
+            s.cons_reach
+                .push(m.cons_reach.get(&(h, i)).copied().unwrap_or(REACH_ALL));
+        }
+    }
+    for &(h, i) in &birth_rules {
         let c = &m.nodes[h as usize].cons[i as usize];
         s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
         if let Some(st) = m.stop_top.as_ref() {

@@ -15,6 +15,8 @@
 //! cargo test -p perry-container-e2e -- --test-threads=1
 //! ```
 
+#![forbid(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;

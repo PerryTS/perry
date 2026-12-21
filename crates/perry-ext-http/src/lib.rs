@@ -29,6 +29,7 @@
 //!   `ClientRequestHandle` or `IncomingMessageHandle` live and rewrites
 //!   moved pointers after copied-minor GC so a malloc-triggered sweep
 //!   between scheduling and tick can't free them (issue #35 pattern).
+#![feature(used_with_arg)]
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod agent;
@@ -75,6 +76,7 @@ mod client_abort;
 // #10428: erased-receiver dispatch for client handles without the stdlib pump.
 mod client_dispatch_ext;
 mod client_events;
+mod client_incoming_emitter;
 mod client_incoming_read;
 mod client_surface;
 

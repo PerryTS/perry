@@ -173,7 +173,7 @@ unsafe fn receiver_passes_unchanged(
     info: &crate::closure::JsFunctionInfo,
     this_arg: f64,
 ) -> bool {
-    use crate::closure::{FN_ARROW, FN_STRICT};
+    use crate::closure::FN_STRICT;
     if !crate::closure::has_direct_call_body(info) {
         return false;
     }
@@ -185,7 +185,9 @@ unsafe fn receiver_passes_unchanged(
     let rebinds = count
         & (crate::closure::CAPTURES_THIS_FLAG | crate::closure::NO_THIS_REBIND_FLAG)
         == crate::closure::CAPTURES_THIS_FLAG
-        && crate::closure::real_capture_count(count) > 0
-        && info.flags & FN_ARROW == 0;
+        && crate::closure::real_capture_count(count) > 0;
+    if rebinds {
+        crate::closure::debug_assert_flagged_is_no_arrow(closure);
+    }
     this_unchanged && !rebinds
 }

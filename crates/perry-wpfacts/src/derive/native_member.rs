@@ -1,6 +1,7 @@
 //! The solved builtin-member lookup verdict, shared by named and folded sites.
 use super::{
-    builtin_protos_unwritten, exact_array, native_own_free, nullish_arms, typeerror_arms, why_indexed,
+    builtin_protos_unwritten_for, exact_array, native_own_free, nullish_arms, typeerror_arms,
+    why_indexed,
 };
 use crate::model::{Model, TmplKind, Tok, TokKind};
 
@@ -85,9 +86,9 @@ pub(crate) fn native_member(
                     } => NativeFamily::TypedArray,
                     // As for a Buffer: the per-unit solve does not replay
                     // every write onto `DataView.prototype`.
-                    TmplKind::BObj { what: "DataView", .. } if !m.unit_mode => {
-                        NativeFamily::DataView
-                    }
+                    TmplKind::BObj {
+                        what: "DataView", ..
+                    } if !m.unit_mode => NativeFamily::DataView,
                     // A `new URL` birth: its [[Prototype]] is `%URL.prototype%`,
                     // a declared realm prototype (whole-program only).
                     TmplKind::BObj { what: "URL", .. }
@@ -129,7 +130,7 @@ pub(crate) fn native_member(
             return Err(None);
         }
     }
-    builtin_protos_unwritten(m, Some(fam), a).map_err(Some)?;
+    builtin_protos_unwritten_for(m, Some(fam), toks, a).map_err(Some)?;
     receivers.sort();
     receivers.dedup();
     Ok(receivers)

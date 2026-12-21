@@ -29,9 +29,22 @@ const db = new Better(":memory:");
 db.close();
 ```
 
+### Experimental better-sqlite3 classes
+
+Set `PERRY_BS3_OWNER=1` when running `perry compile` to use the stdlib classes
+throughout that program. The default import and CommonJS export share a
+constructor. Instances support subclassing, ordinary method overrides and
+the named `SqliteError` export. Each call to `prepare` creates a separate
+SQLite statement. Reuse that object for repeated queries.
+
+This opt-in path implements `prepare`, `exec` and `close` on databases and
+`run`, `get`, `all`, `columns`, `raw` and `safeIntegers` on statements.
+The default remains the typed extension. The setting leaves `node:sqlite`
+and `bun:sqlite` unchanged.
+
 ### better-sqlite3 statement reuse
 
-The stdlib better-sqlite3 provider uses the connection-owned rusqlite statement
+The legacy stdlib better-sqlite3 provider uses the connection-owned rusqlite statement
 cache for SQL validation and `run`, `get`, and `all`. The default capacity is
 16 compiled statements per connection. SQL whose Rust whitespace trimming
 would remove more than SQLite's ASCII whitespace is prepared uncached with

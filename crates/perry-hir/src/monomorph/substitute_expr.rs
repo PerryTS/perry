@@ -1092,9 +1092,6 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
             Expr::ObjectCoerce(Box::new(substitute_expr(value, substitutions)))
         }
         Expr::IsNaN(value) => Expr::IsNaN(Box::new(substitute_expr(value, substitutions))),
-        Expr::IsUndefinedOrBareNan(value) => {
-            Expr::IsUndefinedOrBareNan(Box::new(substitute_expr(value, substitutions)))
-        }
         Expr::IsFinite(value) => Expr::IsFinite(Box::new(substitute_expr(value, substitutions))),
         Expr::StaticPluginResolve(value) => {
             Expr::StaticPluginResolve(Box::new(substitute_expr(value, substitutions)))
@@ -1154,8 +1151,9 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
         Expr::OsLoadavg => Expr::OsLoadavg,
         Expr::OsMachine => Expr::OsMachine,
         Expr::OsVersion => Expr::OsVersion,
-        // Catch-all for any other expressions that don't need type substitution
-        _ => expr.clone(),
+        _ => crate::walker::map_expr_children(expr, &mut |child| {
+            substitute_expr(child, substitutions)
+        }),
     }
 }
 

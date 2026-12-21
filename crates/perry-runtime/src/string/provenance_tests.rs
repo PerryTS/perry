@@ -234,3 +234,21 @@ fn prehashed_intern_probe_checks_bytes_on_a_hash_collision() {
     assert_ne!(atom, first as *mut StringHeader);
     assert_eq!(unsafe { header_str_checked(atom) }, Some("strops-first"));
 }
+
+#[test]
+fn a_key_object_brand_is_not_copied_into_a_longer_string() {
+    let key = heap("a key long enough for the heap");
+    unsafe { mark_as_asymmetric_key(key, 1, 3) };
+    let boxed = |s: *mut StringHeader| crate::value::js_nanbox_string(s as i64);
+    assert_eq!(asymmetric_key_meta(boxed(key)), Some((1, 3)));
+    let tail = heap(" and its suffix");
+    assert_eq!(
+        asymmetric_key_meta(boxed(js_string_concat(key, tail))),
+        None
+    );
+    // A unique accumulator with room takes the pieces in place.
+    let owner = js_string_append(heap("accumulator"), heap(", seeded"));
+    let parts = [boxed(owner), boxed(key)];
+    let joined = js_string_append_chain(parts.as_ptr(), 2);
+    assert_eq!(asymmetric_key_meta(boxed(joined)), None);
+}

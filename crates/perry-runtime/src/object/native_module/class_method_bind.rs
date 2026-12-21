@@ -98,6 +98,31 @@ pub extern "C" fn js_class_method_bind(
             // call-time dispatch (`js_native_call_method`'s 0x7FFE arm)
             // resolves statics-first for constructor refs.
             if class_ref_id(instance).is_none() && bound_native_method_length(name).is_none() {
+                // #10527: a Node `Buffer` receiver's own `Buffer.prototype`
+                // method resolves to the canonical prototype closure (never a
+                // fresh per-read bound closure), respecting own-property
+                // shadowing and prototype writes.
+                let recv_jv = JSValue::from_bits(instance.to_bits());
+                if recv_jv.is_pointer() {
+                    let addr = recv_jv.as_pointer::<u8>() as usize;
+                    if crate::value::addr_class::is_above_handle_band(addr)
+                        && crate::buffer::is_node_buffer(addr)
+                    {
+                        if let Some(own) = crate::buffer::buffer_read_own_prop(addr, name) {
+                            return own;
+                        }
+                        if let Some(member) =
+                            crate::object::buffer_dispatch::buffer_written_member(addr, name)
+                        {
+                            return f64::from_bits(member.bits());
+                        }
+                        if let Some(method) =
+                            crate::object::buffer_dispatch::buffer_prototype_method(addr, name)
+                        {
+                            return f64::from_bits(method.bits());
+                        }
+                    }
+                }
                 if let Some(class_id) = class_id_from_method_receiver_known(instance, None) {
                     let private_owner = super::take_private_method_owner_hint(name);
                     if private_owner.is_none()

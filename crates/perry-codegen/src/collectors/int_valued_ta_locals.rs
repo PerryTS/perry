@@ -1594,6 +1594,7 @@ fn observe(
             array,
             index,
             value,
+            ..
         } => {
             observe(array, false, cands, types, additive, exact_i32, disq);
             observe(index, false, cands, types, additive, exact_i32, disq);
@@ -1603,6 +1604,7 @@ fn observe(
             buffer,
             index,
             value,
+            ..
         } => {
             observe(buffer, false, cands, types, additive, exact_i32, disq);
             observe(index, false, cands, types, additive, exact_i32, disq);

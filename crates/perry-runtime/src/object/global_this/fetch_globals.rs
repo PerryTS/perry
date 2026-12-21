@@ -605,7 +605,7 @@ fn realm_setup(phases: RealmPhases, poison: bool) -> f64 {
     let _realm = crate::snap_census::realm_build();
     let bootstrap_window = crate::gc::GcSuppressScope::new();
     let new_ptr = unsafe {
-        crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::GLOBAL_OBJECT::desc()); realm { "%Global%", kind = namespace, never_move = true, members = { globalThis = ref("%Global%"); global = ref("%Global%"), attrs = writable | enumerable | configurable; Array = ref(Array); Object = ref(Object); String = ref(String); Number = ref(Number); Boolean = ref(Boolean); Function = ref(Function); RegExp = ref(RegExp); Date = ref(Date); Error = ref(Error); TypeError = ref(TypeError); RangeError = ref(RangeError); SyntaxError = ref(SyntaxError); ReferenceError = ref(ReferenceError); EvalError = ref(EvalError); URIError = ref(URIError); AggregateError = ref(AggregateError); Symbol = ref(Symbol); Promise = ref(Promise); Map = ref(Map); Set = ref(Set); WeakMap = ref(WeakMap); WeakSet = ref(WeakSet); WeakRef = ref(WeakRef); Proxy = ref(Proxy); BigInt = ref(BigInt); Uint8Array = ref(Uint8Array); Int8Array = ref(Int8Array); Uint16Array = ref(Uint16Array); Int16Array = ref(Int16Array); Uint32Array = ref(Uint32Array); Int32Array = ref(Int32Array); Float16Array = ref(Float16Array); Float32Array = ref(Float32Array); Float64Array = ref(Float64Array); Uint8ClampedArray = ref(Uint8ClampedArray); BigInt64Array = ref(BigInt64Array); BigUint64Array = ref(BigUint64Array); ArrayBuffer = ref(ArrayBuffer); SharedArrayBuffer = ref(SharedArrayBuffer); DataView = ref(DataView); TextEncoder = ref(TextEncoder); TextDecoder = ref(TextDecoder); TextEncoderStream = ref(TextEncoderStream); TextDecoderStream = ref(TextDecoderStream); CompressionStream = ref(CompressionStream); DecompressionStream = ref(DecompressionStream); ReadableStream = ref(ReadableStream); ReadableStreamDefaultController = ref(ReadableStreamDefaultController); ReadableStreamDefaultReader = ref(ReadableStreamDefaultReader); ReadableByteStreamController = ref(ReadableByteStreamController); ReadableStreamBYOBReader = ref(ReadableStreamBYOBReader); ReadableStreamBYOBRequest = ref(ReadableStreamBYOBRequest); WritableStream = ref(WritableStream); WritableStreamDefaultController = ref(WritableStreamDefaultController); WritableStreamDefaultWriter = ref(WritableStreamDefaultWriter); TransformStream = ref(TransformStream); TransformStreamDefaultController = ref(TransformStreamDefaultController); Navigator = ref(Navigator); URL = ref(URL); URLSearchParams = ref(URLSearchParams); URLPattern = ref(URLPattern); AbortController = ref(AbortController); AbortSignal = ref(AbortSignal); EventTarget = ref(EventTarget); Crypto = ref(Crypto); CryptoKey = ref(CryptoKey); SubtleCrypto = ref(SubtleCrypto); Event = ref(Event); CustomEvent = ref(CustomEvent); MessageEvent = ref(MessageEvent); CloseEvent = ref(CloseEvent); ErrorEvent = ref(ErrorEvent); DOMException = ref(DOMException); FormData = ref(FormData); Blob = ref(Blob); File = ref(File); Headers = ref(Headers); Request = ref(Request); Response = ref(Response); MessageChannel = ref(MessageChannel); MessagePort = ref(MessagePort); BroadcastChannel = ref(BroadcastChannel); Storage = ref(Storage); localStorage = accessor(get = "localStorage.<get>", set = "localStorage.<set>"), attrs = enumerable | configurable; sessionStorage = accessor(get = "sessionStorage.<get>", set = "sessionStorage.<set>"), attrs = enumerable | configurable; WebSocket = ref(WebSocket); FinalizationRegistry = ref(FinalizationRegistry); DisposableStack = ref(DisposableStack); AsyncDisposableStack = ref(AsyncDisposableStack); SuppressedError = ref(SuppressedError); Buffer = ref(Buffer); eval = ref(eval); fetch = ref(fetch), attrs = writable | enumerable | configurable; structuredClone = ref(structuredClone), attrs = writable | enumerable | configurable; atob = ref(atob), attrs = writable | enumerable | configurable; btoa = ref(btoa), attrs = writable | enumerable | configurable; setTimeout = ref(setTimeout), attrs = writable | enumerable | configurable; clearTimeout = ref(clearTimeout), attrs = writable | enumerable | configurable; setInterval = ref(setInterval), attrs = writable | enumerable | configurable; clearInterval = ref(clearInterval), attrs = writable | enumerable | configurable; setImmediate = ref(setImmediate), attrs = writable | enumerable | configurable; clearImmediate = ref(clearImmediate), attrs = writable | enumerable | configurable; queueMicrotask = ref(queueMicrotask), attrs = writable | enumerable | configurable; gc = ref(gc); parseInt = ref(parseInt); parseFloat = ref(parseFloat); isNaN = ref(isNaN); isFinite = ref(isFinite); encodeURI = ref(encodeURI); decodeURI = ref(decodeURI); encodeURIComponent = ref(encodeURIComponent); decodeURIComponent = ref(decodeURIComponent); escape = ref(escape); unescape = ref(unescape); console = ref(console); process = ref(process); Math = ref(Math); JSON = ref(JSON); Reflect = ref(Reflect); Atomics = ref(Atomics); Intl = ref(Intl); WebAssembly = ref(WebAssembly); Temporal = ref(Temporal); performance = accessor(get = "performance.<get>", set = "performance.<set>"), attrs = enumerable | configurable; Performance = ref(Performance), attrs = writable | enumerable | configurable; PerformanceEntry = ref(PerformanceEntry), attrs = writable | enumerable | configurable; PerformanceMark = ref(PerformanceMark), attrs = writable | enumerable | configurable; PerformanceMeasure = ref(PerformanceMeasure), attrs = writable | enumerable | configurable; PerformanceObserver = ref(PerformanceObserver), attrs = writable | enumerable | configurable; PerformanceObserverEntryList = ref(PerformanceObserverEntryList), attrs = writable | enumerable | configurable; PerformanceResourceTiming = ref(PerformanceResourceTiming), attrs = writable | enumerable | configurable; crypto = accessor(get = "crypto.<get>"), attrs = enumerable | configurable; navigator = accessor(get = "navigator.<get>"), attrs = enumerable | configurable; NaN = NaN; Infinity = Infinity; undefined = undefined; }; } }
+        crate::realm_decl! { birth crate::object::layout_desc::perry_alloc_layout(crate::object::runtime_layouts::GLOBAL_OBJECT::desc()); realm { "%Global%", kind = namespace, never_move = true, members = { globalThis = ref("%Global%"); global = ref("%Global%"), attrs = writable | enumerable | configurable; Array = ref(Array); Object = ref(Object); String = ref(String); Number = ref(Number); Boolean = ref(Boolean); Function = ref(Function); RegExp = ref(RegExp); Date = ref(Date); Error = ref(Error); TypeError = ref(TypeError); RangeError = ref(RangeError); SyntaxError = ref(SyntaxError); ReferenceError = ref(ReferenceError); EvalError = ref(EvalError); URIError = ref(URIError); AggregateError = ref(AggregateError); Symbol = ref(Symbol); Promise = ref(Promise); Map = ref(Map); Set = ref(Set); WeakMap = ref(WeakMap); WeakSet = ref(WeakSet); WeakRef = ref(WeakRef); Proxy = ref(Proxy); BigInt = ref(BigInt); Uint8Array = ref(Uint8Array); Int8Array = ref(Int8Array); Uint16Array = ref(Uint16Array); Int16Array = ref(Int16Array); Uint32Array = ref(Uint32Array); Int32Array = ref(Int32Array); Float16Array = ref(Float16Array); Float32Array = ref(Float32Array); Float64Array = ref(Float64Array); Uint8ClampedArray = ref(Uint8ClampedArray); BigInt64Array = ref(BigInt64Array); BigUint64Array = ref(BigUint64Array); ArrayBuffer = ref(ArrayBuffer); SharedArrayBuffer = ref(SharedArrayBuffer); DataView = ref(DataView); TextEncoder = ref(TextEncoder); TextDecoder = ref(TextDecoder); TextEncoderStream = ref(TextEncoderStream); TextDecoderStream = ref(TextDecoderStream); CompressionStream = ref(CompressionStream); DecompressionStream = ref(DecompressionStream); ReadableStream = ref(ReadableStream); ReadableStreamDefaultController = ref(ReadableStreamDefaultController); ReadableStreamDefaultReader = ref(ReadableStreamDefaultReader); ReadableByteStreamController = ref(ReadableByteStreamController); ReadableStreamBYOBReader = ref(ReadableStreamBYOBReader); ReadableStreamBYOBRequest = ref(ReadableStreamBYOBRequest); WritableStream = ref(WritableStream); WritableStreamDefaultController = ref(WritableStreamDefaultController); WritableStreamDefaultWriter = ref(WritableStreamDefaultWriter); TransformStream = ref(TransformStream); TransformStreamDefaultController = ref(TransformStreamDefaultController); Navigator = ref(Navigator); URL = ref(URL); URLSearchParams = ref(URLSearchParams); URLPattern = ref(URLPattern); AbortController = ref(AbortController); AbortSignal = ref(AbortSignal); EventTarget = ref(EventTarget); Crypto = ref(Crypto); CryptoKey = ref(CryptoKey); SubtleCrypto = ref(SubtleCrypto); Event = ref(Event); CustomEvent = ref(CustomEvent); MessageEvent = ref(MessageEvent); CloseEvent = ref(CloseEvent); ErrorEvent = ref(ErrorEvent); DOMException = ref(DOMException); FormData = ref(FormData); Blob = ref(Blob); File = ref(File); Headers = ref(Headers); Request = ref(Request); Response = ref(Response); MessageChannel = ref(MessageChannel); MessagePort = ref(MessagePort); BroadcastChannel = ref(BroadcastChannel); Storage = ref(Storage); localStorage = accessor(get = "localStorage.<get>", set = "localStorage.<set>"); sessionStorage = accessor(get = "sessionStorage.<get>", set = "sessionStorage.<set>"), attrs = enumerable | configurable; WebSocket = ref(WebSocket); FinalizationRegistry = ref(FinalizationRegistry); DisposableStack = ref(DisposableStack); AsyncDisposableStack = ref(AsyncDisposableStack); SuppressedError = ref(SuppressedError); Iterator = ref(Iterator); Buffer = ref(Buffer); eval = ref(eval); fetch = ref(fetch), attrs = writable | enumerable | configurable; structuredClone = ref(structuredClone), attrs = writable | enumerable | configurable; atob = ref(atob), attrs = writable | enumerable | configurable; btoa = ref(btoa), attrs = writable | enumerable | configurable; setTimeout = ref(setTimeout), attrs = writable | enumerable | configurable; clearTimeout = ref(clearTimeout), attrs = writable | enumerable | configurable; setInterval = ref(setInterval), attrs = writable | enumerable | configurable; clearInterval = ref(clearInterval), attrs = writable | enumerable | configurable; setImmediate = ref(setImmediate), attrs = writable | enumerable | configurable; clearImmediate = ref(clearImmediate), attrs = writable | enumerable | configurable; queueMicrotask = ref(queueMicrotask), attrs = writable | enumerable | configurable; gc = ref(gc); parseInt = ref(parseInt); parseFloat = ref(parseFloat); isNaN = ref(isNaN); isFinite = ref(isFinite); encodeURI = ref(encodeURI); decodeURI = ref(decodeURI); encodeURIComponent = ref(encodeURIComponent); decodeURIComponent = ref(decodeURIComponent); escape = ref(escape); unescape = ref(unescape); console = ref(console); process = ref(process); Math = ref(Math); JSON = ref(JSON); Reflect = ref(Reflect); Atomics = ref(Atomics); Intl = ref(Intl); WebAssembly = ref(WebAssembly); Temporal = ref(Temporal); performance = accessor(get = "performance.<get>", set = "performance.<set>"), attrs = enumerable | configurable; Performance = ref(Performance), attrs = writable | enumerable | configurable; PerformanceEntry = ref(PerformanceEntry), attrs = writable | enumerable | configurable; PerformanceMark = ref(PerformanceMark), attrs = writable | enumerable | configurable; PerformanceMeasure = ref(PerformanceMeasure), attrs = writable | enumerable | configurable; PerformanceObserver = ref(PerformanceObserver), attrs = writable | enumerable | configurable; PerformanceObserverEntryList = ref(PerformanceObserverEntryList), attrs = writable | enumerable | configurable; PerformanceResourceTiming = ref(PerformanceResourceTiming), attrs = writable | enumerable | configurable; crypto = accessor(get = "crypto.<get>"), attrs = enumerable | configurable; navigator = accessor(get = "navigator.<get>"), attrs = enumerable | configurable; NaN = NaN; Infinity = Infinity; undefined = undefined; }; } }
     } as i64;
     // Born on its static layout: every builtin key is declared, and
     // population fills the declared slots (each starts undefined).
@@ -828,8 +828,26 @@ pub(crate) extern "C" fn global_this_blob_thunk(
     parts: f64,
     options: f64,
 ) -> f64 {
-    let type_value = global_this_fetch_option(options, b"type");
-    super::super::global_fetch::call_global_blob_new(parts, type_value)
+    // BlobPropertyBag in dictionary order: [[Get]] `endings`, `type`, then
+    // `endings` is checked (node `lib/internal/blob.js`).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let parts = scope.root_nanbox_f64(parts);
+    let options = scope.root_nanbox_f64(options);
+    // The parts are converted and `options` checked before an option is read.
+    let parts = scope.root_nanbox_f64(crate::object::blob_options::js_blob_prepare(
+        parts.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let endings = global_this_fetch_option(options.get_nanbox_f64(), b"endings");
+    let endings = scope.root_nanbox_f64(endings);
+    let type_value = global_this_fetch_option(options.get_nanbox_f64(), b"type");
+    let type_value = scope.root_nanbox_f64(type_value);
+    let native = crate::object::blob_options::js_blob_options_endings(endings.get_nanbox_f64());
+    super::super::global_fetch::call_global_blob_new(
+        parts.get_nanbox_f64(),
+        type_value.get_nanbox_f64(),
+        native,
+    )
 }
 
 pub(crate) extern "C" fn global_this_file_thunk(
@@ -839,14 +857,38 @@ pub(crate) extern "C" fn global_this_file_thunk(
     name: f64,
     options: f64,
 ) -> f64 {
-    let type_value = global_this_fetch_option(options, b"type");
-    let last_modified = global_this_fetch_option(options, b"lastModified");
+    // FilePropertyBag: [[Get]] `endings`, `type`, check `endings`, ToString
+    // `type`, then [[Get]] `lastModified` (node `lib/internal/file.js` reads
+    // it after the Blob constructor).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let parts = scope.root_nanbox_f64(parts);
+    let name = scope.root_nanbox_f64(name);
+    let options = scope.root_nanbox_f64(options);
+    // The parts are converted and `options` checked before an option is read.
+    let parts = scope.root_nanbox_f64(crate::object::blob_options::js_blob_prepare(
+        parts.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+    ));
+    let endings = global_this_fetch_option(options.get_nanbox_f64(), b"endings");
+    let endings = scope.root_nanbox_f64(endings);
+    let type_value = global_this_fetch_option(options.get_nanbox_f64(), b"type");
+    let type_value = scope.root_nanbox_f64(type_value);
+    let native = crate::object::blob_options::js_blob_options_endings(endings.get_nanbox_f64());
+    let type_value = crate::object::blob_options::js_blob_options_type(type_value.get_nanbox_f64());
+    let type_value = scope.root_nanbox_f64(type_value);
+    let last_modified = global_this_fetch_option(options.get_nanbox_f64(), b"lastModified");
     let last_modified = if last_modified.to_bits() == crate::value::TAG_UNDEFINED {
         f64::NAN
     } else {
         last_modified
     };
-    super::super::global_fetch::call_global_file_new(parts, name, type_value, last_modified)
+    super::super::global_fetch::call_global_file_new(
+        parts.get_nanbox_f64(),
+        name.get_nanbox_f64(),
+        type_value.get_nanbox_f64(),
+        last_modified,
+        native,
+    )
 }
 
 pub(crate) extern "C" fn global_this_headers_thunk(
@@ -1024,7 +1066,7 @@ pub extern "C" fn js_response_subclass_init(this_box: f64, body: f64, init: f64)
 }
 
 /// `super(a, b)` of a WHATWG Fetch base (`Request`, `Response`, `Headers`,
-/// `Blob`). Their values are registry handles, which carry neither a shape nor
+/// `Blob`, `FormData`). Their values are registry handles, which carry neither a shape nor
 /// a [[Prototype]] of their own, so a handle can never BE a subclass instance.
 /// The receiver the derived `new` already allocated (its shape names the
 /// subclass prototype) stays `this`: the base builds its native storage and
@@ -1049,6 +1091,10 @@ pub(crate) unsafe fn init_fetch_backed_receiver(
         "Request" => global_this_request_thunk(std::ptr::null(), this, arg0, arg1),
         "Response" => global_this_response_thunk(std::ptr::null(), this, arg0, arg1),
         "Blob" => global_this_blob_thunk(std::ptr::null(), this, arg0, arg1),
+        "FormData" => match crate::object::fetch_prototypes::new_form_data() {
+            Some(form) => form,
+            None => return false,
+        },
         _ => return false,
     };
     attach_fetch_handle_to_this(this_h.get_nanbox_f64(), handle);
@@ -1789,7 +1835,7 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
         }
     }
     match kind {
-        Some(name @ ("Request" | "Response" | "Headers" | "Blob")) => {
+        Some(name @ ("Request" | "Response" | "Headers" | "Blob" | "FormData")) => {
             let arg0 = if args_len >= 1 && !args_ptr.is_null() {
                 *args_ptr
             } else {

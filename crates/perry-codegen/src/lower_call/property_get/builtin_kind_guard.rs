@@ -373,7 +373,7 @@ fn guarded_call(
     };
 
     let builtin_idx = ctx.new_block("kindguard.builtin");
-    let generic_idx = ctx.new_block("kindguard.generic");
+    let generic_idx = ctx.new_cold_block("kindguard.generic");
     let merge_idx = ctx.new_block("kindguard.merge");
     let own_idx = own_check.then(|| ctx.new_block("kindguard.own"));
     let builtin_label = ctx.block_label(builtin_idx);

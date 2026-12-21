@@ -786,18 +786,21 @@ fn repeated_live_sets_cost_one_byte() {
         records: vec![
             Record {
                 native_range: None,
+                chain: 0,
                 instruction_offset: "0".to_string(),
                 roots: shared.clone(),
                 derived: Vec::new(),
             },
             Record {
                 native_range: None,
+                chain: 0,
                 instruction_offset: "8".to_string(),
                 roots: shared.clone(),
                 derived: Vec::new(),
             },
             Record {
                 native_range: None,
+                chain: 0,
                 instruction_offset: "16".to_string(),
                 roots: shared,
                 derived: Vec::new(),
@@ -842,6 +845,7 @@ fn encodes_a_foreign_register_base() {
 fn derived_slots_roundtrip_and_share_the_repeat_flag() {
     let record = |off: &str, derived: Vec<(u32, u16, i32)>| Record {
         native_range: None,
+        chain: 0,
         instruction_offset: off.to_string(),
         roots: vec![(29, -16), (29, -8)],
         derived,
@@ -898,12 +902,14 @@ fn roundtrip_check_catches_a_corrupted_stream() {
         records: vec![
             Record {
                 native_range: None,
+                chain: 0,
                 instruction_offset: "0".to_string(),
                 roots: vec![(7, 8), (7, 24), (7, 40)],
                 derived: Vec::new(),
             },
             Record {
                 native_range: None,
+                chain: 0,
                 instruction_offset: "16".to_string(),
                 roots: vec![(7, 8), (7, 24), (7, 40)],
                 derived: Vec::new(),
@@ -964,6 +970,7 @@ fn roundtrip_check_catches_a_wrong_per_function_stream_offset() {
             .iter()
             .map(|off| Record {
                 native_range: None,
+                chain: 0,
                 instruction_offset: (*off).to_string(),
                 roots: vec![(7, 8), (7, 24)],
                 derived: Vec::new(),
@@ -1147,4 +1154,174 @@ fn assembler_cpu_defaults_to_codegen_cpu_on_apple_arm64() {
         super::assembler_cpu_flags(&explicit, "arm64-apple-ios17.0"),
         vec!["-mcpu=apple-a12".to_string()]
     );
+}
+
+// R-INLINE-FRAMES: the statepoint ID's home-range bit and inline-chain bits
+// are independent; every combination decodes to exactly what was stamped.
+fn sample_with_id(id: u64, home: bool) -> String {
+    let mut asm = x86_64_elf_sample_asm("").replacen(
+        "\t.quad\t0\n\t.long\t64\n",
+        &format!("\t.quad\t{id}\n\t.long\t64\n"),
+        1,
+    );
+    if home {
+        asm = asm.replacen(
+            "\t.short\t0\n\t.short\t4\n",
+            "\t.short\t0\n\t.short\t5\n",
+            1,
+        );
+        let root =
+            "\t.byte\t3\n\t.byte\t0\n\t.short\t8\n\t.short\t6\n\t.short\t0\n\t.long\t4294967272\n";
+        let range =
+            "\t.byte\t2\n\t.byte\t0\n\t.short\t8\n\t.short\t6\n\t.short\t0\n\t.long\t4294967232\n";
+        asm = asm.replacen(root, &format!("{root}{range}"), 1);
+    }
+    asm
+}
+
+fn decoded_record(id: u64, home: bool) -> Record {
+    let asm = sample_with_id(id, home);
+    let lines: Vec<&str> = asm.lines().collect();
+    let block = parse_block(&lines, word_width_for("x86_64-unknown-linux-gnu")).unwrap();
+    decode_v3(&block).unwrap().remove(0).records.remove(0)
+}
+
+#[test]
+fn statepoint_id_home_range_and_chain_combinations() {
+    // Neither: LLVM's default ID and a bare zero.
+    for id in [0u64, 0xABCD_EF00] {
+        let r = decoded_record(id, false);
+        assert_eq!((r.native_range, r.chain), (None, 0), "{id:#x}");
+    }
+    // Home range only: what native_homes writes for a call without a chain.
+    let r = decoded_record(HOME_RANGE_ID | 2, true);
+    assert_eq!((r.native_range, r.chain), (Some((6, -64, 2)), 0));
+    // Chain only: what the stamping pass writes.
+    let r = decoded_record(inline_chain_statepoint_id(5), false);
+    assert_eq!((r.native_range, r.chain), (None, 5));
+    // Both: native_homes ORs its bits in and keeps the chain.
+    let stamped = inline_chain_statepoint_id(MAX_INLINE_CHAINS);
+    let both = HOME_RANGE_ID | statepoint_id_chain_bits(stamped) | 3;
+    let r = decoded_record(both, true);
+    assert_eq!(
+        (r.native_range, r.chain),
+        (Some((6, -64, 3)), MAX_INLINE_CHAINS)
+    );
+    // The old home tag's low half no longer reads as anything: it is untagged
+    // for the chain field only when the tag matches, and 0x5252 does not set
+    // the home bit.
+    assert_eq!(statepoint_id_chain_bits(0xABCD_EF00), 0);
+    assert!(!statepoint_id_has_home(inline_chain_statepoint_id(1)));
+    assert!(statepoint_id_has_home(HOME_RANGE_ID));
+}
+
+#[test]
+fn inline_chain_pairs_are_leb128_ordinal_deltas() {
+    assert_eq!(inline_chains::pair_bytes(&[(0, 0), (3, 1), (203, 0)]), vec![0, 0, 3, 1, 0xc8, 0x01, 0]);
+    assert_eq!(inline_chains::pair_bytes(&[(70_000, 2)]), vec![0xf0, 0xa2, 0x04, 2]);
+}
+
+/// Mach-O: `live_support` keeps the cold entry with its caller, but a
+/// function the link reaches only through that entry is marked after the
+/// pass that decides its own `live_support` name record, so the record is
+/// stripped and the inlined frame is rendered without a name (dropped). The
+/// caller's own atom has to reference each chain function.
+#[test]
+fn macho_chain_functions_are_referenced_from_the_callers_atom() {
+    let body = |name: &str| format!("{name}:\n\t.cfi_startproc\n\tret\n\t.cfi_endproc\n");
+    let asm = sample_asm()
+        .replacen(
+            "_probe_fn:\n\tret\n",
+            &format!(
+                "{}\t.p2align\t2\n{}",
+                body("_probe_fn"),
+                body("\"_callee_a$sig\"")
+            ),
+            1,
+        )
+        .replacen(
+            "\t.quad\t0\n\t.long\t64\n",
+            &format!("\t.quad\t{}\n\t.long\t64\n", inline_chain_statepoint_id(1)),
+            1,
+        );
+    let chains: InlineChains = vec![vec![
+        "callee_a$sig".to_string(),
+        "callee_b".to_string(),
+        "callee_a$sig".to_string(),
+    ]];
+    for (target, branch) in [
+        ("arm64-apple-macosx15.0.0", "b"),
+        ("x86_64-apple-macosx15.0.0", "jmp"),
+    ] {
+        let (out, _) = compact_stack_map_asm_with_chains(&asm, target, &chains)
+            .unwrap()
+            .unwrap();
+        // After the caller's last instruction and unwind range, before the
+        // next symbol: inside the caller's atom, never reached. Each
+        // function once, defined here or in another unit.
+        let kept = format!(
+            "_probe_fn:\n\t.cfi_startproc\n\tret\n\t.cfi_endproc\n\
+             \t{branch}\t\"_callee_a$sig\"\n\t{branch}\t_callee_b\n\t.p2align\t2\n"
+        );
+        assert!(out.contains(&kept), "{target}: {out}");
+        assert_eq!(out.matches(&format!("\t{branch}\t")).count(), 2, "{out}");
+        assert!(out.contains("\t.long\t_callee_b-lperry_gcinl0\n"), "{out}");
+        assert!(!out.contains(".reloc"), "{out}");
+    }
+    // A caller without an end of its own cannot carry the references: the
+    // compile fails instead of losing the frame's name.
+    let open = asm.replacen("\tret\n\t.cfi_endproc\n", "\tret\n", 1);
+    let err =
+        compact_stack_map_asm_with_chains(&open, "arm64-apple-macosx15.0.0", &chains).unwrap_err();
+    assert!(err.contains("no `.cfi_endproc`"), "{err}");
+}
+
+#[test]
+fn inline_chains_go_to_a_cold_table_and_leave_the_stream_alone() {
+    let plain = sample_with_id(0, false);
+    let chained = sample_with_id(inline_chain_statepoint_id(1), false).replacen(
+        "\tretq\n",
+        "\tretq\ncallee_a:\n\tretq\n",
+        1,
+    );
+    let line = format!("{INLINE_CHAIN_LINE}1\tcallee_a,callee_b\n");
+    let (rest, chains) = take_inline_chains(&format!("{chained}{line}")).unwrap();
+    assert!(!rest.contains(INLINE_CHAIN_LINE));
+    assert_eq!(
+        chains,
+        vec![vec!["callee_a".to_string(), "callee_b".to_string()]]
+    );
+    let target = "x86_64-unknown-linux-gnu";
+    let (with, with_stats) = compact_stack_map_asm_with_chains(&rest, target, &chains)
+        .unwrap()
+        .unwrap();
+    let (without, stats) = compact_stack_map_asm(&plain, target).unwrap().unwrap();
+    // The v9 blobs are byte-identical; only the cold section is new.
+    let v9 = |s: &str| -> String {
+        s.lines()
+            .skip_while(|l| !l.contains(".perry_gcrec"))
+            .take_while(|l| !l.contains(".perry_gcinl") && !l.contains(".note.GNU-stack"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(v9(&with), v9(&without));
+    assert!(with.contains(".perry_gcinl,\"ao\",@progbits,probe_fn,unique,"));
+    assert!(!without.contains(".perry_gcinl"));
+    // callee_a is defined here (named by a local label at its entry);
+    // callee_b is another unit's.
+    assert!(with.contains(".Lperry_gcinl_fn"));
+    assert!(with.contains("\t.long\tcallee_b-.Lperry_gcinl0"));
+    // Both chain functions are referenced from the caller's text, so the
+    // link marks them as it marks a called function.
+    assert!(with.contains("\t.reloc\t., R_X86_64_NONE, callee_b\n"));
+    assert_eq!(
+        with_stats.compact_bytes,
+        stats.compact_bytes + 16 + 4 + 4 + 8
+    );
+    // Version 2: the pair (ordinal 0, chain 0) is two LEB128 bytes, padded.
+    assert!(with.contains("\t.long\t33554433\n"), "version 2, one pair");
+    assert!(with.contains("\t.byte\t0,0\n\t.p2align\t2, 0\n"));
+    // A record naming a chain the module lacks is refused.
+    let none: InlineChains = Vec::new();
+    assert!(compact_stack_map_asm_with_chains(&rest, target, &none).is_err());
 }

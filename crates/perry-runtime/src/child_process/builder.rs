@@ -33,19 +33,27 @@ pub(crate) fn cp_build_object(methods: &[(&str, CpFn)], shape_id: u32) -> *mut O
         packed.as_ptr(),
         packed.len() as u32,
     );
-    let this_bits = JSValue::pointer(obj as *const u8).bits();
+    // Each method closure allocates and may collect: the object is rooted and
+    // read back after every allocation.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(obj);
     for (i, (_name, func)) in methods.iter().enumerate() {
         let closure = js_closure_alloc(*func, 1);
-        js_closure_set_capture_ptr(closure, 0, this_bits as i64);
+        let obj = object.get_raw_mut_ptr::<ObjectHeader>();
+        js_closure_set_capture_ptr(closure, 0, JSValue::pointer(obj as *const u8).bits() as i64);
         js_object_set_field(obj, i as u32, JSValue::pointer(closure as *const u8));
     }
-    obj
+    object.get_raw_mut_ptr::<ObjectHeader>()
 }
 
 pub(crate) fn cp_install_dispose(cp: f64) {
-    let Some(obj) = cp_object_ptr(cp) else {
+    if cp_object_ptr(cp).is_none() {
         return;
-    };
+    }
+    // The closure, its metadata, the keys and the symbol allocate: the
+    // ChildProcess and the closure are rooted and read back at each use.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
 
     let closure = js_closure_alloc(
         crate::fn_info!(cp_method_dispose, 0; with_declared(0), with_length(0)),
@@ -54,14 +62,21 @@ pub(crate) fn cp_install_dispose(cp: f64) {
     if closure.is_null() {
         return;
     }
-    js_closure_set_capture_ptr(closure, 0, cp.to_bits() as i64);
-    crate::object::set_bound_native_closure_name(closure, "");
-    crate::object::set_builtin_closure_length(closure as usize, 0);
-    let dispose_value = cp_box_ptr(closure as *const u8);
+    js_closure_set_capture_ptr(closure, 0, cp.get_nanbox_f64().to_bits() as i64);
+    let dispose = scope.root_raw_mut_ptr(closure);
+    crate::object::set_bound_native_closure_name(dispose.get_raw_mut_ptr(), "");
+    crate::object::set_builtin_closure_length(dispose.get_raw_mut_ptr::<u8>() as usize, 0);
 
     let hidden_attrs = crate::object::PropertyAttrs::new(true, false, true);
     for key in ["__perry_dispose__", "@@__perry_wk_dispose"] {
-        cp_set_field(cp, key.as_bytes(), dispose_value);
+        cp_set_field(
+            cp.get_nanbox_f64(),
+            key.as_bytes(),
+            cp_box_ptr(dispose.get_raw_mut_ptr::<u8>()),
+        );
+        let Some(obj) = cp_object_ptr(cp.get_nanbox_f64()) else {
+            return;
+        };
         crate::object::set_builtin_property_attrs(obj as usize, key.to_string(), hidden_attrs);
     }
 
@@ -69,7 +84,11 @@ pub(crate) fn cp_install_dispose(cp: f64) {
     if !dispose_sym.is_null() {
         let dispose_sym_value = cp_box_ptr(dispose_sym as *const u8);
         unsafe {
-            crate::symbol::js_object_set_symbol_property(cp, dispose_sym_value, dispose_value);
+            crate::symbol::js_object_set_symbol_property(
+                cp.get_nanbox_f64(),
+                dispose_sym_value,
+                cp_box_ptr(dispose.get_raw_mut_ptr::<u8>()),
+            );
         }
     }
 }
@@ -109,22 +128,25 @@ pub(crate) fn cp_pipe_socket(readable: bool, pipe: std::os::fd::OwnedFd) -> f64 
     }
 }
 
-// ELF: the lazy hook reference below is a hidden undefined weak symbol, so it
-// resolves at link time (to the hook or to null) and adds no dynamic
-// relocation to every startup.
-#[cfg(all(
-    unix,
-    not(target_vendor = "apple"),
-    not(any(test, feature = "test-layout-descriptors"))
-))]
-core::arch::global_asm!(".weak js_ext_net_nm_install\n.hidden js_ext_net_nm_install");
+/// perry-ext-net's install hook, for a program that links it. perry-stdlib's
+/// `external-net-pump` install fills it, so the wrapper is referenced only by
+/// programs routed to it.
+#[cfg(unix)]
+static NET_PROVIDER_INSTALL: crate::feature_hooks::Hook<unsafe extern "C" fn()> =
+    crate::feature_hooks::Hook::empty();
+
+/// Name the hook [`cp_install_net_provider`] runs at the first pipe socket.
+pub fn set_net_provider_install(_hook: unsafe extern "C" fn()) {
+    #[cfg(unix)]
+    NET_PROVIDER_INSTALL.set(_hook);
+}
 
 /// Register node:net's provider at the first pipe socket. A `child_process`
 /// program links perry-ext-net without running its install hook at startup
 /// (the driver leaves it out of the entry prologue), so the hook runs here,
-/// once: the dispatcher it registers is the "installed" state. The reference
-/// is weak: a program without perry-ext-net resolves it to null and
-/// [`cp_pipe_socket`] reports the missing provider.
+/// once: the dispatcher it registers is the "installed" state. A program
+/// without perry-ext-net names no hook and [`cp_pipe_socket`] reports the
+/// missing provider.
 #[cfg(unix)]
 fn cp_install_net_provider() {
     if !crate::value::JS_NATIVE_NET_DISPATCH
@@ -133,23 +155,8 @@ fn cp_install_net_provider() {
     {
         return;
     }
-    // Test harnesses link no program driver (Darwin's `-U` admission comes
-    // from it, `link/wrapper_hooks.rs`); a crate test registers the provider
-    // itself, as with the runtime layouts.
-    #[cfg(not(any(test, feature = "test-layout-descriptors")))]
-    let hook = {
-        unsafe extern "C" {
-            #[linkage = "extern_weak"]
-            static js_ext_net_nm_install: *const u8;
-        }
-        // SAFETY: an extern_weak static reads as the symbol's address, or null.
-        unsafe { js_ext_net_nm_install }
-    };
-    #[cfg(any(test, feature = "test-layout-descriptors"))]
-    let hook: *const u8 = std::ptr::null();
-    if !hook.is_null() {
-        // SAFETY: the symbol is perry-ext-net's `extern "C" fn()` install hook.
-        let hook: unsafe extern "C" fn() = unsafe { std::mem::transmute(hook) };
+    if let Some(hook) = NET_PROVIDER_INSTALL.get() {
+        // SAFETY: the registered symbol is perry-ext-net's install hook.
         unsafe { hook() };
     }
 }

@@ -26,6 +26,11 @@ Perry natively implements password hashing, JWT tokens, and Ethereum cryptograph
 {{#include ../../examples/stdlib/crypto/snippets.ts:crypto-node}}
 ```
 
+The `node:crypto` default export inherits from `Object.prototype`. Its
+`webcrypto` object inherits the `subtle` getter and the `getRandomValues` and
+`randomUUID` methods from `Crypto.prototype`, so `"subtle" in webcrypto`
+works without calling the getter.
+
 ### Argon2 parameters
 
 `crypto.argon2Sync` and callback-based `crypto.argon2` include optional `secret`
@@ -38,6 +43,13 @@ inputs before submission, so later mutations do not change the key.
 `associatedData`, imposed by its Argon2 dependency. Longer inputs throw
 `RangeError` with code `ERR_OUT_OF_RANGE` synchronously, including for
 `crypto.argon2`; Node supports longer inputs.
+
+### Digest streams
+
+Hash and Hmac instances inherit stream methods such as `write`, `on`, and
+`pipe` through `LazyTransform` and `Transform`. Both prototypes expose
+`_transform` and `_flush`. Calling `end()` makes the digest available to
+`read()` as a Buffer.
 
 ## Ethers
 

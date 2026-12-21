@@ -151,16 +151,8 @@ pub(crate) fn collect(
     if !enabled() || m.aborted || m.unit_mode {
         return;
     }
-    // A summarized body's node has one copy per instance (`Inst::fresh`):
-    // the fact must hold for each of them too.
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     let with_copies =
-        |n: NodeId| std::iter::once(n).chain(copies.get(&n).into_iter().flatten().copied());
+        |n: NodeId| std::iter::once(n).chain(g.copies.of(n).iter().copied());
     // No index accessor on the chain of any Array.
     let chain = if !m.native_writes.is_empty() {
         Some("chain:native-write")

@@ -2,6 +2,56 @@ use super::*;
 
 mod constants_keys;
 use constants_keys::{CRYPTO_CONSTANTS_KEYS, DEPRECATED_CONSTANTS_KEYS, ZLIB_CONSTANTS_KEYS};
+mod node_constants_keys;
+use node_constants_keys::{
+    FS_CONSTANTS_KEYS, OS_DLOPEN_KEYS, OS_ERRNO_KEYS, OS_PRIORITY_KEYS, OS_SIGNALS_KEYS,
+};
+
+type ConstLookup = fn(&str) -> Option<f64>;
+type KeyCache = std::sync::OnceLock<Vec<&'static [u8]>>;
+
+/// The keys of `all` (a generated table, in Node's order) that `lookup`
+/// answers on this target: Node's `#ifdef`s, decided by the table the reads use.
+fn present_keys(
+    cache: &'static KeyCache,
+    all: &'static [&'static [u8]],
+    lookup: ConstLookup,
+) -> &'static [&'static [u8]] {
+    cache.get_or_init(|| {
+        all.iter()
+            .copied()
+            .filter(|k| std::str::from_utf8(k).is_ok_and(|k| lookup(k).is_some()))
+            .collect()
+    })
+}
+
+/// Own keys of the objects Node builds in `node_constants.cc`.
+fn node_constants_table_keys(module_name: &str) -> Option<&'static [&'static [u8]]> {
+    static FS: KeyCache = KeyCache::new();
+    static SIGNALS: KeyCache = KeyCache::new();
+    static ERRNO: KeyCache = KeyCache::new();
+    static PRIORITY: KeyCache = KeyCache::new();
+    static DLOPEN: KeyCache = KeyCache::new();
+    use super::constants::{fs_constants_lookup, os_dlopen_const_lookup, os_priority_const_lookup};
+    use super::constants_tables::{os_errno_const_lookup, os_signal_const_lookup};
+    Some(match module_name {
+        "fs.constants" => present_keys(&FS, FS_CONSTANTS_KEYS, fs_constants_lookup),
+        "os.constants" => &[
+            b"UV_UDP_REUSEADDR",
+            b"dlopen",
+            b"errno",
+            b"signals",
+            b"priority",
+        ],
+        "os.constants.signals" => present_keys(&SIGNALS, OS_SIGNALS_KEYS, os_signal_const_lookup),
+        "os.constants.errno" => present_keys(&ERRNO, OS_ERRNO_KEYS, os_errno_const_lookup),
+        "os.constants.priority" => {
+            present_keys(&PRIORITY, OS_PRIORITY_KEYS, os_priority_const_lookup)
+        }
+        "os.constants.dlopen" => present_keys(&DLOPEN, OS_DLOPEN_KEYS, os_dlopen_const_lookup),
+        _ => return None,
+    })
+}
 
 const ASYNC_HOOKS_DEFAULT_KEYS: &[&[u8]] = &[
     b"AsyncLocalStorage",
@@ -1010,7 +1060,61 @@ fn deprecated_constants_namespace_keys() -> &'static [&'static [u8]] {
 
 #[cfg(test)]
 mod tests {
-    use super::deprecated_constants_keys;
+    use super::{
+        deprecated_constants_keys, node_constants_table_keys, readonly_constant_enumerability,
+    };
+
+    #[test]
+    fn node_constants_tables_keep_only_keys_their_value_tables_answer() {
+        let fs = node_constants_table_keys("fs.constants").unwrap();
+        assert_eq!(
+            &fs[..3],
+            &[
+                &b"UV_FS_SYMLINK_DIR"[..],
+                b"UV_FS_SYMLINK_JUNCTION",
+                b"O_RDONLY"
+            ]
+        );
+        assert!(fs.contains(&&b"UV_FS_O_TEMPORARY"[..]));
+        assert_eq!(
+            fs.contains(&&b"O_SYMLINK"[..]),
+            cfg!(any(target_os = "macos", target_os = "ios"))
+        );
+        assert_eq!(fs.contains(&&b"O_DIRECT"[..]), cfg!(target_os = "linux"));
+        let signals = node_constants_table_keys("os.constants.signals").unwrap();
+        assert_eq!(
+            signals.contains(&&b"SIGINFO"[..]),
+            cfg!(target_os = "macos")
+        );
+        assert!(!signals.contains(&&b"SIGUNUSED"[..]));
+        for module in [
+            "fs.constants",
+            "os.constants.errno",
+            "os.constants.priority",
+        ] {
+            let keys = node_constants_table_keys(module).unwrap();
+            assert!(
+                !keys.is_empty() && !keys.contains(&&b"__module__"[..]),
+                "{module}"
+            );
+            for key in keys {
+                let key = std::str::from_utf8(key).unwrap();
+                assert_eq!(
+                    readonly_constant_enumerability(module, key),
+                    Some(true),
+                    "{module}.{key}"
+                );
+            }
+        }
+        assert_eq!(
+            readonly_constant_enumerability("os.constants", "UV_UDP_REUSEADDR"),
+            Some(true)
+        );
+        assert_eq!(
+            readonly_constant_enumerability("os.constants", "signals"),
+            None
+        );
+    }
 
     #[test]
     fn rtld_deepbind_key_is_platform_gated() {
@@ -1317,6 +1421,12 @@ pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&
             b"ifError",
             b"strict",
         ]),
+        "fs.constants"
+        | "os.constants"
+        | "os.constants.signals"
+        | "os.constants.errno"
+        | "os.constants.priority"
+        | "os.constants.dlopen" => node_constants_table_keys(module_name),
         "buffer.constants" => Some(&[b"MAX_LENGTH", b"MAX_STRING_LENGTH"]),
         // #6667: `require("crypto")` / `import * as crypto` enumerate the full
         // export surface so wildcard interop + object spread copy the exports.
@@ -1669,18 +1779,30 @@ pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&
     }
 }
 
-/// Enumerability of ZLIB's read-only own data properties. Non-enumerable
-/// legacy aliases are still own properties: descriptor lookup and assignment
-/// must use this policy before the enumerable-export and override paths.
-/// Node exposes all constants except the BROTLI_* family as legacy aliases.
-/// Keep values and insertion order in the existing constants table.
-pub(crate) fn zlib_readonly_property_enumerability(module_name: &str, key: &str) -> Option<bool> {
+/// Enumerability of the read-only own data properties Node defines with
+/// `NODE_DEFINE_CONSTANT` (and of the frozen `os.constants.signals`).
+/// Non-enumerable legacy aliases are still own properties: descriptor lookup
+/// and assignment must use this policy before the enumerable-export and
+/// override paths. Node exposes all zlib constants except the BROTLI_* family
+/// as legacy aliases on `zlib`.
+pub(crate) fn readonly_constant_enumerability(module_name: &str, key: &str) -> Option<bool> {
     match module_name {
         "zlib" if matches!(key, "codes" | "constants") => Some(true),
         "zlib" if !key.starts_with("BROTLI_") && ZLIB_CONSTANTS_KEYS.contains(&key.as_bytes()) => {
             Some(false)
         }
         "zlib.constants" if ZLIB_CONSTANTS_KEYS.contains(&key.as_bytes()) => Some(true),
+        "fs.constants"
+        | "os.constants.signals"
+        | "os.constants.errno"
+        | "os.constants.priority"
+        | "os.constants.dlopen"
+            if node_constants_table_keys(module_name)
+                .is_some_and(|keys| keys.contains(&key.as_bytes())) =>
+        {
+            Some(true)
+        }
+        "os.constants" if key == "UV_UDP_REUSEADDR" => Some(true),
         _ => None,
     }
 }

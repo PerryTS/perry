@@ -1,6 +1,50 @@
 use super::*;
 use perry_abi::builtin_records::{PerryBuiltinRecordV1, BUILTIN_RECORDS};
 
+/// SEEDABORT1: the static seed runs once per agent. An embedder seeds the
+/// agent when it sets up its heap and the compiled entry seeds again; the
+/// second call leaves the keyed family records, every built-in record and
+/// the slab as the first left them (it used to re-verify the built-in
+/// records under `PERRY_SEED_IMAGE_VERIFY` after the family records took
+/// their keys, and abort).
+#[test]
+fn a_second_static_seed_run_in_one_agent_changes_nothing() {
+    std::thread::spawn(|| {
+        crate::gc::gc_init();
+        crate::object::static_shapes::js_shape_run_static_seed();
+        let table = &crate::state::state().shapes;
+        let records = || -> Vec<ShapeRecord> {
+            BUILTIN_RECORDS
+                .iter()
+                .map(|row| {
+                    let rec = ShapeSlab::agent_record_for_word_present(LayoutWord(row.word))
+                        .expect("adopted");
+                    // SAFETY: a present record of this agent, copied out.
+                    unsafe { *rec }.without_extras()
+                })
+                .collect()
+        };
+        let (before, len) = (records(), table.slab().len());
+        crate::object::static_shapes::js_shape_run_static_seed();
+        assert_eq!(
+            records(),
+            before,
+            "a second seed run changed a built-in record"
+        );
+        assert_eq!(
+            table.slab().len(),
+            len,
+            "a second seed run published records"
+        );
+        assert!(
+            !table.claim_static_seed(),
+            "the agent's seed is claimed once"
+        );
+    })
+    .join()
+    .unwrap();
+}
+
 fn fresh_table_from(rows: &[PerryBuiltinRecordV1]) -> &'static ShapeTable {
     super::super::shapes_test_support::test_clear_shape_table();
     let table = &crate::state::state().shapes;

@@ -1,0 +1,1 @@
+- Typed-array sort and toSorted no longer abort on an inconsistent comparator; short arrays sort in Node's exact order for any comparator; long callback sorts are as fast as std's sort (Array numbers -21% cycles) (#17292).

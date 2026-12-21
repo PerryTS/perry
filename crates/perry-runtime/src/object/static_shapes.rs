@@ -615,8 +615,34 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 /// seed whose canonical key list is an image cell is linked into the agent's
 /// trie and published without allocating; one whose keys the driver could
 /// not image is minted from its names.
+///
+/// Once per agent ([`ShapeTable::claim_static_seed`]): an embedder runs it
+/// when it sets up the agent's heap, before its native realm bootstrap
+/// allocates, and the compiled entry it calls next (`perry_module_init`, a
+/// browser `__eval_v2`) runs it again; the later call returns here. It must:
+/// the first run keyed the function family records and adopted the band,
+/// so the built-in records are no longer the ones table creation adopted.
+///
+/// Every call in one agent reads the same image, so the later call has
+/// nothing left to publish:
+/// - the program table is `layout_image().program` (below), the agent's
+///   bound image: `bind_layout_image` (class_image.rs:700) stores it once
+///   (`get_or_init`, :710) and asserts that a repeated bind names the same
+///   image (:722), so a second entry of another program image aborts in its
+///   own `js_gc_init_with_layouts` (gc/mod.rs:1336) before it reaches this
+///   call; the one exception, a catalog-only image (`--native-dynamic-layouts`:
+///   no seed, no lazy span, `is_catalog_only_image`), has nothing to seed. A
+///   first seed run before any bind binds the runtime image the same way, so
+///   a later program bind asserts too. The agent's slab is sized from that
+///   same image (`ShapeSlab::new_agent`, shapes_store/slab.rs:22).
+/// - the seed image and the static band are the link-time symbols
+///   `PROGRAM_SEED_IMAGE` and `PROGRAM_STATIC_BAND` (below): one definition
+///   per link, the same for every image linked into the binary.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
+    if !crate::state::state().shapes.claim_static_seed() {
+        return;
+    }
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
     let walk_skipped;
@@ -658,6 +684,9 @@ pub extern "C" fn js_shape_run_static_seed() {
             _ => false,
         };
     }
+    // R-CLASS-DECL-IMAGE: the surfaced compiled classes' unbuilt holder words,
+    // in every agent, before module init.
+    super::class_registry::declarations::publish_image_holders(program);
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
     crate::state::state()
@@ -829,6 +858,11 @@ fn install_image_seeds(
             };
             for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
                 if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    if seed.key_count == 0 {
+                        // R-CLASS-ROW: the copied keyless record's indexes.
+                        // SAFETY: as `birth_unbanded_row`; the record is in.
+                        unsafe { shapes::index_keyless_class_row(seed, entry) };
+                    }
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
                         (*seed.request).layout_word
@@ -843,7 +877,7 @@ fn install_image_seeds(
                 // whole seed install runs with collection suppressed.
                 if born
                     && entry.flags & unbanded == unbanded
-                    && unsafe { shapes::birth_unbanded_row(seed, entry) }
+                    && unsafe { shapes::birth_unbanded_row(seed, entry, band_adopted) }
                 {
                     // SAFETY: a born row's request, read for the census.
                     census_layout_request("seed", seed.request, unsafe {
@@ -862,7 +896,17 @@ fn install_image_seeds(
                     "perry-static-band: records verified (edges {edges}/{edge_slots} probe {edge_dist}, facts {facts}/{facts_slots} probe {facts_dist} image={facts_image})"
                 );
             }
+            #[cfg(debug_assertions)]
+            shapes::verify_extras_owners();
             if verify {
+                let (extended, image) = shapes::verify_extras_owners();
+                crate::raw_stderr::Line::new()
+                    .str("perry-seed-image: extension owners verified (")
+                    .dec(u64::from(extended))
+                    .str(" records, ")
+                    .dec(u64::from(image))
+                    .str(" in the image)")
+                    .emit();
                 eprintln!(
                     "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
@@ -968,7 +1012,14 @@ pub(super) fn is_program_band_facts(rows: *const u8) -> bool {
     !rows.is_null() && rows == facts.cast_const().cast::<u8>()
 }
 
-/// The band has been claimed (by the primary agent, once).
+/// The band has been claimed (by the primary agent, once). Never reset, not
+/// by `perry_image_restart_v1` either: the band's tables and the ConstFn
+/// headers of its rows (`ShapeRecord::with_image_extras`) are the claiming
+/// agent's writable state and keep what it learned. The seeds of the next
+/// run find the first run's records present ([`install_seed`] returns on
+/// `published_static_request`); one that is gone is published with a heap
+/// extension. So no header ever gets a second record, and the order of
+/// retirement and re-seeding does not matter.
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// R-STATIC-BAND S1: the program's static band for THIS agent to adopt, or
@@ -1035,8 +1086,13 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
         let pages = std::hint::black_box(std::ptr::addr_of!(PROGRAM_PROTO_PAGES));
         // SAFETY: the linker's definition of the symbol: an immutable header
         // naming zero-filled writable pages, adopted by this agent only.
-        unsafe {
-            shapes::adopt_program_proto_pages(&*pages);
+        let pages = unsafe { &*pages };
+        // R-CLASS-ROW: the image rows of class contents hold the address of
+        // their class's word in these pages, so an agent that does not keep
+        // its words there cannot copy them: it births from the seed image.
+        // SAFETY: as above; no class word of these pages is written yet.
+        if pages.page_count != 0 && !unsafe { shapes::adopt_program_proto_pages(pages) } {
+            return None;
         }
         Some(band)
     }
@@ -1121,10 +1177,27 @@ fn install_seed(
     image: Option<crate::codegen_abi::PerrySeedImageEntryV2>,
 ) {
     let count = seed.key_count;
+    let proto = shapes::seed_proto_id(seed);
+    if count == 0 && seed.class_id != 0 {
+        // R-CLASS-ROW: a class content without keys: no list to link.
+        publish_layout_facts(
+            "class",
+            std::ptr::null::<ArrayHeader>().into(),
+            0,
+            seed.live,
+            proto,
+            seed.rep,
+            &[],
+            seed.request,
+        );
+        return;
+    }
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
         return;
     }
-    let path = if seed.constfn_count == 0 {
+    let path = if seed.class_id != 0 {
+        "class"
+    } else if seed.constfn_count == 0 {
         "seed"
     } else {
         "seed-constfn"
@@ -1210,7 +1283,8 @@ fn install_seed(
     }
     // R-CLASS-KEY-CELL: a list-only row (a class content's key list; no
     // request) publishes no record: the class's own mint does, on the
-    // prototype its class implies.
+    // prototype its class implies. R-CLASS-ROW: a class content with a
+    // request is published here, on its class's identity.
     if seed.request.is_null() {
         return;
     }
@@ -1220,7 +1294,7 @@ fn install_seed(
             keys.into(),
             count,
             seed.live,
-            shapes::PROTO_ID_DEFAULT,
+            proto,
             seed.rep,
             &[],
             seed.request,

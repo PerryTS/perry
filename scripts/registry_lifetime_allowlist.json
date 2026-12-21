@@ -38,12 +38,6 @@
       "why": "Keyed by a hash of the TLS option identity (verifier/CA/client cert): one rustls config per distinct option set, not per request"
     },
     {
-      "file": "crates/perry-runtime/src/buffer/store/layout.rs",
-      "name": "ASYMMETRIC_KEY_REGISTRY",
-      "verdict": "open_leak",
-      "why": "Keyed by the address of a PEM-string KeyObject per createPublic/PrivateKey; finalize_collected_dead_buffer clears the other crypto tables but not this one"
-    },
-    {
       "file": "crates/perry-runtime/src/bun_ffi/dlopen.rs",
       "name": "MATERIALIZED",
       "fn": "materialize_virtual_library",

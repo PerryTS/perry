@@ -122,6 +122,35 @@ pub(crate) fn worker_options<S: WorkerSite>(s: &mut S, o: NodeId, region: NodeId
             reason: rb,
         },
     );
+    // The constructor reads array-like indices (covered by item above).
+    // Keep the conservative nested edge for option values that alias lists.
+    let list = s.node("load");
+    let listed = s.node("load");
+    let m = s.model();
+    let ta = m.atom("transfer");
+    m.cons(
+        opt,
+        Cons::Load {
+            key: Key::Named(ta),
+            dst: list,
+            region,
+        },
+    );
+    m.cons(
+        list,
+        Cons::Load {
+            key: Key::any(),
+            dst: listed,
+            region,
+        },
+    );
+    m.cons(
+        listed,
+        Cons::Hard {
+            kind: Hard::B3Transfer,
+            reason: rb,
+        },
+    );
 }
 
 /// W-HOST: what the host does with the fresh Worker `t` (node `w`), a

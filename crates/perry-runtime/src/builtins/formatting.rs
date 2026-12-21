@@ -37,6 +37,7 @@ mod prototype_equality;
 mod strip_vt;
 mod typed_array_equality;
 mod url_search_params;
+pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
 pub(crate) use util_format::install_json_format;
 mod value_repr;
@@ -945,14 +946,18 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
     if crate::proxy_hooks::proxy_is_revoked(value) != 0 {
         return "<Revoked Proxy>".to_string();
     }
-    let target = crate::proxy_hooks::proxy_target(value);
+    let mut target = crate::proxy_hooks::proxy_target(value);
     if !inspect_show_proxy() {
         if inspect_custom_inspect_enabled() {
-            if let Some(obj) = plain_object_ptr(target) {
+            if let Some(mut obj) = plain_object_ptr(target) {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let proxy = scope.root_nanbox_f64(value);
                 // SAFETY: `obj` is a live GC object of type OBJECT.
-                if let Some(hook) = unsafe { inspect_custom_hook(obj) } {
-                    return unsafe { run_inspect_custom_hook(hook, Some(value), obj, depth) };
+                if let Some(hook) = unsafe { inspect_custom_hook(&mut obj) } {
+                    let this = Some(proxy.get_nanbox_f64());
+                    return unsafe { run_inspect_custom_hook(hook, this, obj, depth) };
                 }
+                target = crate::value::js_nanbox_pointer(obj as i64);
             }
         }
         let target_str = if json {
@@ -1011,7 +1016,44 @@ enum InspectCustomHook {
     },
 }
 
+/// Node does not run a prototype object's own hook (`util.inspect(C.prototype)`
+/// lists its members): one whose `constructor.prototype` is the object itself.
+/// The reads can run a getter and collect, so `obj` is a rooted handle.
+unsafe fn is_prototype_object(obj: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let constructor =
+        crate::value::js_get_property(obj.get_nanbox_f64(), b"constructor".as_ptr() as i64, 11);
+    let tag = crate::JSValue::from_bits(constructor.to_bits());
+    if tag.is_undefined() || tag.is_null() {
+        return false;
+    }
+    let prototype = crate::value::js_get_property(constructor, b"prototype".as_ptr() as i64, 9);
+    prototype.to_bits() == obj.get_nanbox_f64().to_bits()
+}
+
+/// The hook to run when inspecting `obj_ptr`: none for a prototype object.
+/// Finding it can collect; `obj_ptr` is refreshed in place.
 unsafe fn inspect_custom_hook(
+    obj_ptr: &mut *const crate::object::ObjectHeader,
+) -> Option<InspectCustomHook> {
+    let mut hook = carried_inspect_custom_hook(*obj_ptr)?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(*obj_ptr as i64));
+    let closure = match hook {
+        InspectCustomHook::Own(ptr) => {
+            Some(scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64)))
+        }
+        InspectCustomHook::Method { .. } => None,
+    };
+    let is_prototype = is_prototype_object(&obj);
+    *obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const _;
+    if let Some(closure) = closure {
+        let ptr = crate::value::js_nanbox_get_pointer(closure.get_nanbox_f64());
+        hook = InspectCustomHook::Own(ptr as *const _);
+    }
+    (!is_prototype).then_some(hook)
+}
+
+unsafe fn carried_inspect_custom_hook(
     obj_ptr: *const crate::object::ObjectHeader,
 ) -> Option<InspectCustomHook> {
     let custom_sym = crate::symbol::inspect_custom_symbol_ptr();
@@ -1174,8 +1216,6 @@ unsafe fn format_object_as_json(
         return "{...}".to_string();
     }
 
-    let mut obj_addr = obj_ptr as usize;
-
     // `[util.inspect.custom]` hook: when the object carries a symbol-keyed
     // entry for `Symbol.for("nodejs.util.inspect.custom")` and the
     // `customInspect` inspect option is enabled (Node default for
@@ -1185,10 +1225,11 @@ unsafe fn format_object_as_json(
     // hook itself runs with `customInspect` temporarily disabled to prevent
     // unbounded recursion if the hook returns `this`. Refs #1201.
     if inspect_custom_inspect_enabled() {
-        if let Some(hook) = inspect_custom_hook(obj_ptr) {
+        if let Some(hook) = inspect_custom_hook(&mut obj_ptr) {
             return run_inspect_custom_hook(hook, None, obj_ptr, depth);
         }
     }
+    let mut obj_addr = obj_ptr as usize;
     // Node's own `[util.inspect.custom]` on URLSearchParams and its iterator;
     // a user-defined hook above still wins.
     if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {

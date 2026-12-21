@@ -715,9 +715,12 @@ unsafe fn replace_statepoint(
         let mut args = (0..nargs)
             .map(|i| LLVMGetOperand(old, i))
             .collect::<Vec<_>>();
+        // The inline-chain bits the stamping pass set (`inline_frames`) stay:
+        // the record reports its home range AND names its chain.
+        let chain = crate::gc_map::statepoint_id_chain_bits(LLVMConstIntGetZExtValue(args[0]));
         args[0] = LLVMConstInt(
             LLVMInt64TypeInContext(context),
-            HOME_RANGE_ID | u64::from(words),
+            HOME_RANGE_ID | chain | u64::from(words),
             0,
         );
         LLVMPositionBuilderBefore(builder, old);

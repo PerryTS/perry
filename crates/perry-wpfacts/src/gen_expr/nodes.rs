@@ -50,8 +50,26 @@ impl<'a> Gen<'a> {
         why: &str,
         proto: Protocol,
     ) -> NodeId {
+        // Negative control (`PERRY_FACTS_SABOTAGE=bytesoperand`): every
+        // `Any` operand is a `BytesOperand`, whatever it holds.
+        let proto = match proto {
+            Protocol::Any if self.m.bytes_operand_sabotage => Protocol::BytesOperand,
+            p => p,
+        };
+        let each: Vec<(&Expr, Protocol)> = operands.iter().map(|&o| (o, proto)).collect();
+        self.prim_op_each(fx, &each, result, why)
+    }
+
+    /// `prim_op` with a protocol per operand.
+    pub(crate) fn prim_op_each(
+        &mut self,
+        fx: &Fx,
+        operands: &[(&Expr, Protocol)],
+        result: u16,
+        why: &str,
+    ) -> NodeId {
         let r = self.m.reason(why);
-        for o in operands {
+        for &(o, proto) in operands {
             let v = self.expr(fx, o);
             let ext = self.sync_region();
             self.m.cons(

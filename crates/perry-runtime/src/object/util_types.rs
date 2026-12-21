@@ -426,7 +426,7 @@ crate::realm_decl! { "node:util/types.isKeyObject", effects = { returns(prim(boo
 pub extern "C" fn js_util_types_is_key_object(value: f64) -> f64 {
     let addr = jsvalue_addr(value);
     nanbox_bool(
-        crate::buffer::is_secret_key(addr) || crate::buffer::asymmetric_key_meta(addr).is_some(),
+        crate::buffer::is_secret_key(addr) || crate::string::asymmetric_key_meta(value).is_some(),
     )
 }
 

@@ -258,3 +258,42 @@ fn a_signal_listener_is_handed_no_warning() {
         pf.dump_text()
     );
 }
+
+fn ipc_hit_runs(src: &str, sabotage: Option<&str>) -> bool {
+    let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
+    let hit = hir.functions.iter().find(|f| f.name == "hit").unwrap().id;
+    let cfg = FactsConfig {
+        max_work: Some(50_000_000),
+        sabotage: sabotage.map(str::to_owned),
+        ..FactsConfig::default()
+    };
+    let reach = compute(&[("t.ts".into(), &hir)], &cfg).body_reach;
+    let id = ("t.ts".into(), hit, String::new());
+    assert!(reach.complete && reach.seen.contains(&id), "{reach:?}");
+    !reach.inactive(&id)
+}
+
+#[test]
+fn child_message_reaches_the_send_completion() {
+    let src = r#"
+        function hit() {}
+        const proc = process as any;
+        proc.on("message", (msg: any) => {
+            proc.send({kind: "reply", got: msg.kind}, (err: any) => hit());
+        });
+    "#;
+    assert!(ipc_hit_runs(src, None));
+    assert!(!ipc_hit_runs(src, Some("processipc")));
+}
+
+#[test]
+fn ipc_send_selects_the_last_callback_in_the_first_four_arguments() {
+    let send = "function hit() {} const proc = process as any; const send = proc.send;";
+    for args in ["hit", "null, hit", "null, {}, hit", "hit, {}, undefined"] {
+        let src = format!("{send} send(1, {args});");
+        assert!(ipc_hit_runs(&src, None), "{src}");
+    }
+    let skipped = format!("{send} send(1, hit, null, () => {{}}, hit);");
+    assert!(!ipc_hit_runs(&skipped, None));
+}

@@ -183,7 +183,7 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_store_arg(func, 0, arr);
                 self.emit_memcall(func, "buffer_concat", 1);
             }
-            Expr::BufferIndexGet { buffer, index } => {
+            Expr::BufferIndexGet { buffer, index, .. } => {
                 self.emit_frame_begin(func, 2);
                 self.emit_store_arg(func, 0, buffer);
                 self.emit_store_arg(func, 1, index);
@@ -193,6 +193,7 @@ impl<'a> FuncEmitCtx<'a> {
                 buffer,
                 index,
                 value,
+                ..
             } => {
                 self.emit_frame_begin(func, 3);
                 self.emit_store_arg(func, 0, buffer);
@@ -382,7 +383,7 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_store_arg(func, 0, buf);
                 self.emit_memcall(func, "uint8array_length", 1);
             }
-            Expr::Uint8ArrayGet { array, index } => {
+            Expr::Uint8ArrayGet { array, index, .. } => {
                 self.emit_frame_begin(func, 2);
                 self.emit_store_arg(func, 0, array);
                 self.emit_store_arg(func, 1, index);
@@ -392,6 +393,7 @@ impl<'a> FuncEmitCtx<'a> {
                 array,
                 index,
                 value,
+                ..
             } => {
                 self.emit_frame_begin(func, 3);
                 self.emit_store_arg(func, 0, array);

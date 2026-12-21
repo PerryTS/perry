@@ -1,0 +1,1 @@
+- Fixed property reads and writes that could use the wrong slot when object literals shared an access site and added properties in different orders.

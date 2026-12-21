@@ -192,14 +192,23 @@ pub(super) fn run(
             .collect(),
         &ctx.cache_dir,
         activation,
-        super::super::program_facts::native_externs(
-            ctx.native_libraries.iter().flat_map(|l| l.functions.iter()),
-        ),
+        super::super::program_facts::native_externs(&ctx.native_libraries),
         // perry installs the Node-API host, the only loader of a `.node`
         // file, for a program with an approved native addon.
         !ctx.native_addons.is_empty(),
         host,
+        args.target.as_deref(),
     );
+    // A facts phase that claims nothing (production mode past its budget,
+    // owner 2026-12-17) leaves the program as the pass off has it: each
+    // namespace pair made for the facts takes its intrinsic arm, the HIR
+    // without the pairs (MATHC4), and no pair is left for codegen.
+    if program_facts.is_none() && ctx.patched_builtins.namespace_pairs {
+        for module in ctx.native_modules.values_mut() {
+            perry_hir::namespace_pairs::take_intrinsic_arms(module);
+        }
+        ctx.patched_builtins.namespace_pairs = false;
+    }
     {
         let (index, methods) =
             super::super::program_facts::array_chain_facts(program_facts.as_deref());

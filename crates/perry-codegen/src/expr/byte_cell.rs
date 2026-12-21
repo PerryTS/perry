@@ -91,7 +91,7 @@ fn refresh_param(
     access: &crate::collectors::ByteViewParamAccess,
     boxed: &str,
 ) {
-    let miss = ctx.new_block("bytes.hoist.miss");
+    let miss = ctx.new_cold_block("bytes.hoist.miss");
     let done = ctx.new_block("bytes.hoist.done");
     let miss_l = ctx.block_label(miss);
     let done_l = ctx.block_label(done);
@@ -387,7 +387,7 @@ pub(crate) fn owner_data(ctx: &mut FnCtx<'_>, raw: &str, word: &str, prefix: &st
 /// Inline or OutOfLine, neither RESIZABLE nor DETACHED, and not a Shared or
 /// NativeArena owner (those keep their atomic/disposal runtime rules). A bag
 /// header (`GC_TYPE_OBJECT`) never passes.
-fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str) -> String {
+pub(crate) fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str) -> String {
     let mask = 0xe0u64 | (1 << 23) | (1 << 24) | (1 << 30);
     let state = blk.and(I64, ho, &mask.to_string());
     let inl = blk.icmp_eq(

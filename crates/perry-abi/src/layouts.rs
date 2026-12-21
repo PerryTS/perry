@@ -19,6 +19,21 @@ pub const LAYOUT_KIND_MASK: u32 = 0x0c00_0000;
 /// The whole row field: generation bits above row bits.
 pub const LAYOUT_ROW_MASK: u32 = 0x03ff_ffff;
 pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
+/// The most static rows one layout image may have, reservation included, on a
+/// target with 32-bit (`ilp32`) or 64-bit pointers. It is also the first
+/// dynamic row of the process there: static rows lie below it whatever image
+/// an agent runs. A 32-bit Region holds only `1 << 16` rows, static and
+/// dynamic together: `1 << 15` static rows leave the other half to run time
+/// (the Region floor, `2 *` this, is then the whole Region). The compiler
+/// refuses a larger image for its target; the runtime asserts the same bound
+/// when an agent starts.
+pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
+    if ilp32 {
+        1 << 15
+    } else {
+        1 << 20
+    }
+}
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
 pub const LAYOUT_ROW_BIAS: u32 = 10;
@@ -45,7 +60,10 @@ pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_
 /// compiled code names only static words (generation 0), and reads a dynamic
 /// word's row only on 64-bit targets, where the generation is empty and
 /// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
-pub const LAYOUT_WORD_ABI_VERSION: u32 = 5;
+/// 7: an arrow that reads `this` is born without `CLOSURE_CAPTURES_THIS_FLAG`
+/// and the runtime no longer exempts arrows from the rebind. Objects of an
+/// older compiler still set the flag, so they must not bind to this runtime.
+pub const LAYOUT_WORD_ABI_VERSION: u32 = 7;
 const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;
@@ -319,11 +337,18 @@ pub struct PerryStaticSeedV1 {
     pub key_count: u32,
     pub live: u32,
     pub constfn_count: u32,
+    /// R-CLASS-ROW: 0 for a literal seed (the default prototype); else the
+    /// class whose instances are born on this content: the record names
+    /// `PROTO_ID_CLASS | class_id`. Only a class content may have no key
+    /// (`key_count` 0: the birth before a constructor adds the fields) or no
+    /// request (its key list is linked and its class's own mint publishes).
+    pub class_id: u32,
+    pub reserved: u32,
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
+const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 72);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
+const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 56);
 
 /// The exported name of the program's [`PerryAtomImageV5`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
@@ -564,7 +589,7 @@ pub const SEED_KEYS_PLAIN: u32 = 1;
 
 /// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
 /// from the row (its facts key and colour masks), not interned at birth. Set
-/// for a plain literal seed (default prototype, no ConstFn body, no private
+/// for a plain literal seed (default prototype, optional ConstFn bodies, no private
 /// key, brand or attribute) with [`SEED_KEYS_PLAIN`], or with
 /// [`SEED_RECORD_INDEX_KEYS`].
 pub const SEED_RECORD_IMAGED: u32 = 2;
@@ -749,7 +774,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 7;
+pub const STATIC_BAND_ABI: u64 = 10;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -1151,12 +1176,25 @@ pub struct PerryProgramTableV1 {
     pub count: u32,
     pub lazy_count: u32,
     pub lazy_first: u32,
-    pub _pad: u32,
+    /// R-CLASS-DECL-IMAGE: the length of [`Self::declarations`] (one past
+    /// the highest compiled class id below 2^16; 0 without compiled classes).
+    pub class_decl_end: u32,
     /// Exclusive end of compiler-assigned prototype serials, reserved before births.
     pub prototype_serial_end: u64,
     /// `lazy_count` consecutive PerryLayoutDesc records, in row order.
     /// Runtime descriptor aliases and realm receivers name these same facts.
     pub lazy_layouts: *const u8,
+    /// R-CLASS-DECL-IMAGE: `class_decl_end` addresses, indexed by class id,
+    /// of the compiled classes' declaration constants (the runtime's
+    /// `ClassDeclaration`); null where the id names no compiled class. Module
+    /// init registers none of these declarations.
+    pub declarations: *const *const u8,
+    /// The ids (sorted) of the declarations above whose surface is an
+    /// unbuilt holder: each agent writes the holder word of every listed id
+    /// after its seeds.
+    pub surfaced: *const u32,
+    pub surfaced_count: u32,
+    pub _pad: u32,
     pub seeds: [PerryStaticSeedV1; 0],
 }
 // Immutable program data every agent reads.
@@ -1168,9 +1206,13 @@ impl PerryProgramTableV1 {
         count: 0,
         lazy_count: 0,
         lazy_first: 0,
-        _pad: 0,
+        class_decl_end: 0,
         prototype_serial_end: crate::intrinsic_serials::FIRST_DYNAMIC_PROTOTYPE_SERIAL,
         lazy_layouts: core::ptr::null(),
+        declarations: core::ptr::null(),
+        surfaced: core::ptr::null(),
+        surfaced_count: 0,
+        _pad: 0,
         seeds: [],
     };
 
@@ -1662,7 +1704,12 @@ const _: () = {
     assert!(offset_of!(PerryProgramTableV1, lazy_first) == 8);
     assert!(offset_of!(PerryProgramTableV1, prototype_serial_end) == 16);
     assert!(offset_of!(PerryProgramTableV1, lazy_layouts) == 24);
-    assert!(offset_of!(PerryProgramTableV1, seeds) == 32);
+    assert!(offset_of!(PerryProgramTableV1, class_decl_end) == 12);
+    // Pointer-sized fields: 32/40/48/56 on 64-bit, 28/32/36/48 on 32-bit.
+    assert!(offset_of!(PerryProgramTableV1, declarations) == 24 + size_of::<usize>());
+    assert!(offset_of!(PerryProgramTableV1, surfaced) == 24 + 2 * size_of::<usize>());
+    assert!(offset_of!(PerryProgramTableV1, surfaced_count) == 24 + 3 * size_of::<usize>());
+    assert!(offset_of!(PerryProgramTableV1, seeds) == (24 + 3 * size_of::<usize>() + 8).div_ceil(8) * 8);
 };
 #[cfg(test)]
 mod tests {

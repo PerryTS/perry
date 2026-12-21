@@ -358,7 +358,7 @@ fn regex_instance_or_throw(
     let receiver = crate::value::JSValue::from_bits(this.bits());
     if receiver.is_pointer() {
         let ptr = receiver.as_pointer::<u8>() as usize;
-        if crate::regex::regexp_data_of(crate::value::js_nanbox_pointer((ptr) as i64)).is_some() {
+        if crate::regex::instance::is_branded(crate::value::js_nanbox_pointer(ptr as i64)) {
             return ptr as *const crate::regex::RegExpHeader;
         }
     }

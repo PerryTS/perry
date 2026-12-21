@@ -19,6 +19,7 @@ pub mod callback;
 pub mod camera;
 pub mod clipboard;
 pub mod deeplinks;
+pub mod device_check;
 pub mod dialog;
 pub mod drag_drop;
 // Legacy synchronous JNI fetch (HttpURLConnection). Its `js_fetch_*` exports

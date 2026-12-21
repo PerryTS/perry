@@ -151,6 +151,17 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                             region: m.thrown,
                         },
                     );
+                    // R-MAP-GET-KEY: what the constructor stored is under
+                    // every key (`map_common`).
+                    let mc = m.map_common(c);
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: one,
+                            dst: mc,
+                            region: m.thrown,
+                        },
+                    );
                     let zero = Key::Named(m.atom("0"));
                     let mk = m.map_keys(c);
                     m.cons(
@@ -250,6 +261,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             if let Some(o) = arg(m, call, options) {
                 let ca = m.atom("cause");
                 let f = m.error_birth_field(e, ca);
+                // InstallErrorCause (20.5.8.1): HasProperty(options,
+                // "cause") (a Proxy's `has` trap), then Get when present.
+                m.cons(
+                    o,
+                    Cons::HasProp {
+                        key: Key::Named(ca),
+                        idx: NO_NODE,
+                        dst: NO_NODE,
+                    },
+                );
                 m.cons(
                     o,
                     Cons::Load {
@@ -358,6 +379,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 true => site_tmpl(m, call, what),
                 false => site_view(m, call, what),
             };
+            if ns == BuiltinNs::DataView {
+                if let TokKind::Obj(tm, _) = m.toks[o as usize] {
+                    crate::dv_watch::born(m, call, tm);
+                }
+            }
+            if let BuiltinNs::TypedArrayKind(name) = ns {
+                if let TokKind::Obj(tm, _) = m.toks[o as usize] {
+                    crate::ta_slice::site_kind(m, tm, name);
+                }
+            }
             // A view's buffer: an ArrayBuffer argument (23.2.5.1.3
             // InitializeTypedArrayFromArrayBuffer, 25.3.2.1 DataView), else
             // one AllocateTypedArray allocates (a DataView needs one).

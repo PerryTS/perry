@@ -337,11 +337,11 @@ pub(crate) fn capture_js_return_addresses(
         // `Some(Some(..))`: the function's start and FDE; `Some(None)`: no
         // table covers the site; `None`: only gimli can read this image.
         let covering = match image {
-            Some(image) => hdr_function(&image.image.cfi_tables(), site),
+            Some(image) => hdr_function(&image.image.cfi_tables(), site, &mut scratch.cies),
             None => Some(None),
         };
         let start = match covering {
-            Some(Some((start, _))) => Some(start),
+            Some(Some(function)) => Some(function.start),
             Some(None) => Some(0),
             None => None,
         };
@@ -360,22 +360,14 @@ pub(crate) fn capture_js_return_addresses(
         }
         let row = match (image, covering) {
             _ if js => Row::NoFde,
-            (Some(image), Some(Some((start, fde)))) => {
-                match fde_row(
-                    &image.image.cfi_tables(),
+            (Some(image), Some(Some(function))) => match fde_row(function, site) {
+                Some(row) => row,
+                None => gimli_row(
+                    image,
                     site,
-                    start,
-                    fde,
-                    &mut scratch.cies,
-                ) {
-                    Some(row) => row,
-                    None => gimli_row(
-                        image,
-                        site,
-                        scratch.ctx.get_or_insert_with(UnwindContext::new_in),
-                    ),
-                }
-            }
+                    scratch.ctx.get_or_insert_with(UnwindContext::new_in),
+                ),
+            },
             (Some(image), None) => {
                 let row = gimli_row(
                     image,
@@ -420,6 +412,7 @@ pub(crate) fn capture_js_return_addresses(
 // ---------------------------------------------------------------------------
 
 /// Bounds-checked little-endian cursor over a section.
+#[derive(Clone, Copy)]
 struct Cursor<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -857,10 +850,10 @@ fn hdr_search(hdr: &[u8], rel: i64) -> Option<Option<(i64, i64)>> {
 /// gimli decide (any table shape other than the one LLVM emits).
 fn direct_row(image: &EhFrameImage, site: u64, cies: &mut CieMemo) -> Option<Row> {
     let tables = image.cfi_tables();
-    let Some((func_start, fde_addr)) = hdr_function(&tables, site)? else {
-        return Some(Row::NoFde);
-    };
-    fde_row(&tables, site, func_start, fde_addr, cies)
+    match hdr_function(&tables, site, cies)? {
+        Some(function) => fde_row(function, site),
+        None => Some(Row::NoFde),
+    }
 }
 
 /// The two tables the direct decoder reads, as plain slices: an image the
@@ -887,31 +880,52 @@ impl EhFrameImage {
     }
 }
 
-/// The function `.eh_frame_hdr` says covers `site`: `(start, FDE address)`;
-/// `Some(None)` when no table entry starts at or below it; `None` for a
-/// header layout this decoder does not read.
+/// The FDE that covers a site: its code range and its program.
+#[derive(Clone, Copy)]
+struct CoveringFde {
+    start: u64,
+    end: u64,
+    #[cfg(test)]
+    address: u64,
+    program: Cursor<'static>,
+    program_end: usize,
+    cie: Cie,
+}
+
+/// The FDE that covers `site`; `Some(None)` when none does; `None` for a
+/// header or FDE this decoder does not read.
+///
+/// The header names only the nearest function at or below `site`. Whether it
+/// covers the site is the FDE's own length: leaf functions have no FDE
+/// (`perry_gc_effects::callsite_cfi`), so one may follow any function. Every
+/// reader of the tables asks here: the collector's walk, its root frames and
+/// `Error.stack`. (The exception transport reads through gimli, which checks
+/// the length in `fde_for_address`.)
 #[inline(always)]
-fn hdr_function(tables: &CfiTables, site: u64) -> Option<Option<(u64, u64)>> {
+fn hdr_function(tables: &CfiTables, site: u64, cies: &mut CieMemo) -> Option<Option<CoveringFde>> {
     let rel = site as i64 - tables.hdr_addr as i64;
     let Some((start_rel, fde_rel)) = hdr_search(tables.hdr, rel)? else {
         return Some(None);
     };
-    Some(Some((
-        (tables.hdr_addr as i64).checked_add(start_rel)? as u64,
-        (tables.hdr_addr as i64).checked_add(fde_rel)? as u64,
-    )))
+    let start = (tables.hdr_addr as i64).checked_add(start_rel)? as u64;
+    let address = (tables.hdr_addr as i64).checked_add(fde_rel)? as u64;
+    let (program, program_end, range, cie) = fde_header(tables, address, cies)?;
+    let end = start.checked_add(range)?;
+    Some((site < end).then_some(CoveringFde {
+        start,
+        end,
+        #[cfg(test)]
+        address,
+        program,
+        program_end,
+        cie,
+    }))
 }
 
 /// Exact containing function, or `None` when only gimli can read the encoding.
-/// The header's predecessor alone is insufficient: gaps between FDEs must
-/// not acquire the previous function's name.
 pub(super) fn direct_function_start(image: &EhFrameImage, pc: u64) -> Option<Option<u64>> {
-    let tables = image.cfi_tables();
-    let Some((start, fde)) = hdr_function(&tables, pc)? else {
-        return Some(None);
-    };
-    let (_, _, range, _) = fde_header(&tables, fde, &mut CieMemo::default())?;
-    Some((pc < start.checked_add(range)?).then_some(start))
+    let function = hdr_function(&image.cfi_tables(), pc, &mut CieMemo::default())?;
+    Some(function.map(|f| f.start))
 }
 
 /// The FDE at `fde_addr`, read up to its program: a cursor at the first
@@ -946,19 +960,15 @@ fn fde_header(
     Some((c, fde_end, range, cie))
 }
 
-/// The row at `site` from the FDE at `fde_addr` (covering the function at
-/// `func_start`), or `None` to let gimli decide.
-fn fde_row(
-    tables: &CfiTables,
-    site: u64,
-    func_start: u64,
-    fde_addr: u64,
-    cies: &mut CieMemo,
-) -> Option<Row> {
-    let (mut c, fde_end, range, cie) = fde_header(tables, fde_addr, cies)?;
-    if site >= func_start.checked_add(range)? {
-        return Some(Row::NoFde);
-    }
+/// The row at `site`, which `function` covers, or `None` to let gimli decide.
+fn fde_row(function: CoveringFde, site: u64) -> Option<Row> {
+    let CoveringFde {
+        start: func_start,
+        program: mut c,
+        program_end: fde_end,
+        cie,
+        ..
+    } = function;
     if cie.has_aug {
         let n = c.uleb()? as usize;
         c.skip(n)?;
@@ -1172,10 +1182,10 @@ pub(crate) fn gc_cfi_step(
     let Some(tables) = tables else {
         return GcCfiStep::Unreadable;
     };
-    let Some(Some((start, fde))) = hdr_function(&tables, site) else {
+    let Some(Some(function)) = hdr_function(&tables, site, &mut scratch.cies) else {
         return GcCfiStep::Unreadable;
     };
-    let Some(row) = fde_row(&tables, site, start, fde, &mut scratch.cies) else {
+    let Some(row) = fde_row(function, site) else {
         return GcCfiStep::Unreadable;
     };
     match row {
@@ -1196,10 +1206,27 @@ pub(crate) fn gc_cfi_step(
 #[cfg(target_env = "gnu")]
 pub(crate) fn cfi_function_extent(addr: u64) -> Option<(u64, u64)> {
     let tables = gc_cfi_object(addr).tables?;
-    let (start, fde) = hdr_function(&tables, addr)??;
-    let (_, _, range, _) = fde_header(&tables, fde, &mut CieMemo::default())?;
-    let end = start.checked_add(range)?;
-    (addr < end).then_some((start, end))
+    let function = hdr_function(&tables, addr, &mut CieMemo::default())??;
+    Some((function.start, function.end))
+}
+
+/// Whether a root walk that ended at return address `pc` ended inside
+/// `runtime` at a frame its tables do not mark outermost (`_start`, a
+/// statically linked `clone3`): the tables have a hole there, and nothing
+/// outward of it was visited.
+#[cfg(target_env = "gnu")]
+#[cold]
+pub(crate) fn gc_cfi_hole(pc: u64, runtime: &GcCfiObject) -> bool {
+    let site = pc.wrapping_sub(1);
+    if !runtime.contains(site) {
+        return false;
+    }
+    let row = runtime
+        .tables
+        .and_then(|tables| hdr_function(&tables, site, &mut CieMemo::default()))
+        .flatten()
+        .and_then(|function| fde_row(function, site));
+    !matches!(row, Some(Row::Step { ra_off: None, .. }))
 }
 
 /// The module that holds `pc`, for a diagnostic: its path, or `None`.

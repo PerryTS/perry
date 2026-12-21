@@ -87,12 +87,21 @@ pub struct NativePayloadFamily {
 /// [`NativePayloadFamily::install_prototype`].
 pub struct PayloadPrototype {
     proto: *mut ObjectHeader,
+    writable_prototype: bool,
 }
 
 impl PayloadPrototype {
     /// A builder over a prototype handed to a binding's installer.
     pub(crate) fn from_raw(proto: *mut ObjectHeader) -> Self {
-        Self { proto }
+        Self {
+            proto,
+            writable_prototype: false,
+        }
+    }
+
+    /// The constructor exposes a writable `prototype` data property.
+    pub fn writable_prototype(&mut self) {
+        self.writable_prototype = true;
     }
     /// LazyTransform's inherited state getters (first state read initializes).
     pub fn lazy_stream_state_getters(&mut self) {
@@ -199,7 +208,7 @@ pub fn install_on_prototype(proto: *mut ObjectHeader, install: fn(&mut PayloadPr
         // Its caller hands us a raw prototype pointer, so keep the heap fixed
         // until every method has been attached.
         let _no_move = crate::gc::GcSuppressScope::new();
-        install(&mut PayloadPrototype { proto });
+        install(&mut PayloadPrototype::from_raw(proto));
     }
 }
 
@@ -270,7 +279,7 @@ crate::perry_thread_local! {
 }
 
 const _: () = assert!(
-    crate::native_class_ids::PAGE_OBJECT - crate::native_class_ids::WEB_BUILTIN_BLOCK_START
+    crate::native_class_ids::NATIVE_BACKED_LAST - crate::native_class_ids::WEB_BUILTIN_BLOCK_START
         < (PROTOTYPE_SLOTS - 2) as u32,
     "a native-payload family id outgrew the prototype slot array"
 );
@@ -373,7 +382,7 @@ fn family_prototype(family: &NativePayloadFamily) -> *mut ObjectHeader {
     if proto.is_null() {
         return proto;
     }
-    let mut builder = PayloadPrototype { proto };
+    let mut builder = PayloadPrototype::from_raw(proto);
     (family.install_prototype)(&mut builder);
     if crate::value::JSValue::from_bits(constructor.to_bits()).is_pointer() {
         let constructor_ptr = crate::value::js_nanbox_get_pointer(constructor) as usize;
@@ -385,7 +394,7 @@ fn family_prototype(family: &NativePayloadFamily) -> *mut ObjectHeader {
         crate::object::set_builtin_property_attrs(
             constructor_ptr,
             "prototype".to_string(),
-            crate::object::PropertyAttrs::new(false, false, false),
+            crate::object::PropertyAttrs::new(builder.writable_prototype, false, false),
         );
         let key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
         // Spec shape for `constructor`: writable, NOT enumerable, configurable.
@@ -636,6 +645,13 @@ pub fn prototype_value(family: &'static NativePayloadFamily) -> f64 {
     crate::value::js_nanbox_pointer(proto as i64)
 }
 
+#[path = "native_payload_class.rs"]
+mod class;
+pub use class::{
+    alloc_with_descriptors, define_birth_properties, ordinary_function, private_prototype,
+    require_brand, BirthProperty,
+};
+
 /// [`alloc`] with the instance's JS state built at birth: `state` lists its
 /// fields in order, and `accessors` the own accessors the instance is born
 /// with (after its own data keys). The state object has a null prototype, so
@@ -654,6 +670,17 @@ pub fn alloc_with_state<T: 'static>(
     memo: &'static BirthMemo,
 ) -> f64 {
     birth::alloc_born(family, payload, external_bytes, own, state, accessors, memo)
+}
+
+/// [`alloc`] for an instance whose only own key is its payload: born directly
+/// in the shape the site's `memo` recorded, while that record still replays.
+pub fn alloc_memo<T: 'static>(
+    family: &'static NativePayloadFamily,
+    payload: T,
+    external_bytes: usize,
+    memo: &'static BirthMemo,
+) -> f64 {
+    birth::alloc_payload_only(family, payload, external_bytes, memo)
 }
 
 /// Allocate an ordinary instance with its permanent cell but no resource.
@@ -1995,3 +2022,6 @@ pub(crate) fn lifecycle_sabotage(fault: &str) -> bool {
         false
     }
 }
+
+#[path = "native_payload_owner.rs"]
+pub mod owner;

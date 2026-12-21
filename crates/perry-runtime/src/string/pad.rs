@@ -189,7 +189,7 @@ fn wrap_pad_result(
 /// `pad_units_surrogate_free`).
 fn finish_pad_result(
     s: *const StringHeader,
-    str_data: &str,
+    str_data: &[u8],
     pad_chunk: &[u8],
     pad_has_lone_surrogate: bool,
     prepend_pad: bool,
@@ -197,9 +197,9 @@ fn finish_pad_result(
     let mut bytes = Vec::with_capacity(str_data.len() + pad_chunk.len());
     if prepend_pad {
         bytes.extend_from_slice(pad_chunk);
-        bytes.extend_from_slice(str_data.as_bytes());
+        bytes.extend_from_slice(str_data);
     } else {
-        bytes.extend_from_slice(str_data.as_bytes());
+        bytes.extend_from_slice(str_data);
         bytes.extend_from_slice(pad_chunk);
     }
     wrap_pad_result(s, &bytes, pad_has_lone_surrogate)
@@ -298,7 +298,7 @@ pub extern "C" fn js_string_pad_start(
     if !is_valid_string_ptr(s) {
         return js_string_from_bytes(ptr::null(), 0);
     }
-    let str_data = string_as_str(s);
+    let str_data = string_as_bytes(s);
     let pad_bytes: &[u8] = if is_valid_string_ptr(pad_string) {
         unsafe { slice::from_raw_parts(string_data(pad_string), (*pad_string).byte_len as usize) }
     } else {
@@ -327,8 +327,7 @@ pub extern "C" fn js_string_pad_start(
     let pad_needed = target_len - current_len;
     let pad_units = decode_wtf8_units(pad_bytes);
     if pad_units_surrogate_free(&pad_units) {
-        let bytes =
-            build_pad_result_surrogate_free(str_data.as_bytes(), &pad_units, pad_needed, true);
+        let bytes = build_pad_result_surrogate_free(str_data, &pad_units, pad_needed, true);
         return wrap_pad_result(s, &bytes, false);
     }
     let (pad_chunk, pad_has_lone_surrogate) = build_pad_chunk(&pad_units, pad_needed);
@@ -346,7 +345,7 @@ pub extern "C" fn js_string_pad_end(
     if !is_valid_string_ptr(s) {
         return js_string_from_bytes(ptr::null(), 0);
     }
-    let str_data = string_as_str(s);
+    let str_data = string_as_bytes(s);
     let pad_bytes: &[u8] = if is_valid_string_ptr(pad_string) {
         unsafe { slice::from_raw_parts(string_data(pad_string), (*pad_string).byte_len as usize) }
     } else {
@@ -375,8 +374,7 @@ pub extern "C" fn js_string_pad_end(
     let pad_needed = target_len - current_len;
     let pad_units = decode_wtf8_units(pad_bytes);
     if pad_units_surrogate_free(&pad_units) {
-        let bytes =
-            build_pad_result_surrogate_free(str_data.as_bytes(), &pad_units, pad_needed, false);
+        let bytes = build_pad_result_surrogate_free(str_data, &pad_units, pad_needed, false);
         return wrap_pad_result(s, &bytes, false);
     }
     let (pad_chunk, pad_has_lone_surrogate) = build_pad_chunk(&pad_units, pad_needed);

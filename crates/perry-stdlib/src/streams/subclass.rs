@@ -7,15 +7,8 @@ use super::*;
 // ─────────────────────────────────────────────────────────────────────
 // Subclass support (issue #562)
 //
-// User classes extending `WritableStream` / `ReadableStream` /
-// `TransformStream` (and the constructible reader/writer families) get an
-// underlying-stream registry handle allocated at `super(...)` time and held
-// by `this` in the runtime's stream-subclass private element (not a
-// property: no key listing, descriptor or `in` sees it). The dispatch arms
-// in `lower_call.rs` and the prototype members route the receiver /
-// destination through `js_stream_unwrap_handle` before the FFI call so
-// subclass instances and bare handles are interchangeable.
-// ─────────────────────────────────────────────────────────────────────
+// A readable subclass is the stream object itself. Writable and transform
+// subclasses hold their registry handle in a private element on the receiver.
 
 unsafe extern "C" {
     fn js_stream_subclass_handle_set(owner: f64, handle: f64) -> bool;
@@ -412,75 +405,67 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
     undefined
 }
 
-/// `super({ start, pull, cancel })` dispatch for `class X extends ReadableStream`.
-/// Allocates the underlying readable handle, stashes it on `this`, runs
-/// the user `start` callback synchronously (mirrors `js_readable_stream_new`).
+/// A spread can point into a movable array. Publish the entire buffer as
+/// roots before entering the constructor, including unused trailing arguments.
+/// Only the root indices survive the copy. A zero-argument call can pass null.
+unsafe fn super_args<const N: usize>(
+    scope: &perry_runtime::gc::RuntimeHandleScope,
+    args: *const f64,
+    len: usize,
+) -> [f64; N] {
+    let words = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args.cast::<u64>(), len)
+    };
+    let mut rooted = scope.root_nanbox_u64_slice_iter(words);
+    std::array::from_fn(|_| f64::from_bits(rooted.next().unwrap_or(TAG_UNDEFINED)))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_readable_stream_subclass_init(
-    this_bits: f64,
-    start_bits: f64,
-    pull_bits: f64,
-    cancel_bits: f64,
-    hwm: f64,
+    this: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    ensure_gc_registered();
-    let (start, pull, cancel) = (
-        closure_from_bits(start_bits.to_bits()),
-        closure_from_bits(pull_bits.to_bits()),
-        closure_from_bits(cancel_bits.to_bits()),
-    );
-    // `this` itself becomes the stream (payload, slots, controller).
-    let mut id = attach_readable(this_bits, start, pull, cancel, hwm);
-    if id == 0 {
-        id = alloc_readable(start, pull, cancel, hwm);
-        attach_handle_to_this(this_bits, id);
-    }
-    let id = invoke_start(id);
-    maybe_pull(id);
-    f64::from_bits(TAG_UNDEFINED)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let [source, strategy] = super_args(&scope, args, len);
+    readable::from_source_object(source, strategy, |data, algorithms| {
+        let stream = attach_rs_to(this.get_nanbox_f64(), data, algorithms);
+        if stream.0 == 0 {
+            throw_type_error("Invalid ReadableStream receiver");
+        }
+        stream
+    })
 }
 
-/// `super({ write, close, abort })` dispatch for `class X extends WritableStream`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writable_stream_subclass_init(
-    this_bits: f64,
-    write_bits: f64,
-    close_bits: f64,
-    abort_bits: f64,
-    hwm: f64,
+    this: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    ensure_gc_registered();
-    let id = alloc_writable(
-        closure_from_bits(write_bits.to_bits()),
-        closure_from_bits(close_bits.to_bits()),
-        closure_from_bits(abort_bits.to_bits()),
-        hwm,
-    );
-    attach_handle_to_this(this_bits, id);
-    f64::from_bits(TAG_UNDEFINED)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let [sink, strategy] = super_args(&scope, args, len);
+    let handle = js_writable_stream_new_from_sink_object(sink, strategy);
+    attach_handle_to_this(this.get_nanbox_f64(), stream_id(handle));
+    this.get_nanbox_f64()
 }
 
-/// `super({ transform, flush })` dispatch for `class X extends TransformStream`.
-/// Allocates the transform-stream pair (readable + writable + the
-/// writable's `owner_transform`) — same shape as
-/// `js_transform_stream_new` — and stashes the transform handle id on
-/// `this`. `pipeThrough(subclass)` then calls `js_transform_stream_writable`
-/// / `_readable` after `js_stream_unwrap_handle`, finding the same
-/// readable / writable sub-handles.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_transform_stream_subclass_init(
-    this_bits: f64,
-    start_bits: f64,
-    transform_bits: f64,
-    flush_bits: f64,
-    hwm: f64,
+    this: f64,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
-    // `super({ start, transform, flush })`: the transformer's `start(controller)`
-    // runs at construction like `new TransformStream({...})` (eventsource-parser's
-    // `EventSourceParserStream` builds its parser there).
-    let handle = js_transform_stream_new(start_bits, transform_bits, flush_bits, hwm, hwm);
-    attach_handle_to_this(this_bits, stream_id(handle));
-    f64::from_bits(TAG_UNDEFINED)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    let [transformer, writable, readable] = super_args(&scope, args, len);
+    let handle = js_transform_stream_new_from_transformer_object(transformer, writable, readable);
+    attach_handle_to_this(this.get_nanbox_f64(), stream_id(handle));
+    this.get_nanbox_f64()
 }
 
 /// A Fetch body chunk's bytes. Unlike `read_bytes_from_chunk`, a string chunk

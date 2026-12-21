@@ -77,13 +77,13 @@ pub static PERRY_MEDIA_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "onStateChange",
         runtime: "perry_media_on_state_change",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "onTimeUpdate",
         runtime: "perry_media_on_time_update",
-        args: &[ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     MethodRow {

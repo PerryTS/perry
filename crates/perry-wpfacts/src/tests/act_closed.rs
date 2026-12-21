@@ -4,10 +4,9 @@
 //! not closed: the body reach is incomplete, no body is called inactive and
 //! the solve claims no fact (it solved without what the missed body does).
 //!
-//! R-ACT-CLOSE-ITER: a final solve over the fixed set that misses bodies
-//! solves again with them active, until it misses none (each round adds a
-//! classified key not yet active: finitely many rounds). A solve stopped at
-//! an explicit limit is not repeated: the compile fails (owner 2026-12-12).
+//! R-ACT-CLOSE-ITER: activate missed bodies in the same solve.
+//! A solve stopped at an explicit limit names it: the driver then compiles
+//! without facts.
 
 use super::*;
 
@@ -289,16 +288,16 @@ fn call_missed(max_work: Option<u64>) -> ProgramFacts {
     crate::compute_with(&list, &cfg, Some(given))
 }
 
-/// A facts solve that misses closes the set by rounds (R-ACT-CLOSE-ITER):
+/// A facts solve that misses closes the set in place (R-ACT-CLOSE-ITER):
 /// nothing is missed, the facts are kept. Under an explicit limit it stops
-/// and names it (the compile fails; owner 2026-12-12: no D2 fallback).
+/// and names it (the driver then compiles without facts).
 #[test]
-fn precise_miss_closes_by_rounds_or_fails_at_a_limit() {
+fn precise_miss_closes_in_place_or_fails_at_a_limit() {
     let pf = call_missed(None);
     let dump = pf.dump_text();
     assert_eq!(pf.activation_missed, Some(0), "{dump}");
     assert!(pf.body_reach.complete && !pf.stats.aborted, "{dump}");
-    assert!(pf.activation_rounds > 1, "rounds {}", pf.activation_rounds);
+    assert_eq!(pf.activation_rounds, 1);
     assert!(pf.bound_error.is_none());
     for b in ["K::go", "hit"] {
         assert!(!inactive(&pf, PARAM, b), "{b} runs\n{dump}");
@@ -310,4 +309,121 @@ fn precise_miss_closes_by_rounds_or_fails_at_a_limit() {
         e.contains("precise solve") && e.contains("PERRY_FACTS_MAX_WORK"),
         "{e}"
     );
+}
+
+#[test]
+fn unclassified_closure_waits_for_its_parent() {
+    const SRC: &str = r#"
+function cold(arg: any) {
+  return () => {
+    const a = arg.ghost;
+    for (var k in arg) if (arg.hasOwnProperty(k)) console.log(arg[k]);
+    return () => a.nestedGhost;
+  };
+}
+function choose(x: string) {
+  if (x === "cold") console.log(cold({ghost: 1}));
+}
+choose("hot");
+"#;
+    let pf = precise(SRC);
+    assert!(pf.body_reach.complete);
+    for key in ["nestedGhost", "hasOwnProperty"] {
+        assert!(!pf.sites.iter().any(|s| s.key == key), "{key}");
+    }
+}
+
+#[test]
+fn missed_method_matches_full_activation() {
+    let module = perry_parser::parse_typescript(PARAM, "t.ts").unwrap();
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    let list = [("t.ts".to_string(), &hir)];
+    let cfg = FactsConfig::default();
+    let full = two_pass(&hir, &cfg);
+    let mut given = crate::activation(&list, &cfg);
+    let a = given.act.as_mut().unwrap();
+    for name in ["K::go", "hit"] {
+        let key = (0, body_ids(PARAM, name)[0], String::new());
+        assert!(a.seen.contains(&key) && a.on.remove(&key));
+    }
+    let late = crate::compute_with(&list, &cfg, Some(given));
+    assert_eq!(late.activation_rounds, 1);
+    assert!(late.body_reach.complete);
+    assert_eq!(late.body_reach.bodies, full.body_reach.bodies);
+    // Compare all rows except timing and work counters. Diagnostics
+    // such as per-function instance counts can arrive in either order.
+    let facts = |pf: &ProgramFacts| {
+        let mut rows: Vec<_> = pf
+            .dump_text()
+            .lines()
+            .filter(|line| !line.starts_with("# stats "))
+            .map(str::to_owned)
+            .collect();
+        rows.sort_unstable();
+        rows
+    };
+    assert_eq!(facts(&late), facts(&full));
+}
+
+/// The factory's field keeps its literal in every run, even when a
+/// conditional spread prevents lowering to a fixed-shape constructor.
+#[test]
+fn birth_field_keeps_generation_strings() {
+    const SRC: &str = r#"
+function options(input: any) {
+  return { layout: "grouped", ...(input.f ? { extra: 1 } : {}) };
+}
+function render(opts: any) {
+  const layout = opts.layout;
+  if (layout === "ordered") return opts.orderedOnly;
+  return opts.extra;
+}
+function run(input: any) { console.log(render(options(input))); }
+run({f:true});
+"#;
+    let pf = precise(SRC);
+    let at = |pf: &ProgramFacts, key: &str| {
+        pf.sites
+            .iter()
+            .find(|s| s.key == key)
+            .unwrap()
+            .verdict
+            .clone()
+    };
+    assert_eq!(at(&pf, "orderedOnly"), Verdict::Dead);
+    assert_ne!(at(&pf, "extra"), Verdict::Dead);
+    let live = precise(&SRC.replace("\"grouped\"", "\"ordered\""));
+    assert_ne!(at(&live, "orderedOnly"), Verdict::Dead);
+}
+
+#[test]
+fn work_budget_covers_activation_and_the_solve() {
+    let full = call_missed(None);
+    assert_eq!(full.activation_rounds, 1);
+    assert!(full.stats.phase_work > full.stats.work);
+    let exact = call_missed(Some(full.stats.phase_work));
+    assert!(!exact.stats.aborted);
+    let last = call_missed(Some(full.stats.phase_work - 1));
+    assert_eq!(last.activation_rounds, full.activation_rounds);
+    assert!(last.stats.aborted && last.sites.is_empty());
+    assert!(last.bound_error.is_some());
+
+    // The amount charged to the next round must match the activation
+    // pass's own bound, including generation.
+    let parsed = perry_parser::parse_typescript(PARAM, "t.ts").unwrap();
+    let hir = perry_hir::lower_module(&parsed, "t", "t.ts").unwrap();
+    let list = [("t.ts".to_owned(), &hir)];
+    let work = crate::activation(&list, &FactsConfig::default()).work();
+    for (limit, stopped) in [(work, false), (work - 1, true)] {
+        let cfg = FactsConfig {
+            max_work: Some(limit),
+            ..Default::default()
+        };
+        let pass = crate::activation(&list, &cfg);
+        assert_eq!(pass.bound_error().is_some(), stopped);
+        if !stopped {
+            let pf = crate::compute_with(&list, &cfg, Some(pass));
+            assert!(pf.stats.aborted && pf.stats.phase_work > limit);
+        }
+    }
 }

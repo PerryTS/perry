@@ -311,13 +311,7 @@ pub(crate) fn try_static_class_name<'a>(callee: &'a Expr, ctx: &FnCtx<'_>) -> Op
             object, property, ..
         } => {
             if is_global_object_expr(object.as_ref()) {
-                // A global-object property is never a module class: the
-                // caller builds a builtin intrinsic through the builtin
-                // table (`lower_global_intrinsic_new`) and constructs any
-                // other name's runtime value, which throws when the global
-                // does not exist. Folded by name, `lower_new` resolved it
-                // against the module's bindings first (#10359) and built an
-                // empty placeholder for a name nothing owns.
+                // Resolve live global properties by value, never by module class name.
                 return None;
             }
             // Namespace import: `import * as ns from 'm'; new ns.Foo()`.

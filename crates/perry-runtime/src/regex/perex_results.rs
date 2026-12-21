@@ -53,7 +53,7 @@ pub(super) fn materialize(
         };
         // Re-read after `copy_span`, which allocates; the store itself does not.
         array.with_mut_ptr::<ArrayHeader, _>(|array| unsafe {
-            crate::array::store_array_slot(array, index, value);
+            crate::array::fill_resolved_array_slot(array, index, value);
         });
     }
     let indices = if has_indices {
@@ -79,7 +79,7 @@ pub(super) fn materialize(
             };
             // Re-read after the pair allocation above; the store does not allocate.
             array.with_mut_ptr::<ArrayHeader, _>(|array| unsafe {
-                crate::array::store_array_slot(array, index, value);
+                crate::array::fill_resolved_array_slot(array, index, value);
             });
         }
         Some(array)

@@ -173,7 +173,7 @@ pub(super) fn emit(
     value_i32: bool,
 ) -> Result<String> {
     let fast = ctx.new_block("named_accessor.hit");
-    let slow = ctx.new_block("named_accessor.miss");
+    let slow = ctx.new_cold_block("named_accessor.miss");
     let merge = ctx.new_block("named_accessor.merge");
     let fast_label = ctx.block_label(fast);
     let slow_label = ctx.block_label(slow);

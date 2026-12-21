@@ -65,7 +65,7 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
 
 /// Check mode: `recv` is an Array whose slot `i` holds `bits`.
 fn witness(ctx: &mut FnCtx<'_>, recv: &str, id: u32, i: i64, bits: u64) {
-    let miss = ctx.new_block("const_arr.verify_miss");
+    let miss = ctx.new_cold_block("const_arr.verify_miss");
     let next = ctx.new_block("const_arr.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     crate::verify_facts::tick(ctx);

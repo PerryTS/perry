@@ -315,7 +315,7 @@ pub(crate) fn emit_set(
     let b = blk.and(I1, &tagged, &plain);
     let ok = blk.and(I1, &a, &b);
     let fast_idx = ctx.new_block("map_entry.set.fast");
-    let slow_idx = ctx.new_block("map_entry.set.slow");
+    let slow_idx = ctx.new_cold_block("map_entry.set.slow");
     let merge_idx = ctx.new_block("map_entry.set.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

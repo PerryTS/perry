@@ -173,7 +173,7 @@ fn cp_sync_recursive_dereference_materializes_file_and_directory_targets() {
     let root = owned_root("sync-dereference");
     let src = source_tree(&root);
     for target in [root.join("target-file"), root.join("target-dir")] {
-        set_path_times_result(&target.to_string_lossy(), 981173106.0, 981173106.0, false).unwrap();
+        set_path_times_result(&target, 981173106.0, 981173106.0, false).unwrap();
     }
     let before = snapshot(&src);
     let dest = root.join("dest");

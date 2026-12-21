@@ -1,0 +1,1 @@
+Fix a wpfacts soundness hole: a typed array born in a function that runs per call site had no buffer of its own, so a transfer or transfer list through one of its views did not detach it and compiled code read freed memory. Each run now replays the rules that name its literals (their buffer, a view of shared memory) on the run's own objects.

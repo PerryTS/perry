@@ -217,11 +217,52 @@ impl<'a> Gen<'a> {
             {
                 continue;
             }
-            let ns = self.mods[mi as usize].ns_tok;
             let en = self.exports[&(mi, a)];
+            // An ambient export used as a value is a foreign function.
+            // Direct manifest calls consume their binding in native_call.
+            if self.declared_native_export(mi, a) && !self.native_export_sabotage {
+                // With a manifest signature the extern is its own function
+                // value (R-EXT-CALLEE); without one it stays unknown code.
+                let name = self.m.atoms[a as usize].to_string();
+                let symbol = self
+                    .m
+                    .native_externs
+                    .get(&(String::new(), name.clone()))
+                    .filter(|s| s.handed)
+                    .map(|s| s.symbol.clone());
+                let v = match symbol {
+                    Some(symbol) => self.native_fn_value(mi, &symbol),
+                    None => {
+                        self.m.foreign_fn_value = true;
+                        self.m.top_val(&format!("native-library export {name}"))
+                    }
+                };
+                self.m.edge(v, en);
+                continue;
+            }
+            let ns = self.mods[mi as usize].ns_tok;
             let fl = self.m.field(ns, a);
             self.m.edge(fl, en);
         }
+    }
+
+    /// `a` names a body-less `declare function` of module `mi`
+    /// (`Module::extern_funcs`, an FFI symbol) that no binding of the module
+    /// shadows: what an import of `a` from `mi` binds.
+    pub(crate) fn declared_native_export(&self, mi: u32, a: Atom) -> bool {
+        let name = &self.m.atoms[a as usize];
+        self.declares_extern(mi, name)
+    }
+
+    /// Module `mi` declares `name` as a body-less `declare function`
+    /// (`Module::extern_funcs`) and binds it to nothing else.
+    pub(crate) fn declares_extern(&self, mi: u32, name: &str) -> bool {
+        !self.mods[mi as usize].scope.contains_key(name)
+            && self.modules[mi as usize]
+                .1
+                .extern_funcs
+                .iter()
+                .any(|(n, _, _)| n == name)
     }
 
     /// Per-unit mode: these modules are one unit of a larger program, and

@@ -61,6 +61,9 @@ pub(crate) struct ModuleElig {
     /// The body of a local's occurrences (ids of `ModuleElig`'s own walk).
     home: FxHashMap<Local, u32>,
     excluded: FxHashMap<Local, Excl>,
+    /// The locals excluded for a reason other than MultiBody, Captured or
+    /// Boxed (`var_init_dead` takes those three).
+    hard: FxHashSet<Local>,
 }
 
 impl ModuleElig {
@@ -140,6 +143,9 @@ impl EligWalk {
     fn exclude(&mut self, id: Local, why: Excl) {
         // The first reason found is kept (any reason excludes).
         self.e.excluded.entry(id).or_insert(why);
+        if !matches!(why, Excl::MultiBody | Excl::Captured | Excl::Boxed) {
+            self.e.hard.insert(id);
+        }
     }
 
     fn occur(&mut self, b: u32, id: Local) {
@@ -456,6 +462,78 @@ pub(crate) fn sabotage(kind: &str) -> bool {
     S.get_or_init(|| std::env::var("PERRY_FACTS_WEBS_SABOTAGE").unwrap_or_default()) == kind
 }
 
+/// Rule R-GUARD-BACKEDGE: `PERRY_FACTS_GUARD_BACKEDGE=0` turns it off.
+fn guard_backedge_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_GUARD_BACKEDGE").as_deref() != Ok("0"))
+}
+
+/// Rule R-GUARD-BACKEDGE: the local `x` an `if (test) <leave>` in a loop
+/// body narrows, and the read of `x` in the test (the pi def's site).
+///
+/// After `if (test) <leave>` with no `else`, where the `then` branch always
+/// leaves (`narrow::always_exits`), the statements that follow, and the
+/// loop's back edge from them, run only when `test` was false: `x` holds a
+/// value the test let through (the narrowing `narrow_guard(test, false)`
+/// pushes for the rest). In SSA terms that is a pi def of `x` on the
+/// fall-through edge: the SSA walk (`Ssa`) puts a def of `x` there, so the
+/// loop-head phi's back-edge operand is the pi, not the raw def before the
+/// test, and the gen walk (`Gen::guard_pi`) feeds the pi's web the node a
+/// read of `x` right after the `if` sees (the narrowed one). A way out of
+/// the `then` branch that reaches the loop head (`continue`) carries the
+/// value before the pi, as the SSA walk's jump does.
+///
+/// Only a test that writes nothing and reads one local, `x`: `typeof x OP
+/// s` (`s` a String) or `x OP null|undefined` (`OP` one of `===`, `!==`,
+/// `==`, `!=`), under any `!`. A guard that does not leave narrows nothing
+/// after it (its `then` branch joins the fall-through with the value before
+/// the test), so it gets no pi. A local a closure captures or a box holds
+/// is not tracked (`ModuleElig`): no pi.
+pub(crate) fn guard_pi(cond: &Expr) -> Option<(Local, &Expr)> {
+    use perry_hir::{CompareOp, UnaryOp};
+    if !guard_backedge_on() {
+        return None;
+    }
+    match cond {
+        Expr::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } => guard_pi(operand),
+        Expr::Compare {
+            op: CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe,
+            left,
+            right,
+            ..
+        } => {
+            let pick = |a: &'_ Expr, b: &Expr| -> bool {
+                match a {
+                    Expr::TypeOf(o) => {
+                        matches!(o.as_ref(), Expr::LocalGet(_)) && matches!(b, Expr::String(_))
+                    }
+                    Expr::LocalGet(_) => matches!(b, Expr::Null | Expr::Undefined),
+                    _ => false,
+                }
+            };
+            let side = if pick(left, right) {
+                left.as_ref()
+            } else if pick(right, left) {
+                right.as_ref()
+            } else {
+                return None;
+            };
+            let g = match side {
+                Expr::TypeOf(o) => o.as_ref(),
+                g => g,
+            };
+            match g {
+                Expr::LocalGet(x) => Some((*x, g)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 const RED_ZONE: usize = 256 * 1024;
 const SEGMENT: usize = 2 * 1024 * 1024;
 
@@ -518,6 +596,8 @@ pub(crate) struct Ssa {
     pub(crate) uses: Vec<(Site, Local, ValId)>,
     /// In evaluation order: (site, local, the value stored).
     pub(crate) defs: Vec<(Site, Local, ValId)>,
+    /// Rule R-GUARD-BACKEDGE: the pi defs (`guard_pi`), by the test's read.
+    pub(crate) pis: Vec<(Site, Local)>,
 }
 
 /// One def-use web of a local.
@@ -603,6 +683,223 @@ pub(crate) fn body_webs(elig: &ModuleElig, params: &[Param], body: &[Stmt]) -> B
     let mut out = b.finish(order);
     out.tracked = tracked;
     out
+}
+
+/// `PERRY_FACTS_VAR_INIT=0` turns rule R-VAR-INIT off (A/B comparison).
+fn var_init_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_VAR_INIT").map_or(true, |v| v != "0"))
+}
+
+/// Rule R-VAR-INIT (design nightly/OPT/gap5/VARINIT1_DESIGN_2026-12-17.md):
+/// the `var` defs of body D (`params` then `body`) that store the
+/// binding's `undefined` before its first assignment (the hoisted
+/// placeholder `Let { lexical: false, init: Some(Undefined) }`, or
+/// `init: None`, with only the entry value before it) and that no read can
+/// observe. Such a def adds no value to the binding's facts.
+///
+/// Proof: D's own SSA (the `Builder`), where a reference to a closure that
+/// can read the var is a use of it ("pseudo-use"): a read of a local bound
+/// directly to such a closure (a holder; calling or passing the closure
+/// reads it first), and the creation of such a closure into any other
+/// value (an argument, a literal, a returned value, an IIFE). A closure can
+/// read x when x is in its capture list (perry's lists are transitive) or
+/// it captures a holder of x. At D's entry the only references to D's fresh
+/// closures are D's own slots, so every reference that can lead to a read
+/// of x inside a closure is taken at a pseudo-use. The def is dead when
+/// neither it nor x's entry value is live from any use, real or pseudo:
+/// then every read, in D or in a closure, runs after another def of x of
+/// this activation, and the placeholder runs once, at entry (its prior is
+/// the entry value; a def in a loop has the header phi).
+///
+/// Excluded (the def stays): locals excluded from WEB for a reason other
+/// than MultiBody, Captured or Boxed (`with`, mapped `arguments`, class
+/// captures, opaque writers, module scope), parameters, lexical bindings,
+/// a body whose subtree holds a `with`, a body the caller marks
+/// (generators and async bodies, `webs_enter`), and a body with an
+/// unresolved jump label.
+pub(crate) fn var_init_dead(elig: &ModuleElig, params: &[Param], body: &[Stmt]) -> FxHashSet<Site> {
+    let mut out = FxHashSet::default();
+    if !var_init_enabled() {
+        return out;
+    }
+    // Candidates: D's own non-lexical `Let`s (not in nested closures).
+    fn own_lets(s: &Stmt, out: &mut FxHashMap<Local, bool>) {
+        if let Stmt::Let { id, lexical, .. } = s {
+            *out.entry(*id).or_insert(true) &= !*lexical;
+        }
+        for_child_stmts(s, &mut |c| own_lets(c, out));
+    }
+    let mut lets = FxHashMap::default();
+    for s in body {
+        own_lets(s, &mut lets);
+    }
+    let cands: FxHashSet<Local> = lets
+        .into_iter()
+        .filter(|&(id, var)| var && !elig.hard.contains(&id) && params.iter().all(|p| p.id != id))
+        .map(|(id, _)| id)
+        .collect();
+    if cands.is_empty() {
+        return out;
+    }
+    // The closures of D's subtree, their capture lists and the locals bound
+    // directly to them.
+    let mut sc = VarInitScan::default();
+    for p in params {
+        if let Some(d) = &p.default {
+            sc.expr(d);
+        }
+    }
+    for s in body {
+        sc.stmt(s);
+    }
+    if sc.with {
+        return out;
+    }
+    // A holder another path can reach (a mapped `arguments` slot, a `with`
+    // name, ...) does not bind: its closure counts as created unbound.
+    let bound: Vec<(Local, usize)> = sc
+        .bound
+        .into_iter()
+        .filter(|(h, _)| !elig.hard.contains(h))
+        .collect();
+    let bound_addr: FxHashSet<usize> = bound.iter().map(|&(_, a)| a).collect();
+    let index: FxHashMap<usize, usize> = sc
+        .closures
+        .iter()
+        .enumerate()
+        .map(|(i, (a, _))| (*a, i))
+        .collect();
+    // Reach, to a fixpoint: x in caps(C), or caps(C) holds a holder of x.
+    let mut reach: Vec<FxHashSet<Local>> = sc
+        .closures
+        .iter()
+        .map(|(_, caps)| caps.iter().copied().filter(|c| cands.contains(c)).collect())
+        .collect();
+    let mut holder: FxHashMap<Local, FxHashSet<Local>> = FxHashMap::default();
+    loop {
+        for &(h, a) in &bound {
+            let r = &reach[index[&a]];
+            if !r.is_empty() {
+                holder.entry(h).or_default().extend(r.iter().copied());
+            }
+        }
+        let mut changed = false;
+        for (i, (_, caps)) in sc.closures.iter().enumerate() {
+            for c in caps {
+                if let Some(xs) = holder.get(c) {
+                    for &x in xs {
+                        changed |= reach[i].insert(x);
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let sorted = |xs: &FxHashSet<Local>| {
+        let mut v: Vec<Local> = xs.iter().copied().collect();
+        v.sort_unstable();
+        v
+    };
+    let refs = VarInitRefs {
+        holder: holder.iter().map(|(&h, xs)| (h, sorted(xs))).collect(),
+        unbound: sc
+            .closures
+            .iter()
+            .enumerate()
+            .filter(|(i, (a, _))| !bound_addr.contains(a) && !reach[*i].is_empty())
+            .map(|(i, (a, _))| (*a, sorted(&reach[i])))
+            .collect(),
+    };
+    let mut b = Builder::new(cands);
+    b.pseudo = Some(refs);
+    for p in params {
+        b.mark_defs(p.default.as_ref());
+    }
+    for s in body {
+        b.mark_stmt_defs(s);
+    }
+    b.params(params);
+    b.stmts(body);
+    if b.stats.unsupported || b.entry_undef.is_empty() {
+        return out;
+    }
+    // The values some use (real or pseudo) can see.
+    let mut live: FxHashSet<ValId> = FxHashSet::default();
+    let mut work: Vec<ValId> = b.ssa.uses.iter().map(|&(_, _, v)| v).collect();
+    while let Some(v) = work.pop() {
+        if live.insert(v) {
+            if let Some(ops) = b.ssa.phi_ops.get(&v) {
+                work.extend(ops.iter().copied());
+            }
+        }
+    }
+    for &(site, l, v) in &b.entry_undef {
+        let entry_live = b.entry_vals.get(&l).is_some_and(|e| live.contains(e));
+        if !live.contains(&v) && !entry_live {
+            out.insert(site);
+        }
+    }
+    out
+}
+
+/// R-VAR-INIT: the closures of a body's subtree (nested bodies included).
+#[derive(Default)]
+struct VarInitScan {
+    /// (address, captures and mutable captures) of every `Expr::Closure`.
+    closures: Vec<(usize, Vec<Local>)>,
+    /// (local, closure address): `Let { h, init: Some(C) }` and the
+    /// statement-level `h = C`.
+    bound: Vec<(Local, usize)>,
+    /// The subtree resolves a name through a `with` object.
+    with: bool,
+}
+
+impl VarInitScan {
+    fn stmt(&mut self, s: &Stmt) {
+        let bind = match s {
+            Stmt::Let {
+                id, init: Some(c), ..
+            } => Some((*id, c)),
+            Stmt::Expr(Expr::LocalSet(id, c)) => Some((*id, c.as_ref())),
+            _ => None,
+        };
+        if let Some((id, c @ Expr::Closure { .. })) = bind {
+            self.bound.push((id, c as *const Expr as usize));
+        }
+        for_child_stmts(s, &mut |c| self.stmt(c));
+        own_exprs(s, &mut |e| self.expr(e));
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        stacker::maybe_grow(RED_ZONE, SEGMENT, || match e {
+            Expr::Closure {
+                params,
+                body,
+                captures,
+                mutable_captures,
+                ..
+            } => {
+                let caps = captures.iter().chain(mutable_captures).copied().collect();
+                self.closures.push((e as *const Expr as usize, caps));
+                for p in params {
+                    if let Some(d) = &p.default {
+                        self.expr(d);
+                    }
+                }
+                for s in body {
+                    self.stmt(s);
+                }
+            }
+            Expr::WithGet { .. } | Expr::WithSet { .. } => {
+                self.with = true;
+                perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c));
+            }
+            _ => perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c)),
+        })
+    }
 }
 
 fn stmt_occurrences(s: &Stmt, note: &mut impl FnMut(Local)) {
@@ -800,6 +1097,21 @@ struct Builder {
     regions: Vec<Region>,
     finallys: Vec<Finally>,
     stats: WebStats,
+    /// R-VAR-INIT (`var_init_dead`): the closure references that are
+    /// pseudo-uses; `None` in WEB's own builder.
+    pseudo: Option<VarInitRefs>,
+    /// R-VAR-INIT: the entry-undefined defs (site, local, value).
+    entry_undef: Vec<(Site, Local, ValId)>,
+}
+
+/// R-VAR-INIT: where a reference to a closure that can read a tracked
+/// `var` is taken.
+struct VarInitRefs {
+    /// A local bound directly to such closures -> the vars they reach.
+    holder: FxHashMap<Local, Vec<Local>>,
+    /// A closure created into a value that is not directly bound (by
+    /// address) -> the vars it reaches.
+    unbound: FxHashMap<usize, Vec<Local>>,
 }
 
 const ENTRY: Blk = 0;
@@ -826,6 +1138,8 @@ impl Builder {
             regions: Vec::new(),
             finallys: Vec::new(),
             stats: WebStats::default(),
+            pseudo: None,
+            entry_undef: Vec::new(),
         }
     }
 
@@ -1067,6 +1381,56 @@ impl Builder {
         self.ssa.uses.push((site, l, v));
     }
 
+    /// R-VAR-INIT: a read of `h` takes a reference to the closures bound to
+    /// it, so it is a use of every var they reach.
+    fn pseudo_use(&mut self, h: Local, site: Site) {
+        let Some(xs) = self.pseudo.as_ref().and_then(|p| p.holder.get(&h)) else {
+            return;
+        };
+        for x in xs.clone() {
+            self.use_(x, site);
+        }
+    }
+
+    /// R-VAR-INIT: whether a `var` def of `l` here is its first store of
+    /// this activation (only the entry value reaches it).
+    fn entry_prior(&mut self, l: Local, lexical: bool) -> bool {
+        if lexical || self.pseudo.is_none() || !self.tracked.contains(&l) {
+            return false;
+        }
+        let prior = self.read(l, self.cur);
+        matches!(self.ssa.vals[prior as usize], Val::Entry)
+    }
+
+    /// R-VAR-INIT: `var x;` after a def of x of this activation stores
+    /// nothing (ECMA-262 14.3.2.1: a VariableDeclaration without an
+    /// Initializer has no runtime effect), so it is no def here. When the
+    /// value before it is an entry-undefined def, it is entry-undefined
+    /// with that def's value (the HIR's `var x;` is the hoisted placeholder
+    /// and this second `Let`).
+    fn var_redecl(&mut self, l: Local, lexical: bool, site: Site) -> bool {
+        if lexical || self.pseudo.is_none() || !self.tracked.contains(&l) {
+            return false;
+        }
+        let prior = self.read(l, self.cur);
+        if matches!(self.ssa.vals[prior as usize], Val::Entry) {
+            return false;
+        }
+        if self.entry_undef.iter().any(|&(_, _, v)| v == prior) {
+            self.entry_undef.push((site, l, prior));
+        }
+        true
+    }
+
+    /// R-VAR-INIT: the def just made at `site` is entry-undefined.
+    fn note_entry_undef(&mut self, l: Local, site: Site) {
+        if let Some(&(s, dl, v)) = self.ssa.defs.last() {
+            if s == site && dl == l {
+                self.entry_undef.push((site, l, v));
+            }
+        }
+    }
+
     fn def(&mut self, l: Local, site: Site) {
         if !self.tracked.contains(&l) {
             return;
@@ -1127,17 +1491,47 @@ impl Builder {
     fn stmts(&mut self, ss: &[Stmt]) {
         for s in ss {
             self.stmt(s);
+            // Rule R-GUARD-BACKEDGE (`guard_pi`): in a loop, the value the
+            // fall-through of `if (test of x) <leave>` carries is a def of
+            // its own. Only in a statement list, as the gen walk's
+            // (`Gen::guard_pi`, `walk/stmt.rs`).
+            if let Stmt::If {
+                condition,
+                then_branch,
+                else_branch: None,
+            } = s
+                && super::narrow::always_exits(then_branch)
+                && self.targets.iter().any(|t| t.cont.is_some())
+                && let Some((x, g)) = guard_pi(condition)
+                && self.tracked.contains(&x)
+            {
+                self.def(x, Site::expr(g));
+                self.ssa.pis.push((Site::expr(g), x));
+            }
         }
     }
 
     fn stmt(&mut self, s: &Stmt) {
         match s {
-            Stmt::Let { id, init, .. } => match init {
+            Stmt::Let {
+                id, init, lexical, ..
+            } => match init {
                 Some(e) => {
                     self.expr(e);
+                    let undef = matches!(e, Expr::Undefined) && self.entry_prior(*id, *lexical);
                     self.def(*id, Site::stmt(s));
+                    if undef {
+                        self.note_entry_undef(*id, Site::stmt(s));
+                    }
                 }
-                None => self.let_none(*id, Site::stmt(s)),
+                None if self.var_redecl(*id, *lexical, Site::stmt(s)) => {}
+                None => {
+                    let undef = self.entry_prior(*id, *lexical);
+                    self.let_none(*id, Site::stmt(s));
+                    if undef {
+                        self.note_entry_undef(*id, Site::stmt(s));
+                    }
+                }
             },
             Stmt::Expr(e) => self.expr(e),
             Stmt::Return(e, _) => {
@@ -1495,12 +1889,16 @@ impl Builder {
     fn expr_level(&mut self, e: &Expr) {
         let site = Site::expr(e);
         match e {
-            Expr::LocalGet(id) => return self.use_(*id, site),
+            Expr::LocalGet(id) => {
+                self.pseudo_use(*id, site);
+                return self.use_(*id, site);
+            }
             Expr::LocalSet(id, v) => {
                 self.expr(v);
                 return self.def(*id, site);
             }
             Expr::Update { id, .. } => {
+                self.pseudo_use(*id, site);
                 self.use_(*id, site);
                 return self.def(*id, site);
             }
@@ -1509,12 +1907,24 @@ impl Builder {
                 self.def(*id, site);
                 return self.expr(body);
             }
-            Expr::Closure { .. } => return,
+            Expr::Closure { .. } => {
+                // R-VAR-INIT: a closure created into an escaping value.
+                let xs = self
+                    .pseudo
+                    .as_ref()
+                    .and_then(|p| p.unbound.get(&(e as *const Expr as usize)))
+                    .cloned();
+                for x in xs.into_iter().flatten() {
+                    self.use_(x, site);
+                }
+                return;
+            }
             _ => {}
         }
         if !self.defs_in(e) {
             // No def below: every read sees one state.
             if let Some(id) = array_use(e) {
+                self.pseudo_use(id, site);
                 self.use_(id, site);
             }
             perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c));
@@ -1621,6 +2031,7 @@ impl Builder {
         let m = self.block(&[c], false);
         self.cur = m;
         if let Some(id) = array_use(e) {
+            self.pseudo_use(id, site);
             self.use_(id, site);
         }
         let mut kids = Vec::new();
@@ -1769,6 +2180,8 @@ struct Tot {
     /// Webs the entry value of a lexical binding reaches (TDZ: that read
     /// throws, the entry adds no value).
     tdz_entry: u64,
+    /// R-VAR-INIT: `var` placeholder defs left out of the facts.
+    var_dead: u64,
 }
 
 impl Tot {
@@ -1794,13 +2207,14 @@ impl Tot {
         self.join_param += o.join_param;
         self.join_dead += o.join_dead;
         self.tdz_entry += o.tdz_entry;
+        self.var_dead += o.var_dead;
     }
 
     fn line(&self) -> String {
         format!(
             "bodies={} eligible_locals={} split_locals={} read_webs_in_split={} read_webs={} max_per_local={} \
              dead_defs={} entry_reads={} may_regions={} weak_lets={} blocks={} phis={} unsupported={} \
-             site_hits={} def_miss={} use_miss={} nodes={} join_entry={} join_param={} join_dead={} tdz_entry={}",
+             site_hits={} def_miss={} use_miss={} nodes={} join_entry={} join_param={} join_dead={} tdz_entry={} var_dead={}",
             self.bodies,
             self.tracked,
             self.split_locals,
@@ -1821,7 +2235,8 @@ impl Tot {
             self.join_entry,
             self.join_param,
             self.join_dead,
-            self.tdz_entry
+            self.tdz_entry,
+            self.var_dead
         )
     }
 }
@@ -1830,10 +2245,14 @@ impl Tot {
 struct Frame {
     mi: u32,
     bw: BodyWebs,
+    /// Rule R-GUARD-BACKEDGE: the pi defs `Gen::guard_pi` fed.
+    fed: FxHashSet<Site>,
     /// The split locals (two or more read webs, one with a node of its
     /// own): per web, whether its reads see its own node (else the local's
     /// join node).
     split: FxHashMap<Local, Vec<bool>>,
+    /// R-VAR-INIT (`var_init_dead`): the body's `var` defs no read observes.
+    var_dead: FxHashSet<Site>,
 }
 
 /// The pass beside the walk (`PERRY_FACTS_WEBS`): unset, each read of a
@@ -1909,8 +2328,9 @@ fn lexical_locals(body: &[Stmt]) -> FxHashSet<Local> {
 
 impl<'a> super::Gen<'a> {
     /// Entering a walked body (`params` then `body`, the walked slices),
-    /// before its parameters are walked.
-    pub(crate) fn webs_enter(&mut self, mi: u32, params: &[Param], body: &[Stmt]) {
+    /// before its parameters are walked. `resumable`: a generator or async
+    /// body, a generator wrapper or an async step (R-VAR-INIT skips it).
+    pub(crate) fn webs_enter(&mut self, mi: u32, params: &[Param], body: &[Stmt], resumable: bool) {
         let Some(c) = self.webs.as_mut() else { return };
         if !c.elig.contains_key(&mi) {
             let t = std::time::Instant::now();
@@ -1920,6 +2340,11 @@ impl<'a> super::Gen<'a> {
         }
         let t = std::time::Instant::now();
         let bw = body_webs(&c.elig[&mi], params, body);
+        let var_dead = if resumable {
+            FxHashSet::default()
+        } else {
+            var_init_dead(&c.elig[&mi], params, body)
+        };
         c.pass_time += t.elapsed();
         // Which webs get a node of their own.
         let lexical = lexical_locals(body);
@@ -1985,14 +2410,60 @@ impl<'a> super::Gen<'a> {
             tot.join_param += join_param;
             tot.join_dead += join_dead;
             tot.tdz_entry += tdz_entry;
+            tot.var_dead += var_dead.len() as u64;
         }
         if !c.split {
             split.clear();
         }
-        c.stack.push(Frame { mi, bw, split });
+        c.stack.push(Frame {
+            mi,
+            bw,
+            fed: FxHashSet::default(),
+            split,
+            var_dead,
+        });
+    }
+
+    /// R-VAR-INIT: the `var` def at `site` of the body being walked stores
+    /// an `undefined` no read observes (`var_init_dead`).
+    pub(crate) fn var_init_dead(&self, mi: u32, site: Site) -> bool {
+        self.webs
+            .as_ref()
+            .and_then(|c| c.stack.last())
+            .is_some_and(|f| f.mi == mi && f.var_dead.contains(&site))
     }
 
     pub(crate) fn webs_exit(&mut self) {
+        // R-GUARD-BACKEDGE: a pi def the gen walk did not feed (its `if`
+        // was walked by no statement list of `Gen::stmts`) takes the
+        // local's join node, which holds every def of the local.
+        let unfed: Vec<(u32, Site, Local)> = self
+            .webs
+            .as_ref()
+            .and_then(|c| c.stack.last())
+            .map(|f| {
+                f.bw.ssa
+                    .pis
+                    .iter()
+                    .filter(|(s, _)| !f.fed.contains(s))
+                    .map(|&(s, x)| (f.mi, s, x))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Every live statement list goes through `Gen::stmts`, which feeds
+        // each pi its `if` holds: an unfed pi means a walk that bypassed it.
+        debug_assert!(
+            unfed.is_empty(),
+            "R-GUARD-BACKEDGE: pi defs no statement list of Gen::stmts fed: {unfed:?}"
+        );
+        for (mi, site, x) in unfed {
+            let src = self.local(mi, x);
+            for d in self.local_def(mi, site, x) {
+                self.m.edge(src, d);
+            }
+            let web = self.def_web(mi, site, x);
+            self.narrowed_write_web(mi, x, src, web);
+        }
         if let Some(c) = self.webs.as_mut() {
             c.stack.pop();
         }
@@ -2135,6 +2606,39 @@ impl<'a> super::Gen<'a> {
                 None => self.local(mi, id),
             },
         }
+    }
+
+    /// Rule R-GUARD-BACKEDGE (`guard_pi`): after `if (cond) <leave>` in a
+    /// loop body, the pi def of the local `cond` tests takes what a read of
+    /// it right after the `if` sees: the narrowing `narrow_guard` pushed for
+    /// the rest (`local_read` at the test's read finds it), or, with no
+    /// narrowing, the value the test read. The negative control
+    /// `PERRY_FACTS_WEBS_SABOTAGE=guardpi` feeds it nothing: the loop head
+    /// then holds the entry value alone, a false fact check mode must catch.
+    pub(crate) fn guard_pi(&mut self, fx: &super::Fx, cond: &Expr) {
+        let Some((x, g)) = guard_pi(cond) else {
+            return;
+        };
+        let mi = fx.module;
+        let site = Site::expr(g);
+        let Some(f) = self.webs.as_mut().and_then(|c| c.stack.last_mut()) else {
+            return;
+        };
+        if !f.bw.ssa.pis.contains(&(site, x)) {
+            return;
+        }
+        f.fed.insert(site);
+        if sabotage("guardpi") {
+            return;
+        }
+        let src = self.local_read(mi, site, x);
+        for d in self.local_def(mi, site, x) {
+            self.m.edge(src, d);
+        }
+        // The pi is a write of its web: it reaches that web's versions
+        // (an assignment's, `narrow_assigned`) as any def does.
+        let web = self.def_web(mi, site, x);
+        self.narrowed_write_web(mi, x, src, web);
     }
 
     /// Where the value of a def of local `id` at `site` goes.

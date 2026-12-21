@@ -2125,6 +2125,13 @@ object PerryBridge {
     @JvmStatic
     external fun nativeInit()
 
+    /**
+     * A linked native library's verdict on this device, asked before nativeInit: null when the
+     * app may start, else the reason to show (see crates/perry-ui-android/src/device_check.rs).
+     */
+    @JvmStatic
+    external fun nativeDeviceUnsupportedReason(filesDir: String, build: String): String?
+
     @JvmStatic
     external fun nativeMain()
 

@@ -62,13 +62,15 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         args: &[],
         ret: NR_OBJ_FROM_JSON_STR,
     },
+    // Event names are property keys. Keep the tag through the native call:
+    // StrPtr would JSON-encode non-strings and lose symbol identity.
     NativeModSig {
         module: "tls",
         has_receiver: true,
         method: "on",
         class_filter: Some("Server"),
         runtime: "js_tls_server_on",
-        args: &[NA_STR, NA_JSV],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -77,7 +79,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         method: "addListener",
         class_filter: Some("Server"),
         runtime: "js_tls_server_on",
-        args: &[NA_STR, NA_JSV],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -86,7 +88,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         method: "once",
         class_filter: Some("Server"),
         runtime: "js_tls_server_once",
-        args: &[NA_STR, NA_JSV],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -95,7 +97,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         method: "off",
         class_filter: Some("Server"),
         runtime: "js_tls_server_remove_listener",
-        args: &[NA_STR, NA_JSV],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -104,7 +106,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         method: "removeListener",
         class_filter: Some("Server"),
         runtime: "js_tls_server_remove_listener",
-        args: &[NA_STR, NA_JSV],
+        args: &[NA_JSV, NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -113,7 +115,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         method: "removeAllListeners",
         class_filter: Some("Server"),
         runtime: "js_tls_server_remove_all_listeners",
-        args: &[NA_STR],
+        args: &[NA_JSV],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -122,7 +124,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         method: "listenerCount",
         class_filter: Some("Server"),
         runtime: "js_tls_server_listener_count",
-        args: &[NA_STR],
+        args: &[NA_JSV],
         ret: NR_F64,
     },
     NativeModSig {
@@ -132,7 +134,7 @@ pub(super) const TLS_EVENTS_ROWS: &[NativeModSig] = &[
         class_filter: Some("Server"),
         runtime: "js_tls_server_event_names",
         args: &[],
-        ret: NR_OBJ_FROM_JSON_STR,
+        ret: NR_GCPTR,
     },
     NativeModSig {
         module: "tls",

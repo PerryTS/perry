@@ -46,7 +46,7 @@ def make_repo(tmp: Path) -> Path:
 
 def write(path: Path, text: str = "") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -681,22 +681,17 @@ class SourcePatterns(Repo):
 
 
 class ArchivePreflight(Repo):
-    def test_wrapper_archives_follow_the_subject_and_the_imports(self):
-        every = ("perry_ext_http", "perry_ext_net", "perry_ext_ws")
-        for cid, text, stems in [
-                ("test_gap_x", 'import * as http from "node:http";\n', every),
-                ("npm/ws/test_gap_x", 'import { WebSocketServer } from "ws";\n', every),
-                ("node-suite/globals/test_x", "const net = require('net');\n", ("perry_ext_net",)),
-                ("node-suite/http/test_regular", "", every)]:
-            path = write(self.root / "tests/parity" / f"{cid}.ts", text)
-            with self.subTest(case_id=cid):
-                with self.assertRaises(parity.HarnessError) as error:
-                    parity.check_toolchain(self.root, "fast", [(cid, path)])
-                for stem in stems:
-                    self.assertIn(stem, str(error.exception))
+    def test_a_missing_archive_is_named(self):
+        (self.root / "rt/libperry_stdlib.a").unlink()
+        path = write(self.root / "tests/parity/test_gap_x.ts", 'import * as http from "node:http";\n')
+        with self.assertRaises(parity.HarnessError) as error:
+            parity.check_toolchain(self.root, "fast", [("test_gap_x", path)])
+        self.assertIn("libperry_stdlib.a", str(error.exception))
+        self.assertIn("-p perry-stdlib-static", str(error.exception))
 
-    def test_regular_archive_requirements_stay_unchanged(self):
+    def test_every_subject_needs_only_the_runtime_and_stdlib_archives(self):
         for cid, relative in [
+                ("node-suite/http/test_regular", "tests/parity/node-suite/http/test_regular.ts"),
                 ("test_regular", "tests/fixtures/programs/test_regular.ts"),
                 ("language/object/test_regular", "tests/parity/language/object/test_regular.ts"),
                 ("node-suite/crypto/test_regular", "tests/parity/node-suite/crypto/test_regular.ts")]:
@@ -864,13 +859,6 @@ class ReviewFixes(Repo):
             self.assertEqual(parity.main(["accept", str(path)], root=self.root), 2)
         self.assertFalse((self.root / "tests/parity/snapshots").exists())
 
-    def test_fast_preflight_needs_ext_archives_for_forced_no_auto_cases(self):
-        name = sorted(parity.FORCE_NO_AUTO)[0]
-        case = self.root / "tests/fixtures/programs" / f"{name}.ts"
-        write(case, 'import http from "node:http";\n')
-        with self.assertRaises(parity.HarnessError):
-            parity.check_toolchain(self.root, "fast", [(name, case)])
-
     def test_submodule_imports_and_nested_node_suite_cases_run_serially(self):
         self.assertTrue(parity.runs_serially(
             "test_gap_x", 'import { setTimeout } from "node:timers/promises";'))
@@ -884,6 +872,56 @@ class ReviewFixes(Repo):
             caps = [int(re.search(r"ulimit -u (\d+)", parity.process_budget(jobs)[2]).group(1))
                     for jobs in (1, 4)]
         self.assertEqual(caps, [10 + 50, 10 + 200])
+
+    def test_snapshot_and_report_always_write_lf_and_utf8_expected(self):
+        snap = self.root / "tests/parity/snapshots/windows-fast/test-files.json"
+        parity.write_snapshot(snap, {"test_a": {"status": "parity_fail", "issue": None,
+                                                "added": "2026-12-10", "category": "untriaged", "reason": ""}})
+        self.assertNotIn(b"\r\n", snap.read_bytes())
+        report = self.root / "report.json"
+        parity.write_report(report, "windows", "fast", "v1.0.0", False, {"test_a": "parity_fail"})
+        self.assertNotIn(b"\r\n", report.read_bytes())
+        write(self.root / "tests/fixtures/programs/test_utf8.ts", "// perry-out: ✔ ok → done\n")
+        (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected/test_utf8.txt").write_text("✔ ok → done\n", encoding="utf-8")
+        code, data = self.run_cli("test-files")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.statuses(data), {"test_utf8": "pass"})
+
+    def test_every_text_read_and_write_names_utf8_and_lf(self):
+        # The host's locale encoding and os.linesep decide any unnamed choice,
+        # which on Windows is cp1252 and CRLF; asserting the arguments holds on every host.
+        write(self.root / "tests/fixtures/programs/test_a.ts", "// perry-out: ok\n")
+        (self.root / "tests/parity/expected").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected/test_a.txt").write_text("ok\n", encoding="utf-8")
+        (self.root / "tests/parity/expected-exit").mkdir(parents=True, exist_ok=True)
+        (self.root / "tests/parity/expected-exit/test_a.txt").write_text("0\n", encoding="utf-8")
+        calls = []
+        real_read, real_write = Path.read_text, Path.write_text
+
+        def read_text(path, *args, **kwargs):
+            calls.append(("read", path.name, kwargs))
+            return real_read(path, *args, **kwargs)
+
+        def write_text(path, *args, **kwargs):
+            calls.append(("write", path.name, kwargs))
+            return real_write(path, *args, **kwargs)
+
+        report = self.root / "report.json"
+        with mock.patch.object(Path, "read_text", read_text), \
+                mock.patch.object(Path, "write_text", write_text), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            code = parity.main(["run", "--mode", "fast", "--jobs", "1", "--update",
+                                "--report", str(report), "test-files"], root=self.root)
+            parity.write_snapshot(self.root / "snap.json", {})
+        self.assertEqual(code, 0)
+        names = {name for _, name, _ in calls}
+        self.assertEqual(sum(1 for _, name, _ in calls if name == "test_a.txt"), 2)
+        self.assertTrue({".node-version", "report.json", "snap.json"} <= names, names)
+        for op, name, kwargs in calls:
+            self.assertEqual(kwargs.get("encoding"), "utf-8", (op, name))
+            if op == "write":
+                self.assertEqual(kwargs.get("newline"), "\n", (op, name))
 
 
 class UnifiedProfile(unittest.TestCase):

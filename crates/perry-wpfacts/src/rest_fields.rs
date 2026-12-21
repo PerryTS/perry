@@ -170,21 +170,37 @@ fn object_use(c: &Cons) -> Option<NodeId> {
     }
 }
 
-/// The candidate templates node `n` holds.
-fn held(m: &Model, n: NodeId, cand: &FxHashMap<TmplId, ()>, buf: &mut Vec<Tok>) -> Vec<TmplId> {
-    let node = &m.nodes[n as usize];
-    if node.pts.is_empty() {
-        return Vec::new();
+/// Reads the candidate templates nodes hold. Equal sets share their storage
+/// and most hold no candidate, and the candidates only shrink: a storage
+/// found without one is not read again.
+#[derive(Default)]
+struct Holds {
+    buf: Vec<Tok>,
+    without: FxHashSet<usize>,
+}
+
+impl Holds {
+    /// The candidates node `n` holds an instance of, ascending.
+    fn of(&mut self, m: &Model, n: NodeId, cand: &FxHashMap<TmplId, ()>) -> Vec<TmplId> {
+        let node = &m.nodes[n as usize];
+        let storage = node.pts.storage_id();
+        if node.pts.is_empty() || storage.is_some_and(|id| self.without.contains(&id)) {
+            return Vec::new();
+        }
+        self.buf.clear();
+        node.pts.members_into(&mut self.buf);
+        let mut out: Vec<TmplId> = self
+            .buf
+            .iter()
+            .filter_map(|&t| m.tmpl_of(t).filter(|tm| cand.contains_key(tm)))
+            .collect();
+        if out.is_empty() {
+            self.without.extend(storage);
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
     }
-    buf.clear();
-    node.pts.sorted_into(buf);
-    let mut out: Vec<TmplId> = buf
-        .iter()
-        .filter_map(|&t| m.tmpl_of(t).filter(|tm| cand.contains_key(tm)))
-        .collect();
-    out.sort_unstable();
-    out.dedup();
-    out
 }
 
 /// A field of rep `rep` is a lane candidate: I32, and under the negative
@@ -351,13 +367,13 @@ pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String>
         }
     }
     if !cand.is_empty() {
-        let copies = crate::rest_elems::node_copies(m);
+        let copies = &g.copies;
         let mut reads: FxHashSet<NodeId> = FxHashSet::default();
         for &n in &g.field_reads {
             reads.insert(n);
-            reads.extend(copies.get(&n).into_iter().flatten().copied());
+            reads.extend(copies.of(n).iter().copied());
         }
-        let mut buf = Vec::new();
+        let mut holds = Holds::default();
         let mut refuse = |cand: &mut FxHashMap<TmplId, ()>, tms: Vec<TmplId>, w: String| {
             for tm in tms {
                 if cand.remove(&tm).is_some() {
@@ -376,7 +392,7 @@ pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String>
             }
             for c in node.cons.iter() {
                 if let Some(o) = object_use(c) {
-                    let hit = held(m, o, &cand, &mut buf);
+                    let hit = holds.of(m, o, &cand);
                     if !hit.is_empty() {
                         refuse(&mut cand, hit, c.kind_name().to_string());
                     }
@@ -385,7 +401,7 @@ pub(crate) fn admit(g: &Gen<'_>, templates: &mut [TemplateFacts]) -> Vec<String>
             if node.cons.is_empty() {
                 continue;
             }
-            let hit = held(m, n as NodeId, &cand, &mut buf);
+            let hit = holds.of(m, n as NodeId, &cand);
             if hit.is_empty() {
                 continue;
             }
@@ -458,7 +474,7 @@ fn mixed_reads(
     if lanes.is_empty() {
         return refused;
     }
-    let copies = crate::rest_elems::node_copies(m);
+    let copies = &g.copies;
     let mut buf = Vec::new();
     loop {
         let mut changed = false;
@@ -472,7 +488,7 @@ fn mixed_reads(
             }
             let key = m.atoms[rs.key as usize].clone();
             let mut recvs = vec![rs.recv];
-            recvs.extend(copies.get(&rs.recv).into_iter().flatten().copied());
+            recvs.extend(copies.of(rs.recv).iter().copied());
             let mut hit: Vec<TmplId> = Vec::new();
             let mut slot: Option<u32> = None;
             let mut uniform = true;
@@ -539,7 +555,7 @@ pub(crate) fn export_reads(
         return;
     }
     let keys: FxHashSet<&str> = lanes.keys().map(|(_, k)| *k).collect();
-    let copies = crate::rest_elems::node_copies(m);
+    let copies = &g.copies;
     let mut buf = Vec::new();
     let mut found: FxHashMap<(u32, u32), u32> = FxHashMap::default();
     for rs in g.read_sites.iter().chain(
@@ -555,7 +571,7 @@ pub(crate) fn export_reads(
             continue;
         }
         let mut recvs = vec![rs.recv];
-        recvs.extend(copies.get(&rs.recv).into_iter().flatten().copied());
+        recvs.extend(copies.of(rs.recv).iter().copied());
         let mut hit = false;
         let mut slot: Option<u32> = None;
         let mut uniform = true;

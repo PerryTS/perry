@@ -7,10 +7,9 @@ pub(super) fn emit(
     blk: &mut LlBlock,
     keys_global: &str,
     class_id: u32,
-    _gc_packed: u64,
-    _canonical_shape: &str,
     live: u32,
     deferred_keys: bool,
+    seed_image: bool,
 ) {
     if !deferred_keys {
         return;
@@ -21,6 +20,12 @@ pub(super) fn emit(
         return;
     };
     let (identity, _) = crate::layout_ordinals::deferred_word(&birth, live);
+    // R-CLASS-ROW: the seed publishes the keyless record before main.
+    if seed_image && crate::layout_ordinals::class_row_published(&birth) {
+        let content = crate::layout_ordinals::deferred_content(&birth, live);
+        crate::codegen::static_shape_ids::note_class_seed(identity, &content);
+        return;
+    }
     blk.call(
         I32,
         "js_object_layout_for_class_keys_static",

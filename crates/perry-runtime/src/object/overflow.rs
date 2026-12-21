@@ -148,7 +148,16 @@ pub(crate) unsafe fn key_at(t: *const Table, i: u32) -> *mut u64 {
 
 /// Tombstone entry `i`. Its index bucket keeps the probe chain; the next
 /// growth compacts dynamic entries (the fixed prefix stays in place).
+///
+/// Both words it drops are logged first (SATB): a marking cycle may reach the
+/// key (a heap string or symbol) and an overflow-only value through no other
+/// word. A `SLOT_REF` entry's value word is a slot number; its fixed slot was
+/// written, and logged, by `write_fixed`.
 pub(crate) unsafe fn tombstone(t: *mut Table, i: u32) {
+    crate::gc::satb_pre_store(key_at(t, i));
+    if *attrs_at(t, i) & SLOT_REF == 0 {
+        crate::gc::satb_pre_store(value_at(t, i));
+    }
     *key_at(t, i) = TAG_HOLE;
     *value_at(t, i) = crate::value::TAG_UNDEFINED;
     *attrs_at(t, i) = 0;
@@ -297,6 +306,42 @@ pub(crate) unsafe fn find_hashed(t: *const Table, key: u64, hash: u64) -> Option
         }
         if *key_at(t, i) == key {
             return Some(i);
+        }
+        p = (p + 1) & mask;
+    }
+}
+
+/// Does a live entry of `t` with one of the attribute bits `attrs`, that a
+/// lookup of `hash` (a key's [`key_hash`]) can find, have a key that `hit`
+/// accepts? Those entries all lie on `hash`'s index chain: every live entry
+/// but a private name is placed under its key's hash ([`place`]: inserts, the
+/// copy of a layout's keys, compaction and growth) and a tombstone keeps its
+/// bucket, so the walk from `hash`'s bucket to the first empty one meets each
+/// of them, among entries of other hashes that `hit` tells apart by their
+/// keys. The attributes are tested first: a tombstone's are clear
+/// ([`tombstone`]), and the key is read only for an entry that has the bits.
+/// A private name is in no bucket: a caller that must see one asks the
+/// summary first (`key_attrs::SUMMARY_PRIVATE`). The index is twice the
+/// capacity, so the walk ends. No allocation.
+#[inline]
+pub(crate) unsafe fn any_on_hash_chain(
+    t: *const Table,
+    hash: u64,
+    attrs: u8,
+    mut hit: impl FnMut(u64) -> bool,
+) -> bool {
+    let mask = 2 * (*t).capacity as usize - 1;
+    let mut p = hash as usize & mask;
+    loop {
+        let i = *index(t).add(p);
+        if i == EMPTY {
+            return false;
+        }
+        if (*attrs_at(t, i) as u8) & attrs != 0 {
+            let key = *key_at(t, i);
+            if key != TAG_HOLE && hit(key) {
+                return true;
+            }
         }
         p = (p + 1) & mask;
     }
@@ -941,6 +986,7 @@ pub(crate) unsafe fn delete_untabled(obj: *mut ObjectHeader, key: &[u8]) -> Opti
                     slot,
                 );
             if hole && super::layout_desc::is_family_object(obj) {
+                super::layout_desc::debug_assert_fixed_slots(obj);
                 return Some(true);
             }
             // A refused delete changes nothing, so it establishes no
@@ -965,6 +1011,7 @@ pub(crate) unsafe fn delete_untabled(obj: *mut ObjectHeader, key: &[u8]) -> Opti
             }
             if super::layout_desc::is_family_object(obj) {
                 // An absent family spelling has no order entry to retire.
+                super::layout_desc::debug_assert_fixed_slots(obj);
                 return Some(true);
             }
         }
@@ -1443,6 +1490,47 @@ mod every_table_indexed_tests {
                         assert_eq!(find_hashed(t, key, hash_of(i)), (i < capacity).then_some(i));
                     }
                 }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// `any_on_hash_chain` meets every live entry of a hash, also past
+    /// entries of other keys that share its buckets, and no tombstone: a
+    /// deleted blocking entry no longer answers, a live one does.
+    #[test]
+    fn the_hash_chain_meets_every_live_entry_of_a_hash() {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(|| unsafe {
+                crate::gc::initialize_runtime_fixture();
+                let _no_move = crate::gc::GcSuppressScope::new();
+                let t = allocate(16);
+                let key = |i: u32| (i as f64 + 0.5).to_bits();
+                // Keys 0..4 collide on one hash; 4..12 have their own.
+                let hash = |i: u32| if i < 4 { hash_of(0) } else { hash_of(i) };
+                for i in 0..12 {
+                    append_plain(t, key(i), hash(i), crate::value::TAG_UNDEFINED);
+                }
+                let accessor = super::super::key_attrs::ENTRY_ACCESSOR;
+                for i in 0..12 {
+                    *attrs_at(t, i) = u64::from(super::super::key_attrs::ENTRY_NON_ENUMERABLE);
+                }
+                *attrs_at(t, 2) = u64::from(accessor);
+                assert!(any_on_hash_chain(t, hash_of(0), accessor, |k| k == key(2)));
+                assert!(!any_on_hash_chain(t, hash_of(0), accessor, |k| k == key(3)));
+                for i in 0..12 {
+                    assert!(
+                        any_on_hash_chain(t, hash(i), u8::MAX, |k| k == key(i)),
+                        "key {i} not on its chain"
+                    );
+                }
+                tombstone(t, 1);
+                assert!(!any_on_hash_chain(t, hash_of(0), u8::MAX, |k| k == key(1)));
+                assert!(any_on_hash_chain(t, hash_of(0), u8::MAX, |k| k == key(3)));
+                tombstone(t, 2);
+                assert!(!any_on_hash_chain(t, hash_of(0), accessor, |k| k == key(2)));
             })
             .unwrap()
             .join()

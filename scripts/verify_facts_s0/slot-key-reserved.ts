@@ -2,9 +2,9 @@
 // arms only (reservations), in opposite orders, so `new Res(1)` adds `b`
 // out of the layout's order and the runtime orders that object by its
 // overflow. With the facts'
-// order check off (`PERRY_FACTS_CTOR_ORDER=0`) `d` is claimed definite and
-// its store bypasses the overflow: slot 3 holds a value the object's key
-// list does not name, a real false slot claim the witness reports.
+// order check off (`PERRY_FACTS_CTOR_ORDER=0`) `d` is claimed definite, but
+// its constructor store is the family-admitted store-or-put, which installs
+// the key through the overflow: the program runs as Node runs it either way.
 class Res {
   [k: string]: any;
   constructor(m: number) {

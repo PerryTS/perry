@@ -126,11 +126,12 @@ pub(crate) fn function_prototype_bind_thunk_for_test() -> *const crate::closure:
 }
 
 pub(in crate::object) use array_error::has_own_property_call;
+#[cfg(test)]
+pub(crate) use array_error::object_prototype_value_of_thunk;
 pub(crate) use array_error::{
     function_apply_proxy, function_prototype_apply_thunk, generic_array_like_to_vec,
     global_this_rest_array_values, is_native_error_subclass_constructor,
     js_function_prototype_call_body, object_prototype_to_string_thunk,
-    object_prototype_value_of_thunk,
 };
 pub(crate) use async_generator_state::install_async_generator_requests;
 pub(crate) use async_generator_state::is_async_generator_instance_value;
@@ -197,11 +198,11 @@ pub use install_static::js_promise_static_function_value;
 pub(crate) use install_static::{
     builtin_species_getter_thunk, create_builtin_method, create_builtin_rest_method,
     install_atomics_namespace_members, install_builtin_constructor_statics,
-    install_builtin_species_accessor, install_constructor_static, install_noop_proto_methods,
-    install_proto_method, install_proto_method_alias, install_proto_method_rest,
-    install_proto_method_rest_with_captures, install_proto_method_rest_with_length,
-    subtle_crypto_decapsulate_bits_thunk, subtle_crypto_decapsulate_key_thunk,
-    subtle_crypto_encapsulate_bits_thunk, subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
+    install_builtin_species_accessor, install_constructor_static, install_proto_method,
+    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_captures,
+    install_proto_method_rest_with_length, subtle_crypto_decapsulate_bits_thunk,
+    subtle_crypto_decapsulate_key_thunk, subtle_crypto_encapsulate_bits_thunk,
+    subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use math_temporal::install_temporal_namespace;

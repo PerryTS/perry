@@ -743,7 +743,7 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
     if let (true, Some(n), Key::Named(a)) = (described, name.as_deref(), key) {
         let holder = super::chain_holder(m, t);
         if !locked_chain_read(m, t, a)
-            && !super::intrinsic_miss_on(m, holder, a, NativeMiss::Call(t, call))
+            && !super::intrinsic_miss_for(m, Some(t), holder, a, NativeMiss::Call(t, call))
         {
             unknown_method(m, call, &format!("argument of a written method {n}"));
         }

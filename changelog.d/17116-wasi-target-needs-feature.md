@@ -1,0 +1,1 @@
+A Perry built without the `target-wasi` feature now refuses `--target wasi` and `--target wasip1` (and their aliases) at once, with an error that names the target and the feature and says how to get a capable build, instead of compiling for the host and failing at link with "unable to disambiguate: -dead_strip".

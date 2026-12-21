@@ -87,7 +87,9 @@ crate::cteval!(pure);
 /// then takes its complete push.
 ///
 /// Never collects, never runs JavaScript, never throws: the caller's value and
-/// receiver registers stay valid across the call.
+/// receiver registers stay valid across the call. Not a GC leaf: a large grow
+/// births young-large storage, which arms the loop poll
+/// (`arm_young_after_large_birth`), so its class is `AllocOnly`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_grow_for_push(arr: *mut ArrayHeader) -> *mut ArrayHeader {
     let Some(header) = (unsafe { value::addr_class::try_read_gc_header(arr as usize) }) else {
@@ -256,7 +258,7 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // The no-collect form has just declined every request past the
         // ceiling, so `wanted` is its capacity as is. Only the collecting form
         // can answer with the RangeError, and the no-collect one carries no
-        // edge to the throw at all (`js_array_grow_for_push` is a GC leaf).
+        // edge to the throw at all (`js_array_grow_for_push` never throws).
         let new_capacity = if MAY_COLLECT {
             super::alloc::array_capacity_or_throw(wanted)
         } else {
@@ -1843,9 +1845,9 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
                             .then_some(index)
                     })
                     .collect();
-                sparse_indices.sort_unstable_by(|a, b| b.cmp(a));
+                sparse_indices.sort_unstable();
                 sparse_indices.dedup();
-                for i in sparse_indices {
+                for i in sparse_indices.into_iter().rev() {
                     if js_array_delete(arr, i) == 0 {
                         (*arr).length = i + 1;
                         refresh_array_numeric_layout(arr);
@@ -1874,6 +1876,8 @@ fn array_set_length(arr: *mut ArrayHeader, new_length: f64) -> Result<(), u32> {
             // extensions logical and let later indexed writes choose storage.
             if n > (*arr).capacity && n > 1_000_000 {
                 (*arr).length = n;
+                // A raise of `length` that writes no slot and notes nothing.
+                crate::array::element_shape::clear_element_shape(arr);
                 refresh_array_numeric_layout(arr);
                 return Ok(());
             }

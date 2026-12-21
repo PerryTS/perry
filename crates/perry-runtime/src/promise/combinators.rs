@@ -376,13 +376,33 @@ pub(super) fn not_iterable_error_value(value: f64) -> f64 {
 pub(crate) fn combinator_iterable_to_array(
     value: f64,
 ) -> Result<*mut crate::array::ArrayHeader, f64> {
+    match combinator_items(value, false)? {
+        CombinatorItems::Listed(arr) => Ok(arr),
+        CombinatorItems::Stepped => unreachable!("a drain lists every iterable"),
+    }
+}
+
+/// The values a Promise combinator iterates.
+pub(super) enum CombinatorItems {
+    /// Listed up front: stepping the iterable runs no program code, so
+    /// listing first is indistinguishable from stepping per value.
+    Listed(*mut crate::array::ArrayHeader),
+    /// A program `[Symbol.iterator]`: the combinator steps it one value at a
+    /// time, running each value's steps before the next `next()` (#16410).
+    Stepped,
+}
+
+/// [`combinator_iterable_to_array`], except that with `step_protocol` an
+/// iterable whose iteration runs program code is answered
+/// [`CombinatorItems::Stepped`] instead of drained.
+pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<CombinatorItems, f64> {
     use crate::value::JSValue;
 
     // Arrays and strings are always iterable. `GetIterator` performs
     // `Get(obj, @@iterator)` first (#5849), so an array with an own
     // `[Symbol.iterator]`, a throwing accessor included, is stepped through
     // `spread_values`; a throw longjmps to
-    // `combinator_iterable_to_array_caught`'s setjmp. An array with no own
+    // `combinator_items_caught`'s setjmp. An array with no own
     // override pays one side-table probe and takes the raw clone.
     if crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE {
         // `well_known_symbol` and `spread_values` allocate (and the latter can
@@ -400,19 +420,24 @@ pub(crate) fn combinator_iterable_to_array(
             // existence probe runs no getter.
             if unsafe { crate::symbol::has_own_symbol_property(value_h.get_nanbox_f64(), sym_f64) }
             {
-                return Ok(crate::array::spread_values(value_h.get_nanbox_f64()));
+                if step_protocol {
+                    return Ok(CombinatorItems::Stepped);
+                }
+                return Ok(CombinatorItems::Listed(crate::array::spread_values(
+                    value_h.get_nanbox_f64(),
+                )));
             }
         }
-        return Ok(crate::array::js_array_clone(
+        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
             crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
                 as *const crate::array::ArrayHeader,
-        ));
+        )));
     }
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_any_string() {
-        return Ok(crate::array::js_array_clone(
+        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
             crate::value::js_nanbox_get_pointer(value) as *const crate::array::ArrayHeader,
-        ));
+        )));
     }
     if !jsval.is_pointer() {
         return Err(not_iterable_error_value(value));
@@ -425,14 +450,14 @@ pub(crate) fn combinator_iterable_to_array(
 
     // Side-table iterables.
     if crate::set::is_registered_set(raw) || crate::map::is_registered_map(raw) {
-        return Ok(crate::array::js_array_clone(
+        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
             raw as *const crate::array::ArrayHeader,
-        ));
+        )));
     }
     if crate::buffer::is_registered_buffer(raw) {
-        return Ok(crate::array::js_array_clone(
+        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
             raw as *const crate::array::ArrayHeader,
-        ));
+        )));
     }
 
     // Symbols / closures are not iterable.
@@ -469,6 +494,9 @@ pub(crate) fn combinator_iterable_to_array(
                 iter_fn.to_bits() != crate::value::TAG_UNDEFINED
             }
         };
+        if has_iterator && step_protocol {
+            return Ok(CombinatorItems::Stepped);
+        }
         let has_next_field = {
             let next_key = crate::string::js_string_from_bytes(b"next".as_ptr(), 4);
             let next_val = crate::object::js_object_get_field_by_name(
@@ -480,31 +508,24 @@ pub(crate) fn combinator_iterable_to_array(
             !next_val.is_undefined() && crate::closure::is_closure_ptr(next_ptr as usize)
         };
         if has_iterator || has_next_field {
-            return Ok(crate::array::js_array_clone(
+            return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
                 crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
                     as *const crate::array::ArrayHeader,
-            ));
+            )));
         }
     }
 
     Err(not_iterable_error_value(value))
 }
 
-pub(super) fn combinator_iterable_to_array_caught(
+/// [`combinator_items`], with a throw from the iterable's own code (an
+/// `[Symbol.iterator]` getter, a drained iterator) returned as `Err`.
+pub(super) fn combinator_items_caught(
     value: f64,
-) -> Result<*mut crate::array::ArrayHeader, f64> {
-    let mut out = std::ptr::null_mut();
-    let result = combinator_catch_js(|| match combinator_iterable_to_array(value) {
-        Ok(arr) => {
-            out = arr;
-            0.0
-        }
-        Err(reason) => reason,
-    });
-    match result {
-        Ok(_) if !out.is_null() => Ok(out),
-        Ok(reason) | Err(reason) => Err(reason),
-    }
+    step_protocol: bool,
+) -> Result<CombinatorItems, f64> {
+    crate::exception::catch_js_throw(|| combinator_items(value, step_protocol))
+        .and_then(|items| items)
 }
 
 /// Unwrap a spec-combinator result (NaN-boxed native Promise pointer, since the

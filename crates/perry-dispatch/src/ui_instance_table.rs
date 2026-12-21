@@ -56,7 +56,7 @@ pub const PERRY_UI_INSTANCE_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "onFocusLost",
         runtime: "perry_ui_window_on_focus_lost",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[])],
         ret: ReturnKind::Void,
     },
     // ---- State instance methods ----
@@ -69,7 +69,7 @@ pub const PERRY_UI_INSTANCE_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "set",
         runtime: "perry_ui_state_set",
-        args: &[ArgKind::F64],
+        args: &[ArgKind::Held],
         ret: ReturnKind::Void,
     },
     // ---- Canvas instance methods ----

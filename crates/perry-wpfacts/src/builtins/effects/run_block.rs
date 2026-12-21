@@ -199,6 +199,47 @@ pub(super) fn run_block(
             // (`typed_array_elem_prim`, ECMA-262 10.4.5.15) and no [[Set]]
             // runs, so nothing flows; the slot's values are not kept.
             RealmEffect::StoresBytes(_) => {}
+            // A transfer of the buffer of each view in the slot (rule
+            // R-DETACH-VIEW): the view is exposed (B1: its length and
+            // elements are what the buffer holds, now nothing; rule TA-LEN no
+            // longer fixes its length) and the buffer it views is transferred
+            // (B3), which every other view of it sees.
+            RealmEffect::Detaches(s) => {
+                if let Some(n) = run.node(m, s) {
+                    let rv = m.reason(&format!("B1 {} detaches its {}", run.name, slot_text(s)));
+                    m.cons(
+                        n,
+                        Cons::Hard {
+                            kind: Hard::B1Exposed,
+                            reason: rv,
+                        },
+                    );
+                    let a = m.internal_atom(crate::model::VIEWED_BUFFER);
+                    let b = m.node_l("detached-buffer");
+                    m.cons(
+                        n,
+                        Cons::Load {
+                            key: Key::Named(a),
+                            dst: b,
+                            region: m.thrown,
+                        },
+                    );
+                    let rb = m.reason(&format!("B3 {} transfers a viewed buffer", run.name));
+                    m.cons(
+                        b,
+                        Cons::Hard {
+                            kind: Hard::B3Transfer,
+                            reason: rb,
+                        },
+                    );
+                }
+            }
+            // Indexed Array entries and non-Array yields, as for Worker.
+            RealmEffect::TransferList(s) => {
+                if let Some(n) = run.node(m, s) {
+                    super::collections::transfer_list(m, call, n);
+                }
+            }
             // The body compares the slot's values by identity:
             // recorded for the value-record derive only.
             RealmEffect::Identity(s) if m.value_records => {
@@ -591,7 +632,12 @@ pub(super) fn run_block(
                     (RealmSlotRoot::This, [RealmSlotStep::Elems], Some(t)) => {
                         Some(m.array_like_put(t))
                     }
-                    _ => run.node(m, dst),
+                    _ => {
+                        let writing = std::mem::replace(&mut run.writing, true);
+                        let d = run.node(m, dst);
+                        run.writing = writing;
+                        d
+                    }
                 };
                 held(m, run, dst, &v);
                 if let Some(d) = d {

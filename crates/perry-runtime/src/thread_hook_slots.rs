@@ -39,6 +39,7 @@ static PROCESS_PENDING: Hook<extern "C" fn() -> i32> = Hook::empty();
 static HAS_PENDING: Hook<extern "C" fn() -> i32> = Hook::empty();
 static PURGE: Hook<fn(crate::agent::AgentId)> = Hook::empty();
 static CLONE: Hook<fn(f64, &[usize]) -> f64> = Hook::empty();
+static STRUCTURED_CLONE: Hook<extern "C" fn(f64, f64) -> f64> = Hook::empty();
 static DIAG_PROCESS: Hook<fn() -> i32> = Hook::empty();
 static DIAG_PENDING: Hook<fn() -> bool> = Hook::empty();
 pub(crate) fn diagnostics_channel_process_pending() -> i32 {
@@ -64,6 +65,15 @@ pub(crate) fn clone_with_transfers(value: f64, transfer: &[usize]) -> f64 {
         |run| run(value, transfer),
     )
 }
+/// `structuredClone(value, options)` as a function value: the same body a
+/// direct call runs (`js_structured_clone_with_options`), reached through the
+/// thread install so the global's thunk does not link the serializer.
+pub(crate) fn structured_clone(value: f64, options: f64) -> f64 {
+    STRUCTURED_CLONE.get().map_or_else(
+        || f64::from_bits(crate::value::JSValue::undefined().bits()),
+        |run| run(value, options),
+    )
+}
 pub(crate) fn install() {
     crate::perry_install_once!({
         ENQUEUE_DIAGNOSTIC.set(crate::node_submodules::diagnostics::enqueue_cross_thread_publish);
@@ -73,6 +83,7 @@ pub(crate) fn install() {
         HAS_PENDING.set(crate::thread::js_thread_has_pending);
         PURGE.set(crate::thread::purge_agent_thread_results);
         CLONE.set(crate::builtins::clone_with_transfers);
+        STRUCTURED_CLONE.set(crate::builtins::js_structured_clone_with_options);
     });
 }
 

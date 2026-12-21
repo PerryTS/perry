@@ -9,6 +9,7 @@
 //! design section 3.2; `scripts/wpfacts_recompute.py` re-implements them.
 
 mod accessor_lookup;
+mod native_born;
 mod accessors;
 mod copy;
 mod define;
@@ -28,6 +29,7 @@ use crate::builtins;
 
 mod call_and_construct;
 mod native_value;
+pub(crate) mod own_descs;
 mod reflect_construct;
 mod shared;
 mod this_bind;
@@ -191,11 +193,20 @@ impl Model {
         }
         self.add_tokens_vd(n, Tokens::Slice(toks), prim, strs, sdelta, syms);
     }
-    /// Past one of the solve's explicit deterministic limits (default none):
-    /// work, nodes or points-to entries. The compile then fails
-    /// (`Model::bound_error`); there is no cheaper mode.
+    /// The facts phase's work so far: this model's and the earlier passes'
+    /// (`Model::work_before`). The work bound reads it.
+    pub(crate) fn phase_work(&self) -> u64 {
+        self.work_before
+            .saturating_add(self.work_total())
+            .saturating_add(if self.gen_budget && !self.work_sabotage {
+                self.gen_units.get()
+            } else {
+                0
+            })
+    }
+
     pub(crate) fn work_exceeded(&self) -> bool {
-        (self.max_work != 0 && self.work_total() > self.max_work)
+        (self.max_work != 0 && self.phase_work() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
@@ -205,10 +216,10 @@ impl Model {
     /// when it switches to the finite fallback.
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
-        if self.max_work != 0 && self.work_total() > self.max_work {
+        if self.max_work != 0 && self.phase_work() > self.max_work {
             r.push(format!(
                 "max_work (work {} > {})",
-                self.work_total(),
+                self.phase_work(),
                 self.max_work
             ));
         }
@@ -243,7 +254,7 @@ impl Model {
             "PERRY_FACTS_MAX_WORK"
         };
         let mut knobs = Vec::new();
-        if self.max_work != 0 && self.work_total() > self.max_work {
+        if self.max_work != 0 && self.phase_work() > self.max_work {
             knobs.push(work_knob);
         }
         if (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
@@ -423,6 +434,9 @@ impl Model {
         if !fresh.is_empty() {
             let old = std::mem::take(&mut node.pts);
             node.pts = self.sets.extend(old, &fresh);
+            if node.this_callee() {
+                self.this_callable_join(n, fresh.iter().copied());
+            }
         }
         // ⊤ arrived: a member listed before it and escaped since is that ⊤
         // now, and leaves the set (rebuilt) and the node's delta.
@@ -561,6 +575,7 @@ impl Model {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::Falsy { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
@@ -692,7 +707,15 @@ impl Model {
         let saved = (self.cur_src, self.cur_why);
         self.cur_src = from;
         self.cur_why = self.reason(why);
+        let at = std::panic::Location::caller();
+        let seed = self.stop_top.is_some().then(|| {
+            let p = matches!(bound, Some(crate::family_reach::TopBound::Propagated));
+            self.seed_origin_enter(at, p)
+        });
         self.add_tokens(region, Tokens::Slice(&[TOP]), prim::ALL);
+        if let Some(s) = seed {
+            self.seed_origin_leave(s);
+        }
         (self.cur_src, self.cur_why) = saved;
     }
 
@@ -825,13 +848,7 @@ impl Model {
     /// R-TOP-HOLDS: an origin no rule bounds (`family_reach::top_origin`).
     #[track_caller]
     pub fn add_top(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
-        crate::family_reach::top_origin(self, None, std::panic::Location::caller());
-        if crate::family_reach::want_unbounded_why(self, None) {
-            let w = why(self);
-            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
-            return self.add_top_seed(n, move |_| w);
-        }
-        self.add_top_seed(n, why);
+        self.add_top_bounded(n, None, why);
     }
 
     /// `add_top` for an origin whose values `bound` bounds (R-TOP-HOLDS;
@@ -844,12 +861,21 @@ impl Model {
         why: impl FnOnce(&Self) -> String,
     ) {
         crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        let at = std::panic::Location::caller();
+        let seed = self.stop_top.is_some().then(|| {
+            let p = matches!(bound, Some(crate::family_reach::TopBound::Propagated));
+            self.seed_origin_enter(at, p)
+        });
         if crate::family_reach::want_unbounded_why(self, bound) {
             let w = why(self);
             crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
-            return self.add_top_seed(n, move |_| w);
+            self.add_top_seed(n, move |_| w);
+        } else {
+            self.add_top_seed(n, why);
         }
-        self.add_top_seed(n, why);
+        if let Some(saved) = seed {
+            self.seed_origin_leave(saved);
+        }
     }
 
     #[track_caller]
@@ -964,7 +990,11 @@ impl Model {
             crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
         }
         if self.stop_top.is_some() {
-            return self.top_val_seed(why);
+            let n = self.top_val_seed(why);
+            if matches!(bound, Some(crate::family_reach::TopBound::Propagated)) {
+                self.seed_prop_val(n);
+            }
+            return n;
         }
         self.top_tok_node
     }
@@ -986,7 +1016,13 @@ impl Model {
         if crate::family_reach::want_unbounded_why(self, bound) {
             crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
         }
-        self.top_val_seed(why)
+        let n = self.top_val_seed(why);
+        if self.stop_top.is_some()
+            && matches!(bound, Some(crate::family_reach::TopBound::Propagated))
+        {
+            self.seed_prop_val(n);
+        }
+        n
     }
 
     #[track_caller]
@@ -1073,6 +1109,7 @@ impl Model {
         mut c: Cons,
         frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
     ) {
+        self.gen_units.set(self.gen_units.get() + 1);
         // R-B1-CONV: the read's node is converted before any value reaches it.
         if let Cons::IdxLoad {
             dst, conv: true, ..
@@ -1167,6 +1204,11 @@ impl Model {
             (c, self.ledger.as_mut())
         {
             l.sink_rule(n);
+        }
+        if let (Cons::TopSink { reason } | Cons::RuntimeStore { reason, .. }, true) =
+            (c, self.stop_top.is_some())
+        {
+            self.seed_sink(n, reason, false);
         }
         if self.relations.is_some()
             && !matches!(
@@ -1594,6 +1636,9 @@ impl Model {
                 | Cons::SameObject { .. }
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
+                | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
+                | Cons::TypeofValue { .. }
                 | Cons::ProxyArmTarget { .. }
                 | Cons::Load { .. }
                 | Cons::ExportsLoad { .. }
@@ -1612,7 +1657,7 @@ impl Model {
                 // (`builtins::intrinsic_miss_on`).
                 // An own descriptor observes only the declared holder.
                 TokKind::NativeProto(..)
-                    if matches!(c, Cons::OwnDescriptor { .. })
+                    if matches!(c, Cons::OwnDescriptor { .. } | Cons::OwnDescs { .. })
                         && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,
@@ -1627,6 +1672,22 @@ impl Model {
         Some(v)
     }
     fn apply_tokens(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // R-EXT-RESULT: a native-born token reaches `native_value_apply`
+        // only.
+        if !self.native_value_bits.is_empty() && toks.iter().any(|&t| self.is_native_value(t)) {
+            let mut rest: Vec<Tok> = Vec::new();
+            for &t in toks.iter() {
+                if self.is_native_value(t) {
+                    self.native_value_apply(n, c, t);
+                } else {
+                    rest.push(t);
+                }
+            }
+            if rest.is_empty() && prim == 0 {
+                return;
+            }
+            return self.apply_tokens(n, c, Tokens::Slice(&rest), prim);
+        }
         // PROXY2: a Proxy token reaches `proxy_apply` only.
         if toks
             .iter()
@@ -1665,6 +1726,14 @@ impl Model {
         }
         self.objproto_alias = false;
         self.apply_tokens_on(n, c, toks, prim);
+        self.objproto_alias = saved;
+    }
+    /// A rule that carries its node's values without asking their kind,
+    /// run for native-born token `t` as for any token.
+    pub(crate) fn native_value_carried(&mut self, n: NodeId, c: &Cons, t: Tok) {
+        let saved = self.objproto_alias;
+        self.objproto_alias = false;
+        self.apply_tokens_on(n, c, Tokens::Slice(&[t]), 0);
         self.objproto_alias = saved;
     }
     fn apply_tokens_on(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {

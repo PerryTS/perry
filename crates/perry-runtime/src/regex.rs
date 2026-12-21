@@ -251,7 +251,7 @@ crate::perry_thread_local! {
 #[inline]
 pub fn regexp_data_of(value: f64) -> Option<*const RegExpData> {
     #[cfg(test)]
-    REGEX_PTR_VALIDATION_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    REGEX_PTR_VALIDATION_CALLS.with(|calls| calls.set(calls.get() + 1));
     let slot = MATCHER_READ.read(value)?;
     let slot = crate::value::JSValue::from_bits(slot.to_bits());
     slot.is_pointer().then(|| slot.as_pointer::<RegExpData>())
@@ -448,17 +448,7 @@ pub(crate) fn is_valid_ptr<T>(p: *const T) -> bool {
     !p.is_null() && (p as usize) >= 0x1000
 }
 
-pub(crate) use crate::string::string_as_str;
-
-/// Internal helper: get the byte payload without assuming it is Unicode
-/// scalar UTF-8. JavaScript strings containing lone surrogates use WTF-8.
-pub(crate) fn string_as_bytes<'a>(s: *const StringHeader) -> &'a [u8] {
-    unsafe {
-        let len = (*s).byte_len as usize;
-        let data = (s as *const u8).add(std::mem::size_of::<StringHeader>());
-        std::slice::from_raw_parts(data, len)
-    }
-}
+pub(crate) use crate::string::{string_as_bytes, string_as_str};
 
 /// Internal helper: Create a StringHeader from a Rust &str
 pub(super) fn js_string_from_str(s: &str) -> *mut StringHeader {
@@ -565,9 +555,9 @@ pub(super) fn diag_note_op(re: *const RegExpHeader, op: crate::hot_diag::RegexOp
         let flags = if is_valid_ptr(flags_ptr) {
             string_as_str(flags_ptr)
         } else {
-            ""
+            "".into()
         };
-        crate::hot_diag::regex_with(|d| d.note_op(pattern_ptr as usize, pattern, flags, op));
+        crate::hot_diag::regex_with(|d| d.note_op(pattern_ptr as usize, pattern, &flags, op));
     }
 }
 
@@ -735,10 +725,12 @@ mod tests;
 #[cfg(all(test, feature = "regex-engine"))]
 mod tests_part2;
 
+// Per thread, so a test counts only the lookups its own thread makes.
 #[cfg(test)]
-static REGEX_PTR_VALIDATION_CALLS: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    static REGEX_PTR_VALIDATION_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 #[cfg(test)]
 pub(crate) fn test_regex_ptr_validation_calls() -> u64 {
-    REGEX_PTR_VALIDATION_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+    REGEX_PTR_VALIDATION_CALLS.with(|calls| calls.get())
 }

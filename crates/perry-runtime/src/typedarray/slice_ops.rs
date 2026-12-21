@@ -321,6 +321,11 @@ pub extern "C" fn js_typed_array_subarray(
     if ta.is_null() || lookup_typed_array_kind(ta as usize).is_none() {
         return typed_array_alloc(KIND_FLOAT64, 0);
     }
+    // `begin`'s conversion can collect: `end` is read from its root, and the
+    // receiver (which does not move) stays alive.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_raw_const_ptr(ta);
+    let end = scope.root_nanbox_f64(end);
     unsafe {
         let kind = crate::typedarray::element_kind(ta);
         let len = crate::typedarray::element_length(ta) as i32;
@@ -351,7 +356,7 @@ pub extern "C" fn js_typed_array_subarray(
             x.clamp(0, len)
         };
         let b = norm(has_begin, begin, 0);
-        let e = norm(has_end, end, len);
+        let e = norm(has_end, end.get_nanbox_f64(), len);
         let count = (e - b).max(0) as u32;
         // 23.2.3.30: SpeciesCreate(O, « buffer, beginByteOffset, newLength »).
         // A subarray is a VIEW sharing the backing buffer (default and custom).
@@ -365,7 +370,7 @@ pub extern "C" fn js_typed_array_subarray(
         // #10873 (ES2024): a subarray of a length-tracking view taken WITHOUT an
         // `end` is itself length-tracking — it is constructed with no length.
         let end_absent =
-            has_end == 0 || crate::value::JSValue::from_bits(end.to_bits()).is_undefined();
+            has_end == 0 || crate::value::JSValue::from_bits(end.get_nanbox_u64()).is_undefined();
         let len_val = if end_absent && crate::typedarray_view::is_view_length_tracking(ta as usize)
         {
             f64::from_bits(crate::value::TAG_UNDEFINED)

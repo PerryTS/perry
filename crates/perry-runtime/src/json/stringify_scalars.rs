@@ -104,23 +104,36 @@ pub(crate) fn write_compact_decimal(buf: &mut String, value: f64) -> bool {
     true
 }
 
-pub(crate) use crate::string::quote::escaping::{write_escaped_string, write_wtf8_key};
+pub(crate) use crate::string::quote::escaping::{
+    write_escaped_string, write_escaped_wtf8_bytes, write_wtf8_key,
+};
 
 /// Quote a heap string, using parser provenance to skip a redundant escape
 /// scan for payloads borrowed from an unescaped JSON token.
 #[inline]
 pub(crate) unsafe fn write_heap_string(buf: &mut String, ptr: *const StringHeader) -> bool {
-    let Some(text) = str_from_header(ptr) else {
+    let Some(bytes) = bytes_from_header(ptr) else {
         return false;
     };
-    if (*ptr).flags & crate::string::STRING_FLAG_JSON_ESCAPE_FREE != 0 {
-        buf.reserve(text.len() + 2);
-        buf.push('"');
-        super::stringify_copy::push_str(buf, text);
-        buf.push('"');
-    } else {
-        write_escaped_string(buf, text);
+    let flags = (*ptr).flags;
+    if flags & crate::string::STRING_FLAG_JSON_ESCAPE_FREE != 0
+        && crate::string::header_proves_utf8(ptr)
+    {
+        // Parser provenance guarantees valid UTF-8 with no JSON escapes, so
+        // `str_from_header` borrows the payload without validating it again.
+        if let Some(text) = str_from_header(ptr) {
+            buf.reserve(text.len() + 2);
+            buf.push('"');
+            super::stringify_copy::push_str(buf, text);
+            buf.push('"');
+            return true;
+        }
     }
+    write_escaped_wtf8_bytes(
+        buf,
+        bytes,
+        flags & crate::string::STRING_FLAG_WTF8_VALIDATED != 0,
+    );
     true
 }
 

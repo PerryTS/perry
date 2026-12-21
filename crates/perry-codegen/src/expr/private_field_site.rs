@@ -172,7 +172,7 @@ fn emit_site_probe(
     static_final: Option<StaticFinal>,
 ) -> Probe {
     let shape_idx = ctx.new_block("pfield.shape");
-    let miss_idx = ctx.new_block("pfield.miss");
+    let miss_idx = ctx.new_cold_block("pfield.miss");
     let shape_l = ctx.block_label(shape_idx);
     let miss_l = ctx.block_label(miss_idx);
     let blk = ctx.block();

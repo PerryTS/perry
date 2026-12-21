@@ -129,12 +129,9 @@ fn argv_or_undefined_key_reads_builtin_members() {
     assert!(v.len() > 1, "{v:?}");
 }
 
-/// three.js `_lut` is a literal array of constants (three.core.js:2297):
-/// indexed in bounds (`& 3` of four entries, as `& 0xff` of 256 there),
-/// `lut[a] + lut[b]` gives known prefixes (rule M3), the `-` after them is
-/// not kept beside a prefix, and the key reaches the read through
-/// `toLowerCase` of those prefixes (22.1.3.28: an ASCII code point maps on
-/// its own, so a known ASCII prefix stays a known prefix).
+/// Four lookups in a literal table with four entries give at most 256
+/// texts, so the infix survives every sum (R-CONCAT). The full 256-entry
+/// table crosses the product guard on the second lookup.
 fn literal_lut_prog(lut: &str, key: &str) -> String {
     let p = prog(key);
     let q = p
@@ -281,22 +278,34 @@ fn hex_prefix_key_reads_no_numeric_key() {
 }
 
 #[test]
+fn digit_pairs_with_an_interior_dash_are_never_numeric_keys() {
+    // Every exact name has the form DDDD-DDDD. No Number converts to it
+    // and no array index has that spelling (ECMA-262 6.1.6.1.20, 10.4.2).
+    let lut = "'10', '12', '13', '14'";
+    for p in [
+        literal_lut_num_prog(lut, "root.uuid"),
+        literal_lut_arr_prog(lut, "root.uuid"),
+    ] {
+        let v = recv(&facts(&p));
+        assert_eq!(objects_of(&v), vec!["A"], "{v:?}");
+    }
+}
+
+#[test]
 fn digit_prefix_key_reads_numeric_key() {
-    // `10*` may spell a Number key: the numeric keys (`numeric_field`, one
-    // field for every Number key, `byRoot[Math.random() * 99 | 0]` among them) are read.
+    // An open suffix includes the empty string, so the key can be "10".
     let v = recv(&facts(&literal_lut_num_prog(
         "'10', '12', '13', '14'",
-        "root.uuid",
+        "'10' + process.argv[2]",
     )));
     assert!(v.contains(&"B".to_string()), "{v:?}");
 }
 
 #[test]
 fn digit_prefix_key_reads_elements() {
-    // `10*` may spell an index: the element `byRoot[0]` wrote is read.
     let v = recv(&facts(&literal_lut_arr_prog(
         "'10', '12', '13', '14'",
-        "root.uuid",
+        "'10' + process.argv[2]",
     )));
     assert!(v.contains(&"B".to_string()), "{v:?}");
 }

@@ -6,10 +6,9 @@ unsafe extern "C" {
     safe fn js_loop_settle_once();
     safe fn js_run_stdlib_pump();
     safe fn js_loop_turn_nonblocking();
-    safe fn js_callback_timer_tick() -> i32;
-    safe fn js_interval_timer_tick() -> i32;
+    safe fn js_await_loop_tick_timers() -> i32;
     safe fn js_frame_pump_default() -> i32;
-    safe fn js_promise_run_microtasks() -> i32;
+    safe fn js_promise_run_microtasks_await_loop() -> i32;
     /// `out` may be null.
     fn js_gc_step_us(budget_us: u64, out: *mut u8) -> u32;
 }
@@ -20,18 +19,19 @@ const GC_BUDGET_US: u64 = 2_000;
 /// How often a backend with a repeating timer calls [`turn`].
 pub const INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
 
-/// Call it on the UI thread from the run loop, with no program code on the stack: the collector
-/// takes that as given. `frames` runs the `onFrame` callbacks that are due, see
-/// [`frames`].
+/// Run on the UI thread. A callback suspended in `App` remains visible to
+/// the collector through the program's stack maps and runtime handles.
+/// `frames` runs the due `onFrame` callbacks (see [`frames`]).
 pub fn turn(frames: impl FnOnce()) {
     js_loop_settle_once();
     js_run_stdlib_pump();
     js_loop_turn_nonblocking();
-    js_callback_timer_tick();
-    js_interval_timer_tick();
+    // Like await, a host turn yields the enclosing callback's dispatch guard.
+    // One phase covers timeouts and intervals. The final drain only runs jobs.
+    js_await_loop_tick_timers();
     frames();
     // Last, so that what the steps before it resolve does not wait for the next turn.
-    js_promise_run_microtasks();
+    js_promise_run_microtasks_await_loop();
     unsafe { js_gc_step_us(GC_BUDGET_US, std::ptr::null_mut()) };
     crate::geisterhand::pump();
 }

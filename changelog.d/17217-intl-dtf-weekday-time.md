@@ -1,0 +1,1 @@
+- With `intl-full-data`, an `Intl.DateTimeFormat` weekday with an hour and minute uses the locale's CLDR pattern instead of the full-date glue: `Dienstag, 14:07` in `de-DE`, `mardi 14:07` in `fr-FR`, `14:07 (火曜日)` in `ja-JP`. `crates/perry-intl-data` carries the Gregorian `availableFormats` `Ehm`, `EHm`, `Ehms` and `EHms` patterns as `available/<skeleton>` intervals keys.

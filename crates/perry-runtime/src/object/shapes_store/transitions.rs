@@ -9,7 +9,7 @@ impl ShapeRecord {
         if !self.has_boxed_extras() {
             return LayoutWord(0);
         }
-        LayoutWord(unsafe { &*(self.extras as usize as *const ShapeExtras) }.field_define_target)
+        LayoutWord(unsafe { &*self.extras_ptr() }.field_define_target)
     }
 
     #[cold]
@@ -20,7 +20,7 @@ impl ShapeRecord {
             self.extras = new_extras(&[], &[]);
             self.note_rollback_parent(parent);
         }
-        unsafe { &mut *(self.extras as usize as *mut ShapeExtras) }.field_define_target = target.0;
+        unsafe { &mut *self.extras_ptr() }.field_define_target = target.0;
     }
 
     /// Unrestricted records answer from their existing packed word alone.
@@ -31,7 +31,7 @@ impl ShapeRecord {
         }
         debug_assert!(self.has_boxed_extras());
         // SAFETY: publication sets the bit only after initializing this box.
-        unsafe { &*(self.extras as usize as *const ShapeExtras) }.integrity_flags
+        unsafe { &*self.extras_ptr() }.integrity_flags
     }
 
     /// Cold identity publication preserves the existing extension and weak edges.
@@ -46,7 +46,7 @@ impl ShapeRecord {
             self.extras = new_extras(&[], &[]);
             self.note_rollback_parent(parent);
         }
-        unsafe { &mut *(self.extras as usize as *mut ShapeExtras) }.integrity_flags = flags;
+        unsafe { &mut *self.extras_ptr() }.integrity_flags = flags;
         self.flags_and_kind |= RECORD_HAS_INTEGRITY;
     }
 
@@ -64,7 +64,7 @@ impl ShapeRecord {
         }
         // SAFETY: this live record owns the extension.
         LayoutWord(
-            unsafe { &*(self.extras as usize as *const ShapeExtras) }
+            unsafe { &*self.extras_ptr() }
                 .rollback_parent
                 .load(std::sync::atomic::Ordering::Relaxed),
         )
@@ -77,7 +77,7 @@ impl ShapeRecord {
             return;
         }
         // SAFETY: this live record owns the extension.
-        unsafe { &*(self.extras as usize as *const ShapeExtras) }
+        unsafe { &*self.extras_ptr() }
             .rollback_parent
             .store(parent.0, std::sync::atomic::Ordering::Relaxed);
     }
@@ -89,7 +89,7 @@ impl ShapeRecord {
             return LayoutWord(0);
         }
         // SAFETY: this live record owns the extension.
-        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        let extras = unsafe { &*self.extras_ptr() };
         LayoutWord(
             extras
                 .steps
@@ -118,7 +118,7 @@ impl ShapeRecord {
             self.note_rollback_parent(parent);
         }
         // SAFETY: this live record owns the extension.
-        let extras = unsafe { &mut *(self.extras as usize as *mut ShapeExtras) };
+        let extras = unsafe { &mut *self.extras_ptr() };
         let steps = extras.steps.get_or_insert_with(Box::default);
         if steps.delete.is_empty() {
             steps.delete = (0..count)
@@ -136,7 +136,7 @@ impl ShapeRecord {
             return LayoutWord(0);
         }
         // SAFETY: this live record owns the extension.
-        let extras = unsafe { &*(self.extras as usize as *const ShapeExtras) };
+        let extras = unsafe { &*self.extras_ptr() };
         LayoutWord(
             extras
                 .steps
@@ -164,7 +164,7 @@ impl ShapeRecord {
             self.note_rollback_parent(parent);
         }
         // SAFETY: this live record owns the extension.
-        let extras = unsafe { &mut *(self.extras as usize as *mut ShapeExtras) };
+        let extras = unsafe { &mut *self.extras_ptr() };
         let steps = extras.steps.get_or_insert_with(Box::default);
         if steps.fill_last.is_empty() {
             steps.fill_last = (0..count)
@@ -178,9 +178,7 @@ impl ShapeRecord {
         if !self.has_boxed_extras() {
             return LayoutWord(0);
         }
-        LayoutWord(
-            unsafe { &*(self.extras as usize as *const ShapeExtras) }.integrity_targets[level],
-        )
+        LayoutWord(unsafe { &*self.extras_ptr() }.integrity_targets[level])
     }
 
     pub(in super::super) fn note_integrity_target(&mut self, level: usize, target: LayoutWord) {
@@ -190,8 +188,7 @@ impl ShapeRecord {
             self.extras = new_extras(&[], &[]);
             self.note_rollback_parent(parent);
         }
-        unsafe { &mut *(self.extras as usize as *mut ShapeExtras) }.integrity_targets[level] =
-            target.0;
+        unsafe { &mut *self.extras_ptr() }.integrity_targets[level] = target.0;
     }
 }
 

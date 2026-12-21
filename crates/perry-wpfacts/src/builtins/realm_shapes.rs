@@ -119,6 +119,9 @@ impl Declarations {
         let mut identities = BTreeSet::new();
         let mut canonical = BTreeMap::new();
         let mut global_values: BTreeMap<BuiltinNs, BTreeSet<&'static str>> = BTreeMap::new();
+        // The TSV is derived from the complete realm. Keep this lookup
+        // in step with the effect table even for a default (typed) build.
+        let bs3 = perry_hir::bs3_owner();
         for line in super::realm_declared::DECLARED
             .lines()
             .filter(|s| !s.starts_with('#'))
@@ -127,6 +130,10 @@ impl Declarations {
             let (Some(kind), Some(owner), Some(key)) = (row.next(), row.next(), row.next()) else {
                 continue;
             };
+            if !bs3 && (owner == "node:better-sqlite3" || owner.starts_with("node:better-sqlite3."))
+            {
+                continue;
+            }
             if kind == "held" && !held {
                 continue;
             }

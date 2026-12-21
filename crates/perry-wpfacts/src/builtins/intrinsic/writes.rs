@@ -1,6 +1,7 @@
 //! Writes to intrinsics: whether a program or unknown store reached an
 //! intrinsic member, and the replay of a miss.
 
+use super::typed_chain;
 use crate::builtins::*;
 
 /// May key `a` have been written onto a builtin prototype (`Object.prototype`
@@ -49,6 +50,18 @@ pub(in crate::builtins) fn intrinsic_unwritten(
     a: Atom,
     miss: NativeMiss,
 ) -> bool {
+    intrinsic_unwritten_for(m, None, fam, what, a, miss)
+}
+
+/// [`intrinsic_unwritten`] for receiver `t` (`intrinsic_miss_for`).
+pub(in crate::builtins) fn intrinsic_unwritten_for(
+    m: &mut Model,
+    t: Option<Tok>,
+    fam: Family,
+    what: Option<&str>,
+    a: Atom,
+    miss: NativeMiss,
+) -> bool {
     let holder = if fam == Family::Array
         || (fam == Family::Box && what.map(members::box_chain) == Some(members::BoxChain::Array))
     {
@@ -56,7 +69,8 @@ pub(in crate::builtins) fn intrinsic_unwritten(
     } else {
         what.or((fam == Family::Error).then_some("Error"))
     };
-    members::locked_read(fam, what, &m.atoms[a as usize]) || intrinsic_miss_on(m, holder, a, miss)
+    members::locked_read(fam, what, &m.atoms[a as usize])
+        || intrinsic_miss_for(m, t, holder, a, miss)
 }
 
 /// [`intrinsic_miss`] for a lookup that passes the own prototype of builtin
@@ -72,21 +86,43 @@ pub(crate) fn intrinsic_miss_on(
     a: Atom,
     miss: NativeMiss,
 ) -> bool {
+    intrinsic_miss_for(m, None, holder, a, miss)
+}
+
+/// [`intrinsic_miss_on`] for receiver `t`: a typed array asks the concrete
+/// prototypes of its own kind (`typed_chain::holders`).
+pub(crate) fn intrinsic_miss_for(
+    m: &mut Model,
+    t: Option<Tok>,
+    holder: Option<&str>,
+    a: Atom,
+    miss: NativeMiss,
+) -> bool {
     if let Some(what) = holder {
-        for name in native_chain(what) {
-            let np = m.tok(TokKind::native_proto(&name));
-            let written = match miss {
-                NativeMiss::Lookup(_, _) => native_accessor_written(m, np, a),
-                _ => native_written(m, np, a),
-            };
-            if written {
-                if !native_protocol::answer_stored(m, np, a, miss.clone()) {
-                    return false;
-                }
-            } else {
-                m.native_missing.push((np, a, miss.clone()));
-            }
+        let names = typed_chain::holders(m, t, what);
+        if !miss_on_holders(m, &names, a, &miss) {
+            return false;
         }
     }
     intrinsic_miss(m, a, miss)
+}
+
+/// Ask each native prototype of `names` about key `a`; `false`: one holds a
+/// value no record names.
+pub(super) fn miss_on_holders(m: &mut Model, names: &[String], a: Atom, miss: &NativeMiss) -> bool {
+    for name in names {
+        let np = m.tok(TokKind::native_proto(name));
+        let written = match miss {
+            NativeMiss::Lookup(_, _) => native_accessor_written(m, np, a),
+            _ => native_written(m, np, a),
+        };
+        if written {
+            if !native_protocol::answer_stored(m, np, a, miss.clone()) {
+                return false;
+            }
+        } else {
+            m.native_missing.push((np, a, miss.clone()));
+        }
+    }
+    true
 }

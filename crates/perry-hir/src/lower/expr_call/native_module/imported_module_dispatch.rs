@@ -19,6 +19,11 @@ pub(super) fn try_imported_module_dispatch(
     args: Vec<Expr>,
 ) -> Result<Result<Expr, Vec<Expr>>> {
     if let Some((module_name, imported_method)) = ctx.lookup_native_module(obj_name) {
+        // The BS3 namespace and its constructors have ordinary callable
+        // values, including user replacements and borrowed methods.
+        if crate::is_bs3_owner(module_name) {
+            return Ok(Err(args));
+        }
         // A named data export is a value with its own fields, not the module
         // namespace. Classify the receiver by the export's declared kind:
         // method lookup and missing-method errors belong to that value's shape.

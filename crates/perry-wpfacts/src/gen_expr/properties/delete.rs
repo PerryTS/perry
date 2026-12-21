@@ -41,6 +41,18 @@ impl<'a> Gen<'a> {
                         let o = self.expr(fx, object);
                         let k = self.expr(fx, index);
                         self.to_property_key(k);
+                        // Rule R-NUM-KEY: a constant key (a Number among
+                        // them: its ToString, ECMA-262 6.1.6.1.20) deletes
+                        // the one property it names, as `delete o.name`.
+                        let name = match self.m.numkey_sabotage {
+                            false => self.const_property_key(fx.module, index),
+                            true => None,
+                        };
+                        if let Some(s) = name {
+                            let key = self.m.atom(&s);
+                            self.m.cons(o, Cons::DeleteKey { key, reason: r });
+                            return self.prim_node(prim::BOOL);
+                        }
                         let enum_subject = self.enum_delete_subject(fx.module, object, index);
                         self.m.cons(
                             k,

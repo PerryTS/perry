@@ -192,7 +192,6 @@ mod tests {
                 .filter(|c| matches!(c.storage, Some(RealmStorageFacts::Set { .. })))
             {
                 let entries = cell.storage.as_ref().unwrap().values();
-                assert!(entries.len() > 200);
                 // A Set born with its own prototype names that cell in its metadata
                 // record; the prototype is an ordinary object cell, emitted by
                 // `objects`, so here it is only declared.
@@ -214,6 +213,12 @@ mod tests {
                         0
                     }
                 );
+                if own_proto.is_some() {
+                    assert!(entries.is_empty());
+                    assert!(index(entries).unwrap().is_none());
+                    continue;
+                }
+                assert!(entries.len() > 200);
                 let index = index(entries).unwrap().unwrap();
                 assert_eq!(index.live_len(), entries.len());
                 // The image hash of an entry is the runtime's string hash:
@@ -237,8 +242,8 @@ mod tests {
                 assert_eq!(pairs(&index), pairs(&runtime));
                 count += 1;
             }
-            assert_eq!(count, 2);
-            // `process.allowedNodeEnvironmentFlags` and its `node:` alias.
+            assert_eq!(count, 1); // The private iteration Set.
+                                  // `process.allowedNodeEnvironmentFlags` and its `node:` alias.
             assert_eq!(custom, 2);
             let ir = module.to_ir();
             assert!(ir.contains("_index = private constant"));
@@ -287,7 +292,10 @@ mod tests {
                 let offset = if ilp32 { 40 } else { 56 };
                 assert_eq!(data.offset_of_element(&store, payload), Some(offset));
                 let count = cell.storage.as_ref().unwrap().values().len() as u64;
-                assert_eq!(data.get_abi_size(&store), offset + count * 8);
+                assert_eq!(
+                    data.get_abi_size(&store),
+                    offset + (if count == 0 { 4 } else { count }) * 8
+                );
             }
         }
     }

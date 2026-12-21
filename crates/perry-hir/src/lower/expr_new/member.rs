@@ -108,22 +108,6 @@ pub(crate) fn lower_new_member_native(
                     cap_args_appended: 0,
                 }));
             }
-            if obj_name == "globalThis"
-                && ctx.lookup_local("globalThis").is_none()
-                && is_fetch_constructor_name(prop_ident.sym.as_ref())
-                && !global_name_has_user_binding(ctx, prop_ident.sym.as_ref())
-            {
-                ctx.uses_fetch = true;
-                return Ok(Some(Expr::New {
-                    byte_end: 0,
-                    class_name: prop_ident.sym.to_string(),
-                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
-                    type_args: Vec::new(),
-                    byte_offset: new_byte_offset,
-                    cap_args_appended: 0,
-                }));
-            }
-
             // #6562: namespace/default/CommonJS `bun:ffi` access uses the
             // same explicit-return constructor route as a named
             // `JSCallback` import. OpenTUI's runtime-selected backend calls
@@ -147,12 +131,8 @@ pub(crate) fn lower_new_member_native(
 
             let is_net_module =
                 obj_name == "net" || ctx.lookup_builtin_module_alias(obj_name) == Some("net");
-            if is_net_module
-                && matches!(
-                    prop_ident.sym.as_ref(),
-                    "Socket" | "Stream" | "Server" | "BlockList" | "SocketAddress"
-                )
-            {
+            if is_net_module && let Some(method) = net_constructor(prop_ident.sym.as_ref()) {
+                let method = method.to_string();
                 let args = new_expr
                     .args
                     .as_ref()
@@ -163,17 +143,12 @@ pub(crate) fn lower_new_member_native(
                     })
                     .transpose()?
                     .unwrap_or_default();
-                let method = if prop_ident.sym.as_ref() == "Stream" {
-                    "Socket"
-                } else {
-                    prop_ident.sym.as_ref()
-                };
                 return Ok(Some(Expr::NativeMethodCall {
                     byte_offset: new_byte_offset,
                     module: "net".to_string(),
                     class_name: None,
                     object: None,
-                    method: method.to_string(),
+                    method,
                     args,
                 }));
             }

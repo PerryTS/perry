@@ -7,6 +7,7 @@ pub fn release(widget: WidgetHandle) {
     crate::gallery::release(widget);
     crate::navigation::release(widget);
     crate::pointer::release(widget);
+    crate::resize::release(widget);
     crate::scroll_view::release(widget);
     crate::tooltip::release(widget);
     crate::webview::release(widget);

@@ -248,7 +248,25 @@ unsafe fn plain_array_forward_search(
     if length == 0 {
         return -1;
     }
-    let Some(start) = forward_start_index(length, from_index, has_from) else {
+    // An operand `from` runs user code that can collect: the array and the
+    // needle are read back from their roots. A number needs neither.
+    let plain_from =
+        has_from == 0 || crate::value::JSValue::from_bits(from_index.to_bits()).is_number();
+    let (start, live, value) = if plain_from {
+        (
+            forward_start_index(length, from_index, has_from),
+            live,
+            value,
+        )
+    } else {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let live = scope.root_raw_const_ptr(live);
+        let value = scope.root_nanbox_f64(value);
+        let (start, live) = live
+            .across_const::<ArrayHeader, _>(|| forward_start_index(length, from_index, has_from));
+        (start, live, value.get_nanbox_f64())
+    };
+    let Some(start) = start else {
         return -1;
     };
     // The coercion can run user code that grows the array (the head moves).
@@ -355,6 +373,11 @@ pub extern "C" fn js_array_indexOf_jsvalue(
     // on a BigInt64Array returns a freshly boxed BigInt whose bit pattern
     // never raw-equals the search value.
     if let Some((ta, len)) = as_typed_array(arr) {
+        // `from_index`'s conversion can collect: a BigInt needle moves, and the
+        // receiver (which does not) stays alive.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        scope.root_raw_const_ptr(arr);
+        let value = scope.root_nanbox_f64(value);
         if len == 0 {
             return -1;
         }
@@ -365,7 +388,7 @@ pub extern "C" fn js_array_indexOf_jsvalue(
         for i in start..len {
             if crate::value::js_jsvalue_equals(
                 crate::typedarray_hook_slots::js_typed_array_get(ta, i),
-                value,
+                value.get_nanbox_f64(),
             ) == 1
             {
                 return i as i64;
@@ -447,6 +470,11 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
     // store (#2457 routes `Int32Array(..).lastIndexOf` here via the new
     // `Expr::ArrayLastIndexOf` lowering). Mirrors the `indexOf` typed branch.
     if let Some((ta, tlen)) = as_typed_array(arr) {
+        // `from_index`'s conversion can collect: a BigInt needle moves, and the
+        // receiver (which does not) stays alive.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        scope.root_raw_const_ptr(arr);
+        let value = scope.root_nanbox_f64(value);
         let length = tlen as i64;
         if length == 0 {
             return -1;
@@ -469,7 +497,7 @@ pub extern "C" fn js_array_last_index_of_jsvalue(
         while i >= 0 {
             if crate::value::js_jsvalue_equals(
                 crate::typedarray_hook_slots::js_typed_array_get(ta, i as i32),
-                value,
+                value.get_nanbox_f64(),
             ) == 1
             {
                 return i as i64;
@@ -579,6 +607,11 @@ pub extern "C" fn js_array_includes_jsvalue(
     // TypedArray: SameValueZero numeric search (so includes(NaN) is true for
     // float typed arrays).
     if let Some((ta, len)) = as_typed_array(arr) {
+        // `from_index`'s conversion can collect: a BigInt needle moves, and the
+        // receiver (which does not) stays alive.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        scope.root_raw_const_ptr(arr);
+        let value = scope.root_nanbox_f64(value);
         if len == 0 {
             return 0;
         }
@@ -588,7 +621,7 @@ pub extern "C" fn js_array_includes_jsvalue(
         };
         for i in start..len {
             let e = crate::typedarray_hook_slots::js_typed_array_get(ta, i);
-            if crate::value::js_jsvalue_same_value_zero(e, value) == 1 {
+            if crate::value::js_jsvalue_same_value_zero(e, value.get_nanbox_f64()) == 1 {
                 return 1;
             }
         }

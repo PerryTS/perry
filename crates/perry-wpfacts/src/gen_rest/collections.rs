@@ -159,6 +159,9 @@ impl<'a> Gen<'a> {
                 let val = self.load(it, one);
                 let mv = self.m.map_vals(t);
                 self.m.edge(val, mv);
+                // R-MAP-GET-KEY: under every key (`map_common`).
+                let mc = self.m.map_common(t);
+                self.m.edge(val, mc);
                 let zero = Key::Named(self.m.atom("0"));
                 let key = self.load(it, zero);
                 let mk = self.m.map_keys(t);
@@ -360,17 +363,16 @@ impl<'a> Gen<'a> {
                 if matches!(e, Expr::GetIterator(_)) {
                     self.m.get_iterator_src.insert(tm, v);
                 }
-                self.m.edge(v, out);
-                // A record's payload holds `v` in the returned iterator's place
-                // (`Cons::IterNext` steps it), guarded by RP2 or not (a literal
-                // record has no RP2 source); any other reader (a `yield*`
-                // delegation) reads `next` off the iterator itself.
-                let payload = matches!(x.as_ref(), Expr::LocalGet(s)
-                    if matches!(e, Expr::GetIterator(_))
-                        && self.record_sources.contains(&(mi, *s)));
-                if !payload {
-                    self.m.edge(returned, out);
-                }
+                // R-ITER-SELF (`Cons::IterSelf`): the iterator is what `v`'s
+                // `@@iterator` returned (`iterate_with` calls it), and `v`
+                // itself only where that read may find no function (the
+                // runtime then steps `v`, `js_get_iterator`). A record's
+                // payload (`arrayRecordPayload`) is that iterator too: its
+                // steps read `next` off it (`Cons::IterNext`).
+                let own = self.tmp("get-iterator-self");
+                self.m.cons(v, crate::model::Cons::IterSelf { dst: own });
+                self.m.edge(own, out);
+                self.m.edge(returned, out);
                 out
             }
             // `Object(value)` (ECMA-262 20.1.1.1; perry-runtime

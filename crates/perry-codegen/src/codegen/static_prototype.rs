@@ -32,6 +32,11 @@ pub(crate) fn collect(
                     Some("imported-stub")
                 } else if c.is_literal_shape() {
                     Some("literal")
+                } else if c.is_declared_keys_record() {
+                    // Its objects are born from the family descriptor,
+                    // whose prototype tag says null or %Object.prototype%;
+                    // the class prototype is never any object's prototype.
+                    Some("declared-keys")
                 } else if c.is_nested && !canonical_once {
                     Some("nested")
                 } else if fresh.contains(&c.name) && !canonical_once {

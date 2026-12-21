@@ -39,6 +39,7 @@ method!(write_uint32, v8_serializer_write_uint32, true, value);
 method!(write_uint64, v8_serializer_write_uint64, true, hi, lo);
 method!(write_double, v8_serializer_write_double, true, value);
 method!(write_raw_bytes, v8_serializer_write_raw_bytes, true, value);
+method!(read_offset, v8_deserializer_read_offset, false, length);
 method!(read_header, v8_deserializer_read_header, false);
 method!(read_value, v8_deserializer_read_value, false);
 method!(read_uint32, v8_deserializer_read_uint32, false);
@@ -77,84 +78,89 @@ pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
         "Serializer" => vec![
             (
                 "writeHeader",
-                crate::fn_info!(unwind write_header, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.writeHeader")] export unwind crate::node_v8::serde_prototypes::write_header, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "writeValue",
-                crate::fn_info!(unwind write_value, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.writeValue")] export unwind crate::node_v8::serde_prototypes::write_value, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "releaseBuffer",
-                crate::fn_info!(unwind release_buffer, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.releaseBuffer")] export unwind crate::node_v8::serde_prototypes::release_buffer, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "writeUint32",
-                crate::fn_info!(unwind write_uint32, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.writeUint32")] export unwind crate::node_v8::serde_prototypes::write_uint32, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "writeUint64",
-                crate::fn_info!(unwind write_uint64, 2; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.writeUint64")] export unwind crate::node_v8::serde_prototypes::write_uint64, 2; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "writeDouble",
-                crate::fn_info!(unwind write_double, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.writeDouble")] export unwind crate::node_v8::serde_prototypes::write_double, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "writeRawBytes",
-                crate::fn_info!(unwind write_raw_bytes, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.writeRawBytes")] export unwind crate::node_v8::serde_prototypes::write_raw_bytes, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "transferArrayBuffer",
-                crate::fn_info!(unwind serializer_transfer_array_buffer, 2; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Serializer.prototype.transferArrayBuffer")] export unwind crate::node_v8::serde_prototypes::serializer_transfer_array_buffer, 2; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
         ],
         "Deserializer" => vec![
             (
                 "readHeader",
-                crate::fn_info!(unwind read_header, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readHeader")] export unwind crate::node_v8::serde_prototypes::read_header, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "readValue",
-                crate::fn_info!(unwind read_value, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readValue")] export unwind crate::node_v8::serde_prototypes::read_value, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "readUint32",
-                crate::fn_info!(unwind read_uint32, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readUint32")] export unwind crate::node_v8::serde_prototypes::read_uint32, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "readUint64",
-                crate::fn_info!(unwind read_uint64, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readUint64")] export unwind crate::node_v8::serde_prototypes::read_uint64, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "readDouble",
-                crate::fn_info!(unwind read_double, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readDouble")] export unwind crate::node_v8::serde_prototypes::read_double, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                0,
+            ),
+            (
+                "_readRawBytes",
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype._readRawBytes")] export unwind crate::node_v8::serde_prototypes::read_offset, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "readRawBytes",
-                crate::fn_info!(unwind read_raw_bytes, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.readRawBytes")] export unwind crate::node_v8::serde_prototypes::read_raw_bytes, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             ),
             (
                 "transferArrayBuffer",
-                crate::fn_info!(unwind deserializer_transfer_array_buffer, 2; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.transferArrayBuffer")] export unwind crate::node_v8::serde_prototypes::deserializer_transfer_array_buffer, 2; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
             (
                 "getWireFormatVersion",
-                crate::fn_info!(unwind get_wire_format_version, 0; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("node:v8.Deserializer.prototype.getWireFormatVersion")] export unwind crate::node_v8::serde_prototypes::get_wire_format_version, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             ),
         ],
@@ -191,10 +197,15 @@ pub(super) unsafe fn attach(name: &str, constructor: f64) -> f64 {
                 )
             })
         });
-        crate::object::set_builtin_property_attrs(
-            crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as usize,
-            name.to_string(),
-            crate::object::PropertyAttrs::new(true, false, true),
+    }
+    if name == "Serializer" {
+        let error = scope.root_nanbox_f64(crate::object::builtin_constructor_value("Error"));
+        let key = b"_getDataCloneError";
+        let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+        crate::object::js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as *mut ObjectHeader,
+            key,
+            error.get_nanbox_f64(),
         );
     }
     constructor.get_nanbox_f64()

@@ -925,23 +925,17 @@ pub(crate) fn lower_array_method(
                 let blk = ctx.block();
                 blk.store(I64, "0", &out_slot);
                 let recv_handle = unbox_to_i64(blk, recv_box);
-                // ToIntegerOrInfinity via the clamping helper: `fptosi` on
-                // ±Infinity/NaN is LLVM poison — `splice(Infinity, 3)` deleted
-                // from index 0 (test262 splice/S15.4.4.12_A2.1_T3). The helper
-                // clamps +Inf → i32::MAX (→ len downstream), -Inf → i32::MIN
-                // (→ 0 after relative-index resolution), NaN → 0.
-                let start_i32 =
-                    blk.call(I32, "js_array_splice_delete_count", &[(DOUBLE, &start_d)]);
-                let count_i32 =
-                    blk.call(I32, "js_array_splice_delete_count", &[(DOUBLE, &count_d)]);
+                // The runtime converts both operands (clamped: `fptosi` of an
+                // infinite index is poison, test262 splice/S15.4.4.12_A2.1_T3),
+                // with the array, the count and the items rooted.
                 let (items_ptr, items_count_str) = lower_js_args_array(ctx, &item_vals);
                 let deleted_handle = ctx.block().call(
                     I64,
-                    "js_array_splice",
+                    "js_array_splice_values",
                     &[
                         (I64, &recv_handle),
-                        (I32, &start_i32),
-                        (I32, &count_i32),
+                        (DOUBLE, &start_d),
+                        (DOUBLE, &count_d),
                         (PTR, &items_ptr),
                         (I32, &items_count_str),
                         (PTR, &out_slot),

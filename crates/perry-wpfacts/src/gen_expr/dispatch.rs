@@ -67,6 +67,9 @@ impl<'a> Gen<'a> {
             perry_hir::proto_key::checked_set_key(e).is_some(),
         );
         let n = self.expr_inner(fx, e);
+        // Rule R-CELL-GUARD (`gen/narrow.rs`): an interleaving point ends
+        // the live cell narrowings.
+        self.cell_step(e);
         self.set_checked = set_checked;
         self.conv_here = false;
         self.conv_wrap = false;

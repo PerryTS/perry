@@ -222,6 +222,21 @@ pub(super) fn build_class_birth_tables(
                 {
                     continue;
                 }
+                // A class the program layouts lay out is born on that layout
+                // (`new_alloc::class_born_on_family`), the one word its
+                // readers admit: a second descriptor of the family here would
+                // make every checked read of the object miss. The add is the
+                // first added key that layout names, or none.
+                if let Some(&class_id) = class_ids
+                    .get(class_name)
+                    .filter(|id| opts.program_layouts.families.contains_key(id))
+                {
+                    let family = &opts.program_layouts.families[&class_id];
+                    if let Some(add) = laid_out_add(family, class, added) {
+                        adds.insert(class_name.clone(), add);
+                    }
+                    continue;
+                }
                 let Some(&key_count) = class_field_counts_map.get(class_name) else {
                     continue;
                 };
@@ -275,7 +290,7 @@ pub(super) fn build_class_birth_tables(
                     crate::layout_desc::FamilyAdd {
                         key: first.clone(),
                         slot: key_count,
-                        desc_global,
+                        presence: crate::layout_desc::AddPresence::Word(desc_global),
                         birth_keys: key_count,
                         birth_rep: rep,
                     },
@@ -302,4 +317,50 @@ pub(super) fn build_class_birth_tables(
         class_header_image_inits,
         class_birth_reps_map,
     }
+}
+
+/// The add of literal class `class` whose layout `family` the program
+/// layouts own: the first key of the layout after the literal's own keys that
+/// the module adds. Its slot holds the hole from birth.
+fn laid_out_add(
+    family: &crate::layout_families::FamilyLayout,
+    class: &perry_hir::Class,
+    added: &std::collections::BTreeSet<String>,
+) -> Option<crate::layout_desc::FamilyAdd> {
+    use crate::layout_families::FamilyKey;
+    let named = |key: &FamilyKey, name: &str| matches!(key, FamilyKey::Name(k) if k == name);
+    let own = class.fields.len();
+    // The literal's keys lead the layout, each at its own position.
+    if !class.is_literal_shape()
+        || family.keys.len() <= own
+        || !class
+            .fields
+            .iter()
+            .zip(&family.keys)
+            .enumerate()
+            .all(|(i, (f, (key, slot)))| named(key, &f.name) && *slot == i as u32)
+    {
+        return None;
+    }
+    let (at, key, slot) = family
+        .keys
+        .iter()
+        .enumerate()
+        .skip(own)
+        .find_map(|(at, (key, slot))| match key {
+            FamilyKey::Name(k) if added.contains(k) => Some((at, k.clone(), *slot)),
+            _ => None,
+        })?;
+    Some(crate::layout_desc::FamilyAdd {
+        key,
+        slot,
+        presence: crate::layout_desc::AddPresence::Hole {
+            class_id: family.class_id,
+            last: at + 1 == family.keys.len(),
+        },
+        birth_keys: own as u32,
+        // A family layout's slots are boxed: no birth value and no store
+        // moves the object off the layout.
+        birth_rep: 0,
+    })
 }

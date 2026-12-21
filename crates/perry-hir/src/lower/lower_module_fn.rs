@@ -711,6 +711,7 @@ pub fn lower_module_full_with_browser_context(
     }
     let mut module = Module::new(name);
     module.browser_code_type = browser_code_type;
+    module_decl::record_type_augmentations(ast_module, &mut module);
     #[cfg(feature = "native-frontend-host")]
     if let Some(tracked) = &tracked_script {
         for private_name in &tracked.locals {

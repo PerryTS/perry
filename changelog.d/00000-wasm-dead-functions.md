@@ -1,0 +1,1 @@
+On wasm32 the linker drops unused functions again, with their metadata records and infos: since #16513 every function record was a root of the link. A function's body now names its own record, so `toString()`, `name` and the retained source of every function that stays keep working.

@@ -102,6 +102,17 @@ pub(crate) use expr_member::{
     PRIV_OP_WRITE,
 };
 mod expr_misc;
+/// The Web constructors exported by node:buffer and the argument index
+/// of their options dictionary. A bare global is a live property read,
+/// while a resolved module export holds the intrinsic.
+pub fn buffer_constructor_options_index(name: &str) -> Option<usize> {
+    match name {
+        "Blob" => Some(1),
+        "File" => Some(2),
+        _ => None,
+    }
+}
+
 mod expr_new;
 mod expr_new_builtins;
 mod expr_object;

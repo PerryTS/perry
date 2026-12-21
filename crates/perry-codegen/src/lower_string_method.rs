@@ -428,7 +428,7 @@ fn lower_string_method_pristine(
 ) -> Result<String> {
     use crate::builtin_proto::{emit_patched_test, BuiltinProto};
     let direct_idx = ctx.new_block("strpristine.direct");
-    let generic_idx = ctx.new_block("strpristine.generic");
+    let generic_idx = ctx.new_cold_block("strpristine.generic");
     let merge_idx = ctx.new_block("strpristine.merge");
     let direct_label = ctx.block_label(direct_idx);
     let generic_label = ctx.block_label(generic_idx);
@@ -554,7 +554,7 @@ pub(crate) fn emit_string_entry_call(
             Ok(call(ctx))
         }
         None => {
-            let generic_idx = ctx.new_block("strentry.generic");
+            let generic_idx = ctx.new_cold_block("strentry.generic");
             let merge_idx = ctx.new_block("strentry.merge");
             let generic_label = ctx.block_label(generic_idx);
             let merge_label = ctx.block_label(merge_idx);

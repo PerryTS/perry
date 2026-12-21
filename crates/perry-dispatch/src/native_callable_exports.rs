@@ -1,7 +1,7 @@
 /// Sorted (module → sorted props) table of every static callable export.
 /// Replaces a ~42 KB compiled match ladder with ~20 KB of data + two binary
-/// searches (also faster than the ladder). The dynamic cases (`vm` module
-/// flags, platform `lchmod`) stay as code in the lookup below. Generated
+/// searches (also faster than the ladder). The dynamic case (`vm` module
+/// flags) stays as code in the lookup below. Generated
 /// mechanically from the reference ladder; the `callable_export_table_*`
 /// tests prove exact equivalence over the full literal universe.
 pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[

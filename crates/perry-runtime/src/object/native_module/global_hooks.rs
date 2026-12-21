@@ -34,7 +34,8 @@ type Dispatch = unsafe fn(*const ObjectHeader, &str, *const f64, usize) -> f64;
 type Property = unsafe fn(*const u8, usize, *const u8, usize, bool) -> f64;
 pub(in crate::object) static DISPATCH: Slot<Dispatch> = Slot::empty();
 pub(super) static PROPERTY: Slot<Property> = Slot::empty();
-pub(super) static NAMESPACE: Slot<fn(*const u8, usize) -> f64> = Slot::empty();
+type Namespace = fn(*const u8, usize, Option<&str>) -> f64;
+pub(super) static NAMESPACE: Slot<Namespace> = Slot::empty();
 pub(super) static HAS_KEY: Slot<fn(&str, &str) -> bool> = Slot::empty();
 pub(super) static KEYS: Slot<fn(&str) -> Option<&'static [&'static [u8]]>> = Slot::empty();
 

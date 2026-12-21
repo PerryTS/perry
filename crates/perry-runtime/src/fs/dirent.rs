@@ -293,13 +293,24 @@ pub(crate) fn buffer_value_from_bytes(bytes: &[u8]) -> f64 {
     crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, bytes)
 }
 
+/// A name as `readdir` returns it: its exact bytes, or Node's lossy text.
 pub(crate) fn bytes_to_readdir_value(bytes: &[u8], as_buffer: bool) -> f64 {
     if as_buffer {
         buffer_value_from_bytes(bytes)
     } else {
-        let str_ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
+        let str_ptr = crate::buffer::buf_bytes_to_utf8_string(bytes);
         crate::value::js_nanbox_string(str_ptr as i64)
     }
+}
+
+/// Entry names as the OS gives them, sorted by byte; one need not be UTF-8.
+pub(crate) fn sorted_entry_name_bytes(entries: std::fs::ReadDir) -> Vec<Vec<u8>> {
+    let mut names: Vec<Vec<u8>> = entries
+        .flatten()
+        .map(|e| e.file_name().as_encoded_bytes().to_vec())
+        .collect();
+    crate::cold_sort::sort_by(&mut names, |a, b| a.cmp(b));
+    names
 }
 
 pub(crate) fn readdir_encoding_buffer(options_value: f64) -> bool {
@@ -320,7 +331,7 @@ pub(crate) fn readdir_encoding_buffer(options_value: f64) -> bool {
 pub(crate) fn collect_readdir_recursive_strings(
     root: &Path,
     current: &Path,
-    out: &mut Vec<String>,
+    out: &mut Vec<Vec<u8>>,
 ) {
     let Ok(entries) = fs::read_dir(current) else {
         return;
@@ -336,11 +347,20 @@ pub(crate) fn collect_readdir_recursive_strings(
         .collect();
     crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
     for (path, _) in &items {
-        let rel = path
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut rel = path
             .strip_prefix(root)
             .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
+            .as_os_str()
+            .as_encoded_bytes()
+            .to_vec();
+        // Off Windows a backslash is an ordinary byte of the name.
+        #[cfg(windows)]
+        for byte in &mut rel {
+            if *byte == b'\\' {
+                *byte = b'/';
+            }
+        }
         out.push(rel);
     }
     for (path, is_dir) in items {
@@ -365,7 +385,7 @@ pub(crate) fn collect_readdir_recursive_dirents(
             continue;
         };
         let ft = meta.file_type();
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        let Some(name) = path.file_name().map(|s| s.to_string_lossy()) else {
             continue;
         };
         let parent = path
@@ -373,7 +393,7 @@ pub(crate) fn collect_readdir_recursive_dirents(
             .unwrap_or(current)
             .to_string_lossy()
             .into_owned();
-        out.push((name.to_string(), parent, DirentKind::from_file_type(&ft)));
+        out.push((name.into_owned(), parent, DirentKind::from_file_type(&ft)));
         if ft.is_dir() {
             dirs.push(path.clone());
         }
@@ -436,8 +456,7 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
                         &mut names,
                     );
                     let mut arr = js_array_alloc(names.len() as u32);
-                    for name in &names {
-                        let bytes = name.as_bytes();
+                    for bytes in &names {
                         arr =
                             js_array_push_f64(arr, bytes_to_readdir_value(bytes, encoding_buffer));
                     }
@@ -458,10 +477,8 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
                     // so we can sort by name without losing the type info.
                     let mut items: Vec<(String, std::fs::FileType)> = Vec::new();
                     for e in entries.flatten() {
-                        if let Some(name) = e.file_name().to_str() {
-                            if let Ok(ft) = e.file_type() {
-                                items.push((name.to_string(), ft));
-                            }
+                        if let Ok(ft) = e.file_type() {
+                            items.push((e.file_name().to_string_lossy().into_owned(), ft));
                         }
                     }
                     crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
@@ -474,17 +491,9 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
                     }
                     f64::from_bits(i64::cast_unsigned(arr as i64))
                 } else {
-                    let mut names: Vec<String> = Vec::new();
-                    for e in entries.flatten() {
-                        if let Some(name) = e.file_name().to_str() {
-                            names.push(name.to_string());
-                        }
-                    }
-                    crate::cold_sort::sort_by(&mut names, |a, b| a.cmp(b));
-
+                    let names = sorted_entry_name_bytes(entries);
                     let mut arr = js_array_alloc(names.len() as u32);
-                    for name in &names {
-                        let bytes = name.as_bytes();
+                    for bytes in &names {
                         arr =
                             js_array_push_f64(arr, bytes_to_readdir_value(bytes, encoding_buffer));
                     }
@@ -499,5 +508,24 @@ pub extern "C" fn js_fs_readdir_sync(path_value: f64, options_value: f64) -> f64
                 &err, "scandir", &path_str,
             )),
         }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::sorted_entry_name_bytes;
+    use crate::fs::FsPath;
+
+    #[test]
+    fn a_non_utf8_name_is_written_and_listed_with_its_exact_bytes() {
+        let root = std::env::temp_dir().join(format!("perry-16806-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut path = root.as_os_str().as_encoded_bytes().to_vec();
+        path.extend_from_slice(b"/f\xff.t");
+        std::fs::write(FsPath::from_bytes(&path), "x").unwrap();
+        std::fs::write(root.join("ok"), "y").unwrap();
+        let names = sorted_entry_name_bytes(std::fs::read_dir(&root).unwrap());
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(names, vec![b"f\xff.t".to_vec(), b"ok".to_vec()]);
     }
 }

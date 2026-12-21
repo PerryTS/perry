@@ -561,7 +561,6 @@ fn detect_optional_feature_usage_with_capabilities(
             || hir_debug.contains("class_name: \"FormData\"")
             || hir_debug.contains("class_name: \"Blob\"")
             || hir_debug.contains("class_name: \"File\"")
-            || hir_debug.contains("FetchWithOptions")
             || hir_debug.contains("FetchGetWithAuth")
             || hir_debug.contains("FetchPostWithAuth")
         {

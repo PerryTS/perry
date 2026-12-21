@@ -400,6 +400,13 @@ impl<T: 'static> ImageTable<RwLock<T>> {
     pub fn write(&'static self) -> LockResult<RwLockWriteGuard<'static, T>> {
         (self.select)(current()).write()
     }
+
+    /// Non-blocking shared lock (debug checks of who holds the guard).
+    #[cfg(any(test, debug_assertions))]
+    #[inline]
+    pub fn try_read(&'static self) -> std::sync::TryLockResult<RwLockReadGuard<'static, T>> {
+        (self.select)(current()).try_read()
+    }
 }
 
 /// An acquire load from the calling image's dense parent table, if allocated.
@@ -723,6 +730,11 @@ pub(crate) fn bind_layout_image(image: crate::codegen_abi::PerryLayoutImageV1) {
         stored || *bound == image,
         "repeated module initialization changed the layout image (a host must bind the program's image with js_gc_init_with_layouts(&perry_program_layout_image_v1) before js_gc_init or any runtime state)"
     );
+    // R-CLASS-DECL-IMAGE: the image's declaration index starts as the
+    // program's declaration array (workers that share this image share it).
+    if stored {
+        super::class_registry::declarations::install_image_declarations(table);
+    }
 }
 /// The runtime's empty program table under its exported name
 /// (`perry_abi::EMPTY_PROGRAM_TABLE_SYMBOL`): what an image compiled with
@@ -762,18 +774,35 @@ pub(crate) fn layout_image() -> crate::codegen_abi::PerryLayoutImageV1 {
 /// load instead of resolving the thread's image tables; before the agent has
 /// a slab it is the runtime's own image, which [`layout_image`] answers too.
 #[thread_local]
-static AGENT_LAYOUT_IMAGE: std::cell::Cell<crate::codegen_abi::PerryLayoutImageV1> =
-    std::cell::Cell::new(runtime_layout_image());
+static AGENT_LAYOUT_IMAGE: AgentLayoutImage = std::cell::Cell::new(runtime_layout_image());
+
+type AgentLayoutImage = std::cell::Cell<crate::codegen_abi::PerryLayoutImageV1>;
+
+/// [`AGENT_LAYOUT_IMAGE`] on this thread, without a TLV call on Darwin
+/// ([`crate::native_tls_addr`]).
+#[inline(always)]
+fn agent_layout_image_cell() -> &'static AgentLayoutImage {
+    let addr = crate::native_tls_addr!(AGENT_LAYOUT_IMAGE, AgentLayoutImage, |hot| hot
+        .agent_layout_image);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // cache's copy of its address), valid for the thread's life.
+    unsafe { &*addr }
+}
+
+/// [`AGENT_LAYOUT_IMAGE`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn agent_layout_image_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(AGENT_LAYOUT_IMAGE) as *mut u8
+}
 
 /// [`AGENT_LAYOUT_IMAGE`]: this agent's bound layout image.
 #[inline(always)]
 pub(crate) fn agent_layout_image() -> crate::codegen_abi::PerryLayoutImageV1 {
-    AGENT_LAYOUT_IMAGE.get()
+    agent_layout_image_cell().get()
 }
 
 /// Publish the image an agent's slab was built from (`ShapeSlab::new_agent`).
 pub(crate) fn publish_agent_layout_image(image: crate::codegen_abi::PerryLayoutImageV1) {
-    AGENT_LAYOUT_IMAGE.set(image);
+    agent_layout_image_cell().set(image);
 }
 
 pub(crate) const fn runtime_layout_image() -> crate::codegen_abi::PerryLayoutImageV1 {

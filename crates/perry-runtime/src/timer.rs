@@ -159,13 +159,6 @@ fn should_run_unref_promise_timers() -> bool {
 // These three exported symbols therefore all drive the same timers phase — the first call in a
 // round does the work and the others find nothing due, which is exactly what a host
 // that calls all three in sequence already expected.
-//
-// `js_callback_timer_tick` additionally runs the check phase, because the
-// native-UI hosts (iOS/tvOS/watchOS/visionOS/Android/GTK4/WinUI) drive their
-// timer pump as `js_callback_timer_tick(); js_interval_timer_tick();` and have
-// no poll phase of their own to separate the two. The generated event loop does
-// not use these: it calls `js_event_loop_timers_phase` and
-// `js_event_loop_check_phase` at the right points in the iteration.
 
 /// Run the timers phase: every due promise timer, `setTimeout` and
 /// `setInterval` callback, in deadline order.
@@ -206,8 +199,7 @@ pub extern "C" fn js_callback_timer_tick() -> i32 {
     phases::run_timers_phase() + phases::run_poll_callbacks() + phases::run_check_phase()
 }
 
-/// Timers phase. Kept as its own symbol for the native-UI hosts, which call it
-/// after `js_callback_timer_tick`.
+/// Legacy interval entry into the shared timers phase.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_interval_timer_tick() -> i32 {
     crate::promise::bump(&PROFILE_INTERVAL_TIMER_TICKS);
@@ -220,15 +212,9 @@ pub extern "C" fn js_timer_tick_if_refed() -> i32 {
     js_timer_tick()
 }
 
-/// #5437: timer entry for the codegen `await` busy-wait loop. An `await` is a
-/// yield point — the real event loop would run due timers and immediates there
-/// — but the per-thread dispatch guard blocks the phases whenever the awaiting
-/// code itself runs inside a timer/immediate callback (every HTTP request
-/// handler does). React's server renderer schedules its render/flush work via
-/// `setImmediate`, so a busy-wait await in the request path deadlocked forever.
-/// Suspend the guard for this round: callbacks fired here still enter/leave the
-/// dispatch depth themselves, so a *plain* nested phase inside one of them stays
-/// guarded exactly as before.
+/// One turn of a nested loop (`await` or the UI host). The enclosing callback
+/// yields here. Its timer has already left the heap or been rearmed, so the
+/// nested phases can run while ordinary drains inside callbacks stay guarded.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_await_loop_tick_timers() -> i32 {
     let saved = TIMER_CALLBACK_DISPATCH_DEPTH.with(|depth| {

@@ -108,7 +108,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::IterResultGetValue { .. } | Expr::IterResultGetDone { .. }
         | Expr::AsyncStepChain { .. } | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined { .. } | Expr::AsyncStepDone { .. }
-        | Expr::AsyncStepAdmitted { .. }
+        | Expr::AwaitSite { .. } | Expr::AsyncStepAdmitted { .. }
         | Expr::CurrentStepClosure { .. } | Expr::AsyncFirstCall { .. }
         | Expr::AsyncGenResume { .. } | Expr::ArrayPush { .. } | Expr::ArrayPushSpread { .. }
         | Expr::ArrayPop { .. } | Expr::ArrayShift { .. } | Expr::ArrayUnshift { .. }
@@ -149,7 +149,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ArrayFromMapped { .. } | Expr::ParseInt { .. } | Expr::ParseFloat { .. }
         | Expr::NumberCoerce { .. } | Expr::StringCoerce { .. }
         | Expr::TemplateStringCoerce { .. } | Expr::ObjectCoerce { .. }
-        | Expr::BooleanCoerce { .. } | Expr::IsNaN { .. } | Expr::IsUndefinedOrBareNan { .. }
+        | Expr::BooleanCoerce { .. } | Expr::IsNaN { .. }
         | Expr::IsFinite { .. } | Expr::NumberIsNaN { .. } | Expr::NumberIsFinite { .. }
         | Expr::NumberIsInteger { .. } | Expr::NumberIsSafeInteger { .. }
         | Expr::StaticPluginResolve { .. } | Expr::ImportMetaUrl { .. }
@@ -271,7 +271,7 @@ pub(crate) fn class(e: &Expr) -> Node {
         | Expr::ChildProcessExec { .. } | Expr::ChildProcessExecFile { .. }
         | Expr::ChildProcessExecFileSync { .. } | Expr::ChildProcessSpawnBackground { .. }
         | Expr::ChildProcessGetProcessStatus { .. } | Expr::ChildProcessKillProcess { .. } => Node::Spec("child_process"),
-        Expr::FetchWithOptions { .. } | Expr::FetchGetWithAuth { .. }
+        Expr::FetchGetWithAuth { .. }
         | Expr::FetchPostWithAuth { .. } => Node::Entry("fetch"),
         Expr::NetCreateServer { .. } | Expr::NetCreateConnection { .. }
         | Expr::NetConnect { .. } => Node::Spec("net"),

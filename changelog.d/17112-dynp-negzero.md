@@ -1,0 +1,1 @@
+- fix(codegen): integer proofs exclude -0: a product with a zero side and a negative side, `-x` of a possible zero and a `-0` literal are no longer carried as int32 (before, `i * -1` passed to a function lost its sign of zero), and the `%` fast path takes a zero remainder's sign from a `-0` dividend.

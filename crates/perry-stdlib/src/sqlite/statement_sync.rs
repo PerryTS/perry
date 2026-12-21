@@ -452,14 +452,7 @@ unsafe fn column_value_checked(
             integer_value_checked(ffi::sqlite3_column_int64(raw_stmt, index), read_bigints)?
         }
         ffi::SQLITE_FLOAT => JSValue::number(ffi::sqlite3_column_double(raw_stmt, index)),
-        ffi::SQLITE_TEXT => {
-            let ptr = ffi::sqlite3_column_text(raw_stmt, index);
-            if ptr.is_null() {
-                return Ok(JSValue::null());
-            }
-            let len = ffi::sqlite3_column_bytes(raw_stmt, index) as usize;
-            JSValue::string_ptr(js_string_from_bytes(ptr, len as u32))
-        }
+        ffi::SQLITE_TEXT => column_text(raw_stmt, index),
         ffi::SQLITE_BLOB => {
             let len = ffi::sqlite3_column_bytes(raw_stmt, index) as usize;
             let ptr = ffi::sqlite3_column_blob(raw_stmt, index) as *const u8;

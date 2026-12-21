@@ -83,7 +83,7 @@ pub(crate) fn emit_static_call_guard(
         let ok = ctx.block().call(I32, miss_fn, &args);
         return ctx.block().icmp_ne(I32, &ok, "0");
     }
-    let miss_idx = ctx.new_block("static_guard.miss");
+    let miss_idx = ctx.new_cold_block("static_guard.miss");
     let join_idx = ctx.new_block("static_guard.join");
     let miss_l = ctx.block_label(miss_idx);
     let join_l = ctx.block_label(join_idx);

@@ -169,17 +169,6 @@ pub(crate) fn fused_fill(m: &Model, call: crate::model::CallId) -> bool {
         .is_some_and(|c| m.rest_fills.iter().any(|f| f.fill_site == c.site))
 }
 
-/// Every copy a summarized body's node has (`Inst::fresh`), by original.
-pub(crate) fn node_copies(m: &Model) -> FxHashMap<NodeId, Vec<NodeId>> {
-    let mut copies: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
-    copies
-}
-
 /// Why token `t` of template `tm` cannot be stored at rest, if it cannot.
 fn tok_refusal(m: &Model, t: Tok, tm: TmplId) -> Option<&'static str> {
     if m.is_marker(t) || m.bare_marker(t) || m.beside_values(t) {
@@ -229,13 +218,13 @@ fn tok_refusal(m: &Model, t: Tok, tm: TmplId) -> Option<&'static str> {
 /// What decides an element site: every receiver node (with its copies).
 type Sites = std::collections::BTreeMap<(u32, u32, bool), Vec<NodeId>>;
 
-fn sites(g: &Gen<'_>, copies: &FxHashMap<NodeId, Vec<NodeId>>) -> Sites {
+fn sites(g: &Gen<'_>, copies: &crate::copies::Copies) -> Sites {
     let mut out = Sites::new();
     for s in &g.element_sites {
         let write = s.op == crate::derive::ElementOp::Write;
         let v = out.entry((s.module, s.byte_offset, write)).or_default();
         v.push(s.recv);
-        v.extend(copies.get(&s.recv).into_iter().flatten().copied());
+        v.extend(copies.of(s.recv).iter().copied());
     }
     out
 }
@@ -421,17 +410,17 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
     if cand.is_empty() {
         return (cand, refused);
     }
-    let copies = node_copies(m);
+    let copies = &g.copies;
     let mut fill_recvs: FxHashSet<NodeId> = FxHashSet::default();
     for f in &m.rest_fills {
         fill_recvs.insert(f.recv);
-        fill_recvs.extend(copies.get(&f.recv).into_iter().flatten().copied());
+        fill_recvs.extend(copies.of(f.recv).iter().copied());
     }
     fill_recvs.extend(m.rest_fill_relays.iter().copied());
     let mut reads: FxHashSet<NodeId> = FxHashSet::default();
     for &(_, _, n) in &g.element_values {
         reads.insert(n);
-        reads.extend(copies.get(&n).into_iter().flatten().copied());
+        reads.extend(copies.of(n).iter().copied());
     }
     let mut buf = Vec::new();
     let mut refuse = |cand: &mut FxHashSet<TmplId>, tms: Vec<TmplId>, why: &str| {
@@ -468,7 +457,7 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
         }
     }
     // Co-occurrence, to the fixpoint.
-    let sites = sites(g, &copies);
+    let sites = sites(g, copies);
     loop {
         let mut changed = false;
         for (&(_, offset, _), recvs) in &sites {
@@ -488,7 +477,7 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
         // A fill push stores encoded words: its receiver holds only Arrays
         // of its own fill, all at rest.
         for p in &m.push_fill_pushes {
-            let recvs = push_recvs(p, &copies);
+            let recvs = push_recvs(p, copies);
             let hit: Vec<TmplId> = recvs
                 .iter()
                 .flat_map(|&r| held(m, r, &cand, &mut buf))
@@ -516,10 +505,10 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
 /// The receiver of fill push `p`, with its copies.
 fn push_recvs(
     p: &crate::push_fills::FillPush,
-    copies: &FxHashMap<NodeId, Vec<NodeId>>,
+    copies: &crate::copies::Copies,
 ) -> Vec<NodeId> {
     let mut recvs = vec![p.recv];
-    recvs.extend(copies.get(&p.recv).into_iter().flatten().copied());
+    recvs.extend(copies.of(p.recv).iter().copied());
     recvs
 }
 
@@ -602,8 +591,8 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
     if m.rest_tmpls.is_empty() {
         return;
     }
-    let copies = node_copies(m);
-    for ((mi, offset, write), recvs) in sites(g, &copies) {
+    let copies = &g.copies;
+    for ((mi, offset, write), recvs) in sites(g, copies) {
         let Some(mb) = bindings.get_mut(mi as usize) else {
             continue;
         };
@@ -620,7 +609,7 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
     }
     for f in &m.rest_fills {
         let mut recvs = vec![f.recv];
-        recvs.extend(copies.get(&f.recv).into_iter().flatten().copied());
+        recvs.extend(copies.of(f.recv).iter().copied());
         if site_floor(m, &recvs).is_some() {
             if let Some(mb) = bindings.get_mut(f.module as usize) {
                 mb.rest_births.push(f.offset);
@@ -640,7 +629,7 @@ pub(crate) fn export(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
     // The fill pushes of at-rest fills (`push_fills`), with the final length.
     let mut buf = Vec::new();
     for p in &m.push_fill_pushes {
-        let recvs = push_recvs(p, &copies);
+        let recvs = push_recvs(p, copies);
         let holds = recvs
             .iter()
             .any(|&r| !held(m, r, &m.rest_tmpls, &mut buf).is_empty());

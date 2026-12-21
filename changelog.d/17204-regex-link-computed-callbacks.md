@@ -1,0 +1,1 @@
+- **Regex linking.** A program with no regex token that hands `String.prototype.match`, `search` or `matchAll`, read through a run-time key, to a built-in as a callback (`["a"].map((String.prototype as any)[k], "xa")`), directly, through a local or as a function's return value, now links the regex engine and matches instead of aborting (#16420).

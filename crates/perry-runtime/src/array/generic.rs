@@ -1083,8 +1083,11 @@ pub extern "C" fn js_arraylike_reduceRight(recv: f64, cb: f64, has_init: i32, in
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
-    let recv = to_object(recv);
-    let len = al_length(recv);
+    // `from`'s conversion and every indexed read can run code that collects.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(&[value, from]);
+    let recv = scope.root_nanbox_f64(to_object(recv));
+    let len = al_length(recv.get_nanbox_f64());
     if len == 0 {
         return -1.0;
     }
@@ -1092,7 +1095,7 @@ pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_fro
     let mut start = if has_from == 0 {
         0
     } else {
-        let n = crate::array::search::from_index_to_integer(from);
+        let n = crate::array::search::from_index_to_integer(args.at(1));
         if n >= len as f64 {
             return -1.0;
         } else if n >= 0.0 {
@@ -1107,11 +1110,11 @@ pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_fro
         start = 0;
     }
     for k in start..len {
-        if !al_has(recv, k) {
+        if !al_has(recv.get_nanbox_f64(), k) {
             continue;
         }
-        let v = al_get(recv, k);
-        if crate::value::js_jsvalue_equals(v, value) == 1 {
+        let v = al_get(recv.get_nanbox_f64(), k);
+        if crate::value::js_jsvalue_equals(v, args.at(0)) == 1 {
             return k as f64;
         }
     }
@@ -1120,15 +1123,18 @@ pub extern "C" fn js_arraylike_indexOf(recv: f64, value: f64, from: f64, has_fro
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
-    let recv = to_object(recv);
-    let len = al_length(recv);
+    // `from`'s conversion and every indexed read can run code that collects.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(&[value, from]);
+    let recv = scope.root_nanbox_f64(to_object(recv));
+    let len = al_length(recv.get_nanbox_f64());
     if len == 0 {
         return -1.0;
     }
     let mut start = if has_from == 0 {
         len - 1
     } else {
-        let n = crate::array::search::from_index_to_integer(from);
+        let n = crate::array::search::from_index_to_integer(args.at(1));
         if n >= 0.0 {
             (n as i64).min(len - 1)
         } else if n >= -(len as f64) {
@@ -1138,9 +1144,9 @@ pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has
         }
     };
     while start >= 0 {
-        if al_has(recv, start) {
-            let v = al_get(recv, start);
-            if crate::value::js_jsvalue_equals(v, value) == 1 {
+        if al_has(recv.get_nanbox_f64(), start) {
+            let v = al_get(recv.get_nanbox_f64(), start);
+            if crate::value::js_jsvalue_equals(v, args.at(0)) == 1 {
                 return start as f64;
             }
         }
@@ -1151,15 +1157,18 @@ pub extern "C" fn js_arraylike_lastIndexOf(recv: f64, value: f64, from: f64, has
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_includes(recv: f64, value: f64, from: f64, has_from: i32) -> f64 {
-    let recv = to_object(recv);
-    let len = al_length(recv);
+    // `from`'s conversion and every indexed read can run code that collects.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(&[value, from]);
+    let recv = scope.root_nanbox_f64(to_object(recv));
+    let len = al_length(recv.get_nanbox_f64());
     if len == 0 {
         return boxed_bool(false);
     }
     let mut start = if has_from == 0 {
         0
     } else {
-        let n = crate::array::search::from_index_to_integer(from);
+        let n = crate::array::search::from_index_to_integer(args.at(1));
         if n >= len as f64 {
             return boxed_bool(false);
         } else if n >= 0.0 {
@@ -1175,8 +1184,8 @@ pub extern "C" fn js_arraylike_includes(recv: f64, value: f64, from: f64, has_fr
     }
     // includes does NOT skip holes — absent indices read as undefined.
     for k in start..len {
-        let v = al_get(recv, k);
-        if crate::value::js_jsvalue_same_value_zero(v, value) == 1 {
+        let v = al_get(recv.get_nanbox_f64(), k);
+        if crate::value::js_jsvalue_same_value_zero(v, args.at(0)) == 1 {
             return boxed_bool(true);
         }
     }
@@ -1209,37 +1218,16 @@ pub extern "C" fn js_arraylike_at(recv: f64, index: f64) -> f64 {
     al_get(recv_h.get_nanbox_f64(), k as i64)
 }
 
-/// Materialise `recv` into a fresh real array (holes preserved as `TAG_HOLE`)
-/// for the delegating `join` path.
-fn materialize(recv: f64) -> *mut ArrayHeader {
-    let len = al_length(recv);
-    let arr = js_array_alloc_with_length(len.max(0) as u32);
-    let elems = unsafe { crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64 };
-    for k in 0..len {
-        if !al_has(recv, k) {
-            continue; // leave the hole
-        }
-        let v = al_get(recv, k);
-        unsafe {
-            // GC_STORE_AUDIT(BARRIERED): note_array_slot below re-stores this slot with the barrier.
-            ptr::write(elems.add(k as usize), v);
-            note_array_slot(arr, k as usize, v.to_bits());
-        }
-    }
-    arr
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arraylike_join(recv: f64, sep: f64) -> f64 {
-    let recv = to_object(recv);
-    let arr = materialize(recv);
-    let sep_ptr = if sep.to_bits() == TAG_UNDEFINED {
-        ptr::null()
-    } else {
-        crate::value::js_jsvalue_to_string(sep) as *const crate::string::StringHeader
-    };
-    let s = crate::array::js_array_join(arr, sep_ptr);
-    f64::from_bits(JSValue::string_ptr(s).bits())
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let sep = scope.root_nanbox_f64(sep);
+    let recv = scope.root_nanbox_f64(to_object(recv));
+    let len = al_length(recv.get_nanbox_f64());
+    let joined = super::join::join_array_like(len, sep.get_nanbox_f64(), |index| {
+        al_get(recv.get_nanbox_f64(), index)
+    });
+    f64::from_bits(JSValue::string_ptr(joined).bits())
 }
 
 #[unsafe(no_mangle)]

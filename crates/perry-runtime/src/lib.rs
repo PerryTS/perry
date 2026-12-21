@@ -126,6 +126,10 @@ macro_rules! cteval_callee {
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]
 pub mod per_test_global;
+/// The realm declaration guard, for this crate's tests and for test crates
+/// that link providers of its hooks.
+#[cfg(any(test, feature = "declaration-guard"))]
+pub mod declaration_guard;
 #[cfg(test)]
 pub(crate) mod test_isolation;
 
@@ -148,6 +152,14 @@ pub mod alloc_census;
     not(feature = "alloc-census")
 ))]
 mod alloc_tls_tests;
+#[cfg(all(
+    test,
+    target_pointer_width = "64",
+    feature = "alloc-mimalloc",
+    not(feature = "alloc-census"),
+    not(sanitize = "address")
+))]
+mod alloc_arena_tests;
 /// An embedder's dump of the Rust-heap allocation census (`PERRY_ALLOC_CENSUS`):
 /// under an external GC host, Perry's own GC census (which dumps it) never runs.
 /// Returns 1 when the census is compiled in (it then appends one document if
@@ -1555,15 +1567,22 @@ mod interp_proto_guard;
 mod family_never;
 pub(crate) mod proto_key_guard;
 
-/// The Rust stack for a diagnostic report. wasm32 has no unwinder, and naming
-/// `Backtrace` there still links the symbol demangler into every module; the
-/// wasm arm is the text std prints for a backtrace it cannot capture.
-#[cfg(not(target_family = "wasm"))]
+/// The native stack for a diagnostic report. std's `Backtrace` has no
+/// symbolizer in this workspace's std on unix (`.cargo/config.toml`), so it
+/// prints `<unknown>` for every frame there, and its capture and formatting
+/// code is linked into every program.
+#[cfg(unix)]
+pub(crate) use error::native_stack as diagnostic_backtrace;
+
+/// Windows: std symbolizes through dbghelp.
+#[cfg(not(any(unix, target_family = "wasm")))]
 #[inline(always)]
 pub(crate) fn diagnostic_backtrace() -> std::backtrace::Backtrace {
     std::backtrace::Backtrace::force_capture()
 }
 
+/// wasm32 has no unwinder; this is the text std prints for a backtrace it
+/// cannot capture.
 #[cfg(target_family = "wasm")]
 pub(crate) fn diagnostic_backtrace() -> &'static str {
     "unsupported backtrace"

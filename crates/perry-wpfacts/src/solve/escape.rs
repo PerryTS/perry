@@ -133,6 +133,11 @@ impl Model {
         if self.ledger.is_none() {
             return self.escape_at(t, reason);
         }
+        // An escape `escape_at` decides changes nothing records no root and
+        // no edge: the ledger's graph holds only escapes that took effect.
+        if self.escape_is_noop(t, reason) {
+            return self.escape_at(t, reason);
+        }
         let again = self.is_escaped(t);
         let Some(l) = self.ledger.as_mut() else {
             return self.escape_at(t, reason);
@@ -160,8 +165,45 @@ impl Model {
             && self.foreign_only_reasons.contains(&reason)
     }
 
-    fn escape_at(&mut self, t: Tok, reason: u32) {
+    /// `escape_at` returns at once for `t` and `reason`: a resolve or reject
+    /// function handed as an argument of a foreign call, or a native-born
+    /// value handed to foreign code.
+    fn escape_is_noop(&self, t: Tok, reason: u32) -> bool {
+        let arg = self.foreign_arg_reason == Some(reason);
+        if arg && self.is_settle_fn(t) {
+            return true;
+        }
+        self.is_native_value(t)
+            && (arg
+                || self.foreign_reason == Some(reason)
+                || self.foreign_call_reasons.contains(&reason))
+    }
+
+    fn escape_at(&mut self, t: Tok, mut reason: u32) {
         if self.hands_no_one(reason) {
+            return;
+        }
+        // A resolve or reject function that is an argument of a foreign
+        // call is called by native code through the call's
+        // `foreign_callback`, nothing else. Any other value of the
+        // argument, and what it reaches, escapes as a value handed to
+        // foreign code. A resolve or reject function handed any other way
+        // (a call of ⊤, a store on a native-born value, a field of a handed
+        // value) has no such call: unknown code may call it.
+        if self.foreign_arg_reason == Some(reason) {
+            if self.is_settle_fn(t) {
+                return;
+            }
+            reason = self.foreign_hand_reason();
+        }
+        // R-EXT-CALLEE: a native-born value is no program object, so its
+        // escape hands over nothing; reaching unknown program code (any
+        // reason but a hand to foreign code), ⊤ may be it from then on.
+        if self.is_native_value(t) {
+            if self.foreign_reason != Some(reason) && !self.foreign_call_reasons.contains(&reason)
+            {
+                self.native_value_escapes();
+            }
             return;
         }
         if self.foreign_reason == Some(reason) || self.foreign_call_reasons.contains(&reason) {
@@ -195,6 +237,7 @@ impl Model {
         }
         if self.stop_top.is_some() {
             let src = self.cur_src;
+            self.seed_escape_enter(t, reason, src);
             self.stop_top.as_mut().unwrap().esc.push((t, reason, src));
         }
         if self.diagnostic.is_none() {
@@ -206,6 +249,7 @@ impl Model {
         }
         if let Some(s) = self.stop_top.as_mut() {
             s.esc.pop();
+            self.seed_escape_leave();
         }
     }
 
@@ -581,6 +625,9 @@ impl Model {
         if fresh && self.is_intrinsic(t) {
             self.handed_intrinsics += 1;
         }
+        if fresh && self.stop_top.is_some() && !self.is_intrinsic(t) {
+            self.seed_tok(t, false);
+        }
         if fresh
             && self.stop_top.is_some()
             && super::escaped_beside_top(&self.esc_bits, &self.param_marker, &self.arg_bits, t)
@@ -598,6 +645,11 @@ impl Model {
             self.enum_escaped(t);
         }
         if self.escape_writes(t, reason) {
+            if self.stop_top.is_some() && self.is_intrinsic(t) {
+                // An intrinsic is writable only beside foreign code or past
+                // the solver's limit (`escape_writes`).
+                self.seed_tok(t, !self.foreign_code());
+            }
             self.mark_writer(t, reason);
         }
     }
@@ -642,9 +694,16 @@ impl Model {
     /// `__lookupGetter__` on `t` or its chain): they escape, so unknown code
     /// may call them with any receiver and catch what they throw
     /// (`escape_fn_params`: their throw region feeds ESCRAISE).
+    ///
+    /// Both walks are accesses by unknown code: a group they hit runs its
+    /// accessor functions in their unknown-code instances only (the walk
+    /// below escapes them), never in the instance of `t`'s layout
+    /// (`esc_walk_nodes`, `group_hit`).
     fn escaped_accessor_runs(&mut self, t: Tok, w: NodeId, reason: u32) {
-        self.accessor_walk(t, t, Key::any(), ChainAct::Store(w, self.thrown));
         let r = self.node_l("escaped-load");
+        self.esc_walk_nodes.insert(w);
+        self.esc_walk_nodes.insert(r);
+        self.accessor_walk(t, t, Key::any(), ChainAct::Store(w, self.thrown));
         self.sink_node(r, reason);
         self.accessor_walk(t, t, Key::any(), ChainAct::Load(r, self.thrown));
         let fns = if crate::hold_ledger::blast() {
@@ -1705,6 +1764,41 @@ impl Model {
     /// (DEL-SYM-WALK, `Cons::DeleteSym`): it takes no String key, so no key
     /// a for-in or `Object.keys` walk of `t` yields (B-del below).
     pub fn mark_hard_walk(&mut self, t: Tok, kind: Hard, reason: u32, seed: bool, walk_key: bool) {
+        self.mark_hard_effects(t, kind, reason, seed, walk_key, None)
+    }
+
+    /// DeletePropertyOrThrow and delete remove only the named own key
+    /// (10.1.10). Keep every layout and enumeration effect of E7.
+    pub(super) fn mark_named_delete(&mut self, t: Tok, key: Atom, reason: u32) {
+        self.mark_hard_effects(t, Hard::E7Delete, reason, true, true, Some(Key::Named(key)));
+        // Solver consistency check. A read of the deleted member must
+        // account for its possible absence, including a covering write
+        // already recorded for the receiver.
+        if self.verify_named_delete
+            && !crate::builtins::write_covered(
+                self,
+                t,
+                Some(key),
+                false,
+                crate::builtins::WriteValue::Absent,
+            )
+        {
+            eprintln!(
+                r#"{{"marker":"PERRY_FALSE_PROOF","predicate":"named delete covers absence","phase":"solve","receiver":{t},"atom":{key}}}"#
+            );
+            std::process::exit(86);
+        }
+    }
+
+    fn mark_hard_effects(
+        &mut self,
+        t: Tok,
+        kind: Hard,
+        reason: u32,
+        seed: bool,
+        walk_key: bool,
+        deleted: Option<Key>,
+    ) {
         // R-EXPORTS-KEY: after a freeze, seal or preventExtensions a later
         // store may create no key (`exports_sure`).
         if matches!(
@@ -1830,13 +1924,15 @@ impl Model {
             // (`Cons::DeleteKey`). A lookup the write may reach finds the
             // key missing there: `undefined` beside what the chain holds.
             if kind == Hard::E7Delete {
-                crate::builtins::note_native_data_write(
-                    self,
-                    t,
-                    None,
-                    &what,
-                    crate::builtins::WriteValue::Absent,
-                );
+                if !(self.named_delete_sabotage && deleted.is_some()) {
+                    crate::builtins::note_native_data_write(
+                        self,
+                        t,
+                        deleted,
+                        &what,
+                        crate::builtins::WriteValue::Absent,
+                    );
+                }
             } else if kind != Hard::E6SetPrototypeOf || self.shared_replay {
                 crate::builtins::note_native_write(self, t, None, &what);
             }

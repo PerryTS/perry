@@ -134,3 +134,25 @@ pub fn set_on_mouse_up(widget: i64, callback: f64) {
 pub fn set_on_mouse_move(widget: i64, callback: f64) {
     listen(widget, Event::Move, callback);
 }
+
+// Wheel and pointer lock are not wired on this platform yet: the callbacks are kept but never
+// called, and the pointer cannot be locked (`lock_pointer` gives false).
+
+pub fn set_on_wheel(handle: i64, callback: f64) {
+    perry_ui::pointer::listen(handle, perry_ui::pointer::Event::Wheel, callback);
+}
+
+pub fn lock_pointer(_handle: i64) -> bool {
+    false
+}
+
+pub fn unlock_pointer() {}
+
+pub fn set_on_pointer_delta(callback: f64) {
+    perry_ui::pointer::set_on_delta(callback);
+}
+
+/// Not wired on this platform yet: the callback is kept but never called.
+pub fn set_on_resize(handle: i64, callback: f64) {
+    perry_ui::resize::listen(handle, callback);
+}

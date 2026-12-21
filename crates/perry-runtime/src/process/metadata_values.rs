@@ -1,5 +1,6 @@
 //! Ordinary process metadata; whole existing value constructors.
 use super::*;
+use crate::closure::{ClosureHeader, JsThis};
 use crate::value::JSValue;
 
 pub(crate) fn process_release_value() -> f64 {
@@ -94,308 +95,562 @@ pub(crate) fn process_config_value() -> f64 {
 }
 
 pub(crate) fn process_allowed_flags_value() -> f64 {
+    // Node 26.8.1 NODE_OPTIONS flags, including repeated aliases in forEach order.
     const FLAGS: &[&str] = &[
-        "--abort-on-uncaught-exception",
-        "--addons",
-        "--allow-addons",
-        "--allow-child-process",
-        "--allow-fs-read",
-        "--allow-fs-write",
-        "--allow-inspector",
-        "--allow-net",
-        "--allow-wasi",
-        "--allow-worker",
-        "--async-context-frame",
-        "--conditions",
-        "--cpu-prof",
-        "--cpu-prof-dir",
-        "--cpu-prof-interval",
-        "--cpu-prof-name",
-        "--debug-arraybuffer-allocations",
-        "--debug-port",
-        "--deprecation",
-        "--diagnostic-dir",
-        "--disable-proto",
-        "--disable-sigusr1",
-        "--disable-warning",
-        "--disable-wasm-trap-handler",
-        "--disallow-code-generation-from-strings",
-        "--dns-result-order",
-        "--enable-etw-stack-walking",
-        "--enable-fips",
-        "--enable-network-family-autoselection",
-        "--enable-source-maps",
-        "--entry-url",
-        "--es-module-specifier-resolution",
-        "--experimental-abortcontroller",
-        "--experimental-addon-modules",
-        "--experimental-detect-module",
-        "--experimental-eventsource",
-        "--experimental-fetch",
-        "--experimental-global-customevent",
-        "--experimental-global-navigator",
-        "--experimental-global-webcrypto",
-        "--experimental-import-meta-resolve",
-        "--experimental-json-modules",
-        "--experimental-loader",
-        "--experimental-modules",
-        "--experimental-print-required-tla",
-        "--experimental-quic",
-        "--experimental-repl-await",
-        "--experimental-report",
-        "--experimental-require-module",
-        "--experimental-shadow-realm",
-        "--experimental-specifier-resolution",
-        "--experimental-sqlite",
-        "--experimental-strip-types",
-        "--experimental-test-isolation",
-        "--experimental-top-level-await",
-        "--experimental-transform-types",
-        "--experimental-vm-modules",
-        "--experimental-wasi-unstable-preview1",
-        "--experimental-wasm-modules",
-        "--experimental-websocket",
-        "--experimental-webstorage",
-        "--experimental-worker",
-        "--expose-gc",
-        "--extra-info-on-fatal-exception",
-        "--force-async-hooks-checks",
-        "--force-context-aware",
-        "--force-fips",
-        "--force-node-api-uncaught-exceptions-policy",
-        "--frozen-intrinsics",
-        "--global-search-paths",
-        "--heap-prof",
-        "--heap-prof-dir",
-        "--heap-prof-interval",
-        "--heap-prof-name",
-        "--heapsnapshot-near-heap-limit",
-        "--heapsnapshot-signal",
-        "--http-parser",
-        "--icu-data-dir",
-        "--import",
-        "--input-type",
-        "--insecure-http-parser",
-        "--inspect",
-        "--inspect-brk",
-        "--inspect-port",
-        "--inspect-publish-uid",
-        "--inspect-wait",
-        "--interpreted-frames-native-stack",
-        "--jitless",
-        "--loader",
-        "--localstorage-file",
-        "--max-http-header-size",
-        "--max-old-space-size",
-        "--max-old-space-size-percentage",
-        "--max-semi-space-size",
-        "--napi-modules",
-        "--network-family-autoselection",
-        "--network-family-autoselection-attempt-timeout",
-        "--no-addons",
-        "--no-allow-addons",
-        "--no-allow-child-process",
-        "--no-allow-inspector",
-        "--no-allow-net",
-        "--no-allow-wasi",
-        "--no-allow-worker",
-        "--no-async-context-frame",
-        "--no-cpu-prof",
-        "--no-debug-arraybuffer-allocations",
-        "--no-deprecation",
-        "--no-disable-sigusr1",
-        "--no-disable-wasm-trap-handler",
-        "--no-enable-fips",
-        "--no-enable-source-maps",
-        "--no-entry-url",
-        "--no-experimental-addon-modules",
-        "--no-experimental-detect-module",
-        "--no-experimental-eventsource",
-        "--no-experimental-global-navigator",
-        "--no-experimental-import-meta-resolve",
-        "--no-experimental-print-required-tla",
-        "--no-experimental-repl-await",
-        "--no-experimental-require-module",
-        "--no-experimental-shadow-realm",
-        "--no-experimental-sqlite",
-        "--no-experimental-transform-types",
-        "--no-experimental-vm-modules",
-        "--no-experimental-websocket",
-        "--no-experimental-webstorage",
-        "--no-extra-info-on-fatal-exception",
-        "--no-force-async-hooks-checks",
-        "--no-force-context-aware",
-        "--no-force-fips",
-        "--no-force-node-api-uncaught-exceptions-policy",
-        "--no-frozen-intrinsics",
-        "--no-global-search-paths",
-        "--no-heap-prof",
-        "--no-insecure-http-parser",
-        "--no-inspect",
-        "--no-inspect-brk",
-        "--no-inspect-wait",
-        "--no-network-family-autoselection",
-        "--no-node-snapshot",
-        "--no-openssl-legacy-provider",
-        "--no-openssl-shared-config",
-        "--no-pending-deprecation",
-        "--no-permission",
-        "--no-permission-audit",
-        "--no-preserve-symlinks",
-        "--no-preserve-symlinks-main",
-        "--no-report-compact",
-        "--no-report-exclude-env",
-        "--no-report-exclude-network",
-        "--no-report-on-fatalerror",
-        "--no-report-on-signal",
-        "--no-report-uncaught-exception",
-        "--no-require-module",
-        "--no-strip-types",
-        "--no-test-only",
-        "--no-throw-deprecation",
-        "--no-tls-max-v1.2",
-        "--no-tls-max-v1.3",
-        "--no-tls-min-v1.0",
-        "--no-tls-min-v1.1",
-        "--no-tls-min-v1.2",
-        "--no-tls-min-v1.3",
-        "--no-trace-deprecation",
-        "--no-trace-env",
-        "--no-trace-env-js-stack",
-        "--no-trace-env-native-stack",
-        "--no-trace-exit",
-        "--no-trace-promises",
-        "--no-trace-sigint",
-        "--no-trace-sync-io",
-        "--no-trace-tls",
-        "--no-trace-uncaught",
-        "--no-trace-warnings",
-        "--no-track-heap-objects",
-        "--no-use-bundled-ca",
-        "--no-use-env-proxy",
-        "--no-use-openssl-ca",
-        "--no-use-system-ca",
-        "--no-verify-base-objects",
-        "--no-warnings",
-        "--no-watch",
-        "--no-watch-preserve-output",
-        "--no-zero-fill-buffers",
-        "--node-memory-debug",
-        "--node-snapshot",
-        "--openssl-config",
-        "--openssl-legacy-provider",
-        "--openssl-shared-config",
-        "--pending-deprecation",
-        "--perf-basic-prof",
-        "--perf-basic-prof-only-functions",
-        "--perf-prof",
-        "--perf-prof-unwinding-info",
-        "--permission",
-        "--permission-audit",
-        "--preserve-symlinks",
-        "--preserve-symlinks-main",
-        "--prof-process",
-        "--redirect-warnings",
-        "--report-compact",
-        "--report-dir",
-        "--report-directory",
-        "--report-exclude-env",
-        "--report-exclude-network",
-        "--report-filename",
-        "--report-on-fatalerror",
-        "--report-on-signal",
-        "--report-signal",
-        "--report-uncaught-exception",
-        "--require",
-        "--require-module",
-        "--secure-heap",
-        "--secure-heap-min",
-        "--snapshot-blob",
-        "--stack-trace-limit",
-        "--strip-types",
-        "--test-coverage-branches",
-        "--test-coverage-exclude",
         "--test-coverage-functions",
-        "--test-coverage-include",
-        "--test-coverage-lines",
-        "--test-global-setup",
-        "--test-isolation",
-        "--test-name-pattern",
-        "--test-only",
-        "--test-reporter",
-        "--test-reporter-destination",
-        "--test-rerun-failures",
-        "--test-shard",
-        "--test-skip-pattern",
-        "--throw-deprecation",
-        "--title",
-        "--tls-cipher-list",
-        "--tls-keylog",
-        "--tls-max-v1.2",
-        "--tls-max-v1.3",
-        "--tls-min-v1.0",
-        "--tls-min-v1.1",
-        "--tls-min-v1.2",
-        "--tls-min-v1.3",
-        "--trace-deprecation",
-        "--trace-env",
-        "--trace-env-js-stack",
-        "--trace-env-native-stack",
-        "--trace-event-categories",
-        "--trace-event-file-pattern",
-        "--trace-events-enabled",
-        "--trace-exit",
-        "--trace-promises",
-        "--trace-require-module",
-        "--trace-sigint",
-        "--trace-sync-io",
+        "--experimental-vfs",
+        "--no-experimental-vfs",
+        "--report-exclude-env",
+        "--no-report-exclude-env",
+        "--global-search-paths",
+        "--no-global-search-paths",
+        "--experimental-global-customevent",
+        "--strip-types",
+        "--no-strip-types",
+        "--force-async-hooks-checks",
+        "--no-force-async-hooks-checks",
+        "--diagnostic-dir",
+        "--test-coverage-exclude",
+        "--experimental-stream-iter",
+        "--no-experimental-stream-iter",
+        "--require-module",
+        "--no-require-module",
+        "--experimental-detect-module",
+        "--no-experimental-detect-module",
+        "--allow-addons",
+        "--no-allow-addons",
+        "--experimental-package-map",
+        "--allow-fs-read",
+        "--experimental-abortcontroller",
+        "--experimental-report",
+        "--experimental-modules",
+        "--force-context-aware",
+        "--no-force-context-aware",
+        "--max-semi-space-size",
+        "--perf-prof-unwinding-info",
+        "--http-parser",
+        "--experimental-fetch",
+        "--experimental-quic",
+        "--disable-sigusr1",
+        "--no-disable-sigusr1",
+        "--allow-wasi",
+        "--no-allow-wasi",
+        "--input-type",
+        "--jitless",
+        "--enable-source-maps",
+        "--no-enable-source-maps",
+        "--experimental-loader",
         "--trace-tls",
-        "--trace-uncaught",
-        "--trace-warnings",
+        "--no-trace-tls",
+        "--permission",
+        "--no-permission",
+        "--expose-gc",
+        "--experimental-sqlite",
+        "--no-experimental-sqlite",
+        "--allow-inspector",
+        "--no-allow-inspector",
+        "--permission-audit",
+        "--no-permission-audit",
+        "--allow-ffi",
+        "--no-allow-ffi",
+        "--experimental-addon-modules",
+        "--no-experimental-addon-modules",
+        "--allow-net",
+        "--no-allow-net",
+        "--experimental-require-module",
+        "--no-experimental-require-module",
+        "--preserve-symlinks-main",
+        "--no-preserve-symlinks-main",
+        "--allow-fs-write",
+        "--allow-child-process",
+        "--no-allow-child-process",
+        "--inspect-publish-uid",
+        "--inspect-brk",
+        "--no-inspect-brk",
+        "--inspect-port",
+        "--experimental-top-level-await",
+        "--report-on-signal",
+        "--no-report-on-signal",
+        "--cpu-prof-dir",
+        "--enable-etw-stack-walking",
+        "--max-old-space-size",
+        "--perf-basic-prof",
+        "--inspect-wait",
+        "--no-inspect-wait",
+        "--perf-prof",
         "--track-heap-objects",
-        "--unhandled-rejections",
-        "--use-bundled-ca",
-        "--use-env-proxy",
-        "--use-largepages",
-        "--use-openssl-ca",
-        "--use-system-ca",
-        "--v8-pool-size",
-        "--verify-base-objects",
-        "--warnings",
-        "--watch",
-        "--watch-kill-signal",
-        "--watch-path",
-        "--watch-preserve-output",
-        "--webstorage",
+        "--no-track-heap-objects",
+        "--max-heap-size",
+        "--max-old-space-size-percentage",
+        "--extra-info-on-fatal-exception",
+        "--no-extra-info-on-fatal-exception",
+        "--stack-trace-limit",
+        "--test-only",
+        "--no-test-only",
+        "--dns-result-order",
+        "--network-family-autoselection",
+        "--no-network-family-autoselection",
+        "--report-signal",
+        "--allow-worker",
+        "--no-allow-worker",
+        "--abort-on-uncaught-exception",
+        "--tls-min-v1.0",
+        "--no-tls-min-v1.0",
+        "--interpreted-frames-native-stack",
+        "--experimental-ffi",
+        "--no-experimental-ffi",
+        "--experimental-vm-modules",
+        "--no-experimental-vm-modules",
+        "--inspect",
+        "--no-inspect",
+        "--report-uncaught-exception",
+        "--no-report-uncaught-exception",
+        "--cpu-prof-name",
+        "--pending-deprecation",
+        "--no-pending-deprecation",
+        "--tls-min-v1.2",
+        "--no-tls-min-v1.2",
+        "--experimental-import-meta-resolve",
+        "--no-experimental-import-meta-resolve",
+        "--trace-require-module",
+        "--experimental-import-text",
+        "--no-experimental-import-text",
+        "--trace-promises",
+        "--no-trace-promises",
+        "--tls-keylog",
+        "--heap-prof-dir",
+        "--deprecation",
+        "--no-deprecation",
+        "--test-coverage-lines",
+        "--report-exclude-network",
+        "--no-report-exclude-network",
+        "--trace-env-native-stack",
+        "--no-trace-env-native-stack",
+        "--throw-deprecation",
+        "--no-throw-deprecation",
+        "--trace-deprecation",
+        "--no-trace-deprecation",
+        "--test-randomize",
+        "--no-test-randomize",
+        "--experimental-json-modules",
+        "--test-isolation",
+        "--entry-url",
+        "--no-entry-url",
+        "--trace-env",
+        "--no-trace-env",
+        "--test-rerun-failures",
+        "--openssl-shared-config",
+        "--no-openssl-shared-config",
+        "--conditions",
+        "--heap-prof-interval",
+        "--cpu-prof-interval",
+        "--disable-proto",
+        "--test-coverage-include",
+        "--localstorage-file",
+        "--trace-sigint",
+        "--no-trace-sigint",
+        "--import",
+        "--cpu-prof",
+        "--no-cpu-prof",
         "--zero-fill-buffers",
+        "--no-zero-fill-buffers",
+        "--force-fips",
+        "--no-force-fips",
+        "--experimental-shadow-realm",
+        "--no-experimental-shadow-realm",
+        "--async-context-frame",
+        "--no-async-context-frame",
+        "--experimental-global-webcrypto",
+        "--test-reporter-destination",
+        "--trace-env-js-stack",
+        "--no-trace-env-js-stack",
+        "--trace-event-file-pattern",
+        "--secure-heap-min",
+        "--trace-event-categories",
+        "--trace-sync-io",
+        "--no-trace-sync-io",
+        "--report-compact",
+        "--no-report-compact",
+        "--debug-arraybuffer-allocations",
+        "--no-debug-arraybuffer-allocations",
+        "--addons",
+        "--no-addons",
+        "--node-memory-debug",
+        "--experimental-specifier-resolution",
+        "--test-coverage-branches",
+        "--test-random-seed",
+        "--tls-min-v1.3",
+        "--no-tls-min-v1.3",
+        "--experimental-websocket",
+        "--no-experimental-websocket",
+        "--enable-fips",
+        "--no-enable-fips",
+        "--test-global-setup",
+        "--report-on-fatalerror",
+        "--no-report-on-fatalerror",
+        "--report-filename",
+        "--tls-cipher-list",
+        "--watch-path",
+        "--experimental-wasm-modules",
+        "--use-openssl-ca",
+        "--no-use-openssl-ca",
+        "--experimental-worker",
+        "--use-bundled-ca",
+        "--no-use-bundled-ca",
+        "--test-shard",
+        "--tls-min-v1.1",
+        "--no-tls-min-v1.1",
+        "--experimental-global-navigator",
+        "--no-experimental-global-navigator",
+        "--allow-openssl-store",
+        "--no-allow-openssl-store",
+        "--redirect-warnings",
+        "--max-http-header-size",
+        "--test-name-pattern",
+        "--use-largepages",
+        "--heap-prof",
+        "--no-heap-prof",
+        "--trace-exit",
+        "--no-trace-exit",
+        "--node-snapshot",
+        "--no-node-snapshot",
+        "--icu-data-dir",
+        "--preserve-symlinks",
+        "--no-preserve-symlinks",
+        "--tls-max-v1.3",
+        "--no-tls-max-v1.3",
+        "--test-reporter",
+        "--secure-heap",
+        "--experimental-eventsource",
+        "--no-experimental-eventsource",
+        "--use-env-proxy",
+        "--no-use-env-proxy",
+        "--test-skip-pattern",
+        "--force-node-api-uncaught-exceptions-policy",
+        "--no-force-node-api-uncaught-exceptions-policy",
+        "--trace-warnings",
+        "--no-trace-warnings",
+        "--watch-kill-signal",
+        "--experimental-repl-await",
+        "--no-experimental-repl-await",
+        "--test-coverage-include-all",
+        "--no-test-coverage-include-all",
+        "--openssl-config",
+        "--trace-uncaught",
+        "--no-trace-uncaught",
+        "--openssl-legacy-provider",
+        "--no-openssl-legacy-provider",
+        "--v8-pool-size",
+        "--experimental-webstorage",
+        "--no-experimental-webstorage",
+        "--heapsnapshot-signal",
+        "--heap-prof-name",
+        "--frozen-intrinsics",
+        "--no-frozen-intrinsics",
+        "--disable-wasm-trap-handler",
+        "--no-disable-wasm-trap-handler",
+        "--snapshot-blob",
+        "--unhandled-rejections",
+        "--verify-base-objects",
+        "--no-verify-base-objects",
+        "--watch",
+        "--no-watch",
+        "--experimental-wasi-unstable-preview1",
+        "--watch-preserve-output",
+        "--no-watch-preserve-output",
+        "--insecure-http-parser",
+        "--no-insecure-http-parser",
+        "--report-dir",
+        "--network-family-autoselection-attempt-timeout",
+        "--require",
+        "--napi-modules",
+        "--tls-max-v1.2",
+        "--no-tls-max-v1.2",
+        "--disable-warning",
+        "--heapsnapshot-near-heap-limit",
+        "--title",
+        "--disallow-code-generation-from-strings",
+        "--perf-basic-prof-only-functions",
+        "--warnings",
+        "--no-warnings",
+        "--use-system-ca",
+        "--no-use-system-ca",
+        "--experimental-print-required-tla",
+        "--no-experimental-print-required-tla",
+        "--inspect",
+        "--webstorage",
         "-C",
+        "--experimental-strip-types",
         "-r",
+        "--inspect-wait",
+        "--inspect-brk",
+        "--loader",
+        "--debug-port",
+        "--prof-process",
+        "--trace-events-enabled",
+        "--es-module-specifier-resolution",
+        "--report-directory",
+        "--experimental-test-isolation",
+        "--enable-network-family-autoselection",
     ];
-    crate::realm_decl! { birth allowed_flags_set(FLAGS); realm { process.allowedNodeEnvironmentFlags, prototype = "node:process.NodeEnvironmentFlagsSet.prototype"; "node:process.allowedNodeEnvironmentFlags", prototype = "node:process.NodeEnvironmentFlagsSet.prototype"; } }
+    // The inherited Set slots are empty. Node keeps the full list and
+    // the insertion-ordered iteration Set on the instance's symbol.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let entries = scope.root_nanbox_f64(crate::realm_decl! { birth module_set_value(FLAGS); realm { "%NodeEnvironmentFlagEntries%"; } });
+    let array = scope.root_nanbox_f64(module_array_value(FLAGS));
+    allowed_flags_set(entries.get_nanbox_f64(), array.get_nanbox_f64())
 }
 
-/// The set `process.allowedNodeEnvironmentFlags` answers with: Node's
-/// `NodeEnvironmentFlagsSet`, a `Set` of the flags whose `has` normalizes its
-/// key ([`allowed_flags_lookups`]). The set keeps the flag names as members
-/// and takes that `has` from its prototype, the way Node's class does, so
-/// every other `Set` operation is the ordinary one.
-fn allowed_flags_set(items: &[&str]) -> f64 {
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_CONSTRUCTOR_INFO = crate::process::metadata_values::allowed_flags_constructor, 1; with_declared(1), with_length(1)); realm { "node:process.NodeEnvironmentFlagsSet", kind = constructor, extends = Set, integrity = frozen; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_ADD_INFO = crate::process::metadata_values::allowed_flags_add, 0; with_declared(0), with_length(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.add"; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_DELETE_INFO = crate::process::metadata_values::allowed_flags_delete, 0; with_declared(0), with_length(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.delete"; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_CLEAR_INFO = crate::process::metadata_values::allowed_flags_clear, 0; with_declared(0), with_length(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.clear"; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_HAS_INFO = crate::process::metadata_values::allowed_flags_has, 1; with_declared(1), with_length(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.has"; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_ENTRIES_INFO = crate::process::metadata_values::allowed_flags_entries, 0; with_declared(0), with_length(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.entries"; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_FOREACH_INFO = crate::process::metadata_values::allowed_flags_foreach, 2; with_declared(1), with_length(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.forEach"; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_SIZE_INFO = crate::process::metadata_values::allowed_flags_size, 0; with_declared(0), with_length(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.size.<get>", effects = { returns(prim(num)) }; } }
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_VALUES_INFO = crate::process::metadata_values::allowed_flags_values, 0; with_declared(0), with_length(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.values"; } }
+
+fn flags_symbol() -> f64 {
+    use crate::object::runtime_layouts as rl;
+    rl::runtime_symbol_value(&rl::NP_SYMBOL_FLAGS_INTERNAL)
+}
+
+fn flag_data(set: f64, array: f64, entries: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let set = scope.root_nanbox_f64(module_set_value(items));
+    let set = scope.root_nanbox_f64(set);
+    let array = scope.root_nanbox_f64(array);
+    let entries = scope.root_nanbox_f64(entries);
+    let data = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
+    module_set_field_rooted(&data, "array", array.get_nanbox_f64());
+    module_set_field_rooted(&data, "set", entries.get_nanbox_f64());
+    let symbol = flags_symbol();
+    unsafe {
+        crate::symbol::define_symbol_data_property(
+            set.get_nanbox_f64(),
+            symbol,
+            data.with_mut_ptr(module_object_value),
+        );
+    }
+}
+
+fn allowed_flags_set(entries: f64, array: f64) -> f64 {
+    use crate::object::{self, PropertyAttrs};
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let entries = scope.root_nanbox_f64(entries);
+    let array = scope.root_nanbox_f64(array);
+    const EMPTY: &[&str] = &[];
+    let set = scope.root_nanbox_f64(crate::realm_decl! { birth module_set_value(EMPTY); realm { process.allowedNodeEnvironmentFlags, prototype = "node:process.NodeEnvironmentFlagsSet.prototype", integrity = frozen; "node:process.allowedNodeEnvironmentFlags", prototype = "node:process.NodeEnvironmentFlagsSet.prototype", integrity = frozen; } });
     let proto = scope.root_raw_mut_ptr(
-        crate::realm_decl! { birth crate::object::object_alloc_prototype_old(0, 0); realm { "node:process.NodeEnvironmentFlagsSet.prototype", extends = Set.prototype, members = { has, attrs = writable | enumerable | configurable; }; } },
+        crate::realm_decl! { birth crate::object::object_alloc_prototype_old(0, 0); realm {
+            "node:process.NodeEnvironmentFlagsSet.prototype", extends = Set.prototype, integrity = frozen, members = {
+                constructor; add; delete; clear; has; entries; forEach;
+                size = accessor(get = "node:process.NodeEnvironmentFlagsSet.prototype.size.<get>");
+                values; keys = ref("node:process.NodeEnvironmentFlagsSet.prototype.values");
+                [Symbol.iterator] = ref("node:process.NodeEnvironmentFlagsSet.prototype.values");
+            };
+        } },
     );
-    let has = module_function1("has", &ALLOWED_FLAGS_HAS_INFO, 1);
-    module_set_field_rooted(&proto, "has", has);
-    let set_proto = scope.root_nanbox_f64(crate::object::builtin_prototype_value("Set"));
-    let proto_value = proto.with_mut_ptr(module_object_value);
-    crate::object::js_object_set_prototype_of(proto_value, set_proto.get_nanbox_f64());
-    let proto_value = proto.with_mut_ptr(module_object_value);
-    crate::object::js_object_set_prototype_of(set.get_nanbox_f64(), proto_value);
+    let parent = object::builtin_prototype_value("Set");
+    object::js_object_set_prototype_of(proto.with_mut_ptr(module_object_value), parent);
+    let ctor = scope.root_nanbox_f64(module_function1(
+        "NodeEnvironmentFlagsSet",
+        &ALLOWED_FLAGS_CONSTRUCTOR_INFO,
+        1,
+    ));
+    let base = object::builtin_constructor_value("Set");
+    object::js_object_set_prototype_of(ctor.get_nanbox_f64(), base);
+    let define = |target: f64, name: &str, value: f64| {
+        let target = scope.root_nanbox_f64(target);
+        let value = scope.root_nanbox_f64(value);
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        object::define_builtin_data_property(
+            crate::value::js_nanbox_get_pointer(target.get_nanbox_f64())
+                as *mut object::ObjectHeader,
+            key,
+            value.get_nanbox_f64(),
+            name.to_owned(),
+            PropertyAttrs::new(false, false, false),
+        );
+    };
+    define(
+        ctor.get_nanbox_f64(),
+        "prototype",
+        proto.with_mut_ptr(module_object_value),
+    );
+    object::js_object_freeze(ctor.get_nanbox_f64());
+    let member =
+        |key: &str, value: f64| define(proto.with_mut_ptr(module_object_value), key, value);
+    member("constructor", ctor.get_nanbox_f64());
+    for (name, info, length) in [
+        ("add", &ALLOWED_FLAGS_ADD_INFO, 0),
+        ("delete", &ALLOWED_FLAGS_DELETE_INFO, 0),
+        ("clear", &ALLOWED_FLAGS_CLEAR_INFO, 0),
+    ] {
+        member(name, module_function1(name, info, length));
+    }
+    // Bare names are looked up against Node's list even on a borrowed
+    // method. A dashed lookup below consults the receiver's array instead.
+    let has = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(&ALLOWED_FLAGS_HAS_INFO, 1));
+    has.with_mut_ptr(|p| {
+        crate::closure::js_closure_set_capture_f64(p, 0, entries.get_nanbox_f64())
+    });
+    has.with_mut_ptr(|p| {
+        crate::object::native_module::set_bound_native_closure_metadata(p, "has", 1)
+    });
+    member(
+        "has",
+        has.with_mut_ptr(|p: *mut ClosureHeader| crate::value::js_nanbox_pointer(p as i64)),
+    );
+    for (name, info, length) in [
+        ("entries", &ALLOWED_FLAGS_ENTRIES_INFO, 0),
+        ("forEach", &ALLOWED_FLAGS_FOREACH_INFO, 1),
+    ] {
+        member(name, module_function1(name, info, length));
+    }
+    let size = module_function1("get size", &ALLOWED_FLAGS_SIZE_INFO, 0);
+    proto.with_mut_ptr(|p| unsafe {
+        object::install_builtin_accessor(p, "size", size.to_bits(), 0)
+    });
+    let values = scope.root_nanbox_f64(module_function1("values", &ALLOWED_FLAGS_VALUES_INFO, 0));
+    member("values", values.get_nanbox_f64());
+    member("keys", values.get_nanbox_f64());
+    let iterator = crate::symbol::js_symbol_well_known_iterator();
+    unsafe {
+        crate::symbol::define_symbol_data_property(
+            proto.with_mut_ptr(module_object_value),
+            iterator,
+            values.get_nanbox_f64(),
+        );
+        proto.with_mut_ptr(|p: *mut object::ObjectHeader| {
+            crate::symbol::set_symbol_property_attrs(
+                p as usize,
+                crate::symbol::sym_key_from_f64(iterator),
+                PropertyAttrs::new(false, false, false),
+            )
+        });
+    }
+    object::js_object_freeze(proto.with_mut_ptr(module_object_value));
+    object::js_object_set_prototype_of(
+        set.get_nanbox_f64(),
+        proto.with_mut_ptr(module_object_value),
+    );
+    flag_data(
+        set.get_nanbox_f64(),
+        array.get_nanbox_f64(),
+        entries.get_nanbox_f64(),
+    );
+    object::js_object_freeze(set.get_nanbox_f64());
     set.get_nanbox_f64()
 }
 
-crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_HAS_INFO = crate::process::metadata_values::allowed_flags_has, 1; with_declared(1), with_length(1)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.has", provider = closure, receiver = undefined; } }
+extern "C" fn allowed_flags_constructor(c: *const ClosureHeader, _this: JsThis, array: f64) -> f64 {
+    let target = crate::object::this_binding::own_new_target(c);
+    if target.to_bits() == crate::value::TAG_UNDEFINED {
+        module_throw_plain_type_error(
+            "Class constructor NodeEnvironmentFlagsSet cannot be invoked without 'new'",
+        );
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let array = scope.root_nanbox_f64(array);
+    let proto = scope.root_nanbox_f64(crate::object::js_function_prototype_value_for_read(target));
+    let set = scope.root_nanbox_f64(module_set_value(&[]));
+    let entries = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::set::js_set_from_iterable(array.get_nanbox_f64()) as i64,
+    ));
+    crate::object::js_object_set_prototype_of(set.get_nanbox_f64(), proto.get_nanbox_f64());
+    flag_data(
+        set.get_nanbox_f64(),
+        array.get_nanbox_f64(),
+        entries.get_nanbox_f64(),
+    );
+    set.get_nanbox_f64()
+}
+
+extern "C" fn allowed_flags_add(_: *const ClosureHeader, this: JsThis) -> f64 {
+    this.as_f64()
+}
+extern "C" fn allowed_flags_delete(_: *const ClosureHeader, _: JsThis) -> f64 {
+    f64::from_bits(crate::value::TAG_FALSE)
+}
+extern "C" fn allowed_flags_clear(_: *const ClosureHeader, _: JsThis) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+// Node counts the option list before Set insertion coalesces aliases.
+fn flags_field(this: JsThis, name: &str) -> f64 {
+    let v = JSValue::from_bits(this.as_f64().to_bits());
+    if v.is_undefined() || v.is_null() {
+        throw_flags_receiver_error(this.as_f64());
+    }
+    let symbol = flags_symbol();
+    let data = unsafe { crate::symbol::js_object_get_symbol_property(this.as_f64(), symbol) };
+    if !JSValue::from_bits(data.to_bits()).is_pointer() {
+        throw_flags_receiver_error(this.as_f64());
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let data = scope.root_nanbox_f64(data);
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    crate::object::field_get_set::ic_miss::js_object_get_field_by_name_boxed(
+        data.get_nanbox_f64(),
+        key,
+    )
+}
+
+fn flags_array(this: JsThis) -> f64 {
+    let array = flags_field(this, "array");
+    if !crate::array::is_array_value_bits(array.to_bits()) {
+        module_throw_plain_type_error("Invalid flag list");
+    }
+    array
+}
+
+extern "C" fn allowed_flags_size(_: *const ClosureHeader, this: JsThis) -> f64 {
+    crate::array::js_array_length(JSValue::from_bits(flags_array(this).to_bits()).as_pointer())
+        as f64
+}
+
+extern "C" fn allowed_flags_foreach(
+    _: *const ClosureHeader,
+    this: JsThis,
+    cb: f64,
+    this_arg: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(this.as_f64());
+    let cb = scope.root_nanbox_f64(cb);
+    let arg = scope.root_nanbox_f64(this_arg);
+    let array = scope.root_nanbox_f64(flags_array(this));
+    let ptr =
+        || JSValue::from_bits(array.get_nanbox_u64()).as_pointer::<crate::array::ArrayHeader>();
+    for i in 0..crate::array::js_array_length(ptr()) {
+        let v = crate::array::js_array_get_f64(ptr(), i);
+        let args = [v, v, owner.get_nanbox_f64()];
+        unsafe {
+            crate::closure::native_call_value_this(
+                cb.get_nanbox_f64(),
+                JsThis::from_f64(arg.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            );
+        }
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+extern "C" fn allowed_flags_values(_: *const ClosureHeader, this: JsThis) -> f64 {
+    let set = flags_entries(this);
+    crate::value::js_nanbox_pointer(crate::collection_iter_object::js_set_values_iter_obj(
+        JSValue::from_bits(set.to_bits()).as_pointer(),
+    ))
+}
+
+extern "C" fn allowed_flags_entries(_: *const ClosureHeader, this: JsThis) -> f64 {
+    let set = flags_entries(this);
+    crate::value::js_nanbox_pointer(crate::collection_iter_object::js_set_entries_iter_obj(
+        JSValue::from_bits(set.to_bits()).as_pointer(),
+    ))
+}
 
 /// The members a key stands for in `NodeEnvironmentFlagsSet.prototype.has`
 /// (lib/internal/process/per_thread.js): underscores read as dashes; a key
@@ -418,74 +673,32 @@ fn allowed_flags_lookups(key: &str) -> Vec<String> {
     vec![format!("--{key}"), format!("-{key}")]
 }
 
-/// The flag set `this` is, or inherits from, if it is the one that owns this
-/// `has`. Node keeps the list in a private store of the set it built, so a
-/// `has` run on anything else finds no store and throws; here the set is a real
-/// `Set` whose prototype object holds this very `has` (matched by its `info`,
-/// which clones of the closure share).
-unsafe fn receiver_flag_set(
-    closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-) -> Option<f64> {
-    let _no_move = crate::gc::GcSuppressScope::new();
-    let mut cur = this.as_f64();
-    loop {
-        let jv = crate::value::JSValue::from_bits(cur.to_bits());
-        if !jv.is_pointer() || crate::proxy_hooks::proxy_is_proxy(cur) != 0 {
-            return None;
-        }
-        let pointer = crate::value::js_nanbox_get_pointer(cur) as *const crate::set::SetHeader;
-        if crate::set::resolve_set_receiver(pointer) == pointer {
-            let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
-            if crate::value::JSValue::from_bits(proto.to_bits()).is_pointer()
-                && crate::proxy_hooks::proxy_is_proxy(proto) == 0
-            {
-                let holder = crate::value::js_nanbox_get_pointer(proto)
-                    as *const crate::object::ObjectHeader;
-                let own = crate::object::own_property_get_by_bytes(holder, b"has", proto);
-                if own.is_some_and(|own| {
-                    own.is_pointer()
-                        && crate::closure::is_closure_ptr(own.as_pointer::<u8>() as usize)
-                        && std::ptr::eq(
-                            (*own.as_pointer::<crate::closure::ClosureHeader>()).info,
-                            (*closure).info,
-                        )
-                }) {
-                    return Some(cur);
-                }
-            }
-        }
-        cur = crate::object::object_ops::get_prototype_of_resolved(cur);
+fn flags_entries(this: JsThis) -> f64 {
+    let entries = flags_field(this, "set");
+    let value = JSValue::from_bits(entries.to_bits());
+    if !value.is_pointer() || crate::set::resolve_set_receiver(value.as_pointer()).is_null() {
+        module_throw_plain_type_error("Invalid flag iterator");
     }
+    entries
 }
 
-extern "C" fn allowed_flags_has(
-    closure: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    key: f64,
-) -> f64 {
+extern "C" fn allowed_flags_has(closure: *const ClosureHeader, this: JsThis, key: f64) -> f64 {
     let hit = module_value_to_string(key).is_some_and(|key| {
         let scope = crate::gc::RuntimeHandleScope::new();
-        // A key with a leading dash is answered from the list the set owns, so
-        // a receiver that is not the set has none to read (Node throws); a
-        // bare key is answered from a list of Node's own, whatever the
-        // receiver: the same members, from a set born for the call.
         let dashed = key.starts_with(['-', '_']);
-        let set = match unsafe { receiver_flag_set(closure, this) } {
-            Some(set) => scope.root_nanbox_f64(set),
-            None if dashed => throw_flags_receiver_error(this.as_f64()),
-            None => scope.root_nanbox_f64(process_allowed_flags_value()),
-        };
-        // Every string first, each rooted; the set is read from its handle
-        // afterwards and nothing allocates between a lookup and the next.
-        let names: Vec<_> = allowed_flags_lookups(&key)
-            .iter()
-            .map(|name| scope.root_nanbox_f64(module_string_value(name)))
-            .collect();
-        names.iter().any(|name| {
-            let set = crate::value::js_nanbox_get_pointer(set.get_nanbox_f64())
-                as *const crate::set::SetHeader;
-            crate::set::js_set_has(set, name.get_nanbox_f64()) != 0
+        let list = scope.root_nanbox_f64(if dashed {
+            flags_array(this)
+        } else {
+            crate::closure::js_closure_get_capture_f64(closure, 0)
+        });
+        allowed_flags_lookups(&key).iter().any(|name| {
+            let name = module_string_value(name);
+            let value = JSValue::from_bits(list.get_nanbox_u64());
+            if dashed {
+                crate::array::js_array_includes_jsvalue(value.as_pointer(), name, 0., 0) != 0
+            } else {
+                crate::set::js_set_has(value.as_pointer(), name) != 0
+            }
         })
     });
     f64::from_bits(if hit {

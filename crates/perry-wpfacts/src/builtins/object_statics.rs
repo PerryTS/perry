@@ -32,9 +32,11 @@ pub(crate) fn set_prototype_of(m: &mut Model, on: NodeId, pn: NodeId, reason: u3
     m.cons(on, Cons::ProtoFrom { src: pn });
 }
 
-/// The [[Get]]s ToPropertyDescriptor makes on `desc` (`DESCRIPTOR_KEYS`);
-/// returns the nodes of `value`, `get` and `set`. `node` makes a load's
-/// destination.
+/// What ToPropertyDescriptor (ECMA-262 6.2.6.5) does to `desc` for each
+/// field (`DESCRIPTOR_KEYS`): HasProperty(Obj, field) (on a Proxy its `has`
+/// trap, 10.5.7; on an ordinary object the chain, `Cons::HasProp`), then,
+/// when present, a [[Get]] of it (a getter or a `get` trap runs). Returns
+/// the nodes of `value`, `get` and `set`. `node` makes a load's destination.
 pub(crate) fn descriptor_reads(
     m: &mut Model,
     desc: NodeId,
@@ -44,6 +46,14 @@ pub(crate) fn descriptor_reads(
     for name in DESCRIPTOR_KEYS {
         let a = m.atom(name);
         let v = node(m);
+        m.cons(
+            desc,
+            Cons::HasProp {
+                key: Key::Named(a),
+                idx: NO_NODE,
+                dst: NO_NODE,
+            },
+        );
         m.cons(
             desc,
             Cons::Load {
@@ -483,11 +493,16 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             };
             let td = site_tmpl(m, call, "descriptor");
             let writers = std::array::from_fn(|_| node(m, call, "b-load"));
-            own_descriptor(m, o, NO_NODE, writers, td);
+            let rest = node(m, call, "descriptors-rest");
+            own_descriptor(m, rest, NO_NODE, writers, td);
             let t = site_tmpl(m, call, "descriptors");
             let fa = m.field_any(t);
             m.add_tok(fa, td);
-            ret_tok(m, call, t);
+            let map = node(m, call, "descriptors-map");
+            m.add_tok(map, t);
+            let dst = node(m, call, "descriptors");
+            m.cons(o, Cons::OwnDescs { map, rest, dst });
+            m.edge(dst, ret);
         }
         (BuiltinNs::Object, "fromEntries") => {
             let Some(x) = arg(m, call, 0) else {

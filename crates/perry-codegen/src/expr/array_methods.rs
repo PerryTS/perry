@@ -135,6 +135,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             errors,
             message,
             options,
+            byte_offset,
         } => {
             // #2838: `errors` must reach the runtime as a raw NaN-boxed value
             // (NOT an array pointer) so Sets / strings / generators / any
@@ -153,6 +154,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let options_box = vals.get(2).cloned().unwrap_or_else(|| {
                     double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 });
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let blk = ctx.block();
                 // #11519: the message goes over NaN-boxed; the runtime coerces
                 // it. Masking it to a `*StringHeader` here turned an inline
@@ -383,13 +385,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ))
             })
         }
-        Expr::ErrorNewWithCause { message, cause } => {
+        Expr::ErrorNewWithCause {
+            message,
+            cause,
+            byte_offset,
+        } => {
             // new Error(msg, { cause }). Runtime stores the cause
             // on the ErrorHeader so `e.cause` returns it. The message string is
             // live across the cause's evaluation.
             rooting::with_operands_rooted(ctx, &[message, cause], |ctx, vals| {
                 let msg = vals[0].clone();
                 let c = vals[1].clone();
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let blk = ctx.block();
                 let err_handle = blk.call(
                     I64,
@@ -403,6 +410,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             kind,
             message,
             options,
+            byte_offset,
         } => {
             // #2836: new <Error-kind>(msg, options) where `options` is a
             // runtime value (variable or dynamic object). The runtime reads
@@ -412,6 +420,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             rooting::with_operands_rooted(ctx, &[message, options], |ctx, vals| {
                 let msg = vals[0].clone();
                 let opts = vals[1].clone();
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let blk = ctx.block();
                 let kind_lit = (kind as i64).to_string();
                 let err_handle = blk.call(

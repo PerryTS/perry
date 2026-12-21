@@ -85,7 +85,7 @@ fn thisbind1_t3_prototype_as_explicit_this_keeps() {
     let src = "class C { k: number; constructor() { this.k = 4; } m() { return this.k; } }
 const c = new C();
 console.log(c.m());
-if (String(Math.random()) === \"x\") console.log((C.prototype as any).m.call(C.prototype));";
+if (process.argv[2] === \"x\") console.log((C.prototype as any).m.call(C.prototype));";
     let v = reads(&facts(src), "k");
     eprintln!("TB1 t3 {v:?}");
     assert!(

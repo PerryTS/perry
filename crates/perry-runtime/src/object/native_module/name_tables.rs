@@ -23,16 +23,35 @@ pub(crate) fn assert_instance_base_module(module_name: &str) -> Option<&'static 
     }
 }
 
+#[inline(never)]
 pub(super) fn should_cache_native_module_namespace(module_name: &str) -> bool {
-    matches!(
-        module_name,
+    // A provider-installed namespace has already been returned by the
+    // caller. For lazily created ones, share the spelling between the
+    // module and its .default alias without merging their identities.
+    let base = module_name.strip_suffix(".default");
+    match base.unwrap_or(module_name) {
+        "async_hooks"
+        | "constants"
+        | "cluster"
+        | "dgram"
+        | "inspector"
+        | "inspector/promises"
+        | "node-pty"
+        | "os"
+        | "path"
+        | "path.posix"
+        | "path.win32"
+        | "punycode"
+        | "querystring"
+        | "repl"
+        | "sea"
+        | "process"
+        | "url"
+        | "util" => true,
+        "dns" | "dns/promises" | "child_process" | "perf_hooks" => base.is_some(),
         "assert/strict"
-            | "async_hooks"
-            | "async_hooks.default"
             | "bun"
             | "bun.ant"
-            | "constants"
-            | "constants.default"
             // #5263: cache the top-level namespace objects whose dynamic
             // member access is now allowed by default. A stable (cached)
             // namespace object means a user-set symbol property
@@ -49,49 +68,13 @@ pub(super) fn should_cache_native_module_namespace(module_name: &str) -> bool {
             | "https"
             | "http2"
             | "net"
-            | "dns.default"
-            | "dns/promises.default"
-            | "child_process.default"
-            | "cluster"
-            | "cluster.default"
-            | "dgram"
-            | "dgram.default"
             | "events"
             | "fs.constants"
-            | "inspector"
-            | "inspector.default"
             | "inspector.Network"
-            | "inspector/promises"
-            | "inspector/promises.default"
             | "module"
-            | "node-pty"
-            | "node-pty.default"
-            | "os"
-            | "os.default"
-            | "path"
-            | "path.default"
-            | "path.posix.default"
-            | "path.win32.default"
-            | "perf_hooks.default"
-            | "punycode"
-            | "punycode.default"
             | "punycode.ucs2"
-            | "querystring"
-            | "querystring.default"
-            | "repl"
-            | "repl.default"
-            | "sea"
-            | "sea.default"
-            | "process"
             | "process.namespace"
-            | "process.default"
-            | "url"
-            | "url.default"
-            | "util"
-            | "util.default"
             | "util.types"
-            | "path.posix"
-            | "path.win32"
             | "readline/promises"
             | "stream/promises"
             | "stream/consumers"
@@ -102,5 +85,7 @@ pub(super) fn should_cache_native_module_namespace(module_name: &str) -> bool {
             | "zlib.constants"
             | "crypto.webcrypto"
             | "crypto.subtle"
-    )
+        => base.is_none(),
+        _ => false,
+    }
 }

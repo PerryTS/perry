@@ -43,12 +43,7 @@ fn with_response<T>(handle: i64, f: impl FnOnce(&FetchResponse) -> T) -> Option<
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Perform synchronous HTTP request via Java HttpURLConnection.
-fn do_fetch(
-    url: &str,
-    method: &str,
-    body: &str,
-    headers_json: &str,
-) -> Result<FetchResponse, String> {
+fn do_fetch(url: &str, method: &str, body: &str) -> Result<FetchResponse, String> {
     jni_bridge::with_env(|env| {
         let _ = jni_bridge::push_local_frame(env, 32);
 
@@ -62,7 +57,7 @@ fn do_fetch(
             .new_string(body)
             .map_err(|e| format!("body string: {e}"))?;
         let jheaders = env
-            .new_string(headers_json)
+            .new_string("{}")
             .map_err(|e| format!("headers string: {e}"))?;
 
         let bridge_class =
@@ -126,7 +121,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
     url_ptr: i64,
     method_ptr: i64,
     body_ptr: i64,
-    headers_ptr: i64,
 ) -> i64 {
     let url = unsafe { str_from_header(url_ptr as *const u8) };
     let method = if method_ptr == 0 {
@@ -139,11 +133,6 @@ pub unsafe extern "C" fn js_fetch_with_options(
     } else {
         unsafe { &str_from_header(body_ptr as *const u8) }
     };
-    let headers = if headers_ptr == 0 {
-        "{}"
-    } else {
-        unsafe { &str_from_header(headers_ptr as *const u8) }
-    };
 
     let method_c = format!("{}\0", method);
     let url_c = format!("{}\0", url);
@@ -155,7 +144,7 @@ pub unsafe extern "C" fn js_fetch_with_options(
         url_c.as_ptr(),
     );
 
-    match do_fetch(&url, method, body, headers) {
+    match do_fetch(&url, method, body) {
         Ok(resp) => {
             let id = store_response(resp);
             __android_log_print(
@@ -228,10 +217,10 @@ pub unsafe extern "C" fn js_fetch_response_json(handle: i64) -> i64 {
 // Convenience aliases — match codegen signatures
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_get(url_ptr: i64) -> i64 {
-    js_fetch_with_options(url_ptr, 0, 0, 0)
+    js_fetch_with_options(url_ptr, 0, 0)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_fetch_post(url_ptr: i64, body_ptr: i64, _content_type_ptr: i64) -> i64 {
-    js_fetch_with_options(url_ptr, 0, body_ptr, 0)
+    js_fetch_with_options(url_ptr, 0, body_ptr)
 }

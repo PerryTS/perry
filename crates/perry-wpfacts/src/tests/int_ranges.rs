@@ -6,10 +6,15 @@ use std::collections::HashMap;
 
 /// `name -> int_range` for every `let`/parameter of `t.ts` (the first binding
 /// of a name wins; test programs use distinct names).
-fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+pub(super) fn ranges(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_with(src, &Default::default())
+}
+
+/// [`ranges`] under `cfg`.
+fn ranges_with(src: &str, cfg: &crate::FactsConfig) -> HashMap<String, Option<(i64, i64)>> {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = super::foreign_code(perry_hir::lower_module(&module, "t", "t.ts").expect("lowers"));
-    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &Default::default());
+    let pf = crate::compute(&[("t.ts".to_string(), &hir)], cfg);
     let mb = pf.bindings_for("t.ts").expect("module bindings");
     let text = format!("{hir:?}");
     let mut names: HashMap<u32, String> = HashMap::new();
@@ -596,4 +601,274 @@ fn an_offset_comparison_past_2_53_does_not_clip() {
          console.log(f(4294967295), f(1));",
     );
     assert!(covers(&r, "d", 0, 9_007_199_252_643_840), "d: {:?}", r["d"]);
+}
+
+/// R-TRIP-BOUND: a counter reset to a literal and stepped only inside a
+/// constant-trip nest is capped by the steps the nest can run; refusals
+/// (no reset beside the nest, a closure step, a retry around the nest, a
+/// reset in a branch) stay unbounded or cover what they reach.
+#[test]
+fn a_counter_stepped_in_a_constant_trip_nest_is_capped() {
+    let r = ranges(
+        "function copy(src: Uint8Array, out: Uint8Array, n: number): number {\n\
+           let last = 0;\n\
+           for (let b = 0; b < n; b++) {\n\
+             let offset = 0;\n\
+             for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) out[j * 8 + i] = src[offset++];\n\
+             last = offset;\n\
+           }\n\
+           return last;\n\
+         }\n\
+         function two(src: Uint8Array): number { let o2 = 0, s = 0; for (let i = 0; i < 32; i++) { s += src[o2]; o2 += 2; } return s + o2; }\n\
+         function noReset(src: Uint8Array, n: number): number {\n\
+           let o3 = 0, s = 0;\n\
+           for (let b = 0; b < n; b++) for (let i = 0; i < 8; i++) s += src[o3++] ?? 1;\n\
+           return o3 + s;\n\
+         }\n\
+         function closureStep(): number {\n\
+           let o4 = 0; const bump = () => { o4 += 100; };\n\
+           for (let j = 0; j < 8; j++) { for (let i = 0; i < 8; i++) o4++; bump(); }\n\
+           return o4;\n\
+         }\n\
+         function retry(): number {\n\
+           let o5 = 0, tries = 0;\n\
+           while (tries < 3) { try { for (let i = 0; i < 64; i++) { o5++; if (i === 50 && tries < 2) throw 0; } break; } catch (e) { tries++; } }\n\
+           return o5;\n\
+         }\n\
+         function inBranch(c: boolean): number {\n\
+           let o6 = 0;\n\
+           for (let t = 0; t < 3; t++) { if (c && t === 0) o6 = 0; for (let i = 0; i < 40; i++) o6++; }\n\
+           return o6;\n\
+         }\n\
+         const u = new Uint8Array(64);\n\
+         console.log(copy(u, new Uint8Array(64), 3), two(u), noReset(u, 3), closureStep(), retry(), inBranch(true));",
+    );
+    // The local's node joins the reset and the capped writes ([0,64]) and
+    // widens to the next rung, 127: still an int32 slot.
+    assert!(
+        within(&r, "offset", 0, 127) && covers(&r, "offset", 0, 64),
+        "{:?}",
+        r["offset"]
+    );
+    assert!(
+        within(&r, "o2", 0, 127) && covers(&r, "o2", 0, 64),
+        "{:?}",
+        r["o2"]
+    );
+    assert!(
+        covers(&r, "o3", 0, 24) && unbounded(&r, "o3"),
+        "o3: {:?}",
+        r["o3"]
+    );
+    assert!(
+        covers(&r, "o4", 0, 864) && unbounded(&r, "o4"),
+        "o4: {:?}",
+        r["o4"]
+    );
+    assert!(
+        covers(&r, "o5", 0, 166) && unbounded(&r, "o5"),
+        "o5: {:?}",
+        r["o5"]
+    );
+    assert!(covers(&r, "o6", 0, 120), "o6: {:?}", r["o6"]);
+}
+
+/// R-TRIP-BOUND's read-point clip: `o++` reads the old value, at most the
+/// cap less the step: an 8x16 nest caps `o` at 128, so `kp` holds at most
+/// 127 (its rung), while the prefix `++o2` reaches 128 (rung 255).
+#[test]
+fn a_postfix_step_in_a_capped_nest_reads_below_the_cap() {
+    let r = ranges(
+        "function post(u: Uint8Array): number { let s = 0; let o = 0; for (let a = 0; a < 8; a++) for (let b = 0; b < 16; b++) { const kp = o++; s += u[kp] ?? 1; } return s; }\n\
+         function pre(u: Uint8Array): number { let s = 0; let o2 = 0; for (let c = 0; c < 8; c++) for (let d = 0; d < 16; d++) { const kq = ++o2; s += u[kq] ?? 1; } return s; }\n\
+         const u = new Uint8Array(128);\n\
+         console.log(post(u), pre(u));",
+    );
+    assert!(
+        within(&r, "kp", 0, 127) && covers(&r, "kp", 0, 127),
+        "kp: {:?}",
+        r["kp"]
+    );
+    assert!(
+        covers(&r, "kq", 1, 128) && within(&r, "kq", 0, 255),
+        "kq: {:?}",
+        r["kq"]
+    );
+}
+
+#[test]
+fn a_position_plus_a_step_stops_at_a_wide_rung() {
+    // Rule R-WIDE-RUNGS, the match finder's shape: `pos` below a uint32
+    // length plus a step in `[0, 2^31 - 1]` passes u32::MAX. The widening
+    // stops at 2^33 - 1 (before, 2^53, and the callee's counter BIG), so
+    // every position is an interval of exact integers.
+    let r = ranges(
+        "function walk(data: Uint8Array, fromPos: number, toPos: number): number {\n\
+           let pos = fromPos;\n\
+           let sum = 0;\n\
+           while (pos < toPos) { sum += data[pos & 7]; pos++; }\n\
+           const knownLength = toPos - pos;\n\
+           return sum + knownLength;\n\
+         }\n\
+         function collect(data: Uint8Array, start: number, end: number): number {\n\
+           let pos = start;\n\
+           let acc = 0;\n\
+           while (pos < end) {\n\
+             const best = (acc ^ pos) >>> 1;\n\
+             const next = best > 2 ? pos + best : pos + 1;\n\
+             acc = (acc + walk(data, pos + 1, next)) | 0;\n\
+             pos = next;\n\
+           }\n\
+           return acc;\n\
+         }\n\
+         const data = new Uint8Array(8 + (Date.now() % 9));\n\
+         console.log(collect(data, data.length >>> 1, data.length));",
+    );
+    const RUNG: i64 = (1 << 33) - 1;
+    // `next` and `collect`'s `pos`: [0, 2^33 - 1]; `walk`'s `toPos` is a
+    // parameter (its interval is its arguments'), its `pos` one rung up at
+    // most; every one covers the run's values.
+    assert!(within(&r, "next", 0, RUNG), "next: {:?}", r["next"]);
+    assert!(covers(&r, "next", 5, 8), "next: {:?}", r["next"]);
+    assert!(within(&r, "knownLength", -RUNG, RUNG), "knownLength: {:?}", r["knownLength"]);
+    for x in ["pos", "knownLength"] {
+        assert!(!unbounded(&r, x), "{x}: {:?}", r[x]);
+    }
+}
+
+/// The loops of R-END-RELAY's tests over an Array of unknown length (`mk`:
+/// its `length` is `[0, 2^32 - 1]`, rule R-LEN).
+const END_RELAY_SRC: &str = "\
+function mk(n: number): number[] { const a = new Array(n); for (let q = 0; q < n; q += 1) a[q] = q; return a; }\n\
+function inc(a: number[]): number { let s = 0; for (let ix = 0; ix < a.length; ix++) s += a[ix]; return s; }\n\
+function add(a: number[]): number { let s = 0; for (let iy = 0; iy < a.length; iy += 1) s += a[iy]; return s; }\n\
+function typed(u: Uint8Array): number { let s = 0; for (let it = 0; it < u.length; it++) s += u[it]; return s; }\n\
+function grow(a: number[]): number { let s = 0; for (let ip = 0; ip < a.length; ip++) { if (ip < 5) a.push(ip); else if (ip === 8) a.pop(); s += 1; } return s; }\n\
+function int32(n: number): number { let s = 0; for (let ib = 0; ib < n; ib++) s = (s + ib) | 0; return s; }\n\
+function skip(a: number[]): number { let s = 0; for (let iw = 0; iw < a.length; iw++) { for (let j = 0; j < 2; j++) iw++; s += 1; } return s; }\n\
+function upto(a: number[]): number { let s = 0; let il = 0; for (il = 0; il <= a.length; il++) s += 1; return s + il; }\n\
+function back(a: number[]): number { let s = 0; for (let ir = 0; ir < a.length; ir++) { if (a[ir] === 7 && s < 9) ir = 0; s += 1; } return s; }\n\
+const k = 9 + (Date.now() % 3);\n\
+console.log(inc(mk(k)), add(mk(k)), typed(new Uint8Array(k)), grow(mk(k)), int32(Date.now() | 0), skip(mk(k)), upto(mk(k)), back(mk(k)));";
+
+#[test]
+fn a_counter_below_a_length_stops_at_the_uint32_maximum() {
+    // Rule R-END-RELAY: `i < a.length` leaves `[0, 2^32 - 2]`, the update
+    // `[0, 2^32 - 1]`. Each counter reaches its length (9..11) at the exit.
+    let r = ranges(END_RELAY_SRC);
+    for x in ["ix", "iy", "it", "ip"] {
+        assert!(within(&r, x, 0, U32_MAX), "{x}: {:?}", r[x]);
+        assert!(covers(&r, x, 0, 16), "{x}: {:?}", r[x]);
+    }
+    // Below an int32 bound the counter is an int32.
+    assert!(within(&r, "ib", 0, i32::MAX as i64), "ib: {:?}", r["ib"]);
+    // Off: the end node widens to the rung at its bound and the update
+    // steps past it.
+    let off = ranges_with(
+        END_RELAY_SRC,
+        &crate::FactsConfig {
+            no_end_relay: true,
+            ..Default::default()
+        },
+    );
+    for x in ["ix", "iy", "it", "ip", "ib"] {
+        let (lo, hi) = r[x].unwrap();
+        assert!(covers(&off, x, lo, hi), "{x}: {:?}", off[x]);
+    }
+    assert!(!within(&off, "ix", 0, U32_MAX), "ix: {:?}", off["ix"]);
+    assert!(!within(&off, "ib", 0, i32::MAX as i64), "ib: {:?}", off["ib"]);
+}
+
+#[test]
+fn a_write_in_the_body_ends_the_end_relay() {
+    // `iw++` in a loop of the body (its reads and the update see the end
+    // node): from index 2^32 - 2 the body gives 2^32 and the update
+    // 2^32 + 1. `il <= a.length` leaves at 2^32. `ir = 0` joins the end;
+    // the counter still leaves at the length.
+    let r = ranges(END_RELAY_SRC);
+    assert!(covers(&r, "iw", 0, U32_MAX + 2), "iw: {:?}", r["iw"]);
+    assert!(covers(&r, "il", 0, U32_MAX + 1), "il: {:?}", r["il"]);
+    assert!(covers(&r, "ir", 0, U32_MAX), "ir: {:?}", r["ir"]);
+    // The negative control keeps the body write out of the end: the update
+    // steps from the clipped start alone and misses 2^32 + 1.
+    let bad = ranges_with(
+        END_RELAY_SRC,
+        &crate::FactsConfig {
+            sabotage: Some("endrelay".to_string()),
+            ..Default::default()
+        },
+    );
+    assert!(!covers(&bad, "iw", 0, U32_MAX + 2), "iw: {:?}", bad["iw"]);
+}
+
+/// `name` has an interval that reaches `range::BIG`: an integer of any
+/// magnitude (what R-KEY-INTEGRAL consumes).
+fn integral(r: &HashMap<String, Option<(i64, i64)>>, name: &str) -> bool {
+    use crate::model::range::BIG;
+    match r.get(name) {
+        Some(Some((lo, hi))) => *lo <= -BIG || *hi >= BIG,
+        Some(None) => false,
+        None => panic!("no binding {name} in {r:?}"),
+    }
+}
+
+/// R-KEY-INTEGRAL rests on this: an interval with a `BIG` bound still says
+/// integer and finite. A binding that can reach an infinity (a doubling
+/// product or sum), a fraction or NaN has no interval at all.
+#[test]
+fn a_big_bound_is_finite_and_integral() {
+    let r = ranges(
+        "function c(): boolean { return Math.random() < 2; }\n\
+         class Cur { len = 0; }\n\
+         function f(cur: Cur, t: number): number {\n\
+           let cursor = cur.len; for (let i = 0; i < t; i++) cursor++; cur.len = cursor;\n\
+           let pm = 1; while (c()) pm *= 2;\n\
+           let pa = 1; while (c()) pa += pa;\n\
+           let pf = 1; for (let i = 0; i < 2000; i++) pf += pf;\n\
+           let ps = 1; for (let i = 0; i < 2000; i++) ps = ps * ps + 1;\n\
+           let pc = cur.len; pc = pc + pc;\n\
+           let pd = cur.len; pd = pd * 3;\n\
+           let pe = cur.len; pe = pe - (0 - pe);\n\
+           let half = cur.len; half = half / 2;\n\
+           let frac = cur.len; if (c()) frac = 1.5;\n\
+           let nan = cur.len; if (c()) nan = NaN;\n\
+           let inf = cur.len; if (c()) inf = Infinity;\n\
+           let ninf = cur.len; if (c()) ninf = -Infinity;\n\
+           let big = cur.len; if (c()) big = 1e300;\n\
+           console.log(pm, pa, pf, ps, pc, pd, pe, half, frac, nan, inf, ninf, big);\n\
+           return cursor;\n\
+         }\n\
+         console.log(f(new Cur(), 3), f(new Cur(), 4));",
+    );
+    assert!(integral(&r, "cursor"), "cursor: {:?}", r["cursor"]);
+    for name in [
+        "pm", "pa", "pf", "ps", "pc", "pd", "pe", "half", "frac", "nan", "inf", "ninf", "big",
+    ] {
+        assert_eq!(r[name], None, "{name} can leave the finite integers");
+    }
+}
+
+/// A `-0` some use can observe never has an interval, also beside a `BIG`
+/// bound. (An unobserved one may keep it, `zero_sign`: an index key reads
+/// `-0` as index 0.)
+#[test]
+fn an_observed_negative_zero_has_no_interval() {
+    let r = ranges(
+        "function c(): boolean { return Math.random() < 2; }\n\
+         class Cur { len = 0; }\n\
+         function f(cur: Cur, t: number): void {\n\
+           const neg = c() ? -3 : -5;\n\
+           let za = cur.len; if (c()) za = neg * 0;\n\
+           let zb = cur.len; if (c()) zb = Math.round(-0.4);\n\
+           let zc = cur.len; if (c()) zc = -0;\n\
+           let zd = cur.len; if (c()) zd = 0 * -1;\n\
+           let ze = cur.len; if (c()) ze = -(t & 0);\n\
+           const zf = neg * 0; const zg = Math.round(-0.4); const zh = -0; const zi = 0 * -1;\n\
+           console.log(za, zb, zc, zd, ze, zf, zg, zh, zi, Object.is(za, -0), 1 / zf);\n\
+         }\n\
+         f(new Cur(), 3); f(new Cur(), 4);",
+    );
+    for name in ["za", "zb", "zc", "zd", "ze", "zf", "zg", "zh", "zi"] {
+        assert_eq!(r[name], None, "{name} can be an observed -0");
+    }
 }

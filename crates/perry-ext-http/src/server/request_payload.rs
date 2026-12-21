@@ -65,6 +65,8 @@ pub(crate) struct ParsedRequest {
     pub(crate) raw_headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
     pub(crate) version: u8,
+    /// The body is still arriving: the connection pushes the rest.
+    pub(crate) body_open: bool,
 }
 /// The body was delivered.
 const DELIVERED: u32 = 1;
@@ -118,6 +120,7 @@ fn materialize(handle: i64, flags: u32) {
         raw_headers: Vec::new(),
         body: Vec::new(),
         version: 1,
+        body_open: false,
     });
     im.data_emitted = flags & DELIVERED != 0;
     im.close_emitted = flags & CLOSED != 0;
@@ -142,6 +145,7 @@ fn native_message(parsed: ParsedRequest) -> IncomingMessage {
         0,
     );
     im.http_version = version_text(parsed.version).to_string();
+    im.body_open = parsed.body_open;
     im
 }
 fn version_text(version: u8) -> &'static str {
@@ -210,7 +214,9 @@ pub(crate) unsafe fn alloc_parsed_request(
         parsed.raw_headers = Vec::new();
         parsed.url = String::new();
         parsed.method = String::new();
-        if class.is_none() && parsed.body.is_empty() {
+        // Only a request whose body was whole, and empty, at its head is
+        // lean: a body still arriving needs the native state it is fed through.
+        if class.is_none() && parsed.body.is_empty() && !parsed.body_open {
             let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
                 TAG_UNDEFINED,
             )));
@@ -338,25 +344,47 @@ fn truthy(v: f64) -> bool {
 }
 /// The body as node's parser delivers it once the handler has run
 /// (`parserOnBody` then `parserOnMessageComplete`): `push(body)` when there
-/// is one, `complete = true`, `push(null)`.
+/// is one, `complete = true`, `push(null)`. A body still arriving is pushed
+/// by its connection instead ([`push_body`]).
 pub(crate) fn deliver_body(handle: i64) {
-    let roots = TransientRootScope::enter();
-    let owner = roots.root_nanbox(value(handle));
     // Once per request (`data_emitted` latches the delivery).
     let latched = latch(handle, DELIVERED);
     if latched == Some(false) {
         return;
     }
-    let body = match latched.map_or_else(|| unsafe { state(handle) }, |_| None) {
-        None if latched.is_some() => Vec::new(),
+    // A lean request's body was complete, and empty, at dispatch.
+    let (body, open) = match latched.map_or_else(|| unsafe { state(handle) }, |_| None) {
+        None if latched.is_some() => (Vec::new(), false),
         Some(im) if !im.data_emitted => {
             im.data_emitted = true;
-            std::mem::take(&mut im.body_bytes)
+            (std::mem::take(&mut im.body_bytes), im.body_open)
         }
         _ => return,
     };
-    if !body.is_empty() {
-        let buf = perry_ffi::alloc_buffer(&body);
+    if open {
+        let roots = TransientRootScope::enter();
+        let owner = roots.root_nanbox(value(handle));
+        let socket = roots.root_nanbox(unsafe { perry_ffi::runtime_get(owner.get(), b"socket") });
+        super::turnloop_serve::flush_body_of(socket.get(), owner.get());
+        return;
+    }
+    push_body(handle, &body, true);
+}
+/// Whether the request `handle` may receive pushed body bytes: it was
+/// dispatched and [`deliver_body`] ran.
+pub(crate) fn takes_body(handle: i64) -> bool {
+    is_request(handle) && unsafe { state(handle) }.is_some_and(|im| im.data_emitted)
+}
+/// node's `parserOnBody` / `parserOnMessageComplete` on a heap request:
+/// `push(bytes)` when there are any, then on `end` `complete = true` and
+/// `push(null)`. Returns whether the stream wants more (its buffer is below
+/// the high-water mark once the microtasks the push queued have run), which
+/// is node's `readStop` decision.
+pub(crate) fn push_body(handle: i64, bytes: &[u8], end: bool) -> bool {
+    let roots = TransientRootScope::enter();
+    let owner = roots.root_nanbox(value(handle));
+    if !bytes.is_empty() {
+        let buf = perry_ffi::alloc_buffer(bytes);
         let chunk = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(buf as usize as *mut u8).bits(),
         ));
@@ -367,14 +395,25 @@ pub(crate) fn deliver_body(handle: i64) {
         // -> `_read`) runs on the buffered body before the message completes.
         unsafe { super::types::js_promise_run_microtasks() };
     }
-    unsafe {
-        js_node_http_incoming_message_set_complete(owner.get());
-        perry_ffi::runtime_call(
-            owner.get(),
-            b"push",
-            &[f64::from_bits(perry_ffi::JsValue::NULL.bits())],
-        );
+    if end {
+        unsafe {
+            js_node_http_incoming_message_set_complete(owner.get());
+            perry_ffi::runtime_call(
+                owner.get(),
+                b"push",
+                &[f64::from_bits(perry_ffi::JsValue::NULL.bits())],
+            );
+        }
+        return true;
     }
+    // A destroyed request discards what it is pushed; reading on drains the
+    // connection rather than stalling it.
+    if truthy(unsafe { perry_ffi::runtime_get(owner.get(), b"destroyed") }) {
+        return true;
+    }
+    let length = unsafe { perry_ffi::runtime_get(owner.get(), b"readableLength") };
+    let limit = unsafe { perry_ffi::runtime_get(owner.get(), b"readableHighWaterMark") };
+    !(length >= limit)
 }
 /// The exchange is over (node's `resOnFinish` / `abortIncoming`): the signal
 /// aborts. The unread body was dumped by the response's finish
