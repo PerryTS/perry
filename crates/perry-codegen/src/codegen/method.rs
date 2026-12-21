@@ -741,6 +741,9 @@ pub(super) fn compile_method(
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
             &method.body,
             &method.params,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
         ),
         const_string_locals: std::collections::HashMap::new(),
         const_number_locals: std::collections::HashMap::new(),

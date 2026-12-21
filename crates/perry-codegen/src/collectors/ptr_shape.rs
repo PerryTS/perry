@@ -529,6 +529,7 @@ fn collect_shape_proven_ptr_locals_impl(
         // empty here or the two would be mutually recursive.
         &HashSet::new(),
         &HashSet::new(),
+        module_dispatch.globals_written_by_functions(module_globals),
     );
     // A spec entry has validated these parameters before entering this body.
     // Unlike a TypeScript annotation, that is runtime evidence, so derived
