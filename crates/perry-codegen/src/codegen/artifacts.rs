@@ -1168,6 +1168,7 @@ pub(super) fn emit_module_artifacts(
 
     crate::expr::class_first_evaluation::emit_flag_globals(
         llmod,
+        module_prefix,
         &super::fresh_class_templates::shared_first_templates(hir),
     );
 
