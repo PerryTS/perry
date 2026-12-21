@@ -88,7 +88,7 @@ pub fn function_wrapper(prefix: &str, name: &str) -> String {
 
 pub fn class_first_evaluation(prefix: &str, template: &str) -> String {
     format!(
-        "@perry_class_first_eval_{prefix}__{}",
+        "@perry_class_first_eval.{prefix}__{}",
         encode_identifier(template)
     )
 }
@@ -152,6 +152,10 @@ mod tests {
             class_first_evaluation(&module_prefix("a.js"), "h"),
             class_first_evaluation(&module_prefix("b.js"), "h")
         );
+        // The `.` keeps the flag off every constructor of an ASCII module.
+        let prefix = module_prefix("perry_class_first_eval.a.ts");
+        let flag = class_first_evaluation(&module_prefix("a.ts"), "C_constructor");
+        assert_ne!(&flag[1..], constructor(&prefix, "C"));
     }
 
     #[test]

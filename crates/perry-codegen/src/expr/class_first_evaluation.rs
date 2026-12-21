@@ -7,7 +7,7 @@
 //! later evaluations each create a fresh class object, as node does.
 //!
 //! The first evaluation is a fact of the template: one module-private word per
-//! template, `@perry_class_first_eval_<prefix>__<template>`, defined once per module
+//! template, `@perry_class_first_eval.<prefix>__<template>`, defined once per module
 //! ([`emit_flag_globals`]), holds the NaN-boxed shared class once the first
 //! evaluation handed it out and 0 before. An evaluation loads it, compares it
 //! with 0 and branches; a guarded static form (`ClassIsFirstEvaluation`)
