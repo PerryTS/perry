@@ -267,25 +267,17 @@ fn shape(env: &dyn Env, e: &Expr) -> Shape {
     if let Some(f) = env.opaque(e) {
         return Shape::of(Some(f));
     }
+    if let Some((signed, bits, value)) = as_n(e) {
+        if !env.value_only() && !shape(env, value).wraps {
+            return Shape::NONE;
+        }
+        return Shape::of(match (signed, bits) {
+            (_, 0) => Fit::new(0, 0),
+            (false, n) => Fit::new(0, (1i128 << n) - 1),
+            (true, n) => Fit::new(-(1i128 << (n - 1)), (1i128 << (n - 1)) - 1),
+        });
+    }
     match e {
-        Expr::BigInt(raw) => Shape::of(literal(raw).and_then(|v| Fit::new(v, v))),
-        Expr::LocalGet(id) => Shape::of(env.local(*id)),
-        Expr::BigIntCoerce(arg) => {
-            Shape::of(int_number(env, arg).and_then(|(lo, hi)| Fit::new(lo.into(), hi.into())))
-        }
-        Expr::NativeMethodCall { .. } => {
-            let Some((signed, bits, value)) = as_n(e) else {
-                return Shape::NONE;
-            };
-            if !env.value_only() && !shape(env, value).wraps {
-                return Shape::NONE;
-            }
-            Shape::of(match (signed, bits) {
-                (_, 0) => Fit::new(0, 0),
-                (false, n) => Fit::new(0, (1i128 << n) - 1),
-                (true, n) => Fit::new(-(1i128 << (n - 1)), (1i128 << (n - 1)) - 1),
-            })
-        }
         Expr::Unary {
             op: op @ (UnaryOp::Neg | UnaryOp::BitNot),
             operand,
@@ -308,7 +300,20 @@ fn shape(env: &dyn Env, e: &Expr) -> Shape {
         Expr::Binary {
             op, left, right, ..
         } => binary_shape(env, *op, left, right),
-        _ => Shape::NONE,
+        _ => Shape::of(leaf(env, e)),
+    }
+}
+
+/// The interval of an operand-free value: a literal, a 64-bit local or
+/// `BigInt` of an integral Number. Any other expression is unproven.
+pub(crate) fn leaf(env: &dyn Env, e: &Expr) -> Option<Fit> {
+    match e {
+        Expr::BigInt(raw) => literal(raw).and_then(|v| Fit::new(v, v)),
+        Expr::LocalGet(id) => env.local(*id),
+        Expr::BigIntCoerce(arg) => {
+            int_number(env, arg).and_then(|(lo, hi)| Fit::new(lo.into(), hi.into()))
+        }
+        _ => None,
     }
 }
 
