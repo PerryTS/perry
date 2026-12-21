@@ -356,27 +356,77 @@ fn previous_value(kind: u8, bits: u64) -> f64 {
     }
 }
 
+/// The all-Number case of [`atomic_op`]: the operands convert without user
+/// code, so the extent check and the instruction need one resolution of the
+/// view inside a single `no_gc` scope.
+fn atomic_op_numbers(view: &AtomicView, index: f64, op: Op, a: f64, b: f64) -> f64 {
+    let kind = view.kind();
+    let (mut x, mut y) = (NO_OPERAND, NO_OPERAND);
+    if op != Op::Load {
+        x = coerce_operand(false, a);
+    }
+    if op == Op::CompareExchange {
+        y = coerce_operand(false, b);
+    }
+    revalidate_native_view(view.value());
+    let size = elem_size_for_kind(kind);
+    let previous =
+        match atomics_cell::apply_number_index(view.value(), index, size, op, x.bits, y.bits) {
+            Ok(previous) => previous,
+            Err(Fail::Detached) => throw_type_error(DETACHED),
+            Err(Fail::BadIndex | Fail::Range | Fail::Misaligned) => {
+                throw_range_error(b"Invalid atomic access index")
+            }
+        };
+    if op == Op::Store {
+        return x.value;
+    }
+    previous_value(kind, previous)
+}
+
 /// Every integer Atomics operation. Order follows the spec: validate the
 /// view and the index, coerce the operands (user code that may detach, resize
 /// or move the buffer), then resolve the element again from the rooted view
 /// and run the atomic instruction with nothing in between. `view`, `a` and
-/// `b` are rooted across the coercions that can run user code.
+/// `b` are rooted across the coercions that can run user code; when the
+/// index and every operand are already Numbers no coercion runs user code or
+/// allocates, so nothing needs a root.
 fn atomic_op(view: f64, index: f64, op: Op, a: f64, b: f64) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let view_root = scope.root_nanbox_f64(view);
-    let a_root = scope.root_nanbox_f64(a);
-    let b_root = scope.root_nanbox_f64(b);
+    let is_number = |v: f64| JSValue::from_bits(v.to_bits()).is_number();
+    let plain = is_number(index)
+        && (op == Op::Load || (is_number(a) && (op != Op::CompareExchange || is_number(b))));
+    let scope = (!plain).then(crate::gc::RuntimeHandleScope::new);
+    let roots = scope.as_ref().map(|scope| {
+        [
+            scope.root_nanbox_f64(view),
+            scope.root_nanbox_f64(a),
+            scope.root_nanbox_f64(b),
+        ]
+    });
+    let reread = |slot: usize, original: f64| {
+        roots
+            .as_ref()
+            .map_or(original, |roots| roots[slot].get_nanbox_f64())
+    };
+    if plain {
+        let checked = atomics_view_arg(view);
+        // A BigInt view's operand conversion throws, and that must follow the
+        // index check; the general path below keeps that order.
+        if !checked.is_bigint() || op == Op::Load {
+            return atomic_op_numbers(&checked, index, op, a, b);
+        }
+    }
     let (checked, idx) = slot(view, index);
     let kind = checked.kind();
     let bigint = checked.is_bigint();
     let (mut x, mut y) = (NO_OPERAND, NO_OPERAND);
     if op != Op::Load {
-        x = coerce_operand(bigint, a_root.get_nanbox_f64());
+        x = coerce_operand(bigint, reread(1, a));
     }
     if op == Op::CompareExchange {
-        y = coerce_operand(bigint, b_root.get_nanbox_f64());
+        y = coerce_operand(bigint, reread(2, b));
     }
-    let view = view_root.get_nanbox_f64();
+    let view = reread(0, view);
     revalidate_native_view(view);
     let size = elem_size_for_kind(kind);
     let previous = match atomics_cell::apply(view, idx as usize, size, op, x.bits, y.bits) {
@@ -384,7 +434,7 @@ fn atomic_op(view: f64, index: f64, op: Op, a: f64, b: f64) -> f64 {
         // V8 reports an element that a coercion shrank away as a TypeError,
         // like a detach, where ECMA-262 RevalidateAtomicAccess says RangeError.
         Err(Fail::Detached | Fail::Range) => throw_type_error(DETACHED),
-        Err(Fail::Misaligned) => throw_range_error(b"Invalid atomic access index"),
+        Err(Fail::Misaligned | Fail::BadIndex) => throw_range_error(b"Invalid atomic access index"),
     };
     if op == Op::Store {
         return x.value;
