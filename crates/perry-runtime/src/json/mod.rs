@@ -42,6 +42,14 @@ pub(crate) mod simd;
 mod stringify;
 mod stringify_api;
 mod stringify_buffer;
+mod stringify_calls;
+#[cfg(any(test, target_os = "wasi"))]
+pub(crate) use stringify_calls::stringify_calls_restore_depth;
+pub(crate) use stringify_calls::{
+    stringify_calls_check_marks, stringify_calls_unwind_to, stringify_enter, stringify_exit,
+};
+#[cfg(test)]
+pub(crate) use stringify_calls::{stringify_calls_depth, test_push_catch_stringify};
 mod stringify_copy;
 mod stringify_data_record;
 mod stringify_escaped_output;
@@ -207,13 +215,6 @@ thread_local! {
     /// pages.
     pub(crate) static PARSE_SHAPE_CACHE: RefCell<Vec<ParseShapeCacheEntry>> =
         const { RefCell::new(Vec::new()) };
-
-    /// Reentrancy depth counter for JSON.stringify (issue #67). 0 means
-    /// no call in progress; ≥1 means a reentrant (toJSON callback) path.
-    /// Used to skip the shape_cache save/restore dance for the common
-    /// non-reentrant case — a plain `clear_shape_cache` at the outermost
-    /// call's exit handles correctness without a Vec alloc/swap.
-    pub(crate) static STRINGIFY_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 
     /// One-shot guard so `toJSON` is applied at most once per value (#321 /
     /// ECMA-262 §25.5.2.2). `SerializeJSONProperty` calls `value.toJSON(key)`

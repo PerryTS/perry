@@ -582,9 +582,7 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
         if filter_non_enum && f < keys_len {
-            if let Some(gv) =
-                crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64())
-            {
+            if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
                 field_val = gv;
             }
         }
@@ -846,11 +844,7 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
 
     // Non-reentrant fast path (issue #67): same depth-counter trick as
     // js_json_stringify — skip shape_cache save for the outermost call.
-    let prior_depth = STRINGIFY_DEPTH.with(|d| {
-        let c = d.get();
-        d.set(c + 1);
-        c
-    });
+    let prior_depth = stringify_enter();
     // Defensive: clear the one-shot `toJSON` suppression guard at the outermost
     // entry so a throw during a prior stringify can't leak it across calls.
     if prior_depth == 0 {
@@ -891,7 +885,7 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
         Some(s) => restore_shape_cache(s),
         None => clear_shape_cache(),
     }
-    STRINGIFY_DEPTH.with(|d| d.set(d.get() - 1));
+    stringify_exit();
     result
 }
 
@@ -1211,12 +1205,10 @@ pub(crate) unsafe fn stringify_object_pretty(
     let hide_private =
         crate::object::field_get_set::own_keys_may_hide(ptr as *const crate::ObjectHeader);
 
-    // Collect non-undefined, non-closure fields. The values stay rooted: the
-    // emit below serializes one member after another, and each member's
-    // `toJSON` lookup and walk can run user code that collects.
-    let entries_scope = crate::gc::RuntimeHandleScope::new();
-    let mut entry_values = crate::gc::RootedValues::new(&entries_scope);
-    let mut entries: Vec<Vec<u8>> = Vec::new();
+    // SerializeJSONObject: each member's getter, `toJSON` and walk run before
+    // the next member's getter, as user code can observe the order.
+    let inner_indent_count = depth + 1;
+    let mut first = true;
     // OrdinaryOwnPropertyKeys order: array indices ascending, then strings.
     let key_order = crate::object::ecma_own_key_order(keys_view);
     for j in 0..actual_fields {
@@ -1287,14 +1279,24 @@ pub(crate) unsafe fn stringify_object_pretty(
         };
         // Own accessor properties: serialize the getter's return value.
         if filter_non_enum && f < keys_len {
-            if let Some(gv) =
-                crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64())
-            {
+            if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
                 field_val = gv;
             }
         }
+        if field_val.to_bits() == TAG_UNDEFINED || is_closure_value(field_val.to_bits()) {
+            continue;
+        }
+        // SerializeJSONProperty step 2 runs here, before the key is written:
+        // a member whose `toJSON(key)` result has no JSON text is omitted.
+        set_to_json_key_value(key_h.get_nanbox_f64());
+        let field_val = match apply_to_json_lookup(field_val) {
+            ToJson::Called(v) | ToJson::Absent(v) => v,
+        };
         let field_bits = field_val.to_bits();
-        if field_bits == TAG_UNDEFINED || is_closure_value(field_bits) {
+        if field_bits == TAG_UNDEFINED
+            || is_closure_value(field_bits)
+            || super::stringify::is_symbol_value(field_bits)
+        {
             continue;
         }
         let key_name: Vec<u8> = if f < keys_len {
@@ -1312,44 +1314,38 @@ pub(crate) unsafe fn stringify_object_pretty(
         } else {
             format!("field{}", f).into_bytes()
         };
-        // The per-member scope ends before the next push into the older
-        // `entry_values` scope (scopes are strictly nested).
-        drop(key_h);
-        drop(member_scope);
-        entries.push(key_name);
-        entry_values.push(field_val);
-    }
-
-    if entries.is_empty() {
-        buf.push_str("{}");
-        STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
-        return;
-    }
-
-    buf.push_str("{\n");
-    let inner_indent_count = depth + 1;
-    for (i, key_name) in entries.iter().enumerate() {
+        let field_h = member_scope.root_nanbox_f64(field_val);
+        buf.push_str(if first { "{\n" } else { ",\n" });
+        first = false;
         for _ in 0..inner_indent_count {
             buf.push_str(indent);
         }
         // Escape the key, not a raw `push_str` — see the compact path's
         // matching fix (test262 JSON/stringify/value-string-escape-ascii).
-        write_escaped_wtf8_bytes(buf, key_name, false);
+        write_escaped_wtf8_bytes(buf, &key_name, false);
         buf.push_str(": ");
-        // SerializeJSONProperty(key, holder): a member's `toJSON` receives
-        // its own key, as in the compact walk.
-        set_to_json_key_str(&String::from_utf8_lossy(key_name));
-        let field_val = entry_values.get(i);
-        stringify_value_pretty(field_val, TYPE_UNKNOWN, buf, indent, inner_indent_count);
-        if i + 1 < entries.len() {
-            buf.push(',');
-        }
+        // The member's `toJSON` already ran: its result is serialized without
+        // probing again (`arm_to_json_result_guard`).
+        arm_to_json_result_guard(field_h.get_nanbox_f64());
+        stringify_value_pretty(
+            field_h.get_nanbox_f64(),
+            TYPE_UNKNOWN,
+            buf,
+            indent,
+            inner_indent_count,
+        );
+        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    }
+
+    if first {
+        buf.push_str("{}");
+    } else {
         buf.push('\n');
+        for _ in 0..depth {
+            buf.push_str(indent);
+        }
+        buf.push('}');
     }
-    for _ in 0..depth {
-        buf.push_str(indent);
-    }
-    buf.push('}');
     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
 }
 
@@ -1458,6 +1454,9 @@ pub(crate) unsafe fn stringify_array_pretty(
     depth: usize,
 ) {
     check_stringify_nesting_depth(depth);
+    // This walk never probes the array's own `toJSON`: a guard armed for it
+    // would suppress the first element's instead.
+    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
     // #7269: resolve GC_FLAG_FORWARDED array-growth stubs before any header
     // read. `ptr_is_tracked_heap_object` below only confirms the address is a
     // live tracked allocation — a forwarded stub still passes that check
@@ -1767,16 +1766,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
 
     // Non-reentrant fast path (issue #67): same depth-counter trick as
     // js_json_stringify — skip shape_cache save for the outermost call.
-    // Skip the pre-call STRINGIFY_STACK clear: the exit path below always
-    // clears it on normal return, and the deep-recursion check at depth
-    // > MAX_FAST_DEPTH is robust to leftover entries from a prior panic
-    // (a stale ptr that happens to match is a false-positive TypeError,
-    // which is a defensible degradation for pathological reentrant cases).
-    let prior_depth = STRINGIFY_DEPTH.with(|d| {
-        let c = d.get();
-        d.set(c + 1);
-        c
-    });
+    let prior_depth = stringify_enter();
     // Defensive: clear the one-shot `toJSON` suppression guard at the outermost
     // entry so a throw during a prior stringify can't leak it across calls.
     if prior_depth == 0 {
@@ -1814,13 +1804,12 @@ pub unsafe extern "C" fn js_json_stringify_full(
         let value_after_to_json =
             root_scope.root_nanbox_f64(apply_to_json(value_root.get_nanbox_f64()));
         if !property_list::serializable_member(value_after_to_json.get_nanbox_f64()) {
-            STRINGIFY_STACK.with(|s| s.borrow_mut().clear());
             restore_stringify_buf(buf);
             match saved_cache {
                 Some(s) => restore_shape_cache(s),
                 None => clear_shape_cache(),
             }
-            STRINGIFY_DEPTH.with(|d| d.set(d.get() - 1));
+            stringify_exit();
             return TAG_UNDEFINED as i64;
         }
         stringify_value_with_array_replacer(
@@ -1861,15 +1850,14 @@ pub unsafe extern "C" fn js_json_stringify_full(
             || is_closure_value(replaced_bits)
             || is_symbol_value(replaced_bits)
         {
-            STRINGIFY_STACK.with(|s| s.borrow_mut().clear());
-            // Restore shape cache and decrement depth before early return
-            // (we already incremented STRINGIFY_DEPTH and took the cache).
+            // Restore shape cache and leave the call before early return
+            // (we already entered it and took the cache).
             restore_stringify_buf(buf);
             match saved_cache {
                 Some(s) => restore_shape_cache(s),
                 None => clear_shape_cache(),
             }
-            STRINGIFY_DEPTH.with(|d| d.set(d.get() - 1));
+            stringify_exit();
             return TAG_UNDEFINED as i64;
         }
         // Serialize the root: scalars inline, pointers via the GC-tag dispatch
@@ -1917,13 +1905,12 @@ pub unsafe extern "C" fn js_json_stringify_full(
             || is_closure_value(after_bits)
             || is_symbol_value(after_bits)
         {
-            STRINGIFY_STACK.with(|s| s.borrow_mut().clear());
             restore_stringify_buf(buf);
             match saved_cache {
                 Some(s) => restore_shape_cache(s),
                 None => clear_shape_cache(),
             }
-            STRINGIFY_DEPTH.with(|d| d.set(d.get() - 1));
+            stringify_exit();
             return TAG_UNDEFINED as i64;
         }
         // Only arm suppression when `toJSON` actually substituted a
@@ -1962,19 +1949,6 @@ pub unsafe extern "C" fn js_json_stringify_full(
         SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
     }
 
-    // Only touch STRINGIFY_STACK if we actually pushed to it (depth >
-    // MAX_FAST_DEPTH was hit). The `borrow` path avoids the borrow_mut
-    // cost on the common empty-stack case. Unpopped entries only exist
-    // after a panic mid-traversal; see the entry-side comment for the
-    // correctness argument.
-    STRINGIFY_STACK.with(|s| {
-        let stack = s.borrow();
-        if !stack.is_empty() {
-            drop(stack);
-            s.borrow_mut().clear();
-        }
-    });
-
     let result = super::stringify_small::inline_ascii_output(buf.as_bytes()).unwrap_or_else(|| {
         JSValue::string_ptr(json_string_from_native_output_bytes(buf.as_bytes()))
     });
@@ -1983,7 +1957,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
         Some(s) => restore_shape_cache(s),
         None => clear_shape_cache(),
     }
-    STRINGIFY_DEPTH.with(|d| d.set(d.get() - 1));
+    stringify_exit();
     result.bits() as i64
 }
 
