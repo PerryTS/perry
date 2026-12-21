@@ -1,0 +1,1 @@
+- Fixed: with whole-program facts on, a static method replaced by an assignment right after its class (`A.m = f`), or by a static field of the same name, was still called with its old body.
