@@ -1,0 +1,1 @@
+`crypto.getHashes()` lists only digests `createHash` accepts: `createHash` and `createHmac` take the `RSA-MD5` … `RSA-SHA512` aliases of the plain digests, `ripemd160` and `RSA-RIPEMD160` are no longer listed, and `crypto.getCurves()` no longer lists `X25519` and `X448`, which Node reaches through `generateKeyPair` rather than ECDH.

@@ -171,19 +171,19 @@ pub(super) unsafe fn new_hash_state_or_throw(
         .unwrap_or("")
         .to_ascii_lowercase();
     let state = match alg.as_str() {
-        "sha1" | "sha-1" => HashState::Sha1(Sha1::new()),
-        "sha224" | "sha-224" => HashState::Sha224(Sha224::new()),
-        "sha256" | "sha-256" => HashState::Sha256(Sha256::new()),
-        "sha384" | "sha-384" => HashState::Sha2Wide(super::wide_digest::Context::new(
-            super::wide_digest::Algorithm::Sha384,
-        )),
-        "sha512" | "sha-512" => HashState::Sha2Wide(super::wide_digest::Context::new(
-            super::wide_digest::Algorithm::Sha512,
-        )),
+        "sha1" | "sha-1" | "rsa-sha1" => HashState::Sha1(Sha1::new()),
+        "sha224" | "sha-224" | "rsa-sha224" => HashState::Sha224(Sha224::new()),
+        "sha256" | "sha-256" | "rsa-sha256" => HashState::Sha256(Sha256::new()),
+        "sha384" | "sha-384" | "rsa-sha384" => HashState::Sha2Wide(
+            super::wide_digest::Context::new(super::wide_digest::Algorithm::Sha384),
+        ),
+        "sha512" | "sha-512" | "rsa-sha512" => HashState::Sha2Wide(
+            super::wide_digest::Context::new(super::wide_digest::Algorithm::Sha512),
+        ),
         "sha512-256" | "sha512_256" | "sha-512-256" => HashState::Sha512_256(Sha512_256::new()),
         "shake128" | "shake-128" => HashState::Shake128(Shake128::default()),
         "shake256" | "shake-256" => HashState::Shake256(Shake256::default()),
-        "md5" => HashState::Md5(Md5::new()),
+        "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
         _ => throw_plain_error("Digest method not supported"),
     };
     let output_len = object_field_bits(options_bits.to_bits(), b"outputLength")
@@ -278,33 +278,31 @@ unsafe fn new_hmac_state(alg_ptr: i64, key_ptr: i64) -> Option<HmacState> {
         .to_ascii_lowercase();
     let key = secret_bytes_from_ptr(key_ptr);
     let state = match alg.as_str() {
-        "sha1" | "sha-1" => match hmac::Hmac::<Sha1>::new_from_slice(&key) {
+        "sha1" | "sha-1" | "rsa-sha1" => match hmac::Hmac::<Sha1>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha1(m),
             Err(_) => return None,
         },
-        "sha224" | "sha-224" => match hmac::Hmac::<Sha224>::new_from_slice(&key) {
+        "sha224" | "sha-224" | "rsa-sha224" => match hmac::Hmac::<Sha224>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha224(m),
             Err(_) => return None,
         },
-        "sha256" | "sha-256" => match hmac::Hmac::<Sha256>::new_from_slice(&key) {
+        "sha256" | "sha-256" | "rsa-sha256" => match hmac::Hmac::<Sha256>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha256(m),
             Err(_) => return None,
         },
-        "sha384" | "sha-384" => HmacState::Sha2Wide(super::wide_digest::HmacContext::new(
-            super::wide_digest::Algorithm::Sha384,
-            &key,
-        )),
-        "sha512" | "sha-512" => HmacState::Sha2Wide(super::wide_digest::HmacContext::new(
-            super::wide_digest::Algorithm::Sha512,
-            &key,
-        )),
+        "sha384" | "sha-384" | "rsa-sha384" => HmacState::Sha2Wide(
+            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha384, &key),
+        ),
+        "sha512" | "sha-512" | "rsa-sha512" => HmacState::Sha2Wide(
+            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha512, &key),
+        ),
         "sha512-256" | "sha512_256" | "sha-512-256" => {
             match hmac::Hmac::<Sha512_256>::new_from_slice(&key) {
                 Ok(m) => HmacState::Sha512_256(m),
                 Err(_) => return None,
             }
         }
-        "md5" => match hmac::Hmac::<Md5>::new_from_slice(&key) {
+        "md5" | "rsa-md5" => match hmac::Hmac::<Md5>::new_from_slice(&key) {
             Ok(m) => HmacState::Md5(m),
             Err(_) => return None,
         },
