@@ -323,6 +323,11 @@ def main():
         # int32 (R-EXACT-SUM): one converted operand, and two.
         ("zero-sign-exact-negative", "zerosign-nz", "zero sign"),
         ("zero-sign-exact-sum-negative", "zerosign-nz", "zero sign"),
+        # A `Math.min`/`max` nested in an integer chain, whose operands no
+        # `lower_expr` tests: past int32, below a compare, and in int32.
+        ("zero-sign-sel-exact-negative", "zerosign", "zero sign"),
+        ("zero-sign-sel-sum-negative", "zerosign", "zero sign"),
+        ("zero-sign-sel-i32-negative", "zerosign", "zero sign"),
         ("birth-image-negative", "birthimage", "birth image"),
         ("string-call-negative", "stringcall", "call kinds"),
         ("loop-trip-negative", "looptrip", "loop trip bound"),

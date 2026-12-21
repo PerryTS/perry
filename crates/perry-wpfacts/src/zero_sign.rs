@@ -164,6 +164,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
             // The dividend's sign is the result's; a zero divisor is NaN
             // either way.
             RangeOp::Mod if right => Use::Absorb,
+            RangeOp::Min | RangeOp::Max if m.zero_sign_sabotage => Use::Absorb,
             RangeOp::Mod | RangeOp::Sign | RangeOp::Min | RangeOp::Max => Use::Observe,
             RangeOp::Abs
             | RangeOp::BitAnd

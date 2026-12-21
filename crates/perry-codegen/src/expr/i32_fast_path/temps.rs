@@ -117,6 +117,9 @@ pub(super) fn lower_selection(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<St
             )))
         }
         Expr::MathMin(args) | Expr::MathMax(args) if !args.is_empty() => {
+            // `lower_expr` tests the operands of a selection it lowers; one
+            // nested in an integer chain is lowered here.
+            crate::verify_facts::zero_sign::witness(ctx, e);
             let f = if matches!(e, Expr::MathMin(_)) {
                 "llvm.smin.i32"
             } else {

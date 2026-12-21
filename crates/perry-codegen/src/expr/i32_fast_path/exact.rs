@@ -304,6 +304,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
             let (Expr::MathMin(args) | Expr::MathMax(args)) = e else {
                 anyhow::bail!("exact_sum: not a selection");
             };
+            // `lower_expr` tests the operands of a selection it lowers; a
+            // nested one is lowered here.
+            crate::verify_facts::zero_sign::witness(ctx, e);
             let f = if matches!(e, Expr::MathMin(_)) {
                 "smin"
             } else {
