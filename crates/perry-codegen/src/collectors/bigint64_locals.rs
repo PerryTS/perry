@@ -86,8 +86,10 @@ impl Fit {
 pub(crate) trait Env {
     /// The interval of local `id` when it lives in a 64-bit slot.
     fn local(&self, id: u32) -> Option<Fit>;
-    /// The local is an int32 Number at every read (`integer_locals`).
-    fn int32_local(&self, id: u32) -> bool;
+    /// The interval of local `id` when it holds an integer Number at every
+    /// read (`integer_locals`, or the whole-program interval of
+    /// [`program_int_range`]).
+    fn int_local(&self, id: u32) -> Option<(i64, i64)>;
     /// The proof is about values only, not about a native lowering: the
     /// admission's environment. `BigInt.asUintN(n, x)` is in `[0, 2^n)`
     /// whatever `x` is (ToBigInt throws for a non-BigInt), while the lowering
@@ -186,7 +188,7 @@ pub(crate) fn int_number(env: &dyn Env, e: &Expr) -> Option<(i64, i64)> {
         return (-SAFE..=SAFE).contains(&n).then_some((n, n));
     }
     match e {
-        Expr::LocalGet(id) if env.int32_local(*id) => Some(I32),
+        Expr::LocalGet(id) => env.int_local(*id),
         // A Number operand makes the operator ToInt32 / ToUint32 both sides,
         // or throw on a BigInt: the value is an int32 Number.
         Expr::Binary {
@@ -416,6 +418,7 @@ fn binary_shape(env: &dyn Env, op: BinaryOp, left: &Expr, right: &Expr) -> Shape
 struct Admission<'a> {
     fits: &'a HashMap<u32, Fit>,
     int32: &'a HashSet<u32>,
+    program: Option<&'a crate::codegen::ElisionFacts>,
     arrays: &'a HashMap<u32, Fit>,
 }
 
@@ -423,8 +426,11 @@ impl Env for Admission<'_> {
     fn local(&self, id: u32) -> Option<Fit> {
         self.fits.get(&id).copied()
     }
-    fn int32_local(&self, id: u32) -> bool {
-        self.int32.contains(&id)
+    fn int_local(&self, id: u32) -> Option<(i64, i64)> {
+        if self.int32.contains(&id) {
+            return Some((i32::MIN.into(), i32::MAX.into()));
+        }
+        program_int_range(self.program?, id)
     }
     fn value_only(&self) -> bool {
         true
@@ -437,12 +443,40 @@ impl Env for Admission<'_> {
     }
 }
 
+/// The whole-program interval of binding `id` when every value it holds is
+/// an integer Number: an int32 input (`int32_ranges`) or a binding the facts
+/// give `I64` (`int64_ranges`, inside ±(2^53 - 1)).
+pub(crate) fn program_int_range(
+    facts: &crate::codegen::ElisionFacts,
+    id: u32,
+) -> Option<(i64, i64)> {
+    if !crate::codegen::facts_rep::enabled() {
+        return None;
+    }
+    if facts.int32_inputs.contains(&id) {
+        return Some(
+            facts
+                .int32_ranges
+                .get(&id)
+                .copied()
+                .unwrap_or((i32::MIN.into(), i32::MAX.into())),
+        );
+    }
+    if facts.local_reps.get(&id) != Some(&crate::codegen::FactsRep::I64) {
+        return None;
+    }
+    let &(lo, hi) = facts.int64_ranges.get(&id)?;
+    (lo <= hi && lo >= -SAFE && hi <= SAFE).then_some((lo, hi))
+}
+
 /// The locals of a body that hold only BigInts of one 64-bit carrier, with
-/// the carrier's interval (`Fit::U63`, `Fit::U64` or `Fit::I64`).
+/// the carrier's interval (`Fit::U63`, `Fit::U64` or `Fit::I64`). `program`
+/// adds the whole-program integer intervals of the body's Number bindings.
 pub(crate) fn collect(
     stmts: &[Stmt],
     params: &[perry_hir::Param],
     int32_locals: &HashSet<u32>,
+    program: Option<&crate::codegen::ElisionFacts>,
 ) -> HashMap<u32, Fit> {
     let mut writes: HashMap<u32, Vec<&Expr>> = HashMap::new();
     let mut barred: HashSet<u32> = params.iter().map(|p| p.id).collect();
@@ -474,6 +508,7 @@ pub(crate) fn collect(
         let env = Admission {
             fits: &fits,
             int32: int32_locals,
+            program,
             arrays: &arrays,
         };
         let mut next: HashMap<u32, Fit> = HashMap::new();
@@ -597,8 +632,8 @@ mod tests {
         fn local(&self, _: u32) -> Option<Fit> {
             None
         }
-        fn int32_local(&self, _: u32) -> bool {
-            false
+        fn int_local(&self, _: u32) -> Option<(i64, i64)> {
+            None
         }
         fn elements(&self, _: &Expr) -> Option<Fit> {
             None
@@ -691,8 +726,8 @@ mod tests {
         fn local(&self, _: u32) -> Option<Fit> {
             None
         }
-        fn int32_local(&self, _: u32) -> bool {
-            false
+        fn int_local(&self, _: u32) -> Option<(i64, i64)> {
+            None
         }
         fn elements(&self, object: &Expr) -> Option<Fit> {
             matches!(object, Expr::LocalGet(9)).then_some(Fit::U64)
@@ -762,7 +797,7 @@ mod tests {
             Stmt::Expr(Expr::LocalSet(4, Box::new(Expr::LocalGet(9)))),
             let_(5, Expr::LocalGet(1)),
         ];
-        let got = collect(&stmts, &[], &HashSet::new());
+        let got = collect(&stmts, &[], &HashSet::new(), None);
         assert_eq!(got.get(&1), Some(&Fit::U64));
         assert_eq!(got.get(&2), Some(&Fit::U63));
         assert_eq!(got.get(&3), None, "an unbounded sum leaves every carrier");
