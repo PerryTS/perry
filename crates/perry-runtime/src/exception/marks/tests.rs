@@ -268,6 +268,15 @@ pub(super) mod to_primitive {
     }
 }
 
+pub(super) mod stringify {
+    pub(in super::super) fn depth() -> usize {
+        crate::json::stringify_calls_depth()
+    }
+    pub(in super::super) fn push(_: u32, mark: usize) {
+        crate::json::test_push_catch_stringify(mark);
+    }
+}
+
 pub(super) mod namespace_override {
     pub(in super::super) fn depth() -> usize {
         crate::object::namespace_override_depth()
@@ -354,6 +363,7 @@ fn each_skipped_unwind_turns_its_witness_red() {
         "private_member_access_hints",
         "namespace_override",
         "to_primitive",
+        "stringify",
     ]
     .iter()
     .map(|s| {
@@ -528,7 +538,7 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 11] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 12] = [
         (
             "async_context",
             async_context::depth,
@@ -584,6 +594,9 @@ fn catch_stack_record_reads_each_stack_depth() {
             to_primitive::push,
             |d| d.to_primitive,
         ),
+        ("stringify", stringify::depth, stringify::push, |d| {
+            d.stringify
+        }),
     ];
     let _lock = crate::gc::global_side_table_test_lock();
     let base = super::catch_stack_depths();
