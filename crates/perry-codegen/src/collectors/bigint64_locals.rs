@@ -270,9 +270,9 @@ fn shape(env: &dyn Env, e: &Expr) -> Shape {
     match e {
         Expr::BigInt(raw) => Shape::of(literal(raw).and_then(|v| Fit::new(v, v))),
         Expr::LocalGet(id) => Shape::of(env.local(*id)),
-        Expr::BigIntCoerce(arg) => Shape::of(
-            int_number(env, arg).and_then(|(lo, hi)| Fit::new(lo.into(), hi.into())),
-        ),
+        Expr::BigIntCoerce(arg) => {
+            Shape::of(int_number(env, arg).and_then(|(lo, hi)| Fit::new(lo.into(), hi.into())))
+        }
         Expr::NativeMethodCall { .. } => {
             let Some((signed, bits, value)) = as_n(e) else {
                 return Shape::NONE;
@@ -473,9 +473,9 @@ pub(crate) fn collect(
         };
         let mut next: HashMap<u32, Fit> = HashMap::new();
         for (&id, &current) in &fits {
-            let joined = writes[&id]
-                .iter()
-                .try_fold(current, |acc, w| fit(&env, w).and_then(|f| acc.join(f.kind())));
+            let joined = writes[&id].iter().try_fold(current, |acc, w| {
+                fit(&env, w).and_then(|f| acc.join(f.kind()))
+            });
             if let Some(f) = joined {
                 next.insert(id, f.kind());
             }
@@ -626,8 +626,14 @@ mod tests {
 
     #[test]
     fn literals_take_the_carrier_their_value_fits() {
-        assert_eq!(fit(&NoEnv, &big("0xffffffffffffffffn")), Fit::new(U64_MAX, U64_MAX));
-        assert_eq!(fit(&NoEnv, &big("-9223372036854775808")), Fit::new(I64_MIN, I64_MIN));
+        assert_eq!(
+            fit(&NoEnv, &big("0xffffffffffffffffn")),
+            Fit::new(U64_MAX, U64_MAX)
+        );
+        assert_eq!(
+            fit(&NoEnv, &big("-9223372036854775808")),
+            Fit::new(I64_MIN, I64_MIN)
+        );
         assert_eq!(fit(&NoEnv, &big("0x10000000000000000")), None);
         assert_eq!(fit(&NoEnv, &big("-9223372036854775809")), None);
     }
@@ -666,7 +672,10 @@ mod tests {
     #[test]
     fn bigint_of_a_number_needs_an_integral_operand() {
         let masked = bin(BinaryOp::BitAnd, Expr::LocalGet(7), Expr::Integer(255));
-        assert_eq!(fit(&NoEnv, &Expr::BigIntCoerce(Box::new(masked))), Fit::new(0, 255));
+        assert_eq!(
+            fit(&NoEnv, &Expr::BigIntCoerce(Box::new(masked))),
+            Fit::new(0, 255)
+        );
         assert!(fit(&NoEnv, &Expr::BigIntCoerce(Box::new(Expr::LocalGet(7)))).is_none());
         assert!(fit(&NoEnv, &Expr::BigIntCoerce(Box::new(Expr::Number(0.5)))).is_none());
     }
@@ -708,7 +717,10 @@ mod tests {
             operand: Box::new(element(0)),
         };
         assert!(!wraps(&ArrayEnv, &neg));
-        assert!(fit(&ArrayEnv, &element(0)).is_none(), "alone it may be undefined");
+        assert!(
+            fit(&ArrayEnv, &element(0)).is_none(),
+            "alone it may be undefined"
+        );
     }
 
     fn let_(id: u32, init: Expr) -> Stmt {

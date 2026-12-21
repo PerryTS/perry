@@ -40,7 +40,11 @@ fn compile_proving(source: &str, methods: &[&str]) -> String {
 fn body<'a>(ir: &'a str, name: &str) -> &'a str {
     let at = ir
         .find(&format!("@perry_fn_big64__{name}("))
-        .and_then(|p| ir[..p].rfind("define ").filter(|d| !ir[*d..p].contains('\n')))
+        .and_then(|p| {
+            ir[..p]
+                .rfind("define ")
+                .filter(|d| !ir[*d..p].contains('\n'))
+        })
         .unwrap_or_else(|| panic!("no body for {name}: {ir}"));
     let end = ir[at..].find("\n}\n").unwrap() + at;
     &ir[at..end]
@@ -121,10 +125,19 @@ fn a_wrapped_hash_loop_calls_no_bigint_runtime() {
             "{name}: no BigInt allocation or generic operator: {:?}\n{b}",
             bigint_calls(b)
         );
-        assert!(b.contains("mul i64"), "{name}: the product is one i64 mul: {b}");
+        assert!(
+            b.contains("mul i64"),
+            "{name}: the product is one i64 mul: {b}"
+        );
     }
-    assert!(body(&ir, "hB").contains("uitofp i64"), "Number(u64) converts unsigned");
-    assert!(body(&ir, "signed").contains("icmp slt i64"), "signed carrier compares signed");
+    assert!(
+        body(&ir, "hB").contains("uitofp i64"),
+        "Number(u64) converts unsigned"
+    );
+    assert!(
+        body(&ir, "signed").contains("icmp slt i64"),
+        "signed carrier compares signed"
+    );
     assert!(
         body(&ir, "unsignedLess").contains("icmp ult i64"),
         "unsigned carrier compares unsigned"
@@ -135,7 +148,10 @@ fn a_wrapped_hash_loop_calls_no_bigint_runtime() {
 fn values_that_do_not_fit_keep_the_exact_runtime() {
     let ir = compile(SOURCE);
     let b = body(&ir, "unwrapped");
-    assert!(b.contains("@js_dynamic_mul("), "an unbounded product stays exact: {b}");
+    assert!(
+        b.contains("@js_dynamic_mul("),
+        "an unbounded product stays exact: {b}"
+    );
     let b = body(&ir, "captured");
     assert!(
         !bigint_calls(b).is_empty(),
@@ -153,7 +169,10 @@ fn a_bigint_element_read_is_an_i64_load_with_a_cold_runtime_exit() {
     let ir = compile(SOURCE);
     let b = body(&ir, "elements");
     assert!(b.contains("load i64"), "{b}");
-    assert!(b.contains("@js_dyn_index_get("), "the exit is the complete [[Get]]: {b}");
+    assert!(
+        b.contains("@js_dyn_index_get("),
+        "the exit is the complete [[Get]]: {b}"
+    );
     assert!(
         !b.contains("@js_dynamic_bitxor(double %"),
         "the xor itself is native; only the cold throw names the operator: {b}"

@@ -73,7 +73,11 @@ pub(crate) fn lower_bits(
         );
         let ok = blk.phi(
             I1,
-            &[("true", &fast_end), ("false", &miss_end), ("true", &limb_end)],
+            &[
+                ("true", &fast_end),
+                ("false", &miss_end),
+                ("true", &limb_end),
+            ],
         );
         Ok((bits, ok))
     })
