@@ -89,14 +89,6 @@ pub(crate) fn buffer_exposure_with_keys(
             expose(*recv, *body, &mut exposed, &mut remote);
         }
     }
-    if !scan.stores.is_empty() {
-        let numbers = number_locals(hir, &scan);
-        for &(recv, key, body) in &scan.stores {
-            if !number_key(key, &numbers) && !scan.in_bounds_key(recv, key, &numbers) {
-                expose(recv, body, &mut exposed, &mut remote);
-            }
-        }
-    }
     let mut structural: HashSet<u32> = HashSet::new();
     structural.extend(scan.assigned.iter().copied());
     structural.extend(scan.opaque_bindings.iter().copied());
@@ -159,8 +151,39 @@ pub(crate) fn buffer_exposure_with_keys(
                 changed = true;
             }
         }
-        if !changed {
+        if changed {
+            continue;
+        }
+        // Store keys. The search starts from "every view is sealed" and
+        // `exposed` only grows, so it ends at the largest set of sealed views
+        // that justify each other. That is safe: take the first moment in a
+        // run at which a view assumed sealed is resized or detached. The code
+        // that did it got the view from a use found above, or from a store
+        // whose key was no Number. Such a key was read, directly or through
+        // locals and parameters, from a view that was already broken, which
+        // contradicts "first". `number_locals` is computed again from scratch
+        // after every growth, so a local or parameter that depends on a newly
+        // exposed view loses its proof as well.
+        let open: Vec<(u32, u32)> = {
+            let mut stores = scan
+                .stores
+                .iter()
+                .filter(|(recv, ..)| !exposed.contains(recv))
+                .peekable();
+            if stores.peek().is_none() {
+                break;
+            }
+            let numbers = number_locals(hir, &scan, &exposed);
+            stores
+                .filter(|(_, key, _)| !number_key(key, &numbers))
+                .map(|&(recv, _, body)| (recv, body))
+                .collect()
+        };
+        if open.is_empty() {
             break;
+        }
+        for (recv, body) in open {
+            expose(recv, body, &mut exposed, &mut remote);
         }
     }
     BufferExposure { exposed, remote }
@@ -887,13 +910,21 @@ impl<'a> Scan<'a> {
     }
 }
 
+/// The locals proven to hold a Number, and what an element read needs to be
+/// one: the module scan and the views exposed so far.
+struct Numbers<'s, 'a> {
+    ids: HashSet<u32>,
+    scan: &'s Scan<'a>,
+    exposed: &'s HashSet<u32>,
+}
+
 /// Local fallback for code without site facts. A Number on either
 /// side of a non-additive arithmetic operator excludes BigInt (mixed
 /// kinds throw). Addition requires both operands to exclude strings.
-fn number_key(e: &Expr, numbers: &HashSet<u32>) -> bool {
+fn number_key(e: &Expr, numbers: &Numbers<'_, '_>) -> bool {
     match e {
         Expr::Integer(_) | Expr::Number(_) => true,
-        Expr::LocalGet(id) | Expr::Update { id, .. } => numbers.contains(id),
+        Expr::LocalGet(id) | Expr::Update { id, .. } => numbers.ids.contains(id),
         Expr::Binary {
             op: BinaryOp::Add,
             left,
@@ -901,6 +932,10 @@ fn number_key(e: &Expr, numbers: &HashSet<u32>) -> bool {
             ..
         } => number_key(left, numbers) && number_key(right, numbers),
         Expr::Binary { left, right, .. } => number_key(left, numbers) || number_key(right, numbers),
+        Expr::IndexGet { object, index, .. } => match (object.as_ref(), index.as_ref()) {
+            (Expr::LocalGet(view), Expr::Integer(i)) => numbers.in_bounds(*view, *i),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -908,7 +943,11 @@ fn number_key(e: &Expr, numbers: &HashSet<u32>) -> bool {
 /// Greatest fixed point over initialized locals and the complete direct
 /// calls of private functions. Missing arguments and reads before the
 /// initializer can produce undefined. Neither is an integer key.
-fn number_locals(hir: &Module, scan: &Scan<'_>) -> HashSet<u32> {
+fn number_locals<'s, 'a>(
+    hir: &Module,
+    scan: &'s Scan<'a>,
+    exposed: &'s HashSet<u32>,
+) -> Numbers<'s, 'a> {
     let mut ids: HashSet<_> = scan
         .let_counts
         .iter()
@@ -917,6 +956,7 @@ fn number_locals(hir: &Module, scan: &Scan<'_>) -> HashSet<u32> {
         })
         .map(|(&id, _)| id)
         .collect();
+    let mut arguments: HashMap<u32, Vec<&Expr>> = HashMap::new();
     for f in &hir.functions {
         if scan.func_values.contains(&f.id)
             || f.is_exported
@@ -928,65 +968,46 @@ fn number_locals(hir: &Module, scan: &Scan<'_>) -> HashSet<u32> {
             continue;
         };
         for (i, p) in f.params.iter().enumerate() {
-            if !p.is_rest
-                && p.default.is_none()
-                && p.decorators.is_empty()
-                && calls
-                    .iter()
-                    .all(|args| matches!(args.get(i), Some(Expr::Integer(_) | Expr::Number(_))))
-            {
+            if p.is_rest || p.default.is_some() || !p.decorators.is_empty() {
+                continue;
+            }
+            if let Some(args) = calls.iter().map(|args| args.get(i)).collect() {
+                arguments.insert(p.id, args);
                 ids.insert(p.id);
             }
         }
     }
     ids.retain(|id| !scan.opaque_bindings.contains(id) && !scan.boxed.contains(id));
+    let mut numbers = Numbers { ids, scan, exposed };
     loop {
-        let bad: Vec<_> = ids
+        let all = |values: Option<&Vec<&Expr>>| {
+            values.is_none_or(|vs| vs.iter().all(|v| number_key(v, &numbers)))
+        };
+        let bad: Vec<_> = numbers
+            .ids
             .iter()
             .copied()
-            .filter(|id| {
-                scan.writes
-                    .get(id)
-                    .is_some_and(|ws| ws.iter().any(|v| !number_key(v, &ids)))
-            })
+            .filter(|id| !all(scan.writes.get(id)) || !all(arguments.get(id)))
             .collect();
         if bad.is_empty() {
-            return ids;
+            return numbers;
         }
         for id in bad {
-            ids.remove(&id);
+            numbers.ids.remove(&id);
         }
     }
 }
 
-impl Scan<'_> {
-    /// A permutation can use an element of the same sealed view as
-    /// an index. Require a real in-bounds read: the out-of-bounds result
-    /// is the ordinary key "undefined". No other exposure may survive
-    /// the module check, so the view still has its initial length.
-    fn in_bounds_key(&self, recv: u32, key: &Expr, numbers: &HashSet<u32>) -> bool {
-        let Expr::LocalGet(id) = key else {
-            return false;
-        };
-        if self.early_read.contains(id)
-            || self.assigned.contains(id)
-            || self.opaque_bindings.contains(id)
-            || self.boxed.contains(id)
-            || self.let_counts.get(id) != Some(&1)
-        {
-            return false;
-        }
-        let Some([Expr::IndexGet { object, index, .. }]) = self.writes.get(id).map(Vec::as_slice)
-        else {
-            return false;
-        };
-        if !matches!(object.as_ref(), Expr::LocalGet(view) if *view == recv) {
-            return false;
-        }
-        let Expr::Integer(i) = index.as_ref() else {
-            return false;
-        };
-        if *i < 0 {
+impl Numbers<'_, '_> {
+    /// `view[i]` is a Number: `view` is a sealed fresh typed array of a
+    /// Number kind, longer than `i`. Out of bounds the read gives undefined,
+    /// the ordinary key "undefined". A sealed view keeps its initial length.
+    /// A reassigned or repeatedly declared binding is in `exposed`. Reading
+    /// the binding before its initializer throws, so no store follows.
+    /// Only `new T(length)` gives a length: an array, a buffer or a string
+    /// argument is no integer literal.
+    fn in_bounds(&self, view: u32, i: i64) -> bool {
+        if i < 0 || self.exposed.contains(&view) {
             return false;
         }
         let Some(
@@ -994,7 +1015,7 @@ impl Scan<'_> {
                 kind,
                 arg: Some(len),
             }],
-        ) = self.writes.get(&recv).map(Vec::as_slice)
+        ) = self.scan.writes.get(&view).map(Vec::as_slice)
         else {
             return false;
         };
@@ -1004,7 +1025,7 @@ impl Scan<'_> {
         ) {
             return false;
         }
-        let covers = |v: &Expr| matches!(v, Expr::Integer(n) if *n > *i);
+        let covers = |v: &Expr| matches!(v, Expr::Integer(n) if *n > i);
         if covers(len) {
             return true;
         }
@@ -1012,9 +1033,9 @@ impl Scan<'_> {
             return false;
         };
         // A positive literal length with only nonnegative increments.
-        numbers.contains(n)
-            && !self.updated.contains(n)
-            && self.writes.get(n).is_some_and(|ws| {
+        self.ids.contains(n)
+            && !self.scan.updated.contains(n)
+            && self.scan.writes.get(n).is_some_and(|ws| {
                 ws.first().is_some_and(|w| covers(w))
                     && ws.iter().all(|w| {
                         covers(w)
