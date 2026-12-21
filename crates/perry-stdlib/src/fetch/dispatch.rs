@@ -653,12 +653,10 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
         return None;
     }
     let form_f64 = handle_to_f64(form_id);
-    let str_arg = |i: usize| -> *const StringHeader {
-        if i < args.len() {
-            js_get_string_pointer_unified(args[i]) as *const StringHeader
-        } else {
-            std::ptr::null()
-        }
+    let arg = |i: usize| -> f64 {
+        args.get(i)
+            .copied()
+            .unwrap_or(f64::from_bits(TAG_UNDEFINED))
     };
     unsafe {
         match method {
@@ -686,10 +684,10 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
                     .copied()
                     .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             )),
-            "delete" => Some(js_form_data_delete(form_f64, str_arg(0))),
-            "get" => Some(js_form_data_get(form_f64, str_arg(0))),
-            "getAll" => Some(js_form_data_get_all(form_f64, str_arg(0))),
-            "has" => Some(js_form_data_has(form_f64, str_arg(0))),
+            "delete" => Some(js_form_data_delete(form_f64, arg(0))),
+            "get" => Some(js_form_data_get(form_f64, arg(0))),
+            "getAll" => Some(js_form_data_get_all(form_f64, arg(0))),
+            "has" => Some(js_form_data_has(form_f64, arg(0))),
             "entries" | "Symbol.iterator" | "@@iterator" => Some(
                 perry_runtime::array::array_values_iter(js_form_data_entries(form_f64)),
             ),
@@ -700,7 +698,11 @@ pub fn dispatch_form_data_method(form_id: usize, method: &str, args: &[f64]) -> 
                     .first()
                     .copied()
                     .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-                Some(js_form_data_for_each(form_f64, cb))
+                let this_arg = args
+                    .get(1)
+                    .copied()
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED));
+                Some(form_data_for_each_with(form_f64, form_f64, cb, this_arg))
             }
             _ => None,
         }

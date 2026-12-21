@@ -94,9 +94,7 @@ pub(super) unsafe fn call_ordinary_receiver_inherited_method_unless(
                 return None;
             }
         }
-        if crate::collection_iter::is_callable(method)
-            && !is_self_redispatching_proto_method(method, method_name)
-        {
+        if crate::collection_iter::is_callable(method) {
             let receiver = object_handle.get_nanbox_f64();
             let bound = crate::closure::clone_closure_rebind_this(method.to_bits(), receiver);
             let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);

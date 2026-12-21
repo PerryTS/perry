@@ -858,15 +858,9 @@ pub(crate) fn install_builtin_constructor_statics(
 /// prototype methods so `Array.prototype.map`, `Date.prototype.toISOString`,
 /// etc. read back as `typeof === "function"` (issue #2142) — the actual
 /// method *call* path is already covered by codegen's NativeMethodCall and
-/// the `try_builtin_prototype_method_apply_call` HIR rewrite, so the no-op
-/// thunk backing here is only invoked when user code calls the method
-/// through indirection (`const m = Array.prototype.map; m.call(arr, fn)`),
-/// a rare pattern. The reification is the value-read parity win.
-///
-/// The body defaults to `global_this_builtin_noop_thunk` (returns
-/// undefined) for methods we don't have a dedicated thunk for; callers
-/// that want spec-accurate call behavior pass a custom thunk instead
-/// (`array_prototype_slice_thunk`, `object_prototype_to_string_thunk`).
+/// the `try_builtin_prototype_method_apply_call` HIR rewrite; the body runs
+/// when user code calls the method as a value
+/// (`const m = Array.prototype.map; m.call(arr, fn)`).
 /// `info` is the body's (a built-in: `FN_BUILTIN`, declared `arity`).
 pub(crate) fn install_proto_method(
     proto_obj: *mut ObjectHeader,
@@ -1119,37 +1113,37 @@ pub(crate) fn install_atomics_namespace_members(ns_obj: *mut ObjectHeader) {
     }
 }
 
-/// Install a list of `(method_name, arity)` pairs on a prototype object.
-/// Most entries are reflection-only methods backed by
-/// `global_this_builtin_noop_thunk`, but inherited Object methods with
-/// observable receiver-sensitive behavior use their real thunk.
-pub(crate) fn install_noop_proto_methods(proto_obj: *mut ObjectHeader, methods: &[(&str, u32)]) {
-    // One info per body: the per-method `.length` rides on each closure
-    // (`install_proto_method` records it), so the bodies need no declared
-    // arity of their own.
+/// The Annex B §B.2.2 legacy accessor helpers, own methods of
+/// `%Object.prototype%` only (ECMA-262 B.2.2). Every other builtin prototype
+/// inherits every `Object.prototype` member through its [[Prototype]] chain,
+/// as node does: a copy would be an own key node does not have and would
+/// hide `Object.prototype`'s method from the chain.
+pub(super) fn install_annex_b_object_methods(proto_obj: *mut ObjectHeader) {
     use crate::closure::FN_BUILTIN;
     use crate::fn_info;
-    for (name, arity) in methods.iter().copied() {
-        let info = match name {
-            "valueOf" => {
-                fn_info!(object_prototype_value_of_thunk, 0; with_flags(FN_BUILTIN))
-            }
-            // Annex B accessor methods get real thunks (reflective `.call`).
-            "__defineGetter__" => {
-                fn_info!(#[realm(Object.prototype.__defineGetter__)] export crate::object::global_this::array_error::object_prototype_define_getter_thunk, 2; with_name("__defineGetter__"), with_length(2), with_flags(FN_BUILTIN))
-            }
-            "__defineSetter__" => {
-                fn_info!(#[realm(Object.prototype.__defineSetter__)] export crate::object::global_this::array_error::object_prototype_define_setter_thunk, 2; with_name("__defineSetter__"), with_length(2), with_flags(FN_BUILTIN))
-            }
-            "__lookupGetter__" => {
-                fn_info!(#[realm(Object.prototype.__lookupGetter__)] export crate::object::global_this::array_error::object_prototype_lookup_getter_thunk, 1; with_name("__lookupGetter__"), with_length(1), with_flags(FN_BUILTIN))
-            }
-            "__lookupSetter__" => {
-                fn_info!(#[realm(Object.prototype.__lookupSetter__)] export crate::object::global_this::array_error::object_prototype_lookup_setter_thunk, 1; with_name("__lookupSetter__"), with_length(1), with_flags(FN_BUILTIN))
-            }
-            _ => fn_info!(#[realm(realm_decl! { FormData.prototype.delete; FormData.prototype.forEach; FormData.prototype.get; FormData.prototype.getAll; FormData.prototype.has; Array.prototype.toLocaleString, spec = {length = 0}, emit = metadata(realm_noop_tolocalestring_0_metadata); Date.prototype.toDateString, spec = {length = 0}, emit = metadata(realm_noop_todatestring_0_metadata); Date.prototype.toTimeString, spec = {length = 0}, emit = metadata(realm_noop_totimestring_0_metadata); FormData.prototype.append, spec = {length = 2}, emit = metadata(realm_noop_append_2_metadata); FormData.prototype.entries, spec = {length = 0}, emit = metadata(realm_noop_entries_0_metadata); FormData.prototype.keys, spec = {length = 0}, emit = metadata(realm_noop_keys_0_metadata); FormData.prototype.set, spec = {length = 2}, emit = metadata(realm_noop_set_2_metadata); FormData.prototype.values, spec = {length = 0}, emit = metadata(realm_noop_values_0_metadata); Request.prototype.arrayBuffer, spec = {length = 0}, emit = metadata(realm_noop_arraybuffer_0_metadata); Request.prototype.blob, spec = {length = 0}, emit = metadata(realm_noop_blob_0_metadata); Request.prototype.bytes, spec = {length = 0}, emit = metadata(realm_noop_bytes_0_metadata); Request.prototype.clone, spec = {length = 0}, emit = metadata(realm_noop_clone_0_metadata); Request.prototype.formData, spec = {length = 0}, emit = metadata(realm_noop_formdata_0_metadata); Request.prototype.json, spec = {length = 0}, emit = metadata(realm_noop_json_0_metadata); Request.prototype.text, spec = {length = 0}, emit = metadata(realm_noop_text_0_metadata); Response.prototype.arrayBuffer, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(ArrayBuffer.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_arraybuffer_0_metadata); Response.prototype.blob, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Blob.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_blob_0_metadata); Response.prototype.bytes, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(Uint8Array.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_bytes_0_metadata); Response.prototype.clone, spec = {length = 0}, effects = { stores(fresh); returns(fresh(Response.prototype, slots = {bodyError: islot(this, bodyError)})) }, emit = metadata(realm_noop_clone_0_metadata); Response.prototype.formData, spec = {length = 0}, effects = { stores(fresh); returns(promise(fresh(FormData.prototype), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_formdata_0_metadata); Response.prototype.json, spec = {length = 0}, effects = { stores(fresh); returns(promise(json, reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError) | fresh(SyntaxError.prototype))) }, emit = metadata(realm_noop_json_0_metadata); Response.prototype.text, spec = {length = 0}, effects = { stores(fresh); returns(promise(prim(str), reject = fresh(TypeError.prototype) | fresh(DOMException.prototype) | islot(this, bodyError))) }, emit = metadata(realm_noop_text_0_metadata); Response.prototype.textStream, spec = {length = 0}, effects = { stores(fresh); returns(fresh(ReadableStream.prototype)) }, emit = metadata(realm_noop_textstream_0_metadata); })] export crate::object::global_this::fetch_globals::global_this_builtin_noop_thunk, 1; with_flags(FN_BUILTIN)),
-        };
-        install_proto_method(proto_obj, name, info, arity);
+    for (name, info, length) in [
+        (
+            "__defineGetter__",
+            fn_info!(#[realm(Object.prototype.__defineGetter__)] export crate::object::global_this::array_error::object_prototype_define_getter_thunk, 2; with_name("__defineGetter__"), with_length(2), with_flags(FN_BUILTIN)),
+            2,
+        ),
+        (
+            "__defineSetter__",
+            fn_info!(#[realm(Object.prototype.__defineSetter__)] export crate::object::global_this::array_error::object_prototype_define_setter_thunk, 2; with_name("__defineSetter__"), with_length(2), with_flags(FN_BUILTIN)),
+            2,
+        ),
+        (
+            "__lookupGetter__",
+            fn_info!(#[realm(Object.prototype.__lookupGetter__)] export crate::object::global_this::array_error::object_prototype_lookup_getter_thunk, 1; with_name("__lookupGetter__"), with_length(1), with_flags(FN_BUILTIN)),
+            1,
+        ),
+        (
+            "__lookupSetter__",
+            fn_info!(#[realm(Object.prototype.__lookupSetter__)] export crate::object::global_this::array_error::object_prototype_lookup_setter_thunk, 1; with_name("__lookupSetter__"), with_length(1), with_flags(FN_BUILTIN)),
+            1,
+        ),
+    ] {
+        install_proto_method(proto_obj, name, info, length);
     }
 }
 

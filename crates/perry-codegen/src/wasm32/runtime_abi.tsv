@@ -1606,12 +1606,12 @@ js_foreach_keyed_register	void	f64,i64,f64,f64
 js_foreach_register	void	f64,i64,f64
 js_foreach_unregister_container	void	i64
 js_form_data_append	f64	f64,f64,f64,f64
-js_form_data_delete	f64	f64,ptr
+js_form_data_delete	f64	f64,f64
 js_form_data_entries	f64	f64
-js_form_data_for_each	f64	f64,f64
-js_form_data_get	f64	f64,ptr
-js_form_data_get_all	f64	f64,ptr
-js_form_data_has	f64	f64,ptr
+js_form_data_for_each	f64	f64,f64,f64
+js_form_data_get	f64	f64,f64
+js_form_data_get_all	f64	f64,f64
+js_form_data_has	f64	f64,f64
 js_form_data_keys	f64	f64
 js_form_data_new	f64	
 js_form_data_set	f64	f64,f64,f64,f64
@@ -1856,7 +1856,7 @@ js_has_path_module	f64	f64
 js_headers_append	f64	f64,f64,f64
 js_headers_delete	f64	f64,f64
 js_headers_entries	f64	f64
-js_headers_for_each	f64	f64,f64
+js_headers_for_each	f64	f64,f64,f64
 js_headers_from_value	f64	f64
 js_headers_get	f64	f64,f64
 js_headers_get_set_cookie	f64	f64

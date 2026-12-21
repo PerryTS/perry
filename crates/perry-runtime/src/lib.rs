@@ -126,6 +126,10 @@ macro_rules! cteval_callee {
 // scope for every module below it. See its module docs for #7672.
 #[macro_use]
 pub mod per_test_global;
+/// The realm declaration guard, for this crate's tests and for test crates
+/// that link providers of its hooks.
+#[cfg(any(test, feature = "declaration-guard"))]
+pub mod declaration_guard;
 #[cfg(test)]
 pub(crate) mod test_isolation;
 

@@ -887,6 +887,9 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
         if let Some(inherited) = weak_receiver_inherited_get(recv_h.get_nanbox_f64(), key()) {
             return inherited;
         }
+        if let Some(inherited) = native_receiver_inherited_get(recv_h.get_nanbox_f64(), key()) {
+            return inherited;
+        }
     }
     value
 }
@@ -907,6 +910,30 @@ unsafe fn weak_receiver_inherited_get(
     key: *const crate::string::StringHeader,
 ) -> Option<f64> {
     crate::object::weak_wrapper_class_id(recv)?;
+    prototype_get(recv, key)
+}
+
+/// The generic field get answers a Symbol, a Promise and a native handle (a
+/// `Response`, a `FormData`) with their family's own members only: what
+/// `%Object.prototype%` gives them (`toLocaleString`, `hasOwnProperty`) reads
+/// as absent. `None` for any other receiver.
+unsafe fn native_receiver_inherited_get(
+    recv: f64,
+    key: *const crate::string::StringHeader,
+) -> Option<f64> {
+    let value = crate::value::JSValue::from_bits(recv.to_bits());
+    if !value.is_handle()
+        && crate::symbol::js_is_symbol(recv) == 0
+        && crate::promise::js_value_is_promise(recv) == 0
+    {
+        return None;
+    }
+    prototype_get(recv, key)
+}
+
+/// [[Get]] of `key` on the prototype of `recv`, with `recv` as the getter's
+/// `this`. `None` when there is no prototype.
+unsafe fn prototype_get(recv: f64, key: *const crate::string::StringHeader) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = scope.root_nanbox_f64(recv);
     let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));

@@ -674,8 +674,8 @@ unsafe fn headers_for_each_with(handle: f64, callback: f64, this_arg: f64) -> f6
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_headers_for_each(handle: f64, callback: f64) -> f64 {
-    unsafe { headers_for_each_with(handle, callback, f64::from_bits(TAG_UNDEFINED)) }
+pub extern "C" fn js_headers_for_each(handle: f64, callback: f64, this_arg: f64) -> f64 {
+    unsafe { headers_for_each_with(handle, callback, this_arg) }
 }
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
@@ -801,21 +801,26 @@ pub(super) fn define(
     unsafe { js_builtin_define_method(proto, name.as_ptr(), name.len(), info, arity, OPERATION) }
 }
 
+/// `[Symbol.iterator]` of `proto` is the function `value`.
+pub(super) fn define_iterator(proto: *mut perry_runtime::ObjectHeader, value: f64) {
+    let symbol = "iterator";
+    unsafe { js_builtin_define_symbol_method(proto, symbol.as_ptr(), symbol.len(), value) };
+}
+
 /// The members of `Headers.prototype` (node v26's own-key order), installed
 /// by the runtime when the realm's lazy Headers family is born.
 pub(crate) extern "C" fn install_headers_prototype(proto: *mut perry_runtime::ObjectHeader) {
     define(proto, "append", perry_runtime::fn_info!(#[realm(Headers.prototype.append, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); stores(fresh); returns(prim(undefined)) })] export crate::fetch::headers::proto_append, 2; with_declared(2)), 2);
     define(proto, "delete", perry_runtime::fn_info!(#[realm(Headers.prototype.delete, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(undefined)) })] export crate::fetch::headers::proto_delete, 1; with_declared(1)), 1);
     define(proto, "get", perry_runtime::fn_info!(#[realm(Headers.prototype.get, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | prim(null)) })] export crate::fetch::headers::proto_get, 1; with_declared(1)), 1);
-    define(proto, "getSetCookie", perry_runtime::fn_info!(#[realm(Headers.prototype.getSetCookie, effects = { stores(fresh); returns(fresh(Array.prototype, elems = [prim(str)])) })] export crate::fetch::headers::proto_get_set_cookie, 0; with_declared(0)), 0);
     define(proto, "has", perry_runtime::fn_info!(#[realm(Headers.prototype.has, effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(bool)) })] export crate::fetch::headers::proto_has, 1; with_declared(1)), 1);
     define(proto, "set", perry_runtime::fn_info!(#[realm(Headers.prototype.set, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); stores(fresh); returns(prim(undefined)) })] export crate::fetch::headers::proto_set, 2; with_declared(2)), 2);
+    define(proto, "getSetCookie", perry_runtime::fn_info!(#[realm(Headers.prototype.getSetCookie, effects = { stores(fresh); returns(fresh(Array.prototype, elems = [prim(str)])) })] export crate::fetch::headers::proto_get_set_cookie, 0; with_declared(0)), 0);
     define(proto, "keys", perry_runtime::fn_info!(#[realm(Headers.prototype.keys)] export crate::fetch::headers::proto_keys, 0; with_declared(0)), 0);
     define(proto, "values", perry_runtime::fn_info!(#[realm(Headers.prototype.values)] export crate::fetch::headers::proto_values, 0; with_declared(0)), 0);
     // WHATWG aliases `[Symbol.iterator]` to the very same function as
     // `entries`; axios requires that own prototype member.
     let entries = define(proto, "entries", perry_runtime::fn_info!(#[realm(Headers.prototype.entries)] export crate::fetch::headers::proto_entries, 0; with_declared(0)), 0);
     define(proto, "forEach", perry_runtime::fn_info!(#[realm(Headers.prototype.forEach, effects = { calls(arg(0), this = arg(1), args = [prim(str), prim(str), this]); stores(fresh); returns(prim(undefined)) })] export crate::fetch::headers::proto_for_each, 2; with_declared(1)), 1);
-    let symbol = "iterator";
-    unsafe { js_builtin_define_symbol_method(proto, symbol.as_ptr(), symbol.len(), entries) };
+    define_iterator(proto, entries);
 }
