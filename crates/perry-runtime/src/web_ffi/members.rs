@@ -13,9 +13,9 @@ use super::page_id;
 use crate::closure::JsThis;
 use crate::feature_hooks::Hook;
 use crate::gc::RuntimeHandleScope;
+use crate::object::prototype_chain::ResolutionMarker;
 use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue, TAG_UNDEFINED};
 use crate::{ObjectHeader, StringHeader};
-use std::cell::Cell;
 
 // `perry-host.js` documents each reply. A page error is thrown into the program.
 #[cfg(not(test))]
@@ -123,21 +123,20 @@ pub(crate) fn iterator(value: f64) -> Option<f64> {
     (OPS.peek()?.iterator)(value)
 }
 
-crate::perry_thread_local! {
-    /// The page object whose program side is being asked, which must not ask the page.
-    static PROGRAM_SIDE: Cell<u32> = const { Cell::new(0) };
-}
-
 /// Runs `lookup` as if `page` were an ordinary object of the program.
+#[inline(always)]
 fn program_side<R>(page: u32, lookup: impl FnOnce() -> R) -> R {
-    let outer = PROGRAM_SIDE.with(|side| side.replace(page));
-    let result = lookup();
-    PROGRAM_SIDE.with(|side| side.set(outer));
-    result
+    let _side = ResolutionMarker::enter(side_marker(page));
+    lookup()
 }
 
 fn is_program_side(page: u32) -> bool {
-    PROGRAM_SIDE.with(Cell::get) == page
+    ResolutionMarker::is_held(side_marker(page))
+}
+
+/// The page's id as a number: a word no owner of a prototype resolution is.
+fn side_marker(page: u32) -> u64 {
+    f64::from(page).to_bits()
 }
 
 fn page_read(obj: f64, key: f64) -> Option<f64> {

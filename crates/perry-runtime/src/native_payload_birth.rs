@@ -223,7 +223,11 @@ pub(super) fn alloc_payload_only_exotic_read<T: 'static>(
 
 /// Whether `marked` is still the shape the exotic mark takes a receiver in the
 /// birth shape `born` to: the same keys, a per-object prototype identity.
-unsafe fn marked_shape_replays(obj: *mut ObjectHeader, born: LayoutWord, marked: LayoutWord) -> bool {
+unsafe fn marked_shape_replays(
+    obj: *mut ObjectHeader,
+    born: LayoutWord,
+    marked: LayoutWord,
+) -> bool {
     use crate::object::shapes::{self, PROTO_ID_PER_OBJECT};
     marked.0 != 0
         && shapes::shape_is_attributed_filled_birth(

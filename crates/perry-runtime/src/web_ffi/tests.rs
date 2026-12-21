@@ -312,6 +312,29 @@ fn the_page_answers_what_the_program_side_does_not() {
     assert_eq!(text, None);
 }
 
+#[test]
+fn a_throwing_program_getter_leaves_the_page_answering() {
+    gc::register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(f64::from_bits(perry_web_ffi_page_new()));
+    let getter = closure(&SEVEN);
+    crate::object::object_ops::js_object_define_getter(
+        object.get_nanbox_f64(),
+        boxed("boom"),
+        getter,
+    );
+    let thrown = crate::exception::catch_js_throw(|| {
+        value::js_dyn_index_get(object.get_nanbox_f64(), boxed("boom"))
+    });
+    assert_eq!(thrown, Err(7.0));
+    let name = value::js_dyn_index_get(object.get_nanbox_f64(), boxed("name"));
+    assert_eq!(text_of(name), "the page object number 1");
+    assert_eq!(
+        crate::object::js_in_operator(object.get_nanbox_f64(), boxed("name")).to_bits(),
+        value::TAG_TRUE
+    );
+}
+
 /// JSON text of a tape, keys and strings unescaped: enough to compare with the JSON
 /// path's output for values without quotes or backslashes in them.
 fn tape_json(bytes: &[u8], at: &mut usize) -> String {
