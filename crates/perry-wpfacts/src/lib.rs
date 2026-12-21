@@ -800,6 +800,7 @@ fn generate<'a>(
     g.m.named_delete_sabotage = cfg.verify_facts && cfg.sabotage.as_deref() == Some("nameddelete");
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
+    g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
     g.m.feed_core_error_own(cfg.sabotage.as_deref() == Some("ceown"));
     g.m.chan_sabotage = cfg.sabotage.as_deref() == Some("nochan");

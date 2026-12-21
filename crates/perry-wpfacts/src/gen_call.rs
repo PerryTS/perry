@@ -398,7 +398,8 @@ impl<'a> Gen<'a> {
                                 key: Key::Named(a),
                                 call,
                             },
-                        )
+                        );
+                        self.using_disposal(o, property, ret);
                     }
                 }
                 ret

@@ -2200,3 +2200,4 @@ mod widened_finite_keys;
 mod worker_msg;
 mod worker_then;
 mod wrap_getter;
+mod using_dispose;
