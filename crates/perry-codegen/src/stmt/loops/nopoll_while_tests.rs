@@ -1,0 +1,311 @@
+//! R-LOOP-NOPOLL-WHILE, R-LOOP-BISECT, R-LOOP-NOPOLL-STRIDE, R-NOPOLL-DECLARED,
+//! R-TA-INT-CMP-BRANCH and the i32-slot compare, on the IR of source functions
+//! with declared typed-array parameters (no facts). Each off switch is checked
+//! by rerunning the test it guards in a child process, where it must fail.
+use crate::{compile_module, CompileOptions};
+use perry_hir::Module;
+
+fn hir(source: &str) -> Module {
+    let ast = perry_parser::parse_typescript(source, "whilecopy.ts").unwrap();
+    perry_hir::lower_module(&ast, "whilecopy", "whilecopy.ts").unwrap()
+}
+
+fn ir(source: &str) -> String {
+    let opts: CompileOptions = crate::expr::class_field_barrier_tests::ir_opts();
+    String::from_utf8(compile_module(&hir(source), opts).expect("module compiles"))
+        .expect("LLVM IR should be UTF-8")
+}
+
+/// The body of the `$sig` (else `$generic`, else plain) definition of the source function `name`.
+fn func<'a>(ir: &'a str, name: &str) -> &'a str {
+    let at = ["$sig(", "$generic(", "("]
+        .iter()
+        .map(|s| format!("@perry_fn_whilecopy__{name}{s}"))
+        .find_map(|head| {
+            ir.match_indices("\ndefine ")
+                .map(|(i, _)| i + 1)
+                .find(|&i| ir[i..].lines().next().is_some_and(|l| l.contains(&head)))
+        })
+        .unwrap_or_else(|| {
+            let defs: Vec<&str> = ir.lines().filter(|l| l.starts_with("define ")).collect();
+            panic!("no definition of {name}:\n{}", defs.join("\n"))
+        });
+    let end = ir[at..].find("\n}\n").map_or(ir.len(), |e| at + e + 3);
+    &ir[at..end]
+}
+
+/// Labels defined in `f` that start with `prefix.` followed by a number.
+fn labels(f: &str, prefix: &str) -> usize {
+    f.lines()
+        .filter(|l| {
+            l.strip_prefix(prefix)
+                .and_then(|r| r.strip_prefix('.'))
+                .and_then(|r| r.strip_suffix(':'))
+                .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+        })
+        .count()
+}
+
+/// The lines of the block `label` (without its label line).
+fn block<'a>(f: &'a str, label: &str) -> Vec<&'a str> {
+    f.lines()
+        .skip_while(|l| *l != format!("{label}:"))
+        .skip(1)
+        .take_while(|l| !l.is_empty() && !l.ends_with(':'))
+        .collect()
+}
+
+fn block_labels<'a>(f: &'a str, prefix: &str) -> Vec<&'a str> {
+    f.lines()
+        .filter_map(|l| l.strip_suffix(':'))
+        .filter(|l| l.starts_with(&format!("{prefix}.")))
+        .collect()
+}
+
+fn rerun_with(test: &str, var: &str, value: &str) {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("stmt::loops::nopoll_clone::while_tests::{test}"),
+            "--nocapture",
+        ])
+        .env(var, value)
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&child.stdout).contains("running 1 test"),
+        "the rerun did not find {test}"
+    );
+    assert!(
+        !child.status.success(),
+        "{test} must fail under {var}={value}"
+    );
+}
+
+const BISECT: &str = r#"
+export function bisect(u: Uint32Array, key: number): number {
+  let lo = 0, hi = u.length;
+  while (lo < hi) { const m = (lo + hi) >>> 1; if (u[m] < key) lo = m + 1; else hi = m; }
+  return lo;
+}
+"#;
+
+/// A bisection over a fixed window whose key has an integer range.
+const WINDOW: &str = r#"
+export function window(u: Uint32Array, x: number): number {
+  const b = ((x >>> 8) & 255) << 12, k = (x >>> 16) & 4095;
+  let lo = 0, hi = 4096;
+  while (lo < hi) { const m = (lo + hi) >>> 1; if (u[b + m] < k) lo = (m + 1) | 0; else hi = m; }
+  return lo;
+}
+console.log(window(new Uint32Array(1 << 20), 5));
+"#;
+
+const SCAN: &str = r#"
+export function scan(u: Uint32Array, key: number): number {
+  let i = 0;
+  while (i < u.length && u[i] !== key) i++;
+  return i;
+}
+"#;
+
+/// A bisection over a declared typed array runs in a call-free copy behind
+/// its entry test (`nopoll.bisect`): no poll, no stride count. The ordinary
+/// loop keeps its poll.
+#[test]
+fn a_bisection_runs_in_a_call_free_copy_behind_its_entry_test() {
+    let ir = ir(BISECT);
+    let f = func(&ir, "bisect");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    assert_eq!(labels(f, "nopoll.bisect"), 1, "the entry test:\n{f}");
+    assert_eq!(labels(f, "nopoll.stride.check"), 0, "no stride count:\n{f}");
+    assert_eq!(
+        f.matches("call void @js_gc_loop_safepoint(").count(),
+        1,
+        "only the ordinary loop polls:\n{f}"
+    );
+    // The entry test: both bounds are exact non-negative int32s.
+    let test = block(f, block_labels(f, "nopoll.fast")[0]);
+    assert!(
+        test.iter().filter(|l| l.contains("fcmp oeq double")).count() == 2
+            && test.iter().filter(|l| l.contains("icmp sge i32")).count() == 2,
+        "lo and hi are tested at entry:\n{}",
+        test.join("\n")
+    );
+}
+
+#[test]
+fn while_copy_off_switch() {
+    rerun_with(
+        "a_bisection_runs_in_a_call_free_copy_behind_its_entry_test",
+        "PERRY_LOOP_NOPOLL_WHILE",
+        "0",
+    );
+}
+
+/// A `while` with no trip bound counts its stride: every cycle of the copy
+/// passes a block that counts down and, once per stride, a cold block that
+/// tests the arming word and leaves for the ordinary loop.
+#[test]
+fn an_unbounded_while_copy_counts_its_stride() {
+    let ir = ir(SCAN);
+    let f = func(&ir, "scan");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    assert_eq!(labels(f, "nopoll.bisect"), 0, "not a bisection:\n{f}");
+    let checks = block_labels(f, "nopoll.stride.check");
+    assert_eq!(checks.len(), 1, "one stride check:\n{f}");
+    let check = block(f, checks[0]);
+    let generic = block_labels(f, "nopoll.generic")[0];
+    assert!(
+        check
+            .iter()
+            .any(|l| l.contains("load volatile i32, ptr @PERRY_GC_POLL_ARMED"))
+            && check
+                .iter()
+                .any(|l| l.contains("br i1") && l.contains(&format!("label %{generic}"))),
+        "the check reads the arming word and may leave for the ordinary loop:\n{}",
+        check.join("\n")
+    );
+    assert!(
+        check.iter().any(|l| l.contains("store i32 65536,")),
+        "the check reloads the stride:\n{}",
+        check.join("\n")
+    );
+}
+
+/// Near misses of the bisection shape keep the stride count: `hi = m - 1`
+/// (an inclusive search), a `continue` that writes neither bound, and a
+/// midpoint that is not `(lo + hi) >>> 1`.
+#[test]
+fn only_the_bisection_shape_drops_the_stride() {
+    let ir = ir(r#"
+export function inclusive(u: Uint32Array, key: number): number {
+  let lo = 0, hi = u.length;
+  while (lo < hi) { const m = (lo + hi) >>> 1; if (u[m] < key) lo = m + 1; else hi = m - 1; }
+  return lo;
+}
+export function skips(u: Uint32Array, key: number): number {
+  let lo = 0, hi = u.length;
+  while (lo < hi) { const m = (lo + hi) >>> 1; if (u[m] === 7) continue; if (u[m] < key) lo = m + 1; else hi = m; }
+  return lo;
+}
+export function third(u: Uint32Array, key: number): number {
+  let lo = 0, hi = u.length;
+  while (lo < hi) { const m = (lo + hi + hi) >>> 1; if (u[m] < key) lo = m + 1; else hi = m; }
+  return lo;
+}
+"#);
+    for name in ["inclusive", "third"] {
+        let f = func(&ir, name);
+        assert_eq!(labels(f, "nopoll.bisect"), 0, "{name}:\n{f}");
+        assert_eq!(labels(f, "nopoll.stride.check"), 1, "{name}:\n{f}");
+    }
+    // Two statements after the first write: the copy does not apply.
+    let f = func(&ir, "skips");
+    assert_eq!(labels(f, "nopoll.bisect"), 0, "skips:\n{f}");
+}
+
+#[test]
+fn bisection_bound_off_switch() {
+    rerun_with(
+        "a_bisection_runs_in_a_call_free_copy_behind_its_entry_test",
+        "PERRY_LOOP_BISECT_BOUND",
+        "0",
+    );
+}
+
+/// `lo < hi` over two i32 slots is one `icmp slt i32` (no `sitofp` pair for
+/// LLVM to fold, which it cannot once it proves one side non-negative).
+#[test]
+fn two_i32_slots_compare_as_i32() {
+    let ir = ir(WINDOW);
+    let f = func(&ir, "window");
+    for cond in block_labels(f, "while.cond") {
+        let b = block(f, cond);
+        assert!(
+            b.iter().any(|l| l.contains("icmp slt i32"))
+                && !b.iter().any(|l| l.contains("fcmp olt double")),
+            "{cond}:\n{}",
+            b.join("\n")
+        );
+    }
+}
+
+#[test]
+fn i32_slot_compare_off_switch() {
+    rerun_with("two_i32_slots_compare_as_i32", "PERRY_I32_SLOT_COMPARE", "0");
+}
+
+const IF_CMP: &str = r#"
+export function pick(u: Uint32Array, i: number, x: number): number {
+  const k = (x >>> 4) & 255;
+  if (u[i] < k) return 1;
+  return 2;
+}
+"#;
+
+/// R-TA-INT-CMP-BRANCH: an `if` over an integer element compare branches from
+/// both arms; no `i1` join of the two bits.
+#[test]
+fn an_if_over_an_element_compare_branches_from_both_arms() {
+    let ir = ir(IF_CMP);
+    let f = func(&ir, "pick");
+    assert_eq!(labels(f, "tael.icmp.slow"), 1, "the rule applies:\n{f}");
+    assert_eq!(labels(f, "tael.icmp.done"), 0, "no join:\n{f}");
+    let then = block_labels(f, "if.then")[0];
+    let els = block_labels(f, "if.else")[0];
+    let to_both = f
+        .lines()
+        .filter(|l| {
+            let l = l.trim();
+            l.starts_with("br i1 ")
+                && l.contains(&format!("label %{then},"))
+                && l.ends_with(&format!("label %{els}"))
+        })
+        .count();
+    assert_eq!(to_both, 2, "both arms branch to then/else:\n{f}");
+}
+
+#[test]
+fn int_cmp_branch_off_switch() {
+    rerun_with(
+        "an_if_over_an_element_compare_branches_from_both_arms",
+        "PERRY_INT_CMP_BRANCH",
+        "0",
+    );
+}
+
+const SCAN_CMP: &str = r#"
+export function below(u: Uint32Array, x: number): number {
+  const k = x & 255;
+  let i = 0;
+  while (i < 100000) { if (u[i] < k) break; i = i + 1; }
+  return i;
+}
+"#;
+
+/// R-NOPOLL-DECLARED: in a strided `while` copy, the element compare of a
+/// declared receiver reads the receiver the copy admitted at its entry: of
+/// the two copies' compares, only the ordinary loop's admits the receiver
+/// per access (its proof-state test, `bytes.access.check`), plus each
+/// compare's slow arm.
+#[test]
+fn a_strided_copy_compares_through_its_hoisted_receiver() {
+    let ir = ir(SCAN_CMP);
+    let f = func(&ir, "below");
+    assert_eq!(labels(f, "nopoll.stride.check"), 1, "strided copy:\n{f}");
+    assert_eq!(
+        labels(f, "bytes.access.check"),
+        3,
+        "per-access admission only outside the copy's inline arm:\n{f}"
+    );
+}
+
+#[test]
+fn nopoll_declared_off_switch() {
+    rerun_with(
+        "a_strided_copy_compares_through_its_hoisted_receiver",
+        "PERRY_NOPOLL_DECLARED",
+        "0",
+    );
+}

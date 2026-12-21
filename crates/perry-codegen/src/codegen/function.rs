@@ -1712,6 +1712,8 @@ pub(super) fn compile_function(
         nopoll_clone_depth: 0,
         leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
+        branch_test: None,
+        nopoll_stride: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,

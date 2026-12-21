@@ -107,7 +107,7 @@ pub(crate) fn type_kind(ty: &HirType) -> Option<u8> {
     }
 }
 
-fn is_bigint(kind: u8) -> bool {
+pub(crate) fn is_bigint(kind: u8) -> bool {
     matches!(kind, KIND_BIGINT64 | KIND_BIGUINT64)
 }
 
@@ -2638,6 +2638,110 @@ pub(crate) fn try_lower_int_compare<'f>(
     right: &Expr,
     slow_boxed: impl FnOnce(&mut FnCtx<'f>) -> Result<String>,
 ) -> Result<Option<String>> {
+    let Some(arms) = int_compare_arms(ctx, op, left, right, slow_boxed)? else {
+        return Ok(None);
+    };
+    let done = ctx.new_block("tael.icmp.done");
+    let done_l = ctx.block_label(done);
+    ctx.func.blocks_mut()[arms.fast_block].br(&done_l);
+    ctx.block().br(&done_l);
+    ctx.current_block = done;
+    let result = ctx.block().phi(
+        I1,
+        &[
+            (&arms.fast_bit, &arms.fast_end),
+            (&arms.slow_bit, &arms.slow_end),
+        ],
+    );
+    let mut notes = arms.notes;
+    notes.push(format!("op={op:?}"));
+    ctx.record_lowered_value(
+        "Compare",
+        None,
+        "ordinary_expr_value.typed_element_int_compare_i1",
+        &crate::native_value::LoweredValue::i1(result.clone()),
+        None,
+        None,
+        None,
+        false,
+        false,
+        notes,
+    );
+    Ok(Some(result))
+}
+
+/// R-TA-INT-CMP-BRANCH: [`try_lower_int_compare`] as the test of a branch.
+/// Each arm branches on its own bit to `then_l` / `else_l`, so the inline
+/// arm's `icmp` is the branch condition itself: no `i1` join for the slow
+/// arm (out-of-bounds, a miss of the receiver test) to materialize on the
+/// inline path. The same operands are evaluated in the same order with the
+/// same results; only where the two bits meet changes. False (nothing
+/// emitted) when the rule does not apply. `PERRY_INT_CMP_BRANCH=0` keeps the
+/// joined bit.
+pub(crate) fn try_branch_int_compare<'f>(
+    ctx: &mut FnCtx<'f>,
+    op: CompareOp,
+    left: &Expr,
+    right: &Expr,
+    slow_boxed: impl FnOnce(&mut FnCtx<'f>) -> Result<String>,
+    then_l: &str,
+    else_l: &str,
+) -> Result<bool> {
+    if !int_cmp_branch() {
+        return Ok(false);
+    }
+    let Some(arms) = int_compare_arms(ctx, op, left, right, slow_boxed)? else {
+        return Ok(false);
+    };
+    ctx.func.blocks_mut()[arms.fast_block].cond_br(&arms.fast_bit, then_l, else_l);
+    ctx.block().cond_br(&arms.slow_bit, then_l, else_l);
+    Ok(true)
+}
+
+/// `PERRY_NOPOLL_DECLARED=0`: a declared receiver's element compare inside a
+/// call-free loop copy keeps its per-access admission instead of the
+/// receiver the copy admitted at its entry.
+fn hoisted_declared() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_NOPOLL_DECLARED").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// `PERRY_INT_CMP_BRANCH=0`: an `if` over an integer element compare tests
+/// the joined bit (the lowering before R-TA-INT-CMP-BRANCH).
+fn int_cmp_branch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_INT_CMP_BRANCH").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// The two arms of an integer element compare, both left open: the inline
+/// arm ends in `fast_block` (its label `fast_end`) with `fast_bit`; the slow
+/// arm is the current block (label `slow_end`) with `slow_bit`.
+struct IntCompareArms {
+    fast_block: usize,
+    fast_bit: String,
+    fast_end: String,
+    slow_bit: String,
+    slow_end: String,
+    notes: Vec<String>,
+}
+
+fn int_compare_arms<'f>(
+    ctx: &mut FnCtx<'f>,
+    op: CompareOp,
+    left: &Expr,
+    right: &Expr,
+    slow_boxed: impl FnOnce(&mut FnCtx<'f>) -> Result<String>,
+) -> Result<Option<IntCompareArms>> {
     if ctx.disable_buffer_fast_path || ctx.ta_int_cmp_off {
         return Ok(None);
     }
@@ -2665,9 +2769,7 @@ pub(crate) fn try_lower_int_compare<'f>(
         CompareOp::Ge => "sge",
     };
     let slow = ctx.new_cold_block("tael.icmp.slow");
-    let done = ctx.new_block("tael.icmp.done");
     let slow_l = ctx.block_label(slow);
-    let done_l = ctx.block_label(done);
     let mut lanes = Vec::with_capacity(2);
     let mut notes = Vec::new();
     for operand in [&l, &r] {
@@ -2698,6 +2800,36 @@ pub(crate) fn try_lower_int_compare<'f>(
                 lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64, LaneMem::Plain));
                 notes.push(format!("kind={kind}"));
                 notes.push(proof_note(*proven).to_string());
+            }
+            IntOperand::Declared {
+                object,
+                index,
+                kind,
+            } if hoisted_declared() && hoisted_for(ctx, object, index, *kind).0.is_some() => {
+                // R-NOPOLL-DECLARED: the enclosing call-free copy admitted
+                // the receiver once at its entry (owner or plain view of the
+                // kind, else the whole loop runs generic) and holds its length
+                // and element base: the read is the bounds test and the load,
+                // with no per-access receiver test or proof state.
+                let integer_index =
+                    super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+                let (hoisted, in_range) = hoisted_for(ctx, object, index, *kind);
+                let boxed = super::lower_expr(ctx, object)?;
+                let key = lower_key(ctx, index, integer_key(ctx, index))?;
+                let admit = Admit {
+                    kind: *kind,
+                    integer_index,
+                    proven: Proof::Brand,
+                    hoisted: hoisted.as_ref(),
+                    in_range,
+                    drop_bounds: sabotaged("r2"),
+                    in_bounds: false,
+                    held: None,
+                };
+                let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
+                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                notes.push(format!("kind={kind}"));
+                notes.push("declared;hoisted".to_string());
             }
             IntOperand::Declared {
                 object,
@@ -2758,7 +2890,7 @@ pub(crate) fn try_lower_int_compare<'f>(
         lanes[0], lanes[1]
     ));
     let fast_end = blk.label.clone();
-    blk.br(&done_l);
+    let fast_block = ctx.current_block;
     ctx.current_block = slow;
     // The slow path is the compare's lowering without this rule: it must not
     // take the rule again (it would re-enter here for the same compare and never end).
@@ -2769,25 +2901,14 @@ pub(crate) fn try_lower_int_compare<'f>(
     let bits = ctx.block().bitcast_double_to_i64(&boxed);
     let slow_bit = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
     let slow_end = ctx.block().label.clone();
-    ctx.block().br(&done_l);
-    ctx.current_block = done;
-    let result = ctx
-        .block()
-        .phi(I1, &[(&bit, &fast_end), (&slow_bit, &slow_end)]);
-    notes.push(format!("op={op:?}"));
-    ctx.record_lowered_value(
-        "Compare",
-        None,
-        "ordinary_expr_value.typed_element_int_compare_i1",
-        &crate::native_value::LoweredValue::i1(result.clone()),
-        None,
-        None,
-        None,
-        false,
-        false,
+    Ok(Some(IntCompareArms {
+        fast_block,
+        fast_bit: bit,
+        fast_end,
+        slow_bit,
+        slow_end,
         notes,
-    );
-    Ok(Some(result))
+    }))
 }
 
 /// An element read of a declared typed array, or an immutable binding of one.
