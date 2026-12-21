@@ -75,7 +75,11 @@ fn same(a: f32, b: f32) -> bool {
 fn ulps(a: f32, b: f32) -> u32 {
     let key = |v: f32| {
         let i = v.to_bits() as i32;
-        if i < 0 { i32::MIN.wrapping_sub(i) } else { i }
+        if i < 0 {
+            i32::MIN.wrapping_sub(i)
+        } else {
+            i
+        }
     };
     (key(a) as i64 - key(b) as i64).unsigned_abs() as u32
 }
@@ -86,10 +90,12 @@ const TINY: f32 = f32::from_bits(1); // smallest subnormal
 const SUB: f32 = f32::from_bits(0x0040_0000); // a mid subnormal
 const HALF_PI: f32 = std::f32::consts::FRAC_PI_2;
 
+type Case = (&'static str, fn(f32) -> f32, f32, f32);
+
 #[test]
 fn special_values() {
     #[rustfmt::skip]
-    let cases: &[(&str, fn(f32) -> f32, f32, f32)] = &[
+    let cases: &[Case] = &[
         ("acosf", f::acosf, 1.0, 0.0), ("acosf", f::acosf, 0.0, HALF_PI),
         ("acosf", f::acosf, -0.0, HALF_PI), ("acosf", f::acosf, -1.0, std::f32::consts::PI),
         ("acosf", f::acosf, 1.0000001, NAN), ("acosf", f::acosf, INF, NAN), ("acosf", f::acosf, NAN, NAN),
@@ -217,7 +223,9 @@ fn unary_floats_match_platform_libm() {
             }
         }
         if worst > 2 {
-            bad.push(format!("{name}: {worst} ulp from the platform's float function"));
+            bad.push(format!(
+                "{name}: {worst} ulp from the platform's float function"
+            ));
         }
         if worst_double > 1 || differ_double > total / 100_000 {
             bad.push(format!(
@@ -237,7 +245,10 @@ fn hypotf_matches_platform_libm() {
         state ^= state << 13;
         state ^= state >> 7;
         state ^= state << 17;
-        let (x, y) = (f32::from_bits(state as u32), f32::from_bits((state >> 32) as u32));
+        let (x, y) = (
+            f32::from_bits(state as u32),
+            f32::from_bits((state >> 32) as u32),
+        );
         let (a, b) = (f::hypotf(x, y), unsafe { sys::hypotf(x, y) });
         if a.is_nan() || b.is_nan() || a.is_infinite() || b.is_infinite() {
             assert!(same(a, b), "hypotf({x:e}, {y:e}) = {a:e}, platform {b:e}");
@@ -252,7 +263,11 @@ fn hypotf_matches_platform_libm() {
 /// variant); elsewhere within 1 ulp of the platform's.
 #[test]
 fn exp2_matches_platform_libm() {
-    let exact = cfg!(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"));
+    let exact = cfg!(all(
+        target_arch = "x86_64",
+        target_os = "linux",
+        target_env = "gnu"
+    ));
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
     let mut bad = Vec::new();
     for i in 0..400_000u64 {
@@ -275,7 +290,11 @@ fn exp2_matches_platform_libm() {
             a == b || (a.to_bits() as i64 - b.to_bits() as i64).abs() <= 1
         };
         if !ok && bad.len() < 20 {
-            bad.push(format!("exp2({x:e}) = {a:e} ({:x}), platform {b:e} ({:x})", a.to_bits(), b.to_bits()));
+            bad.push(format!(
+                "exp2({x:e}) = {a:e} ({:x}), platform {b:e} ({:x})",
+                a.to_bits(),
+                b.to_bits()
+            ));
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
