@@ -1506,8 +1506,9 @@ pub(crate) fn emit_complete_read_throw(ctx: &mut FnCtx<'_>, obj_bits: &str, prop
 /// instance and on its whole prototype chain (`ElisionFacts::key_absent`):
 /// OrdinaryGet (ECMA-262 10.1.8.1) reaches the chain's end and gives
 /// `undefined`. Unguarded proofs only (a guarded receiver may be another
-/// object). `Some(nullable)`: whether the nullish test stays.
-fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> {
+/// object). `Some((nullable, classes))`: whether the nullish test stays, and
+/// the receiver classes (check mode tests the claim: `verify_facts::absent`).
+fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<(bool, Vec<u32>)> {
     if property.starts_with('#')
         || crate::expr::element_shape_loop_fact_for_property_get(ctx, object, property).is_some()
     {
@@ -1523,7 +1524,8 @@ fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> 
     {
         return None;
     }
-    Some(recv.nullable && !tested_in_block(ctx, object))
+    let nullable = recv.nullable && !tested_in_block(ctx, object);
+    Some((nullable, recv.class_ids.to_vec()))
 }
 
 pub(crate) fn try_lower_get(
@@ -1532,12 +1534,13 @@ pub(crate) fn try_lower_get(
     property: &str,
     byte_offset: u32,
 ) -> Result<Option<String>> {
-    if let Some(nullable) = prove_absent(ctx, object, property) {
+    if let Some((nullable, classes)) = prove_absent(ctx, object, property) {
         crate::expr::note_site("case1-wpfacts-absent");
         let recv_box = lower_expr(ctx, object)?;
         if nullable {
             emit_nullish_throw_test(ctx, object, &recv_box, property, byte_offset, None);
         }
+        crate::verify_facts::absent_key(ctx, &recv_box, property, &classes);
         return Ok(Some(crate::nanbox::double_literal(f64::from_bits(
             crate::nanbox::TAG_UNDEFINED,
         ))));

@@ -96,6 +96,9 @@ pub(crate) enum Fact {
     /// R-TA-HOLD / R-TA-VIEW-HOLD: a held typed-array length and element
     /// base equal the live value's (`expr::held_extent`).
     HeldExtent,
+    /// RAYBOX15: a read is `undefined` because no receiver class has the key,
+    /// on the instance or on its chain (`verify_facts::absent`).
+    AbsentKey,
 }
 impl Fact {
     pub(super) fn name(self) -> &'static str {
@@ -164,6 +167,7 @@ impl Fact {
             Self::LoopTrip => "loop trip bound",
             Self::Lifetime => "lifetime",
             Self::HeldExtent => "held extent",
+            Self::AbsentKey => "absent key",
         }
     }
 }
