@@ -3505,6 +3505,7 @@ pub(crate) mod array_pop;
 mod array_push;
 mod array_push_own;
 mod arrays_finds;
+pub(crate) mod bigint64;
 mod bigint_set;
 mod binary;
 #[cfg(test)]

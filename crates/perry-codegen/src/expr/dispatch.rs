@@ -117,7 +117,12 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Some(value) = crate::try_lower!(ctx, super::literal_descriptor::try_lower(ctx, expr))? {
         return Ok(value);
     }
-    if let Some(lowered) = lower_expr_value(ctx, expr)? {
+    // BIGINT64: a BigInt that fits 64 bits is computed in a register.
+    let lowered = match super::bigint64::try_lower_value(ctx, expr)? {
+        Some(lowered) => Some(lowered),
+        None => lower_expr_value(ctx, expr)?,
+    };
+    if let Some(lowered) = lowered {
         if ctx.discard_expr_value {
             return Ok(materialize_js_value_without_record(ctx, lowered));
         }

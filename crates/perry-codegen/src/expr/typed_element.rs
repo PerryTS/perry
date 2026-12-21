@@ -69,6 +69,8 @@ use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, CompareOp, Expr};
 
+pub(crate) mod bigint;
+
 /// `BYTES_OUT_OF_LINE` within the low byte of the header's `_reserved` flags.
 const OUT_OF_LINE_FLAG: i8 = crate::runtime_abi::BYTES_OUT_OF_LINE as u8 as i8;
 
