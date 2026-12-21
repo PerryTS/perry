@@ -1534,7 +1534,7 @@ mod response_socket_tests {
 
     #[test]
     fn response_socket_retains_initial_socket_after_request_reassignment() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         // A heap response is born from the http module's ServerResponse
         // constructor: install the module, as every heap-birth test does.
         unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
@@ -1586,7 +1586,7 @@ mod response_socket_tests {
     /// read as `http.IncomingMessage` / `http.ServerResponse`.
     #[test]
     fn server_handle_kind_names_the_compat_constructors() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
         let scope = perry_ffi::TransientRootScope::enter();
         let incoming = || {

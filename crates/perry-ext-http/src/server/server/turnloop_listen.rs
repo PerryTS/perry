@@ -252,6 +252,7 @@ mod tests {
 
         // Routes 1 and 2: an owner, and a second thread of its agent.
         std::thread::spawn(|| {
+            crate::test_runtime::install();
             let agent = perry_runtime::agent::enter_worker_agent();
             assert!(
                 crate::server::turnloop_serve::enabled(),
@@ -318,6 +319,7 @@ mod tests {
         let (claimed_tx, claimed_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let claimant = std::thread::spawn(move || {
+            crate::test_runtime::install();
             let agent = perry_runtime::agent::enter_worker_agent();
             // Asking claims the route slot, without building a loop.
             let claimed = crate::server::turnloop_serve::enabled();

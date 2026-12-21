@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn every_callable_readable_method_reads_as_a_bound_method() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let event = roots.root_nanbox(string("x"));
@@ -527,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_detached_method_runs_on_the_message_it_was_read_from() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         ensure_registered();
         let handle = incoming_message();
         let pause = read_property(handle, "pause").unwrap();
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn unpipe_tells_each_dropped_destination() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let a = roots.root_nanbox(recording_destination(&roots));
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn unpipe_pauses_when_none_remain_and_pipe_resumes() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let a = roots.root_nanbox(recording_destination(&roots));
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn emit_without_listeners_reports_false() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let event = roots.root_nanbox(string("custom"));
@@ -705,7 +705,7 @@ mod tests {
 
     #[test]
     fn an_error_emit_without_a_listener_throws_as_node_does() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let event = roots.root_nanbox(string("error"));
@@ -748,7 +748,7 @@ mod tests {
 
     #[test]
     fn listeners_run_with_this_set_to_the_response() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let listener = roots.root_addr(this_recorder());
@@ -828,7 +828,7 @@ mod tests {
 
     #[test]
     fn prepended_and_once_listeners_keep_node_order_and_introspection() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let roots = perry_ffi::TransientRootScope::enter();
         let x = roots.root_nanbox(string("x"));
@@ -911,7 +911,7 @@ mod tests {
 
     #[test]
     fn the_client_installed_end_listener_counts_until_removed() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         crate::client_incoming_emitter::install_response_on_end(handle);
         let roots = perry_ffi::TransientRootScope::enter();
@@ -945,7 +945,7 @@ mod tests {
 
     #[test]
     fn max_listeners_default_set_and_validation() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         assert_eq!(call(handle, "getMaxListeners", &[]), Some(10.0));
         call(handle, "setMaxListeners", &[3.0]).unwrap();
@@ -972,7 +972,7 @@ mod tests {
 
     #[test]
     fn is_paused_follows_pause_resume_and_readable() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         let paused = || call(handle, "isPaused", &[]).unwrap().to_bits() == TAG_TRUE;
         assert!(!paused());
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn unshift_puts_bytes_back_in_front_and_refuses_after_end() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = incoming_message();
         with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.body = b"body".to_vec());
         let roots = perry_ffi::TransientRootScope::enter();

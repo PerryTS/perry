@@ -2024,6 +2024,8 @@ mod tests;
 // host stdlib archive (mirrors perry-ext-net / the HTTP server module).
 #[cfg(test)]
 mod test_async_shims;
+#[cfg(test)]
+mod test_runtime;
 
 // Suppress unused-import warnings for FFI-only types.
 #[allow(dead_code)]
@@ -2041,7 +2043,7 @@ static HTTP_CREATE_SOCKET_CB_INFO: perry_ffi::JsFunctionInfo =
 mod static_record_layout_tests {
     #[test]
     fn static_layout_binding_records_keep_all_declared_properties() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let roots = perry_ffi::TransientRootScope::enter();
         let record =
             roots.root_addr(perry_ffi::runtime_layouts::RECORD_F6_0::alloc_record() as i64);

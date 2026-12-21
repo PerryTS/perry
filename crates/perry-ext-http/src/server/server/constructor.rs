@@ -362,7 +362,7 @@ pub(super) fn with_options<R>(
 
 #[test]
 fn reject_body_option_defaults_and_explicit_values() {
-    perry_ffi::initialize_runtime_fixture();
+    crate::test_runtime::initialize();
     unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
     let roots = TransientRootScope::enter();
     let undefined = f64::from_bits(JsValue::UNDEFINED.bits());
