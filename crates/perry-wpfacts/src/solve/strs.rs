@@ -1409,6 +1409,78 @@ impl Model {
         self.text_set(texts)
     }
 
+    /// Rule R-KEY-CONCAT, ECMA-262 13.15.3 step 1.c (a String operand makes
+    /// `+` the concatenation of both ToStrings), 7.1.17 (ToString of a
+    /// String is itself) and 7.1.19 (ToPropertyKey of a String is itself):
+    /// for a sum whose value is a computed member key (`key`, marked at
+    /// generation: `Gen::key_expr`), `c + x` and `x + c` with `c` one String
+    /// program literal and every value of `x` a String constant (literal
+    /// or rule-made; no entry, no other type) is exactly `{c + t | t in x}`.
+    /// No M5b bound: a key's value meets ToPropertyKey only, so it never
+    /// feeds a sum again except through key enumeration, where R-CONCAT's
+    /// product limit (`PLUS_PREFIXES_K`, checked here too) ends the solve.
+    /// Any other sum, or operand, takes `plus_strs` (today's path).
+    pub(crate) fn plus_strs_at(
+        &mut self,
+        l: NodeId,
+        r: NodeId,
+        nested: [bool; 2],
+        key: bool,
+    ) -> (StrSet, bool) {
+        if key && !self.finite_fallback {
+            if let Some(s) = self.plus_key_concat(l, r) {
+                if self.key_concat_sabotage && s != STRS_NONE {
+                    let wrong = self.atom("wrong-key");
+                    return (self.str_set(&[wrong]), false);
+                }
+                return (s, false);
+            }
+        }
+        self.plus_strs(l, r, nested)
+    }
+
+    /// `plus_strs_at`'s exact set, `None` when the sum is not `c + x` /
+    /// `x + c` of that form.
+    fn plus_key_concat(&mut self, l: NodeId, r: NodeId) -> Option<StrSet> {
+        let string_only = |m: &Self, n: NodeId| {
+            let x = &m.nodes[n as usize];
+            x.prim == prim::STR && x.pts.is_empty() && x.strs >= STRS_SET0
+        };
+        let literal = |m: &Self, n: NodeId| -> Option<Atom> {
+            if !string_only(m, n) {
+                return None;
+            }
+            match *m.str_atoms(m.nodes[n as usize].strs) {
+                [a] if !m.atom_is_mark(a)
+                    && m.atom_span(a).is_none()
+                    && m.str_literals.contains_key(&a) =>
+                {
+                    Some(a)
+                }
+                _ => None,
+            }
+        };
+        let (c, x, c_left) = match (literal(self, l), literal(self, r)) {
+            (Some(c), _) => (c, r, true),
+            (None, Some(c)) => (c, l, false),
+            (None, None) => return None,
+        };
+        if !string_only(self, x) {
+            return None;
+        }
+        // Every value of `x` a String constant: its texts, no M5b bound.
+        let xt = self.named_texts(x, false)?;
+        if xt.len() > PLUS_PREFIXES_K {
+            return None;
+        }
+        let c = self.atoms[c as usize].clone();
+        let texts: Vec<String> = xt
+            .iter()
+            .map(|(t, _)| if c_left { format!("{c}{t}") } else { format!("{t}{c}") })
+            .collect();
+        self.text_set(texts)
+    }
+
     /// Rule M3, ECMA-262 13.15.3: the strings `l + r` may be. A String left
     /// operand `c` (a constant) gives strings that start with `c` followed
     /// by ToString of `r`: `c + d` for each constant or known prefix `d` of

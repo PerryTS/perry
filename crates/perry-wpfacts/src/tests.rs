@@ -1799,6 +1799,7 @@ mod builtin_ctor_statics;
 mod collection_entries;
 mod concat;
 mod concat_elements;
+mod key_concat;
 mod console_output_arguments;
 mod console_protocol;
 mod constructor_values;

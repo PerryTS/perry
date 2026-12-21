@@ -703,12 +703,14 @@ pub fn map_cons(
         },
         Plus {
             nested,
+            key,
             str,
             num,
             other,
             right,
         } => Plus {
             nested,
+            key,
             str: n(str),
             num: n(num),
             other: if other == NO_NODE { NO_NODE } else { n(other) },

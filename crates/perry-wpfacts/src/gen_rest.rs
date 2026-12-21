@@ -1090,7 +1090,12 @@ impl<'a> Gen<'a> {
             // valueOf / toString the program does not write). So
             // `x '${ key }'` over constant keys is constants.
             Expr::TemplateStringCoerce(x) => {
+                // R-KEY-CONCAT: a template part of a key sum is one too
+                // (`"" + x`), and so is its direct sum operand.
+                let key = self.take_key_sum(e);
+                self.key_sum = Self::key_sum_of(key, x);
                 let v = self.expr(fx, x);
+                self.key_sum = 0;
                 let r = self.m.reason("primitive builtin operand");
                 let ext = self.sync_region();
                 self.m.cons(
@@ -1108,6 +1113,7 @@ impl<'a> Gen<'a> {
                     empty,
                     Cons::Plus {
                         nested: [false, Self::concat_operand(x)],
+                        key,
                         str: out,
                         num: nl,
                         other: v,
@@ -1118,6 +1124,7 @@ impl<'a> Gen<'a> {
                     v,
                     Cons::Plus {
                         nested: [false, Self::concat_operand(x)],
+                        key,
                         str: out,
                         num: nr,
                         other: empty,
@@ -1152,6 +1159,7 @@ impl<'a> Gen<'a> {
                     empty,
                     Cons::Plus {
                         nested: [false; 2],
+                        key: false,
                         str: out,
                         num: nl,
                         other: v,
@@ -1162,6 +1170,7 @@ impl<'a> Gen<'a> {
                     v,
                     Cons::Plus {
                         nested: [false; 2],
+                        key: false,
                         str: out,
                         num: nr,
                         other: empty,

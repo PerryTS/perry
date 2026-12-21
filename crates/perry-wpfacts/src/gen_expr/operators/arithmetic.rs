@@ -17,6 +17,23 @@ impl<'a> Gen<'a> {
         )
     }
 
+    /// Rule R-KEY-CONCAT: whether `e` is the sum `Gen::key_sum` names (a
+    /// computed member key or a direct sum operand of one); clears it, so
+    /// no other expression sees it.
+    pub(crate) fn take_key_sum(&mut self, e: &Expr) -> bool {
+        std::mem::take(&mut self.key_sum) == e as *const Expr as usize
+    }
+
+    /// The `Gen::key_sum` for operand `x` of a sum (`key`: the sum is a
+    /// key sum): `x` when it is itself a sum or a template part.
+    pub(crate) fn key_sum_of(key: bool, x: &Expr) -> usize {
+        if key && Self::concat_operand(x) {
+            x as *const Expr as usize
+        } else {
+            0
+        }
+    }
+
     /// Update, binary and unary operators.
     pub(in crate::gen_expr) fn expr_arithmetic(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let mi = fx.module;
@@ -70,12 +87,17 @@ impl<'a> Gen<'a> {
                 op, left, right, ..
             } => {
                 let shift = matches!(op, perry_hir::BinaryOp::UShr);
+                // R-KEY-CONCAT: a key sum's direct sum operands are key sums.
+                let key = self.take_key_sum(e) && matches!(op, perry_hir::BinaryOp::Add);
                 let out = self.tmp("binary");
                 let r = self.m.reason("ToPrimitive operand");
                 // R-B1-CONV: both operands meet ToPrimitive / ToNumeric
                 // only (13.15.3), `+` included.
+                self.key_sum = Self::key_sum_of(key, left);
                 let l = self.expr_conv(fx, left);
+                self.key_sum = Self::key_sum_of(key, right);
                 let rv = self.expr_conv(fx, right);
+                self.key_sum = 0;
                 {
                     use crate::model::RangeOp as R;
                     use perry_hir::BinaryOp as B;
@@ -133,6 +155,7 @@ impl<'a> Gen<'a> {
                         l,
                         Cons::Plus {
                             nested,
+                            key,
                             str: out,
                             num: nl,
                             other: rv,
@@ -143,6 +166,7 @@ impl<'a> Gen<'a> {
                         rv,
                         Cons::Plus {
                             nested,
+                            key,
                             str: out,
                             num: nr,
                             other: l,
