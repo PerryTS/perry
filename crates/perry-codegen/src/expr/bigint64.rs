@@ -144,35 +144,22 @@ pub(crate) fn lower_bits(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
         let value = super::lower_expr(ctx, e)?;
         return Ok(unbox_low_bits(ctx, &value));
     }
+    if let Some((signed, bits, value)) = proof::as_n(e) {
+        let (v, ok) = lower_operand(ctx, value)?;
+        require_bigints(ctx, &[ok], throw_to_bigint);
+        let blk = ctx.block();
+        return Ok(match (signed, bits) {
+            (_, 0) => "0".to_string(),
+            (_, 64) => v,
+            (false, n) => blk.and(I64, &v, &((1u64 << n) - 1).to_string()),
+            (true, n) => {
+                let k = (64 - n).to_string();
+                let up = blk.shl(I64, &v, &k);
+                blk.ashr(I64, &up, &k)
+            }
+        });
+    }
     match e {
-        Expr::BigInt(raw) => {
-            let v = proof::literal(raw).ok_or_else(|| anyhow::anyhow!("bigint64: literal"))?;
-            Ok((v as i64).to_string())
-        }
-        Expr::LocalGet(id) => super::int64_local::load_bigint_bits(ctx, *id)
-            .ok_or_else(|| anyhow::anyhow!("bigint64: local {id} has no slot")),
-        Expr::BigIntCoerce(arg) => {
-            // An integral Number below 2^53 in magnitude: exact.
-            let d = super::lower_expr(ctx, arg)?;
-            Ok(ctx.block().fptosi(DOUBLE, &d, I64))
-        }
-        Expr::NativeMethodCall { .. } => {
-            let (signed, bits, value) =
-                proof::as_n(e).ok_or_else(|| anyhow::anyhow!("bigint64: as_n"))?;
-            let (v, ok) = lower_operand(ctx, value)?;
-            require_bigints(ctx, &[ok], throw_to_bigint);
-            let blk = ctx.block();
-            Ok(match (signed, bits) {
-                (_, 0) => "0".to_string(),
-                (_, 64) => v,
-                (false, n) => blk.and(I64, &v, &((1u64 << n) - 1).to_string()),
-                (true, n) => {
-                    let k = (64 - n).to_string();
-                    let up = blk.shl(I64, &v, &k);
-                    blk.ashr(I64, &up, &k)
-                }
-            })
-        }
         Expr::Unary { op, operand } => {
             let v = lower_bits(ctx, operand)?;
             let blk = ctx.block();
@@ -218,6 +205,24 @@ pub(crate) fn lower_bits(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
                 BinaryOp::BitXor => blk.xor(I64, &l, &r),
                 _ => anyhow::bail!("bigint64: operator {op:?}"),
             })
+        }
+        _ => lower_leaf(ctx, e),
+    }
+}
+
+/// The 64 bits of an operand-free value ([`proof::leaf`]'s cases).
+fn lower_leaf(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
+    match e {
+        Expr::BigInt(raw) => {
+            let v = proof::literal(raw).ok_or_else(|| anyhow::anyhow!("bigint64: literal"))?;
+            Ok((v as i64).to_string())
+        }
+        Expr::LocalGet(id) => super::int64_local::load_bigint_bits(ctx, *id)
+            .ok_or_else(|| anyhow::anyhow!("bigint64: local {id} has no slot")),
+        Expr::BigIntCoerce(arg) => {
+            // An integral Number below 2^53 in magnitude: exact.
+            let d = super::lower_expr(ctx, arg)?;
+            Ok(ctx.block().fptosi(DOUBLE, &d, I64))
         }
         _ => anyhow::bail!("bigint64: no wrapping form"),
     }
