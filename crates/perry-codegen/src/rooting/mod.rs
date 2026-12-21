@@ -632,9 +632,13 @@ fn with_operands_rooted_window<'f, T, R>(
     across: impl FnOnce(&mut FnCtx<'f>) -> Result<T>,
     body: impl FnOnce(&mut FnCtx<'f>, &[String], T) -> Result<R>,
 ) -> Result<R> {
-    with_operands_rooted_window_reread(ctx, exprs, across_collects, across, |ctx, values, extra, _| {
-        body(ctx, values, extra)
-    })
+    with_operands_rooted_window_reread(
+        ctx,
+        exprs,
+        across_collects,
+        across,
+        |ctx, values, extra, _| body(ctx, values, extra),
+    )
 }
 
 /// [`with_operands_rooted_window`] with the re-read handed to `body` too.
@@ -662,7 +666,9 @@ fn with_operands_rooted_window_reread<'f, T, R>(
         let extra = across(ctx)?;
         let values = group.reread(ctx, exprs)?;
         let group = &group;
-        body(ctx, &values, extra, &|ctx: &mut FnCtx<'f>| group.reread(ctx, exprs))
+        body(ctx, &values, extra, &|ctx: &mut FnCtx<'f>| {
+            group.reread(ctx, exprs)
+        })
     })();
     // Released after `body`'s consuming call, which itself allocates -- and on
     // every error path too, including a bail from the operand lowering itself,

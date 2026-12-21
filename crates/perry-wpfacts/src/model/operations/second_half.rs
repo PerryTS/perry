@@ -562,7 +562,10 @@ impl Model {
         if copies.iter().all(|&n| self.holds_nothing(n)) {
             return copies;
         }
-        copies.into_iter().filter(|&n| !self.holds_nothing(n)).collect()
+        copies
+            .into_iter()
+            .filter(|&n| !self.holds_nothing(n))
+            .collect()
     }
 
     /// A parameter marker or an argument marker (DECISIONS 44).

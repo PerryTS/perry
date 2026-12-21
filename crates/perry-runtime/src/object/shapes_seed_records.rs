@@ -1106,9 +1106,7 @@ mod tests {
                     row::keyless_class_row(class_id, live, id, word)
                 } else {
                     row::on_class(
-                        row::plain_seed_row(
-                            list, n, live, rep, node, id, word, [0; 2], [0; 2],
-                        ),
+                        row::plain_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]),
                         class_id,
                     )
                 });
@@ -1132,7 +1130,11 @@ mod tests {
                 )),
                 0,
             );
-            assert_eq!(computed.facts_key_with_keys(list), facts, "n={n} live={live}");
+            assert_eq!(
+                computed.facts_key_with_keys(list),
+                facts,
+                "n={n} live={live}"
+            );
         }
     }
 
@@ -1175,7 +1177,10 @@ mod tests {
             // SAFETY: a static row of this agent (row 0 absent = the empty record).
             let record = unsafe { &*ShapeSlab::agent_record_for_word(*word) };
             assert_eq!(record.proto_id, pid, "{what}: row {word:?} on its class");
-            assert_eq!(record.proto_cell, slot as usize as u64, "{what}: row {word:?} cell");
+            assert_eq!(
+                record.proto_cell, slot as usize as u64,
+                "{what}: row {word:?} cell"
+            );
             assert_eq!(
                 crate::object::shapes::shape_prototype_word(*word),
                 crate::object::shapes::identity_prototype_word(pid),

@@ -17,9 +17,17 @@ mod typed_array_prototype_atoms {
     runtime_atom!(reuse TA_ATOM_MAP, "map", "6d6170");
     runtime_atom!(reuse TA_ATOM_SET, "set", "736574");
     runtime_atom!(TA_ATOM_SUBARRAY, "subarray", "7375626172726179");
-    runtime_atom!(TA_ATOM_BYTES_PER_ELEMENT, "BYTES_PER_ELEMENT", "42595445535f5045525f454c454d454e54");
+    runtime_atom!(
+        TA_ATOM_BYTES_PER_ELEMENT,
+        "BYTES_PER_ELEMENT",
+        "42595445535f5045525f454c454d454e54"
+    );
     runtime_atom!(TA_ATOM_TO_BASE64, "toBase64", "746f426173653634");
-    runtime_atom!(TA_ATOM_SET_FROM_BASE64, "setFromBase64", "73657446726f6d426173653634");
+    runtime_atom!(
+        TA_ATOM_SET_FROM_BASE64,
+        "setFromBase64",
+        "73657446726f6d426173653634"
+    );
     runtime_atom!(TA_ATOM_TO_HEX, "toHex", "746f486578");
     runtime_atom!(TA_ATOM_SET_FROM_HEX, "setFromHex", "73657446726f6d486578");
 }
@@ -175,11 +183,21 @@ pub(crate) fn typed_array_prototype_desc(
 /// program that does not carries no descriptor). None for a non-kind.
 pub(crate) fn typed_array_kind_prototype_layout(
     kind: u8,
-) -> Option<(u32, Option<*const crate::object::layout_desc::PerryLayoutDesc>)> {
+) -> Option<(
+    u32,
+    Option<*const crate::object::layout_desc::PerryLayoutDesc>,
+)> {
     use crate::typedarray as k;
     macro_rules! row {
         ($l:ident) => {
-            ($l::WORD, if $l::defined() { Some($l::desc() as *const _) } else { None })
+            (
+                $l::WORD,
+                if $l::defined() {
+                    Some($l::desc() as *const _)
+                } else {
+                    None
+                },
+            )
         };
     }
     Some(match kind {
@@ -280,13 +298,22 @@ pub(crate) const fn typed_array_method_position(hash: u64) -> u32 {
     let mut i = 0;
     while i < atoms.len() {
         if atoms[i].1 == hash {
-            assert!(position == u32::MAX, "two %TypedArray%.prototype keys share the hash");
-            assert!(atoms[i].2 == BUILTIN_METHOD, "the key is not a declared builtin method");
+            assert!(
+                position == u32::MAX,
+                "two %TypedArray%.prototype keys share the hash"
+            );
+            assert!(
+                atoms[i].2 == BUILTIN_METHOD,
+                "the key is not a declared builtin method"
+            );
             position = i as u32;
         }
         i += 1;
     }
-    assert!(position != u32::MAX, "%TypedArray%.prototype declares no such key");
+    assert!(
+        position != u32::MAX,
+        "%TypedArray%.prototype declares no such key"
+    );
     let kinds: [&[LayoutAtom]; 12] = [
         INT8_ARRAY_PROTOTYPE::ATOMS,
         UINT8_ARRAY_PROTOTYPE::ATOMS,
@@ -321,9 +348,18 @@ mod symbol_position_tests {
     #[test]
     fn typed_array_symbol_positions_name_their_layout_keys() {
         let atoms = TYPED_ARRAY_PROTOTYPE::ATOMS;
-        assert!(std::ptr::eq(atoms[ta_proto_pos::TO_STRING_TAG as usize].0, std::ptr::addr_of!(ATOM_SYMBOL_TO_STRING_TAG)));
-        assert!(std::ptr::eq(atoms[ta_proto_pos::ITERATOR as usize].0, std::ptr::addr_of!(ATOM_SYMBOL_ITERATOR)));
-        assert!(std::ptr::eq(atoms[ta_proto_pos::TO_STRING as usize].0, std::ptr::addr_of!(BP_ATOM_TO_STRING)));
+        assert!(std::ptr::eq(
+            atoms[ta_proto_pos::TO_STRING_TAG as usize].0,
+            std::ptr::addr_of!(ATOM_SYMBOL_TO_STRING_TAG)
+        ));
+        assert!(std::ptr::eq(
+            atoms[ta_proto_pos::ITERATOR as usize].0,
+            std::ptr::addr_of!(ATOM_SYMBOL_ITERATOR)
+        ));
+        assert!(std::ptr::eq(
+            atoms[ta_proto_pos::TO_STRING as usize].0,
+            std::ptr::addr_of!(BP_ATOM_TO_STRING)
+        ));
         assert_eq!(atoms.len(), ta_proto_pos::ITERATOR as usize + 1);
     }
 }

@@ -45,13 +45,18 @@ if [[ ${#files[@]} -eq 0 ]]; then
 fi
 
 # Checks the pushed blob, not the working tree. rustfmt exits 0 on a stdin
-# diff, so any output is the failure signal.
+# diff, so a `Diff in` line is the failure signal. Output without one is a
+# parse error: an include! fragment such as native_fs_branch.rs is not a
+# standalone file, and the compiler checks its syntax. A `@generated` file is
+# skipped, as cargo fmt skips it through its module's #[rustfmt::skip].
 echo "pre-push: rustfmt on ${#files[@]} changed file(s)"
 crates=()
 for entry in "${files[@]}"; do
     path="${entry#*:}"
-    out="$(git show "$entry" | rustfmt --check --config-path rustfmt.toml 2>&1)"
-    if [[ -n "$out" ]]; then
+    out=""
+    git show "$entry" | head -n 1 | grep -q '@generated' ||
+        out="$(git show "$entry" | rustfmt --check --config-path rustfmt.toml 2>&1)"
+    if [[ "$out" == *"Diff in <stdin>"* ]]; then
         printf '  needs formatting: %s\n' "$path"
         failed=1
     fi

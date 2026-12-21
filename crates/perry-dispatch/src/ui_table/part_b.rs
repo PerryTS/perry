@@ -283,10 +283,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
     MethodRow {
         method: "widgetSetOnResize",
         runtime: "perry_ui_widget_set_on_resize",
-        args: &[
-            ArgKind::Widget,
-            Callback::with(&[CbArg::Num, CbArg::Num]),
-        ],
+        args: &[ArgKind::Widget, Callback::with(&[CbArg::Num, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     // Pointer lock: true when the pointer is locked.

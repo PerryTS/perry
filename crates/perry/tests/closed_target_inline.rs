@@ -194,7 +194,12 @@ fn an_unproven_site_admits_nothing_and_mutation_stays_correct() {
     assert_eq!(built.perry_stdout, built.node_stdout);
     // The program rewrites `twice` and `show` on the prototype, shadows `show`
     // on an instance and adds subclasses late: no site of theirs is proven.
-    for (class, method) in [("Base", "twice"), ("Base", "show"), ("B", "twice"), ("C", "show")] {
+    for (class, method) in [
+        ("Base", "twice"),
+        ("Base", "show"),
+        ("B", "twice"),
+        ("C", "show"),
+    ] {
         let line = definition(&built.ir, class, method);
         assert!(
             !line.contains(" alwaysinline "),

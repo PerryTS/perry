@@ -33,7 +33,10 @@ fn first_arena_size() -> usize {
     // arenas are never removed; `mi_arena_area` only reads the arena header.
     let start = unsafe {
         let arena = mi_arena_from_index(_mi_subproc_main(), 0);
-        assert!(!arena.is_null(), "mimalloc has no arena after an allocation");
+        assert!(
+            !arena.is_null(),
+            "mimalloc has no arena after an allocation"
+        );
         mi_arena_area(arena, &mut size)
     };
     assert!(!start.is_null());
@@ -59,7 +62,11 @@ fn first_arena_size_in_child(reserve: Option<&str>) -> usize {
     };
     let out = cmd.output().expect("run the probe");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "probe failed: {stdout}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "probe failed: {stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     // The harness prints the probe's line after its own `test <name> ... ` on the same line.
     let (_, rest) = stdout
         .split_once("first_arena_bytes=")

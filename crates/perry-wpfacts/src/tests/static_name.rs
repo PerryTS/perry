@@ -48,7 +48,12 @@ fn static_method_named_like_a_field_leaves_the_instance_layout() {
     let without = facts(&format!(
         "class V {{ {BODY} static mk(a: number) {{ const v = new V(); v.value = a; return v; }} }}\n{USE} console.log(V.mk(3).value);"
     ));
-    assert_eq!(layout(&with, "V"), layout(&without, "V"), "{}", with.dump_text());
+    assert_eq!(
+        layout(&with, "V"),
+        layout(&without, "V"),
+        "{}",
+        with.dump_text()
+    );
     all_definite(&with, "V", &["value", "mark"]);
     // The class object still holds its static.
     assert!(
@@ -107,7 +112,9 @@ fn static_named_like_a_prototype_method() {
     for s in &calls {
         let inst = s.receivers.iter().any(|r| r.ends_with(":V"));
         assert!(
-            s.targets.len() == 1 && s.targets[0].contains("V::run") && inst != s.targets[0].contains("static"),
+            s.targets.len() == 1
+                && s.targets[0].contains("V::run")
+                && inst != s.targets[0].contains("static"),
             "site {} recv {:?} targets {:?}:\n{}",
             s.byte_offset,
             s.receivers,

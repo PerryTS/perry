@@ -122,8 +122,14 @@ fn a_class_record_answers_and_run_time_entries_win() {
     assert_eq!(order(CID, b"m"), Some(5));
     assert_eq!(order(CID, b"n"), Some(6));
     assert_eq!(order(PLAIN, b"m"), None);
-    assert_eq!(super::super::parent_static::class_method_bind_length_bytes(CID, b"m"), Some(3));
-    assert_eq!(super::super::parent_static::class_method_bind_length_bytes(CID, b"n"), Some(2));
+    assert_eq!(
+        super::super::parent_static::class_method_bind_length_bytes(CID, b"m"),
+        Some(3)
+    );
+    assert_eq!(
+        super::super::parent_static::class_method_bind_length_bytes(CID, b"n"),
+        Some(2)
+    );
 
     // A later registration merges with the record's order; a retirement then
     // wins, and a re-registration replaces it.

@@ -219,7 +219,17 @@ impl<'a> Gen<'a> {
                         // A Symbol key (`Symbol.x`, `Symbol.for("s")`):
                         // never the String "__proto__" (R-SYM-DEFINE).
                         let sym = k.known_symbol().is_some();
-                        self.define_property(fx, on, key, dn, r, accessor, own, Some((kn, sym)), hidden);
+                        self.define_property(
+                            fx,
+                            on,
+                            key,
+                            dn,
+                            r,
+                            accessor,
+                            own,
+                            Some((kn, sym)),
+                            hidden,
+                        );
                     }
                 }
                 on
@@ -471,7 +481,10 @@ impl<'a> Gen<'a> {
                 // call, owning `source` (the primitive's source text) when the
                 // value is a primitive, no own key otherwise.
                 let ctx = self.tmp("reviver-context");
-                for (what, source) in [("JsonReviverContext", false), ("JsonReviverSourceContext", true)] {
+                for (what, source) in [
+                    ("JsonReviverContext", false),
+                    ("JsonReviverSourceContext", true),
+                ] {
                     let t = crate::builtins::anon_tmpl(&mut self.m, what);
                     if source {
                         let a = self.m.atom("source");

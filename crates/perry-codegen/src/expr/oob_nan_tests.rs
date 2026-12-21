@@ -105,9 +105,9 @@ fn ir(module: &Module) -> String {
 fn body(ir: &str) -> &str {
     ir.split("\ndefine")
         .filter(|f| {
-            f.lines()
-                .next()
-                .is_some_and(|head| head.contains("@perry_fn_") && (head.contains("__f(") || head.contains("__f$")))
+            f.lines().next().is_some_and(|head| {
+                head.contains("@perry_fn_") && (head.contains("__f(") || head.contains("__f$"))
+            })
         })
         .max_by_key(|f| f.len())
         .unwrap_or_else(|| panic!("no function f in IR:\n{ir}"))
@@ -124,7 +124,10 @@ fn block<'a>(f: &'a str, label: &str) -> &'a str {
 }
 
 fn assert_number_form(f: &str, what: &str, helper: &str) {
-    assert!(f.contains("oobnan.fast"), "{what}: no number-form consumer:\n{f}");
+    assert!(
+        f.contains("oobnan.fast"),
+        "{what}: no number-form consumer:\n{f}"
+    );
     assert!(
         !f.contains("@js_number_coerce("),
         "{what}: a coercion call is left (it dirties hoisted proofs):\n{f}"
@@ -150,12 +153,23 @@ fn element_sum_of_every_integer_kind_is_one_fadd() {
     for kind in INT_KINDS {
         let text = ir(&module(kind, "Int32Array", add(read(1, 3), read(2, 4))));
         let f = body(&text);
-        assert_number_form(f, &format!("{kind} h[i] + g[j]"), "@js_dynamic_string_or_number_add(");
-        assert!(block(f, "oobnan.fast").contains("fadd double"), "{kind}: no fadd:\n{f}");
+        assert_number_form(
+            f,
+            &format!("{kind} h[i] + g[j]"),
+            "@js_dynamic_string_or_number_add(",
+        );
+        assert!(
+            block(f, "oobnan.fast").contains("fadd double"),
+            "{kind}: no fadd:\n{f}"
+        );
 
         let text = ir(&module(kind, kind, add(read(1, 3), Expr::Integer(1))));
         let f = body(&text);
-        assert_number_form(f, &format!("{kind} h[i] + 1"), "@js_dynamic_string_or_number_add(");
+        assert_number_form(
+            f,
+            &format!("{kind} h[i] + 1"),
+            "@js_dynamic_string_or_number_add(",
+        );
     }
 }
 
@@ -170,9 +184,18 @@ fn less_than() -> Expr {
 
 fn assert_one_ordered_fcmp(f: &str) {
     assert_number_form(f, "h[i] < g[j]", "@js_rel_lt(");
-    assert!(block(f, "oobnan.fast").contains("fcmp olt"), "no ordered fcmp:\n{f}");
-    assert!(!f.contains("relnum."), "the generic relational sequence is still emitted:\n{f}");
-    assert!(!f.contains("dyncmp."), "the generic dynamic compare is still emitted:\n{f}");
+    assert!(
+        block(f, "oobnan.fast").contains("fcmp olt"),
+        "no ordered fcmp:\n{f}"
+    );
+    assert!(
+        !f.contains("relnum."),
+        "the generic relational sequence is still emitted:\n{f}"
+    );
+    assert!(
+        !f.contains("dyncmp."),
+        "the generic dynamic compare is still emitted:\n{f}"
+    );
 }
 
 #[test]
@@ -181,7 +204,10 @@ fn element_compare_is_one_ordered_fcmp() {
     let text = ir(&module("Uint8Array", "Float64Array", less_than()));
     let f = body(&text);
     assert_one_ordered_fcmp(f);
-    assert!(!f.contains("tael.icmp."), "a float kind compares as a Number:\n{f}");
+    assert!(
+        !f.contains("tael.icmp."),
+        "a float kind compares as a Number:\n{f}"
+    );
 }
 
 /// Two integer kinds compare as integers when both reads hit (R-INT-CMP-U8).
@@ -194,23 +220,46 @@ fn a_miss_of_an_integer_compare_is_the_dynamic_compare() {
     for (h, g) in [("Uint8Array", "Uint32Array"), ("Int8Array", "Uint8Array")] {
         let text = ir(&module(h, g, less_than()));
         let f = body(&text);
-        assert!(f.contains("icmp slt i64"), "{h}/{g}: the hit is no integer compare:\n{f}");
+        assert!(
+            f.contains("icmp slt i64"),
+            "{h}/{g}: the hit is no integer compare:\n{f}"
+        );
         assert!(!f.contains("oobnan."), "{h}/{g}:\n{f}");
-        assert!(!f.contains("@js_number_coerce("), "{h}/{g}: undefined must not be coerced:\n{f}");
-        assert_eq!(f.matches("[ 0x7FFC000000000001, %ta.read.oob").count(), 2, "{h}/{g}: a missing element is undefined:\n{f}");
+        assert!(
+            !f.contains("@js_number_coerce("),
+            "{h}/{g}: undefined must not be coerced:\n{f}"
+        );
+        assert_eq!(
+            f.matches("[ 0x7FFC000000000001, %ta.read.oob").count(),
+            2,
+            "{h}/{g}: a missing element is undefined:\n{f}"
+        );
         assert_eq!(f.matches("@js_rel_lt(").count(), 1, "{h}/{g}:\n{f}");
-        assert!(block(f, "dyncmp.coerce").contains("@js_rel_lt("), "{h}/{g}:\n{f}");
+        assert!(
+            block(f, "dyncmp.coerce").contains("@js_rel_lt("),
+            "{h}/{g}:\n{f}"
+        );
         // The hit reaches the single result without the slow arm.
         let done = block(f, "tael.icmp.done");
-        assert!(done.contains("phi i1") && done.contains("%ta.read.load"), "{h}/{g}: one result:\n{done}");
+        assert!(
+            done.contains("phi i1") && done.contains("%ta.read.load"),
+            "{h}/{g}: one result:\n{done}"
+        );
     }
 }
 
 #[test]
 fn string_concat_of_an_element_is_untouched() {
-    let text = ir(&module("Uint8Array", "Uint8Array", add(read(1, 3), Expr::String(String::new()))));
+    let text = ir(&module(
+        "Uint8Array",
+        "Uint8Array",
+        add(read(1, 3), Expr::String(String::new())),
+    ));
     let f = body(&text);
-    assert!(!f.contains("oobnan."), "h[i] + \"\" must keep undefined:\n{f}");
+    assert!(
+        !f.contains("oobnan."),
+        "h[i] + \"\" must keep undefined:\n{f}"
+    );
 }
 
 /// R-COLD-ARM on the typed-array read and the guarded add: the arms that
@@ -221,10 +270,19 @@ fn the_helper_arms_of_a_read_and_an_add_are_cold() {
     if !crate::module::cold_paths_enabled() {
         return;
     }
-    let text = ir(&module("Uint8Array", "Int32Array", add(read(1, 3), read(2, 4))));
+    let text = ir(&module(
+        "Uint8Array",
+        "Int32Array",
+        add(read(1, 3), read(2, 4)),
+    ));
     let f = body(&text);
     let mut arms = 0;
-    for stem in ["ta.read.any_kind", "guarded_add.dynamic", "tael.get.slow", "ta.read.slow"] {
+    for stem in [
+        "ta.read.any_kind",
+        "guarded_add.dynamic",
+        "tael.get.slow",
+        "ta.read.slow",
+    ] {
         for (at, _) in f.match_indices(&format!("\n{stem}.")) {
             let label = f[at + 1..].split(':').next().unwrap();
             let arm = block(f, label);
@@ -236,11 +294,22 @@ fn the_helper_arms_of_a_read_and_an_add_are_cold() {
             for call in calls {
                 assert!(call.contains(") cold"), "{label}: {call}");
             }
-            for br in f.lines().filter(|l| l.contains("br i1") && l.contains(&format!("%{label},"))
-                || l.contains("br i1") && l.trim_end().split(", !prof").next().unwrap().ends_with(&format!("%{label}")))
-            {
-                let cold_first = br.contains(&format!("br i1 ")) && br.split("label %").nth(1).unwrap().starts_with(label);
-                let want = if cold_first { "i32 1, i32 2000}" } else { "i32 2000, i32 1}" };
+            for br in f.lines().filter(|l| {
+                l.contains("br i1") && l.contains(&format!("%{label},"))
+                    || l.contains("br i1")
+                        && l.trim_end()
+                            .split(", !prof")
+                            .next()
+                            .unwrap()
+                            .ends_with(&format!("%{label}"))
+            }) {
+                let cold_first = br.contains(&format!("br i1 "))
+                    && br.split("label %").nth(1).unwrap().starts_with(label);
+                let want = if cold_first {
+                    "i32 1, i32 2000}"
+                } else {
+                    "i32 2000, i32 1}"
+                };
                 assert!(br.ends_with(want), "{label}: {br}");
             }
             arms += 1;

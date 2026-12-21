@@ -1356,9 +1356,7 @@ impl Model {
             TokKind::BuiltinFn(Native::Member { .. })
                 if builtins::dynamic_function_ctor(self, t) =>
             {
-                self.with_native(call, |m, call| {
-                    builtins::function_ctor_call(m, call, true)
-                });
+                self.with_native(call, |m, call| builtins::function_ctor_call(m, call, true));
             }
             // A method of an intrinsic prototype is no constructor
             // (TypeError): nothing flows.

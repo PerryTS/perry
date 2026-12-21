@@ -27,8 +27,8 @@ mod pow_data;
 pub mod c_abi;
 
 pub use fdlibm::{
-    acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, cos, cosh, exp, expm1, log, log10,
-    log1p, log2, sin, sinh, tan, tanh,
+    acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, cos, cosh, exp, expm1, log, log10, log1p,
+    log2, sin, sinh, tan, tanh,
 };
 pub use hypot::{hypot2, hypot3, hypot_n};
 
@@ -168,6 +168,9 @@ mod const_fold_tests {
         let (x, y) = differ.expect("no pair where plain and fused pow differ");
         assert_eq!(js_pow_const(x, y), None, "{x} ** {y}");
         let (x, y) = agree.unwrap();
-        assert_eq!(js_pow_const(x, y).map(f64::to_bits), Some(pow::pow_plain(x, y).to_bits()));
+        assert_eq!(
+            js_pow_const(x, y).map(f64::to_bits),
+            Some(pow::pow_plain(x, y).to_bits())
+        );
     }
 }

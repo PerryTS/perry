@@ -180,7 +180,11 @@ impl<'a> Gen<'a> {
             e => e,
         };
         self.key_sum = Self::key_sum_of(true, inner);
-        let k = if zs { self.expr_zs(fx, key) } else { self.expr(fx, key) };
+        let k = if zs {
+            self.expr_zs(fx, key)
+        } else {
+            self.expr(fx, key)
+        };
         self.key_sum = 0;
         k
     }

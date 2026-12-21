@@ -409,8 +409,7 @@ pub(crate) fn collect(
     if !enabled() || m.aborted || m.unit_mode {
         return;
     }
-    let with_copies =
-        |n: NodeId| std::iter::once(n).chain(g.copies.of(n).iter().copied());
+    let with_copies = |n: NodeId| std::iter::once(n).chain(g.copies.of(n).iter().copied());
     let views = Views::new(m, probe.as_deref_mut());
     // (module, offset) -> every receiver copy of the site: each HIR copy
     // sharing the offset (an inlined call's clone beside the original

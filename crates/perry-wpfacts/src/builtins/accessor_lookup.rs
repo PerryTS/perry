@@ -143,7 +143,9 @@ pub(crate) fn realm_getter_on(m: &mut Model, holder: Tok, r: Tok, a: Atom, dst: 
         return;
     }
     m.add_prim(dst, prim::ALL);
-    m.add_top(dst, |_| "result of a realm getter on another receiver".into());
+    m.add_top(dst, |_| {
+        "result of a realm getter on another receiver".into()
+    });
 }
 
 /// The getter of accessor `name` the realm declares on builtin holder

@@ -9,13 +9,13 @@
 //! design section 3.2; `scripts/wpfacts_recompute.py` re-implements them.
 
 mod accessor_lookup;
-mod native_born;
 mod accessors;
 mod copy;
 mod define;
 mod forin_copy;
 mod lookup;
 pub(crate) mod map_vals;
+mod native_born;
 mod not_error;
 mod own_read;
 mod proto_first;

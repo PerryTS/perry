@@ -130,18 +130,30 @@ fn a_wide_array_index_is_read_unsigned_with_no_clamp_and_no_property_key_arm() {
     let with = ir_with(None, Some((0, 4_294_967_294)));
     assert!(!with.contains(NORMALIZE), "no normalizer\n{with}");
     assert!(!with.contains("4294967295.0"), "no clamp\n{with}");
-    assert!(with.contains("fptoui double"), "one unsigned conversion\n{with}");
+    assert!(
+        with.contains("fptoui double"),
+        "one unsigned conversion\n{with}"
+    );
     let at = with
         .split("\ndefine ")
         .find(|f| f.contains("_at$spec") && f.contains("fptoui double"))
         .expect("the body of the read `at` (its specialization)");
     if crate::expr::index_key::unsigned_bound() {
-        assert!(!at.contains("aidx.runtime_key"), "no property-key arm\n{at}");
-        assert!(at.contains("uitofp i32"), "the cold key read unsigned\n{at}");
+        assert!(
+            !at.contains("aidx.runtime_key"),
+            "no property-key arm\n{at}"
+        );
+        assert!(
+            at.contains("uitofp i32"),
+            "the cold key read unsigned\n{at}"
+        );
     }
     // One past it is no array index: the clamp and the arm stay.
     let past = ir_with(None, Some((0, 4_294_967_295)));
-    assert!(past.contains("4294967295.0") && past.contains("aidx.runtime_key"), "{past}");
+    assert!(
+        past.contains("4294967295.0") && past.contains("aidx.runtime_key"),
+        "{past}"
+    );
 }
 
 /// Negative control: a wide interval that may be negative is no fact.

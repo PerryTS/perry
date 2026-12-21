@@ -564,9 +564,23 @@ fn proxy_is_never_its_own_iterator_sabotage() {
         sabotage: Some("px_iter_self".into()),
         ..FactsConfig::default()
     };
-    site_with("[payload, Math.abs]", PX_POSITIONAL, PX_ARRAY_PATTERN, false, cfg()).unwrap();
+    site_with(
+        "[payload, Math.abs]",
+        PX_POSITIONAL,
+        PX_ARRAY_PATTERN,
+        false,
+        cfg(),
+    )
+    .unwrap();
     let h = "get(t: any, k: any) { if (Symbol.iterator === k) { return undefined; } return (x: any) => { external(payload); return { done: true }; }; }";
-    site_with("{}", h, "const [a]: any = px; console.log(a);", false, cfg()).unwrap();
+    site_with(
+        "{}",
+        h,
+        "const [a]: any = px; console.log(a);",
+        false,
+        cfg(),
+    )
+    .unwrap();
 }
 
 /// InstanceofOperator( V, px ) (13.10.2): `@@hasInstance` and

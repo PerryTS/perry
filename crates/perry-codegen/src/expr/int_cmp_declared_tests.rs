@@ -174,11 +174,21 @@ export function keyed(a: Uint8Array, b: Uint8Array, p: number, q: number, k: num
             with_rule += 1;
             assert_eq!(dynamic_adds, 0, "a sum that may run user code, twice:\n{f}");
             assert!(!f.contains("@js_number_coerce("), "a coercion, twice:\n{f}");
-            assert_eq!(f.matches(" = fadd double ").count(), 4, "two sums, twice:\n{f}");
-            assert!(!head.contains("$generic"), "only the admitted body:\n{head}");
+            assert_eq!(
+                f.matches(" = fadd double ").count(),
+                4,
+                "two sums, twice:\n{f}"
+            );
+            assert!(
+                !head.contains("$generic"),
+                "only the admitted body:\n{head}"
+            );
         } else if f.contains("ta.read.") {
             without += 1;
-            assert!(head.contains("$generic"), "the body an object reaches:\n{head}");
+            assert!(
+                head.contains("$generic"),
+                "the body an object reaches:\n{head}"
+            );
             assert_eq!(dynamic_adds, 2, "two sums, once:\n{f}");
         }
     }

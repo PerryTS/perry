@@ -93,10 +93,7 @@ fn a_transfer_in_a_run_detaches_the_runs_buffer() {
 
 #[test]
 fn a_transfer_list_in_a_run_detaches_the_runs_buffer() {
-    let e = elem(&RUN_BORN.replace(
-        "DETACH",
-        "structuredClone(0, { transfer: [sub.buffer] });",
-    ));
+    let e = elem(&RUN_BORN.replace("DETACH", "structuredClone(0, { transfer: [sub.buffer] });"));
     assert_eq!(e, ElemRep::Boxed);
 }
 

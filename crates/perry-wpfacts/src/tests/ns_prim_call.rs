@@ -21,7 +21,11 @@ fn verdicts(src: &str, on: bool) -> Vec<String> {
         cfg.sabotage = Some("nsprimcall".into());
     }
     let pf = compute(&[("t.ts".to_string(), &hir)], &cfg);
-    let mut s: Vec<_> = pf.sites.iter().filter(|s| s.key == "m" && s.is_call).collect();
+    let mut s: Vec<_> = pf
+        .sites
+        .iter()
+        .filter(|s| s.key == "m" && s.is_call)
+        .collect();
     s.sort_by_key(|s| s.byte_offset);
     let v: Vec<String> = s.iter().map(|s| format!("{:?}", s.verdict)).collect();
     assert!(!v.is_empty(), "no call site of m");

@@ -4,12 +4,21 @@
 macro_rules! export_unsupported_table {
     () => {
         #[unsafe(no_mangle)]
-        pub extern "C" fn perry_ui_table_create(_row_count: f64, _col_count: f64, _render: f64) -> i64 {
+        pub extern "C" fn perry_ui_table_create(
+            _row_count: f64,
+            _col_count: f64,
+            _render: f64,
+        ) -> i64 {
             0
         }
 
         #[unsafe(no_mangle)]
-        pub extern "C" fn perry_ui_table_set_column_header(_handle: i64, _col: i64, _title_ptr: i64) {}
+        pub extern "C" fn perry_ui_table_set_column_header(
+            _handle: i64,
+            _col: i64,
+            _title_ptr: i64,
+        ) {
+        }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_table_set_column_width(_handle: i64, _col: i64, _width: f64) {}

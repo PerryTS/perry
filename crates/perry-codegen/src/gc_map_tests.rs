@@ -1217,8 +1217,14 @@ fn statepoint_id_home_range_and_chain_combinations() {
 
 #[test]
 fn inline_chain_pairs_are_leb128_ordinal_deltas() {
-    assert_eq!(inline_chains::pair_bytes(&[(0, 0), (3, 1), (203, 0)]), vec![0, 0, 3, 1, 0xc8, 0x01, 0]);
-    assert_eq!(inline_chains::pair_bytes(&[(70_000, 2)]), vec![0xf0, 0xa2, 0x04, 2]);
+    assert_eq!(
+        inline_chains::pair_bytes(&[(0, 0), (3, 1), (203, 0)]),
+        vec![0, 0, 3, 1, 0xc8, 0x01, 0]
+    );
+    assert_eq!(
+        inline_chains::pair_bytes(&[(70_000, 2)]),
+        vec![0xf0, 0xa2, 0x04, 2]
+    );
 }
 
 /// Mach-O: `live_support` keeps the cold entry with its caller, but a

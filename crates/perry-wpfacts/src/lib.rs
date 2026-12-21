@@ -32,8 +32,8 @@ mod demand;
 pub mod derive;
 mod diagnostics;
 mod dump;
+mod dv_watch;
 mod element_floors;
-pub mod zero_absorbs;
 mod element_keys;
 pub mod family_reach;
 pub mod field_read_calls;
@@ -52,8 +52,8 @@ mod hold_ledger;
 pub mod host;
 mod imported_consts;
 mod k3_census;
-mod ledger;
 mod laps;
+mod ledger;
 pub mod list_caps;
 mod member_ops;
 mod method_sites;
@@ -71,20 +71,20 @@ mod rest_fields;
 mod rooted;
 mod shadow_writes;
 mod site_reps;
-mod dv_watch;
 mod ta_elements;
-mod typeof_kinds;
 mod ta_protos;
 mod ta_slice;
+mod typeof_kinds;
+pub mod zero_absorbs;
 pub use shadow_writes::{ShadowLists, ShadowWrites};
+mod int_webs;
 pub mod signatures;
 mod solve;
 mod summary;
 #[cfg(test)]
 mod tests;
-pub mod topstop;
 mod toint_uses;
-mod int_webs;
+pub mod topstop;
 pub use int_webs::IntCosts;
 mod trunc_locals;
 mod units;
@@ -101,8 +101,8 @@ pub use derive::native_calls::{
     url_getter_reads_of,
 };
 pub use derive::{
-    Access, ClassTarget, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts, KindFact,
-    ReceiverValue, SiteFacts, TemplateFacts, Verdict,
+    Access, ClassTarget, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts,
+    KindFact, ReceiverValue, SiteFacts, TemplateFacts, Verdict,
 };
 pub use family_reach::{FamilyReach, FamilyVerdict, NativeDispatch};
 pub use field_read_calls::{FieldReadCall, FieldReadDefault};
@@ -743,8 +743,10 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SYMDEF").is_ok_and(|v| v == "0");
     g.m.obsbirth_off = matches!(cfg.sabotage.as_deref(), Some("obsbirth" | "sharedalone"))
         || std::env::var("PERRY_FACTS_OBS_BIRTH").is_ok_and(|v| v == "0");
-    g.m.obsall_off = matches!(cfg.sabotage.as_deref(), Some("obsall" | "obsbirth" | "sharedalone"))
-        || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
+    g.m.obsall_off = matches!(
+        cfg.sabotage.as_deref(),
+        Some("obsall" | "obsbirth" | "sharedalone")
+    ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
@@ -837,10 +839,10 @@ fn generate<'a>(
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
-    g.sum_guard_on = g.cell_guard_on && std::env::var("PERRY_FACTS_SUM_GUARD").as_deref() != Ok("0");
+    g.sum_guard_on =
+        g.cell_guard_on && std::env::var("PERRY_FACTS_SUM_GUARD").as_deref() != Ok("0");
     g.int_ranges = !cfg.no_int_ranges;
-    g.m.len_u32 =
-        !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");
+    g.m.len_u32 = !cfg.no_int_ranges && std::env::var("PERRY_FACTS_LEN_U32").as_deref() != Ok("0");
     g.arr_lengths = g.int_ranges && !cfg.no_array_lengths;
     g.guard_ranges = g.int_ranges && !cfg.no_guard_ranges;
     g.guard_presence = !cfg.no_guard_presence;
@@ -1297,8 +1299,16 @@ fn compute_act<'a>(
     let (mut g, gen_ms, t1, activation, checks, first_solve_ms, checks_ms) = {
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
-        let (mut g, mut gen_ms, mut t1) =
-            generate(&sorted, cfg, published, view, act.take(), Hold::Once, t0, spent);
+        let (mut g, mut gen_ms, mut t1) = generate(
+            &sorted,
+            cfg,
+            published,
+            view,
+            act.take(),
+            Hold::Once,
+            t0,
+            spent,
+        );
         crate::diagnostics::keysnap_plan(&mut g);
         let activation =
             activation.map(|n| format!("active={n} functions={} rounds={rounds}", g.m.funcs.len()));
@@ -1311,7 +1321,16 @@ fn compute_act<'a>(
             spent = g.m.phase_work();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) = generate(&sorted, cfg, published, view, again, Hold::Seeded(why), t2, spent);
+            let (g2, _, t3) = generate(
+                &sorted,
+                cfg,
+                published,
+                view,
+                again,
+                Hold::Seeded(why),
+                t2,
+                spent,
+            );
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
@@ -1556,12 +1575,11 @@ fn compute_act<'a>(
         zero_sign::solve(&mut g.m, &g.copies, cfg.diagnostics)
     };
     laps.lap("zero-sign");
-    let zero_sign_tolerated_elems = g
-        .m
-        .all_fields
-        .values()
-        .filter(|&&e| g.m.nodes[e as usize].zs_tol())
-        .count() as u32;
+    let zero_sign_tolerated_elems =
+        g.m.all_fields
+            .values()
+            .filter(|&&e| g.m.nodes[e as usize].zs_tol())
+            .count() as u32;
     let demand_first = demand::at_rest_demand();
     if demand_first && !g.m.aborted && g.int_ranges && demand::enabled() {
         demand::solve(&mut g.m, &g.copies);

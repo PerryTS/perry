@@ -259,7 +259,13 @@ console.log(out);
 "#
     );
     let m = hir(&src);
-    let x = m.functions.iter().find(|f| f.name == "h").expect("h").params[0].id;
+    let x = m
+        .functions
+        .iter()
+        .find(|f| f.name == "h")
+        .expect("h")
+        .params[0]
+        .id;
     let pf = crate::compute(
         &[("t.ts".to_string(), &foreign_code(m))],
         &crate::FactsConfig {
@@ -301,7 +307,10 @@ fn t1_a_slot_whose_zero_sign_no_use_observes_keeps_its_interval() {
     ] {
         let s = negative_zero_slot(body, None);
         let range = negative_zero_interval(body, None);
-        assert!(range.is_some_and(|(lo, hi)| lo < 0 && hi == 0), "{body}: {range:?}");
+        assert!(
+            range.is_some_and(|(lo, hi)| lo < 0 && hi == 0),
+            "{body}: {range:?}"
+        );
         if body == PINNED {
             assert_eq!(s.params, vec![I32], "{body}: {s:?}");
         }

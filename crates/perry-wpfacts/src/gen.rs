@@ -391,8 +391,7 @@ pub struct Gen<'a> {
     pub sum_guard_on: bool,
     /// Rule R-SUM-GUARD: per module, the bindings its top-level body
     /// declares (`Gen::module_bindings`).
-    pub(crate) module_lets:
-        crate::pts::FxHashMap<u32, std::rc::Rc<crate::pts::FxHashSet<u32>>>,
+    pub(crate) module_lets: crate::pts::FxHashMap<u32, std::rc::Rc<crate::pts::FxHashSet<u32>>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=cellguard`): a cell
     /// narrowing never ends (it narrows past calls).
     pub cell_guard_sabotage: bool,

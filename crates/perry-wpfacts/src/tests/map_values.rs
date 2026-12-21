@@ -331,7 +331,9 @@ fn a_get_under_a_constant_key_reads_that_key_only() {
 /// String "n" built by concatenation is the same key.
 #[test]
 fn a_number_key_and_a_concatenated_key_keep_the_read_exact() {
-    let d = dump(&keyed("table.set(1, \"one\"); table.set(\"x\" + \"y\", \"xy\"); table.set(\"n\" + \"\", 6);"));
+    let d = dump(&keyed(
+        "table.set(1, \"one\"); table.set(\"x\" + \"y\", \"xy\"); table.set(\"n\" + \"\", 6);",
+    ));
     assert!(sink_is_int(&d), "{d}");
 }
 

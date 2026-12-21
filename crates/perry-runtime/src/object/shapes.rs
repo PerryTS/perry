@@ -140,6 +140,7 @@ use crate::codegen_abi::{LayoutWord, ShapeId};
 pub(crate) use shapes_birth_width::{
     created_birth_shape, keyless_birth_width, note_spill_width, KeylessBirth,
 };
+pub(crate) use shapes_prototype::agent_word_dir_hot_addr;
 #[cfg(test)]
 pub(crate) use shapes_slot_list::shape_descriptor_keys_slot;
 pub(crate) use shapes_slot_list::{
@@ -154,7 +155,6 @@ pub(crate) use shapes_store::ConstFnSlotInfo;
 use shapes_store::DYNAMIC_BASE_ROWS;
 pub(crate) use shapes_store::PERRY_EMPTY_SHAPE_DIR;
 pub(crate) use shapes_store::{agent_commit_hot_addr, agent_shape_dir_hot_addr};
-pub(crate) use shapes_prototype::agent_word_dir_hot_addr;
 use shapes_store::{
     IdList, ShapeRecord, ShapeSlab, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_CACHE_CARRIER,
     RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,
@@ -1428,7 +1428,9 @@ impl ShapeTable {
         let Some(ctor_keys) = (unsafe { super::static_shapes::function_family_keys(true) }) else {
             return;
         };
-        let banded = band.map(|band| band.family_nodes).filter(|nodes| nodes[0] != 0);
+        let banded = band
+            .map(|band| band.family_nodes)
+            .filter(|nodes| nodes[0] != 0);
         if let Some(nodes) = banded {
             if keys.node() != nodes[0] || ctor_keys.node() != nodes[1] {
                 crate::object::canonical_keys::broken_seed_image(
@@ -1457,7 +1459,9 @@ impl ShapeTable {
             }
         }
         if verify {
-            eprintln!("perry-builtin-records: {family} family records keyed from the band, verified");
+            eprintln!(
+                "perry-builtin-records: {family} family records keyed from the band, verified"
+            );
         }
     }
 
@@ -8145,7 +8149,14 @@ pub(crate) fn reloadleak_facts_audit() -> [usize; 6] {
         .iter()
         .map(|n| n.load(std::sync::atomic::Ordering::Relaxed) - STATIC_SHAPE_ID_END)
         .sum::<u32>() as usize;
-    [inner.by_facts.len(), ids, dead, mismatch, minted, inner.by_facts.iter().count()]
+    [
+        inner.by_facts.len(),
+        ids,
+        dead,
+        mismatch,
+        minted,
+        inner.by_facts.iter().count(),
+    ]
 }
 
 /// RELOADLEAK2 fixture: retirements whose facts entry was not found.
@@ -8173,7 +8184,8 @@ fn keyed_family_differs(
 ) -> Option<String> {
     let word = LayoutWord(row.word);
     // SAFETY: the list is a published canonical list of this agent.
-    let computed = row.summary | unsafe { super::key_attrs::keys_summary(keys.arr(), keys.count()) };
+    let computed =
+        row.summary | unsafe { super::key_attrs::keys_summary(keys.arr(), keys.count()) };
     if computed != keyed {
         return Some(format!(
             "record {:#x}: keyed summary {keyed:#x}, computed {computed:#x}",

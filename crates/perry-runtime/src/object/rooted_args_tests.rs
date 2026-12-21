@@ -427,8 +427,7 @@ fn error_cause_is_read_after_the_message_conversion() {
             0,
         );
         let to_string = scope.root_nanbox_f64(pointer(closure as usize));
-        let message =
-            scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
+        let message = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
         let key = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
         crate::object::js_object_set_field_by_name(
             crate::value::js_nanbox_get_pointer(message.get_nanbox_f64()) as *mut _,
@@ -446,7 +445,11 @@ fn error_cause_is_read_after_the_message_conversion() {
         crate::error::js_error_get_cause(error).to_bits() == now
     };
     assert!(build(), "the error holds the cause where it is now");
-    assert_eq!(sabotaged(build), Some(false), "the raw value must be stale here");
+    assert_eq!(
+        sabotaged(build),
+        Some(false),
+        "the raw value must be stale here"
+    );
 }
 
 #[test]
@@ -470,15 +473,18 @@ fn performance_mark_reads_its_options_after_the_name_conversion() {
         let to_string = scope.root_nanbox_f64(pointer(closure as usize));
         let name = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
         set(&name, b"toString", to_string.get_nanbox_f64());
-        let options =
-            scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
+        let options = scope.root_nanbox_f64(pointer(crate::object::js_object_alloc(0, 0) as usize));
         set(&options, b"detail", 42.0);
         let before = options.get_nanbox_f64().to_bits();
         let mark = scope.root_nanbox_f64(crate::perf_hooks::js_perf_mark_constructor(
             name.get_nanbox_f64(),
             options.get_nanbox_f64(),
         ));
-        assert_ne!(options.get_nanbox_f64().to_bits(), before, "premise: the options moved");
+        assert_ne!(
+            options.get_nanbox_f64().to_bits(),
+            before,
+            "premise: the options moved"
+        );
         let key = crate::string::js_string_from_bytes(b"detail".as_ptr(), 6);
         crate::object::js_object_get_field_by_name(
             crate::value::js_nanbox_get_pointer(mark.get_nanbox_f64()) as *const _,
@@ -487,8 +493,15 @@ fn performance_mark_reads_its_options_after_the_name_conversion() {
         .bits()
             == 42.0f64.to_bits()
     };
-    assert!(build(), "the mark holds the detail of the options where they are now");
-    assert_eq!(sabotaged(build), Some(false), "the raw value must be stale here");
+    assert!(
+        build(),
+        "the mark holds the detail of the options where they are now"
+    );
+    assert_eq!(
+        sabotaged(build),
+        Some(false),
+        "the raw value must be stale here"
+    );
 }
 
 #[test]
@@ -498,15 +511,22 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
     type Entry = fn(f64) -> f64;
     let mark: Entry = |options| {
         let name = crate::string::js_string_from_bytes(b"option-mark".as_ptr(), 11);
-        crate::perf_hooks::js_perf_mark_constructor(crate::value::js_nanbox_string(name as i64), options)
+        crate::perf_hooks::js_perf_mark_constructor(
+            crate::value::js_nanbox_string(name as i64),
+            options,
+        )
     };
     let measure: Entry = |options| {
         let name = crate::string::js_string_from_bytes(b"option-measure".as_ptr(), 14);
         let name = crate::value::js_nanbox_string(name as i64);
         crate::perf_hooks::js_perf_measure(name, options, UNDEFINED)
     };
-    let fields: [(&[u8], f64); 4] =
-        [(b"startTime", 2.0), (b"start", 2.0), (b"end", 7.0), (b"detail", 42.0)];
+    let fields: [(&[u8], f64); 4] = [
+        (b"startTime", 2.0),
+        (b"start", 2.0),
+        (b"end", 7.0),
+        (b"detail", 42.0),
+    ];
     for (entry, want) in [(mark, [2.0, 0.0, 42.0]), (measure, [2.0, 5.0, 42.0])] {
         let build = || {
             let scope = RuntimeHandleScope::new();
@@ -524,14 +544,26 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
             crate::gc::arm_collection_point("perf_hooks.option_key.alloc");
             let made = crate::exception::catch_js_throw(|| entry(options.get_nanbox_f64())).ok()?;
             let made = scope.root_nanbox_f64(made);
-            assert_ne!(options.get_nanbox_f64().to_bits(), before, "premise: the options moved");
+            assert_ne!(
+                options.get_nanbox_f64().to_bits(),
+                before,
+                "premise: the options moved"
+            );
             Some([&b"startTime"[..], b"duration", b"detail"].map(|name| {
                 let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                 let value = crate::object::js_object_get_field_by_name(object(&made), key);
                 f64::from_bits(value.bits())
             }))
         };
-        assert_eq!(build(), Some(want), "every option is read where the object is now");
-        assert_ne!(sabotaged(build).flatten(), Some(want), "the raw value must be stale here");
+        assert_eq!(
+            build(),
+            Some(want),
+            "every option is read where the object is now"
+        );
+        assert_ne!(
+            sabotaged(build).flatten(),
+            Some(want),
+            "the raw value must be stale here"
+        );
     }
 }

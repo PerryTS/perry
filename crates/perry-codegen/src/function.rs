@@ -1351,12 +1351,16 @@ impl LlFunction {
         // leave the stack by a sibling call before the callee throws (a
         // getter whose last act is a throwing read would vanish, and the
         // caller's line would print instead).
-        let tail_calls = if self.disable_tail_calls || crate::codegen::helpers::debug_frames_kept() {
+        let tail_calls = if self.disable_tail_calls || crate::codegen::helpers::debug_frames_kept()
+        {
             " \"disable-tail-calls\"=\"true\""
         } else {
             ""
         };
-        let nanbox_operands = match (self.nanbox_operands, self.inline_pays && self.pre_statepoint_inline) {
+        let nanbox_operands = match (
+            self.nanbox_operands,
+            self.inline_pays && self.pre_statepoint_inline,
+        ) {
             (true, true) => " \"perry-nanbox-operands\" \"perry-inline-pays\"",
             (true, false) => " \"perry-nanbox-operands\"",
             (false, true) => " \"perry-inline-pays\"",

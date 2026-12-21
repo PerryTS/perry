@@ -384,9 +384,9 @@ fn a_wasm_catch_body_behind_catchswitch_and_catchret_reloads() {
         ));
     }
     f.block_mut(1).unwrap().ret(DOUBLE, "0.0");
-    f.block_mut(2)
-        .unwrap()
-        .emit_raw(format!("%cs = catchswitch within none [label %{pad}] unwind to caller"));
+    f.block_mut(2).unwrap().emit_raw(format!(
+        "%cs = catchswitch within none [label %{pad}] unwind to caller"
+    ));
     {
         let b = f.block_mut(3).unwrap();
         b.emit_raw("%cp = catchpad within %cs [ptr null]".to_string());
@@ -435,7 +435,11 @@ fn wasm_eh_entry(f: &mut LlFunction, cont: &str, unwind: &str) -> (String, Strin
 /// A catch body that uses `v` and returns.
 fn wasm_eh_use(f: &mut LlFunction, block: usize, v: &str) {
     let b = f.block_mut(block).unwrap();
-    b.call(DOUBLE, "js_object_assign_one", &[(DOUBLE, v), (DOUBLE, "1.0")]);
+    b.call(
+        DOUBLE,
+        "js_object_assign_one",
+        &[(DOUBLE, v), (DOUBLE, "1.0")],
+    );
     b.ret(DOUBLE, "0.0");
 }
 
@@ -568,9 +572,9 @@ fn a_multi_line_raw_with_its_own_blocks_passes_the_check() {
 fn a_label_after_a_non_terminator_inside_a_raw_stops_the_pass() {
     let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
     f.create_block("entry");
-    f.block_mut(0).unwrap().emit_raw(
-        "\n  %x = fadd double %arg, 1.0\nnext:\n  ret double %x\n".to_string(),
-    );
+    f.block_mut(0)
+        .unwrap()
+        .emit_raw("\n  %x = fadd double %arg, 1.0\nnext:\n  ret double %x\n".to_string());
     apply_to_function(&mut f);
 }
 

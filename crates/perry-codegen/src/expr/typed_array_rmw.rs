@@ -312,8 +312,7 @@ pub(super) fn try_lower_kind(
         Expr::RegionOut { object, index } => (object.as_ref(), index.as_ref(), 0),
         _ => return Ok(None),
     };
-    if !same_reference_operand(object, read_object) || !same_reference_operand(index, read_index)
-    {
+    if !same_reference_operand(object, read_object) || !same_reference_operand(index, read_index) {
         return Ok(None);
     }
     if !matches!(object, Expr::LocalGet(_)) {
@@ -481,10 +480,8 @@ fn rhs_is_pure_number(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::Integer(_) | Expr::Number(_) => true,
         Expr::LocalGet(_) => rhs_is_number(ctx, e),
         Expr::Unary { op, operand } => {
-            matches!(
-                op,
-                UnaryOp::Neg | UnaryOp::Pos | UnaryOp::BitNot
-            ) && rhs_is_pure_number(ctx, operand)
+            matches!(op, UnaryOp::Neg | UnaryOp::Pos | UnaryOp::BitNot)
+                && rhs_is_pure_number(ctx, operand)
         }
         Expr::Binary {
             op, left, right, ..

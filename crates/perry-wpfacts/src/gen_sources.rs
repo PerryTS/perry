@@ -41,7 +41,7 @@
 
 use crate::bindings::ModuleBindings;
 use crate::model::{Model, NodeId, TmplKind, Tok, TokKind, TOP};
-use crate::pts::{FxHashSet};
+use crate::pts::FxHashSet;
 use crate::r#gen::Gen;
 
 const UNDEF: u16 = crate::model::prim::UNDEF;

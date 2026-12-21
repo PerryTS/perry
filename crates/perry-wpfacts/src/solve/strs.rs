@@ -1491,7 +1491,13 @@ impl Model {
         let c = self.atoms[c as usize].clone();
         let texts: Vec<String> = xt
             .iter()
-            .map(|(t, _)| if c_left { format!("{c}{t}") } else { format!("{t}{c}") })
+            .map(|(t, _)| {
+                if c_left {
+                    format!("{c}{t}")
+                } else {
+                    format!("{t}{c}")
+                }
+            })
             .collect();
         self.text_set(texts)
     }
@@ -1506,12 +1512,7 @@ impl Model {
     ///
     /// `.1`: the result used a text that holds only while no unknown code
     /// exists (rule M8's builtin-function form, `excl_parts`).
-    pub(crate) fn plus_strs(
-        &mut self,
-        l: NodeId,
-        r: NodeId,
-        nested: [bool; 2],
-    ) -> (StrSet, bool) {
+    pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId, nested: [bool; 2]) -> (StrSet, bool) {
         if self.finite_fallback {
             let empty = [l, r].into_iter().any(|n| {
                 let v = &self.nodes[n as usize];
@@ -1519,7 +1520,10 @@ impl Model {
             });
             return (if empty { STRS_NONE } else { STRS_ALL }, false);
         }
-        if let Some(s) = self.plus_const(l, r).or_else(|| self.plus_named(l, r, nested)) {
+        if let Some(s) = self
+            .plus_const(l, r)
+            .or_else(|| self.plus_named(l, r, nested))
+        {
             if self.concat_sabotage && nested.contains(&true) && s != STRS_NONE {
                 let wrong = self.atom("wrong-concat");
                 return (self.str_set(&[wrong]), false);

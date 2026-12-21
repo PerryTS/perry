@@ -48,9 +48,10 @@ impl UiCall {
 
     /// Some argument fills more than one slot.
     pub fn fans_out(&self) -> bool {
-        self.slots.iter().enumerate().any(|(j, s)| {
-            matches!(s, UiSlot::Arg(_)) && self.slots[..j].contains(s)
-        })
+        self.slots
+            .iter()
+            .enumerate()
+            .any(|(j, s)| matches!(s, UiSlot::Arg(_)) && self.slots[..j].contains(s))
     }
 }
 
@@ -77,9 +78,21 @@ pub fn ui_call_shape(row: &MethodRow, argc: usize, recv: bool) -> Option<UiCall>
     // `drawImage(image, dx, dy[, dw, dh])`: the source rectangle is the
     // whole image, a missing size the image's own.
     if row.method == "drawImage" && n == 9 {
-        let whole = [arg(0), UiSlot::Num(0), UiSlot::Num(0), UiSlot::Num(-1), UiSlot::Num(-1)];
+        let whole = [
+            arg(0),
+            UiSlot::Num(0),
+            UiSlot::Num(0),
+            UiSlot::Num(-1),
+            UiSlot::Num(-1),
+        ];
         return match argc {
-            3 => slots([&whole[..], &[arg(1), arg(2), UiSlot::Num(-1), UiSlot::Num(-1)]].concat()),
+            3 => slots(
+                [
+                    &whole[..],
+                    &[arg(1), arg(2), UiSlot::Num(-1), UiSlot::Num(-1)],
+                ]
+                .concat(),
+            ),
             5 => slots([&whole[..], &[arg(1), arg(2), arg(3), arg(4)]].concat()),
             _ if recv => Some(plain(argc.min(n))),
             _ => (argc == n).then(|| plain(n)),
@@ -94,14 +107,22 @@ pub fn ui_call_shape(row: &MethodRow, argc: usize, recv: bool) -> Option<UiCall>
         && argc + 1 == n
         && row.args[0] == ArgKind::Widget
     {
-        return slots(std::iter::once(UiSlot::Num(0)).chain((0..argc).map(arg)).collect());
+        return slots(
+            std::iter::once(UiSlot::Num(0))
+                .chain((0..argc).map(arg))
+                .collect(),
+        );
     }
     // `scrollviewSetOffset(view, y)`, the form that predates `x`.
     if row.runtime == "perry_ui_scrollview_set_offset" && argc == 2 && n == 3 {
         return slots(vec![arg(0), UiSlot::Num(0), arg(1)]);
     }
     // Omitted trailing optional strings and numbers.
-    if argc < n && row.args[argc..].iter().all(|k| matches!(k, ArgKind::Str | ArgKind::F64)) {
+    if argc < n
+        && row.args[argc..]
+            .iter()
+            .all(|k| matches!(k, ArgKind::Str | ArgKind::F64))
+    {
         return slots(
             (0..argc)
                 .map(arg)

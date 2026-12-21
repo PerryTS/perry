@@ -2206,7 +2206,11 @@ pub(super) fn lower(
     // fact proves an owner never detached, so a proof-only region keeps it.
     let entry_checked = std::iter::once(entry_block)
         .chain(entry_blocks_start..scan_start)
-        .filter(|i| !ctx.func.blocks()[*i].label.starts_with("indexed.owner.detached"))
+        .filter(|i| {
+            !ctx.func.blocks()[*i]
+                .label
+                .starts_with("indexed.owner.detached")
+        })
         .any(|i| ctx.func.blocks()[i].branches_to(&slow_l));
     debug_assert!(!(assigned && entry_checked), "proof_only mispredicted");
     ctx.current_block = fast_idx;

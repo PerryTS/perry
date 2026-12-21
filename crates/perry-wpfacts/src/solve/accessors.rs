@@ -85,7 +85,9 @@ impl Model {
                 !r.is_empty()
                     && (star
                         || r.contains(&a)
-                        || num && r.iter().any(|&k| crate::solve::numeric_key(&self.atoms[k as usize])))
+                        || num
+                            && r.iter()
+                                .any(|&k| crate::solve::numeric_key(&self.atoms[k as usize])))
             })
             .collect();
         for &tm in &hit {
@@ -450,7 +452,11 @@ impl Model {
             // Negative control (`PERRY_FACTS_SABOTAGE=accrecv`): every read
             // gets the result of the group's first layout's call.
             let g = &self.acc_groups[&(holder, key)];
-            let first = g.lays.iter().find(|&&l| l != LAY_ESC).map_or(s, |l| g.subs[l]);
+            let first = g
+                .lays
+                .iter()
+                .find(|&&l| l != LAY_ESC)
+                .map_or(s, |l| g.subs[l]);
             return first.ar;
         }
         s.ar

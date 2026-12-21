@@ -54,7 +54,9 @@ pub(crate) unsafe fn plain_data_len(value: f64) -> Option<u32> {
 #[inline]
 unsafe fn plain_data_record(value: f64) -> Option<(*const ObjectHeader, shapes::ShapeRecordRef)> {
     let (object, _, record) = source_record(value)?;
-    record.keys_in_enumeration_order().then_some((object, record))
+    record
+        .keys_in_enumeration_order()
+        .then_some((object, record))
 }
 
 /// Entry `position` (key bits, value bits) of a value [`plain_data_len`]

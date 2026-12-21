@@ -36,7 +36,14 @@ pub struct DescsUse {
 
 impl Model {
     /// `Cons::OwnDescs` on a node holding `toks` and primitives `p`.
-    pub(super) fn own_descs(&mut self, toks: &[Tok], p: u16, map: NodeId, rest: NodeId, dst: NodeId) {
+    pub(super) fn own_descs(
+        &mut self,
+        toks: &[Tok],
+        p: u16,
+        map: NodeId,
+        rest: NodeId,
+        dst: NodeId,
+    ) {
         // 20.1.2.9 step 1, ToObject: `undefined` and `null` throw.
         let p = p & !(prim::UNDEF | prim::NULL);
         if p != 0 {
@@ -66,7 +73,8 @@ impl Model {
             return false;
         }
         let uses = self.own_descs_on.clone();
-        let names: Vec<Option<Vec<Atom>>> = uses.iter().map(|u| self.proto_own_keys(u.of)).collect();
+        let names: Vec<Option<Vec<Atom>>> =
+            uses.iter().map(|u| self.proto_own_keys(u.of)).collect();
         let mut more = false;
         for (u, names) in uses.iter().zip(&names) {
             match names {
@@ -187,7 +195,12 @@ impl Model {
     /// written under a key no name lists (`unlisted`), holds an accessor of
     /// an unknown key or a key a solver rule made, or its chain may give a
     /// for-in another key.
-    pub(crate) fn descs_enum_keys(&self, t: Tok, own_only: bool, unlisted: bool) -> Option<Vec<Atom>> {
+    pub(crate) fn descs_enum_keys(
+        &self,
+        t: Tok,
+        own_only: bool,
+        unlisted: bool,
+    ) -> Option<Vec<Atom>> {
         if self.is_escaped(t) || self.hard.contains_key(&t) || unlisted {
             return None;
         }
@@ -197,7 +210,8 @@ impl Model {
             let nd = &self.nodes[pn as usize];
             nd.prim == 0
                 && nd.pts.to_sorted().iter().all(|&p| {
-                    self.collapsed_end(t, p) || matches!(self.toks[p as usize], TokKind::ObjectProto)
+                    self.collapsed_end(t, p)
+                        || matches!(self.toks[p as usize], TokKind::ObjectProto)
                 })
         });
         if !own_only && (!born_chain || self.object_proto_written()) {

@@ -63,7 +63,10 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
     // body never observes (a for-in run's key, FVA 4.3b).
     let copies = &g.copies;
     // The verdict of one site over the receiver nodes `recvs`.
-    let verdict_of = |s: &crate::r#gen::ReadSite, recvs: &[u32], set: &element::ReceiverSet, dropped: bool| {
+    let verdict_of = |s: &crate::r#gen::ReadSite,
+                      recvs: &[u32],
+                      set: &element::ReceiverSet,
+                      dropped: bool| {
         let toks = &set.toks;
         let prim = set.prims;
         let top_recv = set.top_recv;
@@ -283,13 +286,10 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                         .collect();
                     let fi = &m.funcs[f as usize];
                     let path = g.modules.get(fi.module as usize).map_or("", |(p, _)| *p);
-                    (
-                        format!("{path}:{}:{}", fi.func_id, fi.name),
-                        {
-                            let (set, dropped) = receivers_of(&rs);
-                            verdict_of(s, &rs, &set, dropped).2
-                        },
-                    )
+                    (format!("{path}:{}:{}", fi.func_id, fi.name), {
+                        let (set, dropped) = receivers_of(&rs);
+                        verdict_of(s, &rs, &set, dropped).2
+                    })
                 })
                 .collect::<Vec<_>>()
         });
@@ -328,13 +328,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         };
         let (closed_methods, class_targets) =
             if s.is_call && matches!(verdict, Verdict::T0Mono | Verdict::T0Set) {
-                closed_methods(
-                    g,
-                    &by_id,
-                    &set.toks,
-                    &key,
-                    s.key,
-                )
+                closed_methods(g, &by_id, &set.toks, &key, s.key)
             } else {
                 (false, Vec::new())
             };

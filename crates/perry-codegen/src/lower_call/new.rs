@@ -200,8 +200,7 @@ fn lower_new_birth(
                 // the completed literal's word is an ordinary record word,
                 // which the delete shape steps and key adds treat as no
                 // family, so the family's slot facts would not hold for it.
-                if !super::new_alloc::class_born_on_family(ctx, class, cid)
-                    || off_family_sabotage()
+                if !super::new_alloc::class_born_on_family(ctx, class, cid) || off_family_sabotage()
                 {
                     if let Some(born) =
                         crate::codegen::static_constfn::birth_literal(ctx, &props, rep, live, cid)

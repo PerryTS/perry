@@ -606,7 +606,11 @@ pub fn map_cons(
         DeleteEnum { reason } => DeleteEnum { reason },
         DeleteSym { reason } => DeleteSym { reason },
         DeleteEnumWhen { t, key, reason } => DeleteEnumWhen { t, key, reason },
-        MapKeyed { t, node, get } => MapKeyed { t, node: n(node), get },
+        MapKeyed { t, node, get } => MapKeyed {
+            t,
+            node: n(node),
+            get,
+        },
         StoreKeyed {
             o,
             src,

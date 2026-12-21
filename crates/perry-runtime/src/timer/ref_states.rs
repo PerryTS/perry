@@ -148,7 +148,6 @@ pub(super) fn timer_has_ref_state(id: i64) -> bool {
     timer_handle_state(id).map_or(true, |state| state.has_ref)
 }
 
-
 pub(super) fn ref_states_census() -> crate::gc::census::SideTableRow {
     let guard = lock_states();
     let (len, bytes) = guard.as_ref().map_or((0, 0), |states| {

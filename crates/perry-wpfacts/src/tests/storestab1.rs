@@ -144,5 +144,9 @@ fn a_store_of_a_deleted_layout_key_claims_no_slot() {
     let pf = one(src);
     assert!(known(&stores(&pf, "b")), "{}", pf.dump_text());
     let a = stores(&pf, "a");
-    assert!(a.iter().all(|v| v.starts_with("T0")), "{a:?}\n{}", pf.dump_text());
+    assert!(
+        a.iter().all(|v| v.starts_with("T0")),
+        "{a:?}\n{}",
+        pf.dump_text()
+    );
 }

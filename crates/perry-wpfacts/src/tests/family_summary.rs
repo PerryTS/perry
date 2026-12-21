@@ -134,7 +134,10 @@ fn no_member_token_in_any_value_set() {
         labels_with_prefix("builtin-fn:Array.prototype."),
         pf.dump_text()
     );
-    assert_eq!(values_with_prefix("builtin-fn-family:Array.prototype").len(), 1);
+    assert_eq!(
+        values_with_prefix("builtin-fn-family:Array.prototype").len(),
+        1
+    );
 }
 
 /// A field that holds the read holds one function value, not one per member.
@@ -369,8 +372,7 @@ fn seed_redact_clone_family_reads_have_no_member_flood() {
 // R-FAM does for a chain; a store through it is one field of the summary,
 // and each member's named read joins it (`native_holders`).
 
-const UNKNOWN_STATIC: &str =
-    "const k: string = Object.keys(JSON.parse('{\"assign\":1}'))[0];\n";
+const UNKNOWN_STATIC: &str = "const k: string = Object.keys(JSON.parse('{\"assign\":1}'))[0];\n";
 
 /// A computed read of `Object` under an unknown key: no static function of
 /// `Object` enters a value set one token each; a summary does.
@@ -434,11 +436,23 @@ fn iset_writes_through_the_summary_and_the_member_meet() {
     let pf = facts(&src);
     let d = pf.dump_text();
     let v1 = field(tmpl(&pf, "H1"), "v");
-    assert!(v1.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", v1.kind);
+    assert!(
+        v1.kind.objs.iter().any(|o| o.ends_with(":P")),
+        "{:?}\n{d}",
+        v1.kind
+    );
     let v2 = field(tmpl(&pf, "H2"), "v");
-    assert!(v2.kind.objs.iter().any(|o| o.ends_with(":Q")), "{:?}\n{d}", v2.kind);
+    assert!(
+        v2.kind.objs.iter().any(|o| o.ends_with(":Q")),
+        "{:?}\n{d}",
+        v2.kind
+    );
     let v3 = field(tmpl(&pf, "H3"), "v");
-    assert!(!v3.kind.objs.iter().any(|o| o.ends_with(":P")), "{:?}\n{d}", v3.kind);
+    assert!(
+        !v3.kind.objs.iter().any(|o| o.ends_with(":P")),
+        "{:?}\n{d}",
+        v3.kind
+    );
 }
 
 /// Negative control `isetread`: a member's read skips the summaries, so the

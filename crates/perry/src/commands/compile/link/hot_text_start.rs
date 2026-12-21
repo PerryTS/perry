@@ -111,7 +111,10 @@ pub(super) fn start_sections(objects: &[PathBuf], archives: &[&Path]) -> Option<
 
     let mut units: Vec<Unit<'_>> = Vec::new();
     for bytes in &object_bytes {
-        units.push(Unit::new(object::File::parse(bytes.as_slice()).ok()?, false));
+        units.push(Unit::new(
+            object::File::parse(bytes.as_slice()).ok()?,
+            false,
+        ));
     }
     // The program's own global text symbols, which a call resolves first.
     let mut program: HashMap<&str, (usize, SectionIndex)> = HashMap::new();

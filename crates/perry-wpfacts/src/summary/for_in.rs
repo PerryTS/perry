@@ -726,12 +726,9 @@ impl Model {
             // A symbol is no String key.
             let listed = match symbols {
                 true => !self.is_private_atom(a) && !self.is_internal_atom(a),
-                false => {
-                    !name.starts_with(crate::builtins::WK_PREFIX) && self.enum_string_key(a)
-                }
+                false => !name.starts_with(crate::builtins::WK_PREFIX) && self.enum_string_key(a),
             };
-            if listed && !keys.contains(&a)
-            {
+            if listed && !keys.contains(&a) {
                 keys.push(a);
             }
         }

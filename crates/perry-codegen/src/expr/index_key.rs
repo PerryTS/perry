@@ -298,7 +298,11 @@ fn witness_wide(ctx: &mut FnCtx<'_>, key: &str, index: bool) {
     let blk = ctx.block();
     let ge = blk.fcmp("oge", key, "0.0");
     // An array index is also below 2^32 - 1.
-    let top = if index { "4294967295.0" } else { "0x7FF0000000000000" };
+    let top = if index {
+        "4294967295.0"
+    } else {
+        "0x7FF0000000000000"
+    };
     let finite = blk.fcmp("olt", key, top);
     let inside = blk.and(I1, &ge, &finite);
     // A double at or past 2^53 has no fraction; below it the round trip

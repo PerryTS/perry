@@ -582,7 +582,10 @@ dead_b:
         let shape = Shape::of(f, prof);
         let sites = calls(f);
         assert_eq!(shape.site(sites[0]).0, Some(2), "the live loop is sized");
-        assert!(shape.site(sites[1]).0.is_some(), "the dead cycle keeps its one size");
+        assert!(
+            shape.site(sites[1]).0.is_some(),
+            "the dead cycle keeps its one size"
+        );
     }
 
     fn calls(f: LLVMValueRef) -> Vec<LLVMValueRef> {

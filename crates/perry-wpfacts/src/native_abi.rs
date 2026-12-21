@@ -182,8 +182,7 @@ impl Gen<'_> {
                         || rejection == NativeRejection::Foreign
                 }
                 _ => false,
-            }
-        {
+            } {
             Some(self.native_foreign(fx.module, &sig, exposed, vec![]))
         } else {
             None

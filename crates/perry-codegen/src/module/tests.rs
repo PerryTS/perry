@@ -1152,7 +1152,10 @@ fn cold_helpers_are_declared_and_the_switch_parses() {
     let mut m = module_under("js_gc_loop_safepoint\tReenters\tno\n");
     m.declare_function("js_gc_loop_safepoint", VOID, &[]);
     let ir = declarations(&m);
-    assert!(ir.contains("declare void @js_gc_loop_safepoint() nounwind\n"), "{ir}");
+    assert!(
+        ir.contains("declare void @js_gc_loop_safepoint() nounwind\n"),
+        "{ir}"
+    );
 }
 
 /// Every declaration `m` holds, whether or not its text refers to it.

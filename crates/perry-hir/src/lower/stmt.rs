@@ -235,8 +235,7 @@ pub(crate) fn collect_head_pattern_leaves(
                 match prop {
                     ast::ObjectPatProp::Assign(assign) => {
                         let name = assign.key.sym.to_string();
-                        let id =
-                            ctx.define_head_binding(is_var, &name, Type::Any, assign.key.span);
+                        let id = ctx.define_head_binding(is_var, &name, Type::Any, assign.key.span);
                         out.push((name, id));
                     }
                     ast::ObjectPatProp::KeyValue(kv) => {

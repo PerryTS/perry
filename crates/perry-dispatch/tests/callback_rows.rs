@@ -291,7 +291,9 @@ fn button_row_matches_the_press() {
 #[test]
 fn webview_row_matches_the_shared_page() {
     let page = source("perry-ui/src/webview/mod.rs");
-    assert!(body(&page, "allows").contains("js::accepts(callback.and_then(|callback| callback.call_with(|| [js::string(url)])))"));
+    assert!(body(&page, "allows").contains(
+        "js::accepts(callback.and_then(|callback| callback.call_with(|| [js::string(url)])))"
+    ));
     assert!(body(&page, "loaded").contains("callback.call(|| js::string(url))"));
     assert!(body(&page, "failed").contains("callback.call_with(|| [code, js::string(message)])"));
     for b in ["android", "apple", "gtk4", "windows"] {
@@ -309,5 +311,7 @@ fn webview_row_matches_the_shared_page() {
     assert_eq!(cb("onShouldNavigate").result, CbResult::Bits);
     assert_eq!(cb("onLoaded").params, &[CbArg::Str]);
     assert_eq!(cb("onError").params, &[CbArg::Num, CbArg::Str]);
-    assert!(keys.iter().all(|(_, k)| !matches!(k, ArgKind::Callback(c) if c.reported)));
+    assert!(keys
+        .iter()
+        .all(|(_, k)| !matches!(k, ArgKind::Callback(c) if c.reported)));
 }

@@ -1260,7 +1260,10 @@ mod tests {
         assert_eq!(hi_threshold_with(SAFE, true), SAFE);
         assert_eq!(hi_threshold_with(SAFE + 1, true), BIG);
         assert_eq!(lo_threshold_with(-(1i64 << 32), true), -(1i64 << 32));
-        assert_eq!(lo_threshold_with(-(1i64 << 32) - 1, true), -((1i64 << 33) - 1));
+        assert_eq!(
+            lo_threshold_with(-(1i64 << 32) - 1, true),
+            -((1i64 << 33) - 1)
+        );
         assert_eq!(lo_threshold_with(-(SAFE - 1), true), -(SAFE - 1));
         assert_eq!(lo_threshold_with(-SAFE, true), -SAFE);
         assert_eq!(lo_threshold_with(-SAFE - 1, true), -BIG);

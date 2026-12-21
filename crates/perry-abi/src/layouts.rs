@@ -632,7 +632,11 @@ pub const fn canonical_array_index_bytes(bytes: &[u8]) -> Option<u32> {
         };
         i += 1;
     }
-    if index == u32::MAX { None } else { Some(index) }
+    if index == u32::MAX {
+        None
+    } else {
+        Some(index)
+    }
 }
 
 /// Does key enumeration decode a name that starts with `first` (an index or
@@ -1709,7 +1713,9 @@ const _: () = {
     assert!(offset_of!(PerryProgramTableV1, declarations) == 24 + size_of::<usize>());
     assert!(offset_of!(PerryProgramTableV1, surfaced) == 24 + 2 * size_of::<usize>());
     assert!(offset_of!(PerryProgramTableV1, surfaced_count) == 24 + 3 * size_of::<usize>());
-    assert!(offset_of!(PerryProgramTableV1, seeds) == (24 + 3 * size_of::<usize>() + 8).div_ceil(8) * 8);
+    assert!(
+        offset_of!(PerryProgramTableV1, seeds) == (24 + 3 * size_of::<usize>() + 8).div_ceil(8) * 8
+    );
 };
 #[cfg(test)]
 mod tests {

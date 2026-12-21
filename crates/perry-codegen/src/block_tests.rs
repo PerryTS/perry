@@ -430,22 +430,36 @@ fn a_call_in_an_emitter_cold_arm_says_cold_at_the_site() {
     let mut lines = Vec::new();
     for index in 0..2 {
         let block = f.block_mut(index).unwrap();
-        block.call(DOUBLE, "js_dyn_index_get", &[(DOUBLE, "0.0"), (DOUBLE, "0.0")]);
+        block.call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, "0.0"), (DOUBLE, "0.0")],
+        );
         block.call_void("js_gc_loop_safepoint", &[]);
         block.call_indirect(I64, "%fp", &[(I64, "0")]);
         // An intrinsic is no call the arm makes.
         block.call(I1, "llvm.expect.i1", &[(I1, "%c"), (I1, "true")]);
         // Nor is a root-lowering directive: the native-roots lowering reads
         // the line as written (`parse_shadow_set`) and erases it.
-        block.call_void("js_shadow_slot_set", &[(crate::types::I32, "0"), (I64, "0")]);
+        block.call_void(
+            "js_shadow_slot_set",
+            &[(crate::types::I32, "0"), (I64, "0")],
+        );
         lines.push(rendered(block));
     }
     let (plain, cold) = (&lines[0], &lines[1]);
     assert_eq!(plain.len(), 5, "{plain:?}");
     assert!(plain.iter().all(|l| !l.contains("cold")), "{plain:?}");
-    for (line, callee) in cold.iter().zip(["@js_dyn_index_get(", "@js_gc_loop_safepoint(", "%fp("]) {
+    for (line, callee) in cold
+        .iter()
+        .zip(["@js_dyn_index_get(", "@js_gc_loop_safepoint(", "%fp("])
+    {
         assert!(line.contains(callee) && line.ends_with(") cold"), "{line}");
     }
     assert!(!cold[3].contains("cold"), "{}", cold[3]);
-    assert!(cold[4].ends_with("@js_shadow_slot_set(i32 0, i64 0)"), "{}", cold[4]);
+    assert!(
+        cold[4].ends_with("@js_shadow_slot_set(i32 0, i64 0)"),
+        "{}",
+        cold[4]
+    );
 }

@@ -789,7 +789,10 @@ mod tests {
             let mut computed = AtomTable::new();
             computed.seed_program_names();
             let image = image_with_runtime_rows(RuntimeRows::All);
-            assert!(image.runtime_count > 0, "the test binary holds runtime atoms");
+            assert!(
+                image.runtime_count > 0,
+                "the test binary holds runtime atoms"
+            );
             let claimed = std::sync::atomic::AtomicBool::new(false);
             SEED_PROBES.with(|probes| probes.set(0));
             let mut primary = AtomTable::new();
@@ -798,7 +801,11 @@ mod tests {
             let mut worker = AtomTable::new();
             worker.seed_from_image(image, &claimed);
             assert!(!worker.slots.is_image());
-            assert_eq!(SEED_PROBES.with(|probes| probes.get()), 0, "no probing seed");
+            assert_eq!(
+                SEED_PROBES.with(|probes| probes.get()),
+                0,
+                "no probing seed"
+            );
             primary.same_atoms_as(&computed).unwrap();
             computed.same_atoms_as(&primary).unwrap();
             worker.same_atoms_as(&computed).unwrap();
@@ -807,7 +814,10 @@ mod tests {
             for &record in image.runtime_atoms() {
                 let record = record.cast::<crate::object::layout_desc::StaticAtom>();
                 let bytes = crate::object::layout_desc::atom_bytes(record).unwrap();
-                assert_eq!(primary.lookup(bytes, (*record).hash), Some((*record).string));
+                assert_eq!(
+                    primary.lookup(bytes, (*record).hash),
+                    Some((*record).string)
+                );
             }
         }
     }

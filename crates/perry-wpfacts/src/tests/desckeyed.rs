@@ -102,7 +102,11 @@ fn an_unknown_key_written_to_the_map_runs_every_key() {
         "",
     ));
     let a = receivers(&pf, "ax");
-    assert!(a.iter().any(|r| r == "CC" || r == "TOP"), "{a:?}\n{}", pf.dump_text());
+    assert!(
+        a.iter().any(|r| r == "CC" || r == "TOP"),
+        "{a:?}\n{}",
+        pf.dump_text()
+    );
 }
 
 #[test]
@@ -114,7 +118,11 @@ fn an_enumerable_key_of_object_prototype_runs_every_key() {
         "console.log(t.late.cx);",
     ));
     let c = receivers(&pf, "cx");
-    assert!(c.iter().any(|r| r == "CC" || r == "TOP"), "{c:?}\n{}", pf.dump_text());
+    assert!(
+        c.iter().any(|r| r == "CC" || r == "TOP"),
+        "{c:?}\n{}",
+        pf.dump_text()
+    );
 }
 
 #[test]
@@ -190,7 +198,11 @@ fn a_name_found_late_reaches_the_reads_made_before_it() {
     // `rd` and `rds` also run on the objects made before the loop, which
     // hold a number under `c`: the getter's `CC` must join those reads.
     let pf = facts(&late_name());
-    assert!(receivers(&pf, "cx").iter().any(|r| r == "CC"), "{}", pf.dump_text());
+    assert!(
+        receivers(&pf, "cx").iter().any(|r| r == "CC"),
+        "{}",
+        pf.dump_text()
+    );
 }
 
 /// `Object.defineProperties(t, getOwnPropertyDescriptors(P.prototype))`:
@@ -207,8 +219,16 @@ const t: any = new T();
 console.log(t.a.ax, t.b.bx);
 "#,
     );
-    assert!(receivers(&pf, "ax").iter().any(|r| r == "AA" || r == "TOP"), "{}", pf.dump_text());
-    assert!(receivers(&pf, "bx").iter().any(|r| r == "BB" || r == "TOP"), "{}", pf.dump_text());
+    assert!(
+        receivers(&pf, "ax").iter().any(|r| r == "AA" || r == "TOP"),
+        "{}",
+        pf.dump_text()
+    );
+    assert!(
+        receivers(&pf, "bx").iter().any(|r| r == "BB" || r == "TOP"),
+        "{}",
+        pf.dump_text()
+    );
 }
 
 /// The sources of the cases above, in two more orders: the same facts.
@@ -218,9 +238,19 @@ fn the_maps_do_not_depend_on_the_order() {
     let srcs = [
         copy("", "P.prototype", "", ""),
         copy("", "P.prototype", "ds.c = { get() { return 1; } };", ""),
-        copy("", "P.prototype", "ds[String(Math.random())] = { get() { return 1; } };", ""),
+        copy(
+            "",
+            "P.prototype",
+            "ds[String(Math.random())] = { get() { return 1; } };",
+            "",
+        ),
         copy("", "P.prototype", "", late),
-        copy("", "P.prototype", "", "(P.prototype as any)[String(Math.random())] = 1;"),
+        copy(
+            "",
+            "P.prototype",
+            "",
+            "(P.prototype as any)[String(Math.random())] = 1;",
+        ),
         copy("(Object.prototype as any).late = 1;", "P.prototype", "", ""),
         copy(
             "class Q { get a() { return 1; } get q() { return 2; } }",

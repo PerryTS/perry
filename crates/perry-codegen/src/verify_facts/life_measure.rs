@@ -128,11 +128,13 @@ pub(crate) fn list_begin(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
     if at == ctx.life_claims.body {
         let body = (ctx.life_claims.body_id as i64).to_string();
         let fp = frame(ctx);
-        ctx.block().call_void("perry_life_enter", &[(I64, &body), (PTR, &fp)]);
+        ctx.block()
+            .call_void("perry_life_enter", &[(I64, &body), (PTR, &fp)]);
     } else if !stmts.is_empty() && ctx.life_claims.loops.contains(&at) {
         let loop_id = (loop_id(ctx, at) as i64).to_string();
         let fp = frame(ctx);
-        ctx.block().call_void("perry_life_loop", &[(I64, &loop_id), (PTR, &fp)]);
+        ctx.block()
+            .call_void("perry_life_loop", &[(I64, &loop_id), (PTR, &fp)]);
     }
 }
 
@@ -196,7 +198,8 @@ pub(crate) fn iteration(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
     }
     let loop_id = (loop_id(ctx, at) as i64).to_string();
     let fp = frame(ctx);
-    ctx.block().call_void("perry_life_iter", &[(I64, &loop_id), (PTR, &fp)]);
+    ctx.block()
+        .call_void("perry_life_iter", &[(I64, &loop_id), (PTR, &fp)]);
 }
 
 /// A `try` is entered: the activation depth its handler restores (`None`
@@ -216,7 +219,8 @@ pub(crate) fn caught(ctx: &mut FnCtx<'_>, depth: &Option<String>) {
     if let Some(d) = depth {
         if !ctx.block().is_terminated() {
             let fp = frame(ctx);
-            ctx.block().call_void("perry_life_catch", &[(I64, d), (PTR, &fp)]);
+            ctx.block()
+                .call_void("perry_life_catch", &[(I64, d), (PTR, &fp)]);
         }
     }
 }

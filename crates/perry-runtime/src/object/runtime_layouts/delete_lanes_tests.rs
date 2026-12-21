@@ -145,13 +145,8 @@ fn the_positional_delete_lanes_decline_a_fill_last_sibling() {
         assert!(word_is_on_class_family(sibling, CLASS));
         assert_lanes_decline(obj);
 
-        let value_of = |obj: *mut ObjectHeader| {
-            [&H_A, &H_B, &H_C, &H_D].map(|k| get(obj, k))
-        };
-        assert_eq!(
-            value_of(obj),
-            [1.0f64, 2.0, 3.0, 4.0].map(f64::to_bits)
-        );
+        let value_of = |obj: *mut ObjectHeader| [&H_A, &H_B, &H_C, &H_D].map(|k| get(obj, k));
+        assert_eq!(value_of(obj), [1.0f64, 2.0, 3.0, 4.0].map(f64::to_bits));
         let slot_of_value = |obj: *mut ObjectHeader, v: f64| {
             slots(obj).iter().find(|s| s.1 == v.to_bits()).map(|s| s.0)
         };
@@ -174,7 +169,11 @@ fn the_positional_delete_lanes_decline_a_fill_last_sibling() {
             ]
         );
         assert_eq!(
-            (slot_of_value(obj, 1.0), slot_of_value(obj, 3.0), slot_of_value(obj, 4.0)),
+            (
+                slot_of_value(obj, 1.0),
+                slot_of_value(obj, 3.0),
+                slot_of_value(obj, 4.0)
+            ),
             (a, c, d),
             "every other key keeps its slot"
         );
@@ -191,7 +190,9 @@ fn a_layout_without_optional_keys_keeps_no_fixed_slots() {
     unsafe {
         let solid = crate::object::layout_desc::perry_alloc_layout(SOLID::desc());
         assert!(!object_keeps_fixed_slots(solid));
-        let key = |name: &str| crate::string::intern_ascii_literal(name.as_bytes()) as *mut crate::StringHeader;
+        let key = |name: &str| {
+            crate::string::intern_ascii_literal(name.as_bytes()) as *mut crate::StringHeader
+        };
         let names = ["dlane_a", "dlane_b", "dlane_c"];
         let plain = crate::object::js_object_alloc_null_proto(0, names.len() as u32);
         for (i, name) in names.iter().enumerate() {
@@ -204,13 +205,7 @@ fn a_layout_without_optional_keys_keeps_no_fixed_slots() {
             try_delete_named_step(plain, key("dlane_a")),
             NamedDelete::Done(1)
         ));
-        assert_eq!(
-            js_object_get_field_by_name_f64(plain, key("dlane_b")),
-            2.0
-        );
-        assert_eq!(
-            js_object_get_field_by_name_f64(plain, key("dlane_c")),
-            3.0
-        );
+        assert_eq!(js_object_get_field_by_name_f64(plain, key("dlane_b")), 2.0);
+        assert_eq!(js_object_get_field_by_name_f64(plain, key("dlane_c")), 3.0);
     }
 }

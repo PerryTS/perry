@@ -153,9 +153,9 @@ fn spooled_late_leaf_fixed_point_pruning_and_eh_finish_match() {
         b.emit_raw("%exception = landingpad { ptr, i32 } cleanup");
         b.emit_raw("resume { ptr, i32 } %exception");
         let pad = b.label.clone();
-        f.block_mut(0)
-            .unwrap()
-            .emit_raw(format!("invoke void @unknown() to label %{ok} unwind label %{pad}"));
+        f.block_mut(0).unwrap().emit_raw(format!(
+            "invoke void @unknown() to label %{ok} unwind label %{pad}"
+        ));
         m.reclaim_completed_functions_since(&mut cursor).unwrap();
         m.prune_private_capabilities(&HashSet::from(["unused_accessor".into()]));
         crate::root_reload::apply_to_module(&mut m);

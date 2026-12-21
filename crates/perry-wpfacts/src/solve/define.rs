@@ -50,7 +50,12 @@ impl Model {
                     ..
                 }
         );
-        if !literal || tpl.has_computed_members || self.is_marker(t) || self.is_escaped(t) || self.hard.contains_key(&t) {
+        if !literal
+            || tpl.has_computed_members
+            || self.is_marker(t)
+            || self.is_escaped(t)
+            || self.hard.contains_key(&t)
+        {
             return None;
         }
         let adds = self.adds_keys.get(&tm).copied().unwrap_or(0);
@@ -63,7 +68,8 @@ impl Model {
                         .get(&(tm, site))
                         .is_some_and(|&b| b & 8 == 0)
                 };
-                if !w.ctor.iter().all(|&s| num_only(s)) || !w.post.iter().all(|&(s, _)| num_only(s)) {
+                if !w.ctor.iter().all(|&s| num_only(s)) || !w.post.iter().all(|&(s, _)| num_only(s))
+                {
                     return None;
                 }
                 true
@@ -1152,7 +1158,14 @@ impl Model {
     /// (`Key::Any(number_key_shape)`). A key the map lacks at the call is
     /// defined too: a definition never ends a lookup (`stopping_members`)
     /// nor makes a key present, so such a key is one that may be absent.
-    fn define_map_keys(&mut self, t: Tok, o: NodeId, site: SiteId, reason: u32, mk: MapKeys) -> bool {
+    fn define_map_keys(
+        &mut self,
+        t: Tok,
+        o: NodeId,
+        site: SiteId,
+        reason: u32,
+        mk: MapKeys,
+    ) -> bool {
         let num = self.atom(NUM_KEY);
         let numeric = mk.numeric.then_some(num);
         let mut made = false;

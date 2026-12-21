@@ -231,8 +231,7 @@ pub(crate) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConf
         let Some((_, hir)) = g.modules.get(module as usize) else {
             continue;
         };
-        let Some((c, target)) = perry_hir::method_call::target(hir, class, function, &s.key)
-        else {
+        let Some((c, target)) = perry_hir::method_call::target(hir, class, function, &s.key) else {
             continue;
         };
         s.method_call = Some(MethodCallCertificate {

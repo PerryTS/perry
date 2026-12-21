@@ -60,8 +60,11 @@ pub(super) fn resolve(
     super::super::cache_files::create_dir_all(&dir)
         .map_err(|e| anyhow!("Failed to create {}: {}", dir.display(), e))?;
     let synthetic_path = dir.join(filename);
-    super::super::cache_files::write_if_changed(&synthetic_path, format!("export default {};\n", literal))
-        .map_err(|e| anyhow!("Failed to write {}: {}", synthetic_path.display(), e))?;
+    super::super::cache_files::write_if_changed(
+        &synthetic_path,
+        format!("export default {};\n", literal),
+    )
+    .map_err(|e| anyhow!("Failed to write {}: {}", synthetic_path.display(), e))?;
     let canonical = synthetic_path.canonicalize().map_err(|e| {
         anyhow!(
             "Failed to canonicalize synthetic module {}: {}",

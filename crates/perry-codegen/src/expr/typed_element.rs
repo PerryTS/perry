@@ -726,7 +726,11 @@ fn number_key(ctx: &mut FnCtx<'_>, index: &Expr, value: String) -> Lane {
     };
     if int_lane_enabled() {
         let blocks = ctx.func.blocks();
-        if let Some(int) = blocks.iter().rev().find_map(|b| b.signed_i32_source(&value)) {
+        if let Some(int) = blocks
+            .iter()
+            .rev()
+            .find_map(|b| b.signed_i32_source(&value))
+        {
             return Lane::Int(int);
         }
     }
@@ -970,8 +974,7 @@ pub(crate) fn try_lower_store(
         )
         && super::u8_arith::store_applies(ctx, kind, value);
     // Its miss arm, for a statement (`u8_arith::MissArm`).
-    let miss_arm =
-        u8_lane && value_discarded && super::u8_arith::miss_arm_applies(ctx, value);
+    let miss_arm = u8_lane && value_discarded && super::u8_arith::miss_arm_applies(ctx, value);
     let lane = !value_int
         && !u8_lane
         && value_discarded

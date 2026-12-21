@@ -60,10 +60,7 @@ pub(crate) struct ReceiverSet {
 
 /// The nodes `recvs` and every run's copy of them: the receiver of one
 /// site in every run of its body.
-pub(super) fn with_copies(
-    copies: &crate::copies::Copies,
-    recvs: &[NodeId],
-) -> Vec<NodeId> {
+pub(super) fn with_copies(copies: &crate::copies::Copies, recvs: &[NodeId]) -> Vec<NodeId> {
     let mut all = recvs.to_vec();
     for r in recvs {
         all.extend(copies.of(*r));

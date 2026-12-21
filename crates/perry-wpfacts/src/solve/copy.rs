@@ -154,11 +154,7 @@ impl Model {
                 let at = (std::panic::Location::caller(), s.rule, s.phase);
                 s.edge_at.insert((a, b), at);
             } else {
-                self.stop_top
-                    .as_mut()
-                    .unwrap()
-                    .edge_pos
-                    .insert((a, b), p);
+                self.stop_top.as_mut().unwrap().edge_pos.insert((a, b), p);
             }
         }
         if let Some(tp) = self.term_preds.as_mut() {

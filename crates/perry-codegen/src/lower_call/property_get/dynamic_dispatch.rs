@@ -261,9 +261,10 @@ pub(crate) fn witness_proven_method(
     fname: &str,
     nullable: bool,
 ) {
-    crate::verify_facts::covered(crate::verify_facts::Fact::MethodCall, || {
-        serde_json::json!({ "key": property, "callee": fname, "nullable": nullable })
-    });
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::MethodCall,
+        || serde_json::json!({ "key": property, "callee": fname, "nullable": nullable }),
+    );
     let idx = ctx.strings.intern(property);
     let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
     let key = ctx.block().load(DOUBLE, &key_handle);

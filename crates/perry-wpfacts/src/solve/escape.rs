@@ -200,8 +200,7 @@ impl Model {
         // escape hands over nothing; reaching unknown program code (any
         // reason but a hand to foreign code), ⊤ may be it from then on.
         if self.is_native_value(t) {
-            if self.foreign_reason != Some(reason) && !self.foreign_call_reasons.contains(&reason)
-            {
+            if self.foreign_reason != Some(reason) && !self.foreign_call_reasons.contains(&reason) {
                 self.native_value_escapes();
             }
             return;

@@ -109,7 +109,11 @@ fn resolve(pcs: &[usize]) -> Option<String> {
         if line == 0 {
             return None;
         }
-        return Some(format!("    at {}:{}", table.files.get(file as usize)?, line));
+        return Some(format!(
+            "    at {}:{}",
+            table.files.get(file as usize)?,
+            line
+        ));
     }
     None
 }
@@ -191,8 +195,15 @@ fn build_table(s: &Sections, slide: isize) -> Option<LineTable> {
                 rows.push((row.address(), 0, END));
                 continue;
             }
-            let line = row.line().map(|l| l.get().min(u32::MAX as u64 - 1) as u32).unwrap_or(0);
-            match row.file_index().checked_sub(first).and_then(|i| ids.get(i as usize).copied()) {
+            let line = row
+                .line()
+                .map(|l| l.get().min(u32::MAX as u64 - 1) as u32)
+                .unwrap_or(0);
+            match row
+                .file_index()
+                .checked_sub(first)
+                .and_then(|i| ids.get(i as usize).copied())
+            {
                 Some(file) => rows.push((row.address(), line, file)),
                 None => rows.push((row.address(), 0, 0)),
             }
@@ -235,7 +246,8 @@ fn perry_line_programs(s: &Sections) -> Vec<(gimli::DebugLineOffset<usize>, u8)>
         if producer.map(|p| p.slice()) != Some(b"perry".as_slice()) {
             continue;
         }
-        if let Some(AttributeValue::DebugLineRef(offset)) = root.attr_value(gimli::DW_AT_stmt_list) {
+        if let Some(AttributeValue::DebugLineRef(offset)) = root.attr_value(gimli::DW_AT_stmt_list)
+        {
             out.push((offset, unit.encoding().address_size));
         }
     }

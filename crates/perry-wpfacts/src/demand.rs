@@ -141,10 +141,7 @@ impl Preds {
         }
         self.len += 1;
         let before = std::mem::replace(&mut self.last[d as usize], self.len);
-        self.edges
-            .last_mut()
-            .expect("a block")
-            .push((s, before));
+        self.edges.last_mut().expect("a block").push((s, before));
     }
 
     /// The sources of the edges into `d`.
