@@ -1,0 +1,1 @@
+Fix two spread-call bugs (#17139): a spread call to a property stored on an imported function (`fn.prop(...args)`) ran with the wrong `this`, and a spread argument that is an array variable was copied before the method was read, so a getter or Proxy trap that writes the array through another reference was not seen.

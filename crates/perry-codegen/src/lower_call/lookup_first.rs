@@ -48,14 +48,16 @@ pub(crate) struct Parts {
 }
 
 /// Can evaluating a spread call's arguments observe when the method is read?
-/// A spread of anything but an array runs the iteration protocol (user code).
+/// A spread of anything but an array runs the iteration protocol (user code),
+/// and copying an array reads elements the read (a getter, a Proxy trap) can
+/// rewrite through an alias: only a fresh array literal has no alias.
 pub(crate) fn spread_args_may_observe_lookup(ctx: &FnCtx<'_>, args: &[CallArg]) -> bool {
     args.iter().any(|a| match a {
         CallArg::Expr(e) => {
             crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(e))
         }
         CallArg::Spread(e) => {
-            !crate::type_analysis::is_array_expr(ctx, e)
+            !matches!(e, Expr::Array(..))
                 || crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(e))
         }
     })

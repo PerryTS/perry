@@ -8,7 +8,7 @@
 
 use crate::compile_module;
 use perry_hir::types::Type;
-use perry_hir::{CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
+use perry_hir::{CallArg, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
 const RECV: u32 = 1;
 const G: u32 = 2;
@@ -170,4 +170,54 @@ fn an_optional_call_reads_the_method_once() {
     // after the lookup.
     let named = f.find("msite.opt_named").expect("by-name guard block");
     assert!(f.find(LOOKUP).unwrap() < named, "lookup first:\n{f}");
+}
+
+/// `function f(o, xs: number[]) { return o.m(...spread); }`.
+fn spread_module(spread: Expr) -> Module {
+    let mut m = module_with(Expr::CallSpread {
+        byte_end: 0,
+        callee: Box::new(Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(RECV)),
+            property: "m".to_string(),
+            byte_offset: 0,
+        }),
+        args: vec![CallArg::Spread(spread)],
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    });
+    m.functions[0].params[1].ty = Type::Array(Box::new(Type::Number));
+    m
+}
+
+fn method_read(f: &str) -> Option<usize> {
+    ["call double @js_method_prepare(", LOOKUP]
+        .iter()
+        .filter_map(|needle| f.find(needle))
+        .min()
+}
+
+#[test]
+fn a_spread_array_local_is_copied_after_the_method_read() {
+    // #17139: a getter on `o.m` can write the array through an alias.
+    let f = ir_for(spread_module(Expr::LocalGet(G)));
+    let f = f_body(&f);
+    let read = method_read(f).unwrap_or_else(|| panic!("the method is read first:\n{f}"));
+    let copy = ["@js_array_spread_append(", "@js_array_like_to_array("]
+        .iter()
+        .filter_map(|needle| f.find(needle))
+        .min()
+        .unwrap_or_else(|| panic!("the spread is copied:\n{f}"));
+    assert!(read < copy, "the read precedes the copy:\n{f}");
+}
+
+#[test]
+fn a_spread_array_literal_keeps_the_by_name_call() {
+    let f = ir_for(spread_module(Expr::Array(vec![Expr::Number(1.0)], None)));
+    let f = f_body(&f);
+    assert!(
+        method_read(f).is_none(),
+        "a fresh literal has no alias:\n{f}"
+    );
 }
