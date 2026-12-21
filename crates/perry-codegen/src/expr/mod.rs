@@ -1526,6 +1526,8 @@ pub(crate) struct FnCtx<'a> {
     /// R-U8-ARITH lane locals (`u8_arith::lower_let`): a `const` whose
     /// initializer is a lane value, held as the pair beside its own slot.
     pub u8_lane_locals: std::collections::HashMap<u32, crate::expr::u8_arith::LaneLocal>,
+    /// R-INT-OR-MISS (`int_or_miss`): the body's walk and its pair locals.
+    pub iom: crate::expr::int_or_miss::State,
     /// The `const` the statement being lowered declares, when every later
     /// read of it stands in a lane (`u8_arith::lane_only_let`).
     pub u8_lane_let: Option<u32>,
@@ -3551,6 +3553,7 @@ pub(crate) mod int32_key;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
 pub(crate) mod int64_local;
+pub(crate) mod int_or_miss;
 pub(crate) mod int_product;
 #[cfg(test)]
 mod kind_entry_selection_tests;

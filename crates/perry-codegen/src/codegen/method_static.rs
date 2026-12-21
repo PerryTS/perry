@@ -491,6 +491,7 @@ pub(in crate::codegen) fn compile_static_method(
         deferred_integer_update_accumulators: HashSet::new(),
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
+        iom: Default::default(),
         u8_lane_let: None,
         u8_miss_arm: None,
         exact_lane_locals: std::collections::HashMap::new(),

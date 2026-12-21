@@ -232,7 +232,9 @@ fn lower_stmts_from(
     ctx.numeric_order_ready.push_list();
     crate::verify_facts::life::list_begin(ctx, stmts);
     crate::verify_facts::life_measure::list_begin(ctx, stmts);
+    let iom = crate::expr::int_or_miss::list_enter(ctx, stmts);
     let lowered = lower_stmts_list(ctx, stmts, emit_shadow_clears, version_tails);
+    crate::expr::int_or_miss::list_exit(ctx, iom);
     crate::verify_facts::life::list_end(ctx, stmts, lowered.is_ok());
     crate::verify_facts::life_measure::list_end(ctx, stmts, lowered.is_ok());
     // N2: a function-level base installed in this lowering of the list ends
