@@ -674,6 +674,7 @@ fn generate<'a>(
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
+    g.m.absent_key_sabotage = cfg.sabotage.as_deref() == Some("absentkey");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
     g.m.switch_total_sabotage = cfg.sabotage.as_deref() == Some("switchtotal");
     g.m.switch_total_off = std::env::var("PERRY_FACTS_SWITCH_TOTAL").as_deref() == Ok("0");

@@ -3125,6 +3125,9 @@ pub struct Model {
     pub switch_totals: Vec<(u32, FnIdx, NodeId)>,
     /// Negative control for the paired strict comparison gates.
     pub eq_presence_sabotage: bool,
+    /// The negative control `absentkey`: a key only stores after birth add
+    /// is claimed absent (`FieldFacts::absent`).
+    pub absent_key_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
     /// R-TYPEOF-STR never gives "function" (`typeof_value`).
     pub typeof_str_sabotage: bool,

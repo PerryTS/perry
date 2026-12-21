@@ -9,6 +9,8 @@
 //! legacy witness ABI.
 use std::cell::{Cell, RefCell};
 use std::sync::{Mutex, OnceLock};
+mod absent;
+pub(crate) use absent::absent_key;
 mod coverage;
 pub(crate) mod life;
 pub(crate) mod life_measure;

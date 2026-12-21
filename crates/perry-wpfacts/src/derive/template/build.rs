@@ -386,7 +386,8 @@ pub(in crate::derive) fn template_facts(
             && w.post.is_empty()
             && any_post == 0
             && !ts.is_empty()
-            && class_absent(m, &tpl.kind, &ts, a);
+            && class_absent(m, &tpl.kind, &ts, a)
+            || m.absent_key_sabotage && w.ctor.is_empty() && !w.post.is_empty();
         fields.push(FieldFacts {
             rep,
             zero_tol,
@@ -412,9 +413,11 @@ pub(in crate::derive) fn template_facts(
         });
     }
     // RAYBOX15: an absent row needs the whole layout fixed for life.
+    // The control `absentkey` keeps its false row: its key is stored after
+    // birth, so the layout is never fixed.
     if !fixed_layout {
         for f in &mut fields {
-            f.absent = false;
+            f.absent &= m.absent_key_sabotage && f.writers_ctor == 0 && f.writers_post > 0;
         }
     }
     let (kind, module, class_id) = match &tpl.kind {
