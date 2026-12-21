@@ -25,21 +25,30 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
             },
         );
     }
-    // A map function is called with each element.
+    // A map function is called with each element and its index, `this` =
+    // thisArg (R-FROM-THIS: 23.1.2.1 step 5.e.v / 12.d, Call(mapfn, thisArg,
+    // « v, k »)); a call that passes none gives `undefined`. The two forms
+    // are two made calls: a joined one keeps the `this` of its first.
     if let Some(f) = arg(m, call, 1) {
+        let c = m.calls[call as usize].clone();
+        let this = match c.arg(2) {
+            Some(&n) => ThisArg::Node(collections::maybe_absent(m, &c, n)),
+            None => ThisArg::Undef,
+        };
+        let given = u32::from(!matches!(this, ThisArg::Undef));
         let ret = m.node_l("from-map");
         let num = m.prim_src(prim::NUM, "num");
         let call2 = m.calls.len() as CallId;
         if m.solver_call_keyed(
             call,
-            (crate::summary::MK_FROM_MAP, 0, 0),
+            (crate::summary::MK_FROM_MAP, given, 0),
             Some(f),
             CallSite {
                 arg_list: crate::model::ArgList::Complete,
                 ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
-                this: ThisArg::Undef,
+                this,
                 args: vec![fa, num],
                 spread: vec![],
                 ret,
