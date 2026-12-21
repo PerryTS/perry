@@ -1551,6 +1551,9 @@ fn elision_for(
         }
         if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM {
             out.number_inputs.insert(*id);
+            if let Some(range) = b.int_range {
+                out.integer_ranges.insert(*id, range);
+            }
             // R-KEY-INTEGRAL: an interval proof says every value is an
             // integer, finite, also where a bound lies past 2^53. Inside
             // that the int32 and i64 key lanes and the integer webs already
