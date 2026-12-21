@@ -9,7 +9,7 @@ import realm_source_migration as m
 
 def field_keys(source,layout):
     atoms=dict(re.findall(r'runtime_atom!\(\s*(?:reuse\s+)?(\w+)\s*,\s*("(?:\\.|[^"\\])*"),',source))
-    match=re.search(r'runtime_layout!\('+layout+r',.*?\[([^\]]*)\]',source)
+    match=re.search(r'runtime_layout!\(\s*'+layout+r'\s*,.*?\[([^\]]*)\]',source,re.S)
     if not match:raise ValueError('missing record layout')
     return [json.loads(atoms[a.strip()])for a in match[1].split(',')if a.strip()]
 
