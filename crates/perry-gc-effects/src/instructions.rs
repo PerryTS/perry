@@ -687,7 +687,13 @@ fn switch_tables(insns: &[Insn], switch_at: &HashSet<usize>) -> HashMap<usize, V
     let entered: HashSet<u64> = insns
         .iter()
         .filter_map(|w| flow(w, Arch::X86).1)
-        .chain(insns.iter().filter_map(|w| w.jump_table.as_ref()).flatten().copied())
+        .chain(
+            insns
+                .iter()
+                .filter_map(|w| w.jump_table.as_ref())
+                .flatten()
+                .copied(),
+        )
         .collect();
     let mut out = HashMap::new();
     for &i in switch_at {
@@ -720,7 +726,8 @@ fn switch_tables(insns: &[Insn], switch_at: &HashSet<usize>) -> HashMap<usize, V
         // One straight-line run from the `leaq` to the jump: nothing enters
         // it and nothing leaves it in between.
         let straight = (lea + 1..=i).all(|k| {
-            !entered.contains(&insns[k].addr) && (k == i || flow(&insns[k], Arch::X86).0 == Flow::None)
+            !entered.contains(&insns[k].addr)
+                && (k == i || flow(&insns[k], Arch::X86).0 == Flow::None)
         });
         if !straight {
             continue;
@@ -790,8 +797,10 @@ pub(crate) fn analyze_node(node: &mut Node, insns: &[Insn], arch: Arch) {
                 got_symbol(ins, false)
             } else {
                 rx!(r"^\*%(\w+)$").captures(&ins.ops).and_then(|c| {
-                    cfg.get_or_insert_with(|| Cfg::with_tables(insns, arch, &switch_at, &switch_tables(insns, &switch_at)))
-                        .pinned(i, &x86_family(&c[1]), arch, 0, false)
+                    cfg.get_or_insert_with(|| {
+                        Cfg::with_tables(insns, arch, &switch_at, &switch_tables(insns, &switch_at))
+                    })
+                    .pinned(i, &x86_family(&c[1]), arch, 0, false)
                 })
             };
             if let Some(g) = g {
@@ -825,7 +834,9 @@ pub(crate) fn analyze_node(node: &mut Node, insns: &[Insn], arch: Arch) {
             }
             let reg = a64_family(ins.ops.split(',').next().unwrap().trim())
                 .unwrap_or_else(|| ins.ops.clone());
-            let cfg = cfg.get_or_insert_with(|| Cfg::with_tables(insns, arch, &switch_at, &switch_tables(insns, &switch_at)));
+            let cfg = cfg.get_or_insert_with(|| {
+                Cfg::with_tables(insns, arch, &switch_at, &switch_tables(insns, &switch_at))
+            });
             if let Some(g) = cfg.pinned(i, &reg, arch, 0, false) {
                 node.calls.insert(node.fmt.norm(&g));
                 continue;
@@ -1066,16 +1077,30 @@ mod tests {
                 ("movq", "%rbx, %rbp"),
                 ("movq", "(%rax), %rbx"),
                 ("callq", "*%rbp"),
-                if sabotage { ("movq", "(%rcx), %rbp") } else { ("nop", "") },
+                if sabotage {
+                    ("movq", "(%rcx), %rbp")
+                } else {
+                    ("nop", "")
+                },
                 ("movq", "%rbp, %rbx"),
                 ("callq", "*%rbx"),
                 ("jmp", "0x1"),
             ]);
-            body[0].relocs.push(("R_X86_64_GOTPCREL".into(), "mi_free".into()));
+            body[0]
+                .relocs
+                .push(("R_X86_64_GOTPCREL".into(), "mi_free".into()));
             let cfg = Cfg::new(&body, Arch::X86, &HashSet::new());
             let want = (!sabotage).then_some("mi_free");
-            assert_eq!(cfg.pinned(3, "rbp", Arch::X86, 0, false).as_deref(), want, "{sabotage}");
-            assert_eq!(cfg.pinned(6, "rbx", Arch::X86, 0, false).as_deref(), want, "{sabotage}");
+            assert_eq!(
+                cfg.pinned(3, "rbp", Arch::X86, 0, false).as_deref(),
+                want,
+                "{sabotage}"
+            );
+            assert_eq!(
+                cfg.pinned(6, "rbx", Arch::X86, 0, false).as_deref(),
+                want,
+                "{sabotage}"
+            );
             let mut n = Node::new("fixture.o".into(), ".text".into(), 0, Format::Elf);
             analyze_node(&mut n, &body, Arch::X86);
             assert_eq!(n.indirect_calls, if sabotage { 2 } else { 0 }, "{sabotage}");
@@ -1105,8 +1130,12 @@ mod tests {
                 ("movq", "%rdx, %rax"),
                 ("retq", ""),
             ]);
-            body[0].relocs.push(("R_X86_64_GOTPCREL".into(), "memcpy".into()));
-            body[5].relocs.push(("other".into(), ".rodata.fixture".into()));
+            body[0]
+                .relocs
+                .push(("R_X86_64_GOTPCREL".into(), "memcpy".into()));
+            body[5]
+                .relocs
+                .push(("other".into(), ".rodata.fixture".into()));
             body[5].jump_table = table.clone();
             let mut n = Node::new("fixture.o".into(), ".text".into(), 0, Format::Elf);
             analyze_node(&mut n, &body, Arch::X86);
