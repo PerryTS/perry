@@ -985,18 +985,21 @@ impl JsEmitter {
                 // Every excluded key gets its own quoted key and binding name: a
                 // repeated `const` binding and a non-identifier key are SyntaxErrors.
                 self.output.push_str("((() => { const {");
-                for (i, key) in exclude_keys.iter().enumerate() {
+                for key in exclude_keys {
                     let quoted = self.quote_string(key);
-                    let _ = write!(self.output, "{quoted}: __excluded{i}, ");
+                    let binding = self.fresh_name("__excluded");
+                    let _ = write!(self.output, "{quoted}: {binding}, ");
                 }
-                for (i, key) in computed_keys.iter().enumerate() {
+                for key in computed_keys {
                     self.output.push('[');
                     self.emit_expr(key);
-                    let _ = write!(self.output, "]: __computed{i}, ");
+                    let binding = self.fresh_name("__computed");
+                    let _ = write!(self.output, "]: {binding}, ");
                 }
-                self.output.push_str("...__rest} = ");
+                let rest = self.fresh_name("__rest");
+                let _ = write!(self.output, "...{rest}}} = ");
                 self.emit_expr(object);
-                self.output.push_str("; return __rest; })())");
+                let _ = write!(self.output, "; return {rest}; }})())");
             }
 
             // --- Array static methods ---

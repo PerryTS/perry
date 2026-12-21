@@ -348,6 +348,18 @@ impl JsEmitter {
         final_name
     }
 
+    /// A compiler-private name no user local or earlier temp of this module uses.
+    pub(super) fn fresh_name(&mut self, base: &str) -> String {
+        let mut name = base.to_string();
+        let mut counter = 2;
+        while self.used_names.contains(&name) {
+            name = format!("{base}_{counter}");
+            counter += 1;
+        }
+        self.used_names.insert(name.clone());
+        name
+    }
+
     pub(super) fn get_local_name(&self, id: LocalId) -> String {
         self.local_names
             .get(&id)

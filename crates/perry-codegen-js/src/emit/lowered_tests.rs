@@ -56,3 +56,15 @@ fn process_exit_code_assignment_yields_its_value() {
     let out = run("console.log(process.exitCode = 0);");
     assert_eq!(out, "0\n");
 }
+
+#[test]
+fn object_rest_bindings_do_not_capture_user_names() {
+    let out = run(r#"
+const __excluded0 = { a: 1, b: 2 };
+const __rest = { "\u00001": 1, c: 3 };
+const { a, ...r } = __excluded0;
+const { "\u00001": z, ...s } = __rest;
+console.log(a, JSON.stringify(r), z, JSON.stringify(s));
+"#);
+    assert_eq!(out, "1 {\"b\":2} 1 {\"c\":3}\n");
+}

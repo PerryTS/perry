@@ -479,3 +479,37 @@ assert.equal(keys(r6), 'a-b,c"d');
         String::from_utf8_lossy(&result.stderr)
     );
 }
+
+#[test]
+fn object_rest_bindings_do_not_capture_user_names() {
+    let mut module = Module::new("object_rest_names");
+    for (id, name) in [(1, "__excluded0"), (2, "__computed0"), (3, "__rest")] {
+        module.init.push(Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id,
+            name: name.into(),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(call(99, vec![])),
+        });
+    }
+    module.init.push(rest_of(4, 1, &["a"], vec![]));
+    module
+        .init
+        .push(rest_of(5, 3, &[], vec![Expr::LocalGet(2)]));
+    let js = JsEmitter::new("object_rest_names", false).emit_module(&module);
+    let result = std::process::Command::new("node")
+        .arg("-e")
+        .arg(format!(
+            "const v = [{{a: 1, b: 2}}, 'a', {{a: 5}}]; function _f99() {{ return v.shift(); }}\n{js}\n\
+             require('node:assert/strict').equal(JSON.stringify([r4, r5]), '[{{\"b\":2}},{{}}]');"
+        ))
+        .output()
+        .expect("Node is required for JS backend semantics tests");
+    assert!(
+        result.status.success(),
+        "{}\n{js}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
