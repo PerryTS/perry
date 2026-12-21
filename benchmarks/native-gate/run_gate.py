@@ -3,14 +3,17 @@
 
 Builds kernels.c with clang (Homebrew llvm@22 if present, else cc) and kernels.ts
 with Perry, runs each kernel at two iteration counts and takes the difference,
-so startup and setup cancel. Instructions retired is the blocking metric; the
-best-of-9 wall time is secondary.
+so startup and setup cancel. Two limits block under --gate: instructions retired
+per op and CPU time per op, each as Perry over C. Time is the best of N runs,
+with the C and Perry runs interleaved so a burst of load from other processes
+hits both sides; the load average is recorded beside every kernel.
 
   run_gate.py                         measure every kernel, write results.json
   run_gate.py --kernels k2_seq_u32    measure a subset
-  run_gate.py --gate [--max-ratio R]  also exit 1 if any kernel's instruction ratio exceeds R
-  run_gate.py --self-test             check that a slowed C kernel fails the gate
-                                      and an unmodified kernel passes against itself
+  run_gate.py --gate                  also exit 1 if a kernel exceeds --max-ratio
+                                      (instructions) or --max-time-ratio (time), or
+                                      beats C by more than either limit's margin
+  run_gate.py --self-test             check that each limit fails on its own
 
 Standard library only. Instruction counts come from `/usr/bin/time -l` on macOS
 and `perf stat` on Linux.
@@ -20,6 +23,7 @@ import json
 import os
 import platform
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -31,23 +35,27 @@ REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 C_SRC = os.path.join(HERE, "kernels.c")
 TS_SRC = os.path.join(HERE, "kernels.ts")
 HOMEBREW_CLANG = "/opt/homebrew/opt/llvm@22/bin/clang"
-REPS = 9
+REPS = 15
+# Passed to both sides on the command line, so neither compiler can fold it.
+SEED = "12345"
 # The C side repeats this many times more iterations for kernels it finishes in
 # well under a millisecond; otherwise process start-up noise swamps the time.
-C_SCALE = {"k1_private": 4, "k1_shared": 4, "k2_seq_u32": 20, "k3_fnv64": 500,
-           "k4_atomic_load": 100, "k5_row_field": 20, "k6_crc32c_page": 10, "k7_filter_sum": 20}
+C_SCALE = {"k1_private": 2, "k1_shared": 4, "k2_seq_u32": 5, "k3_fnv64": 500,
+           "k4_atomic_load": 100, "k5_row_field": 2, "k6_crc32c_page": 5, "k7_filter_sum": 7}
 
 # name, iteration count n1 (the run uses n1 and 2*n1), and whether a
-# TypeScript version exists. K8 needs n <= 2^20 and a multiple of 8.
+# TypeScript version exists. K8 needs n <= 2^20 and a multiple of 8. Perry's
+# start-up instruction count varies by about 20 million from run to run, so each
+# TypeScript count gives a difference of at least about 400 million instructions.
 KERNELS = [
-    ("k1_private", 1000000, True),
+    ("k1_private", 2000000, True),
     ("k1_shared", 1000000, True),
-    ("k2_seq_u32", 5000000, True),
+    ("k2_seq_u32", 20000000, True),
     ("k3_fnv64", 100000, True),
     ("k4_atomic_load", 500000, True),
-    ("k5_row_field", 2000000, True),
-    ("k6_crc32c_page", 2000, True),
-    ("k7_filter_sum", 20000, True),
+    ("k5_row_field", 20000000, True),
+    ("k6_crc32c_page", 4000, True),
+    ("k7_filter_sum", 60000, True),
     ("k8_log_append", 200000, False),
     ("k9_btree", 200000, True),
 ]
@@ -85,7 +93,8 @@ def cpu_name():
 
 
 def c_flags():
-    flags = ["-O2", "-pthread"]
+    # -O3 matches Perry's default optimisation level.
+    flags = ["-O3", "-pthread"]
     if platform.machine() in ("x86_64", "AMD64"):
         flags.append("-msse4.2")
     return flags
@@ -127,6 +136,13 @@ def perry_version():
     return text.splitlines()[0] if text else "unknown"
 
 
+def load_avg():
+    try:
+        return [round(x, 2) for x in os.getloadavg()]
+    except OSError:
+        return None
+
+
 def measure_instructions(cmd):
     """Run cmd once and return (checksum_line, instructions retired)."""
     if platform.system() == "Darwin":
@@ -142,44 +158,77 @@ def measure_instructions(cmd):
     return r.stdout.strip(), int(m.group(1))
 
 
-def best_time(cmd):
-    best = float("inf")
-    out = None
-    for _ in range(REPS):
-        t0 = time.perf_counter()
-        r = run(cmd)
-        dt = time.perf_counter() - t0
-        if r.returncode != 0:
-            sys.exit(f"{cmd[0]} failed: {r.stderr[-500:]}")
-        out = r.stdout.strip()
-        best = min(best, dt)
-    return out, best
+def kernel_cmd(binary, kernel, n):
+    return [binary, kernel, str(n), SEED]
 
 
-def measure_side(cmd_base, kernel, n1):
-    """Per-op instructions and time for one implementation, by the two-count difference."""
-    n2 = 2 * n1
-    c1, i1 = measure_instructions(cmd_base + [kernel, str(n1)])
-    c2, i2 = measure_instructions(cmd_base + [kernel, str(n2)])
-    _, t1 = best_time(cmd_base + [kernel, str(n1)])
-    _, t2 = best_time(cmd_base + [kernel, str(n2)])
-    ops = n2 - n1
-    if t2 <= t1:
-        sys.exit(f"{kernel}: {ops} more iterations took no more time; raise its iteration count")
-    return {
-        "checksum_n1": c1,
-        "checksum_n2": c2,
-        "instructions_per_op": (i2 - i1) / ops,
-        "ns_per_op": (t2 - t1) / ops * 1e9,
-        "instructions_n1": i1,
-        "instructions_n2": i2,
-    }
+def timed_run(cmd):
+    """Run cmd; return (stdout, CPU seconds, wall seconds).
+
+    CPU time is the child's user + system time: the growth of RUSAGE_CHILDREN
+    across the run, exact because the runner has one child at a time. On a
+    shared machine a process waits for a core more or less often from run to
+    run, and wall time charges that wait to the kernel; CPU time does not.
+    """
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    t0 = time.perf_counter()
+    r = run(cmd)
+    wall = time.perf_counter() - t0
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    if r.returncode != 0:
+        sys.exit(f"{cmd[0]} failed ({r.returncode}): {r.stderr[-500:]}")
+    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+    return r.stdout.strip(), cpu, wall
+
+
+def measure_group(sides, kernel, reps=REPS):
+    """Per-op instructions and time for several implementations of one kernel.
+
+    sides maps a label to (binary, n1); each runs at n1 and 2*n1. Instructions
+    come from one run per count. Time is the best CPU time (user + system) of
+    `reps` runs per count, and the runs are interleaved: every round runs each
+    side at both counts, with the order rotated each round, so load from other
+    processes lands on every side rather than on whichever ran during a burst.
+    The best wall time is recorded beside it but not gated.
+    """
+    labels = list(sides)
+    load_before = load_avg()
+    out = {}
+    for label in labels:
+        binary, n1 = sides[label]
+        c1, i1 = measure_instructions(kernel_cmd(binary, kernel, n1))
+        c2, i2 = measure_instructions(kernel_cmd(binary, kernel, 2 * n1))
+        out[label] = {"checksum_n1": c1, "checksum_n2": c2,
+                      "instructions_n1": i1, "instructions_n2": i2,
+                      "best_cpu_s_n1": float("inf"), "best_cpu_s_n2": float("inf"),
+                      "best_wall_s_n1": float("inf"), "best_wall_s_n2": float("inf")}
+    jobs = [(label, k) for label in labels for k in (1, 2)]
+    for rnd in range(reps):
+        shift = rnd % len(jobs)
+        for label, k in jobs[shift:] + jobs[:shift]:
+            binary, n1 = sides[label]
+            line, cpu, wall = timed_run(kernel_cmd(binary, kernel, k * n1))
+            entry = out[label]
+            if line != entry[f"checksum_n{k}"]:
+                sys.exit(f"{kernel} {label}: output changed between runs: {line!r}")
+            entry[f"best_cpu_s_n{k}"] = min(entry[f"best_cpu_s_n{k}"], cpu)
+            entry[f"best_wall_s_n{k}"] = min(entry[f"best_wall_s_n{k}"], wall)
+    for label in labels:
+        _, n1 = sides[label]
+        e = out[label]
+        if e["best_cpu_s_n2"] <= e["best_cpu_s_n1"]:
+            sys.exit(f"{kernel} {label}: {n1} more iterations took no more time; raise its iteration count")
+        e["instructions_per_op"] = (e["instructions_n2"] - e["instructions_n1"]) / n1
+        e["ns_per_op"] = (e["best_cpu_s_n2"] - e["best_cpu_s_n1"]) / n1 * 1e9
+        e["wall_ns_per_op"] = (e["best_wall_s_n2"] - e["best_wall_s_n1"]) / n1 * 1e9
+    load = {"before": load_before, "after": load_avg()}
+    return out, load
 
 
 def check_pair(kernel, c_cmd, ts, n1):
     """Both sides must print the same checksum at the TypeScript iteration counts."""
     for key, n in (("checksum_n1", n1), ("checksum_n2", 2 * n1)):
-        c = run([*c_cmd, kernel, str(n)]).stdout.strip()
+        c = run(kernel_cmd(c_cmd, kernel, n)).stdout.strip()
         if c != ts[key]:
             sys.exit(f"{kernel}: checksum mismatch: C {c!r} vs TS {ts[key]!r}")
 
@@ -196,36 +245,50 @@ def measure(args):
     if any(ts for _, _, ts in KERNELS if ts):
         build_ts(ts_bin)
     results = {}
+    load_start = load_avg()
     for name, n1, ts_ok in KERNELS:
         if args.kernels and name not in args.kernels:
             continue
         c_n1 = n1 * C_SCALE.get(name, 1)
-        c = measure_side([c_bin], name, c_n1)
-        entry = {"n1": n1, "n2": 2 * n1, "c_n1": c_n1, "c_n2": 2 * c_n1, "c": c}
+        sides = {"c": (c_bin, c_n1)}
         if ts_ok:
-            ts = measure_side([ts_bin], name, n1)
-            check_pair(name, [c_bin], ts, n1)
+            sides["ts"] = (ts_bin, n1)
+        got, load = measure_group(sides, name)
+        entry = {"n1": n1, "n2": 2 * n1, "c_n1": c_n1, "c_n2": 2 * c_n1,
+                 "loadavg": load, "c": got["c"]}
+        if ts_ok:
+            ts = got["ts"]
+            check_pair(name, c_bin, ts, n1)
             entry["ts"] = ts
-            entry["ratio_instructions"] = ratio(ts["instructions_per_op"], c["instructions_per_op"])
-            entry["ratio_time"] = ratio(ts["ns_per_op"], c["ns_per_op"])
+            entry["ratio_instructions"] = ratio(ts["instructions_per_op"], got["c"]["instructions_per_op"])
+            entry["ratio_time"] = ratio(ts["ns_per_op"], got["c"]["ns_per_op"])
         else:
             entry["ts"] = {"unsupported": UNSUPPORTED_TS.get(name, "no TypeScript version")}
         results[name] = entry
         print_row(name, entry)
     doc = {
         "perry_version": perry_version() if os.path.exists(perry_bin()) else None,
+        "perry_build": args.perry_label,
         "compiler": {"c": c_cmd[0], "c_version": run([c_cmd[0], "--version"]).stdout.splitlines()[0]},
         "c_flags": c_flags(),
-        "perry_bin": os.path.basename(perry_bin()),
         "cpu": cpu_name(),
         "os": platform.platform(),
+        "seed": SEED,
+        "time_method": (f"best of {REPS} runs per count of the child's user+system CPU time "
+                        "(RUSAGE_CHILDREN), C and Perry runs interleaved; ns_per_op is the difference "
+                        "between the two counts over the extra iterations"),
         "reps": REPS,
+        "machine_load": {"logical_cpus": os.cpu_count(), "loadavg_start": load_start,
+                         "loadavg_end": load_avg()},
         "max_instruction_ratio": args.max_ratio,
+        "max_time_ratio": args.max_time_ratio,
         "kernels": results,
     }
     with open(args.json, "w") as f:
         json.dump(doc, f, indent=2)
     print(f"wrote {args.json}")
+    shutil.rmtree(work, ignore_errors=True)
+    print(f"load average {load_start} -> {doc['machine_load']['loadavg_end']} on {os.cpu_count()} logical CPUs")
     return results
 
 
@@ -241,35 +304,81 @@ def print_row(name, e):
     print(line, flush=True)
 
 
-def gate_failures(results, max_ratio):
-    return [
-        f"{name}: instruction ratio {e['ratio_instructions']:.3f} > {max_ratio:.2f}"
-        for name, e in results.items()
-        if "ratio_instructions" in e and e["ratio_instructions"] > max_ratio
-    ]
+def gate_failures(results, max_ratio, max_time_ratio):
+    """Every limit a kernel breaks. Each check stands alone: any one fails the gate.
+
+    A ratio below 1/limit means Perry beat C by more than the noise margin. That
+    is a benchmark error until explained (usually one side knows something at
+    compile time that the other does not), so it fails the gate too.
+    """
+    fails = []
+    for name, e in results.items():
+        if "ratio_instructions" not in e:
+            continue
+        for metric, r, limit in (("instruction", e["ratio_instructions"], max_ratio),
+                                 ("time", e["ratio_time"], max_time_ratio)):
+            if r > limit:
+                fails.append(f"{name}: {metric} ratio {r:.3f} > {limit:.2f}")
+            elif r < 1 / limit:
+                fails.append(f"{name}: {metric} ratio {r:.3f} < {1 / limit:.3f}: faster than C, "
+                             "a benchmark error until explained")
+    return fails
+
+
+# Self-test cases: (case, reference, candidate, the checks that must trip).
+# The reference stands in for C and the candidate for Perry.
+SELF_TEST_CASES = [
+    ("identical builds", "in_l1", "in_l1_again", set()),
+    ("same instructions, slower", "in_l1", "in_l2", {"time ratio"}),
+    ("more instructions, same time", "in_l2", "in_l2_extra", {"instruction ratio"}),
+    ("faster than the reference", "in_l2", "in_l1", {"time ratio faster"}),
+]
+# label: (defines, n1). A 2^12-word (16 KB) span stays in L1 and a 2^16-word
+# (256 KB) span spills to L2. A chase out to memory would inflate the instruction
+# count with noise that grows with run time (interrupts on a loaded machine).
+SELF_TEST_BUILDS = {
+    "in_l1": (["-DSELFTEST_SPAN_BITS=12", "-DSELFTEST_EXTRA=0"], 20000000),
+    "in_l2": (["-DSELFTEST_SPAN_BITS=16", "-DSELFTEST_EXTRA=0"], 20000000),
+    "in_l2_extra": (["-DSELFTEST_SPAN_BITS=16", "-DSELFTEST_EXTRA=1"], 20000000),
+}
+
+
+def tripped(fails):
+    found = set()
+    for f in fails:
+        metric = "instruction ratio" if ": instruction ratio" in f else "time ratio"
+        found.add(metric + (" faster" if "faster than C" in f else ""))
+    return found
 
 
 def self_test(args):
-    """A slowed C kernel must fail the gate; an unmodified kernel against itself must pass."""
+    """Each limit must fail the gate on its own, and identical builds must pass."""
     work = tempfile.mkdtemp(prefix="native-gate-self-")
-    base = os.path.join(work, "k_base")
-    slow = os.path.join(work, "k_slow")
-    build_c(base)
-    build_c(slow, extra=["-DSELFTEST_SLOW=2"])
-    n1 = 100000000
-    a = measure_side([base], "k2_seq_u32", n1)
-    b = measure_side([slow], "k2_seq_u32", n1)
-    same = measure_side([base], "k2_seq_u32", n1)
-    slow_ratio = ratio(b["instructions_per_op"], a["instructions_per_op"])
-    same_ratio = ratio(same["instructions_per_op"], a["instructions_per_op"])
-    # Go through the real gate, so a broken gate_failures breaks the self-test.
-    slow_fails = bool(gate_failures({"slow": {"ratio_instructions": slow_ratio}}, args.max_ratio))
-    same_passes = not gate_failures({"same": {"ratio_instructions": same_ratio}}, args.max_ratio)
-    print(f"self-test: slowed C vs C instruction ratio {slow_ratio:.3f} (expect fail > {args.max_ratio:.2f}): "
-          f"{'FAILS GATE as expected' if slow_fails else 'DID NOT FAIL: self-test broken'}")
-    print(f"self-test: C vs itself instruction ratio {same_ratio:.3f} (expect pass): "
-          f"{'PASSES' if same_passes else 'FAILED: self-test broken'}")
-    return slow_fails and same_passes
+    sides = {}
+    for label, (defs, n1) in SELF_TEST_BUILDS.items():
+        path = os.path.join(work, label)
+        build_c(path, extra=["-DSELFTEST", *defs])
+        sides[label] = (path, n1)
+    sides["in_l1_again"] = sides["in_l1"]
+    got, load = measure_group(sides, "selftest")
+    print(f"self-test: load average {load['before']} -> {load['after']}, {os.cpu_count()} logical CPUs")
+    for label, e in got.items():
+        print(f"self-test: {label:16s} {e['instructions_per_op']:6.2f} instr/op {e['ns_per_op']:7.3f} ns/op")
+    ok = True
+    for case, ref, cand, expect in SELF_TEST_CASES:
+        r_i = ratio(got[cand]["instructions_per_op"], got[ref]["instructions_per_op"])
+        r_t = ratio(got[cand]["ns_per_op"], got[ref]["ns_per_op"])
+        # Go through the real gate, so a broken gate_failures breaks the self-test.
+        fails = gate_failures({case: {"ratio_instructions": r_i, "ratio_time": r_t}},
+                              args.max_ratio, args.max_time_ratio)
+        seen = tripped(fails)
+        good = seen == expect
+        ok &= good
+        print(f"self-test: {case}: instr ratio {r_i:.3f} time ratio {r_t:.3f}; "
+              f"tripped {sorted(seen) or 'nothing'}, expected {sorted(expect) or 'nothing'}: "
+              f"{'OK' if good else 'WRONG: self-test failed'}")
+    shutil.rmtree(work, ignore_errors=True)
+    return ok
 
 
 def main():
@@ -278,7 +387,11 @@ def main():
                    help="comma-separated kernel names (default: all)")
     p.add_argument("--max-ratio", type=float, default=1.10,
                    help="instruction ratio limit for --gate (default 1.10)")
-    p.add_argument("--gate", action="store_true", help="exit 1 if a kernel exceeds --max-ratio")
+    p.add_argument("--max-time-ratio", type=float, default=1.25,
+                   help="time ratio limit for --gate (default 1.25)")
+    p.add_argument("--gate", action="store_true", help="exit 1 if a kernel breaks either limit")
+    p.add_argument("--perry-label", default=None,
+                   help="a fixed name for the Perry build, recorded in results.json (never a path)")
     p.add_argument("--json", default=os.path.join(HERE, "results.json"))
     p.add_argument("--self-test", action="store_true")
     args = p.parse_args()
@@ -286,10 +399,11 @@ def main():
         sys.exit(0 if self_test(args) else 1)
     results = measure(args)
     if args.gate:
-        fails = gate_failures(results, args.max_ratio)
+        fails = gate_failures(results, args.max_ratio, args.max_time_ratio)
         for f in fails:
             print("GATE FAIL " + f)
-        print(f"gate: {len(fails)} failing kernel(s) of {len(results)}")
+        failing = {f.split(":", 1)[0] for f in fails}
+        print(f"gate: {len(fails)} failure(s) in {len(failing)} of {len(results)} kernels")
         sys.exit(1 if fails else 0)
 
 

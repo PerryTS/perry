@@ -1,8 +1,12 @@
 /*
- * C side of the native gate kernels K1-K9. Usage: kernels <name> <iters>
- * Prints "<name> <iters> <checksum>". The checksum is the only output, and
- * every kernel's input is derived from a volatile seed, so the work cannot be
- * folded away. The TypeScript side (kernels.ts) must print the same line.
+ * C side of the native gate kernels K1-K9. Usage: kernels <name> <iters> <seed>
+ * Prints "<name> <iters> <checksum>". The TypeScript side (kernels.ts) must
+ * print the same line.
+ *
+ * Fairness rule: both compilers know the same things. The iteration count and
+ * the seed come from argv on both sides, every kernel's input or starting
+ * state depends on the seed, and every result reaches the printed checksum.
+ * Sizes, masks and constants are literals on both sides.
  */
 #include <pthread.h>
 #include <stdatomic.h>
@@ -26,13 +30,11 @@
 #define CRC_HW 0
 #endif
 
-static volatile uint32_t seed_in = 12345;
-
 static uint32_t lcg(uint32_t x) { return x * 1103515245u + 12345u; }
 
 /* K1: 256 sorted pages of 4096 u32 keys; one binary search per op. */
-static uint64_t k1_search(const uint32_t *u, uint64_t n) {
-    uint32_t x = seed_in, s = 0;
+static uint64_t k1_search(const uint32_t *u, uint64_t n, uint32_t seed) {
+    uint32_t x = seed, s = 0;
     for (uint64_t i = 0; i < n; i++) {
         x = lcg(x);
         uint32_t b = ((x >> 8) & 255) << 12, k = (x >> 16) & 4095, lo = 0, hi = 4096;
@@ -50,20 +52,19 @@ static void fill_pages(uint32_t *u) {
 }
 
 /* K2: sequential u32 read over a 4 MB region. */
+static void fill_k2(uint32_t *u, uint32_t seed) {
+    for (uint32_t i = 0; i < (1u << 20); i++) u[i] = (i * 0x85EBCA6Bu) ^ seed;
+}
+
 static uint64_t k2_seq(const uint32_t *u, uint64_t n) {
     uint32_t s = 0;
     for (uint64_t i = 0; i < n; i++) s += u[i & 0xfffff];
-#ifdef SELFTEST_SLOW
-    /* Self-test only: a deliberately slower build that must fail the gate. */
-    for (int r = 0; r < SELFTEST_SLOW; r++)
-        for (uint64_t i = 0; i < n; i++) s += u[(i * 3 + (uint64_t)r) & 0xfffff] ^ (uint32_t)i;
-#endif
     return s;
 }
 
 /* K3: 64-bit FNV-1a step per op over a byte stream. */
-static uint64_t k3_fnv(uint64_t n) {
-    uint64_t h = 0xcbf29ce484222325ull;
+static uint64_t k3_fnv(uint64_t n, uint32_t seed) {
+    uint64_t h = 0xcbf29ce484222325ull ^ seed;
     for (uint64_t i = 0; i < n; i++) h = (h ^ (i & 255)) * 0x100000001b3ull;
     return h;
 }
@@ -77,8 +78,8 @@ static uint64_t k4_atomic(const _Atomic uint32_t *u, uint64_t n) {
 
 /* K5: rows of 32 bytes; header 12 bytes (id, lsn, n as u32), a and b are u32
  * fields at offsets 12 and 16. One row read per op. */
-static uint64_t k5_row(const uint8_t *buf, uint64_t n) {
-    uint32_t x = seed_in, s = 0;
+static uint64_t k5_row(const uint8_t *buf, uint64_t n, uint32_t seed) {
+    uint32_t x = seed, s = 0;
     for (uint64_t i = 0; i < n; i++) {
         x = lcg(x);
         const uint8_t *row = buf + (((x >> 8) & 32767) << 5);
@@ -298,11 +299,11 @@ static uint32_t tree_lookup(uint32_t k, uint32_t *found) {
     }
 }
 
-static uint64_t k9_btree(uint64_t n) {
+static uint64_t k9_btree(uint64_t n, uint32_t seed) {
     tree_pages = calloc((size_t)MAX_PAGES * PAGE_WORDS, sizeof(uint32_t));
     tree_next_page = 0;
     tree_root = new_page(1);
-    uint32_t x = seed_in, s = 0;
+    uint32_t x = seed, s = 0;
     for (uint64_t i = 0; i < n; i++) {
         x = lcg(x);
         tree_insert(x, (uint32_t)i);
@@ -313,45 +314,78 @@ static uint64_t k9_btree(uint64_t n) {
     return s;
 }
 
+#ifdef SELFTEST
+/* run_gate.py --self-test only. A dependent chain of loads, so the loop is
+ * bound by load latency, built three ways. SELFTEST_SPAN_BITS sets how many
+ * words the chain wanders over: 12 (16 KB) stays in L1, 16 (256 KB) spills to
+ * L2, with the same instructions. SELFTEST_EXTRA=1 adds independent ALU
+ * work, which hides in the latency: more instructions, about the same time.
+ * The span is read from a volatile so every build compiles to the same loop. */
+#define SELFTEST_WORDS (1u << 16)
+static volatile uint32_t selftest_span_bits = SELFTEST_SPAN_BITS;
+
+static uint64_t selftest_kernel(const uint32_t *u, uint64_t n) {
+    uint32_t mask = (1u << selftest_span_bits) - 1, s = 0, t = 0;
+    for (uint64_t i = 0; i < n; i++) {
+        s = u[(s ^ (uint32_t)i) & mask];
+#if SELFTEST_EXTRA
+        t ^= ((uint32_t)i * 0x9E3779B1u) + ((uint32_t)i >> 3);
+#endif
+    }
+    return s + t;
+}
+#endif
+
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        fprintf(stderr, "usage: %s <kernel> <iterations>\n", argv[0]);
+    if (argc != 4) {
+        fprintf(stderr, "usage: %s <kernel> <iterations> <seed>\n", argv[0]);
         return 2;
     }
     const char *name = argv[1];
     uint64_t n = strtoull(argv[2], NULL, 10);
+    uint32_t seed = (uint32_t)strtoul(argv[3], NULL, 10);
     uint64_t r = 0;
     crc_init();
-    if (!strcmp(name, "k1_private") || !strcmp(name, "k2_seq_u32")) {
+    if (!strcmp(name, "k1_private")) {
         uint32_t *u = malloc(4u << 20);
         fill_pages(u);
-        r = !strcmp(name, "k1_private") ? k1_search(u, n) : k2_seq(u, n);
+        r = k1_search(u, n, seed);
+    } else if (!strcmp(name, "k2_seq_u32")) {
+        uint32_t *u = malloc(4u << 20);
+        fill_k2(u, seed);
+        r = k2_seq(u, n);
     } else if (!strcmp(name, "k1_shared")) {
         uint32_t *u = mmap(NULL, 4u << 20, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
         fill_pages(u);
-        r = k1_search(u, n);
+        r = k1_search(u, n, seed);
     } else if (!strcmp(name, "k3_fnv64")) {
-        r = k3_fnv(n);
+        r = k3_fnv(n, seed);
     } else if (!strcmp(name, "k4_atomic_load")) {
         _Atomic uint32_t *u = malloc(4096);
-        for (uint32_t i = 0; i < 1024; i++) atomic_store(&u[i], i * 2654435761u ^ seed_in);
+        for (uint32_t i = 0; i < 1024; i++) atomic_store(&u[i], i * 2654435761u ^ seed);
         r = k4_atomic(u, n);
     } else if (!strcmp(name, "k5_row_field")) {
         uint8_t *buf = malloc(1u << 20);
-        for (uint32_t i = 0; i < (1u << 20); i++) buf[i] = (uint8_t)(i * 131 + 7 + seed_in);
-        r = k5_row(buf, n);
+        for (uint32_t i = 0; i < (1u << 20); i++) buf[i] = (uint8_t)(i * 131 + 7 + seed);
+        r = k5_row(buf, n, seed);
     } else if (!strcmp(name, "k6_crc32c_page")) {
         uint8_t *page = malloc(16384);
-        for (uint32_t i = 0; i < 16384; i++) page[i] = (uint8_t)(i * 7 + (i >> 8) + seed_in);
+        for (uint32_t i = 0; i < 16384; i++) page[i] = (uint8_t)(i * 7 + (i >> 8) + seed);
         r = k6_crc(page, n);
     } else if (!strcmp(name, "k7_filter_sum")) {
         uint32_t *col = malloc(4u << 20);
-        for (uint32_t i = 0; i < (1u << 20); i++) col[i] = (i * 37u + (i >> 10) + seed_in) & 4095;
+        for (uint32_t i = 0; i < (1u << 20); i++) col[i] = (i * 37u + (i >> 10) + seed) & 4095;
         r = k7_filter(col, n);
     } else if (!strcmp(name, "k8_log_append")) {
         r = k8_log(n);
     } else if (!strcmp(name, "k9_btree")) {
-        r = k9_btree(n);
+        r = k9_btree(n, seed);
+#ifdef SELFTEST
+    } else if (!strcmp(name, "selftest")) {
+        uint32_t *u = malloc(4ull * SELFTEST_WORDS);
+        for (uint32_t i = 0; i < SELFTEST_WORDS; i++) u[i] = (i * 0x85EBCA6Bu) ^ seed;
+        r = selftest_kernel(u, n);
+#endif
     } else {
         fprintf(stderr, "unknown kernel %s\n", name);
         return 2;
