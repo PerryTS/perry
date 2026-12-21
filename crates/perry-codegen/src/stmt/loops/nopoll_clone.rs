@@ -448,7 +448,13 @@ fn split(
     ctx.current_block = generic;
     let g_start = ctx.func.num_blocks();
     let tier_loops = ctx.call_free_tier_loops;
-    rest(ctx, init, condition, update, body)?;
+    let saved_resumed = std::mem::replace(
+        &mut ctx.nopoll_resumed_init,
+        init.map(|s| std::ptr::from_ref(s) as usize),
+    );
+    let lowered = rest(ctx, init, condition, update, body);
+    ctx.nopoll_resumed_init = saved_resumed;
+    lowered?;
     // A call-free clone tier already took this loop: its fast clone holds no
     // poll and its slow clone is the only one that polls. A second copy would
     // duplicate the clone and its guards for nothing.

@@ -119,6 +119,21 @@ pub(in crate::stmt) fn for_init_literal_counter(
     }
 }
 
+/// The int32 a private counter may be seeded with at loop entry:
+/// [`for_init_literal_counter`], except in the generic copy of a split loop
+/// (`nopoll_clone`), which a cut enters mid-loop with the counter in its slot.
+pub(in crate::stmt) fn entry_literal_counter(
+    ctx: &FnCtx<'_>,
+    init: Option<&Stmt>,
+    counter_id: u32,
+) -> Option<i32> {
+    let resumed = init.map(|s| std::ptr::from_ref(s) as usize);
+    if resumed.is_some() && resumed == ctx.nopoll_resumed_init {
+        return None;
+    }
+    for_init_literal_counter(init, counter_id)
+}
+
 /// [`emit_guarded_i32_bound`], told the counter's value at loop entry when the
 /// loop's own init sets it to an int32 literal (`for_init_literal_counter`):
 /// a private counter is then seeded with that literal instead of re-checking

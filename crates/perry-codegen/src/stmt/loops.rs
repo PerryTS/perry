@@ -43,7 +43,7 @@ pub(super) use clone_body::{
 use counter_bound::dynamic_bound_private_counter_is_safe;
 pub(crate) use counter_bound::emit_js_value_is_number;
 pub(super) use counter_bound::{
-    emit_guarded_i32_bound, emit_guarded_i32_bound_with_start, for_init_literal_counter,
+    emit_guarded_i32_bound, emit_guarded_i32_bound_with_start, entry_literal_counter,
     loop_counter_bounds_are_safe, loop_counter_entry_i32_range_is_safe, DynamicI32Bound,
 };
 pub(crate) use for_loop::{create_poll_refreshed_receiver_cache, lower_for};

@@ -406,3 +406,64 @@ export function mix(u: Uint8Array, n: number, z: any): any {
     }
     assert!(maybe_undefined > 0, "the read's miss is a value here:\n{f}");
 }
+
+/// R-NOPOLL-RESUME (#17397): inside the call-free copy the int32 counter copy
+/// (`i32_counter`) holds `i` only in its i32 slot. A cut leaves through the
+/// block that writes it back, and the ordinary loop seeds its own counter
+/// from that slot, not from the init's literal (which restarted the loop).
+#[test]
+fn the_counter_copy_resumes_the_ordinary_loop_where_it_left() {
+    let ir = ir(r#"
+export function flip(b: Uint8Array, n: number): number {
+  let a = 225;
+  for (let i = 0; i < n; i++) {
+    if (b[a] === 1) a = 1;
+    else a = (4294967295 - a) >>> 0;
+  }
+  return a;
+}
+"#);
+    let f = func(&ir, "flip");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    let generic = block_labels(f, "nopoll.generic")[0];
+    let index = |label: &str| -> usize { label.rsplit('.').next().unwrap().parse().unwrap() };
+    let last = |prefix: &str| index(block_labels(f, prefix).last().unwrap());
+    let clone = last("for.iv.fast.cond")..last("for.iv.slow.cond");
+    let leave = *block_labels(f, "nopoll.leave")
+        .iter()
+        .find(|l| clone.contains(&index(l)))
+        .unwrap_or_else(|| panic!("no write-back block in the counter copy:\n{f}"));
+    let lines = block(f, leave);
+    assert!(
+        lines.iter().any(|l| l.contains("sitofp i32"))
+            && lines.iter().any(|l| l.trim().starts_with("store double"))
+            && lines
+                .last()
+                .is_some_and(|l| l.contains(&format!("br label %{generic}"))),
+        "it writes the counter back, then enters the ordinary loop:\n{}",
+        lines.join("\n")
+    );
+    let edges_into = |target: &str| -> usize {
+        f.lines()
+            .filter_map(|l| l.strip_suffix(':'))
+            .filter(|l| *l != "entry.0" && *l != leave && clone.contains(&index(l)))
+            .filter(|l| {
+                block(f, l).iter().any(|i| {
+                    i.split("label %")
+                        .skip(1)
+                        .any(|t| t == target || t.starts_with(&format!("{target},")))
+                })
+            })
+            .count()
+    };
+    assert_eq!(
+        edges_into(generic),
+        0,
+        "the copy enters the ordinary loop only through it:\n{f}"
+    );
+    assert_eq!(
+        block_labels(f, "for.iv.counter_i32.range").len(),
+        1,
+        "the ordinary loop seeds its counter from the slot; the copy from the literal:\n{f}"
+    );
+}
