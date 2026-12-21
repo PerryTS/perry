@@ -51,7 +51,6 @@ pub(in crate::builtins) fn iterate_in(
                 site,
                 region,
                 fwd_of: None,
-                top_recv: false,
             },
         ) else {
             return ret;

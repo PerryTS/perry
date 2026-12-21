@@ -392,7 +392,6 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
-            top_recv: false,
         });
         if let Some(k) = key {
             let sh = match k {
@@ -844,7 +843,6 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
-            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -894,7 +892,6 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
-            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1467,7 +1464,6 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
-            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1621,7 +1617,6 @@ impl Model {
             site: c.site,
             region: c.region,
             fwd_of: Some(c.fwd_of.unwrap_or(call)),
-            top_recv: false,
         });
         self.why_mint(call2, None, u32::MAX);
         call2

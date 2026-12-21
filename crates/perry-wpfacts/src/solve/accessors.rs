@@ -471,7 +471,6 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
-            top_recv: false,
         });
         self.why_mint(call, None, u32::MAX);
         call

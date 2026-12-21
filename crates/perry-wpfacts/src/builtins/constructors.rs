@@ -54,7 +54,6 @@ pub(crate) fn super_collection_adder(m: &mut Model, ns: BuiltinNs, call: CallId,
             site: c.site,
             region: c.region,
             fwd_of: None,
-            top_recv: false,
         },
     );
     let adder = Key::Named(m.atom(if is_map { "set" } else { "add" }));
@@ -105,7 +104,6 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             site: c.site,
             region: c.region,
             fwd_of: None,
-            top_recv: false,
         });
         m.why_mint(c2, None, u32::MAX);
         return new_builtin_ns(m, ns, c2);
@@ -209,7 +207,6 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                         site: call2,
                         region: pr,
                         fwd_of: None,
-                        top_recv: false,
                     },
                     move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
                 );
