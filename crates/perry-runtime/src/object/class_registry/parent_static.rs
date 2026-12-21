@@ -176,8 +176,8 @@ pub extern "C" fn js_class_heritage_unborn_global(
     // `identify_global_builtin_constructor` names, without the value.
     let parent_cid = super::super::instanceof::global_builtin_constructor_class_id(name);
     // %N% and %N.prototype% resolve from this edge by name: a family without
-    // an id (`URLSearchParams`) has no edge to resolve from, and `Response`
-    // shares its id with `WeakSet`.
+    // an id (`URLSearchParams`) has no edge to resolve from, nor does an id
+    // that names another family.
     if parent_cid == 0
         || parent_cid == class_id
         || reserved_global_builtin_parent_name(parent_cid) != Some(name)
@@ -187,6 +187,7 @@ pub extern "C" fn js_class_heritage_unborn_global(
     register_class(class_id, parent_cid);
     match name {
         "Request" => super::super::register_fetch_parent_kind(class_id, 1),
+        "Response" => super::super::register_fetch_parent_kind(class_id, 2),
         _ => super::super::data_view_registry::register_builtin_view_parent(class_id, name),
     }
     1

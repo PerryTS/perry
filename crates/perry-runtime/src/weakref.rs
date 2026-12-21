@@ -1725,8 +1725,8 @@ fn rebuild_finreg_cells(registry: f64) {
 // the object across GC moves, so `js_native_call_method` can recognise a
 // WeakMap/WeakSet held in an `any`-typed binding (e.g. effect's
 // `globalValue(() => new WeakMap())`) and dispatch .has/.get/.set/.delete/
-// .add through to these helpers. 0x27/0x28 are the next free slots after
-// CLASS_ID_BLOB (0x26). Issue #1757/#1758.
+// .add through to these helpers. Issue #1757/#1758. They must differ from
+// every reserved `instanceof` id (perry-abi `builtin_records.rs`).
 /// Weak storage cells exist on a host heap only when the host clears them
 /// (version 3); refuse at construction rather than at the first entry.
 #[cfg(feature = "external-gc")]
@@ -1737,8 +1737,8 @@ pub(crate) fn require_host_weak_collections() {
     );
 }
 
-pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0027;
-pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0028;
+pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0066;
+pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0067;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_new() -> *mut ObjectHeader {
