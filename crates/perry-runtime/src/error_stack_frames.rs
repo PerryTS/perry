@@ -888,6 +888,10 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
         }
         let mut out = String::new();
         let mut rendered = 0usize;
+        // The frame just below this one, when it resolved: a boxed entry
+        // whose body never returns cannot tail-call it, and its frame would
+        // name the function a second time.
+        let mut inner: Option<(usize, &[u8])> = None;
         for pc in &pcs {
             if rendered >= limit {
                 break;
@@ -913,6 +917,7 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
                 if start != entry || name.is_empty() {
                     return;
                 }
+                inner = Some((start, name.as_bytes()));
                 if rendered > 0 {
                     out.push('\n');
                 }
@@ -933,6 +938,7 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
             // position that byte can belong to the next function, so resolve
             // the call site itself.
             let lookup_ip = pc.saturating_sub(1);
+            let below = inner.take();
             let Some((start, name)) = symbol_for_ip(names, lookup_ip) else {
                 continue;
             };
@@ -940,6 +946,12 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
                 continue;
             };
             if name.is_empty() {
+                continue;
+            }
+            inner = Some((start, name.as_bytes()));
+            if below.is_some_and(|(s, n)| s != start && n == name.as_bytes())
+                && names.is_boxed_entry(start)
+            {
                 continue;
             }
             if rendered > 0 {
