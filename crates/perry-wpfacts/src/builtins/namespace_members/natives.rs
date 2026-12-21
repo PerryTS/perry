@@ -132,6 +132,20 @@ pub(crate) fn native_namespace_call(
     if m.bind_done
         .insert((call, t, this_tok.unwrap_or(u32::MAX - 6)))
     {
+        // R-NATIVE-EXACT: `%TypedArray%.from` / `.of` construct with their
+        // `this` (ECMA-262 23.2.2.1, 23.2.2.2). A receiver node
+        // (`from.call(C, ..)`) runs them once per value that reaches it
+        // (`Cons::NativeThis`), as a method call does; a primitive is no
+        // constructor (step 2 throws).
+        if let (None, ThisArg::Node(n)) = (this_tok, m.calls[call as usize].this.clone()) {
+            if matches!(ns, BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_))
+                && matches!(name, "from" | "of")
+            {
+                m.diagnostic_callee(call, t);
+                m.cons(n, Cons::NativeThis { call, f: t });
+                return true;
+            }
+        }
         m.diagnostic_callee(call, t);
         let prev = std::mem::replace(&mut m.cur_this, this_tok);
         m.with_native(call, |m, call| {
