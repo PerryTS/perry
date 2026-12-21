@@ -69,6 +69,8 @@ fn link(
     // (importer, read, where the class is declared, the importer's import it
     // reads the class through)
     let mut plans: Vec<(PathBuf, ImportedClassRead, Origin, Import)> = Vec::new();
+    // A module's reads of its own classes through a self-import.
+    let mut own_reads: HashMap<PathBuf, Vec<(ImportedClassRead, String)>> = HashMap::new();
     let graph = Graph {
         modules: &*modules,
         reexports,
@@ -108,8 +110,8 @@ fn link(
                     ImportSpecifier::Named { imported, local } => {
                         if let Some(origin) = graph.origin(&target, imported) {
                             reads.push((ImportedClassRead::Binding(local.clone()), origin));
-                        } else if let Some((of, source)) = graph.namespace(&target, imported) {
-                            members(local, &of, vec![(target.clone(), source)], &mut reads);
+                        } else if let Some((of, via)) = graph.namespace(&target, imported) {
+                            members(local, &of, via, &mut reads);
                         }
                     }
                     ImportSpecifier::Default { local } => {
@@ -123,7 +125,12 @@ fn link(
                 }
             }
             for (read, origin) in reads {
-                if &origin.module != path && component.get(&origin.module) == component.get(path) {
+                if &origin.module == path {
+                    own_reads
+                        .entry(path.clone())
+                        .or_default()
+                        .push((read, origin.class));
+                } else if component.get(&origin.module) == component.get(path) {
                     plans.push((path.clone(), read, origin, import.clone()));
                 }
             }
@@ -208,6 +215,9 @@ fn link(
     for path in &paths {
         let cyclic = in_cycle(path);
         if let Some(module) = modules.get_mut(path) {
+            if let Some(reads) = own_reads.get(path) {
+                class_tdz::read_own_classes(module, reads);
+            }
             class_tdz::apply_local(module, cyclic);
             class_tdz::strip_unused_markers(module);
         }
@@ -310,25 +320,65 @@ impl Graph<'_> {
         if name == "default" {
             return None;
         }
-        module.exports.iter().find_map(|export| match export {
-            Export::ExportAll { source } => {
-                let target = self.reexport_target(path, source)?;
-                through(source.clone(), target, name)
+        // Star exports of `name` that differ in binding make it ambiguous, and
+        // the namespace has no such member; one that is no class has no origin.
+        let mut found: Option<Origin> = None;
+        for export in &module.exports {
+            let Export::ExportAll { source } = export else {
+                continue;
+            };
+            let Some(target) = self.reexport_target(path, source) else {
+                continue;
+            };
+            if !self.names(&target).iter().any(|n| n == name) {
+                continue;
             }
-            _ => None,
-        })
+            // Each star resolves on its own: two that reach one binding agree.
+            let mut origin = self.origin_in(&target, name, &mut seen.clone())?;
+            origin.hops.insert(0, (path.clone(), source.clone()));
+            match &found {
+                Some(f) if (&f.module, &f.class) != (&origin.module, &origin.class) => return None,
+                Some(_) => {}
+                None => found = Some(origin),
+            }
+        }
+        found
     }
 
     /// The module whose namespace `module` exports as `name`
-    /// (`export * as name from`), and the export's source.
-    fn namespace(&self, module: &PathBuf, name: &str) -> Option<(PathBuf, String)> {
+    /// (`export * as name from`, possibly re-exported by name), and the
+    /// re-exports leading to it.
+    fn namespace(&self, module: &PathBuf, name: &str) -> Option<(PathBuf, Hops)> {
+        self.namespace_in(module, name, &mut HashSet::new())
+    }
+
+    fn namespace_in(
+        &self,
+        path: &PathBuf,
+        name: &str,
+        seen: &mut HashSet<(PathBuf, String)>,
+    ) -> Option<(PathBuf, Hops)> {
+        if !seen.insert((path.clone(), name.to_string())) {
+            return None;
+        }
         self.modules
-            .get(module)?
+            .get(path)?
             .exports
             .iter()
             .find_map(|export| match export {
-                Export::NamespaceReExport { source, name: n } if n == name => {
-                    Some((self.reexport_target(module, source)?, source.clone()))
+                Export::NamespaceReExport { source, name: n } if n == name => Some((
+                    self.reexport_target(path, source)?,
+                    vec![(path.clone(), source.clone())],
+                )),
+                Export::ReExport {
+                    source,
+                    imported,
+                    exported,
+                } if exported == name => {
+                    let target = self.reexport_target(path, source)?;
+                    let (of, mut hops) = self.namespace_in(&target, imported, seen)?;
+                    hops.insert(0, (path.clone(), source.clone()));
+                    Some((of, hops))
                 }
                 _ => None,
             })
@@ -690,6 +740,37 @@ mod tests {
             name = imported;
         }
         assert_eq!((module, name), (PathBuf::from("/p/owner.ts"), marker));
+    }
+
+    /// #16670: a name two star exports bind differently is no namespace
+    /// member, so its read takes no guard; one binding reached twice keeps it.
+    #[test]
+    fn an_ambiguous_star_export_is_not_guarded() {
+        let marker = format!("{}C", perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX);
+        let guarded = |other: &str| {
+            let modules = linked_program(&[
+                (
+                    "/p/owner.ts",
+                    "import './r';\nexport class C {}\n",
+                    &["/p/r.ts"],
+                ),
+                ("/p/other.ts", other, &[]),
+                (
+                    "/p/amb.ts",
+                    "export * from './owner';\nexport * from './other';\n",
+                    &["/p/owner.ts", "/p/other.ts"],
+                ),
+                (
+                    "/p/r.ts",
+                    "import * as amb from './amb';\nconsole.log(typeof (amb as any).C);\n",
+                    &["/p/amb.ts"],
+                ),
+            ]);
+            format!("{:?}", modules[&PathBuf::from("/p/r.ts")]).contains(&marker)
+        };
+        assert!(!guarded("export const C = 1;\n"));
+        assert!(guarded("export { C } from './owner';\n"));
+        assert!(guarded("export const D = 1;\n"));
     }
 
     #[test]
