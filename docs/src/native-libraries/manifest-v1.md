@@ -279,7 +279,7 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 
 | Manifest descriptor | Maps to Rust signature | TypeScript callsite view |
 |---|---|---|
-| `"jsvalue"` | `f64` | raw Perry NaN-boxed value |
+| `"jsvalue"` | `f64` (`perry_ffi::JsValue::from_abi`) | raw Perry NaN-boxed value |
 | `"string"` | `*const StringHeader` | `string` |
 | `"json"` | `*const StringHeader` | any JSON-serializable value (`JSON.stringify`d at the callsite) |
 | `"bool"` | `i32` truthy flag | `boolean` |
@@ -309,7 +309,7 @@ Dynamic or pointerful descriptors such as `jsvalue`, `string`, `json`,
 
 | Manifest descriptor | Rust signature | TypeScript view |
 |---|---|---|
-| `"jsvalue"` | `-> f64` | raw Perry NaN-boxed value |
+| `"jsvalue"` | `-> f64` (`JsValue::to_abi`); never `-> JsValue`, which returns in an integer register the caller does not read | raw Perry NaN-boxed value |
 | `"bytes"` | `-> f64` | `Uint8Array` (ABI 0.6). The native code returns a `Uint8Array` it made (`perry_ffi::bytes::from_slice(Brand::Uint8Array, ..)`); the program receives a plain copy over an `ArrayBuffer` of its own. Any other value (a `Buffer` included) throws a `TypeError` |
 | `"string"` | `-> *const u8` *(see note)* | `string` |
 | `"ptr"` | `-> *const u8` *(see note)* | `string` legacy pointer return |
