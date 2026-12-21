@@ -598,6 +598,7 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
     perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
+/// Only names `new_hash_state_or_throw` accepts, in node's sorted order.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHeader {
     string_array(&[
@@ -841,14 +842,7 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_curves() -> *mut perry_runtime::array::ArrayHeader {
-    string_array(&[
-        "prime256v1",
-        "secp256k1",
-        "secp384r1",
-        "secp521r1",
-        "X25519",
-        "X448",
-    ])
+    string_array(&["prime256v1", "secp256k1", "secp384r1", "secp521r1"])
 }
 
 /// `crypto.secureHeapUsed()` — Perry does not use OpenSSL's secure heap,
