@@ -603,12 +603,14 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
 pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHeader {
     string_array(&[
         "RSA-MD5",
+        "RSA-RIPEMD160",
         "RSA-SHA1",
         "RSA-SHA224",
         "RSA-SHA256",
         "RSA-SHA384",
         "RSA-SHA512",
         "md5",
+        "ripemd160",
         "sha1",
         "sha224",
         "sha256",

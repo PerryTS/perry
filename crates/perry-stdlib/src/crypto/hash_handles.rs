@@ -85,6 +85,7 @@ pub(super) fn update_hash_state(state: &mut HashState, bytes: &[u8]) {
         HashState::Shake128(x) => shake::Update::update(x, bytes),
         HashState::Shake256(x) => shake::Update::update(x, bytes),
         HashState::Md5(x) => Md5Digest::update(x, bytes),
+        HashState::Ripemd160(x) => Md5Digest::update(x, bytes),
     }
 }
 
@@ -112,6 +113,7 @@ fn finalize_hash_state(
             out
         }
         HashState::Md5(x) => x.finalize().to_vec(),
+        HashState::Ripemd160(x) => x.finalize().to_vec(),
     })
 }
 
@@ -124,6 +126,7 @@ pub(super) fn update_hmac_state(state: &mut HmacState, bytes: &[u8]) {
         HmacState::Sha2Wide(x) => x.update(bytes),
         HmacState::Sha512_256(x) => Mac::update(x, bytes),
         HmacState::Md5(x) => Mac::update(x, bytes),
+        HmacState::Ripemd160(x) => Mac::update(x, bytes),
     }
 }
 
@@ -136,6 +139,7 @@ fn finalize_hmac_state(state: Option<HmacState>) -> Vec<u8> {
         Some(HmacState::Sha2Wide(x)) => x.sign().as_ref().to_vec(),
         Some(HmacState::Sha512_256(x)) => x.finalize().into_bytes().to_vec(),
         Some(HmacState::Md5(x)) => x.finalize().into_bytes().to_vec(),
+        Some(HmacState::Ripemd160(x)) => x.finalize().into_bytes().to_vec(),
         None => Vec::new(),
     }
 }
@@ -156,6 +160,7 @@ pub enum HashState {
     Shake128(Shake128),
     Shake256(Shake256),
     Md5(Md5),
+    Ripemd160(ripemd::Ripemd160),
 }
 
 /// The digest state `createHash(alg, options)` starts from, shared by the
@@ -184,6 +189,10 @@ pub(super) unsafe fn new_hash_state_or_throw(
         "shake128" | "shake-128" => HashState::Shake128(Shake128::default()),
         "shake256" | "shake-256" => HashState::Shake256(Shake256::default()),
         "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
+        "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
+        "ripemd160" | "ripemd-160" | "rmd160" | "rsa-ripemd160" => {
+            HashState::Ripemd160(ripemd::Ripemd160::new())
+        }
         _ => throw_plain_error("Digest method not supported"),
     };
     let output_len = object_field_bits(options_bits.to_bits(), b"outputLength")
@@ -250,6 +259,7 @@ pub enum HmacState {
     Sha2Wide(super::wide_digest::HmacContext),
     Sha512_256(hmac::Hmac<Sha512_256>),
     Md5(hmac::Hmac<Md5>),
+    Ripemd160(hmac::Hmac<ripemd::Ripemd160>),
 }
 
 /// The MAC state `createHmac(alg, key)` starts from, shared by the handle
@@ -306,6 +316,12 @@ unsafe fn new_hmac_state(alg_ptr: i64, key_ptr: i64) -> Option<HmacState> {
             Ok(m) => HmacState::Md5(m),
             Err(_) => return None,
         },
+        "ripemd160" | "ripemd-160" | "rmd160" | "rsa-ripemd160" => {
+            match hmac::Hmac::<ripemd::Ripemd160>::new_from_slice(&key) {
+                Ok(m) => HmacState::Ripemd160(m),
+                Err(_) => return None,
+            }
+        }
         _ => return None,
     };
     Some(state)
