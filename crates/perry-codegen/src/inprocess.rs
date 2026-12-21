@@ -182,9 +182,8 @@ fn set_gc_data_layout(module: &inkwell::module::Module<'_>, tm: &TargetMachine) 
 /// pass-through flags. Both are process-global in LLVM itself, which is why
 /// they are applied under a `Once` and not per compile. The `-mllvm` value is
 /// captured from the first compile that carries one; Perry only ever passes a
-/// single, env-derived `-inlinehint-threshold` value per process and the
-/// constant `linker::llvm_correctness_args`, so first-wins is not a
-/// narrowing. (A future per-function-opt backend must
+/// single, env-derived `-inlinehint-threshold` value per process, so
+/// first-wins is not a narrowing. (A future per-function-opt backend must
 /// replace the cl::opt mechanism entirely — noted in the experiment doc.)
 static LLVM_GLOBAL_INIT: Once = Once::new();
 static ANNOUNCE: Once = Once::new();
