@@ -479,7 +479,15 @@
       "access": "local_type_hint",
       "count": 1,
       "classification": "runtime-validated",
-      "reason": "The declaration only selects an element-width candidate. admit_owner requires a matching whole-program owner proof or the live byte-cell brand guard, then rejects views, shared/resizable owners and frozen writes before the numeric loop; every failed guard enters the original loop."
+      "reason": "The declaration only selects an element-width candidate. admit_owner requires a matching whole-program owner proof or the live byte-cell brand guard (an owner of the kind, or a fixed-length view of the kind over a plain owner), then rejects shared/resizable/detached/arena storage and frozen writes before the numeric loop; every failed guard enters the original loop."
+    },
+    {
+      "path": "crates/perry-codegen/src/stmt/indexed_owner_loop.rs",
+      "function": "indexes_declared_typed",
+      "access": "local_type_hint",
+      "count": 1,
+      "classification": "runtime-validated",
+      "reason": "The declaration only orders the tiers: it tries the indexed region before the packed-Array tiers. It licenses no load; the region's admission guards test the live receiver's header (owner or fixed-length view of the kind over a plain owner) and every miss runs the original loop."
     },
     {
       "path": "crates/perry-codegen/src/stmt/loops/packed_numeric/bindings.rs",
