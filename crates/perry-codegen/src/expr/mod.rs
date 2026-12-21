@@ -1522,7 +1522,7 @@ pub(crate) struct FnCtx<'a> {
     /// (`int64_local`), its only storage. Its `local_slot_reps` entry is
     /// `SlotRep::I64`; it is never in `i32_counter_slots` or `locals` (a
     /// bound parameter keeps its unwritten entry slot in `locals`).
-    pub i64_local_slots: std::collections::HashMap<u32, String>,
+    pub i64_local_slots: std::collections::HashMap<u32, int64_local::IntSlot>,
     /// R-U8-ARITH lane locals (`u8_arith::lower_let`): a `const` whose
     /// initializer is a lane value, held as the pair beside its own slot.
     pub u8_lane_locals: std::collections::HashMap<u32, crate::expr::u8_arith::LaneLocal>,
@@ -4492,7 +4492,10 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
             return Ok(Some(low));
         }
         // R-TOINT32-LOCAL: ToInt32 of a lane local is its lane.
-        if let Some(int) = u8_arith::lower_local_toint32(ctx, *id)? {
+        // INT64D / R-U32-LANE: ToInt32 of an integer-slot local is the low
+        // 32 bits of its integer.
+        let lane = u8_arith::lower_local_toint32(ctx, *id)?;
+        if let Some(int) = lane.or_else(|| int64_local::load_low32(ctx, *id)) {
             return Ok(Some(int));
         }
     }

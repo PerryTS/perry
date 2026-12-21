@@ -211,5 +211,9 @@ pub(crate) fn bind_params(
 }
 
 #[cfg(test)]
+#[path = "facts_u32_lane_tests.rs"]
+mod u32_lane_tests;
+
+#[cfg(test)]
 #[path = "facts_rep_tests.rs"]
 mod tests;

@@ -18,6 +18,19 @@
 //! compares over such locals are integer operations where each operation's
 //! own interval stays inside ±(2^53 - 1) (`i32_fast_path::exact`).
 //!
+//! R-U32-LANE: where the interval lies in [0, 2^32 - 1] and the body writes
+//! the local only as a uint32 (`collectors::collect_u32_lane_locals`: `x >>> k`,
+//! an element, a non-negative literal, a copy), the slot is an `i32` that
+//! holds the value's bits, read unsigned ([`IntSlot::u32`]). The local keeps
+//! every other rule of this module: its integer is the `zext` of the slot, so
+//! a chain, a compare or a key sees the same exact i64 as from an i64 slot,
+//! and it is in no i32-slot table, whose readers sign-extend. The interval
+//! alone is the proof; the write shapes decide profit only (a counter stepped
+//! by `i + 1` stays an i64, whose `nsw` step LLVM widens indices with).
+//! `(a + b) >>> 0` over such locals is one wrapping `add i32`
+//! (`i32_fast_path::int_slot_operand_bits`). `PERRY_U32_LANE=0` turns the
+//! uint32 slot off with the rest of R-U32-LANE (`exact_local::enabled`).
+//!
 //! The same lowering serves every target: on a 32-bit processor LLVM
 //! legalizes the `i64` to a register pair, and the facts' web pass priced the
 //! decision with that target's costs (`perry_wpfacts::IntCosts`).
@@ -47,6 +60,14 @@ pub(crate) fn enabled() -> bool {
             Ok("0") | Ok("off") | Ok("false")
         )
     })
+}
+
+/// The storage of a local held as an integer (`FnCtx::i64_local_slots`).
+#[derive(Clone, Debug)]
+pub(crate) struct IntSlot {
+    ptr: String,
+    /// The slot is an `i32` holding a uint32 (R-U32-LANE), not an `i64`.
+    u32: bool,
 }
 
 /// 2^53: a double holds every integer of smaller magnitude exactly.
@@ -104,25 +125,94 @@ pub(crate) fn range(ctx: &FnCtx<'_>, id: u32) -> Option<IntRange> {
     facts_range(ctx, id)
 }
 
-/// Give admitted local `id` ([`admits`]) its i64 slot: an entry-block alloca
+/// Every value local `id` holds is a uint32, and it has an integer slot.
+pub(crate) fn holds_u32(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.i64_local_slots.get(&id).is_some_and(|slot| slot.u32)
+        || range(ctx, id).is_some_and(is_u32_range)
+}
+
+fn is_u32_range(range: IntRange) -> bool {
+    range.min >= 0 && range.max <= i64::from(u32::MAX)
+}
+
+/// Give admitted local `id` ([`admits`]) its slot: an entry-block alloca
 /// seeded 0, so a `let` a branch skipped reads 0 as an i32 slot does.
-pub(crate) fn declare(ctx: &mut FnCtx<'_>, id: u32) -> String {
-    let slot = ctx.func.alloca_entry(I64);
-    ctx.func.entry_allocas_push_store(I64, "0", &slot);
-    ctx.i64_local_slots.insert(id, slot.clone());
+fn declare(ctx: &mut FnCtx<'_>, id: u32) {
+    let lane = &ctx.native_facts.representation.u32_lane_locals;
+    let u32 = crate::expr::exact_local::enabled()
+        && lane.contains(&id)
+        && facts_range(ctx, id).is_some_and(is_u32_range);
+    let ty = if u32 { I32 } else { I64 };
+    let ptr = ctx.func.alloca_entry(ty);
+    ctx.func.entry_allocas_push_store(ty, "0", &ptr);
+    ctx.i64_local_slots.insert(id, IntSlot { ptr, u32 });
     ctx.local_slot_reps.insert(id, SlotRep::I64);
     crate::verify_facts::consumed(
         crate::verify_facts::Fact::Int32Input,
         || serde_json::json!({ "local": id, "width": 64 }),
     );
     crate::facts_consumed::used();
-    slot
 }
 
-/// The i64 of local `id`, when it has an i64 slot.
+/// The integer of local `id` as an i64, when it has an integer slot.
 pub(crate) fn load(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
     let slot = ctx.i64_local_slots.get(&id).cloned()?;
-    Some(ctx.block().load(I64, &slot))
+    let blk = ctx.block();
+    Some(if slot.u32 {
+        let bits = blk.load(I32, &slot.ptr);
+        blk.zext(I32, &bits, I64)
+    } else {
+        blk.load(I64, &slot.ptr)
+    })
+}
+
+/// ToInt32 (and ToUint32) of local `id`, when it has an integer slot: the
+/// low 32 bits of its integer.
+pub(crate) fn load_low32(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
+    let slot = ctx.i64_local_slots.get(&id).cloned()?;
+    let blk = ctx.block();
+    Some(if slot.u32 {
+        blk.load(I32, &slot.ptr)
+    } else {
+        let k = blk.load(I64, &slot.ptr);
+        blk.trunc(I64, &k, I32)
+    })
+}
+
+/// Store the integer `k` (an i64 inside the local's interval).
+fn store(ctx: &mut FnCtx<'_>, slot: &IntSlot, k: &str) {
+    let blk = ctx.block();
+    if slot.u32 {
+        let bits = blk.trunc(I64, k, I32);
+        blk.store(I32, &bits, &slot.ptr);
+    } else {
+        blk.store(I64, k, &slot.ptr);
+    }
+}
+
+/// Store `bits`, a uint32 the local's interval admits; `false` when the
+/// local has no integer slot.
+pub(crate) fn store_u32(ctx: &mut FnCtx<'_>, id: u32, bits: &str) -> bool {
+    let Some(slot) = ctx.i64_local_slots.get(&id).cloned() else {
+        return false;
+    };
+    let blk = ctx.block();
+    if slot.u32 {
+        blk.store(I32, bits, &slot.ptr);
+    } else {
+        let k = blk.zext(I32, bits, I64);
+        blk.store(I64, &k, &slot.ptr);
+    }
+    true
+}
+
+/// `bits`, a uint32, as its Number, recorded with its i64.
+fn number_of_u32(ctx: &mut FnCtx<'_>, bits: &str) -> String {
+    let blk = ctx.block();
+    let k = blk.zext(I32, bits, I64);
+    let d = blk.uitofp(I32, bits, DOUBLE);
+    blk.note_exact_double(&d, &k);
+    d
 }
 
 /// `k` as its Number, recorded with `k` as its source.
@@ -135,6 +225,10 @@ fn number_of(ctx: &mut FnCtx<'_>, k: &str) -> String {
 
 /// The Number of local `id` at a double use, when it has an i64 slot.
 pub(crate) fn load_double(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
+    if ctx.i64_local_slots.get(&id)?.u32 {
+        let bits = load_low32(ctx, id)?;
+        return Some(number_of_u32(ctx, &bits));
+    }
     let k = load(ctx, id)?;
     Some(number_of(ctx, &k))
 }
@@ -248,7 +342,7 @@ pub(crate) fn store_double(
     witness(ctx, value, id);
     let blk = ctx.block();
     let k = blk.fptosi(DOUBLE, value, I64);
-    blk.store(I64, &k, &slot);
+    store(ctx, &slot, &k);
     true
 }
 
@@ -272,7 +366,7 @@ pub(crate) fn store_int(
     if crate::verify_facts::enabled() {
         witness_step(ctx, &k, id);
     }
-    ctx.block().store(I64, &k, &slot);
+    store(ctx, &slot, &k);
     true
 }
 
@@ -284,12 +378,17 @@ pub(crate) fn lower_set(ctx: &mut FnCtx<'_>, id: u32, value: &Expr) -> Result<Op
     let Some(slot) = ctx.i64_local_slots.get(&id).cloned() else {
         return Ok(None);
     };
-    if !matches!(value, Expr::Undefined)
-        && !crate::verify_facts::enabled()
-        && exact::int_bits(ctx, value).is_some()
-    {
+    let native = !matches!(value, Expr::Undefined) && !crate::verify_facts::enabled();
+    // R-U32-LANE: `x >>> k` is the unsigned value of its i32 chain.
+    if native && slot.u32 {
+        if let Some(bits) = super::i32_fast_path::lower_ushr_u32(ctx, value)? {
+            ctx.block().store(I32, &bits, &slot.ptr);
+            return Ok(Some(number_of_u32(ctx, &bits)));
+        }
+    }
+    if native && exact::int_bits(ctx, value).is_some() {
         let k = exact::lower(ctx, value, exact::Width::I64)?;
-        ctx.block().store(I64, &k, &slot);
+        store(ctx, &slot, &k);
         return Ok(Some(number_of(ctx, &k)));
     }
     let v = super::lower_expr(ctx, value)?;
@@ -323,15 +422,15 @@ pub(crate) fn lower_update(
     prefix: bool,
 ) -> Option<String> {
     let slot = ctx.i64_local_slots.get(&id).cloned()?;
+    let old = load(ctx, id)?;
     let blk = ctx.block();
-    let old = blk.load(I64, &slot);
     let new = blk.fresh_reg();
     let step = match op {
         UpdateOp::Increment => "add",
         UpdateOp::Decrement => "sub",
     };
     blk.emit_raw(format!("{new} = {step} nsw i64 {old}, 1"));
-    blk.store(I64, &new, &slot);
+    store(ctx, &slot, &new);
     if crate::verify_facts::enabled() {
         witness_step(ctx, &new, id);
     }

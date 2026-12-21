@@ -304,17 +304,78 @@ pub fn collect_strictly_i32_bounded_locals(
 pub fn collect_unsigned_i32_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
     let mut saw_any: HashSet<u32> = HashSet::new();
     let mut disqualified: HashSet<u32> = HashSet::new();
-    walk_writes_for_unsigned_i32(stmts, &mut saw_any, &mut disqualified);
+    walk_writes_for_unsigned_i32(stmts, &mut |id, write| {
+        let admitted = match write {
+            U32Write::Let {
+                init,
+                mutable: true,
+            } => is_ushr_zero(init),
+            // An immutable binding has no recurrence to hold.
+            U32Write::Let { mutable: false, .. } => return,
+            U32Write::Set(value) => is_ushr_zero(value),
+            U32Write::Update => false,
+        };
+        saw_any.insert(id);
+        if !admitted {
+            disqualified.insert(id);
+        }
+    });
+    saw_any.retain(|id| !disqualified.contains(id));
     saw_any
-        .into_iter()
-        .filter(|id| !disqualified.contains(id))
-        .collect()
+}
+
+/// R-U32-LANE: locals whose every write (the initializer included) is a
+/// `x >>> k`, an element read, a non-negative uint32 literal or a copy of
+/// another local. This is the profit half of the lane
+/// (`expr/int64_local.rs`), never a proof: an element may be a double and a
+/// copied local anything. A local stepped by `++` or written as
+/// a sum is left out; it keeps its i64.
+pub fn collect_u32_lane_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
+    fn shape(e: &perry_hir::Expr) -> bool {
+        use perry_hir::{BinaryOp, Expr};
+        match e {
+            Expr::Binary {
+                op: BinaryOp::UShr, ..
+            }
+            | Expr::IndexGet { .. }
+            | Expr::RegionOut { .. }
+            | Expr::Uint8ArrayGet { .. }
+            | Expr::BufferIndexGet { .. }
+            | Expr::LocalGet(_) => true,
+            Expr::Integer(n) => u32::try_from(*n).is_ok(),
+            _ => false,
+        }
+    }
+    let mut saw_any: HashSet<u32> = HashSet::new();
+    let mut disqualified: HashSet<u32> = HashSet::new();
+    walk_writes_for_unsigned_i32(stmts, &mut |id, write| {
+        saw_any.insert(id);
+        let admitted = match write {
+            U32Write::Let { init, .. } => shape(init),
+            U32Write::Set(value) => shape(value),
+            U32Write::Update => false,
+        };
+        if !admitted {
+            disqualified.insert(id);
+        }
+    });
+    saw_any.retain(|id| !disqualified.contains(id));
+    saw_any
+}
+
+/// One write [`walk_writes_for_unsigned_i32`] reports.
+enum U32Write<'a> {
+    Let {
+        init: &'a perry_hir::Expr,
+        mutable: bool,
+    },
+    Set(&'a perry_hir::Expr),
+    Update,
 }
 
 fn walk_writes_for_unsigned_i32(
     stmts: &[perry_hir::Stmt],
-    saw_any: &mut HashSet<u32>,
-    disqualified: &mut HashSet<u32>,
+    on_write: &mut dyn FnMut(u32, U32Write<'_>),
 ) {
     use perry_hir::Stmt;
     for s in stmts {
@@ -325,21 +386,22 @@ fn walk_writes_for_unsigned_i32(
                 mutable,
                 ..
             } => {
-                if *mutable {
-                    saw_any.insert(*id);
-                    if !is_ushr_zero(init) {
-                        disqualified.insert(*id);
-                    }
-                }
-                walk_writes_in_expr_for_unsigned_i32(init, saw_any, disqualified);
+                on_write(
+                    *id,
+                    U32Write::Let {
+                        init,
+                        mutable: *mutable,
+                    },
+                );
+                walk_writes_in_expr_for_unsigned_i32(init, on_write);
             }
             Stmt::Let { init: None, .. } => {}
             Stmt::Expr(e) | Stmt::Throw(e) => {
-                walk_writes_in_expr_for_unsigned_i32(e, saw_any, disqualified);
+                walk_writes_in_expr_for_unsigned_i32(e, on_write);
             }
             Stmt::Return(opt, _) => {
                 if let Some(e) = opt {
-                    walk_writes_in_expr_for_unsigned_i32(e, saw_any, disqualified);
+                    walk_writes_in_expr_for_unsigned_i32(e, on_write);
                 }
             }
             Stmt::If {
@@ -347,15 +409,15 @@ fn walk_writes_for_unsigned_i32(
                 then_branch,
                 else_branch,
             } => {
-                walk_writes_in_expr_for_unsigned_i32(condition, saw_any, disqualified);
-                walk_writes_for_unsigned_i32(then_branch, saw_any, disqualified);
+                walk_writes_in_expr_for_unsigned_i32(condition, on_write);
+                walk_writes_for_unsigned_i32(then_branch, on_write);
                 if let Some(eb) = else_branch {
-                    walk_writes_for_unsigned_i32(eb, saw_any, disqualified);
+                    walk_writes_for_unsigned_i32(eb, on_write);
                 }
             }
             Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-                walk_writes_in_expr_for_unsigned_i32(condition, saw_any, disqualified);
-                walk_writes_for_unsigned_i32(body, saw_any, disqualified);
+                walk_writes_in_expr_for_unsigned_i32(condition, on_write);
+                walk_writes_for_unsigned_i32(body, on_write);
             }
             Stmt::For {
                 init,
@@ -364,19 +426,15 @@ fn walk_writes_for_unsigned_i32(
                 body,
             } => {
                 if let Some(init_stmt) = init {
-                    walk_writes_for_unsigned_i32(
-                        std::slice::from_ref(init_stmt),
-                        saw_any,
-                        disqualified,
-                    );
+                    walk_writes_for_unsigned_i32(std::slice::from_ref(init_stmt), on_write);
                 }
                 if let Some(cond) = condition {
-                    walk_writes_in_expr_for_unsigned_i32(cond, saw_any, disqualified);
+                    walk_writes_in_expr_for_unsigned_i32(cond, on_write);
                 }
                 if let Some(upd) = update {
-                    walk_writes_in_expr_for_unsigned_i32(upd, saw_any, disqualified);
+                    walk_writes_in_expr_for_unsigned_i32(upd, on_write);
                 }
-                walk_writes_for_unsigned_i32(body, saw_any, disqualified);
+                walk_writes_for_unsigned_i32(body, on_write);
             }
             Stmt::Try {
                 body,
@@ -384,12 +442,12 @@ fn walk_writes_for_unsigned_i32(
                 finally,
                 ..
             } => {
-                walk_writes_for_unsigned_i32(body, saw_any, disqualified);
+                walk_writes_for_unsigned_i32(body, on_write);
                 if let Some(c) = catch {
-                    walk_writes_for_unsigned_i32(&c.body, saw_any, disqualified);
+                    walk_writes_for_unsigned_i32(&c.body, on_write);
                 }
                 if let Some(f) = finally {
-                    walk_writes_for_unsigned_i32(f, saw_any, disqualified);
+                    walk_writes_for_unsigned_i32(f, on_write);
                 }
             }
             Stmt::Switch {
@@ -397,20 +455,16 @@ fn walk_writes_for_unsigned_i32(
                 cases,
                 ..
             } => {
-                walk_writes_in_expr_for_unsigned_i32(discriminant, saw_any, disqualified);
+                walk_writes_in_expr_for_unsigned_i32(discriminant, on_write);
                 for c in cases {
                     if let Some(t) = &c.test {
-                        walk_writes_in_expr_for_unsigned_i32(t, saw_any, disqualified);
+                        walk_writes_in_expr_for_unsigned_i32(t, on_write);
                     }
-                    walk_writes_for_unsigned_i32(&c.body, saw_any, disqualified);
+                    walk_writes_for_unsigned_i32(&c.body, on_write);
                 }
             }
             Stmt::Labeled { body, .. } => {
-                walk_writes_for_unsigned_i32(
-                    std::slice::from_ref(body.as_ref()),
-                    saw_any,
-                    disqualified,
-                );
+                walk_writes_for_unsigned_i32(std::slice::from_ref(body.as_ref()), on_write);
             }
             _ => {}
         }
@@ -419,25 +473,20 @@ fn walk_writes_for_unsigned_i32(
 
 fn walk_writes_in_expr_for_unsigned_i32(
     e: &perry_hir::Expr,
-    saw_any: &mut HashSet<u32>,
-    disqualified: &mut HashSet<u32>,
+    on_write: &mut dyn FnMut(u32, U32Write<'_>),
 ) {
     use perry_hir::Expr;
     match e {
         Expr::LocalSet(id, value) => {
-            saw_any.insert(*id);
-            if !is_ushr_zero(value) {
-                disqualified.insert(*id);
-            }
-            walk_writes_in_expr_for_unsigned_i32(value, saw_any, disqualified);
+            on_write(*id, U32Write::Set(value));
+            walk_writes_in_expr_for_unsigned_i32(value, on_write);
         }
         Expr::Update { id, .. } => {
-            saw_any.insert(*id);
-            disqualified.insert(*id);
+            on_write(*id, U32Write::Update);
         }
         _ => {
             perry_hir::walker::walk_expr_children(e, &mut |child| {
-                walk_writes_in_expr_for_unsigned_i32(child, saw_any, disqualified);
+                walk_writes_in_expr_for_unsigned_i32(child, on_write);
             });
         }
     }
