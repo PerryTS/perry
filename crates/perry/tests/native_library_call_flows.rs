@@ -33,6 +33,14 @@ fn check(main: &str, expected: &str) {
 }
 
 #[test]
+fn jsvalue_params_and_return_cross_in_float_registers() {
+    check(
+        include_str!("fixtures/native_library_call_flows/jsvalue_abi.ts"),
+        include_str!("fixtures/native_library_call_flows/jsvalue_abi.expected"),
+    );
+}
+
+#[test]
 fn native_library_call_flows_reach_the_program() {
     check(MAIN, MAIN_EXPECTED);
 }

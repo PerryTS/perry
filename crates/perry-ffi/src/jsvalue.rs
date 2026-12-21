@@ -53,10 +53,11 @@ pub const SHORT_STRING_MAX_LEN: usize = 5;
 
 /// A NaN-boxed JavaScript value, as it crosses the FFI boundary.
 ///
-/// `JsValue` is `#[repr(transparent)]` over `u64`, so functions
-/// declared `extern "C" fn(JsValue) -> JsValue` use the same C
-/// ABI as `extern "C" fn(u64) -> u64` — pass-by-value in a single
-/// register on every platform Perry targets.
+/// `JsValue` is `#[repr(transparent)]` over `u64`, so it travels in an
+/// integer register. A manifest `"jsvalue"` parameter or return, and a
+/// `"bytes"` return, travel as `f64` in a float register instead: declare the
+/// exported function with `f64` and convert with [`JsValue::from_abi`] and
+/// [`JsValue::to_abi`]. An export declared `-> JsValue` returns garbage.
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq, Eq)]
 pub struct JsValue(pub u64);
@@ -146,6 +147,18 @@ impl JsValue {
     #[inline]
     pub const fn from_bits(b: u64) -> Self {
         Self(b)
+    }
+
+    /// The value as the `f64` a manifest `"jsvalue"` export returns.
+    #[inline]
+    pub const fn to_abi(self) -> f64 {
+        f64::from_bits(self.0)
+    }
+
+    /// The value a manifest `"jsvalue"` parameter carries as `f64`.
+    #[inline]
+    pub const fn from_abi(value: f64) -> Self {
+        Self(value.to_bits())
     }
 
     // ── type predicates ────────────────────────────────────────
@@ -647,6 +660,35 @@ mod tests {
             let v = JsValue::from_number(n);
             assert!(v.is_number(), "{} should be number, got {:?}", n, v);
             assert_eq!(v.to_number(), n);
+        }
+    }
+
+    #[test]
+    fn manifest_jsvalue_crosses_as_f64_bits() {
+        #[inline(never)]
+        extern "C" fn native(arg: f64, scale: f64) -> f64 {
+            let value = JsValue::from_abi(arg);
+            std::hint::black_box(std::hint::black_box(scale) * 2.5);
+            value.to_abi()
+        }
+        for value in [
+            JsValue::UNDEFINED,
+            JsValue::NULL,
+            JsValue::TRUE,
+            JsValue::FALSE,
+            JsValue::from_number(-0.0),
+            JsValue::from_int32(-7),
+            JsValue::from_bits(STRING_TAG | 0x1000),
+            JsValue::from_bits(SHORT_STRING_TAG | (2 << SHORT_STRING_LEN_SHIFT) | 0x6869),
+            JsValue::from_bits(POINTER_TAG | 0x2000),
+            JsValue::from_handle(42),
+            // A non-canonical NaN payload: `to_abi` must not canonicalize it.
+            JsValue::from_bits(0x7FF8_0000_0000_0001),
+            JsValue::from_bits(0xFFF0_0000_0000_0001),
+        ] {
+            assert_eq!(JsValue::from_abi(value.to_abi()).bits(), value.bits());
+            let returned = native(value.to_abi(), 1.5);
+            assert_eq!(returned.to_bits(), value.bits(), "{:#x}", value.bits());
         }
     }
 
