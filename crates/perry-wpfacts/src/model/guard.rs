@@ -83,6 +83,11 @@ pub const NOT_TYPEOF_FN: u8 = 32;
 /// object but a program function, a native function or a bound function
 /// (a class ref is called through no closure pointer: it is kept too).
 pub const ITER_SELF: u8 = 33;
+/// Rule PX-KEY-NUM: a key value whose ToPropertyKey (ECMA-262 7.1.19) is
+/// neither the value itself (a String, a Symbol) nor a Number's text:
+/// `undefined`, `null`, a Boolean, a BigInt (their ToString, 7.1.17), or an
+/// object (ToPrimitive, 7.1.1, runs its code). Every object token admits it.
+pub const KEY_COERCED: u8 = 34;
 
 /// The primitive kinds (`prim` bits) a test admits.
 pub fn prims(test: u8) -> u16 {
@@ -126,6 +131,7 @@ pub fn prims(test: u8) -> u16 {
         TYPEOF_FN => 0,
         NOT_TYPEOF_FN => p::ALL,
         ITER_SELF => p::ALL,
+        KEY_COERCED => p::UNDEF | p::NULL | p::BOOL | p::BIGINT,
         // `0`, `""`, `false`, `0n`, `null`, `undefined`.
         _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
     }
@@ -135,6 +141,14 @@ pub fn prims(test: u8) -> u16 {
 pub fn objects(test: u8) -> bool {
     matches!(
         test,
-        NOT_UNDEF | NOT_NULLISH | TRUTHY | NOT_STR | NOT_FALSE | NOT_TRUE | NOT_NULL | NOT_SYMBOL
+        NOT_UNDEF
+            | NOT_NULLISH
+            | TRUTHY
+            | NOT_STR
+            | NOT_FALSE
+            | NOT_TRUE
+            | NOT_NULL
+            | NOT_SYMBOL
+            | KEY_COERCED
     )
 }

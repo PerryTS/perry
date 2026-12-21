@@ -389,24 +389,9 @@ impl Model {
                     // via 13.3.3; 7.1.19): a String or a Symbol is itself,
                     // any other value (a Number, an object whose
                     // ToPrimitive runs) some String or Symbol, never the
-                    // Number the program wrote (rule R-NUM-KEY).
-                    let k = self.node_l("proxy-delete-key");
-                    self.cons(
-                        idx,
-                        Cons::TypeIs {
-                            mask: prim::STR | prim::SYMBOL,
-                            dst: k,
-                        },
-                    );
-                    let other = self.proxy_key_arg(Key::any(), idx);
-                    self.cons(
-                        idx,
-                        Cons::Guard {
-                            test: crate::model::guard::NOT_STR,
-                            from: other,
-                            dst: k,
-                        },
-                    );
+                    // Number the program wrote (rule R-NUM-KEY; a Number's
+                    // text, rule PX-KEY-NUM: `proxy_key_arg`).
+                    let k = self.proxy_key_arg(Key::any(), idx);
                     self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, k], ret);
                     self.proxy_inv(p, Some((Key::any(), idx)), true);
                     self.cons(t, Cons::DeleteIdx { idx, reason });

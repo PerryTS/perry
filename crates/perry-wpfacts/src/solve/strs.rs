@@ -833,6 +833,21 @@ impl Model {
         v
     }
 
+    /// Rule PX-KEY-NUM: the Strings ToPropertyKey of a Number gives
+    /// (ECMA-262 7.1.19, 6.1.6.1.20 Number::toString), as one set: the
+    /// entries `number_key_atoms`. A computed key holding it reads by the
+    /// entries' shapes (`key_entry_shapes`): the elements and numeric
+    /// names, no member name of an intrinsic prototype; an equality with a
+    /// constant no entry spells is false (`strs_can_spell`). Born at run
+    /// time (`run_born`).
+    pub(crate) fn number_key_strs(&mut self) -> StrSet {
+        let mut v = self.number_key_atoms();
+        v.sort_unstable();
+        v.dedup();
+        let set = self.str_set(&v);
+        self.run_born(set)
+    }
+
     /// Rule EK-ENTRY: the String entries that spell exactly the keys the
     /// computed-key shape `s` admits (`model/key_shape.rs`): an exact name
     /// itself, glob `p*` its prefix entry, `*s` its suffix entry, `*c*` its
