@@ -3219,18 +3219,20 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
         adder_handle: crate::gc::RuntimeHandle<'_>,
         declared: bool,
         entry: f64,
-        iter_to_close: Option<f64>,
+        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
     ) {
-        if !crate::collection_iter::is_entry_object(entry) {
-            if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
-            }
-            crate::collection_iter::throw_not_entry_object(entry);
+        // The entry's "0" / "1" getters and the adder are user code: every value
+        // needed after one of them is read back from its root.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let entry = scope.root_nanbox_f64(entry);
+        if !crate::collection_iter::is_entry_object(entry.get_nanbox_f64()) {
+            crate::collection_iter::close_and_throw_not_entry_object(
+                iter_to_close.map(|iter| iter.get_nanbox_f64()),
+                entry.get_nanbox_f64(),
+            );
         }
-        let entry_bits = entry.to_bits() as i64;
         let pair = crate::collection_iter::call_capturing_throw(|| {
-            let key = crate::object::js_object_get_index_polymorphic(entry_bits, 0.0);
-            let val = crate::object::js_object_get_index_polymorphic(entry_bits, 1.0);
+            let (key, val) = crate::collection_iter::entry_key_value(entry);
             let args = [key, val];
             let adder = adder_handle.get_nanbox_f64();
             let map = map_handle.get_raw_mut_ptr::<MapHeader>();
@@ -3245,7 +3247,7 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
         });
         if let Err(exc) = pair {
             if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
+                crate::collection_iter::iterator_close_and_rethrow(iter.get_nanbox_f64(), exc);
             }
             crate::exception::rethrow_caught(exc);
         }
@@ -3287,7 +3289,7 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
                 let Some(entry) = next else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, declared, entry, Some(iter));
+                add_entry(map_handle, adder_handle, declared, entry, Some(iter_handle));
             }
             map_handle.get_raw_mut_ptr::<MapHeader>()
         }
