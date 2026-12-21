@@ -323,6 +323,10 @@ def main():
         ("zero-sign-nz-arg-negative", "zerosign-nz", "signature"),
         ("zero-sign-nz-ret-negative", "zerosign-nz", "signature"),
         ("zero-sign-nz-local-negative", "zerosign-nz", "int32 input"),
+        # The same claims where the operation is an exact integer chain past
+        # int32 (R-EXACT-SUM): one converted operand, and two.
+        ("zero-sign-exact-negative", "zerosign-nz", "zero sign"),
+        ("zero-sign-exact-sum-negative", "zerosign-nz", "zero sign"),
         ("birth-image-negative", "birthimage", "birth image"),
         ("string-call-negative", "stringcall", "call kinds"),
         ("loop-trip-negative", "looptrip", "loop trip bound"),

@@ -25,6 +25,10 @@
 //! keys take the integer directly (`typed_element`); a compare of two exact
 //! chains is one `icmp`.
 //!
+//! An integer has no -0. Where the facts claim an operation's result is never
+//! -0 although an operand may be one, check mode tests the claim at the
+//! integer operation (`verify_facts::zero_sign::absorb_int`).
+//!
 //! `PERRY_EXACT_SUM=0` restores the double lowering. Negative control
 //! `PERRY_FACTS_SABOTAGE=isum`: the cap is one bit higher (54), so a chain
 //! that passes 2^53 is wrongly taken as exact.
@@ -278,6 +282,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr, width: Width) -> Result<Strin
         if chain_bits(ctx, e).is_some() {
             let l = lower(ctx, left, width)?;
             let r = lower(ctx, right, width)?;
+            crate::verify_facts::zero_sign::absorb_int(ctx, e, ty, &l, &r);
             let name = match op {
                 BinaryOp::Add => "add",
                 BinaryOp::Sub => "sub",
@@ -415,6 +420,7 @@ fn lower_pair(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
         if chain_bits(ctx, e).is_some() {
             let (lk, ld) = lower_pair(ctx, left)?;
             let (rk, rd) = lower_pair(ctx, right)?;
+            crate::verify_facts::zero_sign::absorb_int(ctx, e, I64, &lk, &rk);
             let name = match op {
                 BinaryOp::Add => "add",
                 BinaryOp::Sub => "sub",
