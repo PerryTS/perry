@@ -8,7 +8,7 @@
 //! `this.userConfiguration.value instanceof FileServiceBasedConfiguration`.
 use super::*;
 
-fn first_tops(src: &str) -> Vec<String> {
+pub(super) fn first_tops(src: &str) -> Vec<String> {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let mut hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
     perry_transform::transform_generators(&mut hir);

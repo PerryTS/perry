@@ -703,6 +703,7 @@ fn generate<'a>(
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.dv_kind_sabotage = cfg.sabotage.as_deref() == Some("dvkind");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
+    g.m.fn_kind_sabotage = cfg.sabotage.as_deref() == Some("fnkindproto");
     g.m.ns_prim_call_sabotage = cfg.sabotage.as_deref() == Some("nsprimcall");
     g.m.ns_prim_call_wrong = cfg.sabotage.as_deref() == Some("nsprimcall-wrong");
     g.m.spread_key_sabotage = cfg.sabotage.as_deref() == Some("spreadkey");

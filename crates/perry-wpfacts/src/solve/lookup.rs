@@ -581,11 +581,15 @@ impl Model {
                 self.add_tok(dst, p);
                 return;
             }
-            // A program function born with another intrinsic prototype
-            // (`%AsyncGeneratorFunction.prototype%`) has one the model does
-            // not describe: not `Function.prototype`, whose reads differ.
+            // Rule FN-KIND-PROTO: a program function's [[Prototype]] is the
+            // intrinsic one of its kind (`builtins::fn_kind_proto`). A
+            // function no lowered body gives a kind has an unknown one.
             if !builtins::born_with_function_proto(self, f) {
-                self.add_tok(dst, TOP);
+                let p = match builtins::fn_kind_proto(self, f) {
+                    Some(name) => builtins::realm_proto_tok(self, name),
+                    None => TOP,
+                };
+                self.add_tok(dst, p);
                 return;
             }
         }

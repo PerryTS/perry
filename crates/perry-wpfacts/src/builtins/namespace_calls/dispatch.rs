@@ -99,15 +99,7 @@ pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 }
             }
         }
-        BuiltinNs::Function => {
-            if !function_ctor_runs_code(m, call, 0, false) {
-                return;
-            }
-            if !dynamic_function(m, call, 0, "E14 Function(...) call") {
-                set_dyn_eval(m, "E14 Function(...) call");
-                unknown_method(m, call, "E14 dynamic code");
-            }
-        }
+        BuiltinNs::Function => function_ctor_call(m, call, false),
         BuiltinNs::ObjectProtoMethod => object_proto_method_call(m, call),
         BuiltinNs::ObjectProtoOwn(own) => object_proto_own_call(m, own, call),
         BuiltinNs::Error
