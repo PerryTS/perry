@@ -982,33 +982,19 @@ impl JsEmitter {
                 exclude_keys,
                 computed_keys,
             } => {
-                self.output.push_str("(({");
-                for (i, key) in exclude_keys.iter().enumerate() {
-                    if i > 0 {
-                        self.output.push_str(", ");
-                    }
-                    self.output.push_str(key);
-                }
-                self.output.push_str("}, ..._rest) => _rest[0])("); // Actually use Object.keys approach
-                                                                    // Better approach: use destructuring
-                self.output.clear(); // Redo this
+                // Every excluded key gets its own quoted key and binding name: a
+                // repeated `const` binding and a non-identifier key are SyntaxErrors.
                 self.output.push_str("((() => { const {");
                 for (i, key) in exclude_keys.iter().enumerate() {
-                    if i > 0 {
-                        self.output.push_str(", ");
-                    }
-                    self.output.push_str(key);
-                    self.output.push_str(": _");
+                    let quoted = self.quote_string(key);
+                    let _ = write!(self.output, "{quoted}: __excluded{i}, ");
                 }
                 for (i, key) in computed_keys.iter().enumerate() {
-                    if i > 0 || !exclude_keys.is_empty() {
-                        self.output.push_str(", ");
-                    }
                     self.output.push('[');
                     self.emit_expr(key);
-                    self.output.push_str(&format!("]: _computed{i}"));
+                    let _ = write!(self.output, "]: __computed{i}, ");
                 }
-                self.output.push_str(", ...__rest} = ");
+                self.output.push_str("...__rest} = ");
                 self.emit_expr(object);
                 self.output.push_str("; return __rest; })())");
             }
