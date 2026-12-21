@@ -1503,6 +1503,13 @@ fn elision_for(
         {
             out.undef_number_inputs.insert(*id);
         }
+        // The negative control `numinput` claims a Number binding for
+        // anything that may hold a Number.
+        if b.prims & prim::NUM != 0
+            && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("numinput")
+        {
+            out.number_inputs.insert(*id);
+        }
         if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM {
             out.number_inputs.insert(*id);
             // R-KEY-INTEGRAL: an interval proof says every value is an
