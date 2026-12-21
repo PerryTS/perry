@@ -348,6 +348,14 @@ def main():
         ("field-read-call-negative", "fieldreadcall", "field read call"),
         ("array-undef-negative", "arrundef", "element floor"),
         ("const-number-negative", "constnum", "constant number"),
+        # An indexed-owner region runs in a check build and checks each
+        # claim of a proven owner it relies on: extents, brand, separation
+        # and the `length` accessor.
+        ("owner-extent-negative", "tabirthlen", "indexed minimum extent"),
+        ("owner-exact-negative", "ownerexact", "indexed exact extent"),
+        ("owner-brand-negative", "ownerkind", "indexed owner brand"),
+        ("owner-separation-negative", "ownersep", "indexed separation"),
+        ("owner-metadata-negative", "ownermeta", "indexed metadata"),
         ("signature-negative", "signature", "signature"),
         ("map-values-negative", "mapvals", "signature"),
         ("signature-escape-negative", "signature-escape", "signature"),
@@ -687,6 +695,17 @@ def main():
                 assert checks and int(checks.group(1)) >= 1000, measured.stderr
         assert samples[0] == samples[1], samples
         save("passing-path", **samples[1])
+    # A check build enters the indexed-owner region it emits: the admission
+    # block branches to the region's own loop, not to the original one.
+    @arms.add("owner-region-entered")
+    def owner_region_entered():
+        ll = args.out / "owner-region-entered.ll"
+        ll.mkdir(exist_ok=True)
+        compile_(fixtures / "owner-brand-negative.ts", "owner-region-entered", PERRY_SAVE_LL=str(ll))
+        text = "".join(f.read_text() for f in ll.glob("*.ll"))
+        assert "\nindexed.owner.slow" in text and "br label %indexed.owner.fast" in text
+        save("owner-region-entered", status=0)
+
     # A fixture that no arm compiles is an arm somebody lost.
     @arms.add("every-fixture-has-an-arm")
     def every_fixture_has_an_arm():

@@ -589,9 +589,20 @@ impl LlInst {
                     // shadow CLEAR — itself emitted BECAUSE the value is a
                     // known non-pointer — condemned the whole fast clone.
                     && !callee.contains("@js_shadow_slot_set")
+                    // The check build's witness counter
+                    // (`verify_facts::tick`): one relaxed atomic add in the
+                    // runtime. With it counted, every call-free region that
+                    // carries a witness was emitted and never entered in a
+                    // check build, so the claims it relies on went unchecked.
+                    // Only a line whose one call is the tick: a raw line
+                    // that holds a second call is that second call.
+                    && !(callee.contains("@perry_verify_facts_tick(")
+                        && s.matches("call ").count() == 1)
             }
             LlInst::Call { callee, .. } => {
-                !callee.starts_with("llvm.") && callee != "js_shadow_slot_set"
+                !callee.starts_with("llvm.")
+                    && callee != "js_shadow_slot_set"
+                    && callee != "perry_verify_facts_tick"
             }
             LlInst::CallIndirect { .. } => true,
             _ => false,
