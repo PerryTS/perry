@@ -18,3 +18,13 @@ for (const [k, f] of reads) {
 }
 export class S {}
 console.log("after", typeof (self as any).S, left() instanceof S);
+// Its static block runs before the module binding is initialized.
+export class T {
+  static {
+    try {
+      console.log("static", typeof (self as any).T);
+    } catch (e: any) {
+      console.log("static", e.constructor.name + ": " + e.message);
+    }
+  }
+}

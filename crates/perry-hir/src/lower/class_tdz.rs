@@ -17,8 +17,9 @@
 //!   top-level code before the marker, and function and class bodies whose
 //!   reach position is at or before it, except the class's own body. Exported
 //!   functions reach from the start only when the module is in an import cycle.
-//!   A read through a self-import is first rewritten to the class
-//!   ([`read_own_classes`]);
+//!   A read through a self-import checks the marker wherever it runs, the
+//!   class's own body included, and still reads the namespace
+//!   ([`guard_own_classes`]);
 //! - in an importer in the same import cycle ([`guard_imported`]), every read of
 //!   the imported class, by name or as a namespace member. The exporter exports
 //!   the binding ([`export_binding`]); its getter throws in the dead zone, and
@@ -229,24 +230,28 @@ pub fn guard_imported(module: &mut Module, reads: &[(ImportedClassRead, String)]
         &Imported {
             reads,
             temps: &temps,
-            own: false,
+            own: None,
         },
     );
 }
 
-/// Replaces each read in `module` of its own class through a self-import,
-/// `(read, class)`, with the class itself, so [`apply_local`] guards it.
-pub fn read_own_classes(module: &mut Module, reads: &[(ImportedClassRead, String)]) {
+/// Guards each read in `module` of its own class through a self-import,
+/// `(read, class)`, with a check of the class's marker.
+pub fn guard_own_classes(module: &mut Module, reads: &[(ImportedClassRead, String)]) {
     if reads.is_empty() {
         return;
     }
     let temps = namespace_temps(module, reads);
+    let ids: HashMap<String, LocalId> = markers(module)
+        .into_iter()
+        .map(|(_, id, class)| (class, id))
+        .collect();
     rw_module(
         module,
         &Imported {
             reads,
             temps: &temps,
-            own: true,
+            own: Some(&ids),
         },
     );
 }
@@ -319,11 +324,6 @@ pub fn strip_unused_markers(module: &mut Module) {
 trait Guard {
     /// The check an access `expr` takes, when `expr` reads a guarded class.
     fn check_for(&self, expr: &Expr) -> Option<Expr>;
-
-    /// What `expr` reads instead, when it names a class another way.
-    fn replace(&self, _expr: &Expr) -> Option<Expr> {
-        None
-    }
 }
 
 /// Records the optional-chain temporaries bound to a namespace; rewrites nothing.
@@ -383,9 +383,9 @@ struct Imported<'a> {
     reads: &'a [(ImportedClassRead, String)],
     /// Optional-chain temporary -> the namespace it holds.
     temps: &'a HashMap<LocalId, String>,
-    /// The reads name the module's own classes: [`Guard::replace`] reads the
-    /// class, and no marker guards them.
-    own: bool,
+    /// The reads name the module's own classes, by marker binding id: the
+    /// guard checks the marker, and the paired string is the class.
+    own: Option<&'a HashMap<String, LocalId>>,
 }
 
 impl Imported<'_> {
@@ -421,21 +421,15 @@ impl Imported<'_> {
 
 impl Guard for Imported<'_> {
     fn check_for(&self, expr: &Expr) -> Option<Expr> {
-        if self.own {
-            return None;
+        let read = self.read(expr)?;
+        if let Some(ids) = self.own {
+            return Some(tdz_check::check(*ids.get(read)?, read, 0));
         }
         Some(Expr::ExternFuncRef {
-            name: self.read(expr)?.clone(),
+            name: read.clone(),
             param_types: Vec::new(),
             return_type: Type::Any,
         })
-    }
-
-    fn replace(&self, expr: &Expr) -> Option<Expr> {
-        if !self.own || !matches!(expr, Expr::PropertyGet { .. }) {
-            return None;
-        }
-        Some(Expr::ClassRef(self.read(expr)?.clone()))
     }
 }
 
@@ -601,9 +595,6 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
         return;
     }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, g));
-    if let Some(read) = g.replace(expr) {
-        *expr = read;
-    }
     if let Some(check) = g.check_for(expr) {
         // The left operand runs before the class is read.
         if let (Expr::InstanceOf { expr: left, ty, .. }, Some(id)) =
