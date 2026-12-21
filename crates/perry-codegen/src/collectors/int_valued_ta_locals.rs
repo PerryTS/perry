@@ -284,6 +284,12 @@ fn write_establishes_exact_i32(
                     (Some(len), Some((lo, hi))) if lo >= 0 && hi < *len
                 ))
         }
+        // `>>> 0` and a variable shift yield a u32 the signed slot cannot hold.
+        Expr::Binary {
+            op: BinaryOp::UShr,
+            right,
+            ..
+        } => matches!(right.as_ref(), Expr::Integer(k) if k & 31 != 0),
         Expr::Binary { op, .. } if is_bitwise_binop(*op) => true,
         Expr::Unary {
             op: UnaryOp::BitNot,

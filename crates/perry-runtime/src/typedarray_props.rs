@@ -1084,6 +1084,11 @@ pub extern "C" fn js_typed_array_index_set_dynamic(
             return store_keeping_value(value, |value| {
                 let key_ptr =
                     crate::builtins::js_string_coerce(key) as *const crate::string::StringHeader;
+                // DECISIONS 217, as in PutValue: a converted key is no literal.
+                crate::proto_key_guard::armed_check(
+                    crate::value::js_nanbox_string(key_ptr as i64),
+                    "a computed property key converted to \"__proto__\" in an assignment",
+                );
                 if let Some(name) = string_header_str(key_ptr) {
                     typed_array_set_property_by_name(owner, name, value());
                 }

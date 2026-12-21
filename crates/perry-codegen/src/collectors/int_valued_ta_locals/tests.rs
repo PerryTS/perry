@@ -738,3 +738,22 @@ fn typed_store_named_rhs_preserves_an_out_of_bounds_read() {
     ];
     assert!(!run(&stmts, &params).contains(&9));
 }
+
+#[test]
+fn unsigned_normalization_does_not_license_a_bare_read() {
+    // `let x = arr[off]; x = x >>> 0; return x;` — `>>> 0` can exceed i32,
+    // while `>>> 1` cannot.
+    let params = [int32_array_param(0), number_param(1)];
+    let program = |shift| {
+        vec![
+            let_stmt(5, HirType::Any, Some(idx_get(0, Expr::LocalGet(1)))),
+            set(
+                5,
+                bin(BinaryOp::UShr, Expr::LocalGet(5), Expr::Integer(shift)),
+            ),
+            Stmt::Return(Some(Expr::LocalGet(5)), 0),
+        ]
+    };
+    assert!(!run(&program(0), &params).contains(&5));
+    assert!(run(&program(1), &params).contains(&5));
+}
