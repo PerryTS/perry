@@ -1008,7 +1008,7 @@ fn constfn_body_sidecar_survives_a_warm_cache_hit_without_publishing_it() {
     cache.store(key, b"object bytes");
     let (_, _, warm_seeds) = cache.lookup_path_with_ffi(key).expect("warm hit");
     assert_eq!(warm_seeds, seeds);
-    assert_eq!(perry_codegen::STATIC_SEED_FORMAT, "4");
+    assert_eq!(perry_codegen::STATIC_SEED_FORMAT, "6");
 }
 
 /// #6439 regression: an object written by a pre-manifest perry has no

@@ -98,6 +98,8 @@ pub use layout_desc::array_families::assign_birth_layouts;
 pub use layout_families::ProgramLayouts;
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod effect_discipline_tests;
+#[cfg(test)]
+mod app_identity_tests;
 pub mod linker;
 pub(crate) mod loop_purity;
 pub(crate) mod lower_array_method;
