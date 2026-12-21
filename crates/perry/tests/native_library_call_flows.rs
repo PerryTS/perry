@@ -385,7 +385,8 @@ fn a_declared_rejection_is_an_error() {
 fn a_declared_error_rejection_with_a_number_stops() {
     lying_promise(
         "import { prelie } from \"natx\";\nprelie(2).catch((e: any) => console.log(\"never\", e));\nconsole.log(\"sync\");\n",
-        "rejects \"error\"",
+        // the stderr line is JSON: the quotes of the declared kind are escaped
+        "rejects \\\"error\\\"",
     );
 }
 
