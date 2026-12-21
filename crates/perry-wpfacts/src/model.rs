@@ -3116,6 +3116,11 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeqsym`): rule
+    /// R-PRIM-EQ-SYM never finds a Symbol equal to a well-known Symbol
+    /// literal (`prim_equal`), so an arm such a compare opens is declared
+    /// dead.
+    pub prim_eq_sym_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
     /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
     /// its total `switch` unmatched is said never to return `undefined`.
