@@ -1,0 +1,1 @@
+The inline `mask[~~(i / 32)] & (1 << (i % 32))` read on a `Uint32Array` uses the array's real data address. A view of an `ArrayBuffer` (`new Uint32Array(buffer, offset)`, `subarray`) was read from its own header instead of its buffer, which returned wrong bits.
