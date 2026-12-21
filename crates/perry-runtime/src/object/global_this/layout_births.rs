@@ -61,7 +61,7 @@ pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader>
             crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
                 crate::object::runtime_layouts::MAP_PROTOTYPE::desc(),
                 0,
-            ); realm { Map.prototype, members = { constructor; size = accessor(get = "Map.prototype.size.<get>"); clear; delete; entries; forEach; get; has; keys; set; values; [Symbol.iterator] = ref(Map.prototype.entries); [Symbol.toStringTag] = "Map"; }; } }
+            ); realm { Map.prototype, members = { constructor; size = accessor(get = "Map.prototype.size.<get>"); clear; delete; entries; forEach; get; has; keys; set; values; getOrInsert; getOrInsertComputed; [Symbol.iterator] = ref(Map.prototype.entries); [Symbol.toStringTag] = "Map"; }; } }
         }
     } else if name == "Set" {
         // CHAINIMG P2: born on `runtime_layouts::SET_PROTOTYPE`, as Map.

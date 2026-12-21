@@ -150,6 +150,16 @@ mod collection_prototype_atoms {
     runtime_atom!(reuse CP_ATOM_GET, "get", "676574");
     runtime_atom!(reuse CP_ATOM_HAS, "has", "686173");
     runtime_atom!(reuse CP_ATOM_SET, "set", "736574");
+    runtime_atom!(
+        CP_ATOM_GET_OR_INSERT,
+        "getOrInsert",
+        "6765744f72496e73657274"
+    );
+    runtime_atom!(
+        CP_ATOM_GET_OR_INSERT_COMPUTED,
+        "getOrInsertComputed",
+        "6765744f72496e73657274436f6d7075746564"
+    );
     runtime_atom!(CP_ATOM_CLEAR, "clear", "636c656172");
     runtime_atom!(CP_ATOM_DELETE, "delete", "64656c657465");
     runtime_atom!(CP_ATOM_ADD, "add", "616464");
@@ -334,6 +344,8 @@ runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013
     BP_ATOM_KEYS => BUILTIN_METHOD,
     CP_ATOM_SET => BUILTIN_METHOD,
     BP_ATOM_VALUES => BUILTIN_METHOD,
+    CP_ATOM_GET_OR_INSERT => BUILTIN_METHOD,
+    CP_ATOM_GET_OR_INSERT_COMPUTED => BUILTIN_METHOD,
     ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
 ], realm = ["Map.prototype"], chain_image = MAP_PROTOTYPE);
@@ -469,8 +481,10 @@ pub(crate) mod map_proto_pos {
     pub(crate) const KEYS: u32 = 8;
     pub(crate) const SET: u32 = 9;
     pub(crate) const VALUES: u32 = 10;
-    pub(crate) const ITERATOR: u32 = 11;
-    pub(crate) const TO_STRING_TAG: u32 = 12;
+    pub(crate) const GET_OR_INSERT: u32 = 11;
+    pub(crate) const GET_OR_INSERT_COMPUTED: u32 = 12;
+    pub(crate) const ITERATOR: u32 = 13;
+    pub(crate) const TO_STRING_TAG: u32 = 14;
 }
 
 /// R-DECL-FILL: the key positions of [`SET_PROTOTYPE`] (its key order). The
@@ -507,7 +521,7 @@ mod decl_fill_positions {
         let s = SET_PROTOTYPE::desc();
         use map_proto_pos as mp;
         use set_proto_pos as sp;
-        let map_rows: [(u32, &StaticAtom); 13] = [
+        let map_rows: [(u32, &StaticAtom); 15] = [
             (mp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
             (mp::SIZE, &CP_ATOM_SIZE),
             (mp::CLEAR, &CP_ATOM_CLEAR),
@@ -519,6 +533,8 @@ mod decl_fill_positions {
             (mp::KEYS, &BP_ATOM_KEYS),
             (mp::SET, &CP_ATOM_SET),
             (mp::VALUES, &BP_ATOM_VALUES),
+            (mp::GET_OR_INSERT, &CP_ATOM_GET_OR_INSERT),
+            (mp::GET_OR_INSERT_COMPUTED, &CP_ATOM_GET_OR_INSERT_COMPUTED),
             (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
             (mp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
         ];

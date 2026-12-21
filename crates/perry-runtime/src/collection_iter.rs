@@ -155,6 +155,39 @@ pub(crate) fn is_callable(value: f64) -> bool {
     crate::proxy_hooks::proxy_is_proxy(value) == 1
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MapInsert {
+    Value(f64),
+    Computed(f64),
+}
+
+impl MapInsert {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Value(_) => "getOrInsert",
+            Self::Computed(_) => "getOrInsertComputed",
+        }
+    }
+
+    // IsCallable runs even on a hit, after the receiver brand check.
+    pub(crate) fn validate(self, message: &'static str) {
+        if let Self::Computed(cb) = self
+            && !crate::proxy_hooks::proxy_wraps_callable(cb)
+        {
+            throw_type_error(message);
+        }
+    }
+
+    pub(crate) fn resolve(self, key: f64) -> f64 {
+        match self {
+            Self::Value(value) => value,
+            Self::Computed(cb) => unsafe {
+                crate::closure::call_value(cb, crate::closure::JsThis::UNDEFINED, &[key])
+            },
+        }
+    }
+}
+
 pub(crate) fn require_callable(value: f64, name: &str) -> f64 {
     if is_callable(value) {
         return value;

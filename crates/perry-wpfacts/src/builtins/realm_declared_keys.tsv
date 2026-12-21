@@ -2546,6 +2546,8 @@ native	Map.prototype	delete	Map.prototype.delete
 native	Map.prototype	entries	Map.prototype.entries
 native	Map.prototype	forEach	Map.prototype.forEach
 native	Map.prototype	get	Map.prototype.get
+native	Map.prototype	getOrInsert	Map.prototype.getOrInsert
+native	Map.prototype	getOrInsertComputed	Map.prototype.getOrInsertComputed
 native	Map.prototype	has	Map.prototype.has
 native	Map.prototype	keys	Map.prototype.keys
 native	Map.prototype	set	Map.prototype.set
@@ -3866,6 +3868,8 @@ native	WeakMap	valueOf	Object.prototype.valueOf
 native	WeakMap.prototype	constructor	WeakMap
 native	WeakMap.prototype	delete	WeakMap.prototype.delete
 native	WeakMap.prototype	get	WeakMap.prototype.get
+native	WeakMap.prototype	getOrInsert	WeakMap.prototype.getOrInsert
+native	WeakMap.prototype	getOrInsertComputed	WeakMap.prototype.getOrInsertComputed
 native	WeakMap.prototype	has	WeakMap.prototype.has
 native	WeakMap.prototype	set	WeakMap.prototype.set
 native	WeakRef	@@hasInstance	Function.prototype["@@hasInstance"]
