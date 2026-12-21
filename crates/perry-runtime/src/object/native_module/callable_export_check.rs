@@ -687,6 +687,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("buffer", "atob")
             | ("buffer", "btoa")
             | ("buffer", "resolveObjectURL")
+            | ("buffer", "transcode")
             | ("util", "convertProcessSignalToExitCode")
             | ("util", "_errnoException")
             | ("util", "_exceptionWithHostPort")

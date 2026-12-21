@@ -1,0 +1,1 @@
+`buffer.atob`, `buffer.btoa` and `buffer.transcode` called through the `node:buffer` namespace object (`import * as buffer`) return their result instead of `undefined`, and `transcode` reads as a function there.
