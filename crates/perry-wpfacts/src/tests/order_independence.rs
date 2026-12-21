@@ -315,6 +315,49 @@ put(1, () => "one");
 console.log(r1, read("a")(), m.get("b")(), m.get(1)(), m.get("c"));
 "#,
     ),
+    // The `thisArg` of a builtin's callback (`tests::callback_this_arg`).
+    (
+        "this_arg_literal",
+        r#"const V: any = { m: "wrong", n: 2 };
+const more = process.argv.length > 9;
+function g(this: any) { this.zq = V; }
+[1].forEach(g, Array.prototype);
+const a: any = [3];
+const o: any = more ? { n: 1 } : (a.zq || { n: 1 });
+console.log(o.n);
+"#,
+    ),
+    (
+        "this_arg_from_value",
+        r#"const V: any = { m: "wrong", n: 2 };
+const more = process.argv.length > 9;
+function g(this: any) { this.zq = V; return 1; }
+const b: any = { f: Array.from }; b.f.call(Array, [1], g, Array.prototype);
+const a: any = [3];
+const o: any = more ? { n: 1 } : (a.zq || { n: 1 });
+console.log(o.n);
+"#,
+    ),
+    (
+        "this_arg_typed_from_call",
+        r#"const V: any = { m: "wrong", n: 2 };
+const more = process.argv.length > 9;
+function g(this: any) { this.zq = V; return 1; }
+const U: any = { p: 1 };
+const show = (h: any) => { const o: any = more ? { n: 1 } : (h.zq || { n: 1 }); console.log(o.n); };
+(Uint8Array.from as any).call(Uint8Array, [1], g, Array.prototype); show([3]);
+"#,
+    ),
+    (
+        "this_arg_from_async",
+        r#"const V: any = { m: "wrong", n: 2 };
+const more = process.argv.length > 9;
+function g(this: any) { this.zq = V; return 1; }
+const U: any = { p: 1 };
+const show = (h: any) => { const o: any = more ? { n: 1 } : (h.zq || { n: 1 }); console.log(o.n); };
+(async () => { await (Array as any).fromAsync([1], g, Array.prototype); show([3]); })();
+"#,
+    ),
 ];
 
 fn solve_in(src: &str, order: WlOrder, sabotage: Option<&str>) -> String {
