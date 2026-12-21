@@ -979,6 +979,11 @@ impl Model {
                 let target = self.proxies[p as usize].target;
                 self.cons(target, *c);
             }
+            // The merged descriptor reads the Proxy (`OwnDescriptor` above).
+            Cons::OwnDescs { .. } => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
+            }
             // Rule PXOWN: CopyDataProperties( target, p, excluded ) (7.3.25:
             // `{ ...p }`, object rest; Object.assign 20.1.2.1 the same reads):
             // p.[[OwnPropertyKeys]]() (`ownKeys`), p.[[GetOwnProperty]]( k )

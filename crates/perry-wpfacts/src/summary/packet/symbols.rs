@@ -46,6 +46,7 @@ impl Model {
             Cons::OwnKeys { dst } => format!("OwnKeys dst={:?}", dst),
             Cons::OwnNames { dst } => format!("OwnNames dst={:?}", dst),
             Cons::OwnDescriptor { key, fields } => format!("owndescriptor {key:?} {fields:?}"),
+            Cons::OwnDescs { map, rest, dst } => format!("owndescs {map} {rest} {dst}"),
             Cons::IndexHole => format!("IndexHole"),
             Cons::IndexHoleIn { key } => format!("IndexHoleIn {key}"),
             Cons::IndexKept => format!("IndexKept"),

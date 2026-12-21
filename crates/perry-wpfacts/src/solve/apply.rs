@@ -52,6 +52,7 @@ impl Model {
             | Cons::OwnKeys { .. }
             | Cons::OwnNames { .. }
             | Cons::OwnDescriptor { .. }
+            | Cons::OwnDescs { .. }
             | Cons::Store { .. } => self.apply_loads(n, c, toks, prim),
             Cons::Call { .. }
             | Cons::CallThis { .. }

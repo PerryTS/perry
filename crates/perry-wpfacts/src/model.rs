@@ -2683,6 +2683,13 @@ pub struct Model {
     /// a descriptor map that gained a key after birth defines under a
     /// computed key, as before the rule.
     pub mapkeys_sabotage: bool,
+    /// Negative control of rule R-DESCS-KEYED (`PERRY_FACTS_SABOTAGE=desckey`):
+    /// every value is described by the merged descriptor.
+    pub desckey_sabotage: bool,
+    /// Wrong-fact control of rule R-DESCS-KEYED
+    /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
+    /// lacks the accessor names of its object.
+    pub desckey_wrong: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
@@ -4140,6 +4147,21 @@ pub struct Model {
     /// `settle_for_in`; the set dedups.
     pub own_names_on: Vec<(Tok, NodeId)>,
     pub own_names_seen: crate::pts::FxHashSet<(Tok, NodeId)>,
+    /// Rule R-DESCS-KEYED (`solve/own_descs.rs`): the objects described key
+    /// by key, checked again in `settle_own_descs`; the set dedups.
+    pub own_descs_on: Vec<crate::solve::own_descs::DescsUse>,
+    pub own_descs_seen: crate::pts::FxHashSet<crate::solve::own_descs::DescsUse>,
+    /// The template of the map of an object born at a template (no key), or
+    /// of its descriptor of a key.
+    pub descs_tmpls: crate::pts::FxHashMap<(TmplId, Tok, Option<Atom>), TmplId>,
+    /// Map -> the object it describes.
+    pub descs_maps: crate::pts::FxHashMap<Tok, Tok>,
+    /// (map, result node) given.
+    pub descs_given: crate::pts::FxHashSet<(Tok, NodeId)>,
+    /// (map, key) whose field holds its descriptor.
+    pub descs_done: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// The value, getter and setter nodes of (object, key).
+    pub descs_read: crate::pts::FxHashMap<(Tok, Atom), [NodeId; 3]>,
     /// FORIN1: (key node, stored value, constant) of a for-in keyed store
     /// made per String constant of its key (`Cons::StoreKeyed`).
     pub keyed_named: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,

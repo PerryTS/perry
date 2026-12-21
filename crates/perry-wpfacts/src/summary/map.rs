@@ -51,6 +51,11 @@ pub fn map_cons(
             key,
             fields: fields.map(&mut n),
         },
+        OwnDescs { map, rest, dst } => OwnDescs {
+            map: n(map),
+            rest: n(rest),
+            dst: n(dst),
+        },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
@@ -935,6 +940,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnKeys { .. }
             | OwnNames { .. }
             | OwnDescriptor { .. }
+            | OwnDescs { .. }
             | ClassBindingGet { .. }
             | ClassBindingSet { .. }
             | CjsPublish { .. }

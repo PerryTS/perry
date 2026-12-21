@@ -267,11 +267,16 @@ impl<'a> Gen<'a> {
             }
             Expr::ObjectGetOwnPropertyDescriptors(o) => {
                 let on = self.expr(fx, o);
-                let d = self.descriptor_of(mi, on, NO_NODE);
-                let (t, n) = self.bobj(mi, "descriptors");
+                // Rule R-DESCS-KEYED (`Cons::OwnDescs`): the merged
+                // descriptor is of the values whose names are not known.
+                let rest = self.tmp("descriptors-rest");
+                let d = self.descriptor_of(mi, rest, NO_NODE);
+                let (t, map) = self.bobj(mi, "descriptors");
                 let fa = self.m.field_any(t);
                 self.m.edge(d, fa);
-                n
+                let dst = self.tmp("descriptors");
+                self.m.cons(on, Cons::OwnDescs { map, rest, dst });
+                dst
             }
             Expr::ObjectCreate(proto, props) => {
                 let p = self.expr(fx, proto);
