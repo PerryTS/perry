@@ -96,6 +96,21 @@ pub(super) fn try_lower(
     if let Some((kind, proven)) =
         super::typed_element::update_kind(ctx, object, index, element_offset)
     {
+        if let Some(form) = super::typed_element::update_key(ctx, index) {
+            return lower_kind_lane(
+                ctx,
+                object,
+                index,
+                op,
+                prefix,
+                strict,
+                result_may_be_heap,
+                kind,
+                proven,
+                form,
+            )
+            .map(Some);
+        }
         return lower_kind(
             ctx,
             object,
@@ -194,6 +209,28 @@ fn emit_generic_step(
     prefix: bool,
     result_may_be_heap: bool,
 ) -> Result<String> {
+    emit_generic_step_with(
+        ctx,
+        |ctx| Ok((group.reread(ctx, obj)?, group.reread(ctx, idx)?)),
+        old,
+        step_arg,
+        strict_i32,
+        prefix,
+        result_may_be_heap,
+    )
+}
+
+/// [`emit_generic_step`] over a receiver and key that `operands` re-reads
+/// where the `[[Set]]` needs them (after ToNumeric, which can run code).
+fn emit_generic_step_with<'f>(
+    ctx: &mut FnCtx<'f>,
+    operands: impl FnOnce(&mut FnCtx<'f>) -> Result<(String, String)>,
+    old: &str,
+    step_arg: &str,
+    strict_i32: &str,
+    prefix: bool,
+    result_may_be_heap: bool,
+) -> Result<String> {
     rooting::with_rooted_group(ctx, 2, |ctx, inner| {
         let old_num = ctx.block().call(DOUBLE, "js_to_numeric", &[(DOUBLE, old)]);
         let old_root =
@@ -204,7 +241,7 @@ fn emit_generic_step(
             &[(DOUBLE, &old_num), (I32, step_arg)],
         );
         let new_root = inner.adopt_emitted(ctx, Repr::Boxed, &new, result_may_be_heap && prefix);
-        let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+        let (obj_box, idx_box) = operands(ctx)?;
         let new_arg = inner.reread_emitted(ctx, new_root);
         ctx.block().call(
             DOUBLE,
@@ -263,7 +300,7 @@ fn lower_kind(
             super::typed_element::emit_update_arm(
                 ctx,
                 &obj_box,
-                &idx_box,
+                &super::typed_element::Lane::Num(idx_box),
                 kind,
                 integer_index,
                 proven,
@@ -303,4 +340,152 @@ fn lower_kind(
             &[(&fast_result, &fast_pred), (&slow_result, &slow_pred)],
         ))
     })
+}
+
+/// `PERRY_FACTS_SABOTAGE=laneupd`: the exit of a lane update takes its key
+/// as 0 (negative control: an update under a key that is no element then
+/// steps element 0).
+fn lane_update_sabotaged() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("PERRY_FACTS_SABOTAGE")
+            .is_ok_and(|v| v.split(',').any(|r| r.trim() == "laneupd"))
+    })
+}
+
+/// R-LANE-UPDATE: an element update of a selected kind (`lower_kind`) whose
+/// key is an integer here (`typed_element::update_key`). The hot arm is the
+/// kind's arm over the integer key: one unsigned bounds compare, one load,
+/// one store, with no Number of the key and no integral-key test.
+///
+/// The update's exit (a key out of bounds, a declined receiver) runs the
+/// complete `[[Get]]` and the generic steps under the key's Number, which it
+/// reads from one slot: the hot path's own exit stores `sitofp` of the
+/// integer there. For a key with reads that may miss
+/// (`typed_element::UpdateKey::Tree`) the slot and the exit block are the
+/// miss arm's (`u8_arith::MissArm`): a read's own cold `[[Get]]` exit
+/// evaluates the rest of the key as ordinary JavaScript over the reads
+/// before it, leaves that value in the slot and goes to the same exit.
+/// Such a value is a Number or `undefined` (the reads are proven integer
+/// element reads under Number keys), never a reference, so the slot needs
+/// no root. Nothing is evaluated twice and no test is added: the conditions
+/// are the read's bounds test and the update's.
+///
+/// The receiver is the operand group's, re-read at the head of the exit
+/// (its hot re-read does not dominate that block) and again at the
+/// `[[Set]]`; the rooting depth is the same at the exit and at the join.
+#[allow(clippy::too_many_arguments)]
+fn lower_kind_lane(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    op: BinaryOp,
+    prefix: bool,
+    strict: bool,
+    result_may_be_heap: bool,
+    kind: u8,
+    proven: super::typed_element::Proof,
+    form: super::typed_element::UpdateKey,
+) -> Result<String> {
+    use super::typed_element::{Lane, UpdateKey};
+    let strict_i32 = if strict { "1" } else { "0" };
+    let decrement = matches!(op, BinaryOp::Sub);
+    let step_arg = if decrement { "0" } else { "1" };
+    rooting::with_operands_rooted_across_reread(
+        ctx,
+        &[object],
+        &[index],
+        |ctx| {
+            if form == UpdateKey::Tree {
+                let arm = super::u8_arith::miss_arm_begin(ctx, index);
+                let lowered = super::u8_arith::lower(ctx, index);
+                super::u8_arith::miss_arm_end(ctx);
+                let (v, _) = lowered?;
+                Ok((Lane::Int(v), Some(arm)))
+            } else {
+                Ok((super::typed_element::lower_update_key(ctx, index)?, None))
+            }
+        },
+        |ctx, values, (key, arm), reread| {
+            if ctx.block().is_terminated() {
+                return Ok(crate::nanbox::double_literal(0.0));
+            }
+            let (slot, exit_idx) = match &arm {
+                Some(arm) => (arm.slot.clone(), arm.block),
+                None => (
+                    ctx.func.alloca_entry(DOUBLE),
+                    ctx.new_cold_block("ta_update.lane.exit"),
+                ),
+            };
+            let key_exit_idx = ctx.new_cold_block("ta_update.lane.key");
+            let merge_idx = ctx.new_block("ta_update.lane.merge");
+            let exit_label = ctx.block_label(exit_idx);
+            let key_exit_label = ctx.block_label(key_exit_idx);
+            let merge_label = ctx.block_label(merge_idx);
+            let (old, new) = super::typed_element::emit_update_arm(
+                ctx,
+                &values[0],
+                &key,
+                kind,
+                true,
+                proven,
+                decrement,
+                &key_exit_label,
+            );
+            let fast_result = if prefix { new } else { old };
+            let fast_pred = ctx.block().label.clone();
+            ctx.block().br(&merge_label);
+
+            // The update declined an integer key: its Number, for the exit.
+            ctx.current_block = key_exit_idx;
+            let number = if lane_update_sabotaged() {
+                crate::nanbox::double_literal(0.0)
+            } else {
+                key.number(ctx)
+            };
+            super::u8_arith::slot_witness(ctx, &number, "key store");
+            ctx.block().store(DOUBLE, &number, &slot);
+            ctx.block().br(&exit_label);
+
+            ctx.current_block = exit_idx;
+            if let Some(arm) = &arm {
+                super::u8_arith::miss_arm_same_depth(ctx, arm);
+            }
+            let generic_old = {
+                let again = reread(ctx)?;
+                let cold_key = ctx.block().load(DOUBLE, &slot);
+                super::u8_arith::slot_witness(ctx, &cold_key, "key load at the get");
+                ctx.block().call(
+                    DOUBLE,
+                    "js_dyn_index_get",
+                    &[(DOUBLE, &again[0]), (DOUBLE, &cold_key)],
+                )
+            };
+            let slow_result = emit_generic_step_with(
+                ctx,
+                |ctx| {
+                    let again = reread(ctx)?;
+                    let cold_key = ctx.block().load(DOUBLE, &slot);
+                    super::u8_arith::slot_witness(ctx, &cold_key, "key load at the set");
+                    Ok((again[0].clone(), cold_key))
+                },
+                &generic_old,
+                step_arg,
+                strict_i32,
+                prefix,
+                result_may_be_heap,
+            )?;
+            let slow_pred = ctx.block().label.clone();
+            ctx.block().br(&merge_label);
+
+            ctx.current_block = merge_idx;
+            if let Some(arm) = &arm {
+                super::u8_arith::miss_arm_same_depth(ctx, arm);
+            }
+            Ok(ctx.block().phi(
+                DOUBLE,
+                &[(&fast_result, &fast_pred), (&slow_result, &slow_pred)],
+            ))
+        },
+    )
 }

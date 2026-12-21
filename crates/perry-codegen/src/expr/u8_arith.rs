@@ -761,6 +761,31 @@ pub(crate) fn miss_arm_applies(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     miss_arm_enabled() && arm_tree(value) && crate::rooting::any_operand_may_collect(ctx, [value])
 }
 
+/// R-LANE-UPDATE: does `index`, the key of an element update `x[k]++`, take
+/// the lane with a miss arm? A tree the arm serves ([`arm_tree`]) with a
+/// read and an int32 range: when every read hits, the key's Number is the
+/// lane's `i32` exactly (`+` and `-` stay inside int32, a bitwise result is
+/// an int32). A read that misses finishes the update in its own exit: the
+/// rest of the key as ordinary JavaScript, then the complete update under
+/// that key (`typed_array_update::lower_kind_lane`). Not inside a call-free
+/// loop copy, which holds no exit.
+pub(crate) fn key_applies(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    // The key slot of the exit is not scanned. It holds a Number or
+    // `undefined` only because no read of the key can be declined on its
+    // receiver: `range` admits a read only through `proven_int_read_kind`,
+    // which takes `Proof::Owner` / `Proof::OwnerOrView` sites alone (no
+    // receiver test, no `Brand`, no nullish receiver), so a read's cold
+    // `[[Get]]` is an out-of-bounds or detached read of a typed array of an
+    // integer kind: `undefined` or a Number. This test is key_applies' own;
+    // `arm_tree` only names the shape.
+    miss_arm_enabled()
+        && ctx.nopoll_clone_depth == 0
+        && arm_tree(index)
+        && has_read(ctx, index)
+        && range(ctx, index).is_some()
+        && crate::rooting::any_operand_may_collect(ctx, [index])
+}
+
 /// Opens the miss arm for the value tree lowered next: the value slot and
 /// the block the caller fills with the statement's `[[Set]]`.
 pub(crate) fn miss_arm_begin(ctx: &mut FnCtx<'_>, value: &Expr) -> MissArmStore {
@@ -876,6 +901,47 @@ fn carrier_id_free(ctx: &FnCtx<'_>, id: u32) -> bool {
         || ctx.facts_int32_locals.contains(&id))
 }
 
+/// A facts-verification build checks a value that goes into, or comes out
+/// of, the unscanned key slot of an element update's exit
+/// (`typed_array_update::lower_kind_lane`, the miss arm's slot): it is a
+/// Number or `undefined`, never a reference. One tag test; a failure stops
+/// the program with the witness exit (86).
+pub(crate) fn slot_witness(ctx: &mut FnCtx<'_>, value: &str, what: &str) {
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(value);
+    let number = crate::codegen::emit_plain_number_bits_test(blk, &bits);
+    let undefined = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let plain = blk.or(I1, &number, &undefined);
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::LaneLocal,
+        || serde_json::json!({ "key_slot": what }),
+    );
+    crate::verify_facts::tick(ctx);
+    let miss = ctx.new_cold_block("u8.slot.verify_miss");
+    let next = ctx.new_cold_block("u8.slot.verified");
+    let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
+    ctx.block().cond_br(&plain, &next_l, &miss_l);
+    ctx.current_block = miss;
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        &format!("key slot value ({what})"),
+        crate::verify_facts::Fact::LaneLocal,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, value)],
+        &site,
+    );
+    ctx.block().unreachable();
+    ctx.current_block = next;
+}
+
 /// A facts-verification build checks the carrier of the missed read `read`:
 /// its slot holds the `[[Get]]` result `missed`, and that is a Number or
 /// `undefined`, not a heap reference.
@@ -976,6 +1042,7 @@ pub(crate) fn miss_arm_finish(ctx: &mut FnCtx<'_>, receiver: &str, missed: &str)
         arm.depth,
         "R-U8-ARITH miss arm: the exit leaves a rooting scope open"
     );
+    slot_witness(ctx, &value, "miss arm store");
     let blk = ctx.block();
     blk.store(DOUBLE, &value, &arm.slot);
     blk.br(&arm.store_label);
@@ -1124,3 +1191,7 @@ pub(crate) fn lower_let(
     );
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "u8_arith_tests.rs"]
+mod tests;

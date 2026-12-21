@@ -507,7 +507,7 @@ pub(crate) enum Lane {
 impl Lane {
     /// The value itself (a Number, or `undefined` for a bare lane read that
     /// missed), emitted in the current block.
-    fn number(&self, ctx: &mut FnCtx<'_>) -> String {
+    pub(crate) fn number(&self, ctx: &mut FnCtx<'_>) -> String {
         match self {
             Lane::Num(v) | Lane::Integral(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
@@ -1867,6 +1867,46 @@ fn is_float_kind(kind: u8) -> bool {
     matches!(kind, 6 | 7)
 }
 
+/// `PERRY_TA_LANE_UPDATE=0` keeps the key of an element update a Number
+/// (A/B arm of R-LANE-UPDATE).
+fn lane_update_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_TA_LANE_UPDATE").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// R-LANE-UPDATE: how the key of an element update `x[k]++` is an integer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateKey {
+    /// An exact integer at every evaluation ([`int_key`] / [`wide_key`]).
+    Int,
+    /// Integer element arithmetic over reads that may miss
+    /// (`u8_arith::key_applies`): the hot key is the lane's `i32`, and a
+    /// read's miss exit finishes the update (`u8_arith::MissArm`).
+    Tree,
+}
+
+/// R-LANE-UPDATE: the integer form of `index` as the key of an element
+/// update, when it has one.
+pub(crate) fn update_key(ctx: &FnCtx<'_>, index: &Expr) -> Option<UpdateKey> {
+    if !lane_update_enabled() {
+        return None;
+    }
+    if integer_key(ctx, index) {
+        return Some(UpdateKey::Int);
+    }
+    super::u8_arith::key_applies(ctx, index).then_some(UpdateKey::Tree)
+}
+
+/// R-LANE-UPDATE: an [`UpdateKey::Int`] key in its lane.
+pub(crate) fn lower_update_key(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<Lane> {
+    lower_key(ctx, index, true)
+}
+
 /// R-TA-KIND-RMW, step 1: steps 1 to 3 of the module docs (the owner tests
 /// as `proven` says, `emit_owner_proof`; the bounds test always), then ONE load of
 /// the element at the kind's width. Branches to `miss` otherwise and leaves
@@ -1875,7 +1915,7 @@ fn is_float_kind(kind: u8) -> bool {
 pub(crate) fn emit_rmw_load(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
-    key: &str,
+    key: &Lane,
     kind: u8,
     integer_index: bool,
     proven: Proof,
@@ -1916,7 +1956,7 @@ pub(crate) fn emit_rmw_load(
 pub(crate) fn emit_rmw_address(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
-    key: &str,
+    key: &Lane,
     kind: u8,
     integer_index: bool,
     proven: Proof,
@@ -1926,7 +1966,7 @@ pub(crate) fn emit_rmw_address(
     let hit = ctx.new_block(label);
     let hit_l = ctx.block_label(hit);
     let biased = emit_owner_proof(ctx, boxed, kind, miss, proven);
-    let (index, ok) = emit_index(ctx, &biased, &Lane::Num(key.to_string()), integer_index);
+    let (index, ok) = emit_index(ctx, &biased, key, integer_index);
     ctx.block().cond_br(&ok, &hit_l, miss);
     ctx.current_block = hit;
     emit_contract_witness(ctx, boxed, kind, &index);
@@ -2210,7 +2250,7 @@ fn emit_number_lane_store(
 pub(crate) fn emit_update_arm(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
-    key: &str,
+    key: &Lane,
     kind: u8,
     integer_index: bool,
     proven: Proof,
