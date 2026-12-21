@@ -469,6 +469,18 @@ pub(crate) fn program_int_range(
     (lo <= hi && lo >= -SAFE && hi <= SAFE).then_some((lo, hi))
 }
 
+/// Re-admits the body's BigInt locals with the whole-program integer
+/// intervals, which make `BigInt(n)` of a Number binding exact.
+pub(crate) fn refine(
+    graph: &mut super::NativeRegionFactGraph,
+    stmts: &[Stmt],
+    params: &[perry_hir::Param],
+    program: &crate::codegen::ElisionFacts,
+) {
+    let fits = collect(stmts, params, graph.integer_locals(), Some(program));
+    graph.representation.bigint64_locals = fits;
+}
+
 /// The locals of a body that hold only BigInts of one 64-bit carrier, with
 /// the carrier's interval (`Fit::U63`, `Fit::U64` or `Fit::I64`). `program`
 /// adds the whole-program integer intervals of the body's Number bindings.

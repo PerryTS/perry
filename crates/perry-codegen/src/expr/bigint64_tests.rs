@@ -8,6 +8,12 @@ fn compile(source: &str) -> String {
 /// Compiles `source` with the whole-program facts proving every call of the
 /// `methods` reads its intrinsic member (`native_member_calls`).
 fn compile_proving(source: &str, methods: &[&str]) -> String {
+    compile_with(source, methods, &[])
+}
+
+/// [`compile_proving`], with the facts giving each named parameter `I64`
+/// and its interval.
+fn compile_with(source: &str, methods: &[&str], params: &[(&str, (i64, i64))]) -> String {
     let ast = perry_parser::parse_typescript(source, "big64.ts").unwrap();
     let m = perry_hir::lower_module(&ast, "big64", "big64.ts").unwrap();
     let hir = format!("{m:?}");
@@ -22,10 +28,22 @@ fn compile_proving(source: &str, methods: &[&str]) -> String {
             proven.insert(digits.parse::<u32>().unwrap());
         }
     }
-    let elision = crate::ElisionFacts {
+    let mut elision = crate::ElisionFacts {
         native_member_calls: proven,
         ..Default::default()
     };
+    for (name, range) in params {
+        let key = format!(", name: \"{name}\", ");
+        let at = hir.find(&key).unwrap();
+        let id = hir[..at]
+            .rsplit("id: ")
+            .next()
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        elision.local_reps.insert(id, crate::codegen::FactsRep::I64);
+        elision.int64_ranges.insert(id, *range);
+    }
     let opts = crate::CompileOptions {
         emit_ir_only: true,
         program_facts: crate::ProgramFactsView {
@@ -191,6 +209,30 @@ fn a_dataview_bigint_read_joins_the_chain_as_its_low_bits() {
     assert!(
         !b.contains("@js_dynamic_"),
         "the read's BigInt is unboxed; its sum and product are i64: {b}"
+    );
+    assert!(b.contains("mul i64"), "{b}");
+}
+
+#[test]
+fn bigint_of_a_number_the_program_facts_bound_fits() {
+    let source = r#"
+        function seeded(count: number, seed: number): bigint {
+            let h = 0xcbf29ce484222325n ^ BigInt(seed);
+            for (let i = 0; i < count; i++) h = ((h ^ BigInt(i & 255)) * 0x100000001b3n) & 0xffffffffffffffffn;
+            return h;
+        }
+        console.log(seeded(3, Number(process.argv[2]) >>> 0));
+    "#;
+    let b = body(&compile(source), "seeded").to_owned();
+    assert!(
+        b.contains("@js_dynamic_mul("),
+        "an unbounded seed keeps the runtime: {b}"
+    );
+    let ir = compile_with(source, &[], &[("seed", (0, u32::MAX.into()))]);
+    let b = body(&ir, "seeded");
+    assert!(
+        bigint_calls(b).iter().all(|l| !l.contains("@js_dynamic_")),
+        "{b}"
     );
     assert!(b.contains("mul i64"), "{b}");
 }
