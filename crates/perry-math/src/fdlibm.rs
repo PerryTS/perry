@@ -28,7 +28,8 @@
 // is preserved.
 // ====================================================
 
-#![allow(clippy::excessive_precision, clippy::approx_constant)]
+// `x - x` is the C's NaN for an infinite or NaN `x`, kept as written.
+#![allow(clippy::excessive_precision, clippy::approx_constant, clippy::eq_op)]
 
 use crate::{from_words, hi, lo, madd, with_hi, with_lo};
 

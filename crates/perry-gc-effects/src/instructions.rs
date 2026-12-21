@@ -362,6 +362,7 @@ fn join_pin(sym: &mut Option<String>, g: Pin) -> Result<bool, ()> {
     }
 }
 impl<'a> Cfg<'a> {
+    #[cfg(test)]
     fn new(insns: &'a [Insn], arch: Arch, switch_at: &HashSet<usize>) -> Self {
         Self::with_tables(insns, arch, switch_at, &HashMap::new())
     }
