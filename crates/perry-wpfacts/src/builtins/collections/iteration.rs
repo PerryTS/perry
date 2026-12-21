@@ -99,6 +99,86 @@ pub(in crate::builtins) fn iterate_in(
     out
 }
 
+/// The values an async consumer (`Array.fromAsync`) reads from `v`:
+/// GetIterator(v, async) (ECMA-262 7.4.3) and its awaited steps, as
+/// `Gen::async_iterator_of` models a `for await`; where `v` has no
+/// `@@asyncIterator`, the awaited values of its sync iterator or, having
+/// neither, of its indices. What a step throws or rejects with goes to `rej`.
+pub(in crate::builtins) fn iterate_async(
+    m: &mut Model,
+    call: CallId,
+    v: NodeId,
+    rej: NodeId,
+) -> NodeId {
+    let out = m.node_l("b-async-iterated");
+    m.set_native_frame(out, m.call_run(call));
+    let site = m.calls[call as usize].site;
+    let sub = |m: &mut Model, this: NodeId, key: Key, step: u32| -> NodeId {
+        let ret = m.node_l("b-async-iter-ret");
+        m.set_native_frame(ret, m.call_run(call));
+        let made = m.solver_call_keyed(
+            call,
+            (crate::summary::MK_ITERATE, step, 0),
+            Some(this),
+            CallSite {
+                arg_list: crate::model::ArgList::Complete,
+                ordered_spreads: Vec::new(),
+                first_arg_fixed: false,
+                spread_pos: None,
+                this: ThisArg::Node(this),
+                args: vec![],
+                spread: vec![],
+                ret,
+                site,
+                region: rej,
+                fwd_of: None,
+            },
+        );
+        if let Some(c2) = made {
+            m.protocol_calls.insert(c2);
+            m.cons(this, Cons::MCall { key, call: c2 });
+        }
+        ret
+    };
+    let wk = Key::Named(m.atom(WK_ASYNC_ITERATOR));
+    let it = sub(m, v, wk, 5);
+    let na = Key::Named(m.atom("next"));
+    let next = sub(m, it, na, 6);
+    // Await(next()): the iterator result, whose value is read, not awaited.
+    let step = m.node_l("b-async-iter-step");
+    adopt_r(m, call, next, step, rej);
+    let va = m.yield_key();
+    m.cons(
+        step,
+        Cons::Load {
+            key: va,
+            dst: out,
+            region: rej,
+        },
+    );
+    m.step_done(step);
+    if m.reach_iter_close {
+        // AsyncIteratorClose (7.4.13): the result of `return()` is awaited.
+        let ra = Key::Named(m.atom("return"));
+        let closed = sub(m, it, ra, 7);
+        let drop = m.node_l("b-async-iter-closed");
+        adopt_r(m, call, closed, drop, rej);
+    }
+    let sync = iterate_in(m, call, v, rej);
+    let ek = m.elem_key();
+    m.cons(
+        v,
+        Cons::Load {
+            key: ek,
+            dst: sync,
+            region: rej,
+        },
+    );
+    string_methods::read_prim(m, v, "length", "fromAsync source length ToLength");
+    adopt_r(m, call, sync, out, rej);
+    out
+}
+
 /// HIR's spelling of a well-known symbol key (`Symbol.iterator` is
 /// `@@__perry_wk_iterator`), see `Gen::key_of`.
 pub(crate) const WK_PREFIX: &str = "@@__perry_wk_";
