@@ -349,6 +349,10 @@ promise resolves, so no callback fires afterward. Live subscriptions keep the
 event loop active. `writeSnapshot` and `getEventsSince` use the same snapshot
 diff semantics as overflow recovery.
 
+`subscribe` resolves to a subscription object, as the root package does:
+`subscription.unsubscribe()` stops that one subscription and returns the same
+promise `unsubscribe(dir, callback, options)` would.
+
 ## External native bindings
 
 Two packages live in their own GitHub repos with their own semver — they're
