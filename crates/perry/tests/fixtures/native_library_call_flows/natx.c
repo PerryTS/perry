@@ -15,6 +15,7 @@ extern double js_closure_call1(const void *closure, uint64_t self, double arg0);
 extern void *perry_ffi_promise_new(void);
 extern void perry_ffi_promise_resolve_bits(void *promise, uint64_t bits);
 extern void perry_ffi_promise_reject_bits(void *promise, uint64_t bits);
+extern double js_perry_bytes_copy(uint32_t brand, const uint8_t *ptr, size_t len);
 extern void *js_string_from_bytes(const uint8_t *data, uint32_t len);
 static double box(void *p) { uint64_t b = PTR_TAG | ((uint64_t)(uintptr_t)p & LOW48); double d; memcpy(&d, &b, 8); return d; }
 static void *unbox(double d) { uint64_t b; memcpy(&b, &d, 8); return (void *)(uintptr_t)(b & LOW48); }
@@ -65,3 +66,14 @@ void *js_natx_pjson(double kind) { return settled(bits(js_natx_rec(kind)), 1); }
 void *js_natx_plie(double n) { return settled(bits(n), 1); }
 /* lies: declares promise<json>, is fulfilled with an Error */
 void *js_natx_pjlie(double kind) { return settled(bits(js_natx_err(kind)), 1); }
+/* ABI 0.6 `bytes` return: a Uint8Array over a copy of n bytes 250, 251, .. */
+static double u8(uint32_t brand, double n) { uint8_t t[16]; for (int i = 0; i < 16; i++) t[i] = (uint8_t)(250 + i); return js_perry_bytes_copy(brand, t, (size_t)n); }
+double js_natx_bytes(double n) { return u8(1, n); }
+/* returns the very cell it was handed: the program gets a copy of it */
+double js_natx_bsame(double v) { return v; }
+/* lie: declare bytes, return a Node Buffer (brand 0) or, for n < 0, an object */
+double js_natx_blie(double n) { return n < 0 ? box(object()) : u8(0, n); }
+/* promise<f64>, `rejects: "error"`: resolves with n, or for n < 0 rejects with an Error it makes */
+void *js_natx_pre(double n) { return n < 0 ? settled(bits(js_natx_err(0)), 0) : settled(bits(n), 1); }
+/* lies: declares `rejects: "error"`, rejects with the number */
+void *js_natx_prelie(double n) { return settled(bits(n), 0); }

@@ -145,6 +145,41 @@
       "f64"
      ],
      "returns": "promise<json>"
+    },
+    {
+     "name": "js_natx_bytes",
+     "params": [
+      "f64"
+     ],
+     "returns": "bytes"
+    },
+    {
+     "name": "js_natx_bsame",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "bytes"
+    },
+    {
+     "name": "js_natx_blie",
+     "params": [
+      "f64"
+     ],
+     "returns": "bytes"
+    },
+    {
+     "name": "js_natx_pre",
+     "params": [
+      "f64"
+     ],
+     "returns": { "kind": "promise", "result": "f64", "rejects": "error" }
+    },
+    {
+     "name": "js_natx_prelie",
+     "params": [
+      "f64"
+     ],
+     "returns": { "kind": "promise", "result": "f64", "rejects": "error" }
     }
    ],
    "targets": {

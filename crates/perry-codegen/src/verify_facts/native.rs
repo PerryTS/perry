@@ -3,7 +3,8 @@ use super::{raw_site, FnCtx, MODULE, SITE};
 use crate::nanbox::*;
 use crate::types::{DOUBLE, I1, I32, I64};
 use perry_api_manifest::{
-    NativeAbiType as T, NativeParam as P, NativePayload as Y, NativeResult as R,
+    NativeAbiType as T, NativeParam as P, NativePayload as Y, NativeRejection as J,
+    NativeResult as R,
 };
 use perry_hir::Expr;
 
@@ -70,9 +71,22 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
                 blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64)
             }
             R::Undefined => blk.icmp_eq(I64, &bits, TAG_UNDEFINED_I64),
-            R::Promise(_) => {
+            R::Promise(..) => {
                 let brand = blk.call(I32, "js_value_is_promise", &[(DOUBLE, value)]);
                 blk.icmp_ne(I32, &brand, "0")
+            }
+            R::Bytes => {
+                let declared = ctx
+                    .ffi_signatures
+                    .get(actual)
+                    .is_some_and(|(_, ret)| matches!(ret, T::Bytes));
+                if declared {
+                    let blk = ctx.block();
+                    let fresh = blk.call(I32, "js_native_abi_is_bytes_result", &[(DOUBLE, value)]);
+                    blk.icmp_ne(I32, &fresh, "0")
+                } else {
+                    "false".to_owned()
+                }
             }
             R::Foreign => return,
         }
@@ -98,23 +112,29 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
     // VFPROM1: what a handed library's `promise<T>` is fulfilled with is a
     // fact too (wpfacts `native_abi.rs`). The runtime checks it in the
     // settlement itself, before the program's reactions are queued.
-    let R::Promise(payload) = sig.result else {
+    let R::Promise(payload, rejection) = sig.result else {
         return;
     };
     let kind = match payload {
         _ if !sig.handed || !params_match => return,
-        Y::Foreign => return,
-        Y::Number => "1",
-        Y::String => "2",
-        Y::Boolean => "3",
-        Y::Undefined => "4",
-        Y::Json => "5",
+        Y::Foreign => 0,
+        Y::Number => 1,
+        Y::String => 2,
+        Y::Boolean => 3,
+        Y::Undefined => 4,
+        Y::Json => 5,
+    } | match rejection {
+        J::Foreign => 0,
+        J::Error => 16,
     };
+    if kind == 0 {
+        return;
+    }
     ctx.block().call_void(
         "perry_verify_facts_native_promise",
         &[
             (DOUBLE, value),
-            (I32, kind),
+            (I32, &kind.to_string()),
             (I64, &site.pointer),
             (I64, site.len.as_deref().unwrap()),
         ],

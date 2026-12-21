@@ -588,8 +588,9 @@ pub struct Promise {
     /// its rejection is never reported as unhandled. It is a bit on the promise
     /// itself, so it moves with the promise when a collection relocates it.
     pub(crate) internally_handled: u8,
-    /// VFPROM1, verify-facts builds only: the payload kind a native
-    /// `promise<T>` result declares while it is pending, or 0. Its settlement
+    /// What the manifest declares of a native `promise<T>` result while it is
+    /// pending, or 0: that its rejection is an `Error` (every build), and in
+    /// verify-facts builds the payload kind (VFPROM1). Its settlement
     /// checks the value (`wpfacts_check::native_promise_settles`); every other
     /// promise pays one load of this byte, on `state`'s cache line. Byte 3,
     /// below the ShapeId word.

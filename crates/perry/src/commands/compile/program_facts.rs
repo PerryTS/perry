@@ -56,7 +56,10 @@ pub(crate) fn native_externs(
     libraries: &[super::types::NativeLibraryManifest],
 ) -> perry_wpfacts::NativeExterns {
     use perry_api_manifest::NativeAbiType as T;
-    use perry_wpfacts::{NativeParam as P, NativePayload as Y, NativeResult as R, NativeSignature};
+    use perry_wpfacts::{
+        NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R,
+        NativeSignature,
+    };
     let mut out = BTreeMap::new();
     if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
         return out;
@@ -89,14 +92,21 @@ pub(crate) fn native_externs(
             T::String | T::I64String | T::Ptr => R::String,
             T::Bool => R::Boolean,
             T::JsValue => R::Foreign,
-            T::Promise(p) => R::Promise(match p.result.as_ref() {
+            T::Bytes => R::Bytes,
+            T::Promise(p) => R::Promise(
+                match p.result.as_ref() {
                 T::Void => Y::Undefined,
                 T::Json => Y::Json,
                 T::String | T::I64String => Y::String,
                 T::Bool => Y::Boolean,
                 t if numeric(t) => Y::Number,
                 _ => Y::Foreign,
-            }),
+                },
+                match p.rejects {
+                    perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
+                    perry_api_manifest::NativePromiseRejects::Error => J::Error,
+                },
+            ),
             t if numeric(t) => R::Number,
             _ => continue,
         };

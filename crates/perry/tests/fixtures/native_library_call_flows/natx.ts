@@ -18,3 +18,8 @@ export declare function prej(n: number): Promise<string>;
 export declare function pjson(kind: number): Promise<any>;
 export declare function plie(n: number): Promise<string>;
 export declare function pjlie(kind: number): Promise<any>;
+export declare function bytes(n: number): Uint8Array;
+export declare function bsame(v: any): Uint8Array;
+export declare function blie(n: number): Uint8Array;
+export declare function pre(n: number): Promise<number>;
+export declare function prelie(n: number): Promise<number>;

@@ -6,7 +6,7 @@ use anyhow::{anyhow, Result};
 use perry_api_manifest::{
     NativeAbiType, NativeHandleAbi, NativeHandleOwnership, NativeHandleThreadAffinity,
     NativePodAbi, NativePodFieldAbi, NativePromiseAbi, NativePromiseCompletion,
-    NativePromiseThread,
+    NativePromiseRejects, NativePromiseThread,
 };
 
 use super::super::{
@@ -542,7 +542,7 @@ fn parse_native_abi_descriptor(
             }))
         }
         "promise" => {
-            let allowed = ["kind", "result", "completion", "thread"];
+            let allowed = ["kind", "result", "completion", "thread", "rejects"];
             for key in object.keys() {
                 if !allowed.contains(&key.as_str()) {
                     return Err(invalid_native_abi_error(
@@ -612,10 +612,37 @@ fn parse_native_abi_descriptor(
                 },
                 None => NativePromiseThread::Any,
             };
+            let rejects = match object.get("rejects").map(|v| v.as_str()) {
+                None | Some(Some("any")) => NativePromiseRejects::Any,
+                Some(Some("error")) => NativePromiseRejects::Error,
+                Some(_) => {
+                    return Err(invalid_native_abi_error(
+                        package_json,
+                        function_index,
+                        function_name,
+                        slot,
+                        &value.to_string(),
+                        "promise descriptor `rejects` must be `any` or `error`",
+                    ));
+                }
+            };
+            if rejects != NativePromiseRejects::Any
+                && position != NativeAbiDescriptorPosition::Return
+            {
+                return Err(invalid_native_abi_error(
+                    package_json,
+                    function_index,
+                    function_name,
+                    slot,
+                    &value.to_string(),
+                    "a promise's `rejects` is valid only on returns",
+                ));
+            }
             Ok(NativeAbiType::Promise(NativePromiseAbi {
                 result: Box::new(result),
                 completion,
                 thread,
+                rejects,
             }))
         }
         "pod" => {
