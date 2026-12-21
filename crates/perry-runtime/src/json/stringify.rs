@@ -399,10 +399,11 @@ pub(crate) unsafe fn array_get_to_json(
     {
         Some(method) => method,
         None => {
-            // Keep the common array path allocation-free. The signature probe
-            // directly detects Object.prototype key changes; only a positive
-            // verdict pays for the full prototype lookup and key allocation.
-            if !super::stringify_tojson_probe::object_proto_may_have_to_json() {
+            // Keep the common array path allocation-free: only a chain that
+            // may hold `toJSON` pays for the full lookup and key allocation.
+            if !super::stringify_tojson_probe::array_chain_may_have_to_json(live(&recv_handle))
+                && !super::stringify_tojson_probe::object_proto_may_have_to_json()
+            {
                 return ToJson::Absent(live(&recv_handle));
             }
             match crate::object::array_prototype_property_value(

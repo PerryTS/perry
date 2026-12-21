@@ -506,6 +506,46 @@ fn a_value_the_tape_does_not_cover_takes_the_json_and_releases_its_closures() {
     assert_eq!(tape_of(list), None);
 }
 
+// A hole reads through the prototype chain, so the tape leaves a re-parented array
+// to the JSON path, which reads it.
+#[test]
+fn a_hole_crosses_as_what_its_prototype_holds() {
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let list = parsed("[0,1]");
+    let arr = value::js_nanbox_get_pointer(list) as *mut crate::ArrayHeader;
+    crate::array::js_array_set_f64(arr, 0, f64::from_bits(value::TAG_HOLE));
+    unsafe { perry_web_ffi_text(list.to_bits()) };
+    assert_eq!(tape_of(list).as_deref(), Some("[null,1]"));
+    crate::object::js_object_set_prototype_of(list, parsed(r#"{"0":7}"#));
+    assert_eq!(held(unsafe { perry_web_ffi_text(list.to_bits()) }), "[7,1]");
+    assert_eq!(tape_of(list), None);
+    let null = f64::from_bits(value::TAG_NULL);
+    let indented = unsafe { crate::json::js_json_stringify_full(list, null, 1.0) };
+    assert_eq!(text_of(f64::from_bits(indented as u64)), "[\n 7,\n 1\n]");
+}
+
+// An array that inherits `toJSON` from `Array.prototype` crosses as what it returns.
+#[test]
+fn an_array_that_inherits_to_json_crosses_as_its_result() {
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let list = parsed("[1]");
+    unsafe { perry_web_ffi_text(list.to_bits()) };
+    assert_eq!(tape_of(list).as_deref(), Some("[1]"));
+    crate::object::js_get_global_this();
+    crate::object::js_object_set_field_by_name(
+        crate::array::array_prototype_addr() as *mut crate::ObjectHeader,
+        string::js_string_from_str("toJSON"),
+        closure(&PAIR),
+    );
+    assert_eq!(tape_of(list), None);
+    // `PAIR` returns its first argument, the key `toJSON` is called with.
+    assert_eq!(held(unsafe { perry_web_ffi_text(list.to_bits()) }), r#""""#);
+}
+
 #[test]
 fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
     let _nursery = gc::CopyingNurseryTestGuard::new(0);

@@ -735,15 +735,15 @@ pub(crate) unsafe fn stringify_array_with_replacer_pretty(
                 f64::from_bits(TAG_UNDEFINED)
             }
         });
-        // #5989: a sparse-array HOLE slot must surface to toJSON / the replacer
-        // as `undefined` (spec: Get() on a missing index yields undefined),
+        // #5989: a sparse-array HOLE slot surfaces to toJSON / the replacer as
+        // Get() reads it (what the prototype chain holds, else `undefined`),
         // never as the raw TAG_HOLE sentinel — the sentinel is an unrecognized
         // quiet-NaN bit pattern, so user code saw a number-NaN and e.g.
         // react-server-dom's flight encoder serialized "$NaN" where node emits
         // "$undefined" (Next.js sparse flightRouterState tuples:
         // `seg[4] = flags` on a length-2 array).
         let elem = if elem.to_bits() == crate::value::TAG_HOLE {
-            f64::from_bits(TAG_UNDEFINED)
+            arr_root.with_const_ptr(|arr| crate::array::array_spec_get(arr, i))
         } else {
             elem
         };
@@ -1508,8 +1508,14 @@ pub(crate) unsafe fn stringify_array_pretty(
                 f64::from_bits(TAG_UNDEFINED)
             }
         });
+        // A hole reads through the prototype chain, which can hold its index.
+        let elem = if elem.to_bits() == crate::value::TAG_HOLE {
+            arr_root.with_const_ptr(|arr| crate::array::array_spec_get(arr, i))
+        } else {
+            elem
+        };
         let elem_bits = elem.to_bits();
-        // TAG_HOLE: sparse-array holes serialize as null, same as undefined.
+        // An undefined element serializes as null.
         // A function element also serializes as `null` (JSON.stringify only drops
         // a function when it is an object *property*; in an array it becomes null).
         // Every other array path already did this — without it here, the pretty
