@@ -69,6 +69,12 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     stream_handle: f64,
     chunk: f64,
 ) -> f64 {
+    controller_enqueue(stream_handle, chunk, true)
+}
+
+/// `transfer` is false only for a fresh chunk no program holds (a native
+/// producer's), which a byte stream then queues as it is.
+pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer: bool) -> f64 {
     if std::env::var("PERRY_JSON_PATH").as_deref() == Ok("1") {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
@@ -96,6 +102,17 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
             "The \"buffer\" argument must be an instance of Buffer, TypedArray, or DataView",
         );
     }
+    // A byte stream queues a Uint8Array over the transferred buffer; it is
+    // rooted here until the queue or a read request holds it.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, id);
+    let chunk_bits = if is_byte_stream && transfer {
+        super::byte_transfer::transfer_enqueued_chunk(chunk)
+    } else {
+        chunk_bits
+    };
+    let _chunk_root = scope.root_nanbox_u64(chunk_bits);
+    let (id, chunk) = (held.id(), f64::from_bits(chunk_bits));
     // #5989 + Node tick parity: a tee'd source's enqueue stays in the SOURCE
     // queue; branches receive chunks only through the demand-driven pull
     // cycle (see `tee::tee_source_enqueue`).
@@ -104,6 +121,12 @@ pub unsafe extern "C" fn js_readable_stream_controller_enqueue(
     }
     if native::collect_chunk(id, chunk_bits) {
         return f64::from_bits(TAG_UNDEFINED);
+    }
+    if is_byte_stream && transfer && byob::parked_view_is_detached(id) {
+        throw_type_error_with_code(
+            "Invalid state: Destination ArrayBuffer is detached",
+            "ERR_INVALID_STATE",
+        );
     }
     // A pending BYOB read (byte streams only) takes the chunk before the
     // default-read queue: the bytes land directly in the caller's view.

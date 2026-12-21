@@ -237,9 +237,10 @@ pub(crate) unsafe fn native_enqueue(stream: RsRef, bytes: &[u8]) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, id);
     let chunk = scope.root_nanbox_u64(alloc_uint8array_from_bytes(bytes));
-    js_readable_stream_controller_enqueue(
+    super::controller::controller_enqueue(
         controller_value(held.id()),
         f64::from_bits(chunk.get_nanbox_u64()),
+        false,
     );
 }
 

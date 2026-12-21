@@ -247,6 +247,9 @@ pub(super) struct ReadableStreamData {
     /// `unshift_chunk` / `pop_chunk` / `clear_chunks` so the running
     /// `queue_total_size` stays in sync.
     pub(super) chunk_sizes: VecDeque<f64>,
+    /// [`ByobPending::extent`] of each parked `read(view)`, parallel to the
+    /// BYOB_PENDING slot.
+    pub(super) byob_extents: VecDeque<(usize, usize, usize)>,
     /// Running sum of `chunk_sizes` — what `desiredSize` subtracts from the
     /// highWaterMark (real ByteLengthQueuingStrategy accounting, #4915).
     pub(super) queue_total_size: f64,
@@ -358,6 +361,7 @@ impl ReadableStreamData {
             body_consumer: None,
             state: ReadableState::Readable,
             chunk_sizes: VecDeque::new(),
+            byob_extents: VecDeque::new(),
             queue_total_size: 0.0,
             high_water_mark,
             is_byte_stream,
@@ -603,6 +607,7 @@ impl ReadableStreamData {
             promise_value(pending.promise),
         );
         objects::queue_push(self.obj(), rs_slot::BYOB_PENDING, view.get_nanbox_f64());
+        self.byob_extents.push_back(pending.extent);
     }
     pub(super) fn byob_push_front(&mut self, pending: ByobPending) {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -613,6 +618,7 @@ impl ReadableStreamData {
             f64::from_bits(pending.view_bits),
         );
         objects::queue_unshift(self.obj(), rs_slot::BYOB_PENDING, promise.get_nanbox_f64());
+        self.byob_extents.push_front(pending.extent);
     }
     /// Invalidate the current BYOB request object (if any): its pull-into was
     /// answered or drained, so it no longer names the controller.
@@ -631,7 +637,11 @@ impl ReadableStreamData {
         let view_bits = objects::queue_shift(obj, rs_slot::BYOB_PENDING)
             .unwrap_or_else(undefined)
             .to_bits();
-        Some(ByobPending { promise, view_bits })
+        Some(ByobPending {
+            promise,
+            view_bits,
+            extent: self.byob_extents.pop_front().unwrap_or_default(),
+        })
     }
     pub(super) fn byob_front_view(&self) -> Option<u64> {
         let obj = self.obj();
@@ -642,6 +652,7 @@ impl ReadableStreamData {
     /// (promise, view) pairs.
     pub(super) fn take_byob_pending(&mut self) -> f64 {
         self.drop_byob_request();
+        self.byob_extents.clear();
         objects::queue_take(self.obj(), rs_slot::BYOB_PENDING)
     }
 

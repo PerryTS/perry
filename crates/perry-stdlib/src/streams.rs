@@ -353,6 +353,7 @@ unsafe fn settle_stream_action_promise(promise: *mut Promise, actions: &[*mut Pr
 }
 
 mod byob;
+mod byte_transfer;
 mod state;
 #[cfg(test)]
 pub(crate) use state::stream_registry_presence_for_test;
