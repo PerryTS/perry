@@ -96,6 +96,8 @@ pub(crate) mod proto_constants;
 pub(crate) mod quiet;
 pub use layout_desc::array_families::assign_birth_layouts;
 pub use layout_families::ProgramLayouts;
+#[cfg(test)]
+mod app_identity_tests;
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod effect_discipline_tests;
 pub mod linker;
@@ -346,6 +348,22 @@ pub fn iter_native_method_signatures() -> impl Iterator<Item = NativeMethodRef> 
 /// Not part of any codegen contract; nothing in the compile pipeline calls it.
 pub fn module_has_ptr_shape_barrier(hir: &perry_hir::Module) -> bool {
     collectors::collect_module_dispatch_facts(hir).has_shape_barrier_sites()
+}
+
+/// Whether `hir` may call a builtin that bakes `AppMetadata`'s version, build
+/// number or bundle id into the module's object (`lower_call/extern_func.rs`,
+/// `native_ui_widgets_branch.rs`). Matches by name alone, so it over-reports.
+pub fn module_reads_app_identity(hir: &perry_hir::Module) -> bool {
+    const NAMES: [&str; 3] = ["getAppVersion", "getAppBuildNumber", "getBundleId"];
+    let mut reads = false;
+    perry_hir::for_each_module_expr(hir, &mut |e| match e {
+        perry_hir::Expr::ExternFuncRef { name, .. }
+        | perry_hir::Expr::NativeMethodCall { method: name, .. } => {
+            reads |= NAMES.contains(&name.as_str());
+        }
+        _ => {}
+    });
+    reads
 }
 
 /// #7170 R2 whole-program pre-pass: exported native function name -> fresh

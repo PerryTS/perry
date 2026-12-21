@@ -279,6 +279,21 @@ fn section_hash(bytes: &[u8]) -> u64 {
     h
 }
 
+/// A non-entry module that calls no app-identity builtin keeps the default
+/// identity, so its cache key does not follow the entry's output name (#17458).
+pub fn drop_unread_app_identity(opts: &mut perry_codegen::CompileOptions, hir: &perry_hir::Module) {
+    if opts.is_entry_module || perry_codegen::module_reads_app_identity(hir) {
+        return;
+    }
+    let d = perry_codegen::AppMetadata::default();
+    let app = &mut opts.app_metadata;
+    app.version = d.version;
+    app.build_number = d.build_number;
+    app.bundle_id = d.bundle_id;
+    app.app_group = d.app_group;
+    app.update_config = d.update_config;
+}
+
 pub fn compute_object_cache_key(
     opts: &perry_codegen::CompileOptions,
     hir_hash: u64,
