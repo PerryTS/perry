@@ -486,8 +486,8 @@ impl BundleFunctionNames<'_> {
             .max_by_key(|(code, _)| *code)
     }
     /// Whether the permanent record at `code` is a function object's own info
-    /// (it has a `.length`): a boxed entry, not a body-only frame record.
-    pub(crate) fn is_boxed_entry(&self, code: usize) -> bool {
+    /// (it has a `.length`), not a body-only frame record.
+    pub(crate) fn is_callable_record(&self, code: usize) -> bool {
         let images = self.0.iter().filter_map(|image| match image {
             ImageRecords::Image(bounds) => Some(*bounds),
             ImageRecords::Copied(_) => None,

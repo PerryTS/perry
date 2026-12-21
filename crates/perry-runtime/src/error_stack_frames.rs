@@ -890,7 +890,8 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
         let mut rendered = 0usize;
         // The frame just below this one, when it resolved: a boxed entry
         // whose body never returns cannot tail-call it, and its frame would
-        // name the function a second time.
+        // name the function a second time. Only a body-only record below a
+        // callable one is that pair; two same-named callables are two frames.
         let mut inner: Option<(usize, &[u8])> = None;
         for pc in &pcs {
             if rendered >= limit {
@@ -949,9 +950,12 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
                 continue;
             }
             inner = Some((start, name.as_bytes()));
-            if below.is_some_and(|(s, n)| s != start && n == name.as_bytes())
-                && names.is_boxed_entry(start)
-            {
+            if below.is_some_and(|(s, n)| {
+                s != start
+                    && n == name.as_bytes()
+                    && names.is_callable_record(start)
+                    && !names.is_callable_record(s)
+            }) {
                 continue;
             }
             if rendered > 0 {
