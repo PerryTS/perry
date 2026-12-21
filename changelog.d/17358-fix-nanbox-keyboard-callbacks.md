@@ -1,0 +1,1 @@
+perry/ui: keyboard callbacks now dispatch correctly when their closures are NaN-boxed values. Key-down and key-up dispatch distinguish the exact unset callback sentinel from valid boxed closures and preserve focused-widget and app-level fallback behavior.
