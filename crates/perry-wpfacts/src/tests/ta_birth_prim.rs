@@ -46,6 +46,11 @@ function emitAll(sink: Sink | Counter): void { emit(sink, 3); }
 emitAll(new Sink());
 function only(x: any): void { x[2] = 1; }
 try { emitAll(new Counter()); only(undefined); } catch (e) { console.log("threw"); }
+function emitV(sink: any, v: number): void { const bytes = sink.bytes; bytes[3] = v; }
+class VSink { bytes: any; constructor() { this.bytes = new Uint8Array(8).subarray(2); } }
+function emitAllV(sink: VSink | Counter): void { emitV(sink, 4); }
+emitAllV(new VSink());
+try { emitAllV(new Counter()); } catch (e) { console.log("threw"); }
 console.log(un.length, nu.length, bo.length, st.length, mi.length, ex.length, bf.length,
   cp.length, vo.length, ab.length, ua.length, ub.length, tp.length, w.buf.length);
 "#;
@@ -131,6 +136,14 @@ fn a_nullish_only_copy_adds_the_bit() {
     let s = solve(None);
     assert_eq!(s.site("bytes[1] = v"), "kind=1 nullish");
     assert_eq!(s.site("x[2]"), "refused=receiver:nullish-only");
+}
+
+/// R-TA-SITE-NULLISH-VIEW: the same with a view. The copy whose receiver is
+/// `undefined` alone (another inlined copy of the site) adds the bit to the
+/// view the other copy holds.
+#[test]
+fn a_nullish_only_copy_adds_the_bit_to_a_view() {
+    assert_eq!(solve(None).site("bytes[3] = v"), "kind=1 view nullish");
 }
 
 #[test]
