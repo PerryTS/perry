@@ -215,6 +215,33 @@ fn literal_proof_rejects_duplicates_and_rebindable_rest_bodies() {
     assert!(literal_final("p", &[("m".into(), rest)], 0).is_none());
 }
 
+/// I32 at rest: a class whose birth rep has an I32 lane keeps its birth
+/// shape, so it has no ConstFn final. Such a final would carry a `11` lane
+/// without a body, which the seed unit reads as a ConstFn lane.
+#[test]
+fn literal_with_an_i32_lane_has_no_constfn_final() {
+    let props = [
+        ("bias".to_string(), Expr::Integer(40)),
+        ("ordinary".to_string(), closure(1, false)),
+        ("make".to_string(), closure(2, false)),
+    ];
+    let plain = literal_final("p", &props, 0).unwrap();
+    assert_eq!(crate::expr::rest_fields::lanes_of_rep(plain.rep), 0b110);
+    assert_eq!(
+        plain.constfn.iter().map(|b| b.slot).collect::<Vec<_>>(),
+        [1, 2],
+        "without lanes every `11` lane has its body"
+    );
+    let laned = crate::expr::rest_fields::with_lanes(0, 1);
+    assert!(literal_final("p", &props, laned).is_none());
+    // A lane past the closures declines the same way.
+    let tail = [
+        ("m".to_string(), closure(1, false)),
+        ("n".to_string(), Expr::Integer(1)),
+    ];
+    assert!(literal_final("p", &tail, crate::expr::rest_fields::with_lanes(0, 0b10)).is_none());
+}
+
 #[cfg(feature = "llvm-inprocess")]
 #[test]
 fn final_key_bytes_survive_llvm_decoding_and_codegen_unit_splitting() {
