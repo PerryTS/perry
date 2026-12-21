@@ -694,9 +694,22 @@ impl Model {
             }
             return;
         }
-        let TokKind::BuiltinFn(Native::Member { .. }) = self.toks[f as usize] else {
+        let TokKind::BuiltinFn(Native::Member { identity, holder }) = self.toks[f as usize] else {
             return;
         };
+        // A generator's protocol member on a primitive `this`
+        // (`next.call(undefined)`, `.call(null)`, `.call(1)`): no generator,
+        // the brand check fails (`builtins::protocol_call_undefined_this`).
+        // A wrapper's closure steps its holder whatever `this` (`call_tok`).
+        if prim != 0 && holder.is_none() && builtins::is_protocol_identity(identity) {
+            if self.bind_done.insert((call, f, u32::MAX - 8)) {
+                self.diagnostic_callee(call, f);
+                self.with_native(call, |m, call| {
+                    builtins::protocol_call_undefined_this(m, identity, call)
+                });
+            }
+            return;
+        }
         let Some((fam, what, name)) = builtins::native_model(self, f) else {
             return;
         };
