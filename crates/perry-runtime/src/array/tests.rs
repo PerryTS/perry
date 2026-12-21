@@ -193,6 +193,34 @@ fn test_array_sparse_max_valid_index_boundary() {
     );
 }
 
+/// #17251: an extending write just past a length that has no dense backing
+/// (a sparse element, or a bare `length` store) stays sparse; growing the dense
+/// store to that length throws past `ARRAY_MAX_CAPACITY` and, below it, would
+/// cover the sparse element that dense reads never look up.
+#[test]
+fn test_array_extend_past_unbacked_length_stays_sparse() {
+    let mut arr = js_array_alloc(0);
+    arr = js_array_set_f64_extend(arr, 2_147_483_647, 5.0);
+    arr = js_array_set_f64_extend(arr, 2_147_483_649, 7.0);
+    assert_eq!(js_array_length(arr), 2_147_483_650);
+    assert_eq!(js_array_get_f64(arr, 2_147_483_647), 5.0);
+    assert_eq!(js_array_get_f64(arr, 2_147_483_649), 7.0);
+
+    let mut arr = js_array_alloc(0);
+    arr = js_array_set_f64_extend(arr, 3_000_000, 5.0);
+    arr = js_array_set_f64_extend(arr, 3_000_001, 7.0);
+    assert_eq!(js_array_length(arr), 3_000_002);
+    assert!(unsafe { (*arr).capacity } < 3_000_000);
+    assert_eq!(js_array_get_f64(arr, 3_000_000), 5.0);
+    assert_eq!(js_array_get_f64(arr, 3_000_001), 7.0);
+
+    let arr = js_array_alloc(0);
+    js_array_set_length(arr, 2_147_483_648.0);
+    let arr = js_array_set_f64_extend(arr, 2_147_483_648, 9.0);
+    assert_eq!(js_array_length(arr), 2_147_483_649);
+    assert_eq!(js_array_get_f64(arr, 2_147_483_648), 9.0);
+}
+
 /// Sequential growth (gap 0) must stay on the dense backing store past
 /// MAX_DENSE_ARRAY_GROW_LENGTH — routing it to string-keyed sparse properties
 /// is quadratic and hung the 10M-element 03_array_write benchmark for 6 hours
