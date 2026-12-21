@@ -1,0 +1,1 @@
+- Typed-array stores whose key is read from a sealed in-bounds view, or passed as a Number by every direct call, keep their specialized code (follow-up to #17363).
