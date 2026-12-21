@@ -15,7 +15,7 @@
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I1, I32, I64};
+use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
 
 /// The operands of `e` whose zero sign the operation observes.
 fn observed(e: &Expr) -> Vec<&Expr> {
@@ -248,6 +248,13 @@ pub(crate) fn absorb_ops(ctx: &mut FnCtx<'_>, left: &Expr, right: &Expr, l: &str
 /// flagged `+`/`-`/`*` from the operands' int32 words `l` and `r`; the
 /// claim is tested on their doubles (`absorb`).
 pub(crate) fn absorb_i32(ctx: &mut FnCtx<'_>, e: &Expr, l: &str, r: &str) {
+    absorb_int(ctx, e, I32, l, r);
+}
+
+/// [`absorb_i32`] for operands that are integers of type `ty`: the exact
+/// chain (`expr::i32_fast_path::exact`) computes in `i32` or in `i64`. Its
+/// operands are below 2^53, so their doubles are exact.
+pub(crate) fn absorb_int(ctx: &mut FnCtx<'_>, e: &Expr, ty: LlvmType, l: &str, r: &str) {
     if !super::enabled() || ctx.wpfacts.zero_absorbs.is_empty() {
         return;
     }
@@ -257,8 +264,8 @@ pub(crate) fn absorb_i32(ctx: &mut FnCtx<'_>, e: &Expr, l: &str, r: &str) {
     let Some(&mask) = ctx.wpfacts.zero_absorbs.get(&key) else {
         return;
     };
-    let lf = ctx.block().sitofp(I32, l, DOUBLE);
-    let rf = ctx.block().sitofp(I32, r, DOUBLE);
+    let lf = ctx.block().sitofp(ty, l, DOUBLE);
+    let rf = ctx.block().sitofp(ty, r, DOUBLE);
     emit_absorb(ctx, key, mask, &lf, &rf);
 }
 
