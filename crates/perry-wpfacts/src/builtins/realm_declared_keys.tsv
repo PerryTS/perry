@@ -5602,7 +5602,12 @@ native	node:https	createServer	node:https.createServer
 native	node:https	get	node:https.get
 native	node:https	request	node:https.request
 native	node:https.Agent.prototype	constructor	node:https.Agent
+native	node:https.Server.prototype	@@asyncDispose	node:https.Server.prototype["@@asyncDispose"]
+native	node:https.Server.prototype	close	node:https.Server.prototype.close
+native	node:https.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
+native	node:https.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
 native	node:https.Server.prototype	constructor	node:https.Server
+native	node:https.Server.prototype	setTimeout	node:http.Server.prototype.setTimeout
 native	node:https.default	Agent	node:https.Agent
 native	node:https.default	Server	node:https.Server
 native	node:https.default	__defineGetter__	Object.prototype.__defineGetter__
@@ -9450,6 +9455,7 @@ native	node:tls	getCiphers	node:tls.getCiphers
 native	node:tls	setDefaultCACertificates	node:tls.setDefaultCACertificates
 native	node:tls.SecureContext.prototype	constructor	node:tls.SecureContext
 native	node:tls.Server.prototype	constructor	node:tls.Server
+native	node:tls.Server.prototype	setTicketKeys	node:tls.Server.prototype.setTicketKeys
 native	node:tls.TLSSocket.prototype	constructor	node:tls.TLSSocket
 native	node:tls.TLSSocket.prototype	getPeerX509Certificate	node:tls.TLSSocket.prototype.getPeerX509Certificate
 native	node:tls.TLSSocket.prototype	getSharedSigalgs	node:tls.TLSSocket.prototype.getSharedSigalgs
