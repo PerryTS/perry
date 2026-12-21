@@ -68,7 +68,14 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ),
     (
         "buffer",
-        &["atob", "btoa", "isAscii", "isUtf8", "resolveObjectURL"],
+        &[
+            "atob",
+            "btoa",
+            "isAscii",
+            "isUtf8",
+            "resolveObjectURL",
+            "transcode",
+        ],
     ),
     (
         "buffer.Buffer",
