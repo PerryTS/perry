@@ -1742,11 +1742,21 @@ pub(crate) fn bind_lowered_value_to_local(
         // (e.g. xorshift state `s = ... >>> 0` where double > INT32_MAX).
         if let Some(i32_slot) = ctx.i32_counter_slots.get(&id).cloned() {
             // INTSUM1: the exact i64 a `sitofp` double was made from.
-            let v_i64 = match super::exact_sum::source_of(ctx, v) {
-                Some(k) => k,
-                None => ctx.block().fptosi(DOUBLE, v, crate::types::I64),
+            let v_i32 = if let Some(k) = super::exact_sum::source_of(ctx, v) {
+                ctx.block().trunc(crate::types::I64, &k, I32)
+            } else if ctx.native_facts.int_valued_ta_locals().contains(&id)
+                && !super::is_known_i32_range(ctx, value)
+            {
+                // A write of such a local may be an out-of-bounds element
+                // read (`undefined`), whose `fptosi` is poison: the slot takes
+                // ToInt32 of it, as the declaration's store does
+                // (`stmt::let_stmt`). A declaration lowered again in a loop
+                // copy (`stmt::loops::nopoll_clone`) arrives here.
+                ctx.toint32_wrap(v)
+            } else {
+                let v_i64 = ctx.block().fptosi(DOUBLE, v, crate::types::I64);
+                ctx.block().trunc(crate::types::I64, &v_i64, I32)
             };
-            let v_i32 = ctx.block().trunc(crate::types::I64, &v_i64, I32);
             ctx.block().store(I32, &v_i32, &i32_slot);
         }
     } else if let Some(global_name) = ctx.module_globals.get(&id).cloned() {

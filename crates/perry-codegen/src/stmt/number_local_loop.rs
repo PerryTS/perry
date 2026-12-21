@@ -802,6 +802,8 @@ pub(super) fn lower(
         let proof = ctx.snapshot_guarded_proof(&id);
         primitive_results.push((id, shadow, proof));
     }
+    let preheader = ctx.current_block;
+    let clone_start = ctx.func.num_blocks();
     let fast = super::loops::lower_for_after_init_with_i32_bound(
         ctx,
         init,
@@ -811,7 +813,7 @@ pub(super) fn lower(
         "for.number_locals_fast",
         int_bound,
     );
-    if fast.is_ok() && !ctx.block().is_terminated() {
+    let write_back = |ctx: &mut FnCtx<'_>| {
         if let Some(active) = &int_active {
             active.sync(ctx);
         }
@@ -821,6 +823,13 @@ pub(super) fn lower(
             let value = ctx.block().load(crate::types::DOUBLE, alloca);
             ctx.block().store(crate::types::DOUBLE, &value, real_slot);
         }
+    };
+    if fast.is_ok() {
+        if !ctx.block().is_terminated() {
+            write_back(ctx);
+        }
+        // Inside a call-free loop copy the clone also leaves in the middle.
+        super::loops::note_private_clone(ctx, preheader, clone_start, write_back);
     }
     for (id, _, _) in &redirected {
         ctx.numeric_accumulator_f64_slots.remove(id);

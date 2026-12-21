@@ -127,7 +127,10 @@ fn a_bisection_runs_in_a_call_free_copy_behind_its_entry_test() {
     // The entry test: both bounds are exact non-negative int32s.
     let test = block(f, block_labels(f, "nopoll.fast")[0]);
     assert!(
-        test.iter().filter(|l| l.contains("fcmp oeq double")).count() == 2
+        test.iter()
+            .filter(|l| l.contains("fcmp oeq double"))
+            .count()
+            == 2
             && test.iter().filter(|l| l.contains("icmp sge i32")).count() == 2,
         "lo and hi are tested at entry:\n{}",
         test.join("\n")
@@ -233,7 +236,11 @@ fn two_i32_slots_compare_as_i32() {
 
 #[test]
 fn i32_slot_compare_off_switch() {
-    rerun_with("two_i32_slots_compare_as_i32", "PERRY_I32_SLOT_COMPARE", "0");
+    rerun_with(
+        "two_i32_slots_compare_as_i32",
+        "PERRY_I32_SLOT_COMPARE",
+        "0",
+    );
 }
 
 const IF_CMP: &str = r#"
@@ -308,4 +315,94 @@ fn nopoll_declared_off_switch() {
         "PERRY_NOPOLL_DECLARED",
         "0",
     );
+}
+
+/// R-NOPOLL-PRIVATE: a tier inside the call-free copy that holds `h` in
+/// private storage (`number_local_loop`) leaves for the ordinary loop only
+/// through the block that writes `h` back; leaving directly resumed the loop
+/// with the value `h` had at entry.
+#[test]
+fn a_private_clone_leaves_the_copy_through_its_write_back() {
+    let ir = ir(r#"
+export function hash(u: Uint8Array, n: number, z: any, key: any): any {
+  let h: any = z;
+  for (let i = 0; i < n; i++) h = (u[i] > 5 && u[i] == key) ? (h ^ 1) : (h + 3);
+  return h;
+}
+"#);
+    let f = func(&ir, "hash");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    let leaves = block_labels(f, "nopoll.leave");
+    assert_eq!(leaves.len(), 1, "one write-back block:\n{f}");
+    let leave = block(f, leaves[0]);
+    let generic = block_labels(f, "nopoll.generic")[0];
+    assert!(
+        leave.iter().any(|l| l.trim().starts_with("store "))
+            && leave
+                .last()
+                .is_some_and(|l| l.contains(&format!("br label %{generic}"))),
+        "it writes the private value back, then enters the ordinary loop:\n{}",
+        leave.join("\n")
+    );
+    // The copy's clone: its blocks lie between its loop head and the head of
+    // the plain loop lowered beside it, which reads the ordinary slots.
+    let index = |label: &str| -> usize { label.rsplit('.').next().unwrap().parse().unwrap() };
+    let last = |prefix: &str| index(block_labels(f, prefix).last().unwrap());
+    let clone = last("for.number_locals_fast.cond")..last("for.number_locals_slow.cond");
+    let edges_into = |target: &str| -> usize {
+        f.lines()
+            .filter_map(|l| l.strip_suffix(':'))
+            .filter(|l| *l != "entry.0" && clone.contains(&index(l)))
+            .filter(|l| {
+                block(f, l).iter().any(|i| {
+                    i.split("label %")
+                        .skip(1)
+                        .any(|t| t == target || t.starts_with(&format!("{target},")))
+                })
+            })
+            .count()
+    };
+    assert!(
+        edges_into(leaves[0]) > 0,
+        "the clone leaves through it:\n{f}"
+    );
+    assert_eq!(
+        edges_into(generic) - usize::from(clone.contains(&index(leaves[0]))),
+        0,
+        "no other block of the clone enters the ordinary loop:\n{f}"
+    );
+}
+
+/// A `const b = u[i]` lowered again in the copy stores its int32 shadow as an
+/// assignment does. The read may be `undefined`, whose `fptosi` is poison:
+/// the shadow takes ToInt32 of it.
+#[test]
+fn an_element_shadow_is_not_an_unguarded_conversion_of_undefined() {
+    let ir = ir(r#"
+export function mix(u: Uint8Array, n: number, z: any): any {
+  let h: any = z;
+  for (let i = 0; i < n; i++) { const b = u[i]; h = (h ^ b) + 1; }
+  return h;
+}
+"#);
+    let f = func(&ir, "mix");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    let mut maybe_undefined = 0;
+    for label in f.lines().filter_map(|l| l.strip_suffix(':')) {
+        let b = block(f, label);
+        for phi in b
+            .iter()
+            .filter(|l| l.contains("phi double") && l.contains("0x7FFC000000000001"))
+        {
+            maybe_undefined += 1;
+            let value = phi.trim().split(' ').next().unwrap();
+            assert!(
+                !b.iter()
+                    .any(|l| l.contains(&format!("fptosi double {value} to"))),
+                "{label} converts a value that may be undefined:\n{}",
+                b.join("\n")
+            );
+        }
+    }
+    assert!(maybe_undefined > 0, "the read's miss is a value here:\n{f}");
 }

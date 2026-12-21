@@ -1329,6 +1329,7 @@ pub(super) fn compile_module_entry(
             nopoll_typed: Default::default(),
             branch_test: None,
             nopoll_stride: None,
+            nopoll_private: None,
             ta_held: Default::default(),
             ta_hold_regions: Vec::new(),
             ta_int_cmp_off: false,

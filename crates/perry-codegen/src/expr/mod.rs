@@ -1481,6 +1481,9 @@ pub(crate) struct FnCtx<'a> {
     /// lowered, its stride counter slot, the generic copy's label, and the
     /// blocks that count it down (`safepoint::emit_stride_test`).
     pub nopoll_stride: Option<(String, String, Vec<usize>)>,
+    /// R-NOPOLL-PRIVATE: while a loop's call-free copy is lowered, where it
+    /// leaves to and the inner clones that hold locals in private storage.
+    pub nopoll_private: Option<crate::stmt::NopollPrivate>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
     /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
