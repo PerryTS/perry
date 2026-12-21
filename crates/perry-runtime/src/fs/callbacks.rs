@@ -463,8 +463,13 @@ pub extern "C" fn js_fs_statfs_callback(path_value: f64, arg1: f64, arg2: f64) -
 pub extern "C" fn js_fs_opendir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
+    let options = if extract_closure_ptr(arg1).is_null() {
+        arg1
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
+    };
     let cb = callback_or_arg2_named("callback", arg1, arg2);
-    let dir = match js_fs_opendir_value_with_path(path_value) {
+    let dir = match js_fs_opendir_value_with_path(path_value, options) {
         Ok(dir) => dir,
         Err(err) => {
             unsafe { call_cb_err1(cb, err.value()) };

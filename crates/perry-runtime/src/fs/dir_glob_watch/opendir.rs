@@ -11,36 +11,35 @@ use super::*;
 
 use crate::agent_state::fs;
 
-/// `fs.opendirSync(path)` — codegen emits a direct call to the unmangled
+/// `fs.opendirSync(path[, options])` — codegen emits a direct call to the unmangled
 /// `js_fs_opendir_sync` symbol (runtime_decls/strings.rs). Without `#[unsafe(no_mangle)]`
 /// the symbol is Rust-mangled and the linker can't resolve it, so any program
 /// using `opendirSync` failed with `Undefined symbols: _js_fs_opendir_sync`
 /// (#4003-sibling found via #3964). The async/promises Dir paths reach the
-/// shared `js_fs_opendir_value` helper directly, which is why only the sync
+/// shared `js_fs_opendir_value_with_path` helper directly, which is why only the sync
 /// entry point was affected.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_fs_opendir_sync(path_value: f64) -> f64 {
-    match js_fs_opendir_value(path_value) {
+pub extern "C" fn js_fs_opendir_sync(path_value: f64, options_value: f64) -> f64 {
+    match js_fs_opendir_value_inner(path_value, options_value, false) {
         Ok(dir) => dir,
         Err(err) => crate::exception::throw_core(err),
     }
 }
 
-pub(crate) fn js_fs_opendir_value(path_value: f64) -> Result<f64, crate::error::CoreError> {
-    js_fs_opendir_value_inner(path_value, false)
-}
-
 pub(crate) fn js_fs_opendir_value_with_path(
     path_value: f64,
+    options_value: f64,
 ) -> Result<f64, crate::error::CoreError> {
-    js_fs_opendir_value_inner(path_value, true)
+    js_fs_opendir_value_inner(path_value, options_value, true)
 }
 
 fn js_fs_opendir_value_inner(
     path_value: f64,
+    options_value: f64,
     include_path: bool,
 ) -> Result<f64, crate::error::CoreError> {
     validate::validate_path("path", path_value);
+    let encoding_buffer = readdir_encoding_buffer(options_value);
     unsafe {
         let path = match decode_path_value(path_value) {
             Some(path) => path,
@@ -57,17 +56,19 @@ fn js_fs_opendir_value_inner(
             }
         };
         let mut entries = Vec::new();
-        let mut items: Vec<(String, std::fs::FileType)> = Vec::new();
+        let mut items: Vec<(Vec<u8>, std::fs::FileType)> = Vec::new();
         for entry in read_dir.flatten() {
             if let Ok(ft) = entry.file_type() {
-                items.push((entry.file_name().to_string_lossy().into_owned(), ft));
+                items.push((entry.file_name().as_encoded_bytes().to_vec(), ft));
             }
         }
         crate::cold_sort::sort_by(&mut items, |a, b| a.0.cmp(&b.0));
         for (name, ft) in items {
             entries.push(build_dirent_object(
                 &name,
-                &path,
+                encoding_buffer,
+                path.as_bytes(),
+                false,
                 DirentKind::from_file_type(&ft),
             ));
         }
