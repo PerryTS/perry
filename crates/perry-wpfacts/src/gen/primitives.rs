@@ -216,7 +216,10 @@ impl<'a> Gen<'a> {
         for o in operands {
             // `Math.abs` of `-0` is `0`; `sign`, `min` and `max` observe the
             // sign (`zero_sign`): their operands keep the default.
-            let v = if op == crate::model::RangeOp::Abs {
+            // The negative control `zerosign` drops the seed of `min`/`max`.
+            let unseeded = self.m.zero_sign_sabotage
+                && matches!(op, crate::model::RangeOp::Min | crate::model::RangeOp::Max);
+            let v = if op == crate::model::RangeOp::Abs || unseeded {
                 self.expr_zs(fx, o)
             } else {
                 self.expr(fx, o)

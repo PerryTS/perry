@@ -2186,8 +2186,8 @@ pub struct Model {
     /// −0 tolerance: spread argument arrays of calls whose callee observes
     /// its arguments: every element of every token they hold is observed.
     pub zs_spread: Vec<NodeId>,
-    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign`): a division's
-    /// operands are no sign-observing uses, a wrong classification the
+    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign`): the
+    /// operands of a division and of `Math.min`/`max` are no sign-observing uses, a wrong classification the
     /// sign witness must catch.
     pub zero_sign_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign-top`): an integer

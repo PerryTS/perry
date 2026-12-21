@@ -8,7 +8,7 @@
 //! Such a read, when it runs, is a false proof: the witness exits 86. With
 //! a sound analysis this code is never emitted (the operation is a
 //! zero-sign seed of the local); the negative control `zerosign` drops the
-//! division's seed and must be caught here. The read may sit below
+//! seeds of a division and of `Math.min`/`max` and must be caught here. The read may sit below
 //! operations that carry the sign of a zero to their value (`x * 0.5`,
 //! `-x`, `Math.floor(x)`, `sign_carriers`); the negative control
 //! `zerosign-top` lets a ⊤ product absorb the sign and must be caught here.
