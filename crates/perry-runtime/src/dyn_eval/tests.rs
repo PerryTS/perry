@@ -1221,11 +1221,85 @@ fn class_expression_extends_builtin_constructor() {
 fn class_expression_extends_function_inherits_methods() {
     let f = dyn_fn(&[r#"
         function B(v) { this.v = v; }
-        B.prototype = { get: function () { return this.v; } };
+        B.prototype.get = function () { return this.v; };
         var D = class extends B { twice() { return this.get() * 2; } };
         return new D(21).twice();
     "#]);
     assert_eq!(as_num(call(f, &[])), 42.0);
+}
+
+#[test]
+fn interpreted_function_has_default_prototype() {
+    let f = dyn_fn(&[r#"
+        function B() {}
+        B.prototype.get = function () { return 7; };
+        return new B().get() + " " + (B.prototype.constructor === B);
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "7 true");
+}
+
+#[test]
+fn class_heritage_sees_its_own_name_uninitialized() {
+    let f = dyn_fn(&["function C() {} return class C extends C {};"]);
+    let err = catch_throw(|| call(f, &[])).expect_err("the class name is in its TDZ");
+    assert_eq!(
+        error_message(err),
+        "Cannot access 'C' before initialization"
+    );
+}
+
+#[test]
+fn class_members_are_defined_not_assigned_through_the_parent() {
+    let f = dyn_fn(&[r#"
+        var hit = 0;
+        function B() {}
+        Object.defineProperty(B.prototype, "m", { value: function () { return 1; }, writable: false });
+        Object.defineProperty(B, "s", { set: function (v) { hit++; } });
+        var D = class extends B { m() { return 2; } static s() { return 3; } };
+        return [new D().m(), D.s(), hit,
+                Object.getOwnPropertyDescriptor(D.prototype, "m").enumerable].join();
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "2,3,0,false");
+}
+
+#[test]
+fn derived_class_construct_reads_new_target_prototype_once() {
+    let f = dyn_fn(&[r#"
+        var reads = 0;
+        function B() { this.v = 1; }
+        var D = class extends B {};
+        var NT = new Proxy(function () {}, {
+            get: function (t, k) { if (k === "prototype") reads++; return t[k]; }
+        });
+        var o = Reflect.construct(D, [], NT);
+        return reads + " " + o.v;
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "1 1");
+}
+
+#[test]
+fn derived_class_constructs_its_current_parent() {
+    let f = dyn_fn(&[r#"
+        function B() { this.v = "B"; }
+        function O() { this.v = "O"; }
+        var D = class extends B {};
+        Object.setPrototypeOf(D, O);
+        return new D().v;
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "O");
+    let f = dyn_fn(&[r#"
+        function B() {}
+        var D = class D extends B {};
+        Object.setPrototypeOf(D, {});
+        return new D();
+    "#]);
+    let err = catch_throw(|| call(f, &[])).expect_err("a non-constructor parent must throw");
+    let message = error_message(err);
+    assert!(
+        message.starts_with("Super constructor ")
+            && message.ends_with(" of D is not a constructor"),
+        "unexpected message: {message}"
+    );
 }
 
 #[test]
