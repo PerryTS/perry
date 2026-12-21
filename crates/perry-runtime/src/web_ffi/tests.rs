@@ -441,12 +441,15 @@ fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
         let obj = value::js_nanbox_get_pointer(f64::from_bits(bits)) as *mut crate::ObjectHeader;
         crate::object::shapes::object_shape_stamp(obj).0
     };
-    // The first birth records the shape and the later ones are born in it; marking
-    // each one an exotic read receiver then moves all of them to one other shape.
+    // The first birth records its birth shape and the shape its exotic mark reaches;
+    // the later ones are born marked, in the second.
     let first = shape(objects[0].get_nanbox_u64());
     assert_ne!(PAGE_BIRTH.with(Cell::get) >> 32, 0);
+    assert_eq!(PAGE_BIRTH.with(Cell::get) as u32, first);
     for object in &objects {
         assert_eq!(shape(object.get_nanbox_u64()), first);
+        let obj = value::js_nanbox_get_pointer(object.get_nanbox_f64()) as usize;
+        assert!(unsafe { crate::object::proto_validity::object_is_exotic_read_receiver(obj) });
     }
     gc::js_gc_collect();
     let ids: Vec<u32> = objects

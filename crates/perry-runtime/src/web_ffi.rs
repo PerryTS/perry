@@ -215,14 +215,10 @@ pub extern "C" fn perry_web_ffi_page_new() -> u64 {
         return crate::value::TAG_UNDEFINED;
     };
     let scope = RuntimeHandleScope::new();
-    let object = native_payload::alloc_memo(&PAGE_OBJECT, id, PAGE_OBJECT_BYTES, &PAGE_BIRTH);
+    // Exotic: the page answers reads the object's shape cannot (`members::read`).
+    let object =
+        native_payload::alloc_memo_exotic_read(&PAGE_OBJECT, id, PAGE_OBJECT_BYTES, &PAGE_BIRTH);
     let object = scope.root_nanbox_f64(object);
-    // The page answers reads the object's shape cannot (`members::read`).
-    unsafe {
-        crate::object::proto_validity::mark_exotic_read_receiver(js_nanbox_get_pointer(
-            object.get_nanbox_f64(),
-        ) as usize)
-    };
     let weak = crate::weakref::js_weakref_new(object.get_nanbox_f64());
     let weak = js_nanbox_pointer(weak as i64);
     let stored = PAGES.with(|pages| pages.borrow_mut().live.insert(weak, u32::MAX));
