@@ -16,12 +16,16 @@
 //! - in the defining module ([`apply_local`]), the `module_tdz` reach rule:
 //!   top-level code before the marker, and function and class bodies whose
 //!   reach position is at or before it, except the class's own body. Exported
-//!   functions reach from the start only when the module is in an import cycle;
+//!   functions reach from the start only when the module is in an import cycle.
+//!   A read through a self-import checks the marker wherever it runs, the
+//!   class's own body included, and still reads the namespace
+//!   ([`guard_own_classes`]);
 //! - in an importer in the same import cycle ([`guard_imported`]), every read of
 //!   the imported class, by name or as a namespace member. The exporter exports
 //!   the binding ([`export_binding`]); its getter throws in the dead zone, and
 //!   the importer reads it before the access.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use crate::ir::*;
@@ -220,16 +224,69 @@ pub fn guard_imported(module: &mut Module, reads: &[(ImportedClassRead, String)]
     if reads.is_empty() {
         return;
     }
-    let guard = Imported { reads };
+    let temps = namespace_temps(module, reads);
+    rw_module(
+        module,
+        &Imported {
+            reads,
+            temps: &temps,
+            own: None,
+        },
+    );
+}
+
+/// Guards each read in `module` of its own class through a self-import,
+/// `(read, class)`, with a check of the class's marker.
+pub fn guard_own_classes(module: &mut Module, reads: &[(ImportedClassRead, String)]) {
+    if reads.is_empty() {
+        return;
+    }
+    let temps = namespace_temps(module, reads);
+    let ids: HashMap<String, LocalId> = markers(module)
+        .into_iter()
+        .map(|(_, id, class)| (class, id))
+        .collect();
+    rw_module(
+        module,
+        &Imported {
+            reads,
+            temps: &temps,
+            own: Some(&ids),
+        },
+    );
+}
+
+fn rw_module(module: &mut Module, g: &dyn Guard) {
     for stmt in &mut module.init {
-        rw_stmt(stmt, &guard);
+        rw_stmt(stmt, g);
     }
     for function in &mut module.functions {
-        rw_function(function, &guard);
+        rw_function(function, g);
     }
     for class in &mut module.classes {
-        rw_class(class, &guard);
+        rw_class(class, g);
     }
+}
+
+/// The temporaries an optional chain (`ns?.C`) binds a namespace `reads`
+/// names to, and the namespace.
+fn namespace_temps(
+    module: &mut Module,
+    reads: &[(ImportedClassRead, String)],
+) -> HashMap<LocalId, String> {
+    let namespaces: HashSet<&str> = reads
+        .iter()
+        .filter_map(|(read, _)| match read {
+            ImportedClassRead::Namespace { namespace, .. } => Some(namespace.as_str()),
+            ImportedClassRead::Binding(_) => None,
+        })
+        .collect();
+    let found = NamespaceTemps {
+        namespaces,
+        found: RefCell::new(HashMap::new()),
+    };
+    rw_module(module, &found);
+    found.found.into_inner()
 }
 
 /// Removes every start marker and every binding no check names.
@@ -269,6 +326,25 @@ trait Guard {
     fn check_for(&self, expr: &Expr) -> Option<Expr>;
 }
 
+/// Records the optional-chain temporaries bound to a namespace; rewrites nothing.
+struct NamespaceTemps<'a> {
+    namespaces: HashSet<&'a str>,
+    found: RefCell<HashMap<LocalId, String>>,
+}
+
+impl Guard for NamespaceTemps<'_> {
+    fn check_for(&self, expr: &Expr) -> Option<Expr> {
+        if let Expr::ScopedTemp { id, value, .. } = expr {
+            if let Expr::ExternFuncRef { name, .. } = value.as_ref() {
+                if self.namespaces.contains(name.as_str()) {
+                    self.found.borrow_mut().insert(*id, name.clone());
+                }
+            }
+        }
+        None
+    }
+}
+
 /// The class an expression reads by name.
 fn class_named(expr: &Expr) -> Option<&str> {
     match expr {
@@ -305,11 +381,17 @@ impl Guard for Local<'_> {
 
 struct Imported<'a> {
     reads: &'a [(ImportedClassRead, String)],
+    /// Optional-chain temporary -> the namespace it holds.
+    temps: &'a HashMap<LocalId, String>,
+    /// The reads name the module's own classes, by marker binding id: the
+    /// guard checks the marker, and the paired string is the class.
+    own: Option<&'a HashMap<String, LocalId>>,
 }
 
-impl Guard for Imported<'_> {
-    fn check_for(&self, expr: &Expr) -> Option<Expr> {
-        let binding = if let Some(name) = class_named(expr) {
+impl Imported<'_> {
+    /// What `reads` pairs with the read `expr`, if any.
+    fn read(&self, expr: &Expr) -> Option<&String> {
+        if let Some(name) = class_named(expr) {
             self.reads.iter().find_map(|(read, binding)| match read {
                 ImportedClassRead::Binding(local) if local == name => Some(binding),
                 _ => None,
@@ -318,8 +400,10 @@ impl Guard for Imported<'_> {
             object, property, ..
         } = expr
         {
-            let Expr::ExternFuncRef { name, .. } = object.as_ref() else {
-                return None;
+            let name = match object.as_ref() {
+                Expr::ExternFuncRef { name, .. } => name,
+                Expr::LocalGet(id) => self.temps.get(id)?,
+                _ => return None,
             };
             self.reads.iter().find_map(|(read, binding)| match read {
                 ImportedClassRead::Namespace { namespace, member }
@@ -331,9 +415,18 @@ impl Guard for Imported<'_> {
             })
         } else {
             None
-        }?;
+        }
+    }
+}
+
+impl Guard for Imported<'_> {
+    fn check_for(&self, expr: &Expr) -> Option<Expr> {
+        let read = self.read(expr)?;
+        if let Some(ids) = self.own {
+            return Some(tdz_check::check(*ids.get(read)?, read, 0));
+        }
         Some(Expr::ExternFuncRef {
-            name: binding.clone(),
+            name: read.clone(),
             param_types: Vec::new(),
             return_type: Type::Any,
         })
@@ -503,6 +596,16 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
     }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, g));
     if let Some(check) = g.check_for(expr) {
+        // The left operand runs before the class is read.
+        if let (Expr::InstanceOf { expr: left, ty, .. }, Some(id)) =
+            (&mut *expr, tdz_check::checked_binding(&check))
+        {
+            if !is_pure(left) {
+                let value = std::mem::replace(left.as_mut(), Expr::Undefined);
+                **left = tdz_check::check_then(id, ty, value, 0);
+                return;
+            }
+        }
         let access = std::mem::replace(expr, Expr::Undefined);
         *expr = Expr::Sequence(vec![check, access]);
     } else {
@@ -520,10 +623,12 @@ fn lift(expr: &mut Expr) {
         Expr::Call { callee, .. }
         | Expr::CallSpread { callee, .. }
         | Expr::NewDynamic { callee, .. } => callee.as_mut(),
+        // An impure left operand runs before the guard, which stays on the class.
         Expr::InstanceOf {
+            expr: left,
             ty_expr: Some(ty_expr),
             ..
-        } => ty_expr.as_mut(),
+        } if is_pure(left) => ty_expr.as_mut(),
         _ => return,
     };
     let Expr::Sequence(parts) = operand else {
@@ -537,6 +642,23 @@ fn lift(expr: &mut Expr) {
     *operand = inner;
     let access = std::mem::replace(expr, Expr::Undefined);
     *expr = Expr::Sequence(vec![guard, access]);
+}
+
+/// Evaluating `expr` has no effect, so it may move after a guard.
+fn is_pure(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::LocalGet(_)
+            | Expr::This
+            | Expr::Undefined
+            | Expr::Null
+            | Expr::Number(_)
+            | Expr::Integer(_)
+            | Expr::String(_)
+            | Expr::Bool(_)
+            | Expr::FuncRef(_)
+            | Expr::ClassRef(_)
+    )
 }
 
 #[cfg(test)]
