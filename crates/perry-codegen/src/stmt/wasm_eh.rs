@@ -70,30 +70,6 @@ pub(super) fn emit_dispatch(ctx: &mut FnCtx<'_>, exc: &str, normal: &str) -> EhS
     EhScope::handler(dispatch_label, None)
 }
 
-/// Preserve a pending throw through finally, whose nested catches replace TLS
-/// and whose allocations can relocate it. Native IR remains exactly unchanged.
-pub(super) fn root_pending(ctx: &mut FnCtx<'_>, value: &str) -> Option<String> {
-    if !ctx.target_triple.starts_with("wasm32") {
-        return None;
-    }
-    let index = ctx
-        .func
-        .reserve_shadow_slot()
-        .expect("wasm uses shadow roots");
-    let slot = ctx.func.alloca_entry(DOUBLE);
-    ctx.block().store(DOUBLE, value, &slot);
-    crate::expr::shadow_slot::emit_shadow_slot_bind_ptr(ctx, index, &slot);
-    Some(slot)
-}
-pub(super) fn reload_pending(ctx: &mut FnCtx<'_>, slot: Option<String>, value: String) -> String {
-    let Some(slot) = slot else {
-        return value;
-    };
-    let value = ctx.block().load(DOUBLE, &slot);
-    ctx.block().store(DOUBLE, "0.0", &slot);
-    value
-}
-
 #[cfg(all(test, feature = "target-wasi"))]
 mod tests {
     #[test]

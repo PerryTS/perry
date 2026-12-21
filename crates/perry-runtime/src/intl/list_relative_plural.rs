@@ -108,13 +108,17 @@ pub(crate) fn collect_string_list(value: f64) -> Vec<String> {
         return Vec::new();
     }
     // GetIterator(iterable): a non-iterable throws TypeError.
-    let iter = crate::symbol::js_get_iterator(value);
-    let next = crate::collection_iter::iterator_next_method(iter);
+    // The record is held across `next` and `return`, both user code.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let iter = scope.root_nanbox_f64(crate::symbol::js_get_iterator(value));
+    let next = scope.root_nanbox_f64(crate::collection_iter::iterator_next_method(
+        iter.get_nanbox_f64(),
+    ));
     let mut out = Vec::new();
-    while let Some(element) = iterator_next_value(iter, next) {
+    while let Some(element) = iterator_next_value(iter.get_nanbox_f64(), next.get_nanbox_f64()) {
         if !JSValue::from_bits(element.to_bits()).is_any_string() {
             // IteratorClose(iteratorRecord, error): run `return`, then throw.
-            iterator_close(iter);
+            iterator_close(iter.get_nanbox_f64());
             throw_type_error("Iterable yielded a non-string value for Intl.ListFormat");
         }
         out.push(string_from_string_value(element).unwrap_or_default());
