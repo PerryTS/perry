@@ -398,6 +398,9 @@ pub struct Gen<'a> {
     /// Negative control of rule AND-JOIN (`gen/narrow.rs`,
     /// `PERRY_FACTS_SABOTAGE=andjoin`): the right operand's side alone.
     pub and_join_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=g1true`): a failed
+    /// `x.f === true` is taken for a falsy `x.f`.
+    pub g1_sabotage: bool,
     /// The parameters of the body being walked that a sloppy mapped
     /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
     /// writes one at no write of it in the text (rule FOR-ASSIGN).
@@ -1123,6 +1126,7 @@ impl<'a> Gen<'a> {
             module_lets: Default::default(),
             cell_guard_sabotage: false,
             and_join_sabotage: false,
+            g1_sabotage: false,
             mapped_params: None,
             webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),

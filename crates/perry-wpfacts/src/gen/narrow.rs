@@ -130,7 +130,8 @@
 //! `f` may be anything but `true` (rule G1's `NOT_TRUE`). A local only one
 //! operand speaks of is told nothing.
 //! `PERRY_FACTS_SABOTAGE=andjoin` takes the right operand's side alone
-//! (the negative control).
+//! and `g1true` reads a failed `=== true` as a falsy read (the negative
+//! controls).
 //!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
@@ -1685,6 +1686,9 @@ pub(crate) struct Ctl {
     /// `PERRY_FACTS_SABOTAGE=andjoin`: rule AND-JOIN takes the right
     /// operand's side alone.
     join_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=g1true`: a failed `x.f === true` read as a
+    /// falsy `x.f`.
+    g1_falsy: bool,
 }
 
 impl Ctl {
@@ -1692,6 +1696,7 @@ impl Ctl {
         Ctl {
             arg_writes: true,
             join_sabotage: false,
+            g1_falsy: false,
         }
     }
 }
@@ -2060,6 +2065,10 @@ fn implied_w<'p>(
                 (false, false) => guard::NOT_FALSE,
                 (true, true) => guard::IS_TRUE,
                 (false, true) => guard::NOT_TRUE,
+            };
+            let test = match ctl.g1_falsy && test == guard::NOT_TRUE {
+                true => guard::FALSY,
+                false => test,
             };
             if let Some(id) = host_of(object, subst, depth) {
                 out.push(Implied::Present(
@@ -2623,6 +2632,7 @@ impl<'a> Gen<'a> {
         let ctl = Ctl {
             arg_writes: !self.arg_write_sabotage,
             join_sabotage: self.and_join_sabotage,
+            g1_falsy: self.g1_sabotage,
         };
         implied_w(
             cond,
