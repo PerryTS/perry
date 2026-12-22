@@ -2592,6 +2592,27 @@ impl<'a> super::Gen<'a> {
         n
     }
 
+    /// The value of `id`, read here as the read of web `web` the text makes
+    /// elsewhere (a loop head's `Object.keys(o)`): `Expr::LocalGet` walked
+    /// at a site of its own that is a use of that web. The negative control
+    /// `PERRY_FACTS_SABOTAGE=boundweb` makes it a use of none.
+    pub(crate) fn expr_in_web(
+        &mut self,
+        fx: &super::Fx,
+        id: u32,
+        web: Option<u32>,
+    ) -> crate::model::NodeId {
+        let read = Expr::LocalGet(id);
+        let site = Site::expr(&read);
+        let web = web.filter(|_| !self.bound_web_sabotage);
+        if let (Some(k), Some(f)) = (web, self.webs.as_mut().and_then(|c| c.stack.last_mut())) {
+            f.bw.site_web.insert((site, Role::Use), (id, Some(k)));
+        }
+        let n = self.expr(fx, &read);
+        self.webs_drop_use(site);
+        n
+    }
+
     /// The node a read of local `id` at `site` sees: a narrowing of its
     /// web (`Gen::narrowed_read`), else its web's node, else the local's
     /// node. The local's node is asked for only when the read sees it:

@@ -661,7 +661,7 @@ impl<'a> Gen<'a> {
         let done: Vec<_> = self.def_collect.drain(at..).collect();
         let done_webs: Vec<Option<u32>> = self.def_collect_web.drain(at..).collect();
         if let Stmt::If { condition, .. } = s {
-            for &(mi, id, f, start) in &done {
+            for (&(mi, id, f, start), &web) in done.iter().zip(&done_webs) {
                 if da_stmt(s, id, false) == Da::Assigns {
                     continue;
                 }
@@ -670,10 +670,9 @@ impl<'a> Gen<'a> {
                 };
                 let g = self.narrow_guard(fx, condition, positive);
                 let prev = std::mem::replace(&mut self.m.cur_fn, f);
-                let src = match self.narrowed_read(mi, id, None) {
-                    Some(n) => n,
-                    None => self.local(mi, id),
-                };
+                // Rule WEB: the value the other arm keeps reaches the reads
+                // the statement's writes reach, so it is of their web.
+                let src = self.web_read(mi, id, web);
                 self.m.edge(src, start);
                 self.m.cur_fn = prev;
                 self.narrow_pop(g);

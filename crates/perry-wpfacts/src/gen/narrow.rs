@@ -299,9 +299,15 @@ impl Narrow {
         (self.mi, self.id, self.f)
     }
 
-    /// The local still holds the value the test saw.
+    /// A read of the local in this narrowing's web (`web_of`) still yields
+    /// the value the test saw; a read of another web may not.
     pub(crate) fn unwritten(&self) -> bool {
         !self.written && !self.assigned && !self.dead
+    }
+
+    /// The web a read must be of for the narrowing to say anything of it.
+    pub(crate) fn web_of(&self) -> Option<u32> {
+        self.web
     }
 
     pub(crate) fn below_length_of(&self) -> Option<u32> {
@@ -597,7 +603,8 @@ impl<'a> Gen<'a> {
         }
         // Rule WEB: the counter's web at the test. Where FOR-ASSIGN built a
         // head (gated; simplified in WEB1 P4) the head stays the start.
-        let web = self.webs_read_in(mi, cond).get(&id).copied().flatten();
+        let webs = self.webs_read_in(mi, cond);
+        let web = webs.get(&id).copied().flatten();
         // One clip per comparison, chained: the reads see their meet.
         let mut start = if head != NO_NODE {
             head
@@ -612,7 +619,7 @@ impl<'a> Gen<'a> {
         for (kind, bound) in clips {
             below = below.or(below_length(kind, &bound));
             below_l = below_l.or(below_local(kind, &bound));
-            let b = self.bound_node(mi, bound);
+            let b = self.bound_node(mi, bound, &webs);
             let dst = self.tmp("narrow");
             self.zs_carrier(dst);
             self.m.edge(start, dst);
@@ -706,23 +713,55 @@ impl<'a> Gen<'a> {
     /// write reaches them (`narrowed_write`, `write_fns`), as a capture of
     /// the narrowed node.
     ///
-    /// `web`: the read's def-use web (rule WEB), `None` when the read sees
-    /// the local's node; only a narrowing of that same web applies to a
-    /// read of a web (`Narrow::web`).
+    /// `web`: the read's def-use web (rule WEB), `None` when the read is of
+    /// no one web with a node (a local no web splits, `this`, the global
+    /// object, an element id): only a narrowing of that very web, or for
+    /// `None` one of no web, applies (`Narrow::web`). A def of web `k` stays
+    /// out of a narrowing of web `j` (`narrowed_write_web`), so after
+    /// `if (d > 20) return; use(d); d = 1000` the narrowing `d <= 20` is
+    /// still on the stack, unwritten, and holds of no later read of `d`.
     pub(crate) fn narrowed_read(&mut self, mi: u32, id: u32, web: Option<u32>) -> Option<NodeId> {
+        if self.bound_web_sabotage && web.is_none() {
+            return self.narrowed_read_any_web(mi, id);
+        }
+        self.narrowed_node(mi, id, |n| n.web == web)
+    }
+
+    /// `narrowed_read` that takes the innermost narrowing of any web: no
+    /// fact about any read of a split local. Only the negative control
+    /// `PERRY_FACTS_SABOTAGE=boundweb` asks for it.
+    fn narrowed_read_any_web(&mut self, mi: u32, id: u32) -> Option<NodeId> {
+        self.narrowed_node(mi, id, |_| true)
+    }
+
+    /// What a read of local `id` at the current point sees when the caller
+    /// knows its web (rule WEB), `None` a local no web splits or a read of
+    /// no one web: the narrowing of that very web, else the web's node,
+    /// else the local's (the join of all its webs).
+    pub(crate) fn web_read(&mut self, mi: u32, id: u32, web: Option<u32>) -> NodeId {
+        if self.bound_web_sabotage {
+            return match self.narrowed_read_any_web(mi, id) {
+                Some(n) => n,
+                None => self.local(mi, id),
+            };
+        }
+        match (self.narrowed_read(mi, id, web), web) {
+            (Some(n), _) => n,
+            (None, Some(k)) => self.web_node(mi, id, k),
+            (None, None) => self.local(mi, id),
+        }
+    }
+
+    /// The node of the innermost live narrowing of local `id` that `of`
+    /// admits, as a read at the current point sees it.
+    fn narrowed_node(&mut self, mi: u32, id: u32, of: impl Fn(&Narrow) -> bool) -> Option<NodeId> {
         let cur = self.m.cur_fn;
         let fs = self.write_fns(cur);
         let n = self
             .narrow
             .iter()
             .rev()
-            .find(|n| {
-                !n.dead
-                    && n.mi == mi
-                    && n.id == id
-                    && fs.contains(&n.f)
-                    && (web.is_none() || n.web == web)
-            })
+            .find(|n| !n.dead && n.mi == mi && n.id == id && fs.contains(&n.f) && of(n))
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
             self.m.captures.insert((n, cur));
@@ -1991,6 +2030,9 @@ pub(crate) enum Bound {
     },
 }
 
+/// The web of each split local read in a test (`Gen::webs_read_in`).
+type BoundWebs = crate::pts::FxHashMap<u32, Option<u32>>;
+
 impl Bound {
     /// Whether the bound reads local `id`.
     fn reads(&self, id: u32) -> bool {
@@ -2861,12 +2903,15 @@ impl<'a> Gen<'a> {
     }
 
     /// The node of bound `b` as read here.
-    fn bound_node(&mut self, mi: u32, b: Bound) -> NodeId {
+    /// `webs`: the web of each split local where the bound is read (rule
+    /// WEB, `webs_read_in` of the test): a guard of an earlier value of a
+    /// local bounds nothing a later write stored (`web_read`).
+    fn bound_node(&mut self, mi: u32, b: Bound, webs: &BoundWebs) -> NodeId {
         match b {
             Bound::Op(op, ab) => {
                 let (a, b2) = (*ab).clone();
-                let an = self.bound_node(mi, a);
-                let bn = b2.map(|b2| self.bound_node(mi, b2));
+                let an = self.bound_node(mi, a, webs);
+                let bn = b2.map(|b2| self.bound_node(mi, b2, webs));
                 let dst = self.tmp("narrow-bound");
                 self.zs_carrier(dst);
                 self.range_rule(op, an, bn, dst);
@@ -2878,9 +2923,9 @@ impl<'a> Gen<'a> {
             Bound::Offset { x, sub, ey } => {
                 use crate::model::RangeOp;
                 let (e, y) = (*ey).clone();
-                let en = self.bound_node(mi, e);
-                let yn = self.bound_node(mi, y);
-                let xn = self.bound_node(mi, Bound::Local(x));
+                let en = self.bound_node(mi, e, webs);
+                let yn = self.bound_node(mi, y, webs);
+                let xn = self.bound_node(mi, Bound::Local(x), webs);
                 let rule = |g: &mut Self, op: RangeOp, l: NodeId, r: NodeId| {
                     let dst = g.tmp("narrow-bound");
                     g.zs_carrier(dst);
@@ -2907,13 +2952,9 @@ impl<'a> Gen<'a> {
                 };
                 self.str_literal(&s)
             }
-            Bound::Local(l) => self
-                .narrowed_read(mi, l, None)
-                .unwrap_or_else(|| self.local(mi, l)),
+            Bound::Local(l) => self.web_read(mi, l, webs.get(&l).copied().flatten()),
             Bound::Length(o) => {
-                let on = self
-                    .narrowed_read(mi, o, None)
-                    .unwrap_or_else(|| self.local(mi, o));
+                let on = self.web_read(mi, o, webs.get(&o).copied().flatten());
                 let len = self.tmp("narrow-length");
                 self.zs_carrier(len);
                 let key = crate::model::Key::Named(self.m.atom("length"));
@@ -3159,7 +3200,7 @@ impl<'a> Gen<'a> {
                     below = below_length(kind, &bound);
                     below_l = below_local(kind, &bound);
                     let is_char = matches!(bound, Bound::Char(_));
-                    let b = self.bound_node(mi, bound);
+                    let b = self.bound_node(mi, bound, webs);
                     let op = match is_char {
                         true => crate::model::RangeOp::SClip(kind),
                         false => crate::model::RangeOp::Clip(kind),
