@@ -39,7 +39,7 @@ fn json_parse(text: &str) -> f64 {
 }
 
 /// `(format(ms), formatToParts(ms))` of a fresh DateTimeFormat.
-fn format_and_parts(locale: &str, options: &str, ms: f64) -> (String, String) {
+pub(super) fn format_and_parts(locale: &str, options: &str, ms: f64) -> (String, String) {
     let global = crate::object::js_get_global_this();
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor = get(get(global, "Intl"), "DateTimeFormat");

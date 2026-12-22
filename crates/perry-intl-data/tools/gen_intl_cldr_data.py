@@ -292,9 +292,38 @@ for loc in intervals:
 # ICU4X joins a weekday and a time with the date-time glue.
 for loc in intervals:
     available = calendar_dtf("cldr-dates-full", loc, "gregorian")["availableFormats"]
-    for skeleton in ["Ehm", "EHm", "Ehms", "EHms"]:
+    for skeleton in ["Ehm", "EHm", "Ehms", "EHms", "Bh", "Bhm", "Bhms"]:
         if skeleton in available:
             intervals[loc][f"available/{skeleton}"] = check(available[skeleton])
+# `dayPeriod/<width>/<period>`: the format-context flexible day periods and noon that a `dayPeriod`
+# option writes (CLDR `B`, ICU4X has no data for them). am/pm come from ICU4X, and ICU writes no
+# midnight. `root` `dayPeriodRules/<tag>` lists a rule set's periods as `period U+001F from-before`
+# hours, or `noon U+001F 12`; ICU finds the set by truncating the locale, not by CLDR parents.
+for loc in intervals:
+    periods = load("cldr-dates-full", "main", loc, "ca-gregorian.json")["main"][loc]["dates"][
+        "calendars"]["gregorian"]["dayPeriods"]["format"]
+    for width in ["abbreviated", "wide", "narrow"]:
+        for name, value in periods.get(width, {}).items():
+            if name not in ("am", "pm", "midnight") and "-alt-" not in name:
+                intervals[loc][f"dayPeriod/{width}/{name}"] = check(value)
+
+
+def rule_hour(text):
+    hour, _, minute = text.partition(":")
+    assert minute == "00", text
+    return hour.lstrip("0") or "0"
+
+
+rule_sets = load("cldr-core", "supplemental", "dayPeriods.json")["supplemental"]["dayPeriodRuleSet"]
+for tag, rules in rule_sets.items():
+    items = []
+    for name, rule in sorted(rules.items()):
+        if name == "noon":
+            assert rule == {"_at": "12:00"}, (tag, rule)
+            items.append(f"noon{US}12")
+        elif "_from" in rule:
+            items.append(f"{name}{US}{rule_hour(rule['_from'])}-{rule_hour(rule['_before'])}")
+    intervals.setdefault("und", {})[f"dayPeriodRules/{tag}"] = RS.join(items)
 
 # Other calendars: `<calendar>/<key>`, resolved by the runtime as the chain's `<calendar>/<key>`,
 # else its `generic/<key>`, else the Gregorian `<key>`. An entry is written only where that
