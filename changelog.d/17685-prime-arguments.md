@@ -1,0 +1,1 @@
+- `crypto.checkPrime`, `checkPrimeSync`, `generatePrime` and `generatePrimeSync` throw Node's error for a wrong candidate, size, option or callback. `checkPrime` with a callback tests the number on the thread pool, `add` and `rem` may have more than 128 bits, and options read through getters survive a garbage collection.
