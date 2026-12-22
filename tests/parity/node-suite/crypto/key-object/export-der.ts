@@ -60,4 +60,6 @@ der("boolean cipher", rsa.privateKey, { type: "pkcs1", cipher: true });
 der("null cipher", rsa.privateKey, { type: "pkcs1", cipher: null });
 der("unknown type", ec.privateKey, { type: "foo" });
 der("pkcs1 encrypted", rsa.privateKey, { type: "pkcs1", cipher: "aes-256-cbc", passphrase: "x" });
+const ignored = der("public pkcs1, cipher ignored", rsa.publicKey, { type: "pkcs1", cipher: "aes-256-cbc", passphrase: "x" })!;
+console.log("public cipher ignored", ignored.equals(rsaPublicPkcs1));
 der("sec1 encrypted", ec.privateKey, { type: "sec1", cipher: "aes-256-cbc", passphrase: "x" });

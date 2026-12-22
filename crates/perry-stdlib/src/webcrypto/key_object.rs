@@ -303,7 +303,8 @@ unsafe fn export_der(
             incompatible("The selected key encoding sec1 can only be used for EC keys.".into())
         }
         "pkcs1" | "sec1"
-            if object_field_string(options.get_nanbox_f64().to_bits(), b"cipher").is_some() =>
+            if kind == 2
+                && object_field_string(options.get_nanbox_f64().to_bits(), b"cipher").is_some() =>
         {
             incompatible(format!(
                 "The selected key encoding {encoding} does not support encryption."
