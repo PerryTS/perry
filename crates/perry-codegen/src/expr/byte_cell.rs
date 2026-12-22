@@ -312,6 +312,34 @@ pub(crate) fn revalidate(
     ctx.current_block = ready;
 }
 
+/// The access `proof` holds for `boxed`, refreshed first unless it is clean:
+/// what [`resolve`] with [`Owners::MaybeShared`] would answer now. A receiver
+/// the proof rejects goes to `miss`.
+pub(crate) fn proven_access(
+    ctx: &mut FnCtx<'_>,
+    proof: &crate::collectors::ByteViewParamAccess,
+    boxed: &str,
+    miss: &str,
+) -> Access {
+    revalidate(ctx, proof, boxed);
+    let valid = proof_admits(ctx.block(), proof, Owners::MaybeShared);
+    let admitted = ctx.new_block("bytes.proven.access");
+    let admitted_l = ctx.block_label(admitted);
+    ctx.block().cond_br(&valid, &admitted_l, miss);
+    ctx.current_block = admitted;
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(boxed);
+    let raw = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+    Access {
+        word: header_word(blk, &raw),
+        raw,
+        owner: blk.load(I64, &proof.owner_raw_slot),
+        data: blk.load(I64, &proof.data_slot),
+        len: blk.load(I32, &proof.length_slot),
+        shared: blk.load(I1, &proof.shared_slot),
+    }
+}
+
 pub(crate) fn brand_for_kind(kind: u8) -> u8 {
     crate::runtime_abi::BYTES_TYPE_BASE | [2, 0, 4, 3, 6, 5, 8, 9, 1, 10, 11, 7][kind as usize]
 }
@@ -504,6 +532,39 @@ pub(crate) fn resolve(
         data,
         len,
     }
+}
+
+/// `PERRY_SPEC_ENTRY_DATA=0` asks the runtime for the data pointer of every
+/// typed-array parameter of a specialized entry (the lowering before the
+/// header was read inline).
+fn spec_entry_inline_data() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_SPEC_ENTRY_DATA").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// The length and data pointer of a specialized entry's typed-array
+/// parameter. The specialization's proof makes it an owner cell of its kind:
+/// its header names the storage, as at every other proven owner, so the entry
+/// needs no runtime call per parameter.
+pub(crate) fn spec_param_storage(ctx: &mut FnCtx<'_>, boxed: &str) -> (String, String) {
+    let raw = super::unbox_to_i64(ctx.block(), boxed);
+    let header = ctx.block().inttoptr(I64, &raw);
+    // The typed-array header holds the length at +0.
+    let length = ctx.block().load(I32, &header);
+    let data = if spec_entry_inline_data() {
+        let word = header_word(ctx.block(), &raw);
+        let data = owner_data(ctx, &raw, &word, "spec.owner.data");
+        ctx.block().inttoptr(I64, &data)
+    } else {
+        ctx.block()
+            .call(PTR, "js_native_buffer_data_ptr", &[(DOUBLE, boxed)])
+    };
+    (length, data)
 }
 
 /// Resolve an admitted owner's store. The header decides whether BYTES_STORE

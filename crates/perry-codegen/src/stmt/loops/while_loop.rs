@@ -27,9 +27,11 @@ pub(crate) fn lower_while(
     body: &[Stmt],
 ) -> Result<()> {
     let based = super::field_base::begin(ctx, Some(condition), &[condition], body)?;
-    let lowered = super::nopoll_clone::lower_while(ctx, condition, body, while_rest);
+    let lowered = super::indexed_owner_loop::lower_bisection(ctx, condition, body, |ctx| {
+        super::nopoll_clone::lower_while(ctx, condition, body, while_rest)
+    });
     super::field_base::end(ctx, based);
-    lowered
+    lowered.map(|_| ())
 }
 
 /// [`lower_while_after_bases`] in the shape of a `for` lowering, for

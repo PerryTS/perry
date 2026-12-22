@@ -563,7 +563,12 @@ silently regressing to zero.
 with at least one proven binding is written to `DIR` at its project-relative
 path, with an annotation inserted on the declaration of every local Perry
 proved: `number` for canonical integer slots, `string` for canonical string
-slots, and `number[]` for `Ptr<NumArray>` locals. `.js`/`.mjs`/`.cjs`/`.jsx`
+slots, and `number[]` for `Ptr<NumArray>` locals. A function whose
+whole-program signature Perry proves (its typed `$sig` body is its only body)
+also gets `number` (or `number[]` for an Array whose elements are all Numbers)
+on each proven parameter written as a plain name, and on its return type when
+its last parameter is one, or it has none (`function name()`), and the body
+follows the `)`. `.js`/`.mjs`/`.cjs`/`.jsx`
 modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
 
 ```console

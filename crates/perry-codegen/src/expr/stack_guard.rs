@@ -196,7 +196,17 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
     // be inlined later (a guarded trampoline), and a check before it would
     // then run every iteration instead of once per entry. A cycle that is no
     // source loop (a generic comparison's coercion retry) does not count.
-    if has_source_loop(ctx) && has_back_edge(ctx) {
+    // The ordinary loop behind an indexed-owner region is such a loop, but it
+    // is entered through one cold block: a check there runs once per entry of
+    // that loop and dominates its calls.
+    let misses = region_misses(ctx);
+    let miss_entry = |b: usize| {
+        misses
+            .iter()
+            .find(|(entry, made)| *entry == b || made.contains(&b))
+            .map(|(entry, _)| *entry)
+    };
+    if has_source_loop(ctx, &|b| miss_entry(b).is_some()) && has_back_edge(ctx) {
         return;
     }
     let mut calling: Vec<usize> = Vec::new();
@@ -231,7 +241,10 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
             if b == site.block || b == 0 {
                 return;
             }
-            calling.push(b);
+            let at = miss_entry(b).unwrap_or(b);
+            if !calling.contains(&at) {
+                calling.push(at);
+            }
         }
     }
     if calling.is_empty() || calling.len() > MAX_CALL_SITE_CHECKS {
@@ -266,6 +279,38 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
         groups.push((b, created_from..ctx.func.blocks().len()));
     }
     place_before_calling_blocks(ctx, original, &groups);
+}
+
+/// The outermost miss paths of the body's indexed-owner regions
+/// (`LlFunction::region_miss_paths`): the entry block, and the blocks only it
+/// leads to. `PERRY_STACK_GUARD_REGIONS=0`: none, so a body with a region
+/// keeps its entry check.
+fn region_misses(ctx: &FnCtx<'_>) -> Vec<(usize, std::ops::Range<usize>)> {
+    if matches!(
+        std::env::var("PERRY_STACK_GUARD_REGIONS").as_deref(),
+        Ok("0") | Ok("off") | Ok("false")
+    ) {
+        return Vec::new();
+    }
+    let all = &ctx.func.region_miss_paths;
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let nested = |entry: usize| all.iter().any(|(_, made)| made.contains(&entry));
+    let blocks = ctx.func.blocks();
+    let index = block_index(blocks);
+    // A check at the entry covers the path only if nothing else leads into it.
+    let entered_elsewhere = |entry: usize, made: &std::ops::Range<usize>| {
+        blocks.iter().enumerate().any(|(b, blk)| {
+            b != entry
+                && !made.contains(&b)
+                && successors(blk, &index).iter().any(|to| made.contains(to))
+        })
+    };
+    all.iter()
+        .filter(|(entry, made)| !nested(*entry) && !entered_elsewhere(*entry, made))
+        .cloned()
+        .collect()
 }
 
 /// Remove and return the block's leading phis.
@@ -366,8 +411,11 @@ fn place_before_calling_blocks(
 
 /// Does the body lower a source loop (`for`, `while`, `do`, a loop region,
 /// an inlined array-method loop)? Judged from the loop lowering's block names.
-fn has_source_loop(ctx: &FnCtx<'_>) -> bool {
-    ctx.func.blocks().iter().any(|b| {
+fn has_source_loop(ctx: &FnCtx<'_>, skip: &dyn Fn(usize) -> bool) -> bool {
+    ctx.func.blocks().iter().enumerate().any(|(i, b)| {
+        if skip(i) {
+            return false;
+        }
         let l = b.label.as_str();
         l.starts_with("for.")
             || l.starts_with("while.")
@@ -377,45 +425,53 @@ fn has_source_loop(ctx: &FnCtx<'_>) -> bool {
     })
 }
 
+fn block_index(blocks: &[crate::block::LlBlock]) -> std::collections::HashMap<&str, usize> {
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| (b.label.as_str(), i))
+        .collect()
+}
+
+/// The blocks `block` can branch to.
+fn successors(
+    block: &crate::block::LlBlock,
+    index: &std::collections::HashMap<&str, usize>,
+) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut add = |label: &str| {
+        if let Some(&to) = index.get(label) {
+            out.push(to);
+        }
+    };
+    for inst in block.insts() {
+        match inst {
+            crate::inst::LlInst::Br { label, .. } => add(label),
+            crate::inst::LlInst::CondBr { t, f, .. } => {
+                add(t);
+                add(f);
+            }
+            crate::inst::LlInst::Raw(text) if !text.contains(" phi ") => {
+                for rest in text.split("label %").skip(1) {
+                    let l: String = rest
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '-'))
+                        .collect();
+                    add(&l);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Does the body contain a loop? A depth-first walk from the entry block
 /// that meets an edge into a block still on its stack has found one.
 fn has_back_edge(ctx: &FnCtx<'_>) -> bool {
     let blocks = ctx.func.blocks();
-    let index: std::collections::HashMap<&str, usize> = blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| (b.label.as_str(), i))
-        .collect();
-    let successors = |b: usize| -> Vec<usize> {
-        let mut out = Vec::new();
-        let mut add = |label: &str| {
-            if let Some(&to) = index.get(label) {
-                out.push(to);
-            }
-        };
-        for inst in blocks[b].insts() {
-            match inst {
-                crate::inst::LlInst::Br { label, .. } => add(label),
-                crate::inst::LlInst::CondBr { t, f, .. } => {
-                    add(t);
-                    add(f);
-                }
-                crate::inst::LlInst::Raw(text) if !text.contains(" phi ") => {
-                    for rest in text.split("label %").skip(1) {
-                        let l: String = rest
-                            .chars()
-                            .take_while(|c| {
-                                c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '-')
-                            })
-                            .collect();
-                        add(&l);
-                    }
-                }
-                _ => {}
-            }
-        }
-        out
-    };
+    let index = block_index(blocks);
+    let successors = |b: usize| successors(&blocks[b], &index);
     // 0 = unvisited, 1 = on the stack, 2 = done.
     let mut state = vec![0u8; blocks.len()];
     let mut stack: Vec<(usize, Vec<usize>, usize)> = Vec::new();

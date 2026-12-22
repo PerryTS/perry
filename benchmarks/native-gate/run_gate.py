@@ -47,7 +47,7 @@ SEED = "12345"
 # The C side repeats this many times more iterations for kernels it finishes in
 # well under a millisecond; otherwise process start-up noise swamps the time.
 C_SCALE = {"k1_private": 2, "k1_shared": 2,
-           "k5_row_field": 2, "k6_crc32c_page": 5, "k7_filter_sum": 7}
+           "k5_row_field": 2, "k6_crc32c_page": 5}
 
 # name, iteration count n1 (the run uses n1 and 2*n1), and whether a
 # TypeScript version exists. K8 needs n <= 2^20 and a multiple of 8. Perry's
@@ -63,7 +63,7 @@ KERNELS = [
     ("k4_atomic_load", 100000000, True),
     ("k5_row_field", 20000000, True),
     ("k6_crc32c_page", 4000, True),
-    ("k7_filter_sum", 60000, True),
+    ("k7_filter_sum", 400000, True),
     ("k8_log_append", 200000, False),
     ("k9_btree", 200000, True),
 ]
