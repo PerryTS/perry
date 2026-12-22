@@ -721,7 +721,13 @@ fn collect_shape_proven_ptr_locals_impl(
                     .unwrap_or_else(|| format!("<local {id}>"))
             }),
         };
-        note_ptr_shape_local(*id, &fact, classes.get(class_name).copied(), &names, &depths);
+        note_ptr_shape_local(
+            *id,
+            &fact,
+            classes.get(class_name).copied(),
+            &names,
+            &depths,
+        );
         // #10793. Beside the `select()` it annuls, so the two cannot drift.
         let accessed = field_reads.contains(id)
             || field_stores.contains_key(id)
