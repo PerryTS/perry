@@ -306,9 +306,17 @@ pub(crate) fn cells_enabled() -> bool {
 /// ever a heap pointer. A cell that may hold `undefined` steps through the
 /// exact ToNumeric of its two kinds (`undefined` gives NaN) and is not a Number
 /// at a read (`cell_is_number`). Module globals keep their own storage and path.
+///
+/// A defaulted parameter that `body` itself assigns is left out: its node
+/// holds the value after the default, and the body that applies the default
+/// first tests the raw argument. That body need not declare the parameter: an
+/// async function's step closure captures it. Any other closure over it only
+/// sees the defaulted value and keeps the proof.
 pub(crate) fn facts_number_cells(
     facts: &super::ElisionFacts,
     cells: impl IntoIterator<Item = u32>,
+    body: &[Stmt],
+    defaulted_params: &HashSet<u32>,
     module_globals: &HashMap<u32, String>,
     scope_map: &crate::scope_env::ScopeMap,
 ) -> HashSet<u32> {
@@ -316,14 +324,24 @@ pub(crate) fn facts_number_cells(
         return HashSet::new();
     }
     // An int cell (R-INT-CELL) holds its i32 word, not a raw double.
-    cells
+    let mut cells: HashSet<u32> = cells
         .into_iter()
         .filter(|id| {
             facts.undef_number_inputs.contains(id)
                 && !module_globals.contains_key(id)
                 && !scope_map.slot(*id).is_some_and(|s| s.int32)
         })
-        .collect()
+        .collect();
+    if cells.iter().any(|id| defaulted_params.contains(id)) {
+        perry_hir::tdz_check::for_each_stmts_expr_shallow(body, &mut |e| {
+            if let perry_hir::Expr::LocalSet(id, _) = e {
+                if defaulted_params.contains(id) {
+                    cells.remove(id);
+                }
+            }
+        });
+    }
+    cells
 }
 
 /// The cell holds a Number at every read (not `undefined` too).

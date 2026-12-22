@@ -359,6 +359,17 @@ pub(crate) fn for_each_body(hir: &HirModule, f: &mut dyn FnMut(&[Param], &[Stmt]
     }
 }
 
+/// The parameters of `hir` with a default. The facts of one describe its value
+/// after the default (wpfacts `default_args`), not the argument that the
+/// default's own `p === undefined` test reads.
+pub(crate) fn defaulted_params(hir: &HirModule) -> HashSet<u32> {
+    let mut out = HashSet::new();
+    for_each_body(hir, &mut |params, _| {
+        out.extend(params.iter().filter(|p| p.default.is_some()).map(|p| p.id));
+    });
+    out
+}
+
 fn for_each_body_in_closure(params: &[Param], body: &[Stmt], f: &mut dyn FnMut(&[Param], &[Stmt])) {
     f(params, body);
     analysis::for_each_closure_in_stmts(body, &mut |params, inner| {

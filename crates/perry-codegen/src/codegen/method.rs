@@ -715,6 +715,8 @@ pub(super) fn compile_method(
         super::facts_number_locals::facts_number_cells(
             &cross_module.wpfacts,
             method_boxed_vars.iter().copied(),
+            &method.body,
+            &cross_module.defaulted_params,
             module_globals,
             &cross_module.scope_map,
         )
