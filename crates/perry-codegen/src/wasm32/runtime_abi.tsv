@@ -4835,8 +4835,9 @@ js_value_length_property_key_f64	f64	f64,ptr
 js_value_to_locale_string	f64	f64
 js_value_to_object	ptr	i64
 js_value_to_str_ptr_for_ffi	i64	f64
+js_value_to_string_method_arg	f64	f64,f64
 js_value_to_string_with_encoding	ptr	f64,i32s
-js_value_to_string_with_encoding_or_radix	ptr	f64,i32s,f64
+js_value_to_string_with_encoding_or_radix	f64	f64,i32s,f64
 js_value_typeof	ptr	f64
 js_value_typeof_tag	i32u	f64
 js_vm_compile_function	f64	f64,f64,f64
