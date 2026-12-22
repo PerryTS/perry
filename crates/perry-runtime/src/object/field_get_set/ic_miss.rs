@@ -180,8 +180,15 @@ pub extern "C" fn js_object_set_field_by_property_id(
     else {
         return;
     };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj = scope.root_nanbox_u64(obj as u64);
+    let value = scope.root_nanbox_f64(value);
     let key = crate::string::materialize_dispatch_key(key_ref);
-    js_object_set_field_by_name(obj, key, value);
+    js_object_set_field_by_name(
+        obj.get_nanbox_u64() as *mut ObjectHeader,
+        key,
+        value.get_nanbox_f64(),
+    );
 }
 
 /// A `Timeout` / `Immediate` handle method key, as a `'static` byte string:

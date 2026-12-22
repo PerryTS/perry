@@ -104,8 +104,7 @@ fn an_owned_arguments_index_stores_the_live_value() {
         f64::from_bits(crate::value::TAG_UNDEFINED),
         1,
     ) as usize));
-    // `args[40] = first` gives the object its own key "40"; only a store to a
-    // key it already owns reaches the interning step under test.
+    // Seed an own key to exercise the descriptor path.
     let first = object(&scope);
     crate::proxy::js_put_value_set(
         args.get_nanbox_f64(),
@@ -122,6 +121,7 @@ fn an_owned_arguments_index_stores_the_live_value() {
             (args.get_nanbox_u64() & POINTER_MASK) as *mut crate::object::ObjectHeader,
             40,
             value.get_nanbox_f64(),
+            0,
         )
     });
 
@@ -134,4 +134,120 @@ fn an_owned_arguments_index_stores_the_live_value() {
     );
     let read = crate::object::js_object_get_index_polymorphic(args.get_nanbox_u64() as i64, 40.0);
     assert_eq!(read.to_bits(), value.get_nanbox_u64());
+}
+
+fn new_arguments_index(dynamic: bool) {
+    let _guards = guards();
+    let scope = RuntimeHandleScope::new();
+    let items = scope.root_nanbox_u64(ptr_bits(crate::array::js_array_alloc(0) as usize));
+    let args = scope.root_nanbox_u64(ptr_bits(crate::object::js_arguments_object_alloc(
+        items.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+        1,
+    ) as usize));
+    let value = object(&scope);
+    let before = (args.get_nanbox_u64(), value.get_nanbox_u64());
+    let result = collect_at("arguments.index_key", || {
+        if dynamic {
+            Some(crate::value::js_dyn_index_set_strict(
+                args.get_nanbox_f64(),
+                41.0,
+                value.get_nanbox_f64(),
+                1,
+            ))
+        } else {
+            crate::object::js_object_set_index_polymorphic(
+                args.get_nanbox_u64() as i64,
+                41.0,
+                value.get_nanbox_f64(),
+            );
+            None
+        }
+    });
+    assert_ne!(
+        before.0,
+        args.get_nanbox_u64(),
+        "the arguments object moved"
+    );
+    assert_ne!(before.1, value.get_nanbox_u64(), "the value moved");
+    if let Some(result) = result {
+        assert_eq!(result.to_bits(), value.get_nanbox_u64());
+    }
+    let stored = crate::object::js_object_get_index_polymorphic(args.get_nanbox_u64() as i64, 41.0);
+    assert_eq!(stored.to_bits(), value.get_nanbox_u64());
+}
+
+#[test]
+fn dynamic_store_creates_a_new_arguments_index_after_evacuation() {
+    new_arguments_index(true);
+}
+
+#[test]
+fn polymorphic_store_creates_a_new_arguments_index_after_evacuation() {
+    new_arguments_index(false);
+}
+
+#[test]
+fn bigint_element_store_returns_the_live_heap_string() {
+    let _guards = guards();
+    let scope = RuntimeHandleScope::new();
+    for kind in [
+        crate::typedarray::KIND_BIGINT64,
+        crate::typedarray::KIND_BIGUINT64,
+    ] {
+        let view = scope.root_raw_mut_ptr(crate::typedarray::typed_array_alloc(kind, 1));
+        let text = b"123456789012345";
+        let rhs = scope.root_nanbox_f64(test_string_value(text));
+        let before = (rhs.get_nanbox_u64() & POINTER_MASK) as usize;
+        let result = collect_at("typed_array.element_converted", || {
+            crate::typedarray_props::typed_array_store_number_key(
+                view.get_raw_mut_ptr::<crate::typedarray::TypedArrayHeader>() as usize,
+                0.0,
+                rhs.get_nanbox_f64(),
+            )
+            .unwrap()
+        });
+        assert_moved_string_value(rhs.get_nanbox_f64(), before, text);
+        assert_eq!(result.to_bits(), rhs.get_nanbox_u64());
+    }
+}
+
+extern "C" fn collecting_named_setter(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    crate::gc::collection_point("array.named_setter");
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+#[test]
+fn array_string_key_returns_the_live_non_array_receiver() {
+    let _guards = guards();
+    let scope = RuntimeHandleScope::new();
+    let obj = object(&scope);
+    let setter = scope.root_nanbox_u64(ptr_bits(crate::closure::js_closure_alloc(
+        crate::fn_info!(collecting_named_setter, 1),
+        0,
+    ) as usize));
+    let before = (obj.get_nanbox_u64() & POINTER_MASK) as usize;
+    crate::object::descriptor_state::set_accessor_descriptor(
+        before,
+        "named".to_string(),
+        crate::object::descriptor_state::AccessorDescriptor {
+            get: 0,
+            set: setter.get_nanbox_u64(),
+        },
+    );
+    let key = scope.root_nanbox_f64(test_string_value(b"named"));
+    let result = collect_at("array.named_setter", || {
+        crate::array::js_array_set_string_key(
+            before as *mut crate::array::ArrayHeader,
+            (key.get_nanbox_u64() & POINTER_MASK) as *const crate::StringHeader,
+            1.0,
+        )
+    });
+    let after = (obj.get_nanbox_u64() & POINTER_MASK) as usize;
+    assert_ne!(before, after);
+    assert_eq!(result as usize, after);
 }

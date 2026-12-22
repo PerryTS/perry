@@ -822,8 +822,16 @@ fn try_lower_process_env_put_value_set(
         let blk = ctx.block();
         let key_box = blk.load(DOUBLE, &key_handle_global);
         let key_handle = unbox_to_i64(blk, &key_box);
-        blk.call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
-        return Ok(Some(val_double));
+        let (_, kept) = super::helpers::store_keeping_value(
+            ctx,
+            &val_double,
+            !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+            |ctx| {
+                let blk = ctx.block();
+                blk.call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
+            },
+        );
+        return Ok(Some(kept));
     }
     // Computed key. `js_to_property_key` must run ABOVE the value's evaluation
     // — ES2022 moved `ToPropertyKey` before the RHS — so the value that has to
@@ -840,9 +848,16 @@ fn try_lower_process_env_put_value_set(
         // The strip happens BELOW the window, never above it.
         let key_box = g.reread_emitted(ctx, key_slot);
         let key_handle = unbox_str_handle(ctx.block(), &key_box);
-        ctx.block()
-            .call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
-        Ok(Some(val_double))
+        let (_, kept) = super::helpers::store_keeping_value(
+            ctx,
+            &val_double,
+            !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+            |ctx| {
+                ctx.block()
+                    .call_void("js_setenv", &[(I64, &key_handle), (DOUBLE, &val_double)]);
+            },
+        );
+        Ok(Some(kept))
     })
 }
 
@@ -873,10 +888,15 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             downgrade_unknown_call_expr(ctx, key);
             downgrade_unknown_call_expr(ctx, value);
             with_operands_rooted(ctx, &[proxy, key, value], |ctx, v| {
-                let _ = ctx.block().call(DOUBLE, "js_proxy_set", &boxed_args(v));
-                // The assignment's value is `value` as the trap OBSERVED it, so
-                // it is the re-read register rather than the pre-call one.
-                Ok(v[2].clone())
+                let (_, kept) = super::helpers::store_keeping_value(
+                    ctx,
+                    &v[2],
+                    !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+                    |ctx| {
+                        let _ = ctx.block().call(DOUBLE, "js_proxy_set", &boxed_args(v));
+                    },
+                );
+                Ok(kept)
             })
         }
         Expr::ProxyHas { proxy, key } => {

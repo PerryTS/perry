@@ -412,3 +412,46 @@ fn a_collection_between_two_element_stores_moves_nothing_the_witness_names() {
         assert_eq!(crate::typedarray::js_typed_array_get(ta, 1), 4.5);
     });
 }
+
+#[test]
+fn numeric_put_value_returns_the_object_moved_by_conversion() {
+    let _gc = moving_gc();
+    let scope = RuntimeHandleScope::new();
+    for dynamic in [false, true] {
+        let view = scope.root_raw_mut_ptr(crate::typedarray::typed_array_alloc(
+            crate::typedarray::KIND_INT16,
+            1,
+        ));
+        let value = value_with_value_of(&scope);
+        let before = value.get_nanbox_f64().to_bits();
+        let receiver = crate::value::js_nanbox_pointer(
+            view.get_raw_mut_ptr::<crate::typedarray::TypedArrayHeader>() as i64,
+        );
+        COLLECT.with(|collect| collect.set(true));
+        VALUE_OF_CALLS.with(|calls| calls.set(0));
+        let result = if dynamic {
+            unsafe {
+                crate::object::property_ops::put_value::js_put_value_set_dynamic(
+                    crate::object::shapes::ordinary_dir_addr(),
+                    receiver,
+                    0.0,
+                    value.get_nanbox_f64(),
+                    1,
+                )
+            }
+        } else {
+            crate::proxy::js_put_value_set(receiver, 0.0, value.get_nanbox_f64(), receiver, 1)
+        };
+        COLLECT.with(|collect| collect.set(false));
+        assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1);
+        assert_ne!(before, value.get_nanbox_f64().to_bits());
+        assert_eq!(
+            result.to_bits(),
+            value.get_nanbox_f64().to_bits(),
+            "dynamic={dynamic}"
+        );
+        view.with_const_ptr::<crate::typedarray::TypedArrayHeader, _>(|ta| {
+            assert_eq!(crate::typedarray::js_typed_array_get(ta, 0), 3.0);
+        });
+    }
+}

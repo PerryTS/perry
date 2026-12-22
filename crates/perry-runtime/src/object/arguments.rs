@@ -1034,6 +1034,7 @@ pub(crate) unsafe fn arguments_object_set_index(
     obj: *mut ObjectHeader,
     index: u32,
     value: f64,
+    strict: i32,
 ) -> Option<f64> {
     if !is_arguments_object(obj) {
         return None;
@@ -1047,9 +1048,19 @@ pub(crate) unsafe fn arguments_object_set_index(
     let value_h = scope.root_nanbox_f64(value);
     crate::gc::collection_point("arguments.index_key");
     let key = intern_key(&index.to_string());
-    obj_h
-        .with_mut_ptr(|obj| arguments_object_set_field(obj, key, value_h.get_nanbox_f64()))
-        .then(|| value_h.get_nanbox_f64())
+    if obj_h.with_mut_ptr(|obj| arguments_object_set_field(obj, key, value_h.get_nanbox_f64())) {
+        return Some(value_h.get_nanbox_f64());
+    }
+    // Interning the key can move both operands. Only non-arguments receivers
+    // can decline the store and let the caller reuse its original operands.
+    let target = crate::value::js_nanbox_pointer(obj_h.get_raw_mut_ptr::<ObjectHeader>() as i64);
+    Some(crate::proxy::js_put_value_set(
+        target,
+        crate::value::js_nanbox_string(key as i64),
+        value_h.get_nanbox_f64(),
+        target,
+        strict,
+    ))
 }
 
 pub(crate) fn arguments_object_to_string_tag(value: f64) -> Option<f64> {

@@ -8,8 +8,12 @@ use super::href::{self, Component, Setter};
 use super::parse::throw_invalid_url;
 use super::*;
 
-fn coerce_url_setter_value(value: f64) -> String {
-    string_from_header(js_url_coerce_string(value))
+// String(value) can call user code before href::set takes its own handle.
+fn coerce_url_setter_value(url: *mut ObjectHeader, value: f64) -> (String, *mut ObjectHeader) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope
+        .root_raw_mut_ptr(url)
+        .across_mut(|| string_from_header(js_url_coerce_string(value)))
 }
 
 /// The text of a constructor argument (USVString: invalid sequences read as
@@ -185,7 +189,7 @@ pub extern "C" fn js_url_set_protocol(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Protocol(&value));
 }
 
@@ -196,7 +200,7 @@ pub extern "C" fn js_url_set_username(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Username(&value));
 }
 
@@ -207,7 +211,7 @@ pub extern "C" fn js_url_set_password(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Password(&value));
 }
 
@@ -218,7 +222,7 @@ pub extern "C" fn js_url_set_host(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Host(&value));
 }
 
@@ -229,7 +233,7 @@ pub extern "C" fn js_url_set_hostname(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Hostname(&value));
 }
 
@@ -240,7 +244,7 @@ pub extern "C" fn js_url_set_port(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Port(&value));
 }
 
@@ -251,7 +255,7 @@ pub extern "C" fn js_url_set_pathname(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Pathname(&value));
 }
 
@@ -262,7 +266,7 @@ pub extern "C" fn js_url_set_search(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Search(&value));
 }
 
@@ -273,7 +277,7 @@ pub extern "C" fn js_url_set_hash(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     let _ = href::set(url, Setter::Hash(&value));
 }
 
@@ -283,7 +287,7 @@ pub extern "C" fn js_url_set_href(url: *mut ObjectHeader, value: f64) {
     if url.is_null() {
         return;
     }
-    let value = coerce_url_setter_value(value);
+    let (value, url) = coerce_url_setter_value(url, value);
     if href::set(url, Setter::Href(&value)).is_err() {
         throw_invalid_url(&value, None);
     }
