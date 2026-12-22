@@ -809,6 +809,13 @@ fn hoist_awaits_in_expr_full(expr: &mut Expr, next_id: &mut LocalId, hoisted: &m
         return;
     }
     // Recurse into children first (innermost-first hoisting).
+    crate::suspension_order::spill_before_suspension(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_await,
+        hoist_awaits_in_expr_full,
+    );
     perry_hir::walker::walk_expr_children_mut(expr, &mut |child| {
         hoist_awaits_in_expr_full(child, next_id, hoisted);
     });
@@ -972,6 +979,13 @@ fn hoist_awaits_avoiding_top_level(
     }
     // Outer is NOT an await. Children may contain awaits which ARE
     // nested — fully hoist them.
+    crate::suspension_order::spill_before_suspension(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_await,
+        hoist_awaits_in_expr_full,
+    );
     perry_hir::walker::walk_expr_children_mut(expr, &mut |child| {
         hoist_awaits_in_expr_full(child, next_id, hoisted);
     });
