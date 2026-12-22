@@ -6,6 +6,7 @@ End-to-end cases run against a temporary repository with stand-in `node` and
 produced by the real compile/run/compare path, not by a mocked judge.
 """
 
+import io
 import json
 import re
 import shlex
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -842,6 +844,56 @@ class ProcessBudget(unittest.TestCase):
                 prefix = parity.process_budget()
                 done = subprocess.run([*prefix, "true"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def budget_without_ps(self, error, **kwargs):
+        real_run, stderr = subprocess.run, io.StringIO()
+
+        def run(cmd, *args, **kw):
+            if cmd[0] == "ps":
+                raise error
+            return real_run(cmd, *args, **kw)
+
+        with mock.patch.object(parity.subprocess, "run", run), \
+                mock.patch.object(parity, "PS_NOTICE", threading.Lock()), \
+                mock.patch("sys.stderr", stderr):
+            prefixes = [parity.process_budget(**kwargs) for _ in range(2)]
+        return prefixes[0], stderr.getvalue()
+
+    @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"),
+                         "no process count without ps")
+    def test_without_ps_the_cap_uses_the_measured_count(self):
+        for error in (PermissionError(1, "Operation not permitted", "ps"),
+                      FileNotFoundError(2, "No such file or directory", "ps")):
+            prefix, notice = self.budget_without_ps(error)
+            self.assertRegex(notice, r"\Aparity: cannot run ps \(.*\); the fork cap uses (libproc|/proc)\n\Z")
+            # A fork bomb whose children all stay alive; `run` reaps them.
+            bomb = ("import os, time\nn = 0\ntry:\n"
+                    "    for n in range(2000):\n"
+                    "        if os.fork() == 0:\n            time.sleep(60)\n            os._exit(0)\n"
+                    "except BlockingIOError:\n    print('stopped at', n, flush=True)\n")
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "out"
+                parity.run([*prefix, sys.executable, "-c", bomb], 30, td, dict(os.environ), out)
+                # Root is exempt from RLIMIT_NPROC on Linux.
+                if os.getuid() != 0:
+                    self.assertRegex(out.read_text(encoding="utf-8"), r"\Astopped at \d+\n\Z")
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_without_any_count_the_cap_is_fixed(self):
+        with mock.patch.object(parity.sys, "platform", "freebsd14"):
+            prefix, notice = self.budget_without_ps(PermissionError(1, "Operation not permitted", "ps"),
+                                                    jobs=4)
+        self.assertIn(f"ulimit -u {parity.FALLBACK_PROCESS_COUNT + 200} ", prefix[2])
+        self.assertIn("a fixed count of", notice)
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_any_other_ps_failure_stops_the_run(self):
+        with self.assertRaises(BlockingIOError):
+            self.budget_without_ps(BlockingIOError(35, "Resource temporarily unavailable"))
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="ps: Operation not permitted")
+        with mock.patch.object(parity.subprocess, "run", return_value=failed), \
+                self.assertRaises(parity.HarnessError):
+            parity.process_budget()
 
 
 class ReviewFixes(Repo):
