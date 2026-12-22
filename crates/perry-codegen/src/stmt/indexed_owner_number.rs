@@ -159,7 +159,7 @@ impl Number {
     }
 
     /// The interval of a value held as an integer; a literal is its own.
-    fn integer_range(&self) -> Option<(f64, f64)> {
+    pub(super) fn integer_range(&self) -> Option<(f64, f64)> {
         if let Self::I(v) = self {
             if let Ok(n) = v.parse::<i32>() {
                 return Some((f64::from(n), f64::from(n)));

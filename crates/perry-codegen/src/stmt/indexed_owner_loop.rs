@@ -1640,6 +1640,10 @@ fn emit_body(
 fn admit_inputs(ctx: &mut FnCtx<'_>, p: &Plan, slow: &str) -> BTreeMap<u32, Number> {
     let mut values = BTreeMap::new();
     for id in &p.inputs {
+        if let Some(held) = integer_binding(ctx, *id) {
+            values.insert(*id, held);
+            continue;
+        }
         let v = boxed_binding(ctx, *id);
         let bits = ctx.block().bitcast_double_to_i64(&v);
         let number = crate::codegen::emit_plain_number_bits_test(ctx.block(), &bits);
@@ -1899,6 +1903,18 @@ pub(super) fn lower(
     {
         return Ok(false);
     }
+    // R-REGION-INT-REP: a scalar the function holds in an integer slot is
+    // carried as that integer, where its writes name no lane it enters
+    // without a test.
+    for id in p.writes.iter().filter(|id| !p.vars.contains(id)) {
+        let named = p.int_writes.get(id).copied().unwrap_or(Lane::F64);
+        if named != Lane::F64 && named.holds(ctx, *id) {
+            continue;
+        }
+        if let Some(lane) = Lane::of_slot(ctx, *id) {
+            p.int_writes.insert(*id, lane);
+        }
+    }
     // A uint32 lane whose entry value needs a test is not worth losing the
     // proof-only region of an assign-init loop: it stays a double there.
     if assigned {
@@ -2017,19 +2033,12 @@ pub(super) fn lower(
         }
     }
     if from_slot {
-        let start = boxed_binding(ctx, counter);
-        values.insert(counter, Number::F(start));
+        let start = match integer_binding(ctx, counter) {
+            Some(held) => held,
+            None => Number::F(boxed_binding(ctx, counter)),
+        };
+        values.insert(counter, start);
     }
-    let bound = if let Some(id) = length_receiver {
-        ctx.block().uitofp(I32, &storage[&id].len, DOUBLE)
-    } else {
-        let b = invariant_value(ctx, bound_expr, &values);
-        if inclusive && !down {
-            ctx.block().fadd(&b, "1.0")
-        } else {
-            b
-        }
-    };
     let static_bound = length_receiver
         .and_then(|id| {
             owner_proof(ctx, id, storage[&id].kind)?
@@ -2042,24 +2051,55 @@ pub(super) fn lower(
                 .map(|r| r.0 + i64::from(inclusive && !down))
                 .filter(|n| *n >= 0 && *n <= i32::MAX as i64)
         });
+    // R-REGION-INT-REP: a bound held as an integer is compared as one.
+    let held_bound = if static_bound.is_some() || length_receiver.is_some() {
+        None
+    } else {
+        integer_invariant(ctx, bound_expr, &values).and_then(|b| {
+            if !inclusive || down {
+                return Some(b);
+            }
+            let (min, max) = b.integer_range()?;
+            let one = Number::I("1".into());
+            Number::exact(ctx, BinaryOp::Add, &b, &one, Some((min + 1.0, max + 1.0)))
+        })
+    };
     let bound_int = if let Some(n) = static_bound {
         n.to_string()
-    } else if down {
+    } else if let Some(held) = &held_bound {
         // `j > -1`, `j >= 0`: the counter ends at -2 at the least.
-        let int = exact_i32(ctx, &bound, &slow_l);
-        let ok = ctx.block().icmp_sge(I32, &int, "-1");
-        branch_guard(ctx, &ok, &slow_l);
-        int
+        held_extent(ctx, held, if down { -1 } else { 0 }, &slow_l)
     } else {
-        match bound_expr {
-            Expr::LocalGet(id) if !inclusive => extent_of(ctx, *id, &bound, &slow_l),
-            _ => integer_extent(ctx, &bound, &slow_l),
+        let bound = if let Some(id) = length_receiver {
+            ctx.block().uitofp(I32, &storage[&id].len, DOUBLE)
+        } else {
+            let b = invariant_value(ctx, bound_expr, &values);
+            if inclusive && !down {
+                ctx.block().fadd(&b, "1.0")
+            } else {
+                b
+            }
+        };
+        if down {
+            // `j > -1`, `j >= 0`: the counter ends at -2 at the least.
+            let int = exact_i32(ctx, &bound, &slow_l);
+            let ok = ctx.block().icmp_sge(I32, &int, "-1");
+            branch_guard(ctx, &ok, &slow_l);
+            int
+        } else {
+            match bound_expr {
+                Expr::LocalGet(id) if !inclusive => extent_of(ctx, *id, &bound, &slow_l),
+                _ => integer_extent(ctx, &bound, &slow_l),
+            }
         }
     };
-    let start = invariant_value(ctx, start_expr, &values);
     let start_int = if let Some(n) = static_start(ctx, &p, start_expr) {
         n.to_string()
+    } else if let Some(held) = integer_invariant(ctx, start_expr, &values) {
+        // An integer slot holds no -0.
+        held_extent(ctx, &held, 0, &slow_l)
     } else {
+        let start = invariant_value(ctx, start_expr, &values);
         // The region counts in integers, which have no -0.
         let bits = ctx.block().bitcast_double_to_i64(&start);
         let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
@@ -2290,6 +2330,9 @@ pub(super) fn lower(
                     continue;
                 }
             }
+            if write_back_integer(ctx, *id, *lane, &value) {
+                continue;
+            }
             value.f64(ctx)
         };
         write_back(ctx, *id, &v);
@@ -2382,6 +2425,9 @@ mod column_tests;
 #[cfg(test)]
 #[path = "indexed_owner_data_view_tests.rs"]
 mod data_view_tests;
+#[cfg(test)]
+#[path = "indexed_owner_int_rep_tests.rs"]
+mod int_rep_tests;
 #[cfg(test)]
 #[path = "indexed_owner_loop_tests.rs"]
 mod tests;
