@@ -43,13 +43,16 @@ extern "C" fn webcrypto_digest_settle(
 /// or `{ name: "SHA-256" }`. Unknown algorithms reject with a TypeError.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_webcrypto_digest(algo_bits: f64, data_bits: f64) -> *mut Promise {
-    let algo = match extract_hash_algo(algo_bits.to_bits()) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_f64(algo_bits);
+    let data_bits = arguments.root_nanbox_f64(data_bits);
+    let algo = match extract_hash_algo(algo_bits.get_nanbox_u64()) {
         Some(a) => a,
         None => {
             return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
         }
     };
-    let bytes = bytes_from_jsvalue(data_bits.to_bits());
+    let bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     let digest = compute_digest(algo, &bytes);
     // The digest bytes are computed eagerly, but the Promise settles on the
     // next event-loop iteration (setImmediate) — Node runs the hash on the
