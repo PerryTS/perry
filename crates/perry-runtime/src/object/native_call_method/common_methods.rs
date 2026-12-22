@@ -18,6 +18,29 @@ pub(super) unsafe fn dispatch_common(
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
     let _ = (root_scope, object_handle, &refreshed_args, raw_bits, jsval);
     let _ = (method_name_ptr, method_name_len);
+    // These arms answer with a builtin body, whose own errors (ToObject of the
+    // `this` value) are for `Object.prototype.m.call(undefined)`. The method
+    // read off a nullish receiver throws before any body runs.
+    if (jsval.is_undefined() || jsval.is_null())
+        && matches!(
+            method_name,
+            "hasOwnProperty"
+                | "propertyIsEnumerable"
+                | "isPrototypeOf"
+                | "valueOf"
+                | "toLocaleString"
+                | "__defineGetter__"
+                | "__defineSetter__"
+                | "__lookupGetter__"
+                | "__lookupSetter__"
+        )
+    {
+        crate::error::js_throw_type_error_property_access(
+            jsval.is_null() as u32,
+            method_name.as_ptr(),
+            method_name.len(),
+        );
+    }
     // Handle common method calls
     match method_name {
         // Function.prototype.bind(thisArg, ...boundArgs) — create a distinct
