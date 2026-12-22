@@ -1,7 +1,7 @@
 use super::{
-    debug_hir_uses_get_builtin_module, debug_hir_uses_regex, debug_hir_uses_string_normalization,
-    debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
-    imports_fs_promises_glob,
+    debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
+    debug_hir_uses_string_normalization, debug_hir_uses_web_compression_stream,
+    debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd, imports_fs_promises_glob,
 };
 use perry_hir::{Import, ImportSpecifier, Module, ModuleKind};
 
@@ -15,6 +15,18 @@ fn regex_gate_detects_static_and_dynamic_path_matches_glob() {
     ));
     assert!(debug_hir_uses_regex(
         r#"NativeMethodCall { module: "bun", method: "Glob", args: [] }"#
+    ));
+}
+
+#[test]
+fn bun_serve_gate_detects_only_the_serve_call() {
+    // Verbatim from `--print-hir` of `Bun.serve({ .. })` (#16579): such a
+    // program is a node:http program for the install hooks.
+    assert!(debug_hir_uses_bun_serve(
+        r#"NativeMethodCall { module: "bun", class_name: None, object: None, method: "serve", args: [] }"#
+    ));
+    assert!(!debug_hir_uses_bun_serve(
+        r#"NativeMethodCall { module: "bun", class_name: None, object: None, method: "file", args: [] }"#
     ));
 }
 

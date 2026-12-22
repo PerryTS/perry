@@ -31,9 +31,10 @@ use module_scans::{
     performance_now_calls, stmts_any_expr,
 };
 use text_gates::{
-    debug_hir_uses_get_builtin_module, debug_hir_uses_regex, debug_hir_uses_string_normalization,
-    debug_hir_uses_url_engine, debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli,
-    debug_hir_uses_zlib_zstd, module_hir_debug,
+    debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
+    debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
+    debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
+    module_hir_debug,
 };
 
 #[path = "feature_detect/computed_members.rs"]
@@ -739,6 +740,13 @@ fn detect_optional_feature_usage_with_capabilities(
         // optimized runtime includes #9600's utility backends.
         if hir_debug.contains("module: \"bun\"") || hir_debug.contains("NativeModuleRef(\"bun\")") {
             ctx.native_module_imports.insert("bun".to_string());
+        }
+        // #16579: `Bun.serve` runs on perry-ext-http's node:http server, whose
+        // requests and responses are born from the http module's constructor
+        // bags. Treat it as a `node:http` import so the entry prologue calls
+        // `js_ext_http_nm_install`, which installs them.
+        if debug_hir_uses_bun_serve(&hir_debug) {
+            ctx.native_module_imports.insert("http".to_string());
         }
     }
 
