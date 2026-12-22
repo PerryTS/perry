@@ -90,6 +90,18 @@ pub(super) fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: 
     }
 }
 
+/// `RequireObjectCoercible(source)` for `pattern`: evaluates to the source.
+pub(super) fn require_object_coercible(
+    source: Expr,
+    pattern: &ast::ObjectPat,
+    source_name: &PatternSource,
+) -> Expr {
+    let at = pattern.span.lo.0;
+    let text = Expr::String(source_name.nullish_text(pattern));
+    let args = vec![source, Expr::Number(f64::from(at)), text];
+    runtime_iterator_call("requireObjectCoercible", args, at)
+}
+
 /// `value === undefined` — the spec check that gates a destructuring default
 /// (`[a = d]`, `{a = d}`) in declarations, parameters and assignments: only
 /// `undefined` takes the initializer, a NaN element/property keeps its value
@@ -311,6 +323,7 @@ pub(crate) fn lower_array_pattern_binding(
                     ctx,
                     &rest_pat.arg,
                     Expr::LocalGet(rest_id),
+                    &PatternSource::Unnamed,
                     mutable,
                     is_var_decl,
                     &mut body,
@@ -361,6 +374,7 @@ pub(crate) fn lower_array_pattern_binding(
                         ctx,
                         &assign_pat.left,
                         with_default,
+                        &PatternSource::of(&assign_pat.right),
                         mutable,
                         is_var_decl,
                         &mut body,
@@ -370,6 +384,7 @@ pub(crate) fn lower_array_pattern_binding(
                         ctx,
                         elem_pat,
                         Expr::LocalGet(value_id),
+                        &PatternSource::Unnamed,
                         mutable,
                         is_var_decl,
                         &mut body,
@@ -528,11 +543,20 @@ pub(crate) fn lower_pattern_binding(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
+    source_name: &PatternSource,
     mutable: bool,
     is_var_decl: bool,
 ) -> Result<Vec<Stmt>> {
     let mut result = Vec::new();
-    lower_pattern_binding_into(ctx, pat, source, mutable, is_var_decl, &mut result)?;
+    lower_pattern_binding_into(
+        ctx,
+        pat,
+        source,
+        source_name,
+        mutable,
+        is_var_decl,
+        &mut result,
+    )?;
     Ok(result)
 }
 
@@ -567,6 +591,7 @@ pub(crate) fn lower_pattern_binding_into(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
+    source_name: &PatternSource,
     mutable: bool,
     // Only a `var` declaration may reuse a function-scoped hoisted slot for a
     // destructured leaf (see the `Pat::Ident` `None` arm). A `let`/`const`
@@ -704,6 +729,7 @@ pub(crate) fn lower_pattern_binding_into(
                 ctx,
                 &assign_pat.left,
                 with_default,
+                &PatternSource::of(&assign_pat.right),
                 mutable,
                 is_var_decl,
                 result,
@@ -738,14 +764,8 @@ pub(crate) fn lower_pattern_binding_into(
             // throws a TypeError even for an empty pattern `{}`, before any
             // property is read.
             //
-            // #5247 (coverage gap): carry the object-pattern's source byte
-            // offset (`obj_pat.span.lo.0`) as a second argument so codegen can,
-            // under `--debug-symbols`, attach a `file:line` to the
-            // "Cannot convert undefined or null to object" throw — otherwise the
-            // last-set call location (often in an unrelated module) is rendered.
-            // The offset is a plain `f64` literal that the default-build codegen
-            // arm ignores (it reads `args.first()` only), so emitted output is
-            // unchanged when the flag is off.
+            // The offset gives the throw its `file:line` under
+            // `--debug-symbols`, and the text its wording (`source_text`).
             result.push(Stmt::Let {
                 lexical: false,
                 byte_offset: pat.span().lo.0,
@@ -753,11 +773,7 @@ pub(crate) fn lower_pattern_binding_into(
                 name: tmp_name,
                 ty: obj_ty,
                 mutable: false,
-                init: Some(runtime_iterator_call(
-                    "requireObjectCoercible",
-                    vec![source, Expr::Number(f64::from(obj_pat.span.lo.0))],
-                    obj_pat.span.lo.0,
-                )),
+                init: Some(require_object_coercible(source, obj_pat, source_name)),
             });
 
             // Collect statically-known keys for rest exclusion tracking.
@@ -870,6 +886,7 @@ pub(crate) fn lower_pattern_binding_into(
                             ctx,
                             &kv.value,
                             key_source,
+                            &source_name.property(&kv.key),
                             mutable,
                             is_var_decl,
                             result,
@@ -1012,6 +1029,7 @@ pub(crate) fn lower_pattern_binding_into(
                             ctx,
                             &rest.arg,
                             rest_source,
+                            &PatternSource::Unnamed,
                             mutable,
                             is_var_decl,
                             result,

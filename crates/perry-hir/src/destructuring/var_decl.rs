@@ -565,7 +565,9 @@ fn lower_declarator(
                     .transpose()?
                     .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?,
             };
-            let stmts = lower_pattern_binding(ctx, pattern, init_expr, mutable, is_var_decl)?;
+            let source_name = crate::lower::for_init_source(decl);
+            let stmts =
+                lower_pattern_binding(ctx, pattern, init_expr, &source_name, mutable, is_var_decl)?;
             result.extend(stmts);
         }
         _ => {

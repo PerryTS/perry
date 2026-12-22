@@ -516,6 +516,10 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
           // here — preferable to a silent runtime error path. No catch-all.
     };
 
+    if matches!(assign.left, ast::AssignTarget::Pat(_)) {
+        ctx.used_assignment_source =
+            Some(crate::destructuring::AssignmentSource::of(&assign.right));
+    }
     lower_assignment_target(ctx, &assign.left, value, assign.span.lo.0)
 }
 
@@ -1203,7 +1207,7 @@ fn lower_assignment_target(
 }
 
 /// Not spellable in source, so no target of the pattern can resolve to it.
-const DESTRUCT_SOURCE: &str = "#destruct_source";
+pub(crate) const DESTRUCT_SOURCE: &str = "#destruct_source";
 
 /// A destructuring assignment whose value is used needs the statement
 /// lowering: one read of the source, the iterator protocol for an array

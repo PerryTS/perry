@@ -320,7 +320,7 @@ fn lower_method_prop(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // Object methods inherit strictness and use the same parameter mapping

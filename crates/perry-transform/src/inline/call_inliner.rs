@@ -116,7 +116,7 @@ pub fn convert_returns_in_stmts(stmts: &mut Vec<Stmt>, let_id: LocalId) {
 }
 
 /// A destructuring source is wrapped in the HIR-only
-/// `requireObjectCoercible(value, sourceOffset)` intrinsic. When `value` is a
+/// `requireObjectCoercible(value, sourceOffset, text)` intrinsic. When `value` is a
 /// control-flow function call, that wrapper otherwise hides the call from the
 /// statement-level inliner. It is safe to inline through the wrapper when the
 /// callee has an unconditional trailing anonymous-record return and every
@@ -493,10 +493,7 @@ pub fn inline_calls_in_stmts(
                         && method == "requireObjectCoercible"
                         && matches!(
                             args.as_slice(),
-                            [
-                                Expr::Call { .. } | Expr::RegionCall { .. },
-                                Expr::Number(_) | Expr::Integer(_)
-                            ]
+                            [Expr::Call { .. } | Expr::RegionCall { .. }, ..]
                         ) =>
                     {
                         let call = &args[0];

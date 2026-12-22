@@ -48,6 +48,8 @@ fn a_method_callee_renders_as_v8_prints_it() {
         ("o.g().foo()", "o.g(...).foo"),
         ("(0, o.foo)()", "(0 , o.foo)"),
         ("(o.foo || o.bar)()", "(o.foo || o.bar)"),
+        ("((o.a || o.b) || o.c)()", "(o.a || o.b || o.c)"),
+        ("(o.a || (o.b || o.c))()", "(o.a || (o.b || o.c))"),
         (
             "(i ? o.foo : o.bar)()",
             "(intermediate value)(intermediate value)(intermediate value)",

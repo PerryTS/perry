@@ -674,6 +674,10 @@ pub struct LoweringContext {
     /// (cleared) at the top of `lower_new` so it scopes to that single
     /// re-dispatched callee and never leaks into argument lowering.
     pub(crate) global_intrinsic_new_once: bool,
+    /// The right-hand side of the destructuring assignment whose value is used
+    /// that is being lowered. Its statement form reads a parameter instead
+    /// (`expr_assign::assignment_iife`), and takes this to name the source.
+    pub(crate) used_assignment_source: Option<crate::destructuring::AssignmentSource>,
     /// Active `with` object environment records. Each frame points at the
     /// synthetic local that stores the object value and the locals length when
     /// the frame was entered, so declarations inside the block/function can

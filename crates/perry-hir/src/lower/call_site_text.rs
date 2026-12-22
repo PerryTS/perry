@@ -67,6 +67,15 @@ fn attach(callee_ast: &ast::Expr, lowered: &mut Expr, text: &mut Option<Box<str>
     }
 }
 
+/// The source of a destructuring pattern in "Cannot destructure property 'p' of
+/// 'X'". An optional chain is one `(intermediate value)` there.
+pub(crate) fn render_pattern_source(e: &ast::Expr) -> String {
+    match super::unwrap_transparent(e) {
+        ast::Expr::OptChain(_) => INTERMEDIATE.to_string(),
+        e => find(e),
+    }
+}
+
 /// `Find(node, true)`: the node's text, or `(intermediate value)` when it
 /// prints nothing.
 fn find(e: &ast::Expr) -> String {
@@ -106,11 +115,17 @@ fn print(e: &ast::Expr) -> Option<String> {
             ast::Callee::Import(_) => format!("{INTERMEDIATE}(...)"),
         },
         ast::Expr::TaggedTpl(t) => format!("{}(...)", find(&t.tag)),
-        ast::Expr::Bin(b) => format!("({} {} {})", find(&b.left), b.op.as_str(), find(&b.right)),
+        ast::Expr::Bin(b) => format!("({} {} {})", chain(b), b.op.as_str(), find(&b.right)),
         ast::Expr::Seq(s) => {
             let parts: Vec<String> = s.exprs.iter().map(|e| find(e)).collect();
             format!("({})", parts.join(" , "))
         }
+        // The parser folds a negated number into a literal.
+        ast::Expr::Unary(ast::UnaryExpr {
+            op: ast::UnaryOp::Minus,
+            arg,
+            ..
+        }) if matches!(&**arg, ast::Expr::Lit(ast::Lit::Num(_))) => format!("-{}", find(arg)),
         ast::Expr::Unary(u) => {
             let op = u.op.as_str();
             let space = if op.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -133,6 +148,9 @@ fn print(e: &ast::Expr) -> Option<String> {
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(id)) => id.id.sym.to_string(),
             ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)) => {
                 format!("{}{}", find(&m.obj), property(&m.prop, false))
+            }
+            ast::AssignTarget::Pat(ast::AssignTargetPat::Object(target)) => {
+                format!("{{{}}}", INTERMEDIATE.repeat(target.props.len()))
             }
             _ => return None,
         },
@@ -163,6 +181,17 @@ fn print(e: &ast::Expr) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// The left operand of `b`. The parser makes one node of a left-nested chain of
+/// an operator, whatever its parentheses: `(a || b) || c` is `(a || b || c)`.
+fn chain(b: &ast::BinExpr) -> String {
+    match super::unwrap_transparent(&b.left) {
+        ast::Expr::Bin(left) if left.op == b.op && b.op != ast::BinaryOp::Exp => {
+            format!("{} {} {}", chain(left), left.op.as_str(), find(&left.right))
+        }
+        left => find(left),
+    }
 }
 
 /// A property access: a string-literal key prints as `.key`, any other
