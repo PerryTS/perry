@@ -1097,6 +1097,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// completion/timer queues on the worker thread and alias the main
     /// thread's heap.
     pub async_step_closures: std::collections::HashSet<u32>,
+    /// `scope_env::defaulted_params` of this module.
+    pub defaulted_params: std::collections::HashSet<u32>,
     /// Module-global runtime kinds proven directly from their initializer and
     /// invalidated by any module-wide write. Used by the worker-thread safety
     /// check; declared module types are intentionally excluded (#7846).
