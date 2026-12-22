@@ -296,6 +296,62 @@ fn lower_with_patches(src: &str) -> crate::Module {
         .expect("lowering thread")
 }
 
+/// [`lower_with_patches`] as the facts lowering runs it: with namespace pairs.
+fn lower_with_pairs(src: &str) -> crate::Module {
+    let src = src.to_string();
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(move || {
+            let mut cache = SourceCache::new();
+            let parsed = parse_typescript_with_cache(&src, "test.ts", &mut cache).expect("parse");
+            let mut set = PatchedBuiltins::new();
+            scan_module(&parsed.module, &mut set);
+            set.namespace_pairs = true;
+            set_patched_builtins(Arc::new(set));
+            let module = lower_module(&parsed.module, "test", "test.ts").expect("lower");
+            clear_patched_builtins();
+            module
+        })
+        .expect("spawn")
+        .join()
+        .expect("lowering thread")
+}
+
+/// A namespace handed on as a value beside another object: the store through
+/// that value may land on the namespace (10.1.9.2). A call whose arguments
+/// hold a definition gets no pair, so it reads the live member. Node prints
+/// `MINE`.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_pairless_call_on_an_escaped_namespace_stays_dynamic() {
+    let m = lower_with_pairs(
+        r#"
+        const c: any = {};
+        const r: any = c.a ? c : Math;
+        r.max = () => "MINE";
+        const v = Math.max(1, (() => 2)());
+        "#,
+    );
+    let v = init_of(&m, 2);
+    assert!(is_dynamic_member_call(&v, "max"), "{v}");
+}
+
+/// KEEP: a namespace no value names keeps the intrinsic.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn a_pairless_call_on_an_unescaped_namespace_keeps_the_intrinsic() {
+    let m = lower_with_pairs(
+        r#"
+        const c: any = {};
+        const r: any = c.a ? c : JSON;
+        r.stringify = () => "MINE";
+        const v = Math.max(1, (() => 2)());
+        "#,
+    );
+    let v = init_of(&m, 2);
+    assert!(v.starts_with("MathMax"), "{v}");
+}
+
 /// The init statement `const r = <init>;` for local `r`.
 fn init_of(module: &crate::Module, idx: usize) -> String {
     let lets: Vec<_> = module
