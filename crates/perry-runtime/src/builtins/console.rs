@@ -868,10 +868,14 @@ fn console_label_from_value(value: f64) -> *const StringHeader {
 /// event before the store coerces it again for its key.
 fn console_timer_label_from_value(value: f64) -> *const StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_pointer() && !jsval.is_any_string() {
-        console_label_from_value(value);
+    if !jsval.is_pointer() || jsval.is_any_string() {
+        return console_label_from_value(value);
     }
-    console_label_from_value(value)
+    // The first `toString` can collect and move the label: reload it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let label = scope.root_nanbox_f64(value);
+    console_label_from_value(label.get_nanbox_f64());
+    console_label_from_value(label.get_nanbox_f64())
 }
 
 fn undefined_value() -> f64 {
