@@ -939,6 +939,16 @@ pub fn namespace_member_patched(ns: &str, member: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// Is builtin namespace `ns` handed on as a value (`(NS_ESCAPED, ns)`:
+/// `f(Math)`, `const r = cond ? o : Number`)? A store through that value
+/// writes the member on whichever object the reference holds (10.1.9.2), and
+/// that may be the namespace. Under the facts lowering's pairs
+/// [`namespace_member_patched`] leaves this case to the pair's verdict, so a
+/// lowering that makes no pair asks here.
+pub fn namespace_escaped(ns: &str) -> bool {
+    with_set(|s| s.contains(&(NS_ESCAPED.to_string(), ns.to_string()))).unwrap_or(false)
+}
+
 /// NXCALL3: may the program replace member path `path` of node-core module
 /// `module` (the lowering's module name: `"path"`, `"node:fs"`,
 /// `"process.namespace"`) or a namespace on the way to it? A direct native
