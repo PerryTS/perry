@@ -1884,7 +1884,8 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     alloc_http1_server_response_for_turnloop, alloc_server_response_for_turnloop,
-    exchange_response, req_handle_of, response_route, stream_receiver_gone, ResponseRoute,
+    exchange_response, limit_exchange, req_handle_of, response_route, stream_receiver_gone,
+    ResponseRoute,
 };
 
 #[cfg(test)]

@@ -471,6 +471,11 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("dropRequest"), returned(2), field(returned(2), socket)], throws = host);
+        calls(field(returned(3), writeContinue), this = returned(3), args = [], throws = host);
+        calls(field(returned(3), writeHead), this = returned(3), args = [prim(num)], throws = host);
+        calls(field(returned(3), end), this = returned(3), args = [], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
@@ -511,6 +516,11 @@ perry_ffi::realm_decl! {
         // runtime emits through the server's own `emit`.
         calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("dropRequest"), returned(2), field(returned(2), socket)], throws = host);
+        calls(field(returned(3), writeContinue), this = returned(3), args = [], throws = host);
+        calls(field(returned(3), writeHead), this = returned(3), args = [prim(num)], throws = host);
+        calls(field(returned(3), end), this = returned(3), args = [], throws = host);
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
@@ -1418,6 +1428,86 @@ pub(crate) fn deliver_heap_body(req: f64) {
     }
 }
 
+/// Construct the response of an exchange on a server object and deliver both
+/// messages, as node's `parserOnIncoming`. A throw anywhere in it is an
+/// uncaught exception that stops the connection's parser. The response, unless
+/// there is none left to answer.
+fn dispatch_exchange(
+    owner: &perry_ffi::TransientRootedNanbox,
+    req: &perry_ffi::TransientRootedNanbox,
+    socket: &perry_ffi::TransientRootedNanbox,
+    pending: &mut HttpPendingRequest,
+) -> Option<f64> {
+    use crate::server::bun_server::call_catching;
+    use crate::server::turnloop_serve as serve;
+    use perry_ext_net::native_transport as net;
+
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let scope = perry_ffi::TransientRootScope::enter();
+    let connection = JsValue::from_bits(socket.get().to_bits())
+        .is_pointer()
+        .then(|| net::RootedSocket::new(socket.get()));
+    let route = pending.route.take();
+    if let (Some(id), Some((_, seq))) = (&connection, &route)
+        && serve::discard_after_throw(id, *seq)
+    {
+        return None;
+    }
+    let threw = |error: f64| {
+        let error = scope.root_nanbox(error);
+        if let Some(id) = &connection {
+            serve::callback_threw(id, "HPE_CB_HEADERS_COMPLETE");
+        }
+        net::uncaught(error.get());
+    };
+
+    let born = unsafe {
+        call_catching(|| {
+            crate::server::response::exchange_response(
+                object_handle(owner.get()),
+                req.get(),
+                socket.get(),
+                route,
+            )
+        })
+    };
+    if let Some(error) = born.thrown {
+        threw(error);
+        return None;
+    }
+    let response = scope.root_nanbox(born.value);
+
+    let delivered = unsafe {
+        call_catching(|| {
+            if crate::server::response::limit_exchange(owner.get(), socket.get(), response.get()) {
+                let event = constructor::key("dropRequest");
+                perry_ffi::runtime_call(owner.get(), b"emit", &[event, req.get(), socket.get()]);
+                perry_ffi::runtime_call(response.get(), b"writeHead", &[503.0]);
+                perry_ffi::runtime_call(response.get(), b"end", &[]);
+                return undefined;
+            }
+            let event = if pending.is_check_continue
+                && serve::has_listener(object_handle(owner.get()), "checkContinue")
+            {
+                "checkContinue"
+            } else {
+                if pending.is_check_continue {
+                    perry_ffi::runtime_call(response.get(), b"writeContinue", &[]);
+                }
+                "request"
+            };
+            let event = constructor::key(event);
+            perry_ffi::runtime_call(owner.get(), b"emit", &[event, req.get(), response.get()]);
+            undefined
+        })
+    };
+    match delivered.thrown {
+        Some(error) => threw(error),
+        None => deliver_heap_body(req.get()),
+    }
+    Some(response.get())
+}
+
 /// Dispatch one pending request — fire `'request'` listeners, then
 /// the main handler, then await any returned Promise. The handler is
 /// expected to call `res.end(...)` itself; the response oneshot
@@ -1464,42 +1554,28 @@ fn process_pending(mut pending: HttpPendingRequest) {
         }
     }
 
+    if typed {
+        let answered = dispatch_exchange(&owner, &req_root, &res_root, &mut pending)
+            .map(|response| exchange_roots.root_nanbox(response));
+        unsafe { js_promise_run_microtasks() };
+        if let Some(response) = answered {
+            pending.server_handle = object_handle(owner.get());
+            pending.request = req_root.get();
+            pending.response = response.get();
+            finalize_or_park_request(&pending);
+        }
+        if incoming_async_id != 0 {
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
+        }
+        return;
+    }
+
     let res_root = exchange_roots.root_nanbox(crate::server::response::exchange_response(
         object_handle(owner.get()),
         req_root.get(),
         res_root.get(),
         pending.route.take(),
     ));
-
-    if typed {
-        let event = if pending.is_check_continue
-            && crate::server::turnloop_serve::has_listener(
-                object_handle(owner.get()),
-                "checkContinue",
-            ) {
-            "checkContinue"
-        } else {
-            "request"
-        };
-        let event = constructor::key(event);
-        unsafe {
-            perry_ffi::runtime_call(
-                owner.get(),
-                b"emit",
-                &[event, req_root.get(), res_root.get()],
-            );
-        }
-        deliver_heap_body(req_root.get());
-        unsafe { js_promise_run_microtasks() };
-        pending.server_handle = object_handle(owner.get());
-        pending.request = req_root.get();
-        pending.response = res_root.get();
-        finalize_or_park_request(&pending);
-        if incoming_async_id != 0 {
-            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
-        }
-        return;
-    }
 
     // Fire `'request'` listeners (Node's `server.on('request', ...)`).
     // Node's emitter invokes them with `this` bound to the server, so the

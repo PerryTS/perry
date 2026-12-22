@@ -388,7 +388,24 @@ pub(crate) fn push_body(handle: i64, bytes: &[u8], end: bool) -> bool {
         let chunk = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(buf as usize as *mut u8).bits(),
         ));
-        unsafe { perry_ffi::runtime_call(owner.get(), b"push", &[chunk.get()]) };
+        let pushed = unsafe {
+            super::bun_server::call_catching(|| {
+                perry_ffi::runtime_call(owner.get(), b"push", &[chunk.get()])
+            })
+        };
+        if let Some(error) = pushed.thrown {
+            let error = roots.root_nanbox(error);
+            let socket = unsafe { perry_ffi::runtime_get(owner.get(), b"socket") };
+            if JsValue::from_bits(socket.to_bits()).is_pointer() {
+                super::turnloop_serve::callback_threw(
+                    &perry_ext_net::native_transport::RootedSocket::new(socket),
+                    "HPE_CB_BODY",
+                );
+            }
+            perry_ext_net::native_transport::uncaught(error.get());
+            unsafe { super::types::js_promise_run_microtasks() };
+            return true;
+        }
         // node's parser reaches JS once per callback (`kOnBody`, then
         // `kOnMessageComplete`), and each callback ends with the tick and
         // microtask drain: what the handler scheduled (`resume_` -> `read(0)`

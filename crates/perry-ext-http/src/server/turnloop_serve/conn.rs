@@ -94,6 +94,8 @@ struct Active {
     /// `100 Continue` was already sent at head time (see `decode`), so a
     /// later `res.writeContinue()` must not send a second one.
     continue_sent: bool,
+    /// The client waits for a `100 Continue` that was not sent.
+    awaits_continue: bool,
 }
 
 /// The body of the dispatched request that is still arriving.
@@ -178,8 +180,15 @@ pub(crate) struct Conn {
     /// `server.keepAliveTimeout` as the current request arrived, which its
     /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
-    /// `server.maxRequestsPerSocket` as the current request arrived.
+    /// The number `server.maxRequestsPerSocket` was as the current request
+    /// arrived, which its `Keep-Alive` response header advertises.
     max_requests: f64,
+    /// The current request reached that limit: its response says
+    /// `Connection: close`.
+    at_limit: bool,
+    /// A callback of the current request threw into the parser: the rest of
+    /// what the peer sends is refused, and a response still goes out.
+    callback_threw: Option<&'static str>,
     /// Bytes still to decode are held while a response is in flight, so a
     /// pipelined request is not dispatched before the current one finishes.
     paused: bool,
@@ -454,6 +463,8 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 idle_close_ms: 0,
                 keep_alive_timeout_ms: 0.0,
                 max_requests: 0.0,
+                at_limit: false,
+                callback_threw: None,
                 paused: false,
                 read_eof: false,
                 eof_deferred: false,
@@ -538,6 +549,10 @@ fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
         c.clock.receiving(Instant::now);
     }
     c.input.extend_from_slice(bytes);
+    if let Some(code) = c.callback_threw.filter(|_| !bytes.is_empty()) {
+        let error = turnloop_http::Error::new(code, "User callback error");
+        return Some(turn_of(c, Step::Failed(error)));
+    }
     Some(decode_turn(c))
 }
 
@@ -643,16 +658,13 @@ fn decode_step(c: &mut Conn) -> Step {
                 );
                 let mut building = building_from(head);
                 // A client that sent `Expect: 100-continue` withholds the
-                // body until it sees `100 Continue`, and this decoder only
-                // dispatches a request at its END — so waiting for the
-                // dispatch to send it deadlocked every such request
-                // (#5080's test_http_100_continue_5080, a turnloop
-                // regression: hyper sent it when the body was first
-                // polled). Send it as soon as the head arrives, as hyper
-                // did; a `'checkContinue'` listener still receives the
-                // request, and its `writeContinue()` then has nothing left
-                // to send.
-                if building.expects_continue && building.version != 0 {
+                // body until it sees `100 Continue`. A registry server sends
+                // it with the head; a server object decides at dispatch,
+                // which does not wait for the body.
+                if building.expects_continue
+                    && building.version != 0
+                    && matches!(c.server, ServerOwner::Legacy(_))
+                {
                     building.continue_sent = true;
                     outcome = Step::Continue;
                 } else {
@@ -843,9 +855,9 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                         id.value()
                     }
                     ServerOwner::Legacy(server) => {
-                        let limits = limits::request_limits(server);
-                        begin_exchange(id, limits);
-                        let (_, max) = limits;
+                        let limits = limits::registry_request_limits(server);
+                        begin_exchange(id, &limits);
+                        let max = limits.max_requests;
                         alloc_http1_server_response_for_turnloop(id.value(), seq, req.get(), max)
                     }
                 };
@@ -1002,6 +1014,7 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
         pending_head: Vec::new(),
         keep_alive: true,
         continue_sent: building.continue_sent,
+        awaits_continue: is_check_continue && !building.continue_sent,
     });
 
     (
@@ -1042,12 +1055,17 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
             with_base_server(id, |server| !server.listening).unwrap_or(false)
         }
     };
-    let over_quota = c.max_requests > 0.0 && c.requests as f64 >= c.max_requests;
-    let default_connection = if server_closing || over_quota {
+    // Only a `node:http` server object answers the requests past the limit.
+    let closes_at_limit = c.at_limit && matches!(c.server, ServerOwner::Legacy(_));
+    // The client may never send a body it was not told to continue.
+    let body_unasked = c.active.as_ref().is_some_and(|a| a.awaits_continue);
+    let default_connection = if server_closing || closes_at_limit || body_unasked {
         Some("close".to_string())
     } else {
         connection
     };
+    let is_connection = |(name, _): &(String, String)| name.eq_ignore_ascii_case("connection");
+    let explicit = shape.headers.iter().any(is_connection);
     shape.apply_default_connection_headers_for(
         version,
         default_connection.as_deref(),
@@ -1059,6 +1077,15 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("connection"))
         .is_some_and(|(_, v)| v.eq_ignore_ascii_case("keep-alive"));
+    if keep_alive && c.at_limit && !explicit {
+        // node asks the client to close and leaves the connection open.
+        shape
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("keep-alive"));
+        if let Some((_, value)) = shape.headers.iter_mut().find(|h| is_connection(h)) {
+            *value = "close".to_string();
+        }
+    }
     if let Some(active) = c.active.as_mut() {
         active.keep_alive = keep_alive;
     }
@@ -1231,9 +1258,13 @@ pub(crate) fn send_committed(
 /// reach the wire.
 pub(crate) fn send_interim(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) {
     let ours = with_conn(conn_id, |c| {
-        owns(c, seq)
-            && !(bytes.starts_with(b"HTTP/1.1 100 ")
-                && c.active.as_ref().is_some_and(|a| a.continue_sent))
+        let owned = owns(c, seq);
+        let Some(active) = c.active.as_mut().filter(|_| owned) else {
+            return false;
+        };
+        let is_continue = bytes.starts_with(b"HTTP/1.1 100 ");
+        active.awaits_continue &= !is_continue;
+        !(is_continue && active.continue_sent)
     })
     .unwrap_or(false);
     if ours {
@@ -1414,7 +1445,8 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
         // `Connection: close` request, an unframed body). Trusting the
         // response headers alone would leave the next request parsed
         // against a decoder that never restarted.
-        let reuse = reusable && c.decoder.reset().is_ok();
+        // One a throw stopped is never read again.
+        let reuse = reusable && (c.callback_threw.is_some() || c.decoder.reset().is_ok());
         Some(reuse.then(|| {
             c.idle_close_ms = 0;
             c.clock = Clock::KeepAlive(Instant::now());
@@ -1432,18 +1464,78 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
     }
 }
 
-/// Give the request being answered its [`limits::request_limits`], and count
-/// it against `maxRequestsPerSocket`.
-pub(crate) fn begin_exchange(id: &RootedSocket, (keep_alive_timeout, max): (f64, f64)) {
-    let max_requests = limits::finite(JsValue::from_bits(max.to_bits())).unwrap_or(0.0);
+/// Give the request being answered its [`limits::RequestLimits`], and count it
+/// against `maxRequestsPerSocket`. Returns whether it is past that limit.
+pub(crate) fn begin_exchange(id: &RootedSocket, limits: &limits::RequestLimits) -> bool {
     with_conn(id, |c| {
-        c.keep_alive_timeout_ms = keep_alive_timeout;
-        c.max_requests = max_requests;
+        c.keep_alive_timeout_ms = limits.keep_alive_timeout;
+        c.max_requests = limits.max_requests;
         // node counts only HTTP/1.1 requests, and only under a limit.
-        if max_requests > 0.0 && c.active.as_ref().is_some_and(|a| a.version == 1) {
-            c.requests += 1;
+        let counted =
+            limits.request_limit > 0.0 && c.active.as_ref().is_some_and(|a| a.version == 1);
+        c.requests += u64::from(counted);
+        c.at_limit = counted && limits.request_limit <= c.requests as f64;
+        let past = counted && limits.request_limit < c.requests as f64;
+        if let Some(active) = c.active.as_mut().filter(|_| past) {
+            active.awaits_continue = false;
         }
+        past
+    })
+    .unwrap_or(false)
+}
+
+/// JavaScript threw inside the parser callback `code` names: node's parser
+/// drops the input it was reading and refuses what follows it. The response is
+/// still the program's to send.
+pub(crate) fn callback_threw(id: &RootedSocket, code: &'static str) {
+    let Some(feed) = with_conn(id, |c| {
+        c.callback_threw = Some(code);
+        c.input.clear();
+        c.building = None;
+        c.feed.take()
+    }) else {
+        return;
+    };
+    let Some(feed) = feed else { return };
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(net::state(id.value()));
+    net::own_set(
+        state.get(),
+        INCOMING_KEY,
+        f64::from_bits(JsValue::UNDEFINED.bits()),
+    );
+    if feed.read_stopped {
+        set_reading(id, true);
+    }
+    drop(feed);
+    if with_conn(id, |c| c.active.is_none() && !c.closing) == Some(true) {
+        await_next(id);
+    }
+}
+
+/// Retire request `seq` unanswered if a throw stopped its connection's parser
+/// after decoding it: node's parser never reached it.
+pub(crate) fn discard_after_throw(id: &RootedSocket, seq: u64) -> bool {
+    let discard = with_conn(id, |c| {
+        let discard = c.callback_threw.is_some() && owns(c, seq);
+        if discard {
+            c.active = None;
+        }
+        discard
+    })
+    .unwrap_or(false);
+    if discard {
+        await_next(id);
+    }
+    discard
+}
+
+fn await_next(id: &RootedSocket) {
+    with_conn(id, |c| {
+        c.paused = false;
+        c.clock = Clock::KeepAlive(Instant::now());
     });
+    arm_idle_close(id);
 }
 
 /// Close a connection that became idle after the interval its server has now.

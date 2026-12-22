@@ -4,7 +4,8 @@
 //! such properties: its setters write [`HttpServer`] itself.
 //!
 //! Every read of a server object is a JavaScript `Get`, so none of these may
-//! run inside a connection borrow. A throwing accessor is an uncaught
+//! run inside a connection borrow. [`request_limits`] runs under the exchange's
+//! exception boundary. In every other read a throwing accessor is an uncaught
 //! exception and reads as `undefined`, or as the previous receipt limit: it
 //! must not unwind the native frames of a completion or of `res.end()`.
 
@@ -48,21 +49,49 @@ fn advertised(value: JsValue) -> f64 {
     }
 }
 
-/// `(keepAliveTimeout, maxRequestsPerSocket)` for a request that arrives now
-/// (node's `parserOnIncoming`). The second is the property's own value, which
-/// the response keeps.
-pub(crate) fn request_limits(server: i64) -> (f64, f64) {
-    if object::state(server).is_none() {
-        return with_base_server(server, |s| {
-            (s.keep_alive_timeout, s.max_requests_per_socket)
-        })
-        .unwrap_or((0.0, 0.0));
+/// What a request that arrives now takes from its server (node's
+/// `parserOnIncoming`).
+pub(crate) struct RequestLimits {
+    pub(crate) keep_alive_timeout: f64,
+    /// `~~maxRequestsPerSocket` is what the `Keep-Alive` header advertises.
+    pub(crate) max_requests: f64,
+    /// The limit requests are counted against: only a number is one.
+    pub(crate) request_limit: f64,
+}
+
+pub(crate) fn registry_request_limits(server: i64) -> RequestLimits {
+    let (keep_alive_timeout, max) = with_base_server(server, |s| {
+        (s.keep_alive_timeout, s.max_requests_per_socket)
+    })
+    .unwrap_or((0.0, 0.0));
+    RequestLimits {
+        keep_alive_timeout,
+        max_requests: max,
+        request_limit: max,
     }
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(object::value(server));
-    let timeout = advertised(read(&owner, "keepAliveTimeout"));
-    let max = read(&owner, "maxRequestsPerSocket");
-    (timeout, f64::from_bits(max.bits()))
+}
+
+/// The limits of a server object, and `maxRequestsPerSocket` as the program
+/// set it, which the response keeps. A throwing accessor or conversion throws.
+pub(crate) fn request_limits(
+    scope: &TransientRootScope,
+    owner: &TransientRootedNanbox,
+) -> (RequestLimits, TransientRootedNanbox) {
+    let get = |name| unsafe { perry_ffi::runtime_get(owner.get(), name) };
+    let keep_alive_timeout = advertised(JsValue::from_bits(get(b"keepAliveTimeout").to_bits()));
+    let max = scope.root_nanbox(get(b"maxRequestsPerSocket"));
+    let request_limit = JsValue::from_bits(max.get().to_bits()).to_number();
+    let max_requests = if request_limit.is_nan() {
+        unsafe { js_number_from_value(max.get()) }
+    } else {
+        request_limit
+    };
+    let limits = RequestLimits {
+        keep_alive_timeout,
+        max_requests,
+        request_limit,
+    };
+    (limits, max)
 }
 
 /// The idle close of a connection whose response finishes now (node's
