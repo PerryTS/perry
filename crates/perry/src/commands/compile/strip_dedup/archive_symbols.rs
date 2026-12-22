@@ -5,7 +5,7 @@
 //! does not parse (LLVM bitcode) goes to `nm` whole.
 
 use super::nm_command::nm_command;
-use object::{Object, ObjectSymbol};
+use object::{Object, ObjectSymbol, ReadRef};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -45,12 +45,14 @@ fn defines(symbol: &Symbol) -> bool {
     !symbol.is_undefined() || symbol.is_common()
 }
 
+/// How a COFF short import member starts. A big object shares the first two
+/// words; the version that follows tells them apart.
+const SHORT_IMPORT: &[u8] = &[0, 0, 0xff, 0xff, 0, 0];
+
 /// The symbols a COFF short import member defines, as `nm` lists them: the
 /// import table slot, and the thunk of a function.
 fn import_symbols(member: &[u8]) -> Option<Vec<String>> {
-    // A short import and a big object share the first two words; the version
-    // that follows tells them apart.
-    if !member.starts_with(&[0, 0, 0xff, 0xff, 0, 0]) {
+    if !member.starts_with(SHORT_IMPORT) {
         return None;
     }
     let import = object::read::coff::ImportFile::parse(member).ok()?;
@@ -76,7 +78,10 @@ fn member_symbols(
     for member in members.members() {
         let member = member.ok()?;
         let (offset, size) = member.file_range();
-        if let Some(names) = import_symbols(member.data(&data).ok()?) {
+        // The cache keeps what it reads: only an import is read whole.
+        let start = size.min(SHORT_IMPORT.len() as u64);
+        let is_import = (&data).read_bytes_at(offset, start).ok()? == SHORT_IMPORT;
+        if is_import && let Some(names) = import_symbols(member.data(&data).ok()?) {
             if keep_imports {
                 let name = String::from_utf8_lossy(member.name()).into_owned();
                 by_member.entry(name).or_default().extend(names);
