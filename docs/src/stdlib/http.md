@@ -211,6 +211,12 @@ Perry's Fastify implementation is API-compatible with the npm package. Routes, r
 {{#include ../../examples/stdlib/http/snippets.ts:fetch-api}}
 ```
 
+`response.url` omits the fragment from the final URL, including after a
+redirect. The original `request.url` and the `Location` header retain theirs.
+
+For `blob:` and `data:` URLs, `fetch()` copies the bytes when called. Aborting
+before the promise settles rejects it with `signal.reason`.
+
 Fetch objects expose their inherited `constructor` and symbol properties.
 Own properties, including an own `constructor` set to `undefined`, take
 precedence over the prototype. Replacing a global constructor does not

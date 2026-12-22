@@ -142,6 +142,8 @@ pub(crate) fn alloc_native_readable(
     dropped: Option<Rc<Cell<u32>>>,
 ) -> (RsRef, usize) {
     ensure_gc_registered();
+    #[cfg(test)]
+    super::pipe_gc::collect_at(super::pipe_gc::Point::NativeReadable);
     let stream = RsRef(alloc_readable_with_type(
         0,
         0,

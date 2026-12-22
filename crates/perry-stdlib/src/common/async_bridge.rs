@@ -47,6 +47,7 @@
 //! tokio: CPU work goes to turnloop's pool (`pool_for_promise_deferred`),
 //! I/O to the owning agent's turnloop loop.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -185,9 +186,8 @@ impl Drop for InflightGuard {
 pub use super::thread_config::blocking_thread_stack_size;
 
 /// Pending promise resolutions
-/// Format: (promise_ptr, is_success, result_value)
-static PENDING_RESOLUTIONS: Lazy<Mutex<Vec<PendingResolution>>> =
-    Lazy::new(|| Mutex::new(Vec::new()));
+static PENDING_RESOLUTIONS: Lazy<Mutex<VecDeque<PendingResolution>>> =
+    Lazy::new(|| Mutex::new(VecDeque::new()));
 
 /// Pending deferred resolutions - these store raw data and a conversion function
 /// that runs on the main thread to create JSValues safely
@@ -293,6 +293,8 @@ struct PendingResolution {
     is_success: bool,
     /// The result value (as u64 bits for JSValue)
     result_bits: u64,
+    /// AbortSignal address until delivery, or zero for an unconditional result.
+    abort_key: usize,
 }
 
 /// A deferred promise resolution with a conversion callback
@@ -323,6 +325,7 @@ pub fn scan_pending_native_async_resolution_roots_mut(
         for resolution in pending.iter_mut().filter(|r| r.owner == agent) {
             visitor.visit_usize_slot(&mut resolution.promise_ptr);
             visitor.visit_nanbox_u64_slot(&mut resolution.result_bits);
+            visitor.visit_usize_slot(&mut resolution.abort_key);
         }
     }
     {
@@ -333,11 +336,34 @@ pub fn scan_pending_native_async_resolution_roots_mut(
     }
 }
 
-/// Queue a promise resolution to be processed later
-/// NOTE: Only use this for simple values (numbers, booleans, undefined, null)
-/// that don't involve pointer allocations. For complex values like arrays,
-/// objects, or strings, use queue_deferred_resolution instead.
+/// Queue bits already valid on the owning agent. Workers that need to
+/// allocate a JS value must use `queue_deferred_resolution` instead.
 pub fn queue_promise_resolution(promise_ptr: usize, is_success: bool, result_bits: u64) {
+    queue_promise_resolution_with_abort(promise_ptr, is_success, result_bits, None);
+}
+
+/// An abort replaces the queued result in place, preserving delivery order.
+#[cfg(any(feature = "web-fetch", test))]
+pub(crate) fn abort_pending_resolutions(signal: usize, reason_bits: u64) {
+    if signal == 0 {
+        return;
+    }
+    let agent = current_agent();
+    for entry in PENDING_RESOLUTIONS.lock().unwrap().iter_mut() {
+        if entry.owner == agent && entry.abort_key == signal {
+            entry.abort_key = 0;
+            entry.is_success = false;
+            entry.result_bits = reason_bits;
+        }
+    }
+}
+
+pub(crate) fn queue_promise_resolution_with_abort(
+    promise_ptr: usize,
+    is_success: bool,
+    result_bits: u64,
+    abort_key: Option<usize>,
+) {
     ensure_gc_scanner_registered();
     // The await busy-pump only drains PENDING_RESOLUTIONS via the registered
     // STDLIB_PUMP_FN. Callers that queue a resolution *without* a preceding
@@ -350,11 +376,12 @@ pub fn queue_promise_resolution(promise_ptr: usize, is_success: bool, result_bit
     ensure_pump_registered();
     {
         let mut pending = PENDING_RESOLUTIONS.lock().unwrap();
-        pending.push(PendingResolution {
+        pending.push_back(PendingResolution {
             owner: resolution_owner(),
             promise_ptr,
             is_success,
             result_bits,
+            abort_key: abort_key.unwrap_or_default(),
         });
         PENDING_RESOLUTIONS_LEN.store(pending.len(), Ordering::Release);
     }
@@ -431,6 +458,38 @@ pub fn ensure_pump_registered() {
     });
 }
 
+/// Take this agent's oldest queued resolution.
+fn take_next_resolution(agent: AgentId) -> Option<PendingResolution> {
+    let mut pending = PENDING_RESOLUTIONS.lock().unwrap();
+    let index = pending.iter().position(|entry| entry.owner == agent)?;
+    let resolution = pending.remove(index);
+    PENDING_RESOLUTIONS_LEN.store(pending.len(), Ordering::Release);
+    resolution
+}
+
+/// Settle one promise. The settle calls run JS hooks and can collect, so the
+/// caller must keep whatever it still needs in handles or in a scanned queue.
+fn settle_from_handles(
+    promise: &perry_runtime::gc::RuntimeHandle<'_>,
+    result: &perry_runtime::gc::RuntimeHandle<'_>,
+    is_success: bool,
+) {
+    // Issue #859: unpin BEFORE settling so the just-settled promise can be
+    // reclaimed by the next GC. The handle keeps it alive through the call.
+    let promise_ptr = promise.get_raw_mut_ptr::<perry_runtime::Promise>();
+    unsafe { unpin_promise_after_native_resolution(promise_ptr as usize) };
+    release_native_async_token(promise_ptr);
+    let settle = if is_success {
+        perry_runtime::js_promise_resolve
+    } else {
+        perry_runtime::js_promise_reject
+    };
+    settle(
+        promise.get_raw_mut_ptr(),
+        f64::from_bits(result.get_nanbox_u64()),
+    );
+}
+
 /// Process all pending promise resolutions
 ///
 /// This should be called from the main event loop to process async completions.
@@ -446,44 +505,31 @@ pub extern "C" fn js_stdlib_process_pending() -> i32 {
     #[cfg(all(target_os = "wasi", feature = "turnloop-http-client"))]
     crate::turnloop_client::web::pump();
 
-    // Process simple resolutions first
-    let simple_resolutions: Vec<PendingResolution> = {
-        let mut pending = PENDING_RESOLUTIONS.lock().unwrap();
-        let (mine, theirs): (Vec<_>, Vec<_>) = std::mem::take(&mut *pending)
-            .into_iter()
-            .partition(|resolution| resolution.owner == agent);
-        *pending = theirs;
-        count += mine.len() as i32;
-        PENDING_RESOLUTIONS_LEN.store(pending.len(), Ordering::Release);
-        mine
-    };
-    for resolution in simple_resolutions {
+    // Process simple resolutions first, one at a time. Settling runs JS (the
+    // async_hooks promiseResolve hook, the v8 settled hook), which can collect
+    // or abort a waiting fetch. An entry therefore stays in the queue, where
+    // the scanner and an abort both reach it, until its own turn. Entries
+    // queued by that JS wait for the next pump.
+    let due = PENDING_RESOLUTIONS
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|resolution| resolution.owner == agent)
+        .count();
+    for _ in 0..due {
+        let Some(resolution) = take_next_resolution(agent) else {
+            break; // settled by a nested pump
+        };
+        count += 1;
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let promise_ptr_usize = resolution.promise_ptr;
         // #9552: the address spent its in-flight window as a bare usize in a
         // worker future; verify it still names a promise before touching it.
-        let promise_handle = scope.root_raw_mut_ptr(
-            perry_runtime::promise::native_promise_from_raw(promise_ptr_usize, "stdlib pump"),
-        );
-        let result_handle = scope.root_nanbox_u64(resolution.result_bits);
-        // Issue #859: unpin BEFORE resolve so the just-settled promise
-        // can be reclaimed by the next GC. Resolve doesn't trigger GC
-        // mid-call, so ordering here is purely about leaving a clean
-        // GC state after the loop.
-        let promise_ptr = promise_handle.get_raw_mut_ptr::<perry_runtime::Promise>();
-        unsafe { unpin_promise_after_native_resolution(promise_ptr as usize) };
-        release_native_async_token(promise_ptr);
-        if resolution.is_success {
-            perry_runtime::js_promise_resolve(
-                promise_handle.get_raw_mut_ptr(),
-                f64::from_bits(result_handle.get_nanbox_u64()),
-            );
-        } else {
-            perry_runtime::js_promise_reject(
-                promise_handle.get_raw_mut_ptr(),
-                f64::from_bits(result_handle.get_nanbox_u64()),
-            );
-        }
+        let promise = scope.root_raw_mut_ptr(perry_runtime::promise::native_promise_from_raw(
+            resolution.promise_ptr,
+            "stdlib pump",
+        ));
+        let result = scope.root_nanbox_u64(resolution.result_bits);
+        settle_from_handles(&promise, &result, resolution.is_success);
     }
 
     // Process deferred resolutions - these run converter functions on the main thread
@@ -498,36 +544,23 @@ pub extern "C" fn js_stdlib_process_pending() -> i32 {
         mine
     };
 
-    for resolution in deferred_resolutions {
+    // Converters allocate and settling runs JS, so root every promise of the
+    // batch before the first one: none is in the scanned queue any more.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promises: Vec<_> = deferred_resolutions
+        .iter()
+        .map(|resolution| {
+            scope.root_raw_mut_ptr(perry_runtime::promise::native_promise_from_raw(
+                resolution.promise_ptr,
+                "stdlib pump",
+            ))
+        })
+        .collect();
+    for (resolution, promise) in deferred_resolutions.into_iter().zip(&promises) {
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let promise_ptr_usize = resolution.promise_ptr;
-        // #9552: the address spent its in-flight window as a bare usize in a
-        // worker future; verify it still names a promise before touching it.
-        let promise_handle = scope.root_raw_mut_ptr(
-            perry_runtime::promise::native_promise_from_raw(promise_ptr_usize, "stdlib pump"),
-        );
         // Run the converter on the main thread to create JSValues safely
-        let result_bits = (resolution.converter)();
-        let result_handle = scope.root_nanbox_u64(result_bits);
-
-        // Issue #859: unpin BEFORE resolve. The converter ran first
-        // and may itself have allocated (creating the result string,
-        // etc.), but the promise stayed pinned across that work — so
-        // even if the converter triggered GC, the promise survived.
-        let promise_ptr = promise_handle.get_raw_mut_ptr::<perry_runtime::Promise>();
-        unsafe { unpin_promise_after_native_resolution(promise_ptr as usize) };
-        release_native_async_token(promise_ptr);
-        if resolution.is_success {
-            perry_runtime::js_promise_resolve(
-                promise_handle.get_raw_mut_ptr(),
-                f64::from_bits(result_handle.get_nanbox_u64()),
-            );
-        } else {
-            perry_runtime::js_promise_reject(
-                promise_handle.get_raw_mut_ptr(),
-                f64::from_bits(result_handle.get_nanbox_u64()),
-            );
-        }
+        let result = scope.root_nanbox_u64((resolution.converter)());
+        settle_from_handles(promise, &result, resolution.is_success);
     }
 
     // WebSocket and raw TCP socket events are pumped by perry-ext-ws /
@@ -968,17 +1001,233 @@ mod tests {
     }
 
     #[test]
+    fn abort_replaces_only_the_owning_agents_pending_results_once() {
+        let _queues = own_pending_queues();
+        let signal = 0x1234_8000;
+        let foreign = std::thread::spawn(perry_runtime::agent::enter_worker_agent)
+            .join()
+            .unwrap();
+        {
+            let _scope = ResolutionOwnerScope::enter(foreign);
+            queue_promise_resolution_with_abort(1, true, 10, Some(signal));
+        }
+        queue_promise_resolution_with_abort(2, true, 20, Some(signal));
+        queue_promise_resolution(3, true, 30);
+        queue_promise_resolution_with_abort(4, false, 40, Some(signal));
+        abort_pending_resolutions(signal, 50);
+        abort_pending_resolutions(signal, 60);
+        let results: Vec<_> = PENDING_RESOLUTIONS
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| (r.promise_ptr, r.is_success, r.result_bits, r.abort_key))
+            .collect();
+        clear_pending();
+        assert_eq!(
+            results,
+            [
+                (1, true, 10, signal),
+                (2, false, 50, 0),
+                (3, true, 30, 0),
+                (4, false, 50, 0),
+            ]
+        );
+    }
+
+    const HOOK_CHILD_ENV: &str = "PERRY_STDLIB_SETTLE_HOOK_CHILD";
+
+    /// Async hooks are process-wide, so a test that installs one runs in a
+    /// re-executed child. True in the child.
+    fn in_hook_child(test: &str) -> bool {
+        if std::env::var_os(HOOK_CHILD_ENV).is_some() {
+            return true;
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("common::async_bridge::tests::{test}"),
+                "--test-threads=1",
+                "--nocapture",
+            ])
+            .env(HOOK_CHILD_ENV, "1")
+            .status()
+            .expect("re-run the test binary");
+        assert!(status.success(), "{test} child failed: {status}");
+        false
+    }
+
+    thread_local! {
+        static ON_FIRST_SETTLE: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+    }
+
+    extern "C" fn promise_resolve_hook(
+        _closure: *const perry_runtime::closure::ClosureHeader,
+        _this: perry_runtime::closure::JsThis,
+        _async_id: f64,
+    ) -> f64 {
+        if let Some(run) = ON_FIRST_SETTLE.take() {
+            run();
+        }
+        f64::from_bits(perry_runtime::JSValue::undefined().bits())
+    }
+
+    /// Run `run` from the async_hooks promiseResolve hook of the next promise
+    /// that settles, with evacuation forced on this thread.
+    fn arm_promise_resolve_hook(scope: &perry_runtime::gc::RuntimeHandleScope, run: fn()) {
+        unsafe extern "C" {
+            fn js_nm_install_async_hooks();
+        }
+        unsafe { js_nm_install_async_hooks() };
+        let options = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
+        let callback = perry_runtime::closure::js_closure_alloc(
+            perry_runtime::fn_info!(promise_resolve_hook, 1; with_declared(1)),
+            0,
+        );
+        let callback =
+            scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(callback as i64));
+        let name = b"promiseResolve";
+        let key = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        perry_runtime::object::js_object_set_field_by_name(
+            options.get_raw_mut_ptr(),
+            key,
+            callback.get_nanbox_f64(),
+        );
+        let hook = perry_runtime::async_hooks::js_async_hooks_create_hook(
+            perry_runtime::value::js_nanbox_pointer(
+                options.get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as i64,
+            ),
+        );
+        let hook = scope.root_nanbox_f64(hook);
+        perry_runtime::async_hooks::js_async_hook_enable(
+            perry_runtime::value::js_nanbox_get_pointer(hook.get_nanbox_f64()),
+        );
+        perry_runtime::gc::js_gc_force_evacuation_test_override(1);
+        perry_runtime::gc::js_gc_write_barriers_emitted(1);
+        ON_FIRST_SETTLE.set(Some(run));
+    }
+
+    fn collect_in_hook() {
+        perry_runtime::gc::gc_collect_minor();
+    }
+
+    /// Settling one result runs JS that can collect. The results still waiting
+    /// in the same pump must be roots at that point.
+    #[test]
+    fn waiting_results_are_roots_while_an_earlier_one_settles() {
+        if !in_hook_child("waiting_results_are_roots_while_an_earlier_one_settles") {
+            return;
+        }
+        let _queues = own_pending_queues();
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        arm_promise_resolve_hook(&scope, collect_in_hook);
+        let promises: Vec<_> = (0..3)
+            .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
+            .collect();
+        let results: Vec<_> = (0..3)
+            .map(|_| scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0)))
+            .collect();
+        let address = |i: usize| results[i].get_raw_mut_ptr::<perry_runtime::ObjectHeader>() as i64;
+        for i in 0..3 {
+            queue_promise_resolution(
+                promises[i].get_raw_mut_ptr::<perry_runtime::Promise>() as usize,
+                i != 1,
+                perry_runtime::value::js_nanbox_pointer(address(i)).to_bits(),
+            );
+        }
+        let before = [address(1), address(2)];
+        assert_eq!(js_stdlib_process_pending(), 3);
+        assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
+        assert_ne!(
+            before,
+            [address(1), address(2)],
+            "the results must move, or this test proves nothing"
+        );
+        let settled = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();
+        assert_eq!(
+            [
+                perry_runtime::promise::js_promise_reason(settled(1)).to_bits(),
+                perry_runtime::promise::js_promise_value(settled(2)).to_bits(),
+            ],
+            [address(1), address(2)]
+                .map(|ptr| perry_runtime::value::js_nanbox_pointer(ptr).to_bits()),
+            "a waiting result must follow its object"
+        );
+    }
+
+    /// The same for the promises of the deferred queue.
+    #[test]
+    fn waiting_deferred_promises_are_roots_while_an_earlier_one_settles() {
+        if !in_hook_child("waiting_deferred_promises_are_roots_while_an_earlier_one_settles") {
+            return;
+        }
+        let _queues = own_pending_queues();
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        // Unpinned and allocated before the hook, so the second one can move.
+        let second = scope.root_raw_mut_ptr(perry_runtime::js_promise_new());
+        arm_promise_resolve_hook(&scope, collect_in_hook);
+        let first = scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread());
+        let address =
+            |promise: &perry_runtime::gc::RuntimeHandle<'_>| -> *mut perry_runtime::Promise {
+                promise.get_raw_mut_ptr()
+            };
+        queue_deferred_resolution(address(&first) as usize, true, || 1.0f64.to_bits());
+        queue_deferred_resolution(address(&second) as usize, true, || 2.0f64.to_bits());
+        let before = address(&second);
+        assert_eq!(js_stdlib_process_pending(), 2);
+        assert!(ON_FIRST_SETTLE.get().is_none(), "the hook must have run");
+        assert_ne!(before, address(&second), "the promise must move");
+        assert_eq!(
+            perry_runtime::promise::js_promise_value(address(&second)),
+            2.0
+        );
+    }
+
+    /// An abort from the hook of an earlier settlement still replaces a result
+    /// that waits in the same pump (node).
+    #[test]
+    fn an_abort_during_a_settlement_replaces_a_waiting_result() {
+        if !in_hook_child("an_abort_during_a_settlement_replaces_a_waiting_result") {
+            return;
+        }
+        const SIGNAL: usize = 0x1234_8000;
+        let _queues = own_pending_queues();
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        arm_promise_resolve_hook(&scope, || {
+            abort_pending_resolutions(SIGNAL, 50.0f64.to_bits())
+        });
+        let promises: Vec<_> = (0..2)
+            .map(|_| scope.root_raw_mut_ptr(perry_runtime::js_promise_new_cross_thread()))
+            .collect();
+        let promise = |i: usize| promises[i].get_raw_mut_ptr::<perry_runtime::Promise>();
+        queue_promise_resolution(promise(0) as usize, true, 1.0f64.to_bits());
+        queue_promise_resolution_with_abort(
+            promise(1) as usize,
+            true,
+            2.0f64.to_bits(),
+            Some(SIGNAL),
+        );
+        assert_eq!(js_stdlib_process_pending(), 2);
+        assert_eq!(perry_runtime::promise::js_promise_value(promise(0)), 1.0);
+        assert_eq!(perry_runtime::promise::js_promise_state(promise(1)), 2);
+        assert_eq!(perry_runtime::promise::js_promise_reason(promise(1)), 50.0);
+    }
+
+    #[test]
     fn async_bridge_pending_resolution_scanner_emits_promise_and_result_roots() {
         let _queues = own_pending_queues();
         let promise_ptr = 0x1234_5000usize;
         let deferred_promise_ptr = 0x1234_6000usize;
         let result_bits = 0x7FFD_0000_1234_7000u64;
-        PENDING_RESOLUTIONS.lock().unwrap().push(PendingResolution {
-            owner: current_agent(),
-            promise_ptr,
-            is_success: true,
-            result_bits,
-        });
+        PENDING_RESOLUTIONS
+            .lock()
+            .unwrap()
+            .push_back(PendingResolution {
+                owner: current_agent(),
+                promise_ptr,
+                is_success: true,
+                result_bits,
+                abort_key: 0x1234_8000,
+            });
         PENDING_DEFERRED.lock().unwrap().push(DeferredResolution {
             owner: current_agent(),
             promise_ptr: deferred_promise_ptr,
@@ -995,6 +1244,7 @@ mod tests {
 
         assert!(emitted.contains(&(0x7FFD_0000_0000_0000 | promise_ptr as u64)));
         assert!(emitted.contains(&result_bits));
+        assert!(emitted.contains(&0x7FFD_0000_1234_8000));
         assert!(emitted.contains(&(0x7FFD_0000_0000_0000 | deferred_promise_ptr as u64)));
         clear_pending();
     }
