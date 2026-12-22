@@ -148,6 +148,13 @@ pub struct CompileArgs {
     #[arg(long, value_name = "PATH")]
     pub emit_intents: Option<PathBuf>,
 
+    /// Experimental: write each module's source into this directory with the
+    /// types Perry proved (number, string, number[]) inserted as TypeScript
+    /// annotations on their `let`/`const`/`var` declarations. Unproven
+    /// bindings stay as written; `.js` modules are written as `.ts`.
+    #[arg(long, value_name = "DIR")]
+    pub emit_types: Option<PathBuf>,
+
     /// Don't link, just produce object file
     #[arg(long)]
     pub no_link: bool,

@@ -296,6 +296,7 @@ fn build_once(
         keep_intermediates: false,
         print_hir: false,
         emit_intents: None,
+        emit_types: None,
         no_link: false,
         no_codegen: false,
         enable_wasm_runtime: false,
