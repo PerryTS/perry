@@ -9,6 +9,8 @@ mod chain;
 mod family;
 mod json;
 mod own_data;
+mod ta_key;
+pub(crate) use ta_key::ta_key_miss;
 pub(crate) use chain::chain_absent;
 pub(crate) use chain::unmade_literal_proto;
 pub(super) use chain::{
