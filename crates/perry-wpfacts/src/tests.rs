@@ -269,6 +269,7 @@ mod json_callbacks;
 mod json_object_proto_members;
 mod json_own_keys;
 mod json_positions;
+mod json_positions_default;
 mod json_protocol;
 mod json_replacer_operand;
 mod json_reviver_proxy;

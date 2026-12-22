@@ -24,13 +24,20 @@
 //! BATCHB27 m18.) Fields stay per class: a store into `j.a.x` is not read
 //! from `j.b.x`, while `j.a.c` and `j.b.c` are one class.
 //!
-//! Default OFF (`FactsConfig::json_positions`, `PERRY_FACTS_JSON_POSITIONS=1`),
-//! BATCHB28: on three.js skin an unknown-key store whose receiver and value
-//! both hold the parse's classes fills every class's `named_any` with every
-//! class, so every named field node holds the whole class set (field and
-//! field-truthy-read nodes: 385M of 410M points-to entries at the bound).
-//! A class merge on alias (an alias joins the classes, one token after) is
-//! needed before the rule can be on.
+//! An unknown-key store whose receiver and value both hold the classes of
+//! one parse puts every class into every class's `named_any`, and so into
+//! every named field node (three.js skin, BATCHB28). With the for-in copy
+//! of GLTFLoader read by own key (`forin_copy`) and Object.assign of an
+//! Array stored by index (`spread_fields`) no such store is left on the
+//! three.js loader path. A program that does store that way pays the fill;
+//! one field set per parse is the remedy to measure then, before a class
+//! merge on alias (a merge gives up the disjointness of the classes).
+//!
+//! An object class keeps two any-key nodes: `field_any` holds the wildcard
+//! children and everything written under an unknown key, `named_any` the
+//! unknown-key writes alone (what a named read may also find,
+//! `any_key_node`). A reader of the keys no name lists (a for-in, a copy of
+//! the own keys) reads `field_any`.
 use super::*;
 
 impl Model {
