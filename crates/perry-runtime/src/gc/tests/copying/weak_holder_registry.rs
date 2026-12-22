@@ -613,3 +613,43 @@ fn test_copied_minor_finreg_promoted_live_target_not_collected() {
          reported collected by a copied minor"
     );
 }
+
+/// An old registry whose young target dies in a copied minor: the minor cannot
+/// queue the job (it never marks the old registry, which may be dead), but it
+/// must clear the cell. Left set, the slot names from-space that the flip hands
+/// back to new objects, and the full collection judges whatever lives there.
+#[test]
+fn test_copied_minor_clears_young_dead_target_of_old_registry() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+
+    let cb = crate::closure::js_closure_alloc(crate::fn_info!(finreg_registry_test_callback, 1), 0);
+    let reg = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(cb as usize)));
+    js_shadow_slot_set(0, obj_bits(reg));
+    let _ = promote_rooted_to_old(0);
+    {
+        let target = crate::object::js_object_alloc(0, 0);
+        crate::weakref::js_finreg_register(
+            f64::from_bits(js_shadow_slot_get(0)),
+            f64::from_bits(obj_bits(target)),
+            f64::from_bits(crate::value::TAG_TRUE),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+    }
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let reg_v = f64::from_bits(js_shadow_slot_get(0));
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(reg_v),
+        [crate::weakref::FinregCellState::Collected],
+        "the copied minor must clear the dead young target of an old registry"
+    );
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+
+    crate::gc::js_gc_collect();
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(f64::from_bits(js_shadow_slot_get(0))),
+        [crate::weakref::FinregCellState::Queued],
+        "the full collection queues the cleared cell of the live registry"
+    );
+}
