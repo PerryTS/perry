@@ -2,7 +2,7 @@
 //!
 //! Read in process: `nm` prints every symbol of a runtime or stdlib archive to
 //! answer a question about a few. An archive with a member the native reader
-//! does not parse (LLVM bitcode, a COFF import member) goes to `nm` whole.
+//! does not parse (LLVM bitcode) goes to `nm` whole.
 
 use super::nm_command::nm_command;
 use object::{Object, ObjectSymbol};
@@ -45,15 +45,44 @@ fn defines(symbol: &Symbol) -> bool {
     !symbol.is_undefined() || symbol.is_common()
 }
 
-/// The named symbols `keep` accepts, by member. `None` when a member is no
-/// native object.
-fn member_symbols(archive: &Path, keep: impl Fn(&Symbol) -> bool) -> Option<MemberSymbols> {
+/// The symbols a COFF short import member defines, as `nm` lists them: the
+/// import table slot, and the thunk of a function.
+fn import_symbols(member: &[u8]) -> Option<Vec<String>> {
+    // A short import and a big object share the first two words; the version
+    // that follows tells them apart.
+    if !member.starts_with(&[0, 0, 0xff, 0xff, 0, 0]) {
+        return None;
+    }
+    let import = object::read::coff::ImportFile::parse(member).ok()?;
+    let symbol = String::from_utf8_lossy(import.symbol()).into_owned();
+    let mut names = vec![format!("__imp_{symbol}")];
+    if matches!(import.import_type(), object::read::coff::ImportType::Code) {
+        names.push(symbol);
+    }
+    Some(names)
+}
+
+/// The named symbols `keep` accepts, by member; an import member's are all
+/// definitions, taken with `keep_imports`. `None` when a member is no native
+/// object.
+fn member_symbols(
+    archive: &Path,
+    keep_imports: bool,
+    keep: impl Fn(&Symbol) -> bool,
+) -> Option<MemberSymbols> {
     let data = Cache::new(std::fs::File::open(archive).ok()?);
     let members = object::read::archive::ArchiveFile::parse(&data).ok()?;
     let mut by_member = MemberSymbols::new();
     for member in members.members() {
         let member = member.ok()?;
         let (offset, size) = member.file_range();
+        if let Some(names) = import_symbols(member.data(&data).ok()?) {
+            if keep_imports {
+                let name = String::from_utf8_lossy(member.name()).into_owned();
+                by_member.entry(name).or_default().extend(names);
+            }
+            continue;
+        }
         let object = object::File::parse(data.range(offset, size)).ok()?;
         let names: Vec<String> = object
             .symbols()
@@ -106,7 +135,7 @@ pub(super) fn collect_archive_symbols_by_member(
     llvm_nm: &Path,
     archive: &Path,
 ) -> Option<MemberSymbols> {
-    if let Some(symbols) = member_symbols(archive, |s| defines(s)) {
+    if let Some(symbols) = member_symbols(archive, true, |s| defines(s)) {
         return Some(symbols);
     }
     let out = nm_command(llvm_nm)
@@ -144,7 +173,7 @@ pub(super) fn collect_archive_global_symbols_by_member(
     llvm_nm: &Path,
     archive: &Path,
 ) -> Option<MemberSymbols> {
-    if let Some(symbols) = member_symbols(archive, |s| defines(s) && s.is_global()) {
+    if let Some(symbols) = member_symbols(archive, true, |s| defines(s) && s.is_global()) {
         return Some(symbols);
     }
     let out = nm_command(llvm_nm)
@@ -246,7 +275,7 @@ pub(super) fn collect_archive_undefined_by_member(
     llvm_nm: &Path,
     archive: &Path,
 ) -> Option<MemberSymbols> {
-    if let Some(symbols) = member_symbols(archive, |s| s.is_global() && !defines(s)) {
+    if let Some(symbols) = member_symbols(archive, false, |s| s.is_global() && !defines(s)) {
         return Some(symbols);
     }
     let out = nm_command(llvm_nm)
@@ -430,5 +459,32 @@ mod tests {
             named(collect_archive_undefined_by_member(no_nm, &archive)),
             ["wanted"]
         );
+    }
+
+    #[test]
+    fn a_short_import_member_defines_its_slot_and_a_function_its_thunk() {
+        let import = |kind: u16| {
+            // IMPORT_OBJECT_HEADER, then the symbol and the DLL. Name type 1:
+            // the import is named as the symbol.
+            let mut member = vec![0, 0, 0xff, 0xff, 0, 0, 0x64, 0x86, 0, 0, 0, 0];
+            let names = b"GetTickCount\0KERNEL32.dll\0";
+            member.extend((names.len() as u32).to_le_bytes());
+            member.extend(0u16.to_le_bytes());
+            member.extend((kind | 1 << 2).to_le_bytes());
+            member.extend(names);
+            member
+        };
+        let (code, data) = (0, 1);
+        assert_eq!(
+            import_symbols(&import(code)).unwrap(),
+            ["__imp_GetTickCount", "GetTickCount"]
+        );
+        assert_eq!(
+            import_symbols(&import(data)).unwrap(),
+            ["__imp_GetTickCount"]
+        );
+        let mut big_object = import(code);
+        big_object[4] = 2;
+        assert_eq!(import_symbols(&big_object), None);
     }
 }
