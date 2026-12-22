@@ -256,7 +256,14 @@ pub(crate) unsafe fn dispatch_stream_method(
             "values" | "@@asyncIterator" => return Some(js_readable_stream_values(handle)),
             "cancel" => return Some(box_promise(js_readable_stream_cancel(handle, arg0))),
             "tee" => return Some(js_readable_stream_tee(handle)),
-            "pipeTo" => return Some(box_promise(js_readable_stream_pipe_to(handle, arg0, arg1))),
+            "pipeTo" => {
+                let destination = js_stream_unwrap_handle(arg0);
+                return Some(box_promise(js_readable_stream_pipe_to(
+                    handle,
+                    destination,
+                    arg1,
+                )));
+            }
             "pipeThrough" => {
                 // Non-object pairs with default options need no scoped roots
                 // or getter conversion. Preserve the legacy endpoint sequence;

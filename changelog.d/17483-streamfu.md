@@ -1,0 +1,1 @@
+Web Streams accept WritableStream subclasses in chained pipeTo calls and preserve Node’s write order during sink startup and when a tee reader races pipeTo or pipeThrough. A write to a closed, closing or errored stream returns the promise it rejected, even when a collection moves it.

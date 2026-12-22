@@ -245,6 +245,7 @@ pub fn run(
         print_hir: false,
         emit_intents: None,
         emit_types: None,
+        intents_format: Default::default(),
         no_link: false,
         no_codegen: false,
         enable_wasm_runtime: args.enable_wasm_runtime,
