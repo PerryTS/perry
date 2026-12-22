@@ -243,7 +243,7 @@ pub(crate) use proven_view_guarded::{
     try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
 };
 pub(crate) use range_facts::{
-    bounds_for_buffer_access_width, effective_alias_state_for_access,
+    bounds_for_buffer_access_width, effective_alias_state_for_access, forget_var_proofs,
     guarded_buffer_indices_for_condition, int_range_expr, invalidate_local_write_facts,
     local_value_alias_root, record_int_facts_for_let, record_int_facts_for_local_set,
     record_int_facts_for_update, record_local_value_alias_for_write, while_condition_range_fact,
@@ -539,6 +539,9 @@ pub(crate) struct FnCtx<'a> {
     /// initializer. Unlike `local_types`, this map never receives a declared
     /// annotation or a type inferred from one.
     pub proven_local_types: std::collections::HashMap<u32, HirType>,
+    /// `var` bindings whose declarator's proofs end before some later read
+    /// (`collectors::var_proof_scope`, applied by `stmt::end_var_proofs`).
+    pub var_proof_scopes: &'a crate::collectors::var_proof_scope::VarProofScopes,
     /// Closed World 5d (`collectors/typed_locals.rs`): body locals whose
     /// every executable write produces this type by construction and whose
     /// every read follows a write. Holds at every read, reassigned or not.
@@ -3161,7 +3164,13 @@ impl<'a> FnCtx<'a> {
     /// narrowing that outlives its branch, which is the wrong-code shape this
     /// module exists to prevent. Inventoried by
     /// `scripts/local_binding_type_audit.py` like the other two accessors.
+    ///
+    /// A `var` whose proofs end with a statement list has none to restore: the
+    /// code in between may have ended it.
     pub(crate) fn snapshot_guarded_proof(&self, id: &u32) -> Option<HirType> {
+        if self.var_proof_scopes.contains_key(id) {
+            return None;
+        }
         self.proven_local_types.get(id).cloned()
     }
 

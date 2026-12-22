@@ -1299,6 +1299,7 @@ fn lower_module(
         option_stable_bindings: Default::default(),
         loop_pushed_arrays: Default::default(),
         definite_init: Default::default(),
+        var_proof_scopes: Default::default(),
         disable_buffer_fast_path,
         flat_const_arrays: {
             // Issue #50: fold module-level `const X: number[][] = [[int, ...], ...]`
@@ -1559,6 +1560,7 @@ fn lower_module(
     cross_module.capture_type_proofs =
         crate::collectors::typed_locals::capture_proofs(hir, &module_boxed_vars, &module_globals);
     cross_module.definite_init = crate::collectors::definite_init::collect(hir);
+    cross_module.var_proof_scopes = crate::collectors::var_proof_scope::collect(hir);
     // #6369: the *receiver-type oracle* for closure bodies — every module-wide
     // `Stmt::Let` type, with NO representation-driven filtering. `FnCtx.
     // local_types` is what `static_type_of` / `is_array_expr` /

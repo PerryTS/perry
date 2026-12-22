@@ -1389,6 +1389,7 @@ pub(super) fn compile_closure(
         typed_locals,
         code_unit_locals,
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: std::collections::HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
