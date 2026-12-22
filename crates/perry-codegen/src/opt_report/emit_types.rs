@@ -138,10 +138,7 @@ fn annotate_module(module: &str, source: &str, entries: &[&Entry]) -> Option<Ann
                 inserts.push((at, ty));
             }
         }
-        let ret_at = match sig.params.last() {
-            Some((offset, name, _)) => return_point(source, *offset, name),
-            None => empty_params_return_point(source, sig.fn_offset),
-        };
+        let ret_at = return_point(source, sig.fn_offset);
         if let (Some(at), Some(ty)) = (ret_at, sig.ret) {
             inserts.push((at, ty));
         }
@@ -194,22 +191,13 @@ fn param_point(source: &str, offset: u32, name: &str) -> Option<usize> {
     next_ok.then_some(end)
 }
 
-/// Byte index just past the `)` closing a parameter list whose last parameter
-/// is the plain `name` at `offset`, when a function body `{` follows it.
-fn return_point(source: &str, offset: u32, name: &str) -> Option<usize> {
-    param_point(source, offset, name)?;
-    let end = ident_end(source, offset, name)?;
-    let after = &source[end..];
-    let close = end + (after.len() - after.trim_start().len());
-    if !source[close..].starts_with(')') || !source[close + 1..].trim_start().starts_with('{') {
-        return None;
-    }
-    Some(close + 1)
-}
-
-/// Byte index just past the `()` of `function name()` (name optional) at
-/// 1-based `offset`, when a function body `{` follows it.
-fn empty_params_return_point(source: &str, offset: u32) -> Option<usize> {
+/// Byte index just past the `)` closing the parameter list of the function
+/// declaration `function name(...)` (name optional) at 1-based `offset`, when
+/// a body `{` follows it. Function expressions never get here: they lower to
+/// closures, which carry no whole-program signature. The scan balances
+/// brackets and skips quoted strings; a template literal, a `/` (a regex,
+/// comment or division) or a generic `<T>` gives up rather than guess.
+fn return_point(source: &str, offset: u32) -> Option<usize> {
     let start = (offset as usize).checked_sub(1)?;
     let rest = source.get(start..)?.strip_prefix("function")?;
     let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
@@ -217,10 +205,39 @@ fn empty_params_return_point(source: &str, offset: u32) -> Option<usize> {
         return None;
     }
     let rest = rest.trim_start().trim_start_matches(is_ident).trim_start();
-    let rest = rest.strip_prefix('(')?.trim_start().strip_prefix(')')?;
-    rest.trim_start()
-        .starts_with('{')
-        .then(|| source.len() - rest.len())
+    let open = source.len() - rest.len();
+    if !rest.starts_with('(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    for (i, &b) in source.as_bytes()[open..].iter().enumerate() {
+        if let Some(q) = quote {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                _ if b == q => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'`' | b'/' => return None,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    let close = open + i + 1;
+                    return (b == b')' && source[close..].trim_start().starts_with('{'))
+                        .then_some(close);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Byte index just past the declared identifier, when `offset` (1-based, as in
@@ -322,12 +339,16 @@ mod tests {
     }
 
     /// A typed function's row; each parameter is located by a `context`
-    /// string that is unique in `src` and contains its name.
+    /// string that is unique in `src` and contains its name, and the function
+    /// by the last `function` before its first parameter.
     fn signature_row(
         src: &str,
         params: &[(&str, &str, Option<&'static str>)],
         ret: Option<&'static str>,
     ) -> Entry {
+        let fn_offset = params.first().map_or(0, |(context, _, _)| {
+            src[..src.find(context).unwrap()].rfind("function").unwrap() as u32 + 1
+        });
         let mut row = selected("sig", 0, Analysis::SpecAbi, "i32", " sig");
         row.position = Position::Param;
         row.local_id = None;
@@ -341,7 +362,7 @@ mod tests {
                 })
                 .collect(),
             ret,
-            fn_offset: 0,
+            fn_offset,
         });
         row
     }
@@ -364,7 +385,7 @@ mod tests {
         assert_eq!(
             annotate(src, &entries).as_deref(),
             Some(
-                "function f(a: number, b: number = 2) { return a + b; }\n\
+                "function f(a: number, b: number = 2): number { return a + b; }\n\
                  function g(x: number, y): number { return x; }"
             )
         );
@@ -372,7 +393,7 @@ mod tests {
 
     #[test]
     fn a_function_without_parameters_gets_its_return_type() {
-        let src = "function f() { return 1; }\nconst g = function () { return [1]; };\n\
+        let src = "function f() { return 1; }\nexport default function () { return [1]; }\n\
                    function* h() { }\nfunction functionLike() { }";
         let mut f = signature_row(src, &[], Some("number"));
         f.signature.as_mut().unwrap().fn_offset = 1;
@@ -385,7 +406,7 @@ mod tests {
         assert_eq!(
             annotate(src, &[f, g, h, like]).as_deref(),
             Some(
-                "function f(): number { return 1; }\nconst g = function (): number[] { return [1]; };\n\
+                "function f(): number { return 1; }\nexport default function (): number[] { return [1]; }\n\
                  function* h() { }\nfunction functionLike() { }"
             )
         );
@@ -401,16 +422,41 @@ mod tests {
             signature_row(
                 src,
                 &[("{a}", "a", Some("number")), ("...r", "r", Some("number"))],
-                Some("number"),
+                None,
             ),
             signature_row(
                 src,
                 &[("p?", "p", Some("number")), ("q:", "q", Some("number"))],
-                Some("number"),
+                None,
             ),
             clone,
         ];
         assert_eq!(annotate(src, &entries), None);
+    }
+
+    #[test]
+    fn the_return_type_follows_a_parameter_list_of_any_shape() {
+        let src = "function f(a = g(1), { b } = { b: [2] }, s = \"x)\") { }\n\
+                   function h(t = `)`) { }\nfunction k(d = 1 / 2) { }\n\
+                   function m<T>(x: T) { }\nfunction n(y): number { }";
+        let row = |context: &str, name: &str| {
+            signature_row(src, &[(context, name, None)], Some("number"))
+        };
+        let entries = [
+            row("(a =", "a"),
+            row("(t =", "t"),
+            row("(d =", "d"),
+            row("(x:", "x"),
+            row("(y)", "y"),
+        ];
+        assert_eq!(
+            annotate(src, &entries).as_deref(),
+            Some(
+                "function f(a = g(1), { b } = { b: [2] }, s = \"x)\"): number { }\n\
+                 function h(t = `)`) { }\nfunction k(d = 1 / 2) { }\n\
+                 function m<T>(x: T) { }\nfunction n(y): number { }"
+            )
+        );
     }
 
     #[test]

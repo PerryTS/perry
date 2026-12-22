@@ -566,9 +566,12 @@ proved: `number` for canonical integer slots, `string` for canonical string
 slots, and `number[]` for `Ptr<NumArray>` locals. A function whose
 whole-program signature Perry proves (its typed `$sig` body is its only body)
 also gets `number` (or `number[]` for an Array whose elements are all Numbers)
-on each proven parameter written as a plain name, and on its return type when
-its last parameter is one, or it has none (`function name()`), and the body
-follows the `)`. `.js`/`.mjs`/`.cjs`/`.jsx`
+on each proven parameter written as a plain name, and on its return type after
+the `)` of its parameter list, whatever the parameters look like, when the body
+follows it. Only function declarations carry such a signature: a function
+expression (`const f = function () {}`) or an arrow is a closure and gets no
+parameter or return annotation. A parameter list holding a template literal, a
+`/`, or a generic `<T>` gets no return annotation. `.js`/`.mjs`/`.cjs`/`.jsx`
 modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
 
 ```console
