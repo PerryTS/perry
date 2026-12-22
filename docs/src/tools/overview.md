@@ -81,17 +81,20 @@ identifiers. A namespace import (`import * as tools from "perry/tools"`,
 `json`, the manifest above.
 
 `--intents-format mcp` writes an MCP `tools/list` result. Each tool is named
-`<Class>_<method>`, takes its `title` and `description` from its `mcp` object
-when present and from the top level otherwise, and describes its parameters
-as JSON Schema. A parameter of type `any` has an empty schema. Fields other
-than `title` and `description` (`phrases`, `domain`, `category`, `apple`) are
-left out.
+`<Class>-<method>`; a name longer than 64 characters, with characters outside
+`[A-Za-z0-9_-]`, or shared by two tools fails the build. A tool takes its
+`title` and `description` from its `mcp` object when present and from the top
+level otherwise; values that are not strings are left out. Parameters are
+described as JSON Schema: a parameter of type `any` or `void` has no `type`,
+and one whose type admits `null` (`string | null`) gets `["string", "null"]`.
+Fields other than `title` and `description` (`phrases`, `domain`, `category`,
+`apple`) are left out.
 
 ```json
 {
   "tools": [
     {
-      "name": "GitTools_runGit",
+      "name": "GitTools-runGit",
       "title": "Run Git Command",
       "description": "Execute any git command. Pass the full invocation as command.",
       "inputSchema": {
@@ -108,4 +111,7 @@ left out.
 ```
 
 `--intents-format markdown` writes human-readable documentation: one section
-per tool with its id, result type, description and a parameter table.
+per tool with its id, result type, description and a parameter table. Titles,
+descriptions and table cells are written on one line (line breaks become
+spaces), and a description starting with `#` is escaped, so each tool stays
+one section.

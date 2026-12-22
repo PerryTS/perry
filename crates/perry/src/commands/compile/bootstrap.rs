@@ -1159,7 +1159,11 @@ pub(super) fn run_post_collect_preflight(
         let tools = ctx.native_modules.values().flat_map(|m| &m.tools);
         let text = match args.intents_format {
             IntentsFormat::Json => serde_json::to_string_pretty(&tools_manifest(tools))? + "\n",
-            IntentsFormat::Mcp => serde_json::to_string_pretty(&tools_mcp_schema(tools))? + "\n",
+            IntentsFormat::Mcp => {
+                let schema = tools_mcp_schema(tools)
+                    .map_err(|e| anyhow::anyhow!("--intents-format mcp: {e}"))?;
+                serde_json::to_string_pretty(&schema)? + "\n"
+            }
             IntentsFormat::Markdown => tools_markdown(tools),
         };
         std::fs::write(path, text)

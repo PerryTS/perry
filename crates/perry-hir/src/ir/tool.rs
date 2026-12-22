@@ -23,17 +23,21 @@ pub struct ToolParam {
     pub name: String,
     pub ty: &'static str,
     pub required: bool,
+    /// The type admits `null`; only the MCP schema reports it, as `ty` stays
+    /// the manifest's single type name.
+    pub nullable: bool,
     /// The `@param({...})` literal, without `required`.
     pub config: Map<String, Value>,
 }
 
 impl ToolDecl {
-    /// `key` from the `mcp` override object, else the top-level field.
-    fn mcp_field(&self, key: &str) -> Option<&Value> {
+    /// String `key` from the `mcp` override object, else the top-level one.
+    fn mcp_field(&self, key: &str) -> Option<&str> {
         self.config
             .get("mcp")
             .and_then(|mcp| mcp.get(key))
-            .or_else(|| self.config.get(key))
+            .and_then(Value::as_str)
+            .or_else(|| self.config.get(key).and_then(Value::as_str))
     }
 
     pub fn to_json(&self) -> Value {
@@ -71,54 +75,83 @@ pub fn tools_manifest<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Valu
 }
 
 /// The `--intents-format mcp` output: a `tools/list` result. A tool's `mcp`
-/// object overrides its top-level `title` and `description`.
-pub fn tools_mcp_schema<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Value {
-    let tools: Vec<Value> = tools
-        .into_iter()
-        .map(|tool| {
-            let mut properties = Map::new();
-            for p in &tool.parameters {
-                let mut schema = Map::new();
-                if p.ty != "any" {
-                    schema.insert("type".into(), p.ty.into());
-                }
-                for key in ["title", "description"] {
-                    if let Some(v) = p.config.get(key) {
-                        schema.insert(key.into(), v.clone());
-                    }
-                }
-                properties.insert(p.name.clone(), Value::Object(schema));
+/// object overrides its top-level `title` and `description`; metadata that is
+/// not a string is left out. Errors name a tool whose MCP name is invalid or
+/// taken.
+pub fn tools_mcp_schema<'a>(
+    tools: impl IntoIterator<Item = &'a ToolDecl>,
+) -> Result<Value, String> {
+    let mut names = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for tool in tools {
+        // `-` cannot occur in an identifier, so `A_B.c` and `A.B_c` stay apart.
+        let name = format!("{}-{}", tool.class, tool.method);
+        let valid = name.len() <= 64
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if !valid {
+            return Err(format!(
+                "`{}.{}`: MCP tool name `{name}` must be at most 64 of [A-Za-z0-9_-]",
+                tool.class, tool.method
+            ));
+        }
+        if !names.insert(name.clone()) {
+            return Err(format!("two tools share the MCP name `{name}`"));
+        }
+        let mut properties = Map::new();
+        for p in &tool.parameters {
+            let mut schema = Map::new();
+            if !matches!(p.ty, "any" | "void") {
+                let ty = if p.nullable {
+                    json!([p.ty, "null"])
+                } else {
+                    p.ty.into()
+                };
+                schema.insert("type".into(), ty);
             }
-            let required: Vec<&str> = tool
-                .parameters
-                .iter()
-                .filter(|p| p.required)
-                .map(|p| p.name.as_str())
-                .collect();
-            // MCP clients accept only `[A-Za-z0-9_-]` in a tool name.
-            let mut entry = Map::new();
-            entry.insert(
-                "name".into(),
-                format!("{}_{}", tool.class, tool.method).into(),
-            );
             for key in ["title", "description"] {
-                if let Some(v) = tool.mcp_field(key) {
-                    entry.insert(key.into(), v.clone());
+                if let Some(v) = p.config.get(key).filter(|v| v.is_string()) {
+                    schema.insert(key.into(), v.clone());
                 }
             }
-            entry.insert(
-                "inputSchema".into(),
-                json!({ "type": "object", "properties": properties, "required": required }),
-            );
-            Value::Object(entry)
-        })
-        .collect();
-    json!({ "tools": tools })
+            properties.insert(p.name.clone(), Value::Object(schema));
+        }
+        let required: Vec<&str> = tool
+            .parameters
+            .iter()
+            .filter(|p| p.required)
+            .map(|p| p.name.as_str())
+            .collect();
+        let mut entry = Map::new();
+        entry.insert("name".into(), name.into());
+        for key in ["title", "description"] {
+            if let Some(v) = tool.mcp_field(key) {
+                entry.insert(key.into(), v.into());
+            }
+        }
+        entry.insert(
+            "inputSchema".into(),
+            json!({ "type": "object", "properties": properties, "required": required }),
+        );
+        out.push(Value::Object(entry));
+    }
+    Ok(json!({ "tools": out }))
 }
 
-/// The `--intents-format markdown` output: one section per tool.
+/// `s` on one line: Markdown output keeps one block per field.
+fn one_line(s: &str) -> String {
+    s.split(['\r', '\n'])
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The `--intents-format markdown` output: one section per tool. Titles and
+/// descriptions are written on one line, and a description cannot open a
+/// heading.
 pub fn tools_markdown<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> String {
-    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let text = |v: Option<&Value>| one_line(v.and_then(Value::as_str).unwrap_or(""));
     let cell = |s: String| s.replace('|', "\\|");
     let mut out = String::from("# Tools\n");
     let mut any = false;
@@ -130,7 +163,12 @@ pub fn tools_markdown<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Stri
         out += &format!("\n## {heading}\n\n`{id}` returns `{}`.\n\n", tool.result);
         let description = text(tool.config.get("description"));
         if !description.is_empty() {
-            out += &format!("{description}\n\n");
+            let escape = if description.starts_with('#') {
+                "\\"
+            } else {
+                ""
+            };
+            out += &format!("{escape}{description}\n\n");
         }
         if tool.parameters.is_empty() {
             out += "No parameters.\n";
@@ -209,12 +247,14 @@ mod tests {
                     name: "command".into(),
                     ty: "string",
                     required: true,
+                    nullable: false,
                     config: obj(json!({ "title": "Command" })),
                 },
                 ToolParam {
                     name: "extra".into(),
                     ty: "any",
                     required: false,
+                    nullable: false,
                     config: Map::new(),
                 },
             ],
@@ -229,9 +269,9 @@ mod tests {
         assert_eq!(manifest["intents"][0]["id"], "GitTools.runGit");
 
         assert_eq!(
-            tools_mcp_schema([&tool]),
+            tools_mcp_schema([&tool]).unwrap(),
             json!({ "tools": [{
-                "name": "GitTools_runGit",
+                "name": "GitTools-runGit",
                 "title": "Run Git",
                 "description": "Run any git command | verbatim",
                 "inputSchema": {
@@ -266,5 +306,61 @@ mod tests {
         tool.parameters.clear();
         assert!(tools_markdown([&tool]).contains("No parameters.\n"));
         assert_eq!(tools_markdown([]), "# Tools\n\nNo tools.\n");
+    }
+
+    #[test]
+    fn mcp_schemas_are_valid_json_schema_with_string_metadata() {
+        let mut tool = git_tool();
+        tool.parameters[0].nullable = true;
+        tool.parameters[0]
+            .config
+            .insert("description".into(), json!(3));
+        tool.parameters[1].ty = "void";
+        tool.config.insert("title".into(), Value::Null);
+        tool.config
+            .insert("mcp".into(), json!({ "description": false }));
+        let schema = tools_mcp_schema([&tool]).unwrap();
+        let entry = &schema["tools"][0];
+        assert_eq!(entry.get("title"), None);
+        assert_eq!(entry["description"], "Run a git command");
+        let props = &entry["inputSchema"]["properties"];
+        assert_eq!(
+            props["command"],
+            json!({ "type": ["string", "null"], "title": "Command" })
+        );
+        assert_eq!(props["extra"], json!({}));
+        assert_eq!(tools_manifest([&tool])["intents"][0]["title"], Value::Null);
+    }
+
+    #[test]
+    fn mcp_names_never_collide_or_break_the_client_pattern() {
+        let (mut a, mut b) = (git_tool(), git_tool());
+        (a.class, a.method) = ("A_B".into(), "c".into());
+        (b.class, b.method) = ("A".into(), "B_c".into());
+        let names = tools_mcp_schema([&a, &b]).unwrap();
+        assert_eq!(names["tools"][0]["name"], "A_B-c");
+        assert_eq!(names["tools"][1]["name"], "A-B_c");
+        let err = tools_mcp_schema([&a, &a.clone()]).unwrap_err();
+        assert!(err.contains("share the MCP name `A_B-c`"), "{err}");
+        b.class = "$B".into();
+        assert!(tools_mcp_schema([&b])
+            .unwrap_err()
+            .contains("[A-Za-z0-9_-]"));
+    }
+
+    #[test]
+    fn markdown_keeps_one_section_per_tool_whatever_the_line_breaks() {
+        let mut tool = git_tool();
+        tool.config.insert("title".into(), "Run\r\nGit".into());
+        tool.config
+            .insert("description".into(), "# Runs git.\n## Hidden\rmore".into());
+        tool.parameters[0]
+            .config
+            .insert("title".into(), "First\nSecond|x".into());
+        let md = tools_markdown([&tool]);
+        assert!(md.contains("\n## Run Git\n"), "{md}");
+        assert!(md.contains("\n\\# Runs git. ## Hidden more\n"), "{md}");
+        assert!(md.contains("| yes | First Second\\|x |\n"), "{md}");
+        assert_eq!(md.matches("\n## ").count(), 1, "{md}");
     }
 }
