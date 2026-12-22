@@ -538,7 +538,13 @@ fn settle_value(
 
     // A body that fails while it is sent (a missing `Bun.file`) is an error
     // like a throw: Bun passes it to `error`, or answers 500 without one.
+    // Building that error allocates.
+    let roots = TransientRootScope::enter();
+    let request = roots.root_nanbox(context.request);
+    let response = roots.root_nanbox(context.response);
     let body_error = unsafe { js_bun_http_response_body_error(value) };
+    context.request = request.get();
+    context.response = response.get();
     if body_error.to_bits() != TAG_UNDEFINED {
         settle_failure(context, fetch_request, body_error, stage);
     } else if apply_response(context.response_handle(), value) {
