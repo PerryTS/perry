@@ -63,7 +63,7 @@ pub(crate) unsafe fn call_on_native_backing(
 /// An *ambiguous* pointer (e.g. a native-callable value that isn't a real
 /// closure) returns `false` so the caller keeps its prior conservative
 /// behavior, mirroring the additive collection-thunk approach in #3662.
-pub(super) unsafe fn fn_proto_receiver_not_callable(object: f64) -> bool {
+pub(crate) unsafe fn fn_proto_receiver_not_callable(object: f64) -> bool {
     let jsval = JSValue::from_bits(object.to_bits());
     if !jsval.is_pointer() {
         return true; // primitive — never callable
@@ -88,6 +88,50 @@ pub(super) fn throw_fn_proto_not_callable(method: &str) -> ! {
     } else {
         format!("Function.prototype.{method} was called on a value that is not a function")
     };
+    let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
+}
+
+/// [`throw_fn_proto_not_callable`] naming the receiver as node does:
+/// `Function.prototype.call was called on 5, which is a number and not a
+/// function`. A primitive is described by its ToString (a Symbol by its
+/// descriptive string), an object by its class tag; neither runs user code.
+#[cold]
+#[inline(never)]
+pub(crate) unsafe fn throw_fn_proto_not_callable_on(method: &str, value: f64) -> ! {
+    let text = |s: *const crate::StringHeader| {
+        String::from_utf8_lossy(std::slice::from_raw_parts(
+            crate::string::string_data(s),
+            (*s).byte_len as usize,
+        ))
+        .into_owned()
+    };
+    let jsval = JSValue::from_bits(value.to_bits());
+    let kind = text(crate::builtins::js_value_typeof(value));
+    let (shown, which) = if jsval.is_undefined() || jsval.is_null() {
+        let v = if jsval.is_null() { "null" } else { "undefined" };
+        (v.to_string(), v.to_string())
+    } else if kind == "object" || kind == "function" {
+        let tag = if crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE {
+            "[object Array]"
+        } else {
+            "[object Object]"
+        };
+        (tag.to_string(), format!("an {kind}"))
+    } else if kind == "symbol" {
+        (
+            text(crate::symbol::js_symbol_to_string(value) as *const crate::StringHeader),
+            "a symbol".to_string(),
+        )
+    } else {
+        (
+            text(crate::value::js_jsvalue_to_string(value)),
+            format!("a {kind}"),
+        )
+    };
+    let message = format!(
+        "Function.prototype.{method} was called on {shown}, which is {which} and not a function"
+    );
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }

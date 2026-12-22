@@ -1957,7 +1957,7 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
 /// constructor on its chain (`NsProto::Constructor`: `TypeError`, then
 /// `Error`) hold it? A host or undescribed namespace, or a chain that ends
 /// elsewhere: false.
-pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
+pub(crate) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
     let mut at = ns;
     loop {
         if is_host(at) {

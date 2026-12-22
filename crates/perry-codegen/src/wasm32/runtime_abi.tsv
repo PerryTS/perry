@@ -44,6 +44,14 @@ js_ads_rewarded_load	ptr	ptr
 js_ads_rewarded_show	ptr	
 js_aggregateerror_new	ptr	ptr,ptr
 js_aggregateerror_new_full	ptr	f64,f64,f64
+js_apply_member0	f64	ptr,f64,ptr,i64,ptr
+js_apply_member1	f64	ptr,f64,f64,ptr,i64,ptr
+js_apply_member2	f64	ptr,f64,f64,f64,ptr,i64,ptr
+js_apply_member_n	f64	ptr,f64,ptr,usize,ptr,i64,ptr
+js_apply_value0	f64	f64,f64,ptr
+js_apply_value1	f64	f64,f64,f64,ptr
+js_apply_value2	f64	f64,f64,f64,f64,ptr
+js_apply_value_n	f64	f64,f64,ptr,usize,ptr
 js_arena_alloc	ptr	i32u
 js_arena_stats	void	ptr,ptr
 js_argon2_hash	ptr	ptr
@@ -502,16 +510,8 @@ js_blob_stream	f64	f64
 js_blob_text	ptr	f64
 js_blob_type	ptr	f64
 js_bm_add1	f64	i64,f64,i64,i64,f64,ptr
-js_bm_apply0	f64	i64,f64,i64,i64,ptr
-js_bm_apply1	f64	i64,f64,i64,i64,f64,ptr
-js_bm_apply2	f64	i64,f64,i64,i64,f64,f64,ptr
 js_bm_at0	f64	i64,f64,i64,i64,ptr
 js_bm_at1	f64	i64,f64,i64,i64,f64,ptr
-js_bm_call0	f64	i64,f64,i64,i64,ptr
-js_bm_call1	f64	i64,f64,i64,i64,f64,ptr
-js_bm_call2	f64	i64,f64,i64,i64,f64,f64,ptr
-js_bm_call3	f64	i64,f64,i64,i64,f64,f64,f64,ptr
-js_bm_call4	f64	i64,f64,i64,i64,f64,f64,f64,f64,ptr
 js_bm_charAt0	f64	i64,f64,i64,i64,ptr
 js_bm_charAt1	f64	i64,f64,i64,i64,f64,ptr
 js_bm_charCodeAt0	f64	i64,f64,i64,i64,ptr
@@ -818,6 +818,18 @@ js_bun_zstd_decompress_sync	f64	f64
 js_byte_length_queuing_strategy_new	f64	f64
 js_call_function	f64	i64,i64,i64,i64,i64
 js_call_late_own_value	f64	f64,i64,i64,ptr,usize
+js_call_member0	f64	ptr,f64,ptr,i64,ptr
+js_call_member1	f64	ptr,f64,f64,ptr,i64,ptr
+js_call_member2	f64	ptr,f64,f64,f64,ptr,i64,ptr
+js_call_member3	f64	ptr,f64,f64,f64,f64,ptr,i64,ptr
+js_call_member4	f64	ptr,f64,f64,f64,f64,f64,ptr,i64,ptr
+js_call_member_n	f64	ptr,f64,ptr,usize,ptr,i64,ptr
+js_call_value0	f64	f64,f64,ptr
+js_call_value1	f64	f64,f64,f64,ptr
+js_call_value2	f64	f64,f64,f64,f64,ptr
+js_call_value3	f64	f64,f64,f64,f64,f64,ptr
+js_call_value4	f64	f64,f64,f64,f64,f64,f64,ptr
+js_call_value_n	f64	f64,f64,ptr,usize,ptr
 js_callback_timer_has_pending	i32s	
 js_callback_timer_next_deadline	f64	
 js_callback_timer_tick	i32s	
@@ -1773,10 +1785,17 @@ js_fs_write_sync_args	f64	f64,f64,f64,f64
 js_fs_write_sync_options_dispatch	f64	f64,f64,f64
 js_fs_writev_callback	f64	f64,f64,f64,f64
 js_fs_writev_sync	f64	f64,f64,f64
+js_function_apply	f64	f64,f64,f64
 js_function_apply_proxy	f64	f64,f64,f64
-js_function_apply_read	f64	f64,f64,f64
 js_function_bind	f64	f64,ptr,usize
+js_function_call0	f64	f64
+js_function_call1	f64	f64,f64
+js_function_call2	f64	f64,f64,f64
+js_function_call3	f64	f64,f64,f64,f64
+js_function_call4	f64	f64,f64,f64,f64,f64
+js_function_call_n	f64	f64,ptr,usize
 js_function_ctor_from_strings	f64	ptr,usize
+js_function_member_is_intrinsic	i32s	f64,i32s
 js_function_member_lookup	f64	ptr,f64,ptr,i64,i64,ptr
 js_function_order_first_call	void	ptr
 js_function_prototype_call_body	f64	ptr,i64,ptr,usize

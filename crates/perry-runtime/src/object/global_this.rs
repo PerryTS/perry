@@ -125,13 +125,15 @@ pub(crate) fn function_prototype_bind_thunk_for_test() -> *const crate::closure:
     crate::fn_info!(native_args array_error::function_prototype_bind_thunk, 1; with_flags(crate::closure::FN_BUILTIN))
 }
 
-pub(in crate::object) use array_error::has_own_property_call;
 #[cfg(test)]
 pub(crate) use array_error::object_prototype_value_of_thunk;
 pub(crate) use array_error::{
     function_apply_proxy, function_prototype_apply_thunk, generic_array_like_to_vec,
     global_this_rest_array_values, is_native_error_subclass_constructor,
     js_function_prototype_call_body, object_prototype_to_string_thunk,
+};
+pub(in crate::object) use array_error::{
+    function_apply_unmodelled, function_call_unmodelled, has_own_property_call,
 };
 pub(crate) use async_generator_state::install_async_generator_requests;
 pub(crate) use async_generator_state::is_async_generator_instance_value;

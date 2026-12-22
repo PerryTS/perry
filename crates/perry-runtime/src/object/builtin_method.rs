@@ -174,55 +174,8 @@ const WEAKSET: u32 = crate::weakref::CLASS_ID_WEAKSET;
 mod byte_view;
 use byte_view::{byte_view_ok, is_byte_view_receiver_type};
 mod function_receiver;
-use function_receiver::function_call;
 pub(super) use function_receiver::function_ok;
-
-/// `Array.prototype.push` on a plain array (the dispatcher's dense arm).
-/// `recv.apply(args…)` on a function `function_ok` admitted: `Get(recv,
-/// "apply")` is the intrinsic, so this runs it. A builtin body, and a
-/// compiled body with a packed list or an `arguments` object, are entered
-/// directly; anything else runs the intrinsic's full arm. `None` only where
-/// the intrinsic declines (the caller's dispatcher answers).
-#[inline(never)]
-unsafe fn function_apply(recv: f64, args: &[f64]) -> Option<f64> {
-    let this = args.first().copied().unwrap_or(UNDEFINED);
-    let list = args.get(1).copied().unwrap_or(UNDEFINED);
-    if let Some(value) = crate::closure::try_native_apply(recv, this, list) {
-        return Some(value);
-    }
-    super::native_call_method::run_function_intrinsic(recv, "apply", args.as_ptr(), args.len())
-}
-
-/// `target.apply(this, arguments)` whose lookup answered "by name"
-/// (`js_bm_lookup` admitted a function receiver): the operands between the
-/// lookup and the call may have run code, so the same O(1) proof is taken
-/// again before the intrinsic runs. `None`: the site's ordinary call half.
-pub(crate) unsafe fn by_name_function_apply(target: f64, args: &[f64]) -> Option<f64> {
-    if function_ok(target, b"apply") {
-        return function_apply(target, args);
-    }
-    None
-}
-
-/// `f.apply(this, list)` whose lookup read the realm's own
-/// `Function.prototype.apply` (codegen `emit_apply_lane`, on the value's code
-/// identity): that body's semantics with `f` as its receiver. The value was
-/// read before the arguments, so nothing the arguments did to `f` is asked.
-///
-/// # Safety
-/// `recv`, `this` and `list` are live values.
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_function_apply_read(recv: f64, this: f64, list: f64) -> f64 {
-    if let Some(value) = crate::closure::try_native_apply(recv, this, list) {
-        return value;
-    }
-    super::global_this::function_prototype_apply_thunk(
-        std::ptr::null(),
-        crate::closure::JsThis::from_f64(recv),
-        this,
-        list,
-    )
-}
+pub(in crate::object) use function_receiver::{function_apply, function_call};
 
 #[inline(never)]
 unsafe fn array_push(recv: f64, values: &[f64]) -> f64 {
@@ -260,63 +213,6 @@ pub unsafe extern "C-unwind" fn js_bm_add1(
     slow(site, recv, key, method_id, &args, callee_text)
 }
 
-/// `recv.apply()` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_apply0(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 0] = [];
-    if function_ok(recv, b"apply") {
-        if let Some(value) = function_apply(recv, &args) {
-            return value;
-        }
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.apply(a0)` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_apply1(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    a0: f64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 1] = [a0];
-    if function_ok(recv, b"apply") {
-        if let Some(value) = function_apply(recv, &args) {
-            return value;
-        }
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.apply(a0, a1)` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_apply2(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    a0: f64,
-    a1: f64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 2] = [a0, a1];
-    if function_ok(recv, b"apply") {
-        if let Some(value) = function_apply(recv, &args) {
-            return value;
-        }
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
 /// `recv.at()` (families S).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_at0(
@@ -350,96 +246,6 @@ pub unsafe extern "C-unwind" fn js_bm_at1(
         return super::builtin_proto_entries::js_array_b_at1(recv, a0);
     }
     let args: [f64; 1] = [a0];
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.call()` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_call0(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 0] = [];
-    if function_ok(recv, b"call") {
-        return function_call(recv, &args);
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.call(a0)` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_call1(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    a0: f64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 1] = [a0];
-    if function_ok(recv, b"call") {
-        return function_call(recv, &args);
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.call(a0, a1)` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_call2(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    a0: f64,
-    a1: f64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 2] = [a0, a1];
-    if function_ok(recv, b"call") {
-        return function_call(recv, &args);
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.call(a0, a1, a2)` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_call3(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    a0: f64,
-    a1: f64,
-    a2: f64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 3] = [a0, a1, a2];
-    if function_ok(recv, b"call") {
-        return function_call(recv, &args);
-    }
-    slow(site, recv, key, method_id, &args, callee_text)
-}
-
-/// `recv.call(a0, a1, a2, a3)` (families F).
-#[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_bm_call4(
-    site: u64,
-    recv: f64,
-    key: u64,
-    method_id: i64,
-    a0: f64,
-    a1: f64,
-    a2: f64,
-    a3: f64,
-    callee_text: *const std::ffi::c_char,
-) -> f64 {
-    let args: [f64; 4] = [a0, a1, a2, a3];
-    if function_ok(recv, b"call") {
-        return function_call(recv, &args);
-    }
     slow(site, recv, key, method_id, &args, callee_text)
 }
 
@@ -2087,7 +1893,6 @@ const FAMILY_STRING: u64 = 1;
 const FAMILY_ARRAY: u64 = 2;
 const FAMILY_MAP: u64 = 4;
 const FAMILY_SET: u64 = 8;
-const FAMILY_FUNCTION: u64 = 16;
 const FAMILY_BYTES: u64 = 32;
 
 crate::cteval!(dispatch);
@@ -2132,21 +1937,6 @@ pub unsafe extern "C-unwind" fn js_bm_lookup(
             }
             t if is_byte_view_receiver_type(t) => {
                 families & FAMILY_BYTES != 0 && byte_view_ok(recv)
-            }
-            crate::gc::GC_TYPE_CLOSURE => {
-                families & FAMILY_FUNCTION != 0
-                    && key_bits & !POINTER_MASK == crate::value::STRING_TAG
-                    && {
-                        let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
-                        let name = std::slice::from_raw_parts(
-                            crate::string::string_data(key),
-                            (*key).byte_len as usize,
-                        );
-                        if let Some(value) = function_receiver::lookup_value(recv, name, direct) {
-                            return value;
-                        }
-                        false
-                    }
             }
             _ => false,
         };

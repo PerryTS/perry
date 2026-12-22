@@ -1,0 +1,1 @@
+- perf(codegen,runtime): a `.call`/`.apply` site whose arguments run no code is one runtime call that enters a plain function's body directly (call 446 -> 277 instructions, apply 661 -> 400); `p.call`/`p.apply` on a Proxy now run its `get` trap.
