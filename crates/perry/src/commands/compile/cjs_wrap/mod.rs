@@ -92,7 +92,7 @@ use extract_requires::{
 };
 use hoist_classes::{
     extract_top_level_class_decls_with_exports, rewrite_module_exports_class_expression,
-    source_has_top_level_return, top_level_class_names,
+    top_level_class_names,
 };
 
 // Public API consumed by `compile.rs` / `collect_modules.rs`.

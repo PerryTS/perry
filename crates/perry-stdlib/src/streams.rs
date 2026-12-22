@@ -368,6 +368,8 @@ mod idalloc;
 mod native;
 mod objects;
 mod pipe;
+#[cfg(test)]
+mod pipe_gc;
 mod pull;
 use pull::{close_pending, error_pending, invoke_start};
 pub(super) use pull::{maybe_pull, maybe_pull_force};

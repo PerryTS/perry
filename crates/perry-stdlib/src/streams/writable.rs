@@ -63,17 +63,23 @@ unsafe fn start_writable(
         size.get_raw_mut_ptr::<ClosureHeader>() as i64,
     );
     let start_cb = closure_from_bits(start.get_nanbox_f64().to_bits());
-    // #1545: WritableStream `start(controller)` fires synchronously at
-    // construction (before any write), matching the WHATWG order
-    // start → write → close. The controller arg is the stream's
-    // WritableStreamDefaultController (`id | STREAM_CONTROLLER_BIT`).
-    if start_cb != 0 {
+    // Start owns the queue's first turn, with size zero. Its fulfillment
+    // advances the same queue as a completed write, including a write
+    // submitted by pipeTo before the constructor's reaction runs.
+    with_ws(WsRef(id), |s| s.in_flight = true);
+    let result = if start_cb != 0 {
         js_closure_call1(
             start_cb as *const ClosureHeader,
             perry_runtime::closure::plain_call_receiver(),
             state::writable_controller_value(id),
-        );
-    }
+        )
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
+    };
+    // Node wraps start's result in a fresh promise. A returned promise
+    // must pass through adoption before the startup reaction runs.
+    let start = perry_runtime::promise::async_step::js_async_fn_result(result);
+    attach_writable_write_handlers(id, std::ptr::null_mut(), start);
     stream_value(id)
 }
 
@@ -226,7 +232,9 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
                     s.state = WritableState::Errored;
                     s.error_value = reason_bits;
                     s.aborted = true;
-                    s.pending_error = None;
+                    // Startup or a write still owns the queue. Its completion
+                    // rejects any requests that abort leaves behind.
+                    s.pending_error = s.in_flight.then_some(reason_bits);
                     abort_controller = s.abort_controller;
                     let close_request = s.close_request_promise;
                     s.close_request_promise = std::ptr::null_mut();
@@ -402,6 +410,8 @@ fn sync_writer_ready_promise(stream_id: usize, writer_id: usize, ready: *mut Pro
 }
 
 pub(super) unsafe fn install_writable_backpressure_ready(stream_id: usize, writer_id: usize) {
+    #[cfg(test)]
+    super::pipe_gc::collect_at(super::pipe_gc::Point::Backpressure);
     let ready = internal_promise();
     if let Some(s) = ws_rec(WsRef(stream_id)).as_deref_mut() {
         s.ready_promise = ready;
@@ -418,27 +428,6 @@ fn writable_capture_promise(closure: *const ClosureHeader, idx: u32) -> *mut Pro
     perry_runtime::closure::closure_capture_ref(closure, idx) as *mut Promise
 }
 
-extern "C" fn writable_write_start_microtask(
-    closure: *const ClosureHeader,
-    _this: perry_runtime::closure::JsThis,
-) -> f64 {
-    unsafe {
-        let stream_id = writable_capture_usize(closure, 0);
-        let writer_id = writable_capture_usize(closure, 1);
-        let cb = perry_runtime::closure::closure_capture_ref(closure, 2);
-        let chunk_bits = perry_runtime::closure::js_closure_get_capture_ptr(closure, 3) as u64;
-        let write_promise = writable_capture_promise(closure, 4);
-        run_writable_write(
-            stream_id,
-            writer_id,
-            cb,
-            f64::from_bits(chunk_bits),
-            write_promise,
-        );
-    }
-    f64::from_bits(TAG_UNDEFINED)
-}
-
 extern "C" fn writable_write_fulfilled(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -446,9 +435,8 @@ extern "C" fn writable_write_fulfilled(
 ) -> f64 {
     unsafe {
         let stream_id = writable_capture_usize(closure, 0);
-        let writer_id = writable_capture_usize(closure, 1);
-        let write_promise = writable_capture_promise(closure, 2);
-        finish_writable_write_success(stream_id, writer_id, write_promise);
+        let write_promise = writable_capture_promise(closure, 1);
+        finish_writable_write_success(stream_id, write_promise);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -460,7 +448,7 @@ extern "C" fn writable_write_rejected(
 ) -> f64 {
     unsafe {
         let stream_id = writable_capture_usize(closure, 0);
-        let write_promise = writable_capture_promise(closure, 2);
+        let write_promise = writable_capture_promise(closure, 1);
         finish_writable_write_error(stream_id, write_promise, reason);
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -468,43 +456,51 @@ extern "C" fn writable_write_rejected(
 
 unsafe fn attach_writable_write_handlers(
     stream_id: usize,
-    writer_id: usize,
     write_promise: *mut Promise,
     sink_promise: *mut Promise,
 ) {
-    let on_fulfilled = perry_runtime::closure::js_closure_alloc(
+    attach_writable_handlers(
+        stream_id,
+        write_promise,
+        sink_promise,
         perry_runtime::fn_info!(writable_write_fulfilled, 1; with_declared(1)),
-        3,
-    );
-    perry_runtime::closure::js_closure_set_capture_ptr(
-        on_fulfilled,
-        0,
-        (stream_id as f64).to_bits() as i64,
-    );
-    perry_runtime::closure::js_closure_set_capture_ptr(
-        on_fulfilled,
-        1,
-        (writer_id as f64).to_bits() as i64,
-    );
-    perry_runtime::closure::closure_set_capture_ref(on_fulfilled, 2, write_promise as i64);
-
-    let on_rejected = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(writable_write_rejected, 1; with_declared(1)),
-        3,
     );
-    perry_runtime::closure::js_closure_set_capture_ptr(
-        on_rejected,
-        0,
-        (stream_id as f64).to_bits() as i64,
-    );
-    perry_runtime::closure::js_closure_set_capture_ptr(
-        on_rejected,
-        1,
-        (writer_id as f64).to_bits() as i64,
-    );
-    perry_runtime::closure::closure_set_capture_ref(on_rejected, 2, write_promise as i64);
+}
 
-    let _ = perry_runtime::promise::js_promise_then(sink_promise, on_fulfilled, on_rejected);
+unsafe fn attach_writable_handlers(
+    stream_id: usize,
+    request: *mut Promise,
+    sink: *mut Promise,
+    fulfilled: *const perry_runtime::closure::JsFunctionInfo,
+    rejected: *const perry_runtime::closure::JsFunctionInfo,
+) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let request = scope.root_raw_mut_ptr(request);
+    let sink = scope.root_raw_mut_ptr(sink);
+    let handler = |info| {
+        let cb = perry_runtime::closure::js_closure_alloc(info, 2);
+        perry_runtime::closure::js_closure_set_capture_ptr(
+            cb,
+            0,
+            (stream_id as f64).to_bits() as i64,
+        );
+        perry_runtime::closure::closure_set_capture_ref(
+            cb,
+            1,
+            request.get_raw_mut_ptr::<Promise>() as i64,
+        );
+        cb
+    };
+    let fulfilled = scope.root_raw_mut_ptr(handler(fulfilled));
+    #[cfg(test)]
+    super::pipe_gc::collect_at(super::pipe_gc::Point::SecondHandler);
+    let rejected = handler(rejected);
+    let _ = perry_runtime::promise::js_promise_then(
+        sink.get_raw_mut_ptr(),
+        fulfilled.get_raw_mut_ptr::<ClosureHeader>(),
+        rejected,
+    );
 }
 
 /// The sink's `write(chunk, controller)`.
@@ -561,29 +557,13 @@ unsafe fn attach_writable_close_handlers(
     close_promise: *mut Promise,
     sink_promise: *mut Promise,
 ) {
-    let on_fulfilled = perry_runtime::closure::js_closure_alloc(
+    attach_writable_handlers(
+        stream_id,
+        close_promise,
+        sink_promise,
         perry_runtime::fn_info!(writable_close_fulfilled, 1; with_declared(1)),
-        2,
-    );
-    perry_runtime::closure::js_closure_set_capture_ptr(
-        on_fulfilled,
-        0,
-        (stream_id as f64).to_bits() as i64,
-    );
-    perry_runtime::closure::closure_set_capture_ref(on_fulfilled, 1, close_promise as i64);
-
-    let on_rejected = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(writable_close_rejected, 1; with_declared(1)),
-        2,
     );
-    perry_runtime::closure::js_closure_set_capture_ptr(
-        on_rejected,
-        0,
-        (stream_id as f64).to_bits() as i64,
-    );
-    perry_runtime::closure::closure_set_capture_ref(on_rejected, 1, close_promise as i64);
-
-    let _ = perry_runtime::promise::js_promise_then(sink_promise, on_fulfilled, on_rejected);
 }
 
 unsafe fn finish_writable_close(stream_id: usize) {
@@ -611,16 +591,20 @@ unsafe fn finish_writable_close(stream_id: usize) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held_close = scope.root_raw_mut_ptr(close_promise);
     let result = try_call_writable_close(cb);
-    let close_promise = held_close.get_raw_mut_ptr::<Promise>();
     writable_clear_algorithms(stream_id);
     let result = match result {
         Ok(result) => result,
         Err(reason) => {
-            finish_writable_close_error(stream_id, close_promise, f64::from_bits(reason));
+            finish_writable_close_error(
+                stream_id,
+                held_close.get_raw_mut_ptr(),
+                f64::from_bits(reason),
+            );
             return;
         }
     };
     let sink_promise = perry_runtime::promise::js_promise_resolved(result);
+    let close_promise = held_close.get_raw_mut_ptr();
     if !sink_promise.is_null() {
         attach_writable_close_handlers(stream_id, close_promise, sink_promise);
         return;
@@ -629,6 +613,7 @@ unsafe fn finish_writable_close(stream_id: usize) {
 }
 
 unsafe fn finish_writable_close_success(stream_id: usize, promise: *mut Promise) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let (ready, closed) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
             Some(s) => {
@@ -640,12 +625,16 @@ unsafe fn finish_writable_close_success(stream_id: usize, promise: *mut Promise)
             None => (std::ptr::null_mut(), std::ptr::null_mut()),
         }
     };
+    let closed = scope.root_raw_mut_ptr(closed);
+    let ready = scope.root_raw_mut_ptr(ready);
     if !promise.is_null() {
         js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
     }
+    let ready = ready.get_raw_mut_ptr::<Promise>();
     if !ready.is_null() {
         js_promise_resolve(ready, f64::from_bits(TAG_UNDEFINED));
     }
+    let closed = closed.get_raw_mut_ptr::<Promise>();
     if !closed.is_null() {
         js_promise_resolve(closed, f64::from_bits(TAG_UNDEFINED));
     }
@@ -681,15 +670,9 @@ unsafe fn finish_writable_close_error(stream_id: usize, promise: *mut Promise, r
     super::idalloc::retire_writable_terminal(stream_id);
 }
 
-pub(super) unsafe fn run_writable_write(
-    stream_id: usize,
-    writer_id: usize,
-    cb: i64,
-    chunk: f64,
-    promise: *mut Promise,
-) {
+unsafe fn run_writable_write(stream_id: usize, cb: i64, chunk: f64, promise: *mut Promise) {
     if cb == 0 {
-        finish_writable_write_success(stream_id, writer_id, promise);
+        finish_writable_write_success(stream_id, promise);
         return;
     }
     // The sink's write() is JS: a collection at one of its safepoints may move
@@ -697,20 +680,24 @@ pub(super) unsafe fn run_writable_write(
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held_promise = scope.root_raw_mut_ptr(promise);
     let called = try_call_writable_write(stream_id, cb, chunk);
-    let promise = held_promise.get_raw_mut_ptr::<Promise>();
     let result = match called {
         Ok(result) => result,
         Err(reason) => {
-            finish_writable_write_error(stream_id, promise, f64::from_bits(reason));
+            finish_writable_write_error(
+                stream_id,
+                held_promise.get_raw_mut_ptr(),
+                f64::from_bits(reason),
+            );
             return;
         }
     };
     let sink_promise = perry_runtime::promise::js_promise_resolved(result);
+    let promise = held_promise.get_raw_mut_ptr();
     if !sink_promise.is_null() {
-        attach_writable_write_handlers(stream_id, writer_id, promise, sink_promise);
+        attach_writable_write_handlers(stream_id, promise, sink_promise);
         return;
     }
-    finish_writable_write_success(stream_id, writer_id, promise);
+    finish_writable_write_success(stream_id, promise);
 }
 
 pub(super) unsafe fn writable_stream_write(
@@ -718,9 +705,6 @@ pub(super) unsafe fn writable_stream_write(
     writer_id: usize,
     chunk: f64,
 ) -> *mut Promise {
-    if transform_of_writable(WsRef(stream_id)).is_some() {
-        return transform_write(stream_id, chunk);
-    }
     // The strategy's size(chunk) is user JS — run it before taking the
     // registry lock (it may re-enter the streams FFI). A collection inside it
     // may move the chunk: the frame roots it across the call, and the write
@@ -729,9 +713,9 @@ pub(super) unsafe fn writable_stream_write(
         .as_deref()
         .map(|s| s.strategy_size_cb)
         .unwrap_or(0);
-    let (chunk, chunk_size) = if size_cb != 0 {
-        let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let held_chunk = scope.root_nanbox_f64(chunk);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held_chunk = scope.root_nanbox_f64(chunk);
+    let chunk_size = if size_cb != 0 {
         let size = JSValue::from_bits(
             js_closure_call1(
                 size_cb as *const ClosureHeader,
@@ -745,73 +729,62 @@ pub(super) unsafe fn writable_stream_write(
             let message = invalid_size_message(size);
             throw_range_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
         }
-        (held_chunk.get_nanbox_f64(), size)
+        size
     } else {
-        (chunk, 1.0)
+        1.0
     };
     let promise = js_promise_new();
-    let mut start_write = None;
-    let needs_pending_ready;
-    {
-        let mut rec = ws_rec(WsRef(stream_id));
-        let s = match rec.as_deref_mut() {
-            Some(s) if s.pending_error.is_some() => {
-                js_promise_reject(
-                    promise,
-                    f64::from_bits(s.pending_error.unwrap_or(TAG_UNDEFINED)),
-                );
-                return promise;
+    let request = scope.root_raw_mut_ptr(promise);
+    let mut start_write = false;
+    let mut needs_pending_ready = false;
+    // A refused write is rejected after the registry lock is released. The
+    // TypeError and the reject allocate: a collection there moves the request,
+    // so it is read back from its root and `promise` is never used again.
+    let refused = match ws_rec(WsRef(stream_id)).as_deref_mut() {
+        Some(s) if s.pending_error.is_some() => Some(s.pending_error),
+        Some(s) if s.state == WritableState::Writable => {
+            let before = writable_desired_size(s);
+            start_write = !s.in_flight;
+            if s.in_flight {
+                s.write_queue
+                    .push_back((held_chunk.get_nanbox_u64(), promise, chunk_size));
+            } else {
+                s.in_flight = true;
+                s.in_flight_size = chunk_size;
             }
-            Some(s) if s.state == WritableState::Writable => s,
-            Some(s) if s.state == WritableState::Errored => {
-                let e = s.error_value;
-                js_promise_reject(promise, f64::from_bits(e));
-                return promise;
-            }
-            _ => {
-                reject_type_error(promise, "Stream is closed or closing");
-                return promise;
-            }
-        };
-        let before = writable_desired_size(s);
-        if s.in_flight {
-            s.write_queue
-                .push_back((chunk.to_bits(), promise, chunk_size));
-        } else {
-            s.in_flight = true;
-            s.in_flight_size = chunk_size;
-            start_write = Some((s.write_cb, chunk, promise));
+            let after = writable_desired_size(s);
+            needs_pending_ready = before > 0.0 && after <= 0.0;
+            None
         }
-        let after = writable_desired_size(s);
-        needs_pending_ready = before > 0.0 && after <= 0.0;
+        Some(s) if s.state == WritableState::Errored => Some(Some(s.error_value)),
+        _ => Some(None),
+    };
+    if let Some(error) = refused {
+        let error = scope.root_nanbox_u64(match error {
+            Some(error) => error,
+            None => make_type_error_with_message("Stream is closed or closing"),
+        });
+        #[cfg(test)]
+        super::pipe_gc::collect_at(super::pipe_gc::Point::RefusedWrite);
+        js_promise_reject(request.get_raw_mut_ptr(), error.get_nanbox_f64());
+        return request.get_raw_mut_ptr();
     }
     if needs_pending_ready {
         install_writable_backpressure_ready(stream_id, writer_id);
     }
-    if let Some((cb, chunk, write_promise)) = start_write {
-        let job = perry_runtime::closure::js_closure_alloc(
-            perry_runtime::fn_info!(writable_write_start_microtask, 0; with_declared(0)),
-            5,
+    if start_write {
+        let cb = with_ws(WsRef(stream_id), |s| s.write_cb).unwrap_or(0);
+        run_writable_write(
+            stream_id,
+            cb,
+            held_chunk.get_nanbox_f64(),
+            request.get_raw_mut_ptr(),
         );
-        perry_runtime::closure::js_closure_set_capture_ptr(
-            job,
-            0,
-            (stream_id as f64).to_bits() as i64,
-        );
-        perry_runtime::closure::js_closure_set_capture_ptr(
-            job,
-            1,
-            (writer_id as f64).to_bits() as i64,
-        );
-        perry_runtime::closure::closure_set_capture_ref(job, 2, cb);
-        perry_runtime::closure::js_closure_set_capture_ptr(job, 3, chunk.to_bits() as i64);
-        perry_runtime::closure::closure_set_capture_ref(job, 4, write_promise as i64);
-        perry_runtime::builtins::js_queue_microtask(job as i64);
     }
-    promise
+    request.get_raw_mut_ptr()
 }
 
-unsafe fn finish_writable_write_success(stream_id: usize, writer_id: usize, promise: *mut Promise) {
+unsafe fn finish_writable_write_success(stream_id: usize, promise: *mut Promise) {
     if !promise.is_null() {
         js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
     }
@@ -825,6 +798,7 @@ unsafe fn finish_writable_write_success(stream_id: usize, writer_id: usize, prom
         return;
     }
 
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let (next, ready, close_now) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
             Some(s) => {
@@ -835,7 +809,7 @@ unsafe fn finish_writable_write_success(stream_id: usize, writer_id: usize, prom
                         s.write_queue.pop_front().map(|(chunk, p, size)| {
                             s.in_flight = true;
                             s.in_flight_size = size;
-                            (s.write_cb, f64::from_bits(chunk), p)
+                            (scope.root_nanbox_u64(chunk), scope.root_raw_mut_ptr(p))
                         })
                     } else {
                         None
@@ -856,11 +830,19 @@ unsafe fn finish_writable_write_success(stream_id: usize, writer_id: usize, prom
         }
     };
 
+    // Resolving ready can re-enter through the pipe and run size() or
+    // write(). Publish the next request as in flight before that happens.
     if !ready.is_null() {
         js_promise_resolve(ready, f64::from_bits(TAG_UNDEFINED));
     }
-    if let Some((cb, chunk, queued_promise)) = next {
-        run_writable_write(stream_id, writer_id, cb, chunk, queued_promise);
+    if let Some((chunk, queued_promise)) = next {
+        let cb = with_ws(WsRef(stream_id), |s| s.write_cb).unwrap_or(0);
+        run_writable_write(
+            stream_id,
+            cb,
+            chunk.get_nanbox_f64(),
+            queued_promise.get_raw_mut_ptr(),
+        );
     } else if close_now {
         finish_writable_close(stream_id);
     }
@@ -930,6 +912,9 @@ pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut
             return promise;
         }
     };
+    if transform_of_writable(WsRef(stream_id)).is_some() {
+        return transform_write(stream_id, chunk);
+    }
     writable_stream_write(stream_id, writer_id, chunk)
 }
 

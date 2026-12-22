@@ -1539,6 +1539,8 @@ pub(crate) struct FnCtx<'a> {
     /// R-U8-ARITH lane locals (`u8_arith::lower_let`): a `const` whose
     /// initializer is a lane value, held as the pair beside its own slot.
     pub u8_lane_locals: std::collections::HashMap<u32, crate::expr::u8_arith::LaneLocal>,
+    /// R-INT-OR-MISS (`int_or_miss`): the body's walk and its pair locals.
+    pub iom: crate::expr::int_or_miss::State,
     /// The `const` the statement being lowered declares, when every later
     /// read of it stands in a lane (`u8_arith::lane_only_let`).
     pub u8_lane_let: Option<u32>,
@@ -2117,6 +2119,12 @@ pub(crate) struct FnCtx<'a> {
     pub number_shadow_plan: std::collections::HashSet<u32>,
     /// Local id → the double slot holding its ToNumber (`number_shadow`).
     pub number_shadows: std::collections::HashMap<u32, String>,
+    /// i32 slots of the raw element word a `let` was initialized from
+    /// (`int_twin`).
+    pub int_twins: crate::expr::int_twin::Twins,
+    /// R-REGION-VAR: counters whose `for (var j = a; ...)` head was lowered as
+    /// the declaration in front of the loop.
+    pub var_heads: std::collections::HashSet<u32>,
     /// Scoped local integer ranges derived from loop/while guards.
     pub int_range_facts: Vec<IntRangeFact>,
     /// Monotonic source for loop-local proof scopes. Loop exit removes only
@@ -3564,7 +3572,9 @@ pub(crate) mod int32_key;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
 pub(crate) mod int64_local;
+pub(crate) mod int_or_miss;
 pub(crate) mod int_product;
+pub(crate) mod int_twin;
 #[cfg(test)]
 mod kind_entry_selection_tests;
 pub(crate) mod literal_strings;

@@ -953,6 +953,7 @@ pub(super) fn compile_method(
         deferred_integer_update_accumulators: HashSet::new(),
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
+        iom: Default::default(),
         u8_lane_let: None,
         u8_miss_arm: None,
         exact_lane_locals: std::collections::HashMap::new(),
@@ -1097,6 +1098,8 @@ pub(super) fn compile_method(
         int32_shadows: std::collections::HashMap::new(),
         number_shadow_plan: std::collections::HashSet::new(),
         number_shadows: std::collections::HashMap::new(),
+        int_twins: crate::expr::int_twin::Twins::of(method_body),
+        var_heads: Default::default(),
         int_range_facts: match sig {
             Some(tm) => super::signature_entry::param_range_facts(method, &tm.plan),
             None => Vec::new(),

@@ -8,7 +8,7 @@ use perry_hir::{BinaryOp, Expr};
 
 use super::Number;
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I32};
+use crate::types::{DOUBLE, I32, I64};
 
 /// How a scalar the region writes is carried between iterations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,8 +18,20 @@ pub(super) enum Lane {
     I32,
     /// R-U32-LANE: every write is a uint32 (`>>>`): its bits, read unsigned.
     U32,
+    /// R-REGION-SUM: every value is an integer in `[min, max]`, inside ±2^53.
+    I64 {
+        min: i64,
+        max: i64,
+    },
 }
 impl Lane {
+    /// The lane of a scalar that lives in the region's body.
+    pub(super) fn of_sum(p: &super::Plan, id: u32) -> Self {
+        p.sums.get(&id).map_or(Lane::F64, |(min, max)| Lane::I64 {
+            min: *min as i64,
+            max: *max as i64,
+        })
+    }
     /// The lane of the value one write stores.
     pub(super) fn of_write(value: &Expr) -> Self {
         match value {
@@ -39,17 +51,17 @@ impl Lane {
         }
     }
     pub(super) fn ty(self) -> crate::types::LlvmType {
-        if self == Lane::F64 {
-            DOUBLE
-        } else {
-            I32
+        match self {
+            Lane::F64 => DOUBLE,
+            Lane::I64 { .. } => I64,
+            Lane::I32 | Lane::U32 => I32,
         }
     }
     pub(super) fn store(self, ctx: &mut FnCtx<'_>, value: &Number, slot: &str) {
-        let v = if self == Lane::F64 {
-            value.f64(ctx)
-        } else {
-            value.i32(ctx)
+        let v = match self {
+            Lane::F64 => value.f64(ctx),
+            Lane::I64 { .. } => value.wide(ctx),
+            Lane::I32 | Lane::U32 => value.i32(ctx),
         };
         ctx.block().store(self.ty(), &v, slot);
     }
@@ -59,13 +71,19 @@ impl Lane {
             Lane::F64 => Number::F(v),
             Lane::I32 => Number::I(v),
             Lane::U32 => Number::U(v),
+            Lane::I64 { min, max } => Number::Wide {
+                low: ctx.block().trunc(I64, &v, I32),
+                wide: v,
+                min: min as f64,
+                max: max as f64,
+            },
         }
     }
     /// The value local `id` enters the region with lies in this lane by its
     /// representation, so the entry needs no test of it.
     pub(super) fn holds(self, ctx: &FnCtx<'_>, id: u32) -> bool {
         match self {
-            Lane::F64 => true,
+            Lane::F64 | Lane::I64 { .. } => true,
             Lane::I32 => matches!(
                 ctx.local_slot_reps.get(&id),
                 Some(crate::expr::SlotRep::I32)
