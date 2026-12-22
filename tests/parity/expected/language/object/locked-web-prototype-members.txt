@@ -1,0 +1,30 @@
+FormData.prototype.has =: TypeError: Cannot replace built-in member FormData.prototype.has: built-in objects are read-only in a compiled program (adding a new member is allowed)
+FormData.prototype.has define: TypeError: Cannot redefine built-in member FormData.prototype.has: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete FormData.prototype.has: TypeError: Cannot delete built-in member FormData.prototype.has: built-in objects are read-only in a compiled program (adding a new member is allowed)
+FormData.prototype.has still built-in: true
+false
+FormData.prototype call: ok
+added FormData.prototype
+Request.prototype.clone =: TypeError: Cannot replace built-in member Request.prototype.clone: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Request.prototype.clone define: TypeError: Cannot redefine built-in member Request.prototype.clone: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Request.prototype.clone: TypeError: Cannot delete built-in member Request.prototype.clone: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Request.prototype.clone still built-in: true
+http://a.test/
+Request.prototype call: ok
+added Request.prototype
+Response.prototype.clone =: TypeError: Cannot replace built-in member Response.prototype.clone: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Response.prototype.clone define: TypeError: Cannot redefine built-in member Response.prototype.clone: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Response.prototype.clone: TypeError: Cannot delete built-in member Response.prototype.clone: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Response.prototype.clone still built-in: true
+object
+Response.prototype call: ok
+added Response.prototype
+WritableStream.prototype.getWriter =: TypeError: Cannot replace built-in member WritableStream.prototype.getWriter: built-in objects are read-only in a compiled program (adding a new member is allowed)
+WritableStream.prototype.getWriter define: TypeError: Cannot redefine built-in member WritableStream.prototype.getWriter: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete WritableStream.prototype.getWriter: TypeError: Cannot delete built-in member WritableStream.prototype.getWriter: built-in objects are read-only in a compiled program (adding a new member is allowed)
+WritableStream.prototype.getWriter still built-in: true
+object
+WritableStream.prototype call: ok
+added WritableStream.prototype
+polyfill Headers.prototype.getSetCookie (test passes): ok
+polyfill FormData.prototype.has (test fails): TypeError: Cannot replace built-in member FormData.prototype.has: built-in objects are read-only in a compiled program (adding a new member is allowed)

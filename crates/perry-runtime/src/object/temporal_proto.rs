@@ -237,12 +237,14 @@ fn ctor_prototype(ctor: *mut crate::closure::ClosureHeader) -> *mut ObjectHeader
 
 /// Populate `ctor.prototype` with `getters` (accessors), `methods`
 /// (`(name, spec_length)`), a `@@toStringTag` of `tag`, and a `constructor`
-/// back-reference. Shared by every Temporal type.
+/// back-reference. Shared by every Temporal type. `lock`: what the realm row of
+/// the prototype declares.
 pub(super) fn populate_prototype(
     ctor: *mut crate::closure::ClosureHeader,
     tag: &str,
     getters: &[&str],
     methods: &[(&str, u32)],
+    lock: Option<perry_abi::lock::PrototypeLock>,
 ) {
     let Some(kind) = crate::closure::closure_info(ctor)
         .and_then(|info| super::global_this::temporal_ctor_kind_impl(info.code))
@@ -270,4 +272,11 @@ pub(super) fn populate_prototype(
         super::PropertyAttrs::new(true, false, true),
     );
     super::global_this::set_intrinsic_to_string_tag(proto, tag);
+    // DEC 250: every member is in; the program replaces none of them (a
+    // Temporal value's call is answered by its brand, never through a member
+    // the program wrote): its realm row declares the lock.
+    if let Some(lock) = lock {
+        // SAFETY: the live, fully populated prototype.
+        unsafe { super::builtin_proto::lock_builtin_prototype(proto, lock) };
+    }
 }

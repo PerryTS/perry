@@ -48,12 +48,12 @@ pub(crate) mod plural_data;
 mod time_zone;
 pub(crate) use time_zone::resolved_date_time_zone;
 mod install;
+use crate::object::global_this::phase_rows::prototype_lock;
 use install::install_constructor;
 mod method_install;
 use method_install::{
     bound_instance_function, install_bound_instance_function,
     install_bound_instance_function_from_handle, install_function, install_function_capturing,
-    install_function_from_handle,
 };
 mod rooted_fields;
 use rooted_fields::{
@@ -1685,6 +1685,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "NumberFormat",
+        const { prototype_lock("Intl.NumberFormat") },
         crate::fn_info!(#[realm(Intl.NumberFormat, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::constructor_thunks::number_format_constructor_thunk, 1; with_rest(0)),
         0,
         &[
@@ -1722,6 +1723,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "DateTimeFormat",
+        const { prototype_lock("Intl.DateTimeFormat") },
         crate::fn_info!(#[realm(Intl.DateTimeFormat, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::constructor_thunks::date_time_format_constructor_thunk, 1; with_rest(0)),
         0,
         &[
@@ -1755,6 +1757,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "Collator",
+        const { prototype_lock("Intl.Collator") },
         crate::fn_info!(#[realm(Intl.Collator, kind = constructor, members = { supportedLocalesOf; }, effects = { reads(elems(arg(0))); coerce(elems(arg(0)), ToPrimitive); reads(field(arg(1), usage), field(arg(1), localeMatcher), field(arg(1), collation), field(arg(1), numeric), field(arg(1), caseFirst), field(arg(1), sensitivity), field(arg(1), ignorePunctuation)); coerce(field(arg(1), usage), ToPrimitive); coerce(field(arg(1), localeMatcher), ToPrimitive); coerce(field(arg(1), collation), ToPrimitive); coerce(field(arg(1), caseFirst), ToPrimitive); coerce(field(arg(1), sensitivity), ToPrimitive); stores(fresh); returns(fresh(Intl.Collator.prototype, slots = {boundCompare: native("%CollatorCompare%")})) })] export crate::intl::constructor_thunks::collator_constructor_thunk, 1; with_rest(0)),
         0,
         &[(
@@ -1770,6 +1773,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "Segmenter",
+        const { prototype_lock("Intl.Segmenter") },
         crate::fn_info!(#[realm(Intl.Segmenter, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::constructor_thunks::segmenter_constructor_thunk, 1; with_rest(0)),
         0,
         &[
@@ -1789,6 +1793,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "ListFormat",
+        const { prototype_lock("Intl.ListFormat") },
         crate::fn_info!(#[realm(Intl.ListFormat, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::constructor_thunks::list_format_constructor_thunk, 1; with_rest(0)),
         0,
         &[
@@ -1813,6 +1818,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "RelativeTimeFormat",
+        const { prototype_lock("Intl.RelativeTimeFormat") },
         crate::fn_info!(#[realm(Intl.RelativeTimeFormat, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::constructor_thunks::relative_time_format_constructor_thunk, 1; with_rest(0)),
         0,
         &[
@@ -1837,6 +1843,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "PluralRules",
+        const { prototype_lock("Intl.PluralRules") },
         crate::fn_info!(#[realm(Intl.PluralRules, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::constructor_thunks::plural_rules_constructor_thunk, 1; with_rest(0)),
         0,
         &[
@@ -1861,22 +1868,23 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "DurationFormat",
+        const { prototype_lock("Intl.DurationFormat") },
         crate::fn_info!(#[realm(Intl.DurationFormat, kind = constructor, members = { supportedLocalesOf; })] export crate::intl::duration_format::constructor_thunk, 1; with_rest(0)),
         0,
         &[
             (
                 "format",
-                crate::fn_info!(export crate::intl::duration_format::format_thunk, 1; with_declared(1)),
+                crate::fn_info!(#[realm(Intl.DurationFormat.prototype.format, member = replaceable)] export crate::intl::duration_format::format_thunk, 1; with_declared(1)),
                 1,
             ),
             (
                 "formatToParts",
-                crate::fn_info!(export crate::intl::duration_format::to_parts_thunk, 1; with_declared(1)),
+                crate::fn_info!(#[realm(Intl.DurationFormat.prototype.formatToParts, member = replaceable)] export crate::intl::duration_format::to_parts_thunk, 1; with_declared(1)),
                 1,
             ),
             (
                 "resolvedOptions",
-                crate::fn_info!(export crate::intl::duration_format::resolved_options_thunk, 0; with_declared(0)),
+                crate::fn_info!(#[realm(Intl.DurationFormat.prototype.resolvedOptions, member = replaceable)] export crate::intl::duration_format::resolved_options_thunk, 0; with_declared(0)),
                 0,
             ),
         ],
@@ -1885,6 +1893,7 @@ fn install_intl_namespace_members(ns_obj: *mut ObjectHeader) {
     install_constructor(
         ns_obj,
         "DisplayNames",
+        const { prototype_lock("Intl.DisplayNames") },
         crate::fn_info!(#[realm(Intl.DisplayNames, kind = constructor, members = { supportedLocalesOf; }, spec = {length = 2}, emit = metadata(realm_intl_displaynames_metadata))] export crate::intl::display_names::constructor_thunk, 1; with_rest(0)),
         realm_intl_displaynames_metadata!(length),
         &[
