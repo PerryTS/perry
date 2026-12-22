@@ -2954,6 +2954,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinmeet`): the for-in path
     /// gate never sees the store's receiver meet a holder of the path.
     pub forin_meet_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonwildparent`): the
+    /// wildcard children of every JSON object of a parse are one class.
+    pub json_wild_parent_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
@@ -5244,8 +5247,20 @@ pub const NO_NODE: NodeId = u32::MAX;
 pub enum JsonStep {
     Root,
     Named(Atom),
-    Any,
+    /// The children under a key no read names, by their parent.
+    Any(JsonParent),
     Elem,
+}
+
+/// R-JSON-WILD-PARENT: the parent of a wildcard child class, by the last
+/// step of the parent's own path: a name the program reads, the root of
+/// the parse, or anything else (a parent that is itself a wildcard child
+/// or an array element).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JsonParent {
+    Named(Atom),
+    Root,
+    Other,
 }
 
 /// A JSON position class: the root object token of its parse, the last

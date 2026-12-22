@@ -807,6 +807,7 @@ fn generate<'a>(
     g.m.forin_own_get_sabotage = cfg.sabotage.as_deref() == Some("forinownget");
     g.m.assign_index_sabotage = cfg.sabotage.as_deref() == Some("assignindex");
     g.m.forin_meet_sabotage = cfg.sabotage.as_deref() == Some("forinmeet");
+    g.m.json_wild_parent_sabotage = cfg.sabotage.as_deref() == Some("jsonwildparent");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");

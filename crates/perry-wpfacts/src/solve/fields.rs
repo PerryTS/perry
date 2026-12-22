@@ -741,8 +741,21 @@ impl Model {
         // A JSON object's properties under keys no read names, or an
         // array's elements: their own position class (`json_pos`).
         if self.json_pos.contains_key(&t) {
+            // R-JSON-WILD-PARENT: the wildcard class is keyed by the last
+            // step of its parent as well. ParseJSON (ECMA-262 25.5.1) makes
+            // a fresh object for every JSON value, so an object of a parse
+            // has one tree position: the unnamed children of `P.nodes` and
+            // those of `P.extras` are distinct objects, until the program
+            // aliases one, and an alias flows through the ordinary edges.
+            // The set stays finite: one class per name the program reads,
+            // one for the root, one for every other parent.
             let step = match self.is_json_obj_pos(t) {
-                true => JsonStep::Any,
+                true => JsonStep::Any(match self.json_pos[&t].step {
+                    _ if self.json_wild_parent_sabotage => JsonParent::Other,
+                    JsonStep::Named(a) => JsonParent::Named(a),
+                    JsonStep::Root => JsonParent::Root,
+                    JsonStep::Any(_) | JsonStep::Elem => JsonParent::Other,
+                }),
                 false => JsonStep::Elem,
             };
             self.json_child(t, step, n);

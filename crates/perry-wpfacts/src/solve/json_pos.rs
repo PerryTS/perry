@@ -6,7 +6,8 @@
 //! array token (`JsonPos::obj`, `JsonPos::arr`); a step is a name the
 //! program reads (`P.k`), the wildcard under any other key (`P.*`, an
 //! object's `field_any`) or the element class of an array (`A[]`, its
-//! `field_any`).
+//! `field_any`). The wildcard class also names its parent's last step
+//! (`JsonParent`): `nodes.*` and `extras.*` are two classes.
 //!
 //! The children live in the parent's field nodes and are born when the
 //! node is made (`field_r`, `field_any`), so every reader of the node sees
@@ -113,7 +114,9 @@ impl Model {
         };
         let label = |m: &Model, s: JsonStep| match s {
             JsonStep::Named(a) => format!(".{}", m.atoms[a as usize]),
-            JsonStep::Any => ".*".to_string(),
+            JsonStep::Any(JsonParent::Named(a)) => format!(".{}.*", m.atoms[a as usize]),
+            JsonStep::Any(JsonParent::Root) => ".^.*".to_string(),
+            JsonStep::Any(JsonParent::Other) => ".*".to_string(),
             JsonStep::Elem => "[]".to_string(),
             JsonStep::Root => String::new(),
         };
