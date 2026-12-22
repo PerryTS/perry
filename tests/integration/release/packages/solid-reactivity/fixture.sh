@@ -3,10 +3,7 @@ set -euo pipefail
 [[ "${1:-}" == "--__did-skip-marker" ]] && exit 1
 cd "$(dirname "$0")"
 source ../_fixture_lib.sh
-if [[ ! -d node_modules ]]; then
-  npm ci --ignore-scripts --no-audit --no-fund
-fi
-fixture_setup "solid-reactivity"
+fixture_setup "solid-reactivity" --ignore-scripts
 
 # Solid's default Node export is intentionally non-reactive SSR. Use the
 # client condition for the oracle, matching packageAliases in package.json.
