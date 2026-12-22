@@ -45,12 +45,18 @@ impl Drop for ClosureCountGuard {
     }
 }
 
-/// Fill the current nursery block with initialized, dead GC arrays, leaving
-/// exactly the selected number of clone allocations. Naked arena bytes are
-/// not padding: every walker must see a valid object header and payload.
-/// Trigger arming happens AFTER padding, and no padding allocation collects.
+/// Leaves room for exactly the selected number of clone allocations.
 unsafe fn leave_rebind_space(clones: usize) -> usize {
-    let bytes = (GC_HEADER_SIZE + crate::closure::closure_payload_size(2) + 7) & !7;
+    leave_nursery_bytes(
+        clones * ((GC_HEADER_SIZE + crate::closure::closure_payload_size(2) + 7) & !7),
+    )
+}
+
+/// Fill the current nursery block with initialized, dead GC arrays, leaving
+/// exactly `free` bytes, and return the next allocation's address. Naked arena
+/// bytes are not padding: every walker must see a valid object header and payload.
+/// Trigger arming happens AFTER padding, and no padding allocation collects.
+unsafe fn leave_nursery_bytes(free: usize) -> usize {
     let cycles = copying_minor_cycles();
     crate::arena::sync_inline_arena_state();
     let remaining = {
@@ -58,8 +64,8 @@ unsafe fn leave_rebind_space(clones: usize) -> usize {
         let block = &arena.blocks[arena.current];
         block.size - block.offset
     };
-    assert!(remaining >= clones * bytes);
-    let mut padding = remaining - clones * bytes;
+    assert!(remaining >= free);
+    let mut padding = remaining - free;
     let minimum = GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>();
     while padding != 0 {
         assert!(padding >= minimum, "padding must fit a complete GC array");
@@ -90,7 +96,7 @@ unsafe fn leave_rebind_space(clones: usize) -> usize {
     crate::arena::sync_inline_arena_state();
     let arena = &*crate::arena::hot_arena();
     let block = &arena.blocks[arena.current];
-    assert_eq!(block.size - block.offset, clones * bytes);
+    assert_eq!(block.size - block.offset, free);
     block.data.add(block.offset + GC_HEADER_SIZE) as usize
 }
 
@@ -568,4 +574,71 @@ fn descriptor_snapshot_named_array_rebind_merge_through_public_entries() {
             }
         }
     }
+}
+
+/// `Reflect.ownKeys` holds the receiver, the names and the symbols across its
+/// allocations: a copying minor at each of them loses none.
+#[test]
+fn reflect_own_keys_survives_a_copying_minor_at_each_allocation() {
+    const SYMBOLS: usize = 20;
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _poison =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    register_handle_scanner();
+    gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
+    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
+    let mut collecting_windows = 0;
+    for free in (0..=1024).step_by(16) {
+        let trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let scope = RuntimeHandleScope::new();
+        let object = scope.root_nanbox_f64(object_value(crate::object::js_object_alloc(0, 0)));
+        unsafe {
+            crate::object::js_object_set_property_key(
+                object.get_nanbox_f64(),
+                string_value("name"),
+                1.0,
+            );
+        }
+        let symbols: Vec<_> = (0..SYMBOLS)
+            .map(|_| unsafe {
+                let symbol = scope.root_nanbox_f64(crate::symbol::js_symbol_new_empty());
+                crate::symbol::js_object_set_symbol_property(
+                    object.get_nanbox_f64(),
+                    symbol.get_nanbox_f64(),
+                    1.0,
+                );
+                symbol
+            })
+            .collect();
+        unsafe { leave_nursery_bytes(free) };
+        let moved = moved_objects_total();
+        trigger.make_arena_trigger_due();
+        let keys = crate::proxy::js_reflect_own_keys(object.get_nanbox_f64());
+        collecting_windows += usize::from(moved_objects_total() > moved);
+        let keys = addr_of(keys) as *const crate::array::ArrayHeader;
+        assert_eq!(
+            crate::array::js_array_length(keys) as usize,
+            1 + SYMBOLS,
+            "{free} free bytes"
+        );
+        let name = crate::array::js_array_get_f64(keys, 0);
+        assert_eq!(
+            crate::string::with_string_value_bytes(name, |bytes| bytes == b"name"),
+            Some(true),
+            "{free} free bytes"
+        );
+        for (index, symbol) in symbols.iter().enumerate() {
+            assert_eq!(
+                crate::array::js_array_get_f64(keys, 1 + index as u32).to_bits(),
+                symbol.get_nanbox_u64(),
+                "symbol {index}, {free} free bytes"
+            );
+        }
+    }
+    assert!(collecting_windows > 1, "no window collected");
 }

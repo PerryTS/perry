@@ -337,16 +337,6 @@ pub extern "C" fn url_search_params_keys_arr(params: *mut ObjectHeader) -> f64 {
     )
 }
 
-static JS_URL_SEARCH_PARAMS_NEW: Hook<
-    extern "C" fn(*mut crate::StringHeader) -> *mut ObjectHeader,
-> = Hook::empty();
-#[inline]
-pub extern "C" fn url_search_params_new(init_str: *mut crate::StringHeader) -> *mut ObjectHeader {
-    JS_URL_SEARCH_PARAMS_NEW
-        .get()
-        .map_or_else(|| std::ptr::null_mut(), |f| f(init_str))
-}
-
 static JS_URL_SEARCH_PARAMS_NEW_ANY: Hook<extern "C" fn(f64) -> *mut ObjectHeader> = Hook::empty();
 #[inline]
 pub extern "C" fn url_search_params_new_any(init: f64) -> *mut ObjectHeader {
@@ -536,7 +526,6 @@ pub(crate) fn install_values() {
         .set(crate::url::search_params::js_url_search_params_entries_arr);
     JS_URL_SEARCH_PARAMS_KEYS_ARR.set(crate::url::search_params::js_url_search_params_keys_arr);
     URL_SEARCH_PARAMS_ITERATOR.set(crate::url::search_params_iter::url_search_params_iterator);
-    JS_URL_SEARCH_PARAMS_NEW.set(crate::url::search_params::js_url_search_params_new);
     JS_URL_SEARCH_PARAMS_NEW_ANY.set(crate::url::search_params::js_url_search_params_new_any);
     JS_URL_SEARCH_PARAMS_NEW_EMPTY.set(crate::url::search_params::js_url_search_params_new_empty);
     JS_URL_SEARCH_PARAMS_TO_STRING.set(crate::url::search_params::js_url_search_params_to_string);
