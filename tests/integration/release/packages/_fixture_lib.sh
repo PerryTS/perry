@@ -2,8 +2,9 @@
 # tests/integration/release/packages/_fixture_lib.sh — shared helpers for fixture.sh.
 #
 # Source from each fixture.sh. Provides:
-#   fixture_setup <name>
-#       cd to the fixture dir, set PERRY_BIN, npm install if needed.
+#   fixture_setup <name> [npm ci option...]
+#       Set PERRY_BIN, and run npm ci in the current directory unless
+#       node_modules already holds what package-lock.json pins.
 #       Returns non-zero on install failure.
 #
 #   fixture_compile_run_diff <name> [entry.ts] [expected.txt]
@@ -28,16 +29,20 @@ _FIXLIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _FIXLIB_REPO_ROOT="$(cd "$_FIXLIB_DIR/../../../.." && pwd)"
 
 fixture_setup() {
-    local name="$1"
+    local name="$1"; shift
+    # The lockfile that node_modules was installed from. npm ci empties
+    # node_modules first, so an interrupted install leaves no copy.
+    local installed=node_modules/.fixture-package-lock.json
     PERRY_BIN="${PERRY_BIN:-$_FIXLIB_REPO_ROOT/target/release/perry}"
     if [[ ! -x "$PERRY_BIN" ]]; then
         echo "FAIL $name — perry not found at $PERRY_BIN"
         return 1
     fi
-    if [[ -f package.json && ! -d node_modules ]]; then
-        echo "  [npm install] $name..."
-        if ! npm install --silent --no-audit --no-fund > install.log 2>&1; then
-            echo "FAIL $name — npm install failed"
+    if [[ -f package.json ]] && ! cmp -s package-lock.json "$installed"; then
+        echo "  [npm ci] $name..."
+        if ! { npm ci --no-audit --no-fund "$@" && mkdir -p node_modules \
+               && cp package-lock.json "$installed"; } > install.log 2>&1; then
+            echo "FAIL $name — npm ci failed"
             sed 's/^/    /' install.log | tail -20
             return 1
         fi
