@@ -3108,9 +3108,8 @@ jobs:
           }
 
           # The GC effects sidecar rides in the same package as its runtime
-          # archive. NOTE: the strip above rewrites the archive bytes, so the
-          # SHA-256 in this sidecar names the unstripped archive that was
-          # analyzed (the rows hold: --strip-debug removes no code).
+          # archive. It is keyed to the archives' size and digest, so this job
+          # must package them exactly as the build job wrote them.
           copy_runtime_sidecar() {
             local lib="$1"
             local pkg_dir="$2"
