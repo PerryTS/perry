@@ -446,7 +446,15 @@ unsafe fn build_v8_instance(module: &str, id: usize) -> f64 {
             prototype.get_nanbox_u64(),
         )
     });
-    obj.with_const_ptr::<ObjectHeader, _>(|obj| crate::value::js_nanbox_pointer(obj as i64))
+    obj.with_const_ptr::<ObjectHeader, _>(|obj| {
+        // Nothing allocates after this: the state's weak owner starts current.
+        crate::child_process::v8_class_instance_own(
+            module.ends_with("Serializer"),
+            id,
+            obj as usize,
+        );
+        crate::value::js_nanbox_pointer(obj as i64)
+    })
 }
 
 /// Read the registry id out of a v8 instance object's field[1].

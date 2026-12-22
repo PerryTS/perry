@@ -9,9 +9,9 @@
   "sites": [
     {
       "site": "crates/perry-runtime/src/child_process/v8_serde.rs::scan_v8_serde_roots",
-      "table": "SERIALIZERS (v8.Serializer refs)",
-      "death": "dead_owner:prune_dead_v8_serializer_refs",
-      "why": "The objects a class serializer wrote are weak keys: relocation re-keys them here, and the registered prune resolves growth stubs and drops the dead before their addresses are reused. Reference ids come from a counter, so a dropped entry never frees its id."
+      "table": "SERIALIZERS / DESERIALIZERS (owning instance, v8.Serializer refs)",
+      "death": "dead_owner:prune_dead_v8_instances",
+      "why": "The instance object a state belongs to and the objects a class serializer wrote are weak keys: relocation re-keys them here, and the registered prune resolves growth stubs and drops the dead before their addresses are reused. Reference ids come from a counter, so a dropped entry never frees its id; instance ids do too."
     },
     {
       "site": "crates/perry-runtime/src/gc/ephemeron.rs::scan_ephemeron_seeds_roots_mut",
