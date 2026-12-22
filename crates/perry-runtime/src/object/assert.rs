@@ -188,18 +188,27 @@ fn object_matcher_matches(actual: f64, expected: f64) -> bool {
     // thrown error's `status` (an own field set by an Error subclass).
     let expected_ptr =
         crate::value::JSValue::from_bits(expected.to_bits()).as_pointer::<ObjectHeader>();
-    let expected_keys = crate::object::js_object_keys(expected_ptr);
-    let expected_key_count = crate::array::js_array_length(expected_keys);
+    // Rooted: reading a key or a property can collect and move the key array,
+    // the thrown value and the validator.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let actual_root = scope.root_nanbox_f64(actual);
+    let expected_root = scope.root_nanbox_f64(expected);
+    let keys_root = scope.root_raw_mut_ptr(crate::object::js_object_keys(expected_ptr));
+    let key_count = keys_root.with_const_ptr(crate::array::js_array_length);
     let mut saw_expected_key = false;
-    for index in 0..expected_key_count {
-        let key_value = crate::array::js_array_get_f64(expected_keys, index);
-        let key = value_to_string(key_value);
-        let expected_prop = read_property(expected, &key);
+    for index in 0..key_count {
+        let key = value_to_string(
+            keys_root.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, index)),
+        );
+        let expected_value =
+            scope.root_nanbox_f64(read_property(expected_root.get_nanbox_f64(), &key));
+        let expected_prop = expected_value.get_nanbox_f64();
         if is_null_or_undefined(expected_prop) {
             continue;
         }
         saw_expected_key = true;
-        let actual_prop = read_property(actual, &key);
+        let actual_prop = read_property(actual_root.get_nanbox_f64(), &key);
+        let expected_prop = expected_value.get_nanbox_f64();
         // Node compares every key the validator object specifies: if it
         // names `code`/`errno`/`name`/`message`, the thrown error must carry
         // an equal value. A missing or mismatching value on the thrown error
