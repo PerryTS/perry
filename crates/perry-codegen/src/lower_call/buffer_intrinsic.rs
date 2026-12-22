@@ -274,6 +274,8 @@ fn emit_guarded_param_read(
         object,
         &boxed,
         &[crate::runtime_abi::GC_TYPE_BUFFER],
+        // Multi-byte reads at any offset, plain: never shared storage.
+        crate::expr::byte_cell::Owners::Unshared,
         &slow_l,
     );
     let id = match object {

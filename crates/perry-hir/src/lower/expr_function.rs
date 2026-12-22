@@ -1951,3 +1951,6 @@ pub(crate) mod closure_type_params_tests;
 #[cfg(test)]
 #[path = "state_param_tests.rs"]
 mod state_param_tests;
+#[cfg(test)]
+#[path = "ui_const_enum_tests.rs"]
+mod ui_const_enum_tests;

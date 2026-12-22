@@ -187,6 +187,12 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
             }
             _ => return f64::from_bits(crate::value::TAG_UNDEFINED),
         }
+    } else if (obj_handle as u64) >> 48 != 0 {
+        // A Number: codegen hands a receiver that is no heap pointer over
+        // with its own bits (`classref_preserving_handle`), and a positive
+        // double has top bits below the NaN-box band. No heap address has
+        // them, so its low 48 bits are no object; a Number has no own index.
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
     } else {
         obj_handle as u64
     };
@@ -307,6 +313,14 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
                         crate::object::buffer_dispatch::buffer_prototype_method(raw as usize, name)
                     {
                         return f64::from_bits(method.bits());
+                    }
+                    // An inherited method is the function the chain holds.
+                    let inherited = crate::object::field_get_set::byte_view_inherited(
+                        raw as usize,
+                        name.as_bytes(),
+                    );
+                    if !inherited.is_undefined() || !crate::buffer::is_key_cell(raw as usize) {
+                        return f64::from_bits(inherited.bits());
                     }
                     // The bound closure keeps the name POINTER and re-reads it at
                     // call time, so it must not borrow from `bytes` (stack/GC).
@@ -519,7 +533,7 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
     }
 
     if let Some(index) = numeric_key_u32_index(idx) {
-        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) } {
+        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) }.is_some() {
             return;
         }
     }
@@ -552,7 +566,17 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         // Node's Buffer is an ordinary object, so the own key shadows the
         // prototype method, so the write must be kept.
         if let Some(name) = buffer_key_name(idx) {
-            crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
+            if crate::typedarray_props::is_typed_array_owner(raw as usize) {
+                unsafe {
+                    crate::typedarray_props::typed_array_set_property_by_name(
+                        raw as usize,
+                        &name,
+                        value,
+                    );
+                }
+            } else {
+                crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
+            }
         }
         return;
     }

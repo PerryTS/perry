@@ -30,7 +30,7 @@ use std::collections::HashSet;
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
-use super::closure_ident_scan::{cic_expr, cic_function, cic_pat, cic_stmt, reads_class};
+use super::closure_ident_scan::{cic_expr, cic_pat, cic_stmt, reads_class};
 
 type Span = (u32, u32);
 
@@ -165,9 +165,11 @@ impl Scan {
             }
             ForIn(f) => self.for_in_of(span, &f.left, &f.right, &f.body),
             ForOf(f) => self.for_in_of(span, &f.left, &f.right, &f.body),
-            Decl(ast::Decl::Fn(f)) => {
+            // A hoisted function declaration: what it reads, its own
+            // declarations excluded (the shadowing rule of `cic_stmt`).
+            Decl(ast::Decl::Fn(_)) => {
                 let mut names = HashSet::new();
-                cic_function(&f.function, &mut names);
+                cic_stmt(s, false, &mut names);
                 self.capture(span.0, true, names);
             }
             _ => self.leaf(s),

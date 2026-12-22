@@ -1,5 +1,6 @@
 use super::*;
 
+mod rooted_args;
 #[cfg(not(any(target_os = "android", target_env = "ohos")))]
 mod stack;
 #[cfg(any(target_os = "android", target_env = "ohos"))]
@@ -7,6 +8,9 @@ mod stack;
 mod stack;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use rooted_args::sabotage::RawArgsSabotage;
+pub(crate) use rooted_args::RootedArgs;
 use stack::{RuntimeHandleStack, StackRef};
 
 struct RuntimeHandleStackHotGuard;

@@ -223,16 +223,26 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 /// / index-loop arms) so they don't reach this helper.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
+    get_iterator_or_throw(val_f64, throw_value_not_iterable)
+}
+
+/// Consumers differ in how they describe a missing method. Probing for it
+/// before GetIterator would run a getter or Proxy trap twice.
+pub(crate) fn get_iterator_or_throw(val_f64: f64, missing: fn(f64) -> !) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(iterator) = crate::web_ffi::members::iterator(val_f64) {
+        return iterator;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     // Probes and symbol accessors may allocate before the iterator is found.
     let val_h = scope.root_nanbox_f64(val_f64);
 
-    // Array proxies satisfy IsArray but are small registry ids rather than
-    // dense `ArrayHeader` pointers. They must reach the ordinary symbol lookup
-    // below (so a get trap / custom @@iterator remains observable); the
-    // forwarded builtin iterator now uses KIND_PROXY_VALUES for live trapped
-    // length/index reads.
-    let is_proxy = crate::proxy_hooks::proxy_is_proxy(val_h.get_nanbox_f64()) != 0;
+    // IsArray unwraps proxies. GetMethod must instead use [[Get]] on the
+    // original receiver, before any target or backing-store classification.
+    if crate::proxy_hooks::proxy_is_proxy(val_h.get_nanbox_f64()) != 0 {
+        return get_iterator_from_method(val_h.get_nanbox_f64())
+            .unwrap_or_else(|| missing(val_h.get_nanbox_f64()));
+    }
     // `class X extends Array` — the instance is object-backed (a plain
     // `ObjectHeader` with indexed fields + `length`), but `array_values_iter`
     // reads a dense `ArrayHeader`. `js_array_is_array` now reports true for such
@@ -246,9 +256,8 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             let snapshot = crate::array::array_subclass_dense_snapshot(val_h.get_nanbox_f64());
             return crate::array::array_values_iter(snapshot);
         }
-    } else if !is_proxy
-        && crate::array::js_array_is_array(val_h.get_nanbox_f64()).to_bits()
-            == crate::value::TAG_TRUE
+    } else if crate::array::js_array_is_array(val_h.get_nanbox_f64()).to_bits()
+        == crate::value::TAG_TRUE
     {
         return unsafe { crate::array::array_shape_iterator(val_h.get_nanbox_f64()) };
     }
@@ -265,7 +274,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
                     return crate::array::arguments_values_iter(ptr);
                 }
                 return get_iterator_from_method(val_h.get_nanbox_f64())
-                    .unwrap_or_else(|| throw_value_not_iterable(val_h.get_nanbox_f64()));
+                    .unwrap_or_else(|| missing(val_h.get_nanbox_f64()));
             }
         }
     }
@@ -394,7 +403,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
             && !jsv.is_any_string()
             && crate::object::class_ref_id(value).is_none()
         {
-            throw_value_not_iterable(value);
+            missing(value);
         }
     }
     // A string PRIMITIVE (heap STRING_TAG or inline SSO short string) iterates
@@ -422,7 +431,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
         }
     }
     get_iterator_from_method(val_h.get_nanbox_f64())
-        .unwrap_or_else(|| throw_value_not_iterable(val_h.get_nanbox_f64()))
+        .unwrap_or_else(|| missing(val_h.get_nanbox_f64()))
 }
 
 /// `ToPrimitive(value, hint)` step 1.b (§7.1.1) — if `value` is an object with

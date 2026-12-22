@@ -823,7 +823,9 @@ pub(crate) fn localize_cross_module_functions(
 
     let mut frame_ids = perry_hir::lexical_frames::FrameIds::new(module);
     frame_ids.reserve_functions(&localized_functions);
+    let mut positions = perry_hir::source_positions::ForeignPositions::new(module);
     for function in &mut localized_functions {
+        positions.function(function);
         // Source metadata belongs to the foreign module; a numeric source
         // id must never pick up an unrelated destination binding's metadata.
         perry_hir::lexical_frames::relocated_function(function, &mut frame_ids);

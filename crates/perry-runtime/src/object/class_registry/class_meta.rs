@@ -360,25 +360,6 @@ pub(crate) fn text_decoder_bool_option(options: f64, name: &str) -> f64 {
     f64::from_bits(crate::value::JSValue::bool(crate::value::js_is_truthy(value_f64) != 0).bits())
 }
 
-pub(crate) unsafe fn validate_web_compression_stream_format(format: f64) {
-    let ptr = crate::builtins::js_string_coerce(format) as *const crate::StringHeader;
-    if ptr.is_null() {
-        crate::fs::validate::throw_type_error_with_code(
-            "The argument 'format' is invalid.",
-            "ERR_INVALID_ARG_VALUE",
-        );
-    }
-    let len = (*ptr).byte_len as usize;
-    let data = (ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
-    if matches!(bytes, b"gzip" | b"deflate" | b"deflate-raw" | b"brotli") {
-        return;
-    }
-    let received = String::from_utf8_lossy(bytes);
-    let message = format!("The argument 'format' is invalid. Received '{received}'");
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
-}
-
 pub(crate) const CLASS_ID_TEXT_ENCODER_STREAM: u32 = 0x7FFF_FF30;
 pub(crate) const CLASS_ID_TEXT_DECODER_STREAM: u32 = 0x7FFF_FF31;
 pub(crate) const CLASS_ID_COMPRESSION_STREAM: u32 = 0x7FFF_FF32;

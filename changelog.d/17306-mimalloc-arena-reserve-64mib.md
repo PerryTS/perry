@@ -1,0 +1,1 @@
+- Compiled programs reserve a 64 MiB first mimalloc arena instead of 1 GiB (the smallest arena mimalloc creates): 39 fewer page faults at startup for Freehand, same RSS; MIMALLOC_ARENA_RESERVE still overrides (#17306).

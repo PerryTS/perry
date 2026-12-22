@@ -1800,7 +1800,7 @@ mod tests {
 
     #[test]
     fn options_accept_the_canonical_agent_handle_and_reject_a_dropped_one() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         let scope = perry_ffi::TransientRootScope::enter();
         let options = scope.root_nanbox(empty_object_f64());
@@ -1819,7 +1819,7 @@ mod tests {
 
     #[test]
     fn default_agent_constructor_no_options() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         let agent = get_handle_mut::<AgentHandle>(handle).expect("handle should resolve");
         assert_eq!(agent.protocol.as_deref(), Some("http:"));
@@ -1834,14 +1834,14 @@ mod tests {
 
     #[test]
     fn validate_positive_accepts_positive() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         validate_positive("maxSockets", 1.0);
         validate_positive("maxSockets", 64.0);
     }
 
     #[test]
     fn format_received_handles_special_values() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         assert_eq!(format_received_number(f64::NAN), "NaN");
         assert_eq!(format_received_number(f64::INFINITY), "Infinity");
         assert_eq!(format_received_number(f64::NEG_INFINITY), "-Infinity");
@@ -1858,7 +1858,7 @@ mod tests {
 
     #[test]
     fn keep_alive_timeout_buffer_normalizes_constructor_values() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         assert_eq!(
             normalize_agent_keep_alive_timeout_buffer(Some(1500.0)),
             1500.0
@@ -1881,7 +1881,7 @@ mod tests {
 
     #[test]
     fn sockets_accessors_return_objects() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         let sockets = js_http_agent_sockets(handle);
         let free = js_http_agent_free_sockets(handle);
@@ -1898,7 +1898,7 @@ mod tests {
 
     #[test]
     fn max_sockets_queues_and_resumes_fifo() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         js_http_agent_set_max_sockets(handle, 1.0);
         let key = "localhost:8080:";
@@ -1937,7 +1937,7 @@ mod tests {
 
     #[test]
     fn destroy_marks_destroyed() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         assert_js_bool(js_http_agent_destroyed(handle), false);
         let _ = js_http_agent_destroy(handle);
@@ -1947,7 +1947,7 @@ mod tests {
 
     #[test]
     fn destroy_preserves_queued_requests_for_reconnect() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         js_http_agent_set_max_sockets(handle, 1.0);
         let key = "localhost:8080:";
@@ -1973,7 +1973,7 @@ mod tests {
 
     #[test]
     fn setters_apply_new_values() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         js_http_agent_set_max_sockets(handle, 4.0);
         assert_eq!(js_http_agent_max_sockets(handle), 4.0);
@@ -1990,7 +1990,7 @@ mod tests {
     /// effect — is now the keep-alive policy read at each dispatch.
     #[test]
     fn client_for_agent_memoizes() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         let handle = unsafe { js_http_agent_new(f64::from_bits(TAG_UNDEFINED)) };
         assert_eq!(agent_pool_config(handle), Some((false, 256.0, 1000.0)));
         js_http_agent_set_keep_alive(handle, 1.0);

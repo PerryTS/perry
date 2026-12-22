@@ -247,6 +247,7 @@ fn module_with_new(class: Class, args: Vec<Expr>) -> Module {
         init_is_strict: false,
         init: Vec::new(),
         classic_for_lexical_bindings: std::collections::HashSet::new(),
+        module_lexical_ids: Default::default(),
         exported_native_instances: Vec::new(),
         exported_func_return_native_instances: Vec::new(),
         exported_objects: Vec::new(),
@@ -255,6 +256,7 @@ fn module_with_new(class: Class, args: Vec<Expr>) -> Module {
         references_global_this: false,
         annexb_global_undefined_names: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -274,6 +276,8 @@ fn module_with_new(class: Class, args: Vec<Expr>) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        type_exports: Vec::new(),
+        type_augmentations: Vec::new(),
         imported_globals: Vec::new(),
     }
 }

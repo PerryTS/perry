@@ -12,6 +12,7 @@ mod shadow_layout;
 #[cfg(any(test, not(perry_native_stack_maps)))]
 mod shadow_stack;
 mod stack_maps;
+pub(crate) use stack_maps::inline_chain_sections;
 pub(super) use stack_maps::install_verify_walker;
 mod stack_roots;
 pub(crate) use stack_maps::census_rows::stack_map_index_census;
@@ -28,6 +29,9 @@ pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
 
 pub use rooted_values::RootedValues;
+#[cfg(test)]
+pub(crate) use runtime_handles::RawArgsSabotage;
+pub(crate) use runtime_handles::RootedArgs;
 pub(super) use runtime_handles::{
     new_runtime_handle_root_scan_state, scan_runtime_handle_roots_mut,
     scan_runtime_handle_roots_mut_step,

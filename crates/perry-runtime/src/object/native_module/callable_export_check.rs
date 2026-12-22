@@ -389,7 +389,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("child_process", "fork")
             // #6563: `const { spawn } = await import("node-pty")` — the
             // value-read form must be a callable bound-method closure.
-            | ("node-pty", "spawn")
+            | ("node-pty" | "bun-pty", "spawn")
             | ("events", "EventEmitter")
             | ("events", "EventEmitterAsyncResource")
             | ("events", "on")
@@ -687,6 +687,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("buffer", "atob")
             | ("buffer", "btoa")
             | ("buffer", "resolveObjectURL")
+            | ("buffer", "transcode")
             | ("util", "convertProcessSignalToExitCode")
             | ("util", "_errnoException")
             | ("util", "_exceptionWithHostPort")

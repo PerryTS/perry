@@ -435,7 +435,7 @@ impl JsEmitter {
                 '\n' => result.push_str("\\n"),
                 '\r' => result.push_str("\\r"),
                 '\t' => result.push_str("\\t"),
-                '\0' => result.push_str("\\0"),
+                '\0' => result.push_str("\\x00"),
                 c if c < ' ' => {
                     let _ = write!(result, "\\x{:02x}", c as u32);
                 }

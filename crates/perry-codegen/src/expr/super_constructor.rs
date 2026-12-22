@@ -116,7 +116,7 @@ pub(crate) fn requires_live(ctx: &FnCtx<'_>, class: &Class) -> bool {
         // A WHATWG stream base has no constructible parent VALUE: its state is
         // installed on `this` by the dedicated `super(...)` init
         // (`lower_stream_super_init`), and that edge is the construction.
-        if web_stream_parent(owner) {
+        if owner.web_stream_base().is_some() {
             return false;
         }
         let Some(parent) = static_heritage(ctx, owner) else {
@@ -163,16 +163,6 @@ pub(crate) fn chain_is_static(ctx: &FnCtx<'_>, class: &Class) -> bool {
     false
 }
 
-/// `class X extends ReadableStream / WritableStream / TransformStream`.
-fn web_stream_parent(class: &Class) -> bool {
-    class.native_extends.as_ref().is_some_and(|(module, _)| {
-        matches!(
-            module.as_str(),
-            "readable_stream" | "writable_stream" | "transform_stream"
-        )
-    })
-}
-
 /// A default descendant must not inline an ancestor body already being lowered.
 /// The ancestor has temporarily replaced the leaf on class_stack.
 pub(crate) fn default_body_is_active(ctx: &FnCtx<'_>, class: &Class) -> bool {
@@ -198,14 +188,30 @@ pub(crate) fn default_body_is_active(ctx: &FnCtx<'_>, class: &Class) -> bool {
     false
 }
 
-pub(crate) fn call(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Result<String> {
+/// `byte_offset` is the `super(...)` call's source position (`0` when
+/// synthesized); the checked arm marks it where an Error-family base captures
+/// its stack.
+pub(crate) fn call(
+    ctx: &mut FnCtx<'_>,
+    class: &Class,
+    args: &[Expr],
+    byte_offset: u32,
+) -> Result<String> {
     if let Some(plan) = super::checked_super::plan(ctx, class) {
-        return super::checked_super::call(ctx, class, args, &plan);
+        return super::checked_super::call(ctx, class, args, &plan, byte_offset);
     }
-    call_live(ctx, class, args)
+    call_live(ctx, class, args, byte_offset)
 }
 
-pub(crate) fn call_live(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Result<String> {
+/// `byte_offset` is the source `super(...)`'s position (`0` when synthesized):
+/// a parent that builds an Error captures its stack inside this construct, so
+/// the construct call carries the `super(...)` line (ERRLINE1).
+pub(crate) fn call_live(
+    ctx: &mut FnCtx<'_>,
+    class: &Class,
+    args: &[Expr],
+    byte_offset: u32,
+) -> Result<String> {
     crate::rooting::with_rooted_group(ctx, args.len() + 1, |ctx, group| {
         let mut ids = Vec::new();
         for arg in args {
@@ -236,6 +242,7 @@ pub(crate) fn call_live(ctx: &mut FnCtx<'_>, class: &Class, args: &[Expr]) -> Re
                 crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
             });
         let parent = group.reread_emitted(ctx, parent);
+        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
         let result = ctx.block().call(
             DOUBLE,
             "js_class_value_super_construct_site",

@@ -146,6 +146,52 @@ pub(crate) fn emit_static_call_guard(
         .phi(I1, &[("true", &hit_pred), (&ok, &miss_pred)])
 }
 
+/// The [[Get]] of `C.m` where a static-call guard did not hold (ECMA-262
+/// 13.3.6.1 reads the property BEFORE the arguments): a getter or a Proxy
+/// trap runs here. The answer is the value to call after the arguments
+/// ([`emit_static_read_call`]): root it across them.
+pub(crate) fn emit_static_read(ctx: &mut FnCtx<'_>, recv: &str, method: &str) -> String {
+    let id = static_dispatch_id(ctx, method);
+    ctx.block()
+        .call(DOUBLE, "js_method_prepare", &[(DOUBLE, recv), (I64, &id)])
+}
+
+/// Call `value`, which [`emit_static_read`] read off `recv`, with `recv` as
+/// `this`: no second lookup. A value that is not callable throws here, below
+/// the arguments, naming the call's callee.
+pub(crate) fn emit_static_read_call(
+    ctx: &mut FnCtx<'_>,
+    value: &str,
+    recv: &str,
+    method: &str,
+    args: &[String],
+) -> String {
+    let id = static_dispatch_id(ctx, method);
+    let (args_ptr, argc) = crate::lower_call::emit_method_args_buffer(ctx, args);
+    let text = ctx.strings.pending_callee_text_operand();
+    // Site 0: the class function object's read always answers a value, so
+    // no by-name dispatch records feedback here.
+    ctx.block().call(
+        DOUBLE,
+        "js_method_call_split_text",
+        &[
+            (DOUBLE, value),
+            (I64, "0"),
+            (DOUBLE, recv),
+            (I64, &id),
+            (PTR, &args_ptr),
+            (I64, &argc),
+            (PTR, &text),
+        ],
+    )
+}
+
+fn static_dispatch_id(ctx: &mut FnCtx<'_>, method: &str) -> String {
+    let key = ctx.strings.intern(method);
+    let global = ctx.strings.static_dispatch_global(key);
+    crate::strings::emit_static_dispatch_id(ctx.block(), &global)
+}
+
 fn downgrade_unknown_call_args(ctx: &mut FnCtx<'_>, args: &[Expr]) {
     for arg in args {
         downgrade_buffer_aliases_in_expr(ctx, arg, MaterializationReason::UnknownCallEscape);
@@ -189,8 +235,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             class_name,
             method_name,
             args,
+            callee_text,
             ..
         } => {
+            // `lower_expr` restores the enclosing call's text.
+            ctx.strings.replace_pending_callee_text(callee_text.clone());
             downgrade_unknown_call_args(ctx, args);
             // HIR may classify an uppercase object import as a static call.
             // Lexical variable imports win over unrelated same-named class
@@ -285,9 +334,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // the property a call reads (`C.m`, on C or the class it is
                 // inherited from) is still this declaration's function object.
                 // The check precedes the arguments, as the property read does;
-                // otherwise the call reads the property and calls its value on
-                // the class function object (pinned, so it survives the
-                // argument evaluation).
+                // otherwise the call reads the property there, before the
+                // arguments, and calls the value it read on the class function
+                // object (pinned, so it survives the argument evaluation).
                 // A `static { }` block's synthetic method is not a member: the
                 // class initializer calls it directly, it has no property.
                 let static_cid = if method_name.starts_with("__perry_static_init_") {
@@ -359,6 +408,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         let recv = ctx
                             .block()
                             .call(DOUBLE, "js_class_value", &[(I32, &cid_str)]);
+                        let read = emit_static_read(ctx, &recv, method_name);
                         let recv_pred = ctx.block().label.clone();
                         ctx.block().br(&args_label);
                         ctx.current_block = args_idx;
@@ -366,10 +416,20 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         let recv = ctx
                             .block()
                             .phi(DOUBLE, &[(&undef, &pre_label), (&recv, &recv_pred)]);
-                        Some((ok, recv))
+                        let read = ctx
+                            .block()
+                            .phi(DOUBLE, &[(&undef, &pre_label), (&read, &recv_pred)]);
+                        Some((ok, recv, read))
                     }
                     None => None,
                 };
+                let mut read_group = crate::rooting::open_rooted_group(0);
+                let guard = guard.map(|(ok, recv, read)| {
+                    let collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
+                    let read =
+                        read_group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &read, collects);
+                    (ok, recv, read)
+                });
                 let (mut lowered, args_group) =
                     crate::lower_call::lower_call_args_rooted(ctx, args)?;
                 let raw_args = lowered.clone();
@@ -480,7 +540,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 let arg_slices: Vec<(crate::types::LlvmType, &str)> =
                     lowered.iter().map(|s| (DOUBLE, s.as_str())).collect();
-                let Some((ok, recv)) = guard else {
+                let Some((ok, recv, read)) = guard else {
                     let rooted_result = ctx.block().call(DOUBLE, &fn_name, &arg_slices);
                     args_group.release(ctx);
                     return Ok(rooted_result);
@@ -538,28 +598,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         &[(PTR, "null"), (I64, &site.to_string())],
                     );
                 }
-                let (args_ptr, args_len) = if raw_args.is_empty() {
-                    ("null".to_string(), "0".to_string())
-                } else {
-                    let buf = ctx.func.alloca_entry_array(DOUBLE, raw_args.len());
-                    let blk = ctx.block();
-                    for (i, value) in raw_args.iter().enumerate() {
-                        let slot = blk.gep(DOUBLE, &buf, &[(I64, &i.to_string())]);
-                        blk.store(DOUBLE, value, &slot);
-                    }
-                    (buf, raw_args.len().to_string())
-                };
-                let via_property = ctx.block().call(
-                    DOUBLE,
-                    "js_native_call_method",
-                    &[
-                        (DOUBLE, &recv),
-                        (PTR, &name_bytes),
-                        (I64, &name_len),
-                        (PTR, &args_ptr),
-                        (I64, &args_len),
-                    ],
-                );
+                let read = read_group.reread_emitted(ctx, read);
+                let via_property = emit_static_read_call(ctx, &read, &recv, method_name, &raw_args);
                 let generic_pred = ctx.block().label.clone();
                 ctx.block().br(&join_label);
                 ctx.current_block = join_idx;
@@ -568,6 +608,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     &[(&direct, &direct_pred), (&via_property, &generic_pred)],
                 );
                 args_group.release(ctx);
+                read_group.release(ctx);
                 return Ok(rooted_result);
             }
             // #310: when the receiver is a namespace alias from an

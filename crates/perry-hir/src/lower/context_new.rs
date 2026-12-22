@@ -148,6 +148,7 @@ impl LoweringContext {
             local_id_native_instances: HashMap::new(),
             uses_fetch: false,
             uses_webassembly: false,
+            tools: Vec::new(),
             react_default_import_local: None,
             suppress_stdlib_dispatch_guard_once: false,
             lowering_call_callee: false,

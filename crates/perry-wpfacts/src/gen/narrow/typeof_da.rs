@@ -311,11 +311,29 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
 /// the value `x` holds: the let copied it (ECMA-262 14.3.1.2), and nothing
 /// between writes either (a let of a local read, a test without a write,
 /// a branch that always leaves and so never reaches here). So what the
-/// test implies of `v` it implies of `x` (a closure that writes `x` keeps
-/// `x` out of the narrowing, `scope_locals`). The inliner binds a
+/// test implies of `v` it implies of `x`.
+///
+/// "Nothing between writes either" is of the text of the run only where
+/// no other code can write the binding. A test may call (a function, a
+/// getter, a `valueOf`/`toString`, a Proxy trap) or suspend (`await`,
+/// `yield`), and the code that runs then may write `v` through a closure
+/// (9.1.1.1.5 SetMutableBinding): the test then reads the written value,
+/// which `x` never held. So a pair is taken only for a `v` no code but the
+/// run's own text can write: a `const` (its initialization is its one
+/// write, 14.3.1.2 / 9.1.1.1.4; a read before it throws), or a binding
+/// `own` holds of (the body's narrowing scope, `scope_locals`: no closure
+/// writes it and no hoisted box holds it). `x` is under the same condition
+/// where the fact is applied (`Gen::narrow_guard_facts`: outside the scope
+/// it is a cell, and no cell is narrowed through a copy). Each pair of a
+/// chain (`let v = x; let w = v`) is judged alone. A `var` declarator
+/// stores into the binding that exists (14.3.2.1: `var v = x; var v = y`
+/// leaves `v` holding `y`'s value; `var v = x; var x = z` rewrites `x`),
+/// so a pair is not taken when a statement of the run nearer the guard
+/// declares its `v` or its `x` again. The inliner binds a
 /// parameter so: `validateString(path)` becomes `let value = path; if
 /// (typeof value !== "string") throw ..`.
-pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
+/// `PERRY_FACTS_SABOTAGE=aliaswrite` takes every pair (`own` always true).
+pub(crate) fn guard_aliases(ss: &[Stmt], i: usize, own: &dyn Fn(u32) -> bool) -> Vec<(u32, u32)> {
     let writes = |c: &Expr| {
         expr_has(c, &mut |x| {
             written_local(x).is_some() || matches!(x, Expr::Closure { .. })
@@ -328,13 +346,21 @@ pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
     if writes(condition) {
         return out;
     }
+    // The locals the statements already seen (nearer the guard) declare.
+    let mut later: Vec<u32> = Vec::new();
     for st in ss[..i].iter().rev() {
         match st {
             Stmt::Let {
                 id,
+                mutable,
                 init: Some(Expr::LocalGet(x)),
                 ..
-            } => out.push((*id, *x)),
+            } => {
+                if (!*mutable || own(*id)) && !later.contains(id) && !later.contains(x) {
+                    out.push((*id, *x))
+                }
+                later.push(*id);
+            }
             Stmt::If {
                 condition,
                 then_branch,
@@ -507,6 +533,38 @@ pub(super) fn da_half(s: &Stmt, x: u32, writes_reach: impl Fn(&[Stmt]) -> bool) 
     }
 }
 
+/// Rule R-SUM-GUARD, rule DA-G for a cell `x` (module docs of `narrow`): `s`
+/// is `if (test) { ..; x = v; }` with no `else`, `test` a cell test of `x`
+/// that does not write it, the arm's last statement the write `x = v;`, and
+/// every write of `x` in `s` a statement `x = e;` of the arm's own list (so
+/// the text order of the arm's writes is their run order, and the last one
+/// is the last step of every normal completion of the arm).
+pub(super) fn cell_half(s: &Stmt, x: u32) -> bool {
+    let Stmt::If {
+        condition,
+        then_branch,
+        else_branch: None,
+    } = s
+    else {
+        return false;
+    };
+    let own = |st: &Stmt| matches!(st, Stmt::Expr(Expr::LocalSet(l, v)) if *l == x && !expr_has(v, &mut |e| writes(e, x)));
+    if super::cell_test(condition, true) != Some(x)
+        || expr_has(condition, &mut |e| writes(e, x))
+        || !then_branch.last().is_some_and(own)
+    {
+        return false;
+    }
+    let mut all = 0usize;
+    stmt_has(s, &mut |e| {
+        if writes(e, x) {
+            all += 1;
+        }
+        false
+    });
+    all == then_branch.iter().filter(|st| own(st)).count()
+}
+
 impl<'a> Gen<'a> {
     /// Rule DA (definite assignment). ECMA-262 14.2.2: the statement after
     /// `s` in a statement list runs only when `s` completes normally (14.6
@@ -546,6 +604,19 @@ impl<'a> Gen<'a> {
             da_stmt(s, x, false) == Da::Assigns
                 || da_half(s, x, |b| self.branch_writes_reach_after(b)).is_some()
         });
+        // Rule R-SUM-GUARD: the cell the `if`'s test guards (`cell_half`).
+        if self.sum_guard_on
+            && let Stmt::If { condition, .. } = s
+            && let Some(x) = super::cell_test(condition, true)
+            && self
+                .narrow_cells
+                .as_ref()
+                .is_some_and(|(cf, cs)| *cf == fx.f && cs.contains(&x))
+            && cell_half(s, x)
+            && da_half(s, x, |b| self.branch_writes_reach_after(b)) == Some(false)
+        {
+            ids.push(x);
+        }
         // Rule WEB: the web of the statement's writes of each local.
         for &x in &ids {
             let mut sites = Vec::new();
@@ -608,6 +679,16 @@ impl<'a> Gen<'a> {
                 self.narrow_pop(g);
             }
         }
+        let cells: Vec<u32> = done
+            .iter()
+            .map(|d| d.1)
+            .filter(|id| {
+                !self
+                    .narrow_scope
+                    .as_ref()
+                    .is_some_and(|(_, ls)| ls.contains(id))
+            })
+            .collect();
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         for (&(mi, id, f, start), &web) in done.iter().zip(&done_webs) {
             let end = self.tmp("defassign-end");
@@ -630,6 +711,10 @@ impl<'a> Gen<'a> {
                 assigned: true,
                 head: NO_NODE,
                 web,
+                // Rule R-SUM-GUARD: a cell's version ends at the first
+                // interleaving point.
+                cell: cells.contains(&id),
+                dead: false,
             });
         }
         self.m.cur_fn = prev;

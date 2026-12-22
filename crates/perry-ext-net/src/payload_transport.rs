@@ -58,6 +58,8 @@ pub(crate) struct SocketFields {
     pub read_stopped: bool,
     pub paused: bool,
     pub flowing: Option<bool>,
+    /// Coalesce resume requests until the scheduled nextTick runs.
+    pub resume_scheduled: bool,
     pub need_drain: bool,
     pub bytes_read: u64,
     pub bytes_written: u64,

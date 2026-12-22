@@ -2,8 +2,8 @@
 //! where the receiver's declared type names `DataView` (behind the cell test,
 //! the bag test and `%DataView.prototype%`'s shadow bit) or the whole-program
 //! facts prove the site (`native_member_calls`, keyed by the callee read's
-//! offset: the cell test alone). An unknown receiver, and the BigInt and
-//! Float16 kinds, keep the one runtime entry.
+//! offset: the cell test alone). An unknown receiver and the Float16 kind
+//! keep the one runtime entry.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -43,21 +43,59 @@ fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> 
 
 /// `function access(view, p, le, v) { while (le) view.<method>(args); }` when
 /// `looped`, else [`compile_typed`]'s single `return view.<method>(args)`.
-fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, looped: bool) -> String {
-    let mut hir = HirModule::new("dataview_intrinsic");
-    let call = Expr::Call {
+fn compile_with(
+    method: &str,
+    args: Vec<Expr>,
+    proven: bool,
+    view_ty: Type,
+    looped: bool,
+) -> String {
+    let call = call_at(SITE, method, args);
+    let body = if looped {
+        vec![
+            Stmt::While {
+                condition: Expr::LocalGet(ORDER),
+                body: vec![Stmt::Expr(call)],
+            },
+            Stmt::Return(None, 0),
+        ]
+    } else {
+        vec![Stmt::Return(Some(call), 0)]
+    };
+    let proven: BTreeSet<u32> = if proven {
+        [SITE].into()
+    } else {
+        BTreeSet::new()
+    };
+    compile_body(body, proven, view_ty, None)
+}
+
+/// `view.<method>(args)` whose callee read is at `site`.
+fn call_at(site: u32, method: &str, args: Vec<Expr>) -> Expr {
+    Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::PropertyGet {
             byte_end: 0,
             object: Box::new(Expr::LocalGet(VIEW)),
             property: method.to_string(),
-            byte_offset: SITE,
+            byte_offset: site,
         }),
         args,
         type_args: Vec::new(),
-        byte_offset: SITE,
+        byte_offset: site,
         callee_text: None,
-    };
+    }
+}
+
+/// `function access(view, p, le, v) { <body> }` with the callee reads at
+/// `proven` facts-proven.
+fn compile_body(
+    body: Vec<Stmt>,
+    proven: BTreeSet<u32>,
+    view_ty: Type,
+    target: Option<&str>,
+) -> String {
+    let mut hir = HirModule::new("dataview_intrinsic");
     hir.functions.push(Function {
         byte_offset: 0,
         id: 0,
@@ -70,17 +108,7 @@ fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, loop
             param(VALUE, "v", Type::Number),
         ],
         return_type: Type::Any,
-        body: if looped {
-            vec![
-                Stmt::While {
-                    condition: Expr::LocalGet(ORDER),
-                    body: vec![Stmt::Expr(call)],
-                },
-                Stmt::Return(None, 0),
-            ]
-        } else {
-            vec![Stmt::Return(Some(call), 0)]
-        },
+        body,
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -91,17 +119,13 @@ fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, loop
         was_unrolled: false,
         construct_only: false,
     });
-    let proven: BTreeSet<u32> = if proven {
-        [SITE].into()
-    } else {
-        BTreeSet::new()
-    };
     let elision = crate::ElisionFacts {
         native_member_calls: proven,
         ..Default::default()
     };
     let opts = crate::CompileOptions {
         emit_ir_only: true,
+        target: target.map(str::to_string),
         program_facts: crate::ProgramFactsView {
             elision: Arc::new(elision),
             ..Default::default()
@@ -324,7 +348,10 @@ fn a_proven_integer_read_merges_its_lane_as_an_i32() {
         proven.contains("fptoui double") && proven.contains("freeze i32"),
         "the runtime answer's bits, frozen:\n{proven}"
     );
-    assert!(proven.contains("uitofp i32"), "one unsigned conversion:\n{proven}");
+    assert!(
+        proven.contains("uitofp i32"),
+        "one unsigned conversion:\n{proven}"
+    );
     // A declared site's runtime arm may reach a user method: its answer
     // merges as the Number it is.
     let declared = body(&compile(
@@ -385,15 +412,83 @@ fn proven_setters_store_unaligned_and_admit_only_plain_numbers() {
 }
 
 #[test]
-fn bigint_and_float16_kinds_stay_on_the_runtime_entry() {
-    for method in ["getBigInt64", "getBigUint64", "getFloat16"] {
+fn float16_stays_on_the_runtime_entry() {
+    let ir = body(&compile(
+        "getFloat16",
+        get("getFloat16", Some(Expr::Bool(true))),
+        true,
+    ));
+    assert!(!ir.contains("dv.access"), "{ir}");
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+}
+
+/// A BigInt get is the one unaligned 64-bit load, swapped only for the
+/// non-native order, boxed by the signed or unsigned BigInt birth; every
+/// miss keeps the runtime entry.
+#[test]
+fn a_bigint_get_is_one_load_boxed_by_its_birth() {
+    for (method, birth) in [
+        ("getBigInt64", "@js_bigint_from_i64"),
+        ("getBigUint64", "@js_bigint_from_u64"),
+    ] {
+        for (little, swapped) in [(true, false), (false, true)] {
+            let ir = body(&compile(
+                method,
+                get(method, Some(Expr::Bool(little))),
+                true,
+            ));
+            let access = block_text(&ir, "dv.access");
+            assert!(
+                access.contains("load i64, ptr") && access.contains("align 1"),
+                "{method}: unaligned 64-bit load:\n{ir}"
+            );
+            assert_eq!(
+                access.contains("llvm.bswap.i64"),
+                swapped,
+                "{method} little={little}: swap only for big-endian:\n{ir}"
+            );
+            assert!(access.contains(birth), "{method}: boxed by {birth}:\n{ir}");
+            assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+        }
+    }
+}
+
+/// A BigInt set stores the value's first limb, only for a BigInt value (its
+/// ToBigInt is itself); any other value takes the runtime entry, whose
+/// ToBigInt coerces or throws.
+#[test]
+fn a_bigint_set_stores_the_low_limb_of_a_bigint_value_only() {
+    for method in ["setBigInt64", "setBigUint64"] {
+        let ir = body(&compile(method, set(Some(Expr::Bool(true))), true));
+        assert!(ir.contains("dv.access"), "{method}:\n{ir}");
+        let tag = crate::nanbox::BIGINT_TAG_I64;
+        assert!(
+            ir.lines()
+                .any(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(tag)),
+            "{method}: the value must be a BigInt:\n{ir}"
+        );
+        let access = block_text(&ir, "dv.access");
+        assert!(
+            access.contains("add i64") && access.contains(", 8") && access.contains("load i64"),
+            "{method}: reads the first limb:\n{ir}"
+        );
+        assert!(
+            access.contains("store i64") && access.contains("align 1"),
+            "{method}: unaligned store:\n{ir}"
+        );
+        assert_eq!(ir.matches("@js_data_view_set_direct").count(), 1, "{ir}");
+    }
+}
+
+/// Negative control: `PERRY_DV_BIGINT=0` keeps the BigInt kinds on the
+/// runtime entry alone.
+#[test]
+fn bigint_kinds_off_switch_keeps_the_runtime_entry() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_DV_BIGINT", "0") };
+    for method in ["getBigInt64", "getBigUint64"] {
         let ir = body(&compile(method, get(method, Some(Expr::Bool(true))), true));
         assert!(!ir.contains("dv.access"), "{method}:\n{ir}");
-        assert_eq!(
-            ir.matches("@js_data_view_get_direct").count(),
-            1,
-            "{method}:\n{ir}"
-        );
     }
     let ir = body(&compile("setBigInt64", set(None), true));
     assert!(!ir.contains("dv.access"), "{ir}");
@@ -415,15 +510,30 @@ fn block_text(ir: &str, label: &str) -> String {
 #[test]
 fn a_data_view_parameter_read_in_a_loop_resolves_its_cell_once_per_entry() {
     let ty = Type::Named("DataView".to_string());
-    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, true));
-    assert!(ir.contains("bytes.hoist.roots"), "the entry proof is installed:\n{ir}");
-    assert!(ir.contains("dv.hoisted"), "the access reads the proof:\n{ir}");
+    let ir = body(&compile_with(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        false,
+        ty,
+        true,
+    ));
+    assert!(
+        ir.contains("bytes.hoist.roots"),
+        "the entry proof is installed:\n{ir}"
+    );
+    assert!(
+        ir.contains("dv.hoisted"),
+        "the access reads the proof:\n{ir}"
+    );
     let access = block_text(&ir, "dv.hoisted");
     assert!(
         !access.contains(&format!(", {}", brand_test())),
         "no per-access cell test:\n{access}"
     );
-    assert!(!has_shadow_test(&access), "no per-access prototype test:\n{access}");
+    assert!(
+        !has_shadow_test(&access),
+        "no per-access prototype test:\n{access}"
+    );
     assert!(
         has_shadow_test(&block_text(&ir, "bytes.access.revalidate")),
         "the refresh tests the prototype:\n{ir}"
@@ -438,15 +548,30 @@ fn a_data_view_parameter_read_in_a_loop_resolves_its_cell_once_per_entry() {
 #[test]
 fn a_data_view_parameter_outside_any_loop_resolves_per_access() {
     let ty = Type::Named("DataView".to_string());
-    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, false));
-    assert!(!ir.contains("dv.hoisted"), "no proof for a single access:\n{ir}");
+    let ir = body(&compile_with(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        false,
+        ty,
+        false,
+    ));
+    assert!(
+        !ir.contains("dv.hoisted"),
+        "no proof for a single access:\n{ir}"
+    );
     assert!(!ir.contains("bytes.hoist.roots"), "{ir}");
 }
 
 #[test]
 fn a_nullable_data_view_parameter_in_a_loop_gets_the_proof_and_null_takes_the_runtime_arm() {
     let ty = Type::Union(vec![Type::Named("DataView".to_string()), Type::Null]);
-    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, true));
+    let ir = body(&compile_with(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        false,
+        ty,
+        true,
+    ));
     assert!(ir.contains("dv.hoisted"), "{ir}");
     assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
 }
@@ -491,8 +616,15 @@ fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
         (false, Type::Any),
     ] {
         for arg in reads.clone() {
-            let ir = body(&compile_typed("getUint32", vec![arg.clone()], proven, ty.clone()));
-            let test = ir.find("\ndv.nullish").unwrap_or_else(|| panic!("{arg:?}: no receiver test:\n{ir}"));
+            let ir = body(&compile_typed(
+                "getUint32",
+                vec![arg.clone()],
+                proven,
+                ty.clone(),
+            ));
+            let test = ir
+                .find("\ndv.nullish")
+                .unwrap_or_else(|| panic!("{arg:?}: no receiver test:\n{ir}"));
             assert!(
                 ir.contains(crate::nanbox::TAG_NULL_I64) && ir.contains("unreachable"),
                 "{arg:?}: null test and no continuation:\n{ir}"
@@ -503,11 +635,237 @@ fn a_nullish_receiver_is_tested_before_an_argument_that_can_run_code() {
         }
         let ir = body(&compile_typed(
             "setUint32",
-            vec![Expr::LocalGet(KEY), add(Expr::LocalGet(ORDER), Expr::LocalGet(KEY))],
+            vec![
+                Expr::LocalGet(KEY),
+                add(Expr::LocalGet(ORDER), Expr::LocalGet(KEY)),
+            ],
             proven,
             ty.clone(),
         ));
         assert!(ir.contains("dv.nullish"), "set:\n{ir}");
         assert!(ir.contains("js_data_view_set_direct"), "set:\n{ir}");
+    }
+}
+
+/// The callee read's offset of a second accessor call.
+const SITE2: u32 = 91;
+
+fn bin(op: perry_hir::BinaryOp, left: Expr, right: Expr) -> Expr {
+    Expr::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+fn word(site: u32, method: &str) -> Expr {
+    call_at(site, method, vec![Expr::LocalGet(KEY), Expr::Bool(true)])
+}
+
+fn returning(e: Expr, proven: &[u32]) -> String {
+    body(&compile_body(
+        vec![Stmt::Return(Some(e), 0)],
+        proven.iter().copied().collect(),
+        Type::Named("DataView".to_string()),
+        None,
+    ))
+}
+
+/// The complete inline ToInt32 of a double (`toint32_wrap`): its guarded
+/// diamond's blocks.
+fn towers(ir: &str) -> usize {
+    ir.lines()
+        .filter(|l| l.starts_with("toint32.exact"))
+        .count()
+}
+
+/// R-DV-LANE (a): `view.getUint32(p, true) ^ view.getUint32(p, true)` at
+/// facts-proven sites is `xor i32` of the two merged lanes. No operand runs
+/// the inline ToInt32 on a double.
+#[test]
+fn proven_integer_reads_under_xor_are_their_lanes() {
+    use perry_hir::BinaryOp;
+    for (method, op, inst, widen) in [
+        ("getUint32", BinaryOp::BitXor, "xor", "zext"),
+        ("getInt32", BinaryOp::BitAnd, "and", "sext"),
+        ("getInt16", BinaryOp::BitAnd, "and", "sext"),
+        ("getUint8", BinaryOp::BitAnd, "and", "zext"),
+    ] {
+        let ir = returning(
+            bin(op, word(SITE, method), word(SITE2, method)),
+            &[SITE, SITE2],
+        );
+        let lanes: Vec<_> = ir
+            .lines()
+            .filter_map(|line| line.trim().split_once(" = phi i32 ").map(|(name, _)| name))
+            .collect();
+        assert_eq!(lanes.len(), 2, "{method}: two merged lanes:\n{ir}");
+        // toint32_wrap recovers a same-block widening before consulting
+        // the exact i64 record. The operator consumes the phis directly.
+        for lane in &lanes {
+            assert!(
+                ir.contains(&format!(" = {widen} i32 {lane} to i64")),
+                "{method}:\n{ir}"
+            );
+        }
+        let operands = format!(" = {inst} i32 {}, {}", lanes[0], lanes[1]);
+        assert!(
+            ir.lines().any(|line| line.ends_with(&operands)),
+            "{method}:\n{ir}"
+        );
+        assert_eq!(towers(&ir), 0, "{method}:\n{ir}");
+        assert!(!ir.contains("llvm.fabs.f64"), "{method}:\n{ir}");
+    }
+}
+
+/// A declared site's runtime arm may reach a user method whose answer is any
+/// value: it stays a Number operand of the operator's own conversion.
+#[test]
+fn a_declared_integer_read_under_xor_keeps_the_operators_conversion() {
+    use perry_hir::BinaryOp;
+    let ir = returning(
+        bin(
+            BinaryOp::BitXor,
+            word(SITE, "getUint32"),
+            word(SITE2, "getUint32"),
+        ),
+        &[],
+    );
+    // Offset and length checks also use zext. Check the two read
+    // results and the operator's guarded conversion instead.
+    assert!(!ir.contains("phi i32"), "{ir}");
+    let reads = ir
+        .lines()
+        .filter(|l| l.contains("phi double") && l.contains("%dv.slow."));
+    assert_eq!(reads.count(), 2, "{ir}");
+    assert_eq!(ir.matches("@llvm.fabs.f64").count(), 2, "{ir}");
+    let conversions = ir
+        .lines()
+        .filter(|l| l.contains("fptosi double") && l.ends_with(" to i64"));
+    assert_eq!(conversions.count(), 2, "{ir}");
+    let truncated: Vec<_> = ir
+        .lines()
+        .filter_map(|line| {
+            line.trim()
+                .split_once(" = trunc i64 ")
+                .map(|(name, _)| name)
+        })
+        .collect();
+    assert_eq!(truncated.len(), 2, "{ir}");
+    let xor = format!(" = xor i32 {}, {}", truncated[0], truncated[1]);
+    assert!(ir.lines().any(|line| line.ends_with(&xor)), "{ir}");
+    assert!(ir.contains("@js_dynamic_bitxor"), "{ir}");
+}
+
+/// Only a ToInt32 operator takes the lane: `view.getUint32(p, true) + 1` is
+/// the Number sum (4294967296 for a lane of all ones).
+#[test]
+fn a_proven_uint32_read_under_plus_stays_a_number() {
+    use perry_hir::BinaryOp;
+    let ir = returning(
+        bin(BinaryOp::Add, word(SITE, "getUint32"), Expr::Integer(1)),
+        &[SITE],
+    );
+    assert!(ir.contains("uitofp i32"), "{ir}");
+    assert!(
+        !ir.contains("add i32") && !ir.contains("add nsw i32"),
+        "{ir}"
+    );
+}
+
+/// R-DV-LANE (b): `(le ? v : view.getUint32(p, true)) ^ view.getUint32(p, true)`
+/// converts inside each arm. The Number local `v` takes the one inline
+/// ToInt32; the read's arm and the right operand are lanes.
+#[test]
+fn toint32_distributes_over_a_conditional_operand() {
+    use perry_hir::BinaryOp;
+    let conditional = |id| Expr::Conditional {
+        condition: Box::new(Expr::LocalGet(ORDER)),
+        then_expr: Box::new(Expr::LocalGet(id)),
+        else_expr: Box::new(word(SITE, "getUint32")),
+        byte_offset: 0,
+    };
+    // An exported parameter's annotation alone does not prove Number.
+    let ir = returning(
+        bin(
+            BinaryOp::BitXor,
+            conditional(VALUE),
+            word(SITE2, "getUint32"),
+        ),
+        &[SITE, SITE2],
+    );
+    assert!(
+        !ir.contains("i32op.then") && ir.contains("@js_dynamic_bitxor"),
+        "{ir}"
+    );
+
+    // Give the selected local a Number proof by construction.
+    let with_local = |op| {
+        const V: u32 = 5;
+        let local = Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: V,
+            name: "v_local".to_string(),
+            ty: Type::Number,
+            mutable: false,
+            init: Some(Expr::Number(1.25)),
+        };
+        let expr = bin(op, conditional(V), word(SITE2, "getUint32"));
+        body(&compile_body(
+            vec![local, Stmt::Return(Some(expr), 0)],
+            BTreeSet::from([SITE, SITE2]),
+            Type::Named("DataView".to_string()),
+            // Count the portable ToInt32 diamond even on hosts with JSCVT.
+            Some("x86_64-unknown-linux-gnu"),
+        ))
+    };
+    let ir = with_local(BinaryOp::BitXor);
+    assert!(
+        ir.contains("i32op.then") && ir.contains("i32op.merge"),
+        "{ir}"
+    );
+    assert!(
+        ir.lines().any(|line| {
+            line.contains("phi i32")
+                && line.contains("%toint32.merge.")
+                && line.contains("%dv.done.")
+        }),
+        "{ir}"
+    );
+    assert!(
+        ir.contains("xor i32") && !ir.contains("@js_dynamic_bitxor"),
+        "{ir}"
+    );
+    assert_eq!(towers(&ir), 1, "only `v` is converted from a double:\n{ir}");
+    // Under `+` the conditional is the Number it selects.
+    let ir = with_local(BinaryOp::Add);
+    assert!(!ir.contains("i32op.then"), "{ir}");
+    assert!(ir.contains("fadd double"), "{ir}");
+}
+
+/// A DataView access may be unaligned and byte-swapped, which no LLVM atomic
+/// expresses: its owner test refuses a SharedArrayBuffer (R-SAB-VIEW) in the
+/// single access and in the hoisted loop proof.
+#[test]
+fn a_shared_buffer_keeps_the_runtime_entry() {
+    for looped in [false, true] {
+        let args = vec![Expr::LocalGet(KEY), Expr::Bool(true)];
+        let ir = compile_with(
+            "getUint32",
+            args,
+            false,
+            Type::Named("DataView".to_string()),
+            looped,
+        );
+        let shared = ir
+            .lines()
+            .position(|l| l.contains("icmp eq i64") && l.trim_end().ends_with(", 15"))
+            .unwrap_or_else(|| panic!("the shared-owner test:\n{ir}"));
+        assert!(
+            ir.lines().skip(shared).take(2).any(|l| l.contains("or i1")),
+            "shared or arena is refused:\n{ir}"
+        );
     }
 }

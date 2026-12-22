@@ -33,7 +33,11 @@ fn assert_walk_agrees(obj: *mut super::ObjectHeader) {
     for pos in 0..count {
         let (key, bits) = unsafe { plain_data_entry(value, pos) }.expect("entry in range");
         let expected_key = crate::array::js_array_get_f64(keys, pos);
-        assert_eq!(text(f64::from_bits(key)), text(expected_key), "key at {pos}");
+        assert_eq!(
+            text(f64::from_bits(key)),
+            text(expected_key),
+            "key at {pos}"
+        );
         let key_ptr = crate::string::js_string_materialize_to_heap(expected_key);
         let expected = super::js_object_get_field_by_name_f64(obj, key_ptr);
         assert_eq!(bits, expected.to_bits(), "value at {pos}");
@@ -78,7 +82,10 @@ fn plain_walk_refuses_an_accessor_and_a_non_object() {
     super::js_object_define_property(boxed(obj), string_value("type"), boxed(bag));
     assert_eq!(unsafe { plain_data_len(boxed(obj)) }, None);
     assert_eq!(unsafe { plain_data_entry(boxed(obj), 0) }, None);
-    assert_eq!(unsafe { plain_data_len(string_value("not an object")) }, None);
+    assert_eq!(
+        unsafe { plain_data_len(string_value("not an object")) },
+        None
+    );
     assert_eq!(unsafe { plain_data_len(3.0) }, None);
 }
 

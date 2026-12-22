@@ -45,7 +45,11 @@ const EXPORTER: &str = "import { g } from './c';\n\
 fn a_module_outside_every_cycle_drops_the_importer_checks() {
     let out = relaxed(&[
         ("/p/a.ts", EXPORTER, Some(&["/p/c.ts"])),
-        ("/p/b.ts", "import { f } from './a';\nf();\n", Some(&["/p/a.ts"])),
+        (
+            "/p/b.ts",
+            "import { f } from './a';\nf();\n",
+            Some(&["/p/a.ts"]),
+        ),
         ("/p/c.ts", "export function g() { return 1; }\n", Some(&[])),
     ]);
     assert_eq!(out["/p/a.ts"], (false, false), "{out:?}");
@@ -57,7 +61,11 @@ fn a_module_outside_every_cycle_drops_the_importer_checks() {
 fn a_module_in_a_cycle_keeps_them() {
     let out = relaxed(&[
         ("/p/a.ts", EXPORTER, Some(&["/p/c.ts"])),
-        ("/p/c.ts", "import './a';\nexport function g() { return 1; }\n", Some(&["/p/a.ts"])),
+        (
+            "/p/c.ts",
+            "import './a';\nexport function g() { return 1; }\n",
+            Some(&["/p/a.ts"]),
+        ),
     ]);
     assert_eq!(out["/p/a.ts"], (true, true), "{out:?}");
 }

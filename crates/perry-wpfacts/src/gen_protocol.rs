@@ -219,11 +219,15 @@ impl<'a> Gen<'a> {
         let r1 = self.mcall(it, Key::Named(na), vec![], vec![]);
         // The step of `v` itself: the runtime's (`js_get_iterator` returns a
         // value it finds no iterator for unchanged), a protocol call as in
-        // `builtins::iterate`.
-        let (sc, r2) = self.new_call(ThisArg::Node(v), vec![], vec![]);
+        // `builtins::iterate`. R-ITER-SELF: only the values whose
+        // `@@iterator` read may find no function take it (`Cons::IterSelf`);
+        // a value whose read surely holds a method is iterated through it.
+        let own = self.tmp("iterated-self");
+        self.m.cons(v, Cons::IterSelf { dst: own });
+        let (sc, r2) = self.new_call(ThisArg::Node(own), vec![], vec![]);
         self.m.protocol_calls.insert(sc);
         self.m.cons(
-            v,
+            own,
             Cons::MCall {
                 key: Key::Named(na),
                 call: sc,
@@ -251,9 +255,9 @@ impl<'a> Gen<'a> {
         self.step_done(r2);
         if close {
             // The iterator is what `v[Symbol.iterator]()` returned, or `v`
-            // itself (a value the runtime finds no iterator for).
+            // itself (a value the runtime finds no iterator for: `own`).
             let ra = Key::Named(self.m.atom("return"));
-            for recv in [it, v] {
+            for recv in [it, own] {
                 let (rc, _) = self.new_call(ThisArg::Node(recv), vec![], vec![]);
                 self.m.protocol_calls.insert(rc);
                 self.m.cons(recv, Cons::MCall { key: ra, call: rc });
@@ -336,5 +340,39 @@ impl<'a> Gen<'a> {
         self.m.rel(|| format!("protocolcall {pc}"));
         self.m.cons(v, Cons::MCall { key: wk, call: pc });
         it
+    }
+
+    /// The disposal call of `using` / `await using` (perry-hir
+    /// `lower_stmts_using_aware`: `x.__perry_dispose__()` /
+    /// `await x.__perry_async_dispose__()` at every exit of the scope). The
+    /// runtime (`try_symbol_dispose_dispatch`) first calls the method under
+    /// `[Symbol.dispose]` (async: `[Symbol.asyncDispose]`, else
+    /// `[Symbol.dispose]`) with `this` = the resource, and only without one
+    /// the method of that name (a class method HIR renames). ECMA-262
+    /// DisposeResources / Dispose: Call(method, value). The named call is the
+    /// program site's own `MCall`; this adds the symbol-keyed calls, whose
+    /// results are the call's result (what `await` settles, what it throws).
+    /// They are runtime protocol calls (`Model::protocol_calls`), as the
+    /// iterator protocol's are: the runtime makes them, not a program site.
+    /// `await using` calls both keys: GetDisposeMethod takes
+    /// `[Symbol.asyncDispose]`, and `[Symbol.dispose]` only where that is
+    /// absent; a key the resource does not hold calls nothing.
+    pub(crate) fn using_disposal(&mut self, recv: NodeId, property: &str, ret: NodeId) {
+        let keys: &[&str] = match property {
+            "__perry_dispose__" => &["@@__perry_wk_dispose"],
+            "__perry_async_dispose__" => &["@@__perry_wk_asyncDispose", "@@__perry_wk_dispose"],
+            _ => return,
+        };
+        if self.m.using_dispose_sabotage {
+            return;
+        }
+        for k in keys {
+            let key = Key::Named(self.m.atom(k));
+            let (pc, r) = self.new_call(ThisArg::Node(recv), vec![], vec![]);
+            self.m.protocol_calls.insert(pc);
+            self.m.rel(|| format!("protocolcall {pc}"));
+            self.m.cons(recv, Cons::MCall { key, call: pc });
+            self.m.edge(r, ret);
+        }
     }
 }

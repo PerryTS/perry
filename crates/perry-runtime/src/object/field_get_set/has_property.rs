@@ -215,6 +215,10 @@ unsafe fn class_ref_has_inherited_static_data(
 /// ⇒ TypeError).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_in_operator(obj: f64, key: f64) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(present) = crate::web_ffi::members::has(obj, key) {
+        return present;
+    }
     // The probe's own-slot answer is a leaf (no frame); everything else is
     // one tail call.
     use crate::object::layout_probe::InLeaf;
@@ -321,6 +325,38 @@ pub extern "C" fn js_object_has_property(obj: f64, key: f64) -> f64 {
         _ => {}
     }
     object_has_property_generic(obj, key)
+}
+
+/// [[HasProperty]] of a Symbol `key` from `prototype` on, without reading a
+/// value: a proxy answers with its `has` trap, a handle or class ref with its
+/// own lookup. `None` when the chain ends without the key.
+fn symbol_in_prototype_chain(prototype: f64, key: f64) -> Option<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key = scope.root_nanbox_f64(key);
+    let mut prototype = scope.root_nanbox_f64(prototype);
+    loop {
+        let value = prototype.get_nanbox_f64();
+        if JSValue::from_bits(value.to_bits()).is_handle()
+            || crate::object::class_ref_id(value).is_some()
+        {
+            return Some(js_object_has_property(value, key.get_nanbox_f64()));
+        }
+        if !JSValue::from_bits(value.to_bits()).is_pointer() {
+            return None;
+        }
+        if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+            let r = crate::proxy_hooks::proxy_has(value, key.get_nanbox_f64());
+            return Some(f64::from_bits(
+                JSValue::bool(crate::value::js_is_truthy(r) != 0).bits(),
+            ));
+        }
+        if unsafe { crate::symbol::has_own_symbol_property(value, key.get_nanbox_f64()) } {
+            return Some(f64::from_bits(JSValue::bool(true).bits()));
+        }
+        prototype = scope.root_nanbox_f64(super::super::object_ops::get_prototype_of_resolved(
+            prototype.get_nanbox_f64(),
+        ));
+    }
 }
 
 #[inline(never)]
@@ -472,39 +508,11 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
             if unsafe { crate::symbol::has_own_symbol_property(obj, key) } {
                 return nanbox_true;
             }
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let key = scope.root_nanbox_f64(key);
             let prototype = super::super::prototype_chain::object_static_prototype(addr as usize)
                 .map(f64::from_bits)
                 .unwrap_or_else(|| super::super::object_ops::get_prototype_of_resolved(obj));
-            let mut prototype = scope.root_nanbox_f64(prototype);
-            loop {
-                let value = prototype.get_nanbox_f64();
-                if JSValue::from_bits(value.to_bits()).is_handle()
-                    || crate::object::class_ref_id(value).is_some()
-                {
-                    return js_object_has_property(value, key.get_nanbox_f64());
-                }
-                if !JSValue::from_bits(value.to_bits()).is_pointer() {
-                    break;
-                }
-                if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-                    return if crate::value::js_is_truthy(crate::proxy_hooks::proxy_has(
-                        value,
-                        key.get_nanbox_f64(),
-                    )) != 0
-                    {
-                        nanbox_true
-                    } else {
-                        nanbox_false
-                    };
-                }
-                if unsafe { crate::symbol::has_own_symbol_property(value, key.get_nanbox_f64()) } {
-                    return nanbox_true;
-                }
-                prototype = scope.root_nanbox_f64(
-                    super::super::object_ops::get_prototype_of_resolved(prototype.get_nanbox_f64()),
-                );
+            if let Some(present) = symbol_in_prototype_chain(prototype, key) {
+                return present;
             }
         }
         return nanbox_false;
@@ -541,6 +549,13 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
         } {
             return nanbox_true;
         }
+        if JSValue::from_bits(obj.to_bits()).is_pointer() {
+            let prototype = super::super::object_ops::get_prototype_of_resolved(obj);
+            if let Some(present) = symbol_in_prototype_chain(prototype, key) {
+                return present;
+            }
+        }
+        // Class statics the own-symbol tables do not hold.
         let v = unsafe { crate::symbol::js_object_get_symbol_property(obj, key) };
         return if v.to_bits() != crate::value::TAG_UNDEFINED {
             nanbox_true

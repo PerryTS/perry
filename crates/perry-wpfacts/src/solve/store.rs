@@ -313,7 +313,12 @@ impl Model {
     /// one the for-in yields for the object deleted from: `Cons::DeleteEnum`
     /// on `o` decides per object.
     pub(super) fn delete_keyed(&mut self, n: NodeId, o: NodeId, reason: u32, enum_subject: bool) {
-        if let Some(a) = self.key_nodes.get(&n).copied().or_else(|| self.num_literal_name(n)) {
+        if let Some(a) = self
+            .key_nodes
+            .get(&n)
+            .copied()
+            .or_else(|| self.num_literal_name(n))
+        {
             if self.delete_keyed.insert((n, o, a)) {
                 self.cons(o, Cons::DeleteKey { key: a, reason });
             }
@@ -570,6 +575,39 @@ impl Model {
             },
             _ => prim::NUM | prim::BIGINT,
         }
+    }
+
+    /// Rule R-TA-KIND-READ: the interval of an element of typed array
+    /// (Buffer) `t` when its kind is an integer kind the allocation proves
+    /// (`Model::ta_elem`; a Buffer is a Uint8Array): the kind's whole range
+    /// (23.2 element types), never one a store narrows, since other views,
+    /// DataView and Atomics write the same bytes. Float, BigInt and unknown
+    /// kinds have none.
+    pub(crate) fn typed_array_elem_range(&self, t: Tok) -> Option<crate::model::Iv> {
+        use perry_hir::{
+            TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8,
+            TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8,
+            TYPED_ARRAY_KIND_UINT8_CLAMPED,
+        };
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return None;
+        };
+        if matches!(
+            self.tmpls[tm as usize].kind,
+            TmplKind::BObj { what: "Buffer", .. }
+        ) {
+            return Some(crate::model::Iv::int(0, 255));
+        }
+        let (lo, hi) = match self.ta_elem.get(&tm).copied()? {
+            TYPED_ARRAY_KIND_INT8 => (-128, 127),
+            TYPED_ARRAY_KIND_UINT8 | TYPED_ARRAY_KIND_UINT8_CLAMPED => (0, 255),
+            TYPED_ARRAY_KIND_INT16 => (-32768, 32767),
+            TYPED_ARRAY_KIND_UINT16 => (0, 65535),
+            TYPED_ARRAY_KIND_INT32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+            TYPED_ARRAY_KIND_UINT32 => (0, i64::from(u32::MAX)),
+            _ => return None,
+        };
+        Some(crate::model::Iv::int(lo, hi))
     }
 
     /// `t` is the host object of a `values = string` declaration
@@ -855,19 +893,26 @@ impl Model {
         // non-numeric name. Which index it is stays unknown: the length,
         // the hole and the chain's setters are the unknown key's.
         let digits_key = self.is_digits_key(key);
+        // A named constant can also be a canonical numeric index
+        // ("-0", "1.5", "Infinity", ...). Even an invalid index
+        // converts the RHS and never visits a prototype setter.
+        if let Key::Named(a) = key
+            && self.typed_array_elements(t)
+            && !self.own_define_site(site)
+            && self.store_recv.is_none_or(|r| r == t)
+            && super::typed_stores::canonical(&self.atoms[a as usize])
+        {
+            self.typed_array_element_store(t, src, site);
+            return;
+        }
         let digits = digits_key && self.typed_array_elements(t);
         if digits {
             self.typed_array_element_store(t, src, site);
         }
         let digits_other = digits_key && !digits;
-        // Rule C1 (`ta_length_getter`) under the runtime lock: a BufferHeader
-        // view (a Node Buffer, a plain Uint8Array) takes a [[Set]] of a
-        // non-index name as an own data property (`buffer_set_own_prop`, from
-        // `js_object_set_field_by_name` and the computed-key path, without
-        // the inherited accessor that ECMA-262 10.1.9.2 finds), and a typed
-        // array's template does not keep its kind: a [[Set]] that may name
-        // `length` may make an own `length`. A Number-or-BigInt key never
-        // names `length` (its ToString is digits, NaN or Infinity).
+        // A store that may name "length" keeps the own-length gate
+        // open. A replacement descriptor or a relink can let the store
+        // succeed. A Number-or-BigInt key never names "length".
         if !self.is_elem_key(key)
             && !digits_key
             && match key {
@@ -1594,9 +1639,15 @@ impl Model {
                             let key = &self.atoms[a as usize];
                             if key != crate::model::NUM_KEY
                                 && key != crate::model::ELEM
-                                && !crate::solve::numeric_key(key)
+                                && !(if self.typed_array_elements(t) {
+                                    super::typed_stores::canonical(key)
+                                } else {
+                                    crate::solve::numeric_key(key)
+                                })
                             {
-                                if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
+                                if self.seal_name(t, a) {
+                                    self.seal_named.insert(tm);
+                                } else if let Some(tpl) = self.tmpls.get_mut(tm as usize) {
                                     tpl.named_writes = true;
                                 }
                             }
@@ -1681,8 +1732,8 @@ impl Model {
                     // only if its key is not a number-only key.
                     let bit = if num_only { bit } else { bit | 8 };
                     let flags = self.any_writer_objs.entry((tm, site)).or_default();
-                    let refuses = (*flags & 8 == 0 && !num_only)
-                        || (*flags == 0 && self.mapkeys_sabotage);
+                    let refuses =
+                        (*flags & 8 == 0 && !num_only) || (*flags == 0 && self.mapkeys_sabotage);
                     *flags |= bit;
                     let birth = self.stores[site as usize].birth;
                     let w = self.any_writers.entry(tm).or_default();
@@ -1725,6 +1776,9 @@ impl Model {
         // value or the receiver.
         let private = matches!(key, Key::Named(a) if self.is_private_atom(a));
         if !private && !self.own_define_site(site) {
+            if self.typed_array_elements(t) {
+                self.typed_store_prototypes(t, walk_key, src);
+            }
             self.builtin_field_use(
                 t,
                 key,

@@ -211,15 +211,15 @@ jobs:
           if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
             git config http.https://github.com/.extraheader "$auth_header"
           fi
-      - name: Install LLVM 22 (pinned major — fail loudly on drift)
+      - name: Install LLVM 23 (pinned major — fail loudly on drift)
         run: |
           set -euo pipefail
-          brew install llvm@22 2>/dev/null || brew install llvm
-          PREFIX="$(brew --prefix llvm@22 2>/dev/null || brew --prefix llvm)"
-          # llvm-sys 221 requires major 22. If the runner's formula moves on,
+          brew install llvm@23 2>/dev/null || brew install llvm
+          PREFIX="$(brew --prefix llvm@23 2>/dev/null || brew --prefix llvm)"
+          # llvm-sys 231 requires major 23. If the runner's formula moves on,
           # this must go red, not quietly build something else.
-          "$PREFIX/bin/llvm-config" --version | awk -F. '$1 == 22 && ($2 > 1 || ($2 == 1 && $3+0 >= 5)) { ok=1 } END { exit !ok }'
-          echo "LLVM_SYS_221_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+          "$PREFIX/bin/llvm-config" --version | awk -F. '$1 == 23 && $2+0 >= 1 { ok=1 } END { exit !ok }'
+          echo "LLVM_SYS_231_PREFIX=$PREFIX" >> "$GITHUB_ENV"
       - name: Build with the llvm-inprocess feature
         run: |
           cargo build-perry --profile perry-dev --features perry/llvm-inprocess
@@ -543,13 +543,13 @@ jobs:
           df -h /
       - name: Fetch and verify the pinned bundle
         run: python3 scripts/cc_parity_gate.py prepare --work-dir "$CC_PARITY_WORK"
-      - name: Install LLVM 22
+      - name: Install LLVM 23
         run: |
           set -euo pipefail
-          brew install llvm@22 2>/dev/null || brew install llvm
-          cc_llvm_prefix="$(brew --prefix llvm@22 2>/dev/null || brew --prefix llvm)"
-          "$cc_llvm_prefix/bin/llvm-config" --version | awk -F. '$1 == 22 && ($2 > 1 || ($2 == 1 && $3+0 >= 5)) { ok=1 } END { exit !ok }'
-          echo "LLVM_SYS_221_PREFIX=$cc_llvm_prefix" >> "$GITHUB_ENV"
+          brew install llvm@23 2>/dev/null || brew install llvm
+          cc_llvm_prefix="$(brew --prefix llvm@23 2>/dev/null || brew --prefix llvm)"
+          "$cc_llvm_prefix/bin/llvm-config" --version | awk -F. '$1 == 23 && $2+0 >= 1 { ok=1 } END { exit !ok }'
+          echo "LLVM_SYS_231_PREFIX=$cc_llvm_prefix" >> "$GITHUB_ENV"
       - name: Build compiler, then all runtime archives together
         run: python3 scripts/cc_parity_gate.py build --work-dir "$CC_PARITY_WORK"
       - name: Compile the pinned bundle natively
@@ -663,7 +663,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Setup Node.js
         uses: ./.github/actions/perry/actions/setup-node
         with:
@@ -858,7 +858,7 @@ jobs:
         if: steps.scope.outputs.pkgs != ''
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
       - if: steps.scope.outputs.pkgs != ''
-        uses: ./.github/actions/setup-llvm22
+        uses: ./.github/actions/setup-llvm23
       - name: Link the ext crates
         if: steps.scope.outputs.pkgs != ''
         env:
@@ -1042,7 +1042,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Setup Node.js (executes the runner; oracle is the pinned dist)
         uses: ./.github/actions/perry/actions/setup-node
         with:
@@ -1149,7 +1149,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Resolve Node version from the pinned test-corpus ref
         id: node_core_version
         run: |
@@ -1378,7 +1378,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Setup Node.js
         uses: ./.github/actions/perry/actions/setup-node
         with:
@@ -1542,7 +1542,7 @@ jobs:
           fi
       - name: Install Rust toolchain with the WASI target
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --target wasm32-wasip2
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Install pinned Node oracle for WASI compatibility tests
         uses: ./.github/actions/perry/actions/setup-node
         with:
@@ -1680,7 +1680,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Setup Node.js
         uses: ./.github/actions/perry/actions/setup-node
         with:
@@ -1851,7 +1851,7 @@ jobs:
           df -h / | tail -1
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --component rustfmt --component clippy
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo registry
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -1934,7 +1934,7 @@ jobs:
           df -h / | tail -1
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo registry
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -2002,7 +2002,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo registry
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -2067,7 +2067,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo registry
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -2258,7 +2258,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Install iOS simulator Rust target
         run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - name: Cache cargo
@@ -2366,7 +2366,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
@@ -2470,10 +2470,10 @@ jobs:
           # The filter only spares docs-only PRs a compiler build; `set -e`
           # already aborted if the listing failed, so this cannot silently fall
           # through to "not relevant".
-          # `.github/actions/setup-llvm22/` is in the list because it configures
+          # `.github/actions/setup-llvm23/` is in the list because it configures
           # the LLVM the gate's compiler is built against — a change there can
           # move the generated code without touching a single line under crates/.
-          if grep -qE '^(crates/|benchmarks/app-patterns/|scripts/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm22/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|benchmarks/app-patterns/|scripts/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm23/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change can affect a compiled app; running the kernels."
           else
@@ -2483,7 +2483,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - uses: ./.github/actions/perry-rust-cache
         if: steps.relevance.outputs.run == 'true'
         with:
@@ -2633,7 +2633,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -2870,7 +2870,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -2993,7 +2993,7 @@ jobs:
           fi
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Measure clean-build time
         run: |
           mkdir -p .bench-results
@@ -3152,7 +3152,7 @@ jobs:
           git checkout --force --detach FETCH_HEAD
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       - name: Cache cargo and Perry build
         uses: ./.github/actions/perry/actions/cache
         with:
@@ -3415,7 +3415,7 @@ jobs:
       - name: Install Rust toolchain
         if: steps.relevance.outputs.run == 'true'
         run: rustup toolchain install nightly-2026-11-15 --profile minimal
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: steps.relevance.outputs.run == 'true'
       - name: Build perry and the runtime archives
         if: steps.relevance.outputs.run == 'true'

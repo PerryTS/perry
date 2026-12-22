@@ -208,9 +208,10 @@ fn parse_store(trimmed: &str) -> Option<(&str, &str, &str)> {
 }
 
 fn parse_bind_ptr(trimmed: &str) -> Option<&str> {
-    let rest = trimmed.strip_prefix("call void @js_shadow_slot_bind(i32 ")?;
-    let (_, ptr) = rest.split_once(", ptr ")?;
-    Some(ptr.strip_suffix(')')?.trim())
+    let args =
+        crate::gc_call_effects::directive_args(trimmed, crate::gc_call_effects::SHADOW_SLOT_BIND)?;
+    let (_, ptr) = args.strip_prefix("i32 ")?.split_once(", ptr ")?;
+    Some(ptr.trim())
 }
 
 /// How a register was defined, in the two shapes a global-backed value can

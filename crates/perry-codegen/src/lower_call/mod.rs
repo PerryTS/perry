@@ -34,6 +34,9 @@ use crate::expr::{variant_name, FnCtx};
 #[cfg(test)]
 mod alloc_hot_tests;
 mod atomics;
+pub(crate) mod atomics_inline;
+#[cfg(test)]
+mod atomics_inline_tests;
 pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
@@ -48,7 +51,12 @@ mod closure_analysis;
 mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
+#[cfg(test)]
+mod nested_new_this_tests;
 pub(crate) mod unborn_site;
+/// CALLFLOOR2: the keyed array-element arm and the coloured method site.
+#[cfg(test)]
+mod value_call_tests;
 pub(crate) use console_promise::{
     call_naming_callee, emit_method_args_buffer, emit_native_method_str_dispatch,
     lower_split_method_call, try_lower_optional_method_call,
@@ -226,7 +234,10 @@ pub(crate) use new_helpers::{
 };
 // `extract_options_fields` is consumed by `expr.rs` as
 // `crate::lower_call::extract_options_fields` — keep that path stable.
-pub(crate) use options::extract_options_fields;
+pub(crate) use options::{
+    branch_values, config_defined, config_or, config_reads_of, config_typeof_is,
+    extract_literal_options, extract_options_fields, if_config_defined, with_config_reads,
+};
 // `iter_native_module_table` is consumed by `lib.rs`'s public manifest
 // API as `lower_call::iter_native_module_table` — keep that path stable.
 pub(crate) use native_table::iter_native_module_table;
@@ -478,6 +489,98 @@ pub(crate) fn emit_closure_handle_call_this(
         return ctx.block().call(DOUBLE, runtime_fn, &call_args);
     }
     emit_wide_closure_call(ctx, closure_handle, this_bits, args, None)
+}
+
+/// The call of a function value the site has proven to be a live closure
+/// cell (heap pointer, GC kind CLOSURE, not forwarded): what
+/// `js_closure_call{N}` does for a plain body, at the site. A body is plain
+/// for `argc` arguments when its info's `plain_params` word admits them
+/// (`JsFunctionInfo::plain_params`, written once with `code`): the call then
+/// is `info.code(closure, this, args...)` with nothing between. Every other
+/// value (a bound function, a rest or `arguments` body, a native) takes the
+/// entry, which routes it. The test is the entry's own first step, not a
+/// guess: both edges are the same operation.
+pub(crate) fn emit_closure_cell_call_this(
+    ctx: &mut FnCtx<'_>,
+    closure_handle: &str,
+    this_bits: &str,
+    args: &[String],
+) -> String {
+    if args.len() > MAX_FIXED_CLOSURE_CALL_ARGS || !proven_call::native_abi(ctx) {
+        return emit_closure_handle_call_this(ctx, closure_handle, this_bits, args);
+    }
+    let entry_idx = ctx.new_cold_block("ccall.entry");
+    let merge_idx = ctx.new_block("ccall.merge");
+    let entry_l = ctx.block_label(entry_idx);
+    let merge_l = ctx.block_label(merge_idx);
+    let (plain, plain_end) =
+        emit_plain_body_call(ctx, closure_handle, this_bits, args, &entry_l, &merge_l);
+    ctx.current_block = entry_idx;
+    let entry = emit_closure_handle_call_this(ctx, closure_handle, this_bits, args);
+    let entry_end = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+    ctx.current_block = merge_idx;
+    ctx.block().phi(
+        crate::types::DOUBLE,
+        &[
+            (plain.as_str(), plain_end.as_str()),
+            (entry.as_str(), entry_end.as_str()),
+        ],
+    )
+}
+
+/// The plain-body call of a live closure cell (see
+/// [`emit_closure_cell_call_this`]): `info.plain_params` admits `args`, then
+/// `info.code(closure, this, args...)`, whose result and end label are
+/// returned; the call block branches to `merge_l`. A body that is not plain
+/// for this count branches to `decline_l`, which must be the complete call.
+fn emit_plain_body_call(
+    ctx: &mut FnCtx<'_>,
+    closure_handle: &str,
+    this_bits: &str,
+    args: &[String],
+    decline_l: &str,
+    merge_l: &str,
+) -> (String, String) {
+    use crate::types::{I16, I64, I8, PTR};
+    let info_offset = crate::target_layout::closure_info_offset_bytes(ctx.target_triple);
+    let plain_idx = ctx.new_block("ccall.plain");
+    let plain_l = ctx.block_label(plain_idx);
+    let entry_l = decline_l;
+    let info = {
+        let blk = ctx.block();
+        let cell = blk.inttoptr(I64, closure_handle);
+        let ip = blk.gep(I8, &cell, &[(I64, &info_offset.to_string())]);
+        let info = blk.load(PTR, &ip);
+        let pp = blk.gep(
+            I8,
+            &info,
+            &[(
+                I64,
+                &crate::runtime_abi::JS_FUNCTION_INFO_PLAIN_PARAMS_OFFSET.to_string(),
+            )],
+        );
+        // Stored `params + 1`, zero when no direct call is permitted: the
+        // wrapping decrement makes that `u16::MAX`, above every argc.
+        let stored = blk.load(I16, &pp);
+        let params = blk.sub(I16, &stored, "1");
+        let admits = blk.icmp_ule(I16, &params, &args.len().to_string());
+        blk.cond_br(&admits, &plain_l, entry_l);
+        info
+    };
+    ctx.current_block = plain_idx;
+    let blk = ctx.block();
+    let code = blk.load(PTR, &info);
+    let r = crate::expr::body_call::emit_js_body_call(
+        blk,
+        crate::expr::body_call::JsBody::Pointer(&code),
+        closure_handle,
+        this_bits,
+        args,
+    );
+    let end = blk.label.clone();
+    blk.br(merge_l);
+    (r, end)
 }
 
 /// The over-wide arm of [`emit_closure_handle_call_this`]: the arguments go
@@ -797,6 +900,10 @@ fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Res
     // P2: a typed method call enters `M$sig`.
     if let Some(value) =
         crate::codegen::signature_entry::try_lower_typed_method_call(ctx, callee, args)?
+    {
+        return Ok(value);
+    }
+    if let Some(value) = crate::expr::method_site::try_lower_proven_blob_method(ctx, callee, args)?
     {
         return Ok(value);
     }

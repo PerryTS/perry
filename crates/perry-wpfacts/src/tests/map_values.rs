@@ -94,6 +94,25 @@ fn a_set_through_call_stores_the_value() {
     assert!(!proven(&v), "{v:?}");
 }
 
+#[test]
+fn upserts_return_and_store_values_and_call_with_the_key() {
+    for kind in ["Map", "WeakMap"] {
+        let run = |body: &str| verdict(&format!("const m = new {kind}<any, any>(); {body}"));
+        for body in [
+            "m.getOrInsert(s, take); m.get(s)(s);",
+            "m.getOrInsertComputed(s, () => take); m.get(s)(s);",
+            "m.getOrInsertComputed(s, take);",
+            "m.set(s, take); m.getOrInsert(s, () => {})(s);",
+            "m.set(s, take); m.getOrInsertComputed(s, () => () => {})(s);",
+        ] {
+            let v = run(body);
+            assert!(!proven(&v), "{kind} {body}: {v:?}");
+        }
+        let v = run("take(m.getOrInsertComputed(s, () => ({ b: 2 })));");
+        assert!(proven(&v), "{kind}: {v:?}");
+    }
+}
+
 /// Control: code the program does not know holds the map and may set any
 /// value under any key (`new Function(process.argv[2])`).
 #[test]
@@ -298,4 +317,104 @@ fn the_sabotage_takes_the_key_for_the_value() {
     };
     let d = dump_with(src, &cfg);
     assert!(sink_is_int(&d), "{d}");
+}
+
+/// Rule R-MAP-GET-KEY: `table` holds `n` -> 5 and `s` -> "text"; `get("n")`
+/// reads only what `set` stored under "n" (SameValueZero, 24.1.3.6), plus
+/// whatever the line `extra` adds.
+fn keyed(extra: &str) -> String {
+    format!(
+        "function sink(m: number): number {{ return m & 7; }}\n\
+         const table = new Map<any, any>();\n\
+         table.set(\"n\", 5);\n\
+         table.set(\"s\", \"text\");\n\
+         {extra}\n\
+         function step(i: number): number {{\n\
+           const v = table.get(\"n\");\n\
+           return sink(v === undefined ? i : v);\n\
+         }}\n\
+         let s = 0;\n\
+         for (let i = 0; i < 20; i++) s += step(i);\n\
+         console.log(s);"
+    )
+}
+
+#[test]
+fn a_get_under_a_constant_key_reads_that_key_only() {
+    let d = dump(&keyed(""));
+    assert_eq!(closed(&d), [true], "{d}");
+    assert!(sink_is_int(&d), "{d}");
+}
+
+/// node: a Number key 1 and a String key "n" are different keys; the
+/// String "n" built by concatenation is the same key.
+#[test]
+fn a_number_key_and_a_concatenated_key_keep_the_read_exact() {
+    let d = dump(&keyed(
+        "table.set(1, \"one\"); table.set(\"x\" + \"y\", \"xy\"); table.set(\"n\" + \"\", 6);",
+    ));
+    assert!(sink_is_int(&d), "{d}");
+}
+
+/// Soundness: a value under a key that may be any String may be under "n".
+#[test]
+fn a_value_under_any_string_reaches_every_get() {
+    let d = dump(&keyed("table.set(String.fromCharCode(110), \"text\");"));
+    assert!(!sink_is_int(&d), "{d}");
+}
+
+/// Soundness: a constant key that may also be "n".
+#[test]
+fn a_key_of_several_constants_stores_under_each() {
+    let d = dump(&keyed(
+        "const ks = [\"s\", \"n\"]; table.set(ks[process.argv.length & 1], \"text\");",
+    ));
+    assert!(!sink_is_int(&d), "{d}");
+}
+
+/// Soundness: an opened Map (an escape) reads all its contents again.
+#[test]
+fn an_escaped_map_reads_everything_under_a_constant_key() {
+    let d = dump(&keyed(
+        "declare function hostValue(): any; const unknown: any = hostValue; unknown.take(table);",
+    ));
+    assert!(!sink_is_int(&d), "{d}");
+}
+
+/// Negative control `mapgetkey`: a key's node misses the common node, so
+/// the any-String value above no longer reaches `get("n")`: a wrong claim.
+#[test]
+fn the_sabotage_drops_the_common_node() {
+    let src = keyed("table.set(String.fromCharCode(110), \"text\");");
+    let cfg = crate::FactsConfig {
+        sabotage: Some("mapgetkey".into()),
+        ..Default::default()
+    };
+    let d = dump_with(&src, &cfg);
+    assert!(sink_is_int(&d), "{d}");
+}
+
+/// Soundness (CWN): one key node holds a constant and, later, a String
+/// built at run time from a value the facts do not know (`"n" + tail` may
+/// be "n"): no constant set, the value goes to the common node.
+#[test]
+fn a_key_with_a_constant_and_a_built_string_is_no_constant_set() {
+    let d = dump(&keyed(
+        "const put = (k: any, v: any) => { table.set(k, v); }; put(\"s\", 7); \
+         const tail: any = JSON.parse(\"1\"); put(\"n\" + tail, \"text\");",
+    ));
+    assert!(!sink_is_int(&d), "{d}");
+}
+
+/// Soundness (CWN): the Map is closed when the `get` is solved and opened
+/// only late (an escape reached through a promise job): the get still
+/// reads what unknown code may store.
+#[test]
+fn a_map_opened_late_in_the_solve_reaches_the_solved_get() {
+    let d = dump(&keyed(
+        "declare function hostValue(): any; const unknown: any = hostValue; \
+         const late = (x: any) => { unknown.take(x); }; \
+         Promise.resolve(table).then((x: any) => Promise.resolve(x)).then(late);",
+    ));
+    assert!(!sink_is_int(&d), "{d}");
 }

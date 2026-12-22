@@ -505,3 +505,75 @@ fn mathb2_unrelated_object_written() {
     let src = p("const Math2: any = { sin: 0 };\nMath2.sin = f;\nconsole.log(Math2.sin(String(Math.random())));");
     present(&src, "sin", "Math.sin");
 }
+
+// ---- Atomics ----
+
+/// The namespace as the verdict names it.
+const ATOMICS: &str = "Module(\"Atomics\")";
+
+const ELEMENT_OPS: [(&str, &str); 9] = [
+    ("load", "u, 0"),
+    ("store", "u, 0, 1"),
+    ("add", "u, 0, 1"),
+    ("sub", "u, 0, 1"),
+    ("and", "u, 0, 1"),
+    ("or", "u, 0, 1"),
+    ("xor", "u, 0, 1"),
+    ("exchange", "u, 0, 1"),
+    ("compareExchange", "u, 0, 1, 2"),
+];
+
+fn atomics(body: &str) -> String {
+    let mut src = format!(
+        "const u = new Int32Array(new SharedArrayBuffer(16));\n\
+         const f = (...a: any[]) => 42;\n{body}\n"
+    );
+    for (op, args) in ELEMENT_OPS {
+        src.push_str(&format!("console.log(Atomics.{op}({args}));\n"));
+    }
+    src
+}
+
+/// `Atomics` is an ordinary object the realm declares in full: a call of an
+/// element operation is the original builtin while nothing writes it.
+#[test]
+fn atomics_element_calls_are_the_original_members() {
+    for (op, _) in ELEMENT_OPS {
+        present(&atomics(""), op, &format!("{ATOMICS}.{op}"));
+    }
+}
+
+#[test]
+fn atomics_keep_written_members() {
+    for write in [
+        "(Atomics as any).load = f;",
+        "const m: any = Atomics;\nm.load = f;",
+        "(Atomics as any)[process.argv[2]] = f;",
+        "Object.defineProperty(Atomics, \"load\", { value: f });",
+        "Object.assign(Atomics, { load: f });",
+        "delete (Atomics as any).load;",
+        "(globalThis as any).Atomics = { load: f };",
+        "(globalThis as any)[process.argv[2]] = { load: f };",
+        "(globalThis as any)[\"Ato\" + \"mics\"].load = f;",
+    ] {
+        absent(&atomics(write), "load", &format!("{ATOMICS}.load"));
+    }
+}
+
+/// Negative control: `PERRY_FACTS_ATOMICS_NS=0` leaves the namespace
+/// undescribed, so no call of it is proven the original.
+#[test]
+fn atomics_off_switch_proves_no_member() {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::mathb1::atomics_element_calls_are_the_original_members",
+            "--nocapture",
+        ])
+        .env("PERRY_FACTS_ATOMICS_NS", "0")
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(out.contains("running 1 test"), "{out}");
+    assert!(!child.status.success(), "the switch must turn the test red");
+}

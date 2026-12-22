@@ -434,6 +434,9 @@ pub(crate) struct ByteViewParamAccess {
     /// `i8` proof state: 0 = dirty (every executed call stores it), 1 = valid,
     /// 2 = resolved but not admitted (the runtime arm serves it).
     pub valid_slot: String,
+    /// `i1`, meaningful while the state is 1: the owner is a
+    /// SharedArrayBuffer. Read only by sites of `Owners::Unshared`.
+    pub shared_slot: String,
     /// A parameter or immutable lexical binding. Each declaration dirties
     /// its proof, so there is no receiver change while the proof is clean.
     pub fixed_receiver: bool,
@@ -1428,13 +1431,10 @@ fn expr_region_ender_with_trusted_operation(
         | Expr::ClassRef(_)
         | Expr::EnumMember { .. } => None,
 
-        // Typed-array and buffer element access: a fixed-layout numeric load,
-        // or a store into a backing buffer that never grows. Mirrors
-        // `loop_purity::expr_alloc_free`.
-        Expr::BufferIndexGet { .. }
-        | Expr::Uint8ArrayGet { .. }
-        | Expr::BufferIndexSet { .. }
-        | Expr::Uint8ArraySet { .. } => None,
+        Expr::BufferIndexGet { .. } | Expr::Uint8ArrayGet { .. } => None,
+        Expr::BufferIndexSet { .. } | Expr::Uint8ArraySet { .. } => {
+            (!is_inert(e)).then_some(RegionEnder::Unmodelled)
+        }
 
         // `===` / `!==` never coerce; `&&` / `||` / `??` run only ToBoolean,
         // which on an object is a tag test. `!x`, `typeof x`, `void x` reach

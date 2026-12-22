@@ -101,7 +101,7 @@ pub(super) fn prepare(
         return None;
     };
     // `None`: a non-literal start, tested at entry below.
-    let start = for_init_literal_counter(init, counter_id);
+    let start = entry_literal_counter(ctx, init, counter_id);
     let canonical = bindings
         && ctx.local_slot_reps.get(&counter_id) == Some(&crate::expr::SlotRep::I32)
         && ctx.i32_counter_slots.contains_key(&counter_id);
@@ -222,6 +222,8 @@ pub(super) fn lower_proven(
             (*id, slot.clone(), ctx.locals.remove(id))
         })
         .collect();
+    let preheader = ctx.current_block;
+    let clone_start = ctx.func.num_blocks();
     let lowered = lower_for_after_init_impl(
         ctx,
         init,
@@ -233,6 +235,30 @@ pub(super) fn lower_proven(
         false,
         None,
     );
+    if lowered.is_ok() {
+        // Inside a call-free loop copy the copy also leaves in the middle,
+        // and the ordinary loop resumes from the double slots.
+        let mut private: Vec<(String, String, Option<_>)> = carried_doubles
+            .iter()
+            .filter_map(|(id, slot, double)| {
+                let shadow = ctx.shadow_slot_map.get(id).copied();
+                Some((slot.clone(), double.clone()?, shadow))
+            })
+            .collect();
+        if let Some(double) = &double_slot {
+            private.push((guard.counter_i32_slot.clone(), double.clone(), None));
+        }
+        super::note_private_clone(ctx, preheader, clone_start, move |ctx| {
+            for (slot, double, shadow) in private {
+                let value = ctx.block().load(I32, &slot);
+                let value = ctx.block().sitofp(I32, &value, DOUBLE);
+                ctx.block().store(DOUBLE, &value, &double);
+                if let Some(shadow) = shadow {
+                    crate::expr::emit_shadow_slot_clear(ctx, shadow);
+                }
+            }
+        });
+    }
     // Write-back at the copy's one exit block (below); `return` / `throw`
     // leave the frame, where no closure, catch or resumed frame can read
     // the stale double slot (`carried_int32_locals`, `prepare`).

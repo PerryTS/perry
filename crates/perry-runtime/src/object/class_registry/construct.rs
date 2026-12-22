@@ -108,6 +108,16 @@ pub(super) unsafe fn construct_function_impl(
     site: *const std::sync::atomic::AtomicU64,
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(value) = crate::web_ffi::members::call_page(
+        func_value,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+        args_ptr,
+        args_len,
+        true,
+    ) {
+        return value;
+    }
     #[cfg(feature = "native-host-objects")]
     if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
         func_value, args_ptr, args_len, func_value,
@@ -304,7 +314,7 @@ pub(super) unsafe fn construct_function_impl(
                     | "IncomingMessage"
                     | "ServerResponse"
             ))
-            || (module == "https" && method == "Agent")
+            || (module == "https" && matches!(method.as_str(), "Agent" | "Server"))
         {
             let ptr =
                 crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
@@ -399,6 +409,14 @@ pub(super) unsafe fn construct_function_impl(
             class_cid, class_cid, func_value, args_ptr, args_len,
         );
     }
+    #[cfg(feature = "dyn-eval")]
+    if let Some(value) = crate::dyn_eval::construct_derived_default(
+        func_value,
+        raw_args(args_ptr, args_len),
+        func_value,
+    ) {
+        return value;
+    }
     if is_arrow_function_value(func_value) {
         crate::fs::validate::throw_type_error_with_code(
             "Arrow function is not a constructor",
@@ -457,6 +475,15 @@ pub(super) unsafe fn construct_function_impl(
 }
 
 const _: unsafe extern "C-unwind" fn(f64, *const f64, usize) -> f64 = js_new_function_construct;
+
+#[cfg(feature = "dyn-eval")]
+unsafe fn raw_args<'a>(args_ptr: *const f64, args_len: usize) -> &'a [f64] {
+    if args_ptr.is_null() {
+        &[]
+    } else {
+        std::slice::from_raw_parts(args_ptr, args_len)
+    }
+}
 
 /// `new <callee>(...spread)` — spread-bearing construction. Codegen builds a
 /// single JS array containing every argument in evaluation order (regular args
@@ -799,12 +826,12 @@ unsafe fn construct_registered_class_ref_entry(
     args_len: usize,
     entry: Option<(usize, u32, u32)>,
 ) -> f64 {
-    let birth_args = if args_ptr.is_null() {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(args_ptr, args_len)
-    };
+    // The arguments and newTarget are rooted before anything can collect: a
+    // Proxy newTarget's `prototype` get runs JS, and the birth allocates. The
+    // caller's buffer is read here and never again.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args_raw(args_ptr, args_len);
+    let new_target_root = scope.root_nanbox_f64(new_target);
     // GetPrototypeFromConstructor(newTarget) (ECMA-262 10.1.13) for a
     // newTarget that is no class (`Reflect.construct(C, [], function F() {})`):
     // the instance's [[Prototype]] is `F.prototype`, read before the birth
@@ -816,7 +843,8 @@ unsafe fn construct_registered_class_ref_entry(
     .then(|| constructor_prototype_bits(new_target))
     .flatten()
     .map(|bits| scope.root_nanbox_u64(bits));
-    let inst = allocate_class_instance(instance_cid, birth_args).0;
+    // The birth reads only numeric arguments (its layout variant).
+    let inst = allocate_class_instance(instance_cid, &args.to_vec()).0;
     // #2768: a registered-class constructor reached through this path — static
     // `new ClassName()`, a first-class ClassRef `new`, or `Reflect.construct`
     // with a distinct newTarget — must observe `new.target` inside its body.
@@ -850,6 +878,7 @@ unsafe fn construct_registered_class_ref_entry(
     // handles is not bookkeeping: an evacuating cycle rewrites the slot in
     // place, so the pre-call value is stale by construction.
     let inst_handle = scope.root_raw_mut_ptr(inst);
+    crate::gc::collection_point("construct.class_ref.birth");
     if let Some(proto) = custom_proto {
         inst_handle.with_mut_ptr::<ObjectHeader, _>(|inst| {
             super::super::prototype_chain::object_set_static_prototype(
@@ -859,14 +888,21 @@ unsafe fn construct_registered_class_ref_entry(
         });
     }
     let inst: *mut ObjectHeader = inst_handle.get_raw_mut_ptr();
+    let new_target = new_target_root.get_nanbox_f64();
     let prev_new_target = crate::object::js_new_target_get();
     let prev_new_target_handle = scope.root_new_target_save(prev_new_target);
     crate::object::js_new_target_set(new_target);
     let prev_current_new_target =
         CURRENT_NEW_TARGET.with(|value| value.replace(new_target.to_bits()));
     let prev_current_new_target_handle = scope.root_nanbox_u64(prev_current_new_target);
+    // Nothing between here and the replay can collect.
+    let replay_args = args.to_vec();
     let ctor_result = super::super::class_constructors::construct_registered_class_resolved(
-        target_cid, inst, args_ptr, args_len, entry,
+        target_cid,
+        inst,
+        replay_args.as_ptr(),
+        replay_args.len(),
+        entry,
     );
     let inst: *mut ObjectHeader = inst_handle.get_raw_mut_ptr();
     CURRENT_NEW_TARGET.with(|value| value.set(prev_current_new_target_handle.get_nanbox_u64()));
@@ -1026,6 +1062,12 @@ unsafe fn new_function_construct_with_new_target_impl(
     if let Some(value) = super::super::global_this::host_core_intrinsics::try_construct(
         func_value, args_ptr, args_len, nt,
     ) {
+        return value;
+    }
+    #[cfg(feature = "dyn-eval")]
+    if let Some(value) =
+        crate::dyn_eval::construct_derived_default(func_value, raw_args(args_ptr, args_len), nt)
+    {
         return value;
     }
     if nt.to_bits() == func_value.to_bits() {
@@ -1417,3 +1459,6 @@ mod callable_probe_tests {
         assert!(!is_arrow_function_value(object_value));
     }
 }
+
+#[cfg(test)]
+mod arg_root_tests;

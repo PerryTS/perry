@@ -59,6 +59,13 @@ pub(crate) fn ta_hold_call_skips(counter: &RegCounter, callee: &str) -> bool {
     callee.starts_with("llvm.")
         || callee.starts_with("js_shadow_")
         || callee.starts_with("js_write_barrier")
+        // The module's own `memory(none)` gc-leaf index helper
+        // (`expr/index_key.rs`): it reads no heap, writes none, never
+        // collects and runs no JavaScript.
+        || callee == crate::expr::index_key::NORMALIZE
+        // The view hold refresh helper itself (a GC leaf that only reads;
+        // its caller stores the pair it returns: `expr::ta_hold::emit_refresh`).
+        || callee.starts_with(crate::expr::ta_hold::VIEW_REFRESH_PREFIX)
         || (matches!(
             crate::module::helper_memory_effect(callee),
             crate::module::HelperMemoryEffect::None | crate::module::HelperMemoryEffect::ReadOnly
@@ -149,6 +156,15 @@ impl LlBlock {
         self.terminated
     }
 
+    /// True if this block's terminator can branch to `label`.
+    pub fn branches_to(&self, label: &str) -> bool {
+        match self.instructions.last() {
+            Some(crate::inst::LlInst::Br { label: l, .. }) => l == label,
+            Some(crate::inst::LlInst::CondBr { t, f, .. }) => t == label || f == label,
+            _ => false,
+        }
+    }
+
     /// Mark the block terminated after emitting a terminator through
     /// `emit_raw` (e.g. `catchswitch`/`catchret` in the SEH dispatch, which
     /// have no dedicated builder methods). Without this the block would
@@ -186,9 +202,24 @@ impl LlBlock {
 
     /// Typed twin of [`emit`]: same terminator discipline, no line
     /// formatting.
-    fn push_inst(&mut self, inst: crate::inst::LlInst) {
+    fn push_inst(&mut self, mut inst: crate::inst::LlInst) {
         if self.terminated {
             return;
+        }
+        // A call emitted into a slow arm says so at its site: the statement
+        // has to survive the statepoint rewrite, which keeps the site's
+        // attributes and drops the callee's (`inprocess/cold_paths.rs`).
+        match &mut inst {
+            // An intrinsic is no call, and neither is a root-lowering
+            // directive (`js_shadow_*`): the native-roots lowering reads it
+            // as written and erases it (`function/precise_roots.rs`).
+            crate::inst::LlInst::Call { callee, cold, .. }
+                if !crate::gc_call_effects::site_never_cold(callee) =>
+            {
+                *cold = self.cold_call_sites();
+            }
+            crate::inst::LlInst::CallIndirect { cold, .. } => *cold = self.cold_call_sites(),
+            _ => {}
         }
         self.instructions.push(inst);
     }
@@ -947,6 +978,20 @@ impl LlBlock {
     }
 
     pub fn fptosi(&mut self, from_ty: LlvmType, val: &str, to_ty: LlvmType) -> String {
+        // INTSUM1: a double an exact integer chain made is its i64 exactly.
+        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I64 {
+            if let Some(int) = self.counter.exact_double_source(val) {
+                return int;
+            }
+        }
+        // Where the conversion to i32 is defined (the double is an int32)
+        // it is the low half of that i64. LLVM does not fold
+        // `fptosi (sitofp i64)`.
+        if from_ty == crate::types::DOUBLE && to_ty == crate::types::I32 {
+            if let Some(int) = self.counter.exact_double_source(val) {
+                return self.trunc(crate::types::I64, &int, crate::types::I32);
+            }
+        }
         let r = self.reg();
         self.push_inst(crate::inst::LlInst::Cast {
             dst: r.clone(),
@@ -1027,6 +1072,7 @@ impl LlBlock {
                 cconv: None,
                 gc_leaf: false,
                 no_inline: false,
+                cold: false,
             });
             return r;
         }
@@ -1066,7 +1112,48 @@ impl LlBlock {
     /// i32 exactly (the same bits, for `uitofp`), so a conversion of a value
     /// that just left the int32 domain — a `| 0` result entering an i32 slot
     /// — needs no instructions at all.
+    /// INTSUM1: record that `double` is exactly the i64 `int`
+    /// ([`RegCounter::note_exact_double`]).
+    pub(crate) fn note_exact_double(&self, double: &str, int: &str) {
+        self.counter.note_exact_double(double, int);
+    }
+
+    /// The `i32` `index` is an array index read unsigned
+    /// ([`RegCounter::note_unsigned_index`]).
+    pub(crate) fn note_unsigned_index(&self, index: &str) {
+        self.counter.note_unsigned_index(index);
+    }
+
+    /// The Number of the element key `index` (an `i32`): `uitofp` of an
+    /// unsigned index ([`Self::note_unsigned_index`]), else `sitofp`.
+    pub(crate) fn index_key_double(&mut self, index: &str) -> String {
+        use crate::types::{DOUBLE, I32};
+        if self.counter.is_unsigned_index(index) {
+            self.uitofp(I32, index, DOUBLE)
+        } else {
+            self.sitofp(I32, index, DOUBLE)
+        }
+    }
+
+    /// The i64 an exact-chain double was made beside, anywhere in this
+    /// function ([`RegCounter::exact_double_source`]).
+    pub(crate) fn exact_double_source(&self, double: &str) -> Option<String> {
+        self.counter.exact_double_source(double)
+    }
+
     pub fn widened_i32_source(&self, val: &str) -> Option<String> {
+        self.i32_widening(val).map(|(_, int)| int)
+    }
+
+    /// The i32 this block widened `val` from with `sitofp`: `val` is that
+    /// signed int32 exactly (a `uitofp` source, unsigned, is `None`).
+    pub(crate) fn signed_i32_source(&self, val: &str) -> Option<String> {
+        self.i32_widening(val)
+            .and_then(|(op, int)| (op == "sitofp").then_some(int))
+    }
+
+    /// The cast (`sitofp` / `uitofp`) and the i32 this block made `val` from.
+    fn i32_widening(&self, val: &str) -> Option<(&'static str, String)> {
         use crate::types::{DOUBLE, I32};
         // Only `sitofp`/`uitofp` make such a double, and both name it with
         // `reg()`: `%r<digits>`. A constant or a parameter cannot be one, so
@@ -1086,12 +1173,12 @@ impl LlBlock {
             .find(|inst| inst.defines(val))?;
         match def {
             crate::inst::LlInst::Cast {
-                op: "sitofp" | "uitofp",
+                op: op @ ("sitofp" | "uitofp"),
                 from,
                 v,
                 to,
                 ..
-            } if *from == I32 && *to == DOUBLE => Some(v.clone()),
+            } if *from == I32 && *to == DOUBLE => Some((*op, v.clone())),
             _ => None,
         }
     }
@@ -1519,9 +1606,15 @@ impl LlBlock {
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
             let inline_attr = if no_inline { " noinline" } else { "" };
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
+            let cold_attr = self.cold_site_attr();
+            // `nothrow_callee` keeps intrinsics and directives out of this
+            // path, so `cold` here never lands on one of them.
+            debug_assert!(
+                cold_attr.is_empty() || !crate::gc_call_effects::site_never_cold(func_name)
+            );
             self.emit(format!(
-                "{} = invoke {}{} @{}({}){}{} to label %{} unwind label %{}",
-                r, cc, ret_ty, func_name, arg_str, inline_attr, leaf_attr, cont, lpad
+                "{} = invoke {}{} @{}({}){}{}{} to label %{} unwind label %{}",
+                r, cc, ret_ty, func_name, arg_str, cold_attr, inline_attr, leaf_attr, cont, lpad
             ));
             self.emit_inline_label(&cont);
         } else {
@@ -1533,6 +1626,7 @@ impl LlBlock {
                 cconv,
                 gc_leaf,
                 no_inline,
+                cold: false,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1563,9 +1657,13 @@ impl LlBlock {
         if let Some((cont, lpad)) = self.eh_invoke_suffix(func_name) {
             let arg_str = format_args(args);
             let cc = cconv.map(|c| format!("{c} ")).unwrap_or_default();
+            let cold_attr = self.cold_site_attr();
+            debug_assert!(
+                cold_attr.is_empty() || !crate::gc_call_effects::site_never_cold(func_name)
+            );
             self.emit(format!(
-                "invoke {}void @{}({}) to label %{} unwind label %{}",
-                cc, func_name, arg_str, cont, lpad
+                "invoke {}void @{}({}){} to label %{} unwind label %{}",
+                cc, func_name, arg_str, cold_attr, cont, lpad
             ));
             self.emit_inline_label(&cont);
         } else {
@@ -1577,6 +1675,7 @@ impl LlBlock {
                 cconv,
                 gc_leaf: false,
                 no_inline: false,
+                cold: false,
             });
         }
         if let Some((guid, index)) = fallback {
@@ -1634,9 +1733,10 @@ impl LlBlock {
             let arg_str = format_args(args);
             let cont = format!("eh.cont{}", self.counter.next());
             let leaf_attr = if gc_leaf { " \"gc-leaf-function\"" } else { "" };
+            let cold_attr = self.cold_site_attr();
             self.emit(format!(
-                "{} = invoke {} {}({}){} to label %{} unwind label %{}",
-                r, ret_ty, fn_ptr, arg_str, leaf_attr, cont, lpad
+                "{} = invoke {} {}({}){}{} to label %{} unwind label %{}",
+                r, ret_ty, fn_ptr, arg_str, cold_attr, leaf_attr, cont, lpad
             ));
             self.emit_inline_label(&cont);
         } else {
@@ -1646,6 +1746,7 @@ impl LlBlock {
                 fptr: fn_ptr.to_string(),
                 args: args.iter().map(|(t, v)| (*t, v.to_string())).collect(),
                 gc_leaf,
+                cold: false,
             });
         }
         self.keep_byte_owners_after_call(None);
@@ -1714,6 +1815,21 @@ impl LlBlock {
     /// This block is a slow arm the emitter created itself.
     pub(crate) fn mark_cold_arm(&self) {
         self.counter.mark_cold_arm(&self.label);
+    }
+
+    /// Whether calls emitted into this block carry `cold`: the block is a
+    /// slow arm ([`Self::mark_cold_arm`]) and cold paths are stated
+    /// (`PERRY_COLD_PATHS`).
+    fn cold_call_sites(&self) -> bool {
+        self.counter.is_cold_arm(&self.label) && crate::module::cold_paths_enabled()
+    }
+
+    fn cold_site_attr(&self) -> &'static str {
+        if self.cold_call_sites() {
+            " cold"
+        } else {
+            ""
+        }
     }
 
     pub fn cond_br(&mut self, cond: &str, true_label: &str, false_label: &str) {

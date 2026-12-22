@@ -19,6 +19,28 @@ use super::{
     try_static_class_name, FnCtx,
 };
 
+/// For a direct read from the global object, PureRead proves the key
+/// is a realm-declared own data property and no store reaches it
+/// (global_declared_unwritten). A pure read of another object, including
+/// a captured alias, would not establish this constructor identity.
+pub(crate) fn proven_global_constructor<'a>(ctx: &FnCtx<'_>, callee: &'a Expr) -> Option<&'a str> {
+    let Expr::PropertyGet {
+        object,
+        property,
+        byte_offset,
+        ..
+    } = callee
+    else {
+        return None;
+    };
+    (!cfg!(feature = "native-frontend-host")
+        && !ctx.wpfacts_off
+        && *byte_offset != 0
+        && matches!(object.as_ref(), Expr::GlobalGet(0))
+        && super::method_site::pure_member_path(ctx, callee))
+    .then_some(property.as_str())
+}
+
 /// A `new` callee that is a primitive literal — never a constructor, so
 /// `new <it>(…)` is a `TypeError`. Covers number / bool / null / undefined /
 /// string / bigint literals (the cases the runtime construct path can't always
@@ -303,24 +325,11 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 return crate::lower_call::lower_new_member_captured(ctx, &name, args);
             }
 
-            // #10359: a global-object callee gets here only when the fold above
-            // declined it because a module binding shares the name. Build the
-            // intrinsic the unshadowed fold reaches, never the binding. A name no
-            // builtin arm owns falls through and reads the property at runtime.
-            #[cfg(not(feature = "native-frontend-host"))]
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
+            if let Some(name) = proven_global_constructor(ctx, callee)
+                && let Some(value) = crate::lower_call::lower_global_intrinsic_new(ctx, name, args)?
             {
-                if super::v8_interop::is_global_object_expr(object) {
-                    if property != "Map" {
-                        if let Some(value) =
-                            crate::lower_call::lower_global_intrinsic_new(ctx, property, args)?
-                        {
-                            return Ok(value);
-                        }
-                    }
-                }
+                crate::facts_consumed::used();
+                return Ok(value);
             }
 
             // date-fns `constructFrom(date, value)`:

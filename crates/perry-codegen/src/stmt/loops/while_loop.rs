@@ -27,9 +27,24 @@ pub(crate) fn lower_while(
     body: &[Stmt],
 ) -> Result<()> {
     let based = super::field_base::begin(ctx, Some(condition), &[condition], body)?;
-    let lowered = lower_while_after_bases(ctx, condition, body);
+    let lowered = super::indexed_owner_loop::lower_bisection(ctx, condition, body, |ctx| {
+        super::nopoll_clone::lower_while(ctx, condition, body, while_rest)
+    });
     super::field_base::end(ctx, based);
-    lowered
+    lowered.map(|_| ())
+}
+
+/// [`lower_while_after_bases`] in the shape of a `for` lowering, for
+/// `nopoll_clone::lower_while` (no init, no update).
+fn while_rest(
+    ctx: &mut FnCtx<'_>,
+    _init: Option<&Stmt>,
+    condition: Option<&perry_hir::Expr>,
+    _update: Option<&perry_hir::Expr>,
+    body: &[Stmt],
+) -> Result<()> {
+    let condition = condition.expect("a while loop has a condition");
+    lower_while_after_bases(ctx, condition, body)
 }
 
 fn lower_while_after_bases(
@@ -78,7 +93,10 @@ fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[St
 
     ctx.current_block = cond_idx;
     let i1 = lower_test(ctx, condition)?;
-    ctx.block().cond_br(&i1, &body_label, &exit_label);
+    // R-LOOP-NOPOLL-STRIDE: only inside a while loop's call-free copy.
+    if !super::safepoint::emit_stride_test(ctx, &i1, &body_label, &exit_label) {
+        ctx.block().cond_br(&i1, &body_label, &exit_label);
+    }
 
     // `continue` jumps to the latch, which holds the iteration's poll.
     ctx.loop_targets

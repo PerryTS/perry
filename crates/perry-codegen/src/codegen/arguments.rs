@@ -235,9 +235,12 @@ pub(crate) fn store_param_slot(
     blk: &mut LlBlock,
     param: &Param,
     boxed_vars: &HashSet<u32>,
+    scope_map: &crate::scope_env::ScopeMap,
     arg_name: &str,
 ) -> String {
-    let boxed_param = boxed_vars.contains(&param.id) && param.arguments_object.is_none();
+    let boxed_param = boxed_vars.contains(&param.id)
+        && param.arguments_object.is_none()
+        && !crate::scope_env::is_seeded_param(scope_map, param.id);
     let slot = blk.alloca(if boxed_param { I64 } else { DOUBLE });
     // Incoming arguments are JSValues, including homes that will later
     // hold a raw cell pointer. Access encoding follows each write/read.
@@ -248,16 +251,22 @@ pub(crate) fn store_param_slot(
 /// After every incoming parameter has a root slot, replace boxed parameters'
 /// value words with freshly allocated GC cells. An allocation can collect, so
 /// boxing during the initial spill loop would lose the later arguments.
-/// Returns the boxed parameters: their roots hold a cell from entry on.
+/// Returns the boxed parameters: their roots hold a cell from entry on. A
+/// parameter that joins a scope group keeps its value; the group statement
+/// moves it into the object (`crate::scope_env`).
 pub(crate) fn box_rooted_parameter_slots(
     lf: &mut crate::function::LlFunction,
     params: &[Param],
     boxed_vars: &HashSet<u32>,
+    scope_map: &crate::scope_env::ScopeMap,
     slots: &std::collections::HashMap<u32, String>,
 ) -> Vec<u32> {
     let mut boxed = Vec::new();
     for p in params {
-        if !boxed_vars.contains(&p.id) || p.arguments_object.is_some() {
+        if !boxed_vars.contains(&p.id)
+            || p.arguments_object.is_some()
+            || crate::scope_env::is_seeded_param(scope_map, p.id)
+        {
             continue;
         }
         if let Some(slot) = slots.get(&p.id) {

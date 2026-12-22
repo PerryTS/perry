@@ -54,7 +54,6 @@ SENTINELS=(
   js_box_get_bits
   js_box_set_bits
   js_box_get_bits_trusted
-  js_box_set_bits_trusted_no_barrier
   js_closure_get_capture_bits
   js_closure_set_capture_bits
   js_closure_set_box_capture_ptr

@@ -77,7 +77,8 @@ pub(super) unsafe fn alloc_old_test_promise() -> *mut crate::promise::Promise {
         crate::promise::Promise {
             native_pinned: 0,
             internally_handled: 0,
-            _shape_word_pad: [0; 5],
+            vf_payload: 0,
+            _shape_word_pad: [0; 4],
             state: crate::promise::PromiseState::Pending,
             value: 0.0,
             reason: 0.0,
@@ -636,6 +637,7 @@ impl GcTriggerThresholdTestGuard {
     }
 
     pub(super) fn make_arena_trigger_due(&self) {
+        crate::arena::fill_one_young_block();
         // Just-due against the compared quantity (copying capacity: gross arena
         // bytes minus dedicated-leaf capacity), not zero: with debt-proportional assist pacing
         // (`gc_mutator_assist_scaled_work_units`), trigger=0 would read the
@@ -991,7 +993,8 @@ pub(super) fn allocate_dead_malloc_churn_headers(per_type: usize) -> Vec<usize> 
                 crate::promise::Promise {
                     native_pinned: 0,
                     internally_handled: 0,
-                    _shape_word_pad: [0; 5],
+                    vf_payload: 0,
+                    _shape_word_pad: [0; 4],
                     state: crate::promise::PromiseState::Pending,
                     value: 0.0,
                     reason: 0.0,

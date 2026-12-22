@@ -57,6 +57,15 @@ pub(super) fn buffer_own_prop_or_method(
     {
         return Some(method);
     }
+    // Every other method is inherited, and the read is the function the chain
+    // holds (the caller walks it). A closure bound to the NAME is no method
+    // value: its call looked the name up on `obj` again, so it recursed
+    // without end once `obj`'s chain led back to it, and ran on `obj` whatever
+    // `this` it was given. Only a KeyObject or CryptoKey, whose cell has no
+    // modeled chain, still has its methods by name.
+    if !crate::buffer::is_key_cell(obj as usize) {
+        return None;
+    }
     // The bound closure keeps the name POINTER and re-reads it at call time
     // (`dispatch_bound_method`), so it must not point into the key string:
     // that is a movable GC heap allocation, and `key_bytes` borrows its
@@ -70,6 +79,21 @@ pub(super) fn buffer_own_prop_or_method(
         return Some(JSValue::from_bits(bound.to_bits()));
     }
     None
+}
+
+/// What the byte view at `addr` inherits under `name`: the read of its real
+/// [[Prototype]] chain, for a caller that has read the own properties.
+/// `undefined` for a KeyObject or CryptoKey (no modeled chain).
+pub(crate) fn byte_view_inherited(addr: usize, name: &[u8]) -> JSValue {
+    if crate::buffer::is_key_cell(addr) {
+        return JSValue::undefined();
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let view = scope.root_raw_const_ptr(addr as *const ObjectHeader);
+    let key = crate::string::canonical_key(name) as *const crate::StringHeader;
+    view.with_const_ptr(|view: *const ObjectHeader| unsafe {
+        super::get_field_by_name_tail::buffer_inherited_field(view, key)
+    })
 }
 
 /// The intrinsic constructor name of an ArrayBuffer / SharedArrayBuffer /

@@ -470,13 +470,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- new Error() / new Error(message) --------
-        Expr::ErrorNew(opt_msg) => {
+        Expr::ErrorNew(opt_msg, byte_offset) => {
             if let Some(msg_expr) = opt_msg {
                 let msg = lower_expr(ctx, msg_expr)?;
+                // ERRLINE1: the error's `.stack` line is the construct site's.
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let blk = ctx.block();
                 let err_handle = blk.call(I64, "js_error_new_from_value", &[(DOUBLE, &msg)]);
                 Ok(nanbox_pointer_inline(blk, &err_handle))
             } else {
+                crate::expr::calls::emit_call_location_at(ctx, *byte_offset);
                 let err_handle = ctx.block().call(I64, "js_error_new", &[]);
                 Ok(nanbox_pointer_inline(ctx.block(), &err_handle))
             }

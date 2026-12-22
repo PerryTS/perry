@@ -132,9 +132,10 @@ pub(crate) fn generator_resume_rethrow(
 }
 
 pub(crate) fn generator_executing_type_error() -> Expr {
-    Expr::TypeErrorNew(Box::new(Expr::String(
-        "Generator is already executing".to_string(),
-    )))
+    Expr::TypeErrorNew(
+        Box::new(Expr::String("Generator is already executing".to_string())),
+        0,
+    )
 }
 
 pub(crate) fn promise_reject(value: Expr, byte_offset: u32) -> Expr {

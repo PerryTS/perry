@@ -30,6 +30,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
+const NO_CALLBACK_BITS: u64 = 0x7FF8_0000_0000_0000;
+
 unsafe extern "C" {
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
     fn js_closure_call3(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64, c: f64)
@@ -47,15 +49,15 @@ thread_local! {
     /// Widget handle currently receiving keyboard events. `0` = app-level.
     static FOCUSED_WIDGET: Cell<i64> = const { Cell::new(0) };
 
-    /// App-level fallback handlers. `NAN` = unset.
-    static APP_KEY_DOWN_CB: Cell<f64> = const { Cell::new(f64::NAN) };
-    static APP_KEY_UP_CB:   Cell<f64> = const { Cell::new(f64::NAN) };
+    /// App-level fallback handlers. `NO_CALLBACK_BITS` means unset.
+    static APP_KEY_DOWN_CB: Cell<f64> = const { Cell::new(f64::from_bits(NO_CALLBACK_BITS)) };
+    static APP_KEY_UP_CB:   Cell<f64> = const { Cell::new(f64::from_bits(NO_CALLBACK_BITS)) };
 
     /// HOT-PATH cache: resolved callback for the current focused widget,
     /// falling back to the app-level handler. Refreshed only on focus
     /// change / handler (re-)registration.
-    static ACTIVE_DOWN_CB: Cell<f64> = const { Cell::new(f64::NAN) };
-    static ACTIVE_UP_CB:   Cell<f64> = const { Cell::new(f64::NAN) };
+    static ACTIVE_DOWN_CB: Cell<f64> = const { Cell::new(f64::from_bits(NO_CALLBACK_BITS)) };
+    static ACTIVE_UP_CB:   Cell<f64> = const { Cell::new(f64::from_bits(NO_CALLBACK_BITS)) };
 }
 
 /// 128-bit held-key bitset, keyed by `KeyCode.0`. Covers the full canonical
@@ -153,11 +155,9 @@ pub fn on_key_event(code: KeyCode, mods: u32, is_down: bool, is_repeat: bool) {
     } else {
         ACTIVE_UP_CB.with(|c| c.get())
     };
-    if callback.is_nan() {
-        return;
+    if callback.to_bits() != NO_CALLBACK_BITS {
+        dispatch(callback, code, mods, is_down, is_repeat);
     }
-
-    dispatch(callback, code, mods, is_down, is_repeat);
 }
 
 /// Called by platforms that distinguish "modifier changed without key event"
@@ -254,5 +254,82 @@ pub(crate) fn scan_key_dispatch_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<
                 callback.set(value);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use perry_ffi::{ClosureHeader, JsThis, JsValue};
+    use std::cell::RefCell;
+
+    thread_local! {
+        static CALLS: RefCell<Vec<(f64, f64, f64, f64)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    unsafe extern "C" fn key_down(
+        closure: *const ClosureHeader,
+        _this: JsThis,
+        code: f64,
+        mods: f64,
+        repeat: f64,
+    ) -> f64 {
+        let id = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+        CALLS.with(|calls| calls.borrow_mut().push((id, code, mods, repeat)));
+        0.0
+    }
+
+    unsafe extern "C" fn key_up(
+        closure: *const ClosureHeader,
+        _this: JsThis,
+        code: f64,
+        mods: f64,
+    ) -> f64 {
+        let id = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+        CALLS.with(|calls| calls.borrow_mut().push((id, code, mods, -1.0)));
+        0.0
+    }
+
+    fn callback(id: f64, down: bool) -> f64 {
+        let info = if down {
+            perry_ffi::js_function_info!(key_down, 3)
+        } else {
+            perry_ffi::js_function_info!(key_up, 2)
+        };
+        let closure = perry_ffi::alloc_closure(info, 1);
+        unsafe { perry_ffi::set_closure_capture_f64(closure, 0, id) };
+        f64::from_bits(JsValue::from_object_ptr(closure).bits())
+    }
+
+    #[test]
+    fn dispatches_nan_boxed_key_callbacks_with_focus_fallback() {
+        let app_down = callback(1.0, true);
+        let widget_down = callback(2.0, true);
+        let app_up = callback(3.0, false);
+        assert!(app_down.is_nan());
+        assert!(widget_down.is_nan());
+        assert!(app_up.is_nan());
+
+        app_set_on_key_down(app_down);
+        app_set_on_key_up(app_up);
+        on_key_event(KeyCode(1), 1, true, false);
+
+        set_on_key_down(42, widget_down);
+        focus_widget(42);
+        on_key_event(KeyCode(2), 3, true, true);
+        on_key_event(KeyCode(2), 5, false, false);
+
+        blur_widget(42);
+        on_key_event(KeyCode(3), 0, true, false);
+
+        assert_eq!(
+            CALLS.with(|calls| std::mem::take(&mut *calls.borrow_mut())),
+            [
+                (1.0, 1.0, 1.0, 0.0),
+                (2.0, 2.0, 3.0, 1.0),
+                (3.0, 2.0, 5.0, -1.0),
+                (1.0, 3.0, 0.0, 0.0),
+            ]
+        );
     }
 }

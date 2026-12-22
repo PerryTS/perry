@@ -61,6 +61,7 @@ fn hmac_payload() -> HmacPayload {
         state: Some(HmacState::Sha256(
             hmac::Hmac::<Sha256>::new_from_slice(b"k").unwrap(),
         )),
+        finalized: false,
         stream_out: Vec::new(),
     }
 }
@@ -131,12 +132,13 @@ fn hmac_end_finalizes_and_a_finalized_hmac_ends_empty() {
     assert_eq!(status, StepStatus::ENDED);
     assert_eq!(perry_hex::encode(&tag)[..16], *"342e519ce0ad6c03");
     assert!(
-        p.state.is_none(),
+        p.state.is_none() && p.finalized,
         "end() finalizes the Hmac as digest() does"
     );
 
     let mut digested = hmac_payload();
     digested.state = None;
+    digested.finalized = true;
     assert_eq!(
         hmac_step(&mut digested, StreamOp::FINAL, &[]),
         (StepStatus::ENDED, 0, Vec::new())

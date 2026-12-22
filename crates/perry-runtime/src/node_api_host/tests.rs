@@ -2097,3 +2097,26 @@ fn settled_deferreds_and_destroyed_async_contexts_leave_the_root_lists() {
         NapiStatus::InvalidArg
     );
 }
+
+#[test]
+fn detach_refuses_an_untransferable_arraybuffer() {
+    let env = test_env();
+    let mut arraybuffer = std::ptr::null_mut();
+    let mut bytes = std::ptr::null_mut();
+    assert_eq!(
+        unsafe { napi_create_arraybuffer(env, 16, &mut bytes, &mut arraybuffer) },
+        NapiStatus::Ok
+    );
+    let bits = value_bits(env, arraybuffer).unwrap();
+    crate::clone_markers::mark_untransferable(f64::from_bits(bits));
+    assert_eq!(
+        unsafe { napi_detach_arraybuffer(env, arraybuffer) },
+        NapiStatus::DetachableArraybufferExpected
+    );
+    let mut detached = true;
+    assert_eq!(
+        unsafe { napi_is_detached_arraybuffer(env, arraybuffer, &mut detached) },
+        NapiStatus::Ok
+    );
+    assert!(!detached);
+}

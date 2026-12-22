@@ -84,8 +84,8 @@ pub(crate) fn loop_may_allocate(
 /// Like `stmt_is_pure`, but the question is narrower — "can this allocate (or
 /// call into the runtime and trip a GC)?" — so it additionally accepts element
 /// ACCESS that never allocates: array/typed-array element READS and in-place
-/// numeric updates never allocate, and typed-array element WRITES store into a
-/// fixed-size backing buffer that never grows. Generic `IndexSet` is NOT
+/// numeric updates never allocate. Byte writes need an inert element store
+/// proof because named writes can call a setter. Generic `IndexSet` is NOT
 /// accepted: a plain JS-array index write can grow (reallocate) the backing
 /// store, while `keep.push({…})` (a Call) still gets its poll.
 ///
@@ -174,26 +174,21 @@ fn expr_alloc_free(e: &Expr, is_inert: &dyn Fn(&Expr) -> bool) -> bool {
         Expr::Uint8ArrayGet { array, index, .. } => {
             expr_alloc_free(array, is_inert) && expr_alloc_free(index, is_inert)
         }
-        // Typed-array element WRITES store into a fixed-size backing buffer that
-        // never grows/reallocates. (Generic `IndexSet` is deliberately absent —
-        // a plain JS-array write can grow the array and allocate.)
+        // A named store can enter a setter or a proxy trap.
         Expr::BufferIndexSet {
-            buffer,
+            buffer: array,
             index,
             value,
             ..
-        } => {
-            expr_alloc_free(buffer, is_inert)
-                && expr_alloc_free(index, is_inert)
-                && expr_alloc_free(value, is_inert)
         }
-        Expr::Uint8ArraySet {
+        | Expr::Uint8ArraySet {
             array,
             index,
             value,
             ..
         } => {
-            expr_alloc_free(array, is_inert)
+            is_inert(e)
+                && expr_alloc_free(array, is_inert)
                 && expr_alloc_free(index, is_inert)
                 && expr_alloc_free(value, is_inert)
         }

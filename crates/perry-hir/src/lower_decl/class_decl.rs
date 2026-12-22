@@ -1584,7 +1584,7 @@ pub fn lower_class_decl(
         !computed_members.is_empty(),
         &mut methods,
     );
-    Ok(Class {
+    let mut result = Class {
         id: class_id,
         name,
         type_params,
@@ -1612,5 +1612,21 @@ pub fn lower_class_decl(
         decl_stmt: None,
         alloc_width_hint: 0,
         specialized_from: None,
-    })
+    };
+    install_stream_constructor(ctx, &mut result, class_decl.class.span.lo.0);
+    Ok(result)
+}
+
+/// Native Web Streams initialize the derived receiver at super(). Materialize
+/// that call even without a written body so every construction path runs it
+/// before the instance fields and forwards the source and strategies.
+fn install_stream_constructor(ctx: &mut LoweringContext, class: &mut Class, offset: u32) {
+    if class.constructor.is_none() && class.web_stream_base().is_some() {
+        class.constructor = Some(super::class_captures::default_constructor(
+            ctx,
+            &class.name,
+            offset,
+            true,
+        ));
+    }
 }

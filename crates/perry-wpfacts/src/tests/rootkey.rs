@@ -83,3 +83,15 @@ fn rootkey_keep_split_method_and_replace_callback_run() {
     assert!(runs(&src, "splitter"), "the @@split method runs");
     assert!(runs(&src, "cb"), "the replace callback runs");
 }
+
+#[test]
+fn typed_store_reaches_a_proxy_above_the_concrete_prototype() {
+    let source = r#"
+        const a = new Uint16Array(8);
+        function trap(t: any, k: any, v: any, r: any) { return true; }
+        const proxy = new Proxy({}, { set: trap });
+        Object.setPrototypeOf(Uint16Array.prototype, proxy);
+    "#;
+    assert!(runs(&format!("{source} a['mark'] = 4;"), "trap"));
+    assert!(!runs(&format!("{source} a[1] = 4;"), "trap"));
+}

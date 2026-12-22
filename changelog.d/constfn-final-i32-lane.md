@@ -1,0 +1,1 @@
+Fix a compiler abort (`ConstFn seed rep/body mismatch`) on object literals that hold both an integer field kept as an I32 lane and methods: such a literal keeps its birth shape and no longer gets a ConstFn final shape (seen on wasm with `test_gap_10085_call_apply_dispatch`).

@@ -785,7 +785,6 @@ impl Model {
                 site: c.site,
                 region: self.calls[call as usize].region,
                 fwd_of: None,
-                top_recv: false,
             },
         ) else {
             return;
@@ -837,7 +836,6 @@ impl Model {
             site: 0,
             region: self.thrown,
             fwd_of: None,
-            top_recv: false,
         });
         self.bound_merged.insert((b, k), call);
         self.bound_synth.insert(call);
@@ -950,7 +948,6 @@ impl Model {
                 site: c.site,
                 region: c.region,
                 fwd_of: None,
-                top_recv: false,
             },
         );
         self.spread_view_source.insert(v, call);
@@ -1274,6 +1271,8 @@ impl Model {
         if !self.construct_done.insert((call, t)) {
             return;
         }
+        // R-DV-READONLY (a): a watched `new DataView` runs another callee.
+        crate::dv_watch::construct(self, call, t);
         // `new` of a bare marker: of an unknown constructor (DECISIONS 119).
         if self.bare_marker(t) {
             self.mark_escape_why(t, &|_| "new: of a marker".into());
@@ -1350,6 +1349,14 @@ impl Model {
                 self.call_tok(call, t, Some(inst));
                 // E12: a constructor function returning an object.
                 self.ctor_ret_objects(call, t, c.ret);
+            }
+            // `new` of `%AsyncFunction%` or another kind's constructor:
+            // dynamic code, as `new Function` (`Reflect.construct` and a
+            // `super()` call of a class extending it construct here too).
+            TokKind::BuiltinFn(Native::Member { .. })
+                if builtins::dynamic_function_ctor(self, t) =>
+            {
+                self.with_native(call, |m, call| builtins::function_ctor_call(m, call, true));
             }
             // A method of an intrinsic prototype is no constructor
             // (TypeError): nothing flows.
@@ -1539,7 +1546,6 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
-                        top_recv: false,
                     },
                 ) else {
                     return;
@@ -1639,7 +1645,6 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
-                        top_recv: false,
                     },
                 ) else {
                     return;
@@ -2192,6 +2197,13 @@ impl Model {
                 {
                     let callee = self.member_value(t, key);
                     self.bind_via(callee, call, t);
+                    return;
+                }
+            }
+        }
+        if self.ns_prim_call_wrong {
+            if let (TokKind::Builtin(ns), Key::Named(a)) = (&self.toks[t as usize], key) {
+                if builtins::ns_prim_member(*ns, &self.atoms[a as usize]) {
                     return;
                 }
             }

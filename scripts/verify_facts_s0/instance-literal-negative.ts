@@ -3,9 +3,11 @@
 // pushes onto it through its parameter: the push lands on the instance's
 // Array, which only the instance's copy of `other` holds. The facts read a
 // binding off its shared node and every instance copy, so `other` has no
-// constant length. Under PERRY_FACTS_SABOTAGE=instlit they read the shared
-// node alone, whose Array no push reaches: `other.length` is claimed to be
-// the constant 3 and would fold. The check-mode witness at the length read
+// constant length. Under PERRY_FACTS_SABOTAGE=sharedalone they read the
+// shared node alone and the shared birth slot no longer observes the
+// instances' births (R-OBS-BIRTH off; `instlit` alone is sound with it), so
+// no push reaches the Array it holds: `other.length` is claimed to be the
+// constant 3 and would fold. The check-mode witness at the length read
 // must report the grown Array ("array constant length").
 function fill(out: number[], n: number): void {
   for (let i = 0; i < n; i++) out.push(out.length * 2);

@@ -127,7 +127,10 @@ fn the_sabotage_drops_the_division_seed() {
 
 /// `name -> int_range` of every `let`/`const` of the program (function
 /// bodies included) under `cfg`.
-fn local_ranges(src: &str, cfg: FactsConfig) -> std::collections::HashMap<String, Option<(i64, i64)>> {
+fn local_ranges(
+    src: &str,
+    cfg: FactsConfig,
+) -> std::collections::HashMap<String, Option<(i64, i64)>> {
     let mut cfg = cfg;
     cfg.max_work.get_or_insert(50_000_000);
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
@@ -191,11 +194,27 @@ fn a_top_result_passes_zero_sign_demand_to_its_operand() {
         ("", "const r = Object.is(v, -0) ? -0 : 1;", &["v"]),
         ("", "const r = Math.floor(v * 0.5);", &["v"]),
         ("let G = 1;", "G = v; const r = G * 0.5;", &["v", "G"]),
-        ("", "let c = 1; const set = () => { c = v; }; set(); const r = c * 0.5;", &["v", "c"]),
-        ("", "const o = { p: 1 }; o.p = v; const r = o.p * 0.5;", &["v"]),
+        (
+            "",
+            "let c = 1; const set = () => { c = v; }; set(); const r = c * 0.5;",
+            &["v", "c"],
+        ),
+        (
+            "",
+            "const o = { p: 1 }; o.p = v; const r = o.p * 0.5;",
+            &["v"],
+        ),
         ("", "const a = [1]; a[0] = v * 0.5; const r = a[0];", &["v"]),
-        ("", "const t = new Float32Array(1); t[0] = v; const r = t[0];", &["v"]),
-        ("", "const t = new Float64Array(1); t[0] = v * 0.5; const r = t[0];", &["v"]),
+        (
+            "",
+            "const t = new Float32Array(1); t[0] = v; const r = t[0];",
+            &["v"],
+        ),
+        (
+            "",
+            "const t = new Float64Array(1); t[0] = v * 0.5; const r = t[0];",
+            &["v"],
+        ),
         (g, "const r = g(v * 0.5);", &["v"]),
         (g, "const r = g(g(v)) * 0.5;", &["v"]),
         ("", "const w = v % 2; const r = w * 0.5;", &["v", "w"]),
@@ -204,7 +223,11 @@ fn a_top_result_passes_zero_sign_demand_to_its_operand() {
         let src = neg_zero_program(pre, body);
         let r = local_ranges(&src, FactsConfig::default());
         for n in names {
-            assert_eq!(r.get(*n), Some(&None), "{body}: {n} keeps an interval: {r:?}");
+            assert_eq!(
+                r.get(*n),
+                Some(&None),
+                "{body}: {n} keeps an interval: {r:?}"
+            );
         }
     }
 }

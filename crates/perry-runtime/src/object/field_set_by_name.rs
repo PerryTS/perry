@@ -401,7 +401,15 @@ pub extern "C" fn js_object_set_field_by_name(
                     // Numeric keys are element writes (`buf[0] = 1`) — leave those
                     // to the index path; only NAMED props become expandos.
                     if name.parse::<u32>().is_err() {
-                        crate::buffer::buffer_set_own_prop(obj as usize, name, value);
+                        if crate::typedarray_props::is_typed_array_owner(obj as usize) {
+                            crate::typedarray_props::typed_array_set_property_by_name(
+                                obj as usize,
+                                name,
+                                value,
+                            );
+                        } else {
+                            crate::buffer::buffer_set_own_prop(obj as usize, name, value);
+                        }
                         return;
                     }
                 }

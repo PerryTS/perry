@@ -152,14 +152,23 @@ fn on_frame(node: i64, width: u32, height: u32) {
     let Some(callback) = cameras(|c| c.frames.get(&node).cloned()) else {
         return;
     };
-    let Some(length) = width.checked_mul(height).and_then(|n| n.checked_mul(3)) else {
+    let Some(length) = width
+        .checked_mul(height)
+        .and_then(|n| n.checked_mul(3))
+        .and_then(|n| i32::try_from(n).ok())
+    else {
         return;
     };
     let scope = gc::RuntimeHandleScope::new();
     let active = scope.root_nanbox_f64(callback.get());
-    let frame = crate::buffer::js_uint8array_alloc(length.min(i32::MAX as u32) as i32);
-    let rgb = crate::buffer::buffer_data_mut(frame);
-    if unsafe { perry_dom_camera_frame(node as i32, rgb, width, height) } == 0 {
+    let frame = crate::buffer::js_uint8array_alloc(length);
+    // The fresh frame has no other view, and the host write runs no JS.
+    let filled = crate::buffer::bytes::no_gc(|no_gc| unsafe {
+        crate::buffer::bytes::bytes_mut(value::js_nanbox_pointer(frame as i64), no_gc).is_ok_and(
+            |rgb| perry_dom_camera_frame(node as i32, rgb.as_mut_ptr(), width, height) != 0,
+        )
+    });
+    if !filled {
         return;
     }
     let ptr =

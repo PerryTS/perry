@@ -98,7 +98,7 @@ fn math_matches_node_bit_for_bit() {
 /// these pin the special cases.
 #[test]
 fn hypot_special_cases() {
-    use perry_math::{hypot_n, hypot2, hypot3};
+    use perry_math::{hypot2, hypot3, hypot_n};
     assert_eq!(hypot_n(&[]).to_bits(), 0f64.to_bits());
     assert_eq!(hypot_n(&[-0.0]).to_bits(), 0f64.to_bits());
     assert!(hypot_n(&[f64::NAN]).is_nan());
@@ -122,7 +122,7 @@ fn js_pow_ecmascript_cases() {
     assert_eq!(js_pow(f64::NAN, -0.0), 1.0);
     assert_eq!(js_pow(-0.0, -3.0), f64::NEG_INFINITY);
     assert_eq!(js_pow(-0.0, 3.0).to_bits(), (-0.0f64).to_bits());
-    assert_eq!(js_pow(-8.0, 1.0 / 3.0).is_nan(), true);
+    assert!(js_pow(-8.0, 1.0 / 3.0).is_nan());
     assert_eq!(js_pow(2.0, 10.0), 1024.0);
 }
 

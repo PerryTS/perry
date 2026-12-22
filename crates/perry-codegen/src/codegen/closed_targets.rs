@@ -34,6 +34,37 @@ pub(crate) fn note_closed_call(caller: &mut LlFunction, target: &str, distinct: 
     }
 }
 
+/// The IR bound of a small function's forced inline (`function.rs`).
+const SMALL_FUNCTION_MAX_IR_BYTES: usize = 8 * 1024;
+
+/// R-INLINE-FRAMES: whether a call inlined before the statepoint rewrite can
+/// carry its inline chain (`inprocess/inline_frames.rs`): the in-process
+/// pipeline with native statepoint roots and the compact map on an ELF or
+/// Mach-O 64-bit target. Everywhere else (wasm, ILP32, Windows, the
+/// native-frontend host, no in-process LLVM) a body that can record frames is
+/// never inlined. `PERRY_INLINE_FRAMES=0` turns it off (measurement arm).
+pub(crate) fn inline_frames_supported(target: &str) -> bool {
+    let arch64 = target.starts_with("x86_64")
+        || ((target.starts_with("aarch64") || target.starts_with("arm64"))
+            && !target.starts_with("arm64_32")
+            && !target.contains("ilp32"));
+    let os = target.contains("linux")
+        || target.contains("apple")
+        || target.contains("darwin")
+        || target.contains("macos")
+        || target.contains("ios");
+    cfg!(feature = "llvm-inprocess")
+        && !cfg!(feature = "native-frontend-host")
+        && arch64
+        && os
+        && !target.contains("wasm")
+        && !target.contains("windows")
+        && super::helpers::rs4gc_enabled()
+        && super::helpers::native_stack_roots_enabled()
+        && !super::helpers::ilp32_target()
+        && std::env::var("PERRY_INLINE_FRAMES").as_deref() != Ok("0")
+}
+
 /// Admit the closed targets whose lowered body fits the budget.
 pub(crate) fn apply(llmod: &mut LlModule) {
     let mut closed: BTreeSet<String> = BTreeSet::new();
@@ -48,35 +79,69 @@ pub(crate) fn apply(llmod: &mut LlModule) {
     // only when no call in it can record the frame chain, and a size-admitted
     // specialized clone (`frame_gated_preinline`) keeps its admission on the
     // same condition. A body that may throw stays a call.
+    //
+    // R-INLINE-FRAMES: where an inlined call that can record frames names its
+    // inline chain (`inline_frames_supported`), inlining loses no frame, so
+    // the gate is open for every body.
+    let chains = inline_frames_supported(&llmod.target_triple);
     let gated = llmod
         .diagnostic_functions()
         .any(|f| (f.frame_gated_preinline && f.pre_statepoint_inline) || f.frame_gated_inline);
+    // The frame-silent bodies: without chains the gate itself; with them,
+    // what tells a body only chains admit (R-INLINE-PAYS) from one admitted
+    // anyway.
     let silent: std::collections::HashSet<String> = if closed.is_empty() && !gated {
         Default::default()
     } else {
         let funcs: Vec<&crate::function::LlFunction> = llmod.diagnostic_functions().collect();
         crate::gc_call_effects::frame_silent_functions(&llmod.gc_effects(), &funcs)
     };
+    let small_functions = chains
+        && !llmod.callable_worker
+        && std::env::var("PERRY_INLINE_FRAMES").as_deref() != Ok("closures");
     for i in 0..llmod.function_count() {
         let Some(f) = llmod.function_mut(i) else {
             continue;
         };
-        if f.frame_gated_preinline && f.pre_statepoint_inline && !silent.contains(&f.name) {
+        let silent_without_chains = |name: &String| silent.contains(name);
+        let silent = |name: &String| chains || silent.contains(name);
+        // A small function (`apply_public_inline_attrs`: at most 8 statements,
+        // 8 KiB of IR) is `alwaysinline` without native roots. Under them its
+        // calls are statepoints, which no later inliner touches, so only the
+        // early inliner can take it, and it may once its frames are named.
+        if small_functions
+            && f.force_inline
+            && !f.no_inline
+            && !f.pre_statepoint_inline
+            && !f.is_preserve_none()
+            && f.estimated_ir_bytes() <= SMALL_FUNCTION_MAX_IR_BYTES
+        {
+            f.pre_statepoint_inline = true;
+            f.inline_pays = true;
+        }
+        if f.frame_gated_preinline && f.pre_statepoint_inline && !silent(&f.name) {
             f.pre_statepoint_inline = false;
             f.guarded_preinline = false;
+        } else if f.frame_gated_preinline
+            && f.pre_statepoint_inline
+            && !silent_without_chains(&f.name)
+        {
+            f.inline_pays = true;
         }
-        if f.frame_gated_inline && !silent.contains(&f.name) {
+        if f.frame_gated_inline && !silent(&f.name) {
             f.force_inline = false;
             f.inline_hint = false;
             f.no_inline = true;
+        } else if f.frame_gated_inline && !silent_without_chains(&f.name) {
+            f.inline_pays = true;
         }
-        if f.closed_target_preinline
-            && !f.no_inline
-            && closed.contains(&f.name)
-            && silent.contains(&f.name)
+        if f.closed_target_preinline && !f.no_inline && closed.contains(&f.name) && silent(&f.name)
         {
             f.pre_statepoint_inline = true;
             f.guarded_preinline = true;
+            if !silent_without_chains(&f.name) {
+                f.inline_pays = true;
+            }
         }
     }
     // Admission is per body; bound copying after every direct caller and

@@ -5,7 +5,7 @@
 # needs a musl-built LLVM. Cargo build scripts must remain glibc-hosted, though:
 # rusqlite's session feature runs bindgen, and a native musl Rust host compiles
 # that build script crt-static so it cannot dlopen libclang (#9382). The image
-# therefore harvests LLVM 22 and its static libraries from Alpine, then mounts
+# therefore harvests LLVM 23 and its static libraries from Alpine, then mounts
 # the runner's GNU-host Rust toolchain into a glibc final stage and
 # cross-compiles the release target.
 #
@@ -63,10 +63,10 @@ if ! getconf GNU_LIBC_VERSION 2>/dev/null | grep -q '^glibc '; then
   exit 1
 fi
 
-: "${LLVM_SYS_221_PREFIX:=/usr/lib/llvm22}"
-export LLVM_SYS_221_PREFIX
-"$LLVM_SYS_221_PREFIX/bin/llvm-config" --version | grep -q '^22\.' || {
-  echo "musl image does not provide LLVM 22 under $LLVM_SYS_221_PREFIX" >&2
+: "${LLVM_SYS_231_PREFIX:=/usr/lib/llvm23}"
+export LLVM_SYS_231_PREFIX
+"$LLVM_SYS_231_PREFIX/bin/llvm-config" --version | grep -q '^23\.' || {
+  echo "musl image does not provide LLVM 23 under $LLVM_SYS_231_PREFIX" >&2
   exit 1
 }
 
@@ -166,9 +166,9 @@ CARGO_PROFILE_PROD_LTO=false \
   "${cargo_build[@]}" --profile prod --target "$target" -p perry-wasm-host
 
 # GC effects sidecars (<archive>.gc-effects) over the final runtime bytes.
-# The analyzer runs on the glibc host, so it links the host's LLVM 22, not the
+# The analyzer runs on the glibc host, so it links the host's LLVM 23, not the
 # musl-built tree the target binaries use.
-LLVM_SYS_221_PREFIX="${PERRY_HOST_LLVM_PREFIX:?musl image names no host LLVM}" \
+LLVM_SYS_231_PREFIX="${PERRY_HOST_LLVM_PREFIX:?musl image names no host LLVM}" \
   bash scripts/gc_call_effects/sidecars.sh "$target_dir/$target/prod"
 
 # A dynamically linked binary can run on the glibc build host and still fail

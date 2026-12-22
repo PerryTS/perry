@@ -133,7 +133,10 @@ pub(super) fn lower_web_stream_for_await(
         let item_id = match &for_of_stmt.left {
             ast::ForHead::VarDecl(var_decl)
                 if var_decl.kind == ast::VarDeclKind::Var
-                    && matches!(var_decl.decls.first().map(|d| &d.name), Some(ast::Pat::Ident(_))) =>
+                    && matches!(
+                        var_decl.decls.first().map(|d| &d.name),
+                        Some(ast::Pat::Ident(_))
+                    ) =>
             {
                 ctx.var_declarator_target(&item_name, Type::Any)
             }

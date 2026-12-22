@@ -114,12 +114,19 @@ fn assert_rmw_arm(f: &str, (load, store): (&str, &str), what: &str) {
     let element = &load_block[load_block.rfind("inttoptr").unwrap_or(0)..];
     let loads = element.matches(&format!("load {load}, ")).count();
     let stores = arm.matches(&format!("store {store} ")).count();
-    assert_eq!((loads, stores), (1, 1), "{what}: arm is not one load + one store:\n{arm}");
+    assert_eq!(
+        (loads, stores),
+        (1, 1),
+        "{what}: arm is not one load + one store:\n{arm}"
+    );
     assert!(
         f.contains("call double @js_dyn_index_set_strict("),
         "{what}: the arm lost its [[Set]] exit"
     );
-    assert!(!element.contains("@js_"), "{what}: a runtime call inside the arm:\n{arm}");
+    assert!(
+        !element.contains("@js_"),
+        "{what}: a runtime call inside the arm:\n{arm}"
+    );
     for old in ["ta.rmw.", "@js_put_value_set"] {
         assert!(!arm.contains(old), "{what}: `{old}` in the arm:\n{arm}");
     }
@@ -172,14 +179,26 @@ fn a_declared_binding_rmw_takes_the_kind_arm_with_its_owner_test() {
 /// the integer lane: no double conversion, no exit after the load.
 #[test]
 fn an_integer_lane_rmw_has_no_double_round_trip() {
-    for op in [BinaryOp::Add, BinaryOp::Sub, BinaryOp::BitOr, BinaryOp::Shl, BinaryOp::UShr] {
+    for op in [
+        BinaryOp::Add,
+        BinaryOp::Sub,
+        BinaryOp::BitOr,
+        BinaryOp::Shl,
+        BinaryOp::UShr,
+    ] {
         let m = module(Type::Any, op, Expr::Integer(5));
         let out = ir(&m, Some(5));
         let f = body(&out, "up");
         let arm = f.split("\ntael.rmw.load").nth(1).expect("kind arm");
         let arm = arm.split("\n\n").next().unwrap_or(arm);
-        assert!(!arm.contains("fptosi"), "Uint32 {op:?}: double conversion:\n{arm}");
-        assert!(!f.contains("tael.rmw.store"), "Uint32 {op:?}: conversion exit emitted");
+        assert!(
+            !arm.contains("fptosi"),
+            "Uint32 {op:?}: double conversion:\n{arm}"
+        );
+        assert!(
+            !f.contains("tael.rmw.store"),
+            "Uint32 {op:?}: conversion exit emitted"
+        );
     }
 }
 
@@ -189,15 +208,25 @@ fn an_integer_lane_rmw_has_no_double_round_trip() {
 fn a_declared_only_number_rhs_takes_no_kind_arm() {
     let m = module(Type::Any, BinaryOp::Add, Expr::LocalGet(3));
     let out = ir(&m, Some(5));
-    assert!(!body(&out, "up").contains("tael.rmw.load"), "declared-only rhs admitted");
+    assert!(
+        !body(&out, "up").contains("tael.rmw.load"),
+        "declared-only rhs admitted"
+    );
 }
 
 /// The BigInt kinds and Float16 have no inline arm.
 #[test]
 fn bigint_and_float16_rmw_take_no_kind_arm() {
     for name in ["BigInt64Array", "BigUint64Array", "Float16Array"] {
-        let m = module(Type::Named(name.to_string()), BinaryOp::Add, Expr::Integer(1));
+        let m = module(
+            Type::Named(name.to_string()),
+            BinaryOp::Add,
+            Expr::Integer(1),
+        );
         let out = ir(&m, None);
-        assert!(!body(&out, "up").contains("tael.rmw.load"), "{name}: kind arm emitted");
+        assert!(
+            !body(&out, "up").contains("tael.rmw.load"),
+            "{name}: kind arm emitted"
+        );
     }
 }

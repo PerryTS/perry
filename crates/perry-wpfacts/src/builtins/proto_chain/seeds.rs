@@ -133,6 +133,7 @@ fn born_realm_proto(m: &Model, t: Tok) -> Option<&'static str> {
                 .filter(|name| name.starts_with('%')),
             _ => None,
         },
+        TokKind::Func(f, _) => fn_kind_proto(m, *f),
         TokKind::Proto(tm) => match &m.tmpls[*tm as usize].kind {
             TmplKind::FnInst { func } => match m.funcs[*func as usize].proto {
                 Some(K::Generator) => Some("%GeneratorPrototype%"),
@@ -153,7 +154,30 @@ fn born_realm_proto(m: &Model, t: Tok) -> Option<&'static str> {
 /// (`FuncInfo::gen_step`).
 pub(crate) fn born_with_function_proto(m: &Model, f: FnIdx) -> bool {
     let fi = &m.funcs[f as usize];
-    fi.proto == Some(perry_hir::fn_proto::FnProtoKind::Function) && !fi.gen_step()
+    let plain = fi.proto == Some(perry_hir::fn_proto::FnProtoKind::Function)
+        || (m.fn_kind_sabotage && fi.proto.is_some());
+    plain && !fi.gen_step()
+}
+
+/// Rule FN-KIND-PROTO: the realm-table name of the intrinsic prototype an
+/// async, generator or async-generator function `f` is born with (ECMA-262
+/// 15.8.2, 15.5.3, 15.6.3 InstantiateXFunctionObject: OrdinaryFunctionCreate
+/// with `%AsyncFunction.prototype%`, `%GeneratorFunction.prototype%`,
+/// `%AsyncGeneratorFunction.prototype%`). `None`: `Function.prototype`, a
+/// generator's step closure (the generator object), or a function no lowered
+/// body gives a kind.
+pub(crate) fn fn_kind_proto(m: &Model, f: FnIdx) -> Option<&'static str> {
+    use perry_hir::fn_proto::FnProtoKind as K;
+    let fi = &m.funcs[f as usize];
+    if fi.gen_step() || m.fn_kind_sabotage {
+        return None;
+    }
+    match fi.proto? {
+        K::Function => None,
+        K::Async => Some("%AsyncFunctionPrototype%"),
+        K::Generator => Some("%GeneratorFunctionPrototype%"),
+        K::AsyncGenerator => Some("%AsyncGeneratorFunctionPrototype%"),
+    }
 }
 
 /// Rule OPROTO (M1): the [[Prototype]] a builtin-made receiver `t` is born

@@ -256,10 +256,10 @@ check(`glibc legs use glibc ${GLIBC_BUILD_FLOOR} builders`, () => {
     "utf8"
   );
   assert.ok(dockerfile.includes("debian:bullseye-slim@sha256:"));
-  assert.ok(dockerfile.includes("COPY scripts/install-llvm22-bullseye.sh /tmp/install-llvm22-bullseye.sh"));
-  assert.ok(dockerfile.includes("&& /tmp/install-llvm22-bullseye.sh /tmp/apt.llvm.org.gpg.key"));
-  const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts", "install-llvm22-bullseye.sh"), "utf8");
-  assert.ok(installer.includes("llvm-toolchain-bullseye-22"));
+  assert.ok(dockerfile.includes("COPY scripts/install-llvm23-bullseye.sh /tmp/install-llvm23-bullseye.sh"));
+  assert.ok(dockerfile.includes("&& /tmp/install-llvm23-bullseye.sh /tmp/apt.llvm.org.gpg.key"));
+  const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts", "install-llvm23-bullseye.sh"), "utf8");
+  assert.ok(installer.includes("llvm-toolchain-bullseye-23"));
 });
 
 console.log("");

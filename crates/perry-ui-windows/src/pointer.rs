@@ -271,3 +271,8 @@ pub fn unlock_pointer() {}
 pub fn set_on_pointer_delta(callback: f64) {
     perry_ui::pointer::set_on_delta(callback);
 }
+
+/// Not wired on this platform yet: the callback is kept but never called.
+pub fn set_on_resize(handle: i64, callback: f64) {
+    perry_ui::resize::listen(handle, callback);
+}

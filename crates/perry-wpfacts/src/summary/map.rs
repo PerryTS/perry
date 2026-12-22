@@ -51,6 +51,11 @@ pub fn map_cons(
             key,
             fields: fields.map(&mut n),
         },
+        OwnDescs { map, rest, dst } => OwnDescs {
+            map: n(map),
+            rest: n(rest),
+            dst: n(dst),
+        },
         IndexHole => IndexHole,
         IndexHoleIn { key } => IndexHoleIn { key: n(key) },
         IndexKept => IndexKept,
@@ -79,6 +84,11 @@ pub fn map_cons(
         PrimEqual { lit, ne, dst } => PrimEqual {
             lit,
             ne,
+            dst: n(dst),
+        },
+        PrimNoneOf { kinds, strs, dst } => PrimNoneOf {
+            kinds,
+            strs,
             dst: n(dst),
         },
         TypeofValue { dst } => TypeofValue { dst: n(dst) },
@@ -209,6 +219,7 @@ pub fn map_cons(
             dst: n(dst),
         },
         Fulfil { dst } => Fulfil { dst: n(dst) },
+        IterSelf { dst } => IterSelf { dst: n(dst) },
         Falsy { dst } => Falsy { dst: n(dst) },
         NotUndefined { dst } => NotUndefined { dst: n(dst) },
         NotNull { dst } => NotNull { dst: n(dst) },
@@ -595,6 +606,11 @@ pub fn map_cons(
         DeleteEnum { reason } => DeleteEnum { reason },
         DeleteSym { reason } => DeleteSym { reason },
         DeleteEnumWhen { t, key, reason } => DeleteEnumWhen { t, key, reason },
+        MapKeyed { t, node, get } => MapKeyed {
+            t,
+            node: n(node),
+            get,
+        },
         StoreKeyed {
             o,
             src,
@@ -691,12 +707,14 @@ pub fn map_cons(
         },
         Plus {
             nested,
+            key,
             str,
             num,
             other,
             right,
         } => Plus {
             nested,
+            key,
             str: n(str),
             num: n(num),
             other: if other == NO_NODE { NO_NODE } else { n(other) },
@@ -849,8 +867,41 @@ pub fn map_call(c: &CallSite, mut n: impl FnMut(NodeId) -> NodeId) -> CallSite {
         site: c.site,
         region: n(c.region),
         fwd_of: None,
-        top_recv: false,
     }
+}
+
+/// Rename the object a literal's birth rule names: the rules generation
+/// attaches to a constructor argument for the view it births (its
+/// [[ViewedArrayBuffer]], `ViewedBuffer`: the view and the buffer it
+/// allocates; a view of shared memory, `ShareBuffer`). A summary body names
+/// the objects its literals birth by their template tokens; an instance's
+/// copy of the rule acts on the objects the instance births there
+/// (`fill_instance`), as the instance's slots hold them. Every other token
+/// operand is the token a solver rule was applied to (a relay), which each
+/// instance's own copy of that rule makes for its own token.
+pub(super) fn map_cons_toks(c: &mut Cons, mut t: impl FnMut(Tok) -> Tok) {
+    use Cons::*;
+    match c {
+        ShareBuffer { ta } => *ta = t(*ta),
+        ViewedBuffer { view, fresh, .. } => {
+            *view = t(*view);
+            if let Some(f) = fresh {
+                *f = t(*f);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The object token operands of a constraint (`map_cons_toks`).
+pub(super) fn cons_toks(c: &Cons) -> Vec<Tok> {
+    let mut out = Vec::new();
+    let mut x = *c;
+    map_cons_toks(&mut x, |t| {
+        out.push(t);
+        t
+    });
+    out
 }
 
 pub(super) fn cons_fields(c: &Cons) -> (Vec<NodeId>, Vec<CallId>) {
@@ -894,6 +945,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnKeys { .. }
             | OwnNames { .. }
             | OwnDescriptor { .. }
+            | OwnDescs { .. }
             | ClassBindingGet { .. }
             | ClassBindingSet { .. }
             | CjsPublish { .. }
@@ -922,6 +974,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | NotNullish { .. }
             | FieldTruthy { .. }
             | Fulfil { .. }
+            | IterSelf { .. }
             | Falsy { .. }
             | NotBuffer { .. }
             | CallableValues { .. }
@@ -941,6 +994,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Objects { .. }
             | TypeofObject { .. }
             | PrimEqual { .. }
+            | PrimNoneOf { .. }
             | TypeofValue { .. }
             | Brand { .. }
             | NotUndefined { .. }

@@ -181,3 +181,13 @@ fn error_cause_round_trips_through_the_host_codec() {
         &mut cause
     ));
 }
+
+#[test]
+fn detach_refuses_an_untransferable_array_buffer() {
+    crate::gc::ensure_gc_initialized();
+    let pooled = crate::buffer::pool::alloc_view(8192, 8);
+    let ab = crate::buffer::view::backing_of(pooled as usize);
+    let bits = crate::value::js_nanbox_pointer(ab as i64).to_bits();
+    assert_eq!(perry_host_structured_detach_array_buffer_v1(bits), 2);
+    assert!(!crate::buffer::is_detached_buffer(ab));
+}

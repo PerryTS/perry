@@ -37,7 +37,11 @@ fn top12(x: f64) -> u32 {
 /// A multiply-add that the fused build computes with one rounding.
 #[inline(always)]
 fn fm<const F: bool>(a: f64, b: f64, c: f64) -> f64 {
-    if F { a.mul_add(b, c) } else { a * b + c }
+    if F {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
 }
 
 /// Returns 0 if not int, 1 if odd int, 2 if even int. The argument is the bit
@@ -111,18 +115,17 @@ fn log_inline<const F: bool>(ix: u64) -> (f64, f64) {
 
     // Note: 1/c is j/N or j/N/2 where j is an integer in [N,2N) and
     // |z/c - 1| < 1/N, so r = z/c - 1 is exactly representible.
-    let r;
     let (mut rhi, mut rlo) = (0.0, 0.0);
-    if F {
-        r = z.mul_add(invc, -1.0);
+    let r = if F {
+        z.mul_add(invc, -1.0)
     } else {
         // Split z such that rhi, rlo and rhi*rhi are exact and not subnormal.
         let zhi = asdouble(iz.wrapping_add(1u64 << 31) & (u64::MAX << 32));
         let zlo = z - zhi;
         rhi = zhi * invc - 1.0;
         rlo = zlo * invc;
-        r = rhi + rlo;
-    }
+        rhi + rlo
+    };
 
     // k*Ln2 + log(c) + r.
     let t1 = fm::<F>(kd, ln2hi, logc);
@@ -136,19 +139,15 @@ fn log_inline<const F: bool>(ix: u64) -> (f64, f64) {
     let ar3 = r * ar2;
     // k*Ln2 + log(c) + r + A[0]*r*r.
     let hi;
-    let lo3;
-    let lo4;
-    if F {
+    let (lo3, lo4) = if F {
         hi = t2 + ar2;
-        lo3 = ar.mul_add(r, -ar2);
-        lo4 = t2 - hi + ar2;
+        (ar.mul_add(r, -ar2), t2 - hi + ar2)
     } else {
         let arhi = a(0) * rhi;
         let arhi2 = rhi * arhi;
         hi = t2 + arhi2;
-        lo3 = rlo * (ar + arhi);
-        lo4 = t2 - hi + arhi2;
-    }
+        (rlo * (ar + arhi), t2 - hi + arhi2)
+    };
     // p = log1p(r) - r - A[0]*r*r.
     let q = fm::<F>(
         ar2,
@@ -193,7 +192,7 @@ fn specialcase<const F: bool>(tmp: f64, mut sbits: u64, ki: u64) -> f64 {
         let one = if y < 0.0 { -1.0 } else { 1.0 };
         let mut lo = scale - y + st;
         let hi = one + y;
-        lo = one - hi + y + lo;
+        lo += one - hi + y;
         y = (hi + lo) - one;
         // Fix the sign of 0.
         if y == 0.0 {
@@ -321,7 +320,11 @@ fn pow_impl<const F: bool>(x: f64, y: f64) -> f64 {
             }
             // Without the barrier some versions of clang hoist the 1/x2 and
             // thus division by zero exception can be signaled spuriously.
-            return if iy >> 63 != 0 { core::hint::black_box(1.0 / x2) } else { x2 };
+            return if iy >> 63 != 0 {
+                core::hint::black_box(1.0 / x2)
+            } else {
+                x2
+            };
         }
         // Here x and y are non-zero finite.
         if ix >> 63 != 0 {
@@ -343,7 +346,11 @@ fn pow_impl<const F: bool>(x: f64, y: f64) -> f64 {
             }
             if (topy & 0x7ff) < 0x3be {
                 // |y| < 2^-65, x^y ~= 1 + y*log(x).
-                return if ix > 1.0f64.to_bits() { 1.0 + y } else { 1.0 - y };
+                return if ix > 1.0f64.to_bits() {
+                    1.0 + y
+                } else {
+                    1.0 - y
+                };
             }
             return if (ix > 1.0f64.to_bits()) == (topy < 0x800) {
                 math_oflow(0)

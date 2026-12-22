@@ -173,7 +173,9 @@ pub(in crate::derive) fn native_own_free(
                 && !m.super_relink.contains(&t)
                 && !m.is_escaped(t)
                 && !m.hard.contains_key(&t)
-                && m.accessor_keys.get(&t).is_none_or(|k| !m.accessor_key_in(k, a))
+                && m.accessor_keys
+                    .get(&t)
+                    .is_none_or(|k| !m.accessor_key_in(k, a))
         }
         NativeFamily::Str | NativeFamily::Num | NativeFamily::Bool | NativeFamily::BigInt => true,
         // `__proto__` (or a computed key that may be it) stored into it.

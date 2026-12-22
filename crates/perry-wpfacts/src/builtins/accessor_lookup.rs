@@ -143,7 +143,9 @@ pub(crate) fn realm_getter_on(m: &mut Model, holder: Tok, r: Tok, a: Atom, dst: 
         return;
     }
     m.add_prim(dst, prim::ALL);
-    m.add_top(dst, |_| "result of a realm getter on another receiver".into());
+    m.add_top(dst, |_| {
+        "result of a realm getter on another receiver".into()
+    });
 }
 
 /// The getter of accessor `name` the realm declares on builtin holder
@@ -522,7 +524,8 @@ pub(crate) fn lookup_native_descriptor(
     };
     if let Some(family) = family {
         // A described family declares its members' kinds: a function member
-        // and `constructor` are data properties (B.2.2.4: the query answers
+        // and object-valued members (including `constructor`) are data
+        // properties (B.2.2.4: the query answers
         // `undefined`); `__proto__` (20.1.3.8) and a primitive member may be
         // one of the realm's own accessors. A family without a member table
         // (Box, Wrapper, Opaque) may hold any accessor.
@@ -556,7 +559,7 @@ pub(crate) fn lookup_native_descriptor(
                 realm_accessor_into(m, dst);
                 false
             }
-            Some(members::Mem::Fn | members::Mem::Ctor) => false,
+            Some(members::Mem::Fn | members::Mem::Ctor | members::Mem::NullRecord(_)) => false,
         };
         if unknown || !intrinsic_unwritten(m, family, None, a, NativeMiss::Lookup(dst, setter)) {
             m.add_top(dst, |_| "unrepresented native accessor descriptor".into());

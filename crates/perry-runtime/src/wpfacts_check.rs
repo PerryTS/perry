@@ -242,10 +242,19 @@ macro_rules! check_field {
     // carry the family descriptor word of the proven class instead, or, after
     // an out-of-order optional fill, a sibling of it (the same keys at the
     // same slots in another order).
+    //
+    // R-DEL-HOLE (FAM-SLOT) and R-WORD-UNSTABLE: a class with a literal
+    // family is admitted by the family alone, with or without the object's
+    // overflow table. The facts claim its late and deleted keys' slots for an
+    // object that stays on the family for life (a delete writes the hole, no
+    // slot moves), and a slot selector gives such a class its default arm,
+    // which tests nothing: the receiver must really be that template's
+    // object. An object that carries the class id on an ordinary record was
+    // born off the family (its delete compacts, its late keys take the next
+    // free slot) and is refused.
     let admitted = ids.iter().any(|&c| {
-        c == cid
-            || crate::object::layout_desc::word_is_class_family_layout(word, c)
-            || crate::object::layout_desc::word_is_class_family_sibling(word, c)
+        crate::object::layout_desc::word_is_on_class_family(word, c)
+            || (c == cid && !crate::object::layout_desc::class_has_literal_family(c))
     });
     if !admitted {
         field_failure!(site, key, key_name,
@@ -267,10 +276,24 @@ macro_rules! check_field {
     // Slot k is the storage of the key whose position maps to k: family
     // layouts (`layout_families::assign_slots`) permute slots against key
     // positions, so the key at position k need not live in slot k.
+    //
+    // Once an overflow orders the object, its key list is the table's, whose
+    // positions are entries, not storage slots: slot k belongs to the live
+    // entry that references it, and to no key when none does (a deleted
+    // layout key's slot holds the hole, R-DEL-HOLE). The position of an entry
+    // says nothing about the slot of a key added out of the layout's order
+    // (a computed add of a late key's name).
     let at = unsafe {
-        (0..keys.count())
-            .find(|&p| keys.storage_slot(p) == slot)
-            .map_or(crate::value::TAG_HOLE, |p| keys.get(p).bits())
+        let t = crate::object::overflow::table(addr as *const ObjectHeader);
+        if t.is_null() {
+            (0..keys.count())
+                .find(|&p| keys.storage_slot(p) == slot)
+                .map_or(crate::value::TAG_HOLE, |p| keys.get(p).bits())
+        } else {
+            (0..(*t).length)
+                .find(|&i| crate::object::overflow::fixed_slot_of(t, i) == Some(slot))
+                .map_or(crate::value::TAG_HOLE, |i| *crate::object::overflow::key_at(t, i))
+        }
     };
     let key_matches = if site.is_legacy() {
         key_value_bytes(at).as_deref() == Some(key)
@@ -650,3 +673,10 @@ mod reporting_tests;
 // Declared last, so that no line of this file moves in the default build.
 #[cfg(perry_gc_instruments)]
 pub(crate) mod family;
+
+/// VFRECV1: the proven direct method call witness. Declared after every other item.
+mod method;
+
+/// VFPROM1: a native `promise<T>` settlement checked against its payload kind.
+mod native_promise;
+pub(crate) use native_promise::native_promise_settles;

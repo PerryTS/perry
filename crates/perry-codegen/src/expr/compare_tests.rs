@@ -863,13 +863,21 @@ fn local_typeof_number_literal_is_decided_inline_for_plain_doubles() {
         calls, 1,
         "exactly one classifier call, on the slow arm:\n{ir}"
     );
-    // Honest pointers: the tag band is sign-closed, so the Number test is
-    // one mask of the sign bit and one unsigned compare against 0x7FF9<<48.
+    // R-TYPEOF-INLINE: the fast arm answers every tag inline. The top 16
+    // bits index the tag band from 0x7FF9 (one unsigned compare for the band,
+    // one bit of a constant mask per non-Number tag), with no call.
+    let fast = super::class_field_barrier_tests::block_body(&ir, "typeof.num.fast.")
+        .expect("fast arm exists");
     assert!(
-        ir.contains("and i64")
-            && ir.contains("icmp ult i64")
-            && ir.contains(", 9221401712017801216"),
-        "the tag-range test must be the single sign-closed unsigned range compare:\n{ir}"
+        !fast.contains("call "),
+        "the fast arm calls nothing:\n{fast}"
+    );
+    assert!(
+        fast.contains("sub i64 ")
+            && fast.contains(&format!(", {}", crate::nanbox::SHORT_STRING_TAG >> 48))
+            && fast.contains("icmp ult i64")
+            && fast.contains("lshr i64"),
+        "the tag band test must be one indexed bit of a constant mask:\n{fast}"
     );
     assert!(
         !ir.contains("1048576.0") && !ir.contains("0x4130000000000000"),

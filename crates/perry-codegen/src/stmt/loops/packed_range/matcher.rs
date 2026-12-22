@@ -248,6 +248,7 @@ pub(super) fn match_packed_f64_range_loop(
     // shared i32 slot the versioned copies read, and the `Update`/`LocalGet`
     // lowerings maintain it.
     if !(ctx.locals.contains_key(&counter_id) || ctx.local_slot_reps.contains_key(&counter_id))
+        || crate::expr::int64_local::is_slot(ctx, counter_id)
         || ctx.boxed_vars.contains(&counter_id)
         || !ctx.integer_locals.contains(&counter_id)
         || !loop_counter_bounds_are_safe(ctx, counter_id, update, body)

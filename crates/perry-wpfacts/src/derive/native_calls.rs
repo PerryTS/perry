@@ -11,9 +11,17 @@ pub enum IntrinsicCallee {
     No(String),
 }
 
-/// The driver's native-member offsets. NativeMember sites seed the set;
-/// namespace pairs add exact builtin callees only if no twin is unproven.
-/// An explicitly refused namespace twin removes the offset in either case.
+/// The offsets of `module`'s method calls proven to read the realm's own
+/// member: every member call standing at the offset has the `NativeMember`
+/// verdict, or (with `namespace_pairs`) names exactly the original builtin
+/// of a namespace.
+///
+/// The consumers ask by the offset alone, and one offset can hold several
+/// calls (a body inlined twice, a compiler-built call at the offset of its
+/// construct). One unproven call therefore removes the offset for all of them.
+/// A call no value reaches (`Verdict::Dead`) never runs and a call through a
+/// value (`()`) reads no member: neither has a say.
+///
 /// Dispatch certificates additionally require every named and HIR twin to
 /// satisfy their stricter route/operand proof.
 pub fn native_member_calls_of(
@@ -21,37 +29,20 @@ pub fn native_member_calls_of(
     module: usize,
     namespace_pairs: bool,
 ) -> BTreeSet<u32> {
-    let mut out: BTreeSet<u32> = pf
-        .sites
-        .iter()
-        .filter(|s| {
-            s.module as usize == module
-                && s.is_call
-                && matches!(s.verdict, crate::Verdict::NativeMember)
-        })
-        .map(|s| s.byte_offset)
-        .collect();
-    if !namespace_pairs {
-        return out;
-    }
-    let here = |s: &&crate::SiteFacts| s.module as usize == module && s.is_call;
-    let exact = |s: &crate::SiteFacts| {
-        matches!(&s.intrinsic_callee, Some(IntrinsicCallee::Exact(n))
-            if n.rsplit('.').next() == Some(s.key.as_str()))
-    };
-    let mut unproven = BTreeSet::new();
+    let mut out = BTreeSet::new();
     let mut refused = BTreeSet::new();
-    for s in pf.sites.iter().filter(here) {
-        if !exact(s) && !matches!(s.verdict, crate::Verdict::NativeMember) {
-            unproven.insert(s.byte_offset);
-            if s.intrinsic_callee.is_some() {
-                refused.insert(s.byte_offset);
-            }
-        }
-    }
-    for s in pf.sites.iter().filter(here) {
-        if exact(s) && !unproven.contains(&s.byte_offset) {
+    for s in pf.sites.iter().filter(|s| {
+        s.module as usize == module
+            && s.is_call
+            && s.key != "()"
+            && !matches!(s.verdict, crate::Verdict::Dead)
+    }) {
+        let exact = matches!(&s.intrinsic_callee, Some(IntrinsicCallee::Exact(n))
+            if n.rsplit('.').next() == Some(s.key.as_str()));
+        if matches!(s.verdict, crate::Verdict::NativeMember) || (namespace_pairs && exact) {
             out.insert(s.byte_offset);
+        } else {
+            refused.insert(s.byte_offset);
         }
     }
     out.retain(|o| !refused.contains(o));

@@ -407,8 +407,8 @@ pub extern "C" fn perry_host_structured_wrap_primitive_v1(primitive: u64) -> u64
 
 /// Transfer of an ArrayBuffer by `postMessage` (the host copied its bytes into
 /// the message): DetachArrayBuffer(buffer). 1: detached now; 0: not an
-/// ArrayBuffer or already detached; 2: it carries a detach key (not
-/// transferable, `ArrayBuffer.prototype.transfer` semantics of Wasm memory).
+/// ArrayBuffer or already detached; 2: it carries a detach key (Wasm memory)
+/// or is marked untransferable (the Buffer pool), so it is not transferable.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_structured_detach_array_buffer_v1(bits: u64) -> u32 {
     if bits & TAG_MASK != POINTER_TAG {
@@ -422,7 +422,9 @@ pub extern "C" fn perry_host_structured_detach_array_buffer_v1(bits: u64) -> u32
     {
         return 0;
     }
-    if crate::buffer::external::has_detach_key(addr) {
+    if crate::buffer::external::has_detach_key(addr)
+        || crate::buffer::is_untransferable_buffer(addr)
+    {
         return 2;
     }
     crate::buffer::detach_array_buffer(addr);

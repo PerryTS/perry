@@ -38,6 +38,8 @@ pub(crate) use static_exports::{
     js_native_export_646e73_5265736f6c766572 as dns_resolver_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
+    js_native_export_696e73706563746f722f70726f6d69736573_53657373696f6e as inspector_promises_session_export,
+    js_native_export_696e73706563746f72_53657373696f6e as inspector_session_export,
     stream_export_value,
 };
 pub(crate) mod constants;
@@ -1017,7 +1019,8 @@ pub(crate) fn normalize_native_module_alias(module_name: &str) -> &str {
         "util/types" => "util.types",
         // #6563: `@lydell/node-pty` is an API-identical fork of node-pty
         // (opencode's import); both names resolve to the one runtime pty.
-        "@lydell/node-pty" | "bun-pty" => "node-pty",
+        // `bun-pty` keeps its own name: its exit payload differs.
+        "@lydell/node-pty" => "node-pty",
         _ => module_name,
     }
 }

@@ -130,7 +130,7 @@ pub(crate) fn begin(
         .iter()
         .filter(|r| install.contains(&r.field.as_str()) || held.contains(r.field.as_str()))
         .collect();
-    let is_inert = |e: &Expr| crate::rooting::expr_is_inert_primitive(ctx, e);
+    let is_inert = |e: &Expr| crate::quiet::inert_operation(ctx, e);
     // A served read over Number elements yields a primitive (an element,
     // `undefined` past the length, or a Number default): an operator over
     // it and other inert operands runs no user code.

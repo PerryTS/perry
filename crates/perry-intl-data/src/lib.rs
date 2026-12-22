@@ -1,5 +1,5 @@
 //! Static locale tables selected by the embedding runtime.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![no_std]
 
 #[cfg(feature = "display-names")]
@@ -14,6 +14,8 @@ pub static PARENTS: &str = include_str!("../cldr/parents.txt");
 pub mod full;
 
 #[cfg(feature = "collation")]
+// Generated ICU baked data: it builds its tries and data refs with unchecked constructors.
+#[allow(unsafe_code)]
 mod search_data;
 #[cfg(feature = "collation")]
 pub use search_data::SearchBaked;

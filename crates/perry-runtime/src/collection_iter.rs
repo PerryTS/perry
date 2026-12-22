@@ -155,6 +155,39 @@ pub(crate) fn is_callable(value: f64) -> bool {
     crate::proxy_hooks::proxy_is_proxy(value) == 1
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MapInsert {
+    Value(f64),
+    Computed(f64),
+}
+
+impl MapInsert {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Value(_) => "getOrInsert",
+            Self::Computed(_) => "getOrInsertComputed",
+        }
+    }
+
+    // IsCallable runs even on a hit, after the receiver brand check.
+    pub(crate) fn validate(self, message: &'static str) {
+        if let Self::Computed(cb) = self
+            && !crate::proxy_hooks::proxy_wraps_callable(cb)
+        {
+            throw_type_error(message);
+        }
+    }
+
+    pub(crate) fn resolve(self, key: f64) -> f64 {
+        match self {
+            Self::Value(value) => value,
+            Self::Computed(cb) => unsafe {
+                crate::closure::call_value(cb, crate::closure::JsThis::UNDEFINED, &[key])
+            },
+        }
+    }
+}
+
 pub(crate) fn require_callable(value: f64, name: &str) -> f64 {
     if is_callable(value) {
         return value;
@@ -284,10 +317,7 @@ pub(crate) fn constructor_iter(value: f64) -> ConstructorIter {
         let arr_f64 = crate::array::js_for_of_to_array(value);
         return ConstructorIter::Array(arr_f64);
     }
-    if !is_iterable(value) {
-        throw_not_iterable(value);
-    }
-    let iter = crate::symbol::js_get_iterator(value);
+    let iter = crate::symbol::get_iterator_or_throw(value, throw_not_iterable);
     ConstructorIter::Iterator(iter)
 }
 
@@ -324,6 +354,43 @@ pub(crate) fn iterator_close(iter: f64) {
     });
 }
 
+/// IteratorClose with the throw completion `thrown`, then rethrow it. `iter` is
+/// the value after the call that threw: the caller reads it from its root. The
+/// iterator's `return` is user code that can collect, so the pending value is
+/// held in a root and read back after the call.
+pub(crate) fn iterator_close_and_rethrow(iter: f64, thrown: crate::exception::Caught) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let thrown = thrown.root(&scope);
+    iterator_close(iter);
+    crate::exception::rethrow_caught(thrown.caught())
+}
+
+/// The Map / WeakMap constructors' answer to a yielded value that is not an
+/// object: IteratorClose, then the TypeError that names the value.
+pub(crate) fn close_and_throw_not_entry_object(iter: Option<f64>, entry: f64) -> ! {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let entry = scope.root_nanbox_f64(entry);
+    if let Some(iter) = iter {
+        iterator_close(iter);
+    }
+    throw_not_entry_object(entry.get_nanbox_f64())
+}
+
+/// `Get(entry, "0")`, then `Get(entry, "1")`: the entry is read from its root
+/// for the second one, and the key from its own after it.
+pub(crate) fn entry_key_value(entry: crate::gc::RuntimeHandle<'_>) -> (f64, f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let get = |index: f64| {
+        crate::object::js_object_get_index_polymorphic(
+            entry.get_nanbox_f64().to_bits() as i64,
+            index,
+        )
+    };
+    let key = scope.root_nanbox_f64(get(0.0));
+    let value = get(1.0);
+    (key.get_nanbox_f64(), value)
+}
+
 /// IteratorStepValue on the record `(iter, next)`: the one step
 /// ([`crate::array::js_iterator_step`]). `next` was read once, at GetIterator
 /// ([`iterator_next_method`]). `None` when done.
@@ -333,6 +400,16 @@ pub(crate) fn iterator_next_value(iter: f64, next: f64) -> Option<f64> {
         return None;
     }
     Some(value)
+}
+
+/// One step of the array iterator over the source of an indexed
+/// ([`ConstructorIter::Array`]) walk: the element at `index`, or `None` once
+/// `index` reaches the length. The length is read again at every step, as
+/// %ArrayIteratorPrototype%.next does, so an adder that grows or shortens the
+/// source array is followed. The array is read from its root: the previous
+/// step ran user code.
+pub(crate) fn array_step_value(arr: crate::gc::RuntimeHandle<'_>, index: u32) -> Option<f64> {
+    crate::array::array_step_get(arr.get_nanbox_f64(), index)
 }
 
 /// The iterator record's `next` read: once per record, before any step.
@@ -394,3 +471,7 @@ fn value_display(value: f64) -> String {
         String::from_utf8_lossy(std::slice::from_raw_parts(data, byte_len)).into_owned()
     }
 }
+
+#[cfg(test)]
+#[path = "collection_iter_rooting_tests.rs"]
+mod rooting_tests;

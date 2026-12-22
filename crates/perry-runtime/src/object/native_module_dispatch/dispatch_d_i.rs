@@ -334,7 +334,7 @@ pub(crate) unsafe fn nm_dispatch_fs(ctx: &NmCtx, module_name: &str, method_name:
         ("fs", "readvSync") => crate::fs::js_fs_readv_sync(arg(0), arg(1), arg(2)),
         ("fs", "writevSync") => crate::fs::js_fs_writev_sync(arg(0), arg(1), arg(2)),
         ("fs", "statfsSync") => crate::fs::js_fs_statfs_sync_options(arg(0), arg(1)),
-        ("fs", "opendirSync") => crate::fs::js_fs_opendir_sync(arg(0)),
+        ("fs", "opendirSync") => crate::fs::js_fs_opendir_sync(arg(0), arg(1)),
         ("fs", "globSync") => {
             let raw = crate::fs::js_fs_glob_sync_options(arg(0), arg(1));
             f64::from_bits(JSValue::pointer(raw.to_bits() as *const u8).bits())

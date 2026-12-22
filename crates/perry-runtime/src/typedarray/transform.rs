@@ -108,92 +108,51 @@ pub extern "C" fn js_typed_array_sort_default(ta: *mut TypedArrayHeader) -> *mut
     }
 }
 
-/// Invoke a typed-array sort comparator on two raw BigInt64/BigUint64 lanes.
-/// Each lane is boxed as a fresh GC BigInt ONLY for the duration of this one
-/// call, and each box is rooted in a scope: the second box's allocation (and
-/// the comparator body itself) can trigger a GC that would otherwise sweep —
-/// or move — the first while its pointer sits in a bare Rust local.
-unsafe fn bigint_lane_compare(
-    site: crate::closure::DirectCall2,
-    comparator: *const ClosureHeader,
-    a_bits: u64,
-    b_bits: u64,
-    signed: bool,
-) -> std::cmp::Ordering {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let kind = if signed {
-        KIND_BIGINT64
-    } else {
-        KIND_BIGUINT64
-    };
-    let a_handle = scope.root_nanbox_f64(bigint::box_lane(kind, a_bits));
-    let b_handle = scope.root_nanbox_f64(bigint::box_lane(kind, b_bits));
-    let r = site.call(
-        comparator,
-        crate::closure::plain_call_receiver(),
-        a_handle.get_nanbox_f64(),
-        b_handle.get_nanbox_f64(),
-    );
-    if r < 0.0 {
-        std::cmp::Ordering::Less
-    } else if r > 0.0 {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
-    }
-}
-
-/// Comparator-sorted copy of a BigInt64/BigUint64 array's raw 64-bit lanes.
-/// The lanes live in an OWNED Rust buffer for the whole sort — no boxed
-/// BigInt pointers and no pointer into the typed-array storage
-/// are held across user code; each compare boxes its two operands lazily,
-/// mirroring the raw-lane special case the default no-comparator sort already
-/// had. The comparator closure itself is re-derived from a rooted handle per
-/// call (a comparator-triggered GC can relocate its own closure header).
-unsafe fn sorted_bigint_lanes(
-    ta: *const TypedArrayHeader,
+/// Comparator-sort the raw 64-bit lanes of a BigInt64/BigUint64 array and hand
+/// them to `apply`. Only raw lanes are held across user code: no boxed BigInt
+/// and no pointer into the typed-array storage. Each comparison boxes its two
+/// operands as fresh GC BigInts and roots them, because the second box's
+/// allocation (and the comparator body) can sweep or move the first. The
+/// comparator is re-read from its root per call; it can move too.
+unsafe fn sort_bigint_lanes(
+    ta: &crate::gc::RuntimeHandle<'_>,
     len: usize,
-    signed: bool,
+    kind: u8,
     comparator: *const ClosureHeader,
-) -> Vec<u64> {
+    apply: &mut dyn FnMut(&[u64]),
+) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cmp_handle = scope.root_raw_const_ptr(comparator);
     // #8180: one resolution for the whole sort, not one per comparison.
-    let cmp_site = crate::closure::DirectCall2::resolve(comparator);
-    let mut lanes: Vec<u64> = std::slice::from_raw_parts(data_ptr(ta) as *const u64, len).to_vec();
-    crate::cold_sort::sort_by_dyn(&mut lanes, &mut |&a, &b| {
-        cmp_handle.with_const_ptr::<ClosureHeader, _>(|cmp| {
-            bigint_lane_compare(cmp_site, cmp, a, b, signed)
-        })
-    });
-    lanes
+    let cmp = crate::array::ComparatorCall::new(comparator);
+    crate::array::sort_lanes(
+        len,
+        &mut |lanes| {
+            ta.with_const_ptr(|ta| {
+                // GC_STORE_AUDIT(POINTER_FREE): raw BigInt lanes into a private pointer-free buffer.
+                std::ptr::copy_nonoverlapping(data_ptr(ta) as *const u64, lanes.as_mut_ptr(), len)
+            })
+        },
+        &mut |a, b| {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let a = scope.root_nanbox_f64(bigint::box_lane(kind, a));
+            let b = scope.root_nanbox_f64(bigint::box_lane(kind, b));
+            cmp_handle.with_const_ptr(|comparator| {
+                cmp.less_equal_at(comparator, a.get_nanbox_f64(), b.get_nanbox_f64())
+            })
+        },
+        apply,
+    );
 }
 
-/// Numeric lanes are GC-inert. The callback can move itself, so resolve
-/// its call site once and fetch the current closure for each comparison.
-#[inline(never)]
-unsafe fn sorted_number_lanes(
-    ta: *const TypedArrayHeader,
-    len: usize,
-    comparator: *const ClosureHeader,
-) -> Vec<f64> {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let cmp_handle = scope.root_raw_const_ptr(comparator);
-    let cmp_site = crate::closure::DirectCall2::resolve(comparator);
-    let mut buf: Vec<f64> = (0..len).map(|i| load_at(ta, i)).collect();
-    buf.sort_by(|a, b| {
-        let r = cmp_handle.with_const_ptr::<ClosureHeader, _>(|cmp| {
-            cmp_site.call(cmp, crate::closure::plain_call_receiver(), *a, *b)
-        });
-        if r < 0.0 {
-            std::cmp::Ordering::Less
-        } else if r > 0.0 {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
+/// Read the first `out.len()` elements as numbers (never a BigInt kind, whose
+/// element reads allocate).
+unsafe fn load_numbers(ta: &crate::gc::RuntimeHandle<'_>, out: &mut [f64]) {
+    ta.with_const_ptr(|ta| {
+        for (i, value) in out.iter_mut().enumerate() {
+            *value = load_at(ta, i);
         }
-    });
-    buf
+    })
 }
 
 /// `ta.sort(cmp)` — in-place sort with comparator. Issue #654.
@@ -218,26 +177,30 @@ pub extern "C" fn js_typed_array_sort_with_comparator(
             return ta_clean;
         }
         let kind = crate::typedarray::element_kind(ta_clean);
-        if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
-            // Sort the raw lanes with lazy per-compare boxing; the receiver is
-            // rooted so the write-back targets its CURRENT address even when a
-            // comparator-triggered GC relocated it.
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let ta_handle = scope.root_raw_mut_ptr(ta_clean);
-            let lanes = sorted_bigint_lanes(ta_clean, len, kind == KIND_BIGINT64, comparator);
-            // Lane writes store raw bits and allocate nothing.
-            return ta_handle.with_mut_ptr::<TypedArrayHeader, _>(|ta_cur| {
-                for (i, bits) in lanes.into_iter().enumerate() {
-                    set_bigint_lane_bits(ta_cur, i as i32, bits);
-                }
-                ta_cur
-            });
-        }
+        // Rooted so that both the read and the write-back use its CURRENT
+        // address: the sort's buffers and the comparator can trigger a GC.
         let scope = crate::gc::RuntimeHandleScope::new();
         let ta_handle = scope.root_raw_mut_ptr(ta_clean);
-        let buf = sorted_number_lanes(ta_clean, len, comparator);
-        for (i, v) in buf.into_iter().enumerate() {
-            ta_handle.with_mut_ptr(|ta| js_typed_array_set(ta, i as i32, v));
+        if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
+            // Lane writes store raw bits and allocate nothing.
+            sort_bigint_lanes(&ta_handle, len, kind, comparator, &mut |lanes| {
+                ta_handle.with_mut_ptr::<TypedArrayHeader, _>(|ta_cur| {
+                    for (i, &bits) in lanes.iter().enumerate() {
+                        set_bigint_lane_bits(ta_cur, i as i32, bits);
+                    }
+                })
+            });
+        } else {
+            crate::array::sort_numbers(
+                comparator,
+                len,
+                &mut |values| load_numbers(&ta_handle, values),
+                &mut |sorted| {
+                    for (i, &v) in sorted.iter().enumerate() {
+                        ta_handle.with_mut_ptr(|ta| js_typed_array_set(ta, i as i32, v));
+                    }
+                },
+            );
         }
         ta_handle.with_mut_ptr(|ta| ta)
     }
@@ -287,23 +250,29 @@ pub extern "C" fn js_typed_array_to_sorted_with_comparator(
     unsafe {
         let kind = crate::typedarray::element_kind(ta);
         let len = crate::buffer::store::validated_length(ta as usize);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let source = scope.root_raw_const_ptr(ta);
+        // Both arms read the source before any user code and allocate the
+        // result only after all of it has run.
+        let mut out = std::ptr::null_mut();
         if kind == KIND_BIGINT64 || kind == KIND_BIGUINT64 {
-            // Copy the raw lanes out FIRST (owned buffer), sort with lazy
-            // per-compare boxing (no unrooted BigInt boxes parked across
-            // comparator calls), then allocate the result only after all
-            // user code has run.
-            let lanes = sorted_bigint_lanes(ta, len, kind == KIND_BIGINT64, comparator);
-            let out = typed_array_alloc(kind, len as u32);
-            let base = data_ptr_mut(out) as *mut u64;
-            for (i, bits) in lanes.into_iter().enumerate() {
-                *base.add(i) = bits;
-            }
-            return out;
-        }
-        let buf = sorted_number_lanes(ta, len, comparator);
-        let out = typed_array_alloc(kind, len as u32);
-        for (i, v) in buf.into_iter().enumerate() {
-            store_at(out, i, v);
+            sort_bigint_lanes(&source, len, kind, comparator, &mut |lanes| {
+                out = typed_array_alloc(kind, len as u32);
+                // GC_STORE_AUDIT(POINTER_FREE): raw BigInt lanes into a fresh typed array.
+                std::ptr::copy_nonoverlapping(lanes.as_ptr(), data_ptr_mut(out) as *mut u64, len);
+            });
+        } else {
+            crate::array::sort_numbers(
+                comparator,
+                len,
+                &mut |values| load_numbers(&source, values),
+                &mut |sorted| {
+                    out = typed_array_alloc(kind, len as u32);
+                    for (i, &v) in sorted.iter().enumerate() {
+                        store_at(out, i, v);
+                    }
+                },
+            );
         }
         out
     }

@@ -9,7 +9,11 @@ use crate::compile_module;
 /// Compile `source` with the driver's family and birth-shape prepasses, so
 /// field definitions reach the family run stores.
 fn compile(source: &str, name: &str) -> String {
-    let file = format!("{name}.ts");
+    // The parser takes a file's module/script mode from the nearest
+    // package.json, and a relative name starts that search at the cwd (the
+    // repository root declares "type": "module"; the crate directory does not).
+    // A directory no package.json reaches pins the fixture to one mode.
+    let file = format!("/nonexistent-perry-fixture-root/{name}.ts");
     let ast = perry_parser::parse_typescript(source, &file).unwrap();
     let hir = perry_hir::lower_module(&ast, name, &file).unwrap();
     let mut opts = crate::temp_root_coverage::entry_opts();

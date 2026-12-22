@@ -26,6 +26,7 @@ pub use resource_timing::{
 mod timerify;
 pub use timerify::js_perf_timerify;
 
+use crate::gc::{RootedArgs, RuntimeHandleScope};
 use crate::object::{
     js_object_alloc_with_shape, js_object_get_field, js_object_get_field_by_name,
     js_object_set_field, js_object_set_field_by_name,
@@ -581,18 +582,28 @@ fn perf_now() -> f64 {
     performance_now_ms()
 }
 
-unsafe fn option_value(options_obj: *const crate::object::ObjectHeader, key: &str) -> JSValue {
-    let key_ptr = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-    js_object_get_field_by_name(options_obj, key_ptr)
+/// The key of one option read. Its allocation can collect: the named point
+/// stands for a collection inside it, before the key exists.
+unsafe fn option_key(key: &str) -> *const StringHeader {
+    crate::gc::collection_point("perf_hooks.option_key.alloc");
+    crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32)
+}
+
+/// Option `key` of `options[0]`; undefined when that is not an object. The
+/// key's allocation can move the options object and the read can run a getter,
+/// so the object is taken from its root here, after the key, on every read.
+unsafe fn option_value(options: RootedArgs<'_>, key: &str) -> JSValue {
+    let key = option_key(key);
+    match as_object_ptr(options.at(0)) {
+        Some(object) => js_object_get_field_by_name(object, key),
+        None => JSValue::undefined(),
+    }
 }
 
 /// Read an option field that may be a non-negative timestamp or a mark-name
 /// string and resolve it to a timeline value. Returns `None` when absent.
-unsafe fn resolve_option_endpoint(
-    options_obj: *const crate::object::ObjectHeader,
-    key: &str,
-) -> Option<f64> {
-    let v = option_value(options_obj, key);
+unsafe fn resolve_option_endpoint(options: RootedArgs<'_>, key: &str) -> Option<f64> {
+    let v = option_value(options, key);
     if v.is_undefined() {
         return None;
     }
@@ -654,16 +665,16 @@ fn lookup_mark_start(name: &str) -> Option<f64> {
     })
 }
 
-unsafe fn option_number(options_obj: *const crate::object::ObjectHeader, key: &str) -> Option<f64> {
-    num_of(option_value(options_obj, key))
+unsafe fn option_number(options: RootedArgs<'_>, key: &str) -> Option<f64> {
+    num_of(option_value(options, key))
 }
 
-unsafe fn option_present(options_obj: *const crate::object::ObjectHeader, key: &str) -> bool {
-    !option_value(options_obj, key).is_undefined()
+unsafe fn option_present(options: RootedArgs<'_>, key: &str) -> bool {
+    !option_value(options, key).is_undefined()
 }
 
-unsafe fn option_detail_bits(options_obj: *const crate::object::ObjectHeader) -> u64 {
-    let v = option_value(options_obj, "detail");
+unsafe fn option_detail_bits(options: RootedArgs<'_>) -> u64 {
+    let v = option_value(options, "detail");
     if v.is_undefined() {
         JSValue::null().bits()
     } else {
@@ -713,6 +724,31 @@ fn array_ptr_from_value(v: JSValue) -> *const crate::array::ArrayHeader {
 }
 
 // ── performance.mark(name, options?) ─────────────────────────────────────────
+/// `{ startTime?, detail? }` of `performance.mark` and `new PerformanceMark`:
+/// the start time and the `detail` bits (`null` when absent).
+unsafe fn mark_options(options: RootedArgs<'_>) -> (f64, u64) {
+    let mut start_time = perf_now();
+    if as_object_ptr(options.at(0)).is_none() {
+        return (start_time, JSValue::null().bits());
+    }
+    // startTime, when present, must be a finite number (Node:
+    // ERR_INVALID_ARG_TYPE → a TypeError).
+    if option_present(options, "startTime") {
+        match option_number(options, "startTime") {
+            Some(st) => {
+                validate_user_timing_timestamp(st);
+                start_time = st;
+            }
+            None => crate::validators::throw_invalid_arg_type(
+                "startTime",
+                "of type number",
+                f64::from_bits(option_value(options, "startTime").bits()),
+            ),
+        }
+    }
+    (start_time, option_detail_bits(options))
+}
+
 /// Returns a PerformanceMark object and appends it to the timeline.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perf_mark(name_val: f64, options_val: f64) -> f64 {
@@ -721,28 +757,13 @@ pub extern "C" fn js_perf_mark(name_val: f64, options_val: f64) -> f64 {
         if crate::symbol::js_is_symbol(name_val) != 0 {
             throw_type_error("Cannot convert a Symbol value to a string");
         }
+        // The name conversion can run JS (`toString`) and collect: the
+        // options are read from their root after it.
+        let scope = RuntimeHandleScope::new();
+        let options = scope.root_args(&[options_val]);
         let name = coerce_to_string(name_val);
         reject_reserved_milestone_name(&name);
-        let mut start_time = perf_now();
-        let mut detail_bits = JSValue::null().bits();
-        if let Some(opts) = as_object_ptr(options_val) {
-            // startTime, when present, must be a finite number (Node:
-            // ERR_INVALID_ARG_TYPE → a TypeError).
-            if option_present(opts, "startTime") {
-                match option_number(opts, "startTime") {
-                    Some(st) => {
-                        validate_user_timing_timestamp(st);
-                        start_time = st;
-                    }
-                    None => crate::validators::throw_invalid_arg_type(
-                        "startTime",
-                        "of type number",
-                        f64::from_bits(option_value(opts, "startTime").bits()),
-                    ),
-                }
-            }
-            detail_bits = option_detail_bits(opts);
-        }
+        let (start_time, detail_bits) = mark_options(options);
         let entry = PerfEntry {
             name,
             entry_type: ENTRY_TYPE_MARK,
@@ -770,25 +791,12 @@ pub extern "C" fn js_perf_mark_constructor(name_val: f64, options_val: f64) -> f
         if crate::symbol::js_is_symbol(name_val) != 0 {
             throw_type_error("Cannot convert a Symbol value to a string");
         }
+        // As in `performance.mark`: the options are read from their root
+        // after the name conversion.
+        let scope = RuntimeHandleScope::new();
+        let options = scope.root_args(&[options_val]);
         let name = coerce_to_string(name_val);
-        let mut start_time = perf_now();
-        let mut detail_bits = JSValue::null().bits();
-        if let Some(opts) = as_object_ptr(options_val) {
-            if option_present(opts, "startTime") {
-                match option_number(opts, "startTime") {
-                    Some(st) => {
-                        validate_user_timing_timestamp(st);
-                        start_time = st;
-                    }
-                    None => crate::validators::throw_invalid_arg_type(
-                        "startTime",
-                        "of type number",
-                        f64::from_bits(option_value(opts, "startTime").bits()),
-                    ),
-                }
-            }
-            detail_bits = option_detail_bits(opts);
-        }
+        let (start_time, detail_bits) = mark_options(options);
         let entry = PerfEntry {
             name,
             entry_type: ENTRY_TYPE_MARK,
@@ -844,8 +852,10 @@ pub extern "C" fn js_perf_measure(name_val: f64, arg2: f64, arg3: f64) -> f64 {
         let arg2_jv = JSValue::from_bits(arg2.to_bits());
 
         let (start_time, duration);
-        if let Some(opts) = as_object_ptr(arg2) {
+        if as_object_ptr(arg2).is_some() {
             // Options form: { start?, end?, duration?, detail? }
+            let scope = RuntimeHandleScope::new();
+            let opts = scope.root_args(&[arg2]);
             let start_present = option_present(opts, "start");
             let end_present = option_present(opts, "end");
             let duration_present = option_present(opts, "duration");
@@ -1399,17 +1409,16 @@ pub extern "C" fn js_perf_observer_observe(obs_val: f64, opts: f64) -> f64 {
         let mut types: Vec<u8> = Vec::new();
         let opts_jv = JSValue::from_bits(opts.to_bits());
         // Node defaults a missing `options` to `{}`.
-        let opts_obj = if opts_jv.is_undefined() {
-            None
-        } else {
-            let Some(opts_obj) = as_object_ptr(opts) else {
-                crate::validators::throw_invalid_arg_type("options", "of type object", opts);
-            };
-            Some(opts_obj)
-        };
-        let entry_types_v =
-            opts_obj.map_or(JSValue::undefined(), |o| option_value(o, "entryTypes"));
-        let type_v = opts_obj.map_or(JSValue::undefined(), |o| option_value(o, "type"));
+        if !opts_jv.is_undefined() && as_object_ptr(opts).is_none() {
+            crate::validators::throw_invalid_arg_type("options", "of type object", opts);
+        }
+        let scope = RuntimeHandleScope::new();
+        let options = scope.root_args(&[opts]);
+        // `entryTypes` is used after the `type` read, which can collect.
+        let entry_types =
+            scope.root_args(&[f64::from_bits(option_value(options, "entryTypes").bits())]);
+        let type_v = option_value(options, "type");
+        let entry_types_v = JSValue::from_bits(entry_types.at(0).to_bits());
         let has_entry_types = !entry_types_v.is_undefined();
         let has_type = !type_v.is_undefined();
         if !has_entry_types && !has_type {
@@ -1490,7 +1499,7 @@ pub extern "C" fn js_perf_observer_observe(obs_val: f64, opts: f64) -> f64 {
         }
 
         // buffered: boolean — also deliver entries already on the timeline.
-        let b_v = opts_obj.map_or(JSValue::undefined(), |o| option_value(o, "buffered"));
+        let b_v = option_value(options, "buffered");
         let buffered = crate::value::js_is_truthy(f64::from_bits(b_v.bits())) != 0;
         OBSERVERS.with(|o| {
             if let Some(obs) = o.borrow_mut().get_mut(id) {

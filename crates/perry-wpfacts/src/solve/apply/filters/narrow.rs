@@ -113,6 +113,7 @@ impl Model {
             Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
                 | Cons::TypeofValue { .. }
                 | Cons::SameObject { .. }
         ) {
@@ -192,6 +193,9 @@ impl Model {
                 }
             }
             Cons::PrimEqual { lit, ne, dst } => self.prim_equal(n, lit, ne, dst, toks, prim),
+            Cons::PrimNoneOf { kinds, strs, dst } => {
+                self.prim_none_of(n, kinds, strs, dst, toks, prim)
+            }
             Cons::TypeofValue { dst } => self.typeof_value(dst, toks, prim),
             Cons::IntegerEqual { value, dst } => {
                 let mut out = 0;
@@ -332,6 +336,11 @@ impl Model {
                                 t != c
                             } else if test == guard::NOT_CALLABLE {
                                 !crate::builtins::surely_callable(self, t)
+                            } else if test == guard::ITER_SELF {
+                                !matches!(
+                                    self.toks[t as usize],
+                                    TokKind::Func(..) | TokKind::BuiltinFn(_) | TokKind::Bound(_)
+                                )
                             } else if matches!(test, guard::TYPEOF_OBJ | guard::NOT_TYPEOF_FN) {
                                 // R-DEAD-REGION (A): any object but a sure
                                 // function may give "object". A Proxy's
@@ -713,7 +722,7 @@ fn ee_cell_on() -> bool {
 
 impl Model {
     /// Rule R-PRIM-EQ: IsStrictlyEqual (ECMA-262 7.2.15) of each value of
-    /// `n` and the literal `lit` (`prim_lit`), `!==` (13.11.1) its
+    /// `n` and the literal `lit` (`PrimLit`), `!==` (13.11.1) its
     /// negation. A value of another type than the literal gives `false`
     /// (7.2.15 step 1), so does every object (a function, a Proxy, a class
     /// instance: never a primitive); `undefined`, `null`, `true` and
@@ -722,78 +731,179 @@ impl Model {
     /// are (7.2.12 step 3): a String constant decides, a solver String
     /// entry (prefix, suffix, infix, exclusion, span) is unequal always and
     /// equal when the literal's text is one of its Strings, any String
-    /// both. ⊤ and a marker alone may be anything: both. A marker beside
+    /// both. Rule R-PRIM-EQ-SYM, `lit` a well-known Symbol: two Symbols
+    /// are equal exactly when they are the same Symbol value (7.2.12
+    /// SameValueNonNumber, last step: "x is y"), and each well-known Symbol is one
+    /// value (6.1.5.1), so a Symbol whose identity atom (`Node::syms`) is
+    /// the literal's is equal, one with another identity atom (another
+    /// well-known Symbol, a `Symbol.for` key, a `Symbol()` site) is not,
+    /// and a Symbol of unknown identity gives both. ⊤ and a marker alone
+    /// may be anything: both. A marker beside
     /// values waits for them (`beside_guard`). Monotone: each value adds
-    /// its own Booleans, and nothing is taken back when more arrive.
+    /// its own Booleans, and nothing is taken back when more arrive
+    /// (`syms` only grows).
     pub(in crate::solve::apply) fn prim_equal(
         &mut self,
         n: NodeId,
-        lit: u32,
+        lit: PrimLit,
         ne: bool,
         dst: NodeId,
         toks: Tokens<'_>,
         prim: u16,
     ) {
-        use crate::model::prim_lit;
         let mut out = 0u16;
-        for &t in toks {
-            if self.beside_values(t) {
-                continue;
-            }
-            out |= if t == TOP || self.is_marker(t) {
-                prim::BOOL
-            } else {
-                prim::FALSE
-            };
-        }
-        let k_lit = match lit {
-            prim_lit::UNDEF => prim::UNDEF,
-            prim_lit::NULL => prim::NULL,
-            prim_lit::TRUE => prim::TRUE,
-            prim_lit::FALSE => prim::FALSE,
-            _ => prim::STR,
-        };
-        let kinds = prim & prim::ALL;
-        if kinds & !k_lit != 0 {
-            out |= prim::FALSE;
-        }
-        // The decline sentinel of a settled resume is no language value:
-        // nothing says what a compare with it gives.
-        if prim & prim::DECLINED != 0 {
-            out |= prim::BOOL;
-        }
-        if kinds & k_lit != 0 {
-            if k_lit != prim::STR {
-                out |= prim::TRUE;
-            } else {
-                let s = self.nodes[n as usize].strs;
-                if crate::model::strs_unrestricted(s) || s == crate::model::STRS_NONE {
-                    out |= prim::BOOL;
-                } else {
-                    let a = lit - prim_lit::STR0;
-                    for &x in self.str_atoms(s) {
-                        out |= if x == a {
-                            prim::TRUE
-                        } else if self.atom_is_mark(x) && self.entry_may_be(x, a) {
-                            prim::BOOL
-                        } else {
-                            prim::FALSE
-                        };
-                    }
-                }
-                // Negative control (`PERRY_FACTS_SABOTAGE=primeq`): a String
-                // literal is never equal, a wrong claim the dead-site trap
-                // of a verify-facts build must stop on.
-                if self.prim_eq_sabotage {
-                    out = (out & !prim::TRUE) | prim::FALSE;
-                }
-            }
+        self.prim_vals(n, toks, prim, &mut |v| out |= self.prim_val_equal(v, lit));
+        // Negative control (`PERRY_FACTS_SABOTAGE=primeq`): a String
+        // literal is never equal, a wrong claim the dead-site trap
+        // of a verify-facts build must stop on. `primeqsym`: the same
+        // for a well-known Symbol literal.
+        if (self.prim_eq_sabotage && matches!(lit, PrimLit::Str(_)) && prim & prim::STR != 0)
+            || (self.prim_eq_sym_sabotage
+                && matches!(lit, PrimLit::Sym(_))
+                && prim & prim::SYMBOL != 0)
+        {
+            out = (out & !prim::TRUE) | prim::FALSE;
         }
         if ne && out != 0 && out != prim::BOOL {
             out ^= prim::BOOL;
         }
         if out != 0 {
             self.add_prim(dst, out);
+        }
+    }
+
+    /// The values of node `n` as IsStrictlyEqual (ECMA-262 7.2.15) tells
+    /// them apart from a String, Boolean, `null`, `undefined` or
+    /// well-known Symbol literal, one call of `f` per value (`PrimVal`).
+    /// A marker beside values waits for them (`beside_guard`) and is no
+    /// value here.
+    fn prim_vals(&self, n: NodeId, toks: Tokens<'_>, prim: u16, f: &mut dyn FnMut(PrimVal)) {
+        for &t in toks.iter() {
+            if self.beside_values(t) {
+                continue;
+            }
+            f(if t == TOP || self.is_marker(t) {
+                PrimVal::Any
+            } else {
+                PrimVal::Object
+            });
+        }
+        // The decline sentinel of a settled resume is no language value:
+        // nothing says what a compare with it gives.
+        if prim & prim::DECLINED != 0 {
+            f(PrimVal::Any);
+        }
+        let kinds = prim & prim::ALL;
+        for k in [
+            prim::NUM,
+            prim::TRUE,
+            prim::FALSE,
+            prim::NULL,
+            prim::UNDEF,
+            prim::BIGINT,
+        ] {
+            if kinds & k != 0 {
+                f(PrimVal::Kind(k));
+            }
+        }
+        if kinds & prim::SYMBOL != 0 {
+            // Rule SYM-ID: the identity atoms of the node's Symbols, or
+            // no finite set (a Symbol of unknown identity).
+            let s = self.nodes[n as usize].syms;
+            if s < crate::model::STRS_SET0 {
+                f(PrimVal::AnySym);
+            } else {
+                for &x in self.str_atoms(s) {
+                    f(PrimVal::Sym(x));
+                }
+            }
+        }
+        if kinds & prim::STR != 0 {
+            let s = self.nodes[n as usize].strs;
+            if crate::model::strs_unrestricted(s) || s == crate::model::STRS_NONE {
+                f(PrimVal::AnyStr);
+            } else {
+                for &x in self.str_atoms(s) {
+                    f(PrimVal::Str(x));
+                }
+            }
+        }
+    }
+
+    /// The Booleans `v === lit` may give (`prim` bits `TRUE`, `FALSE`),
+    /// the one per-value test of rules R-PRIM-EQ, R-PRIM-EQ-SYM and
+    /// R-SWITCH-TOTAL.
+    fn prim_val_equal(&self, v: PrimVal, lit: PrimLit) -> u16 {
+        // The `prim` bit of a literal that is the one value of its kind.
+        let k_lit = match lit {
+            PrimLit::Undef => prim::UNDEF,
+            PrimLit::Null => prim::NULL,
+            PrimLit::True => prim::TRUE,
+            PrimLit::False => prim::FALSE,
+            PrimLit::Str(_) | PrimLit::Sym(_) => 0,
+        };
+        match (v, lit) {
+            (PrimVal::Any, _) => prim::BOOL,
+            (PrimVal::Object, _) => prim::FALSE,
+            (PrimVal::Kind(k), _) if k == k_lit => prim::TRUE,
+            (PrimVal::Kind(_), _) => prim::FALSE,
+            (PrimVal::AnyStr, PrimLit::Str(_)) => prim::BOOL,
+            (PrimVal::Str(x), PrimLit::Str(a)) => {
+                if x == a {
+                    prim::TRUE
+                } else if self.atom_is_mark(x) && self.entry_may_be(x, a) {
+                    prim::BOOL
+                } else {
+                    prim::FALSE
+                }
+            }
+            (PrimVal::AnyStr | PrimVal::Str(_), _) => prim::FALSE,
+            (PrimVal::AnySym, PrimLit::Sym(_)) => prim::BOOL,
+            // One identity atom: the literal's Symbol, or another one.
+            (PrimVal::Sym(x), PrimLit::Sym(a)) if x == a => prim::TRUE,
+            (PrimVal::AnySym | PrimVal::Sym(_), _) => prim::FALSE,
+        }
+    }
+
+    /// Rule R-SWITCH-TOTAL (`Cons::PrimNoneOf`): `dst` gains `undefined`
+    /// when a value of `n` may be strictly equal to none of the case
+    /// literals (`kinds`, `strs`): for every literal, `v === lit` may be
+    /// `false` (`prim_val_equal`). So the gate opens for ⊤, a marker, an
+    /// object, a kind no case literal has, any String and a String constant
+    /// that is no case literal; a constant that is one of them, and the
+    /// one value of a kind a case names, keep it shut. Monotone: a value
+    /// can only open it, and nothing is taken back.
+    pub(in crate::solve::apply) fn prim_none_of(
+        &mut self,
+        n: NodeId,
+        kinds: u16,
+        strs: crate::model::StrSet,
+        dst: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
+        // Negative control (`PERRY_FACTS_SABOTAGE=switchtotal`): the gate
+        // never opens, so a body whose discriminant matches no case is
+        // said never to return `undefined`: a wrong claim the fact check
+        // of a verify-facts build must stop on.
+        if self.switch_total_sabotage {
+            return;
+        }
+        let no = |v: PrimVal, lit: PrimLit| self.prim_val_equal(v, lit) & prim::FALSE != 0;
+        let mut open = false;
+        self.prim_vals(n, toks, prim, &mut |v| {
+            open |= [
+                (prim::UNDEF, PrimLit::Undef),
+                (prim::NULL, PrimLit::Null),
+                (prim::TRUE, PrimLit::True),
+                (prim::FALSE, PrimLit::False),
+            ]
+            .into_iter()
+            .all(|(k, lit)| kinds & k == 0 || no(v, lit))
+                && self.str_atoms(strs).iter().all(|&a| no(v, PrimLit::Str(a)));
+        });
+        if open {
+            self.add_prim(dst, prim::UNDEF);
         }
     }
 
@@ -909,4 +1019,26 @@ impl Model {
         let set = self.str_set(&atoms);
         self.add_s(dst, &[], prim::STR, set);
     }
+}
+
+/// One value of a node for a strict compare with a String, Boolean, `null`,
+/// `undefined` or well-known Symbol literal (`Model::prim_vals`).
+#[derive(Clone, Copy)]
+enum PrimVal {
+    /// ⊤, a marker alone or the decline sentinel: anything.
+    Any,
+    /// An object.
+    Object,
+    /// The values of one primitive kind but String and Symbol (one `prim`
+    /// bit).
+    Kind(u16),
+    /// Any String.
+    AnyStr,
+    /// One entry of a finite String set: a constant or a solver entry.
+    Str(crate::model::Atom),
+    /// A Symbol of unknown identity.
+    AnySym,
+    /// The Symbols of one identity atom (`Node::syms`): one well-known
+    /// Symbol, one `Symbol.for` key, or the Symbols of one `Symbol()` site.
+    Sym(crate::model::Atom),
 }

@@ -501,7 +501,7 @@ pub(in crate::stmt) fn enter_only_if_leaf(
 /// Helpers the module defines itself, so the archive's gc-effects table does
 /// not name them: integer arithmetic over raw words, with at most a runtime
 /// leaf (`js_number_mod`) behind it.
-const MODULE_LEAVES: [&str; 2] = [
+pub(super) const MODULE_LEAVES: [&str; 2] = [
     crate::codegen::numeric_remainder::CHECKED_NUMBER_REMAINDER,
     "perry_array_index_normalize_i32",
 ];

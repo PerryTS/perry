@@ -138,3 +138,36 @@ fn a_table_grown_by_append_during_a_mark_logs_and_keeps_every_entry() {
 fn an_old_owner_table_grown_during_a_mark_keeps_every_entry() {
     unsafe { grow_during_mark(true, grow_by_append) }
 }
+
+/// A delete tombstones its entry: the key and value words it drops are the
+/// only words through which a marking cycle may hold them, so both are logged
+/// before the overwrite.
+#[test]
+fn a_delete_during_a_mark_logs_the_dropped_key_and_value() {
+    unsafe {
+        let _guard = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        register_runtime_handle_root_scanner_for_tests();
+        clear_marks();
+        js_shadow_slot_set(
+            0,
+            ptr_bits(crate::object::js_object_alloc_plain(0) as usize),
+        );
+        let mut texts = Vec::new();
+        fill_to_capacity(&mut texts);
+        let k = crate::JSValue::string_ptr(key(0) as *mut _).bits();
+        let value = values_of_owner(1)[0];
+        let t = overflow::table(owner());
+        assert!(overflow::find(t, k).is_some(), "the entry is overflow-only");
+        {
+            let valid = build_valid_pointer_set();
+            let _barrier = IncrementalMarkBarrierTestGuard::new(&valid);
+            assert_eq!(overflow::delete_present_key_bits(owner(), k), Some(true));
+            let logged = crate::gc::barrier::satb::satb_logged_for_tests();
+            assert!(logged.contains(&value), "the dropped value is logged");
+            assert!(logged.contains(&k), "the dropped key is logged");
+        }
+        clear_marks();
+        js_shadow_slot_set(0, 0);
+    }
+}

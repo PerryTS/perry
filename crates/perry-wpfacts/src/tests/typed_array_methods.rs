@@ -287,3 +287,28 @@ fn absent_key_written_past_buffer_prototype_is_read() {
         false,
     );
 }
+/// The base64/hex methods only `Uint8Array.prototype` holds: they read their
+/// options (each a [[Get]], so a getter runs) and keep no argument. Before,
+/// the call counted as one of an absent key: nothing ran.
+#[test]
+fn codec_methods_read_their_options() {
+    for v in ["a", "Buffer.from(\"abc\")"] {
+        for (call, getter) in [
+            ("toBase64(X)", "alphabet"),
+            ("toBase64(X)", "omitPadding"),
+            ("setFromBase64(\"AQID\", X)", "alphabet"),
+            ("setFromBase64(\"AQID\", X)", "lastChunkHandling"),
+        ] {
+            let by_name = format!("const v: any = {v}; v.{call};");
+            check(&by_name.replace('X', "o"), true);
+            let leak =
+                format!("{{ get {getter}() {{ o.marker = \"s\"; external(o); return \"\"; }} }}");
+            check(&by_name.replace('X', &leak), false);
+            let (m, args) = call.split_once('(').expect("a call");
+            let by_value = format!(
+                "const v: any = {v}; const P: any = Uint8Array.prototype; P.{m}.call(v, {args};"
+            );
+            check(&by_value.replace('X', &leak), false);
+        }
+    }
+}

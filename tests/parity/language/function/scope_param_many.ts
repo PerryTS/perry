@@ -1,0 +1,112 @@
+// R-SCOPE-PARAM: more captured-and-written parameters than a small scope group
+// holds: all 40 join the body's group next to its two locals.
+type O = { k: number };
+function churn(n: number) { let k: unknown[] = []; for (let i = 0; i < n; i++) k = [k.length, { i }]; return k.length; }
+function wide(p0: O, p1: O, p2: O, p3: O, p4: O, p5: O, p6: O, p7: O, p8: O, p9: O, p10: O, p11: O, p12: O, p13: O, p14: O, p15: O, p16: O, p17: O, p18: O, p19: O, p20: O, p21: O, p22: O, p23: O, p24: O, p25: O, p26: O, p27: O, p28: O, p29: O, p30: O, p31: O, p32: O, p33: O, p34: O, p35: O, p36: O, p37: O, p38: O, p39: O) {
+  let turns = 0;
+  let last = -1;
+  const rot = () => {
+    turns++;
+    const t = p0;
+    p0 = p1;
+    p1 = p2;
+    p2 = p3;
+    p3 = p4;
+    p4 = p5;
+    p5 = p6;
+    p6 = p7;
+    p7 = p8;
+    p8 = p9;
+    p9 = p10;
+    p10 = p11;
+    p11 = p12;
+    p12 = p13;
+    p13 = p14;
+    p14 = p15;
+    p15 = p16;
+    p16 = p17;
+    p17 = p18;
+    p18 = p19;
+    p19 = p20;
+    p20 = p21;
+    p21 = p22;
+    p22 = p23;
+    p23 = p24;
+    p24 = p25;
+    p25 = p26;
+    p26 = p27;
+    p27 = p28;
+    p28 = p29;
+    p29 = p30;
+    p30 = p31;
+    p31 = p32;
+    p32 = p33;
+    p33 = p34;
+    p34 = p35;
+    p35 = p36;
+    p36 = p37;
+    p37 = p38;
+    p38 = p39;
+    p39 = t;
+    last = p0.k;
+  };
+  const bump = (i: number) => {
+    turns++;
+    switch (i) {
+      case 0: p0 = { k: p0.k + 1000 }; break;
+      case 1: p1 = { k: p1.k + 1000 }; break;
+      case 2: p2 = { k: p2.k + 1000 }; break;
+      case 3: p3 = { k: p3.k + 1000 }; break;
+      case 4: p4 = { k: p4.k + 1000 }; break;
+      case 5: p5 = { k: p5.k + 1000 }; break;
+      case 6: p6 = { k: p6.k + 1000 }; break;
+      case 7: p7 = { k: p7.k + 1000 }; break;
+      case 8: p8 = { k: p8.k + 1000 }; break;
+      case 9: p9 = { k: p9.k + 1000 }; break;
+      case 10: p10 = { k: p10.k + 1000 }; break;
+      case 11: p11 = { k: p11.k + 1000 }; break;
+      case 12: p12 = { k: p12.k + 1000 }; break;
+      case 13: p13 = { k: p13.k + 1000 }; break;
+      case 14: p14 = { k: p14.k + 1000 }; break;
+      case 15: p15 = { k: p15.k + 1000 }; break;
+      case 16: p16 = { k: p16.k + 1000 }; break;
+      case 17: p17 = { k: p17.k + 1000 }; break;
+      case 18: p18 = { k: p18.k + 1000 }; break;
+      case 19: p19 = { k: p19.k + 1000 }; break;
+      case 20: p20 = { k: p20.k + 1000 }; break;
+      case 21: p21 = { k: p21.k + 1000 }; break;
+      case 22: p22 = { k: p22.k + 1000 }; break;
+      case 23: p23 = { k: p23.k + 1000 }; break;
+      case 24: p24 = { k: p24.k + 1000 }; break;
+      case 25: p25 = { k: p25.k + 1000 }; break;
+      case 26: p26 = { k: p26.k + 1000 }; break;
+      case 27: p27 = { k: p27.k + 1000 }; break;
+      case 28: p28 = { k: p28.k + 1000 }; break;
+      case 29: p29 = { k: p29.k + 1000 }; break;
+      case 30: p30 = { k: p30.k + 1000 }; break;
+      case 31: p31 = { k: p31.k + 1000 }; break;
+      case 32: p32 = { k: p32.k + 1000 }; break;
+      case 33: p33 = { k: p33.k + 1000 }; break;
+      case 34: p34 = { k: p34.k + 1000 }; break;
+      case 35: p35 = { k: p35.k + 1000 }; break;
+      case 36: p36 = { k: p36.k + 1000 }; break;
+      case 37: p37 = { k: p37.k + 1000 }; break;
+      case 38: p38 = { k: p38.k + 1000 }; break;
+      case 39: p39 = { k: p39.k + 1000 }; break;
+    }
+  };
+  const sum = () => p0.k * 1 + p1.k * 2 + p2.k * 3 + p3.k * 4 + p4.k * 5 + p5.k * 6 + p6.k * 7 + p7.k * 8 + p8.k * 9 + p9.k * 10 + p10.k * 11 + p11.k * 12 + p12.k * 13 + p13.k * 14 + p14.k * 15 + p15.k * 16 + p16.k * 17 + p17.k * 18 + p18.k * 19 + p19.k * 20 + p20.k * 21 + p21.k * 22 + p22.k * 23 + p23.k * 24 + p24.k * 25 + p25.k * 26 + p26.k * 27 + p27.k * 28 + p28.k * 29 + p29.k * 30 + p30.k * 31 + p31.k * 32 + p32.k * 33 + p33.k * 34 + p34.k * 35 + p35.k * 36 + p36.k * 37 + p37.k * 38 + p38.k * 39 + p39.k * 40;
+  const names = () => [p0.k, p1.k, p2.k, p3.k, p4.k, p5.k, p6.k, p7.k, p8.k, p9.k, p10.k, p11.k, p12.k, p13.k, p14.k, p15.k, p16.k, p17.k, p18.k, p19.k, p20.k, p21.k, p22.k, p23.k, p24.k, p25.k, p26.k, p27.k, p28.k, p29.k, p30.k, p31.k, p32.k, p33.k, p34.k, p35.k, p36.k, p37.k, p38.k, p39.k].join(",");
+  return { rot, bump, sum, names, state: () => turns + "/" + last };
+}
+const args: O[] = [];
+for (let i = 0; i < 40; i++) args.push({ k: i });
+const w = wide(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], args[11], args[12], args[13], args[14], args[15], args[16], args[17], args[18], args[19], args[20], args[21], args[22], args[23], args[24], args[25], args[26], args[27], args[28], args[29], args[30], args[31], args[32], args[33], args[34], args[35], args[36], args[37], args[38], args[39]);
+console.log(w.sum(), w.names());
+for (let i = 0; i < 7; i++) { w.rot(); churn(1500); }
+w.bump(0); w.bump(39); w.bump(17);
+churn(5000);
+console.log(w.sum(), w.names(), w.state());
+const v = wide(args[39], args[38], args[37], args[36], args[35], args[34], args[33], args[32], args[31], args[30], args[29], args[28], args[27], args[26], args[25], args[24], args[23], args[22], args[21], args[20], args[19], args[18], args[17], args[16], args[15], args[14], args[13], args[12], args[11], args[10], args[9], args[8], args[7], args[6], args[5], args[4], args[3], args[2], args[1], args[0]);
+v.rot(); v.bump(3);
+console.log(v.sum(), v.state(), w.sum(), args.map((a) => a.k).join("").length);

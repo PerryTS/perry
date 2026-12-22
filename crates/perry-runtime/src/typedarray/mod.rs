@@ -13,6 +13,7 @@ pub(crate) mod bigint;
 mod format;
 pub(crate) mod species;
 pub use format::format_typed_array;
+pub(crate) use format::format_typed_array_at_depth;
 
 mod access;
 mod construct;
@@ -26,6 +27,10 @@ mod iterate;
 #[cfg(test)]
 mod resolved_read_tests;
 pub(crate) use crate::byte_cell_support::shared_access;
+/// `new TypedArray(array)`: an Array source is copied element by element
+/// (`construct.rs`, the Array arm ahead of the iterator probes).
+#[cfg(test)]
+mod construct_array_source_tests;
 #[cfg(test)]
 mod fill_tests;
 mod slice_ops;
@@ -62,14 +67,14 @@ pub use slice_ops::{
     js_typed_array_fill, js_typed_array_join, js_typed_array_join_value, js_typed_array_reverse,
     js_typed_array_slice, js_typed_array_subarray,
 };
+#[cfg(feature = "native-host-objects")]
+pub(crate) use transform::typed_array_default_number_cmp;
 pub use transform::{
     js_typed_array_find_last, js_typed_array_find_last_index, js_typed_array_sort_default,
     js_typed_array_sort_with_comparator, js_typed_array_to_reversed,
     js_typed_array_to_sorted_default, js_typed_array_to_sorted_with_comparator,
     js_typed_array_with, typed_array_to_array,
 };
-#[cfg(feature = "native-host-objects")]
-pub(crate) use transform::typed_array_default_number_cmp;
 pub(crate) use transform::{typed_array_find_last_index_this, typed_array_find_last_this};
 
 // Element kind tags. Match the order used by HIR/codegen.

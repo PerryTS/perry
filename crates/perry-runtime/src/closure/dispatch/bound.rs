@@ -430,10 +430,7 @@ unsafe fn call_bound_target(target: f64, receiver: f64, args: &[f64]) -> f64 {
         // another address-band check nor a second live-header validation.
         if let Some(info) = (*closure).info.as_ref() {
             let captures = (*closure).capture_count;
-            if captures & CAPTURES_THIS_FLAG == 0
-                || captures & NO_THIS_REBIND_FLAG != 0
-                || info.flags & FN_ARROW != 0
-            {
+            if captures & CAPTURES_THIS_FLAG == 0 || captures & NO_THIS_REBIND_FLAG != 0 {
                 // Class constructors and no-op builtin adapters need their
                 // existing value-call semantics; callable bodies do not.
                 if crate::closure::has_direct_call_body(info)
@@ -589,16 +586,16 @@ pub(crate) fn callee_boxes_primitive_this(target: f64) -> bool {
 ///
 /// Clone the target with its `this` slot rebound to `this_arg` so an explicit
 /// receiver is honored. Returns `target` UNCHANGED for:
-///   - arrow functions (lexical `this` — they must ignore an explicit receiver,
-///     yet still carry `CAPTURES_THIS_FLAG`, so they are excluded explicitly);
+///   - arrow functions (lexical `this`: they must ignore an explicit receiver,
+///     and are born without `CAPTURES_THIS_FLAG`);
 ///   - non-`captures_this` functions (they already read the `this` parameter);
 ///   - bound functions and non-closure values
 ///     (`clone_closure_rebind_this` no-ops on these — it only rewrites a
 ///     `CAPTURES_THIS` slot).
 /// Does [`rebind_explicit_this`] ALLOCATE for this target?
 ///
-/// Only the clone does, and it happens for one shape: a non-arrow closure that
-/// captures `this` in a reserved slot and may be re-bound. Everything else —
+/// Only the clone does, and it happens for one shape: a closure that carries
+/// `CAPTURES_THIS_FLAG` (never an arrow) and may be re-bound. Everything else —
 /// a plain function, an arrow, a bound function, a non-closure value — comes
 /// back unchanged, allocation-free. A caller that has GC values in Rust locals
 /// can therefore skip rooting them entirely for the common callee, and pay for
@@ -624,13 +621,7 @@ pub(crate) fn rebind_explicit_this_allocates(target: f64, this_arg: f64) -> bool
     if raw_count & CAPTURES_THIS_FLAG == 0 || raw_count & NO_THIS_REBIND_FLAG != 0 {
         return false;
     }
-    // Most explicit-this callees do not capture a receiver. Their capture
-    // word already proves that no clone can be needed; only a capturing
-    // body needs the arrow fact. The header was validated above, so read its
-    // static info directly rather than validating the same closure again.
-    if unsafe { (*info).flags } & crate::codegen_abi::FN_ARROW != 0 {
-        return false;
-    }
+    unsafe { crate::closure::debug_assert_flagged_is_no_arrow(header) };
     let count = crate::closure::real_capture_count(raw_count) as usize;
     count > 0
         && crate::closure::js_closure_get_capture_bits(header, (count - 1) as u32)
@@ -648,15 +639,9 @@ pub(crate) fn rebind_explicit_this(target: f64, this_arg: f64) -> f64 {
     let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
     // Reject the native-handle band BEFORE probing the pointer:
     // Fetch/http/axios/fastify ids (`0x40000+`) are NaN-boxed with POINTER_TAG
-    // but are not heap pointers — `closure_is_arrow` (and the downstream
-    // `clone_closure_rebind_this`) would dereference one and SIGSEGV (#4740).
+    // but are not heap pointers; `clone_closure_rebind_this` would
+    // dereference one and SIGSEGV (#4740).
     if crate::value::addr_class::is_handle_band(ptr) {
-        return target;
-    }
-    // Arrows capture lexical `this`; an explicit receiver must not override it.
-    // (They carry CAPTURES_THIS_FLAG, so `clone_closure_rebind_this` alone would
-    // wrongly rewrite their lexical-this slot.)
-    if crate::closure::closure_is_arrow(ptr as *const ClosureHeader) {
         return target;
     }
     f64::from_bits(crate::closure::clone_closure_rebind_this(bits, this_arg))
@@ -1269,8 +1254,9 @@ mod rebind_predicate_tests {
             ),
             ("concise method with a reserved `this`", method, true),
             (
+                // As codegen births it: the slot without the flag.
                 "arrow with a captured this",
-                closure_value(arrow_body, CAPTURES_THIS_FLAG | 1),
+                closure_value(arrow_body, 1),
                 false,
             ),
             (

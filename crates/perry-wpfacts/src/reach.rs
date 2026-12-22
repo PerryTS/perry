@@ -292,7 +292,6 @@ impl Model {
                     site: id,
                     region: thrown,
                     fwd_of: None,
-                    top_recv: false,
                 },
             );
             match callee {
@@ -311,8 +310,10 @@ impl Model {
 
     /// `json_reviver_values`: the templates in `fresh` now met a delete,
     /// defineProperty or `with`, or escaped (`note_inst`); a reviver whose
-    /// parse made one of them is also given the any-key read of the parse
-    /// objects, once.
+    /// parse made one of them is also given the string-key read of the parse
+    /// objects, once. InternalizeJSONProperty visits only string keys,
+    /// including the decimal indices of arrays. A deleted key cannot
+    /// expose an inherited symbol such as Array.prototype[Symbol.unscopables].
     pub(crate) fn json_reviver_flush(&mut self, fresh: &[TmplId]) {
         if fresh.is_empty() || self.json_reviver_own.is_empty() {
             return;
@@ -321,7 +322,7 @@ impl Model {
         while i < self.json_reviver_own.len() {
             if self.json_reviver_own[i].0.iter().any(|t| fresh.contains(t)) {
                 let (_, parsed, own) = self.json_reviver_own.swap_remove(i);
-                let key = Key::any();
+                let key = Key::Any(self.any_string_shape());
                 self.cons(
                     parsed,
                     Cons::Load {
@@ -449,7 +450,7 @@ impl Gen<'_> {
     /// delete, defineProperty or `with` reaches one of those templates, or
     /// it escapes to unknown code (`note_inst`), a [[Get]] may read the
     /// chain (`delete this.toString` before the walk reaches `toString`)
-    /// or run a getter: the any-key read is added
+    /// or run a getter: the string-key read is added
     /// (`Model::json_reviver_flush`, monotone). `None`: the rule is off.
     pub(crate) fn json_reviver_values(&mut self, parsed: NodeId, born: usize) -> Option<NodeId> {
         if !self.m.reach_json_replacer {
@@ -468,7 +469,7 @@ impl Gen<'_> {
             .iter()
             .any(|t| self.m.inst_lose.contains(t) || self.m.inst_escaped.contains(t));
         if lost {
-            let key = Key::any();
+            let key = Key::Any(self.m.any_string_shape());
             self.m.cons(
                 parsed,
                 Cons::Load {

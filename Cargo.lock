@@ -3990,9 +3990,9 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "llvm-sys"
-version = "221.1.2"
+version = "231.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e94aa5b03c11c1ba1815bb79083ac0a3490b7b20cd7e2654502c0c39987ff14"
+checksum = "334503245091f9d3c476ff9728561e5d50f08e1086432a73b79cb1cc2c5cf5fc"
 dependencies = [
  "anyhow",
  "cc",
@@ -5165,6 +5165,7 @@ dependencies = [
  "perry-abi",
  "perry-dispatch",
  "perry-hir",
+ "perry-parser",
 ]
 
 [[package]]
@@ -5173,6 +5174,7 @@ version = "0.5.1663"
 dependencies = [
  "anyhow",
  "perry-hir",
+ "serde_json",
 ]
 
 [[package]]
@@ -5753,6 +5755,7 @@ dependencies = [
  "poly1305",
  "proptest",
  "rand 0.10.5",
+ "ripemd",
  "rsa",
  "rusqlite",
  "rustls",
@@ -5795,7 +5798,10 @@ dependencies = [
 name = "perry-tls-session"
 version = "0.5.1663"
 dependencies = [
+ "ring",
+ "rustls-webpki",
  "turnloop-tls",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -6848,6 +6854,15 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "ripemd"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd4211456b4172d7e44261920c25acf07367c4f04bb5f5d54fc21b090d9b159"
+dependencies = [
+ "digest 0.11.3",
 ]
 
 [[package]]

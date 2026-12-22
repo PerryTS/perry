@@ -339,7 +339,6 @@ fn leaf_box_and_closure_helpers_are_in_the_checker_authority() {
         "js_i32_box_alloc",
         "js_bool_box_alloc",
         "js_box_set_bits",
-        "js_box_set_bits_trusted_no_barrier",
         "js_i32_box_set",
         "js_bool_box_set",
         "js_i32_box_get",

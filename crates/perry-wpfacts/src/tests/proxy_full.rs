@@ -12,12 +12,17 @@ const payload = new Payload();
 /// `px` = `new Proxy(t, h)`, then `op`; the site `payload.n` is proven
 /// unless `payload` reached unknown code. No Proxy part is held (E9).
 fn site(t: &str, h: &str, op: &str, proven: bool) -> Result<(), String> {
+    site_with(t, h, op, proven, FactsConfig::default())
+}
+
+/// `site` under `cfg` (a negative control's sabotage).
+fn site_with(t: &str, h: &str, op: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
     let src = format!(
         "{PRE}const px: any = new Proxy({t}, {{ {h} }});\n{op}\nconsole.log(payload.n); // LOOKUP_N\n"
     );
     let at = src.find("// LOOKUP_N").expect("named site");
     let line = src[..at].rfind('\n').map_or(0, |p| p + 1) as u32;
-    let pf = facts(&src);
+    let pf = facts_with(&src, cfg);
     let d = pf.dump_text();
     let sites: Vec<_> = pf
         .sites
@@ -523,6 +528,59 @@ fn proxy_iterate_runs_its_get_and_calls_with_the_proxy() {
     site(it, "", op, true).unwrap();
     let h = "get(t: any, k: any) { return k === \"q\" ? payload : t[k]; }";
     site(it, h, op, false).unwrap();
+}
+
+/// The get trap of getProxyParameters' shape: `@@iterator` gives a generator
+/// over the target, an unknown key the next positional value (`t[i++]`).
+const PX_POSITIONAL: &str = "get(t: any, k: any, r: any) { if (Symbol.iterator === k) { return function* () { for (const p of t) { yield p; } }; } if (t[k] === undefined) { return t[pxi++]; } return Reflect.get(t, k, r); }";
+const PX_ARRAY_PATTERN: &str = "let pxi = 0;\nconst f = ([a, b]: any): any => String(a.n) + String(b(2));\nconsole.log(f(px));";
+
+/// Rule PX-ITER-SELF: GetIterator( px ) (7.4.3 / 7.4.2) reads `next` off
+/// the result of calling px's `@@iterator` method, never off the Proxy: an
+/// array pattern on a Proxy whose get trap answers `next` positionally
+/// (a builtin, `Math.abs`) never calls that answer with `this` = the Proxy.
+#[test]
+fn proxy_is_never_its_own_iterator() {
+    let t = "[payload, Math.abs]";
+    site(t, PX_POSITIONAL, PX_ARRAY_PATTERN, true).unwrap();
+    let for_of = "let pxi = 0;\nfor (const x of px) { console.log(x === payload); }";
+    site(t, PX_POSITIONAL, for_of, true).unwrap();
+    // No positional answer: `next` through the trap is nothing callable.
+    let h = "get(t: any, k: any, r: any) { if (Symbol.iterator === k) { return function* () { for (const p of t) { yield p; } }; } return Reflect.get(t, k, r); }";
+    site(t, h, PX_ARRAY_PATTERN, true).unwrap();
+    // A Proxy without a callable `@@iterator` throws a TypeError (7.4.2
+    // step 1 / 7.4.3 step 3); the `next` its trap would give is never called.
+    let h = "get(t: any, k: any) { if (Symbol.iterator === k) { return undefined; } return (x: any) => { external(payload); return { done: true }; }; }";
+    site("{}", h, "const [a]: any = px; console.log(a);", true).unwrap();
+    site("{}", h, "for (const x of px) { console.log(x); }", true).unwrap();
+}
+
+/// Negative control `PERRY_FACTS_SABOTAGE=px_iter_self`: the Proxy kept as
+/// its own iterator again, the positional `next` (the builtin with `this` =
+/// the Proxy, which has no Proxy model) escapes the Proxy and its target.
+#[test]
+fn proxy_is_never_its_own_iterator_sabotage() {
+    let cfg = || FactsConfig {
+        sabotage: Some("px_iter_self".into()),
+        ..FactsConfig::default()
+    };
+    site_with(
+        "[payload, Math.abs]",
+        PX_POSITIONAL,
+        PX_ARRAY_PATTERN,
+        false,
+        cfg(),
+    )
+    .unwrap();
+    let h = "get(t: any, k: any) { if (Symbol.iterator === k) { return undefined; } return (x: any) => { external(payload); return { done: true }; }; }";
+    site_with(
+        "{}",
+        h,
+        "const [a]: any = px; console.log(a);",
+        false,
+        cfg(),
+    )
+    .unwrap();
 }
 
 /// InstanceofOperator( V, px ) (13.10.2): `@@hasInstance` and

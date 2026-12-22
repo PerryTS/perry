@@ -196,7 +196,14 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
     // exclusion (a block walk) is owed only once the gross figure is at the base.
     let base = next_arena_trigger_base();
     if crate::arena::arena_total_bytes() >= base && crate::arena::copying_capacity_bytes() >= base {
-        return (Some(BudgetedGcTrigger::ArenaBytes), true, RETIRED);
+        if base_arena_arm_can_act() {
+            return (Some(BudgetedGcTrigger::ArenaBytes), true, RETIRED);
+        }
+        // #9839: whole-arena growth over a quiet nursery is old-generation
+        // growth, which the old-reclaim arms above pace. Re-baseline instead of
+        // running a minor that frees nothing; without it the arm stays due and
+        // re-fires once per block.
+        rebaseline_arena_trigger_above_total();
     }
     let young = young_scavenge_cap_probe();
     if young.due {
@@ -214,4 +221,20 @@ pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool,
         true,
         TriggerWatermark::after_nothing_due(next_malloc_trigger, young.reading),
     )
+}
+
+/// Can the collection the base arena arm schedules act on what it measured?
+/// A minor acts on the young generation, so it needs one block of young
+/// occupancy; the pacing escalation turns that minor into a full, which acts
+/// on everything. With generational collection off every minor is a full.
+fn base_arena_arm_can_act() -> bool {
+    !gen_gc_enabled()
+        || crate::arena::copying_from_space_in_use_bytes() >= crate::arena::BLOCK_SIZE
+        || super::major_pacing::arena_growth_full_escalation_due_inner()
+}
+
+fn rebaseline_arena_trigger_above_total() {
+    let next = crate::arena::arena_total_bytes().saturating_add(gc_trigger_headroom_floor_bytes());
+    GC_NEXT_TRIGGER_BYTES.with(|c| c.set(next));
+    GC_TRIGGER_ARMED.with(|a| a.set(true));
 }

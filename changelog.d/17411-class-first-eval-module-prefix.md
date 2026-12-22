@@ -1,0 +1,1 @@
+The first-evaluation word of a class that may be evaluated more than once now carries the module symbol prefix (`perry_class_first_eval.<prefix>__<template>`). Two split modules declaring a class with the same name no longer export the same symbol, which failed ELF/COFF links with `multiple definition` (minified bundles) and could fold the two words into one on Mach-O.

@@ -61,8 +61,13 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
+use crate::expr::byte_cell::Owners;
 use crate::expr::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+
+/// The offset of a BigInt's first limb (`BigIntHeader::limbs[0]`, after the
+/// limb count word); every BigInt holds it inline.
+const BIGINT_LIMB0: u32 = 8;
 
 /// The DataView view brand (`GC_TYPE_BUFFER_DATA_VIEW`, without the view bit).
 pub(crate) const DATA_VIEW_BRAND: u8 = crate::runtime_abi::GC_TYPE_BUFFER_DATA_VIEW;
@@ -96,17 +101,31 @@ fn classify_data_view_accessor(method: &str) -> Option<(bool, i32)> {
     Some((is_set, kind_code))
 }
 
-/// The byte width of an inline kind; `None` for the kinds that stay on the
-/// runtime entry (BigInt64/BigUint64 box a BigInt or need ToBigInt; Float16
-/// rounds through the runtime's binary16 helpers).
+/// The byte width of an inline kind; `None` for Float16, which rounds
+/// through the runtime's binary16 helpers. BigInt64/BigUint64 are inline
+/// unless [`bigint_inline`] is off: a get boxes the loaded word into a new
+/// BigInt, a set of a BigInt value stores its low 64 bits.
 fn inline_width(kind_code: i32) -> Option<u32> {
     match kind_code {
         0 | 1 => Some(1),
         2 | 3 => Some(2),
         4..=6 => Some(4),
         7 => Some(8),
+        8 | 9 if bigint_inline() => Some(8),
         _ => None,
     }
+}
+
+/// `PERRY_DV_BIGINT=0` keeps `get/setBigInt64` and `get/setBigUint64` on the
+/// runtime entry.
+fn bigint_inline() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_DV_BIGINT").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
 }
 
 fn lane_type(width: u32) -> crate::types::LlvmType {
@@ -138,6 +157,44 @@ enum Admission {
     Proven,
 }
 
+/// R-DV-LANE: `PERRY_DV_LANE=0` (`off`, `false`) restores the lowering
+/// without the lane note and without the ToInt32 operand leaf.
+pub(crate) fn lane_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_DV_LANE").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// R-DV-LANE: `e` is `dv.getInt8/Uint8/Int16/Uint16/Int32/Uint32(..)` at a
+/// facts-proven site ([`Admission::Proven`]: every receiver is a DataView
+/// birth and the member is the intrinsic). Such a call returns an integer
+/// Number of the element type's range or throws (ECMA-262 25.3.1.5
+/// GetViewValue step 13, 25.1.3.17 RawBytesToNumeric), whichever lowering
+/// takes it: ToNumeric of it is the identity and its ToInt32 (7.1.6) is its
+/// low 32 bits. `Some(bits)`: the value `v` satisfies `|v| < 2^bits`.
+pub(crate) fn int_read_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    if !lane_enabled() {
+        return None;
+    }
+    let Expr::Call { callee, .. } = e else {
+        return None;
+    };
+    let Expr::PropertyGet { property, .. } = callee.as_ref() else {
+        return None;
+    };
+    let (false, kind_code @ 0..=5) = classify_data_view_accessor(property)? else {
+        return None;
+    };
+    if !crate::builtin_proto::native_member_proven(ctx, callee) {
+        return None;
+    }
+    inline_width(kind_code).map(|bytes| bytes * 8)
+}
+
 /// Does the receiver's declared type name `DataView` (alone, or beside
 /// `null` / `undefined`)? Only a selector: the cell test decides.
 pub(crate) fn declared_data_view(ctx: &FnCtx<'_>, object: &Expr) -> bool {
@@ -163,6 +220,62 @@ pub(crate) fn declared_data_view(ctx: &FnCtx<'_>, object: &Expr) -> bool {
         }
     }
     named
+}
+
+/// An accessor call of a DataView binding with a static byte order, of a
+/// Number kind with an inline lane.
+pub(crate) struct ViewAccess<'a> {
+    pub receiver: u32,
+    pub offset: &'a Expr,
+    /// The stored value; `None` for a get.
+    pub value: Option<&'a Expr>,
+    /// The element-kind code (0 Int8 to 7 Float64).
+    pub kind: i32,
+    /// The bytes the access touches.
+    pub width: u32,
+    pub little: bool,
+    callee: &'a Expr,
+}
+
+impl ViewAccess<'_> {
+    /// The facts or the declared type name the receiver a DataView. A
+    /// selector, as for the inline arm: the live cell decides.
+    pub(crate) fn selected(&self, ctx: &FnCtx<'_>) -> bool {
+        declared_data_view(ctx, &Expr::LocalGet(self.receiver))
+            || crate::builtin_proto::native_member_proven(ctx, self.callee)
+    }
+}
+
+/// `e` as a [`ViewAccess`], from its shape alone.
+pub(crate) fn view_access(e: &Expr) -> Option<ViewAccess<'_>> {
+    let Expr::Call { callee, args, .. } = e else {
+        return None;
+    };
+    let Expr::PropertyGet {
+        object, property, ..
+    } = callee.as_ref()
+    else {
+        return None;
+    };
+    let Expr::LocalGet(receiver) = object.as_ref() else {
+        return None;
+    };
+    let (is_set, kind @ 0..=7) = classify_data_view_accessor(property)? else {
+        return None;
+    };
+    let order = if is_set { 2 } else { 1 };
+    if args.len() < order || args.len() > order + 1 {
+        return None;
+    }
+    Some(ViewAccess {
+        receiver: *receiver,
+        offset: &args[0],
+        value: is_set.then(|| &args[1]),
+        kind,
+        width: inline_width(kind)?,
+        little: static_little(args, order)?,
+        callee,
+    })
 }
 
 /// Try to lower `object.<property>(args)` as a DataView accessor call.
@@ -219,6 +332,7 @@ pub(super) fn try_emit_data_view_accessor(
                 object,
                 &recv,
                 &[DATA_VIEW_BRAND],
+                Owners::Unshared,
             );
             emit_inline(
                 ctx,
@@ -255,10 +369,9 @@ pub(super) fn try_emit_data_view_accessor(
 /// logical-not operators over such operands when both are proven Numbers (no
 /// ToPrimitive, no BigInt mix). Converting the value (ToIndex, ToBoolean,
 /// ToNumber) is GetViewValue's / SetViewValue's work after the receiver test.
-fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+pub(crate) fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     use perry_hir::{BinaryOp, UnaryOp};
-    let numeric =
-        |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
+    let numeric = |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
     match e {
         Expr::Undefined
         | Expr::Null
@@ -331,7 +444,15 @@ fn emit_nullish_receiver_throw(
         .block()
         .bitcast_i64_to_double(crate::nanbox::TAG_UNDEFINED_I64);
     let operands = vec![undef; argc];
-    emit_direct_call(ctx, recv, &operands, is_set, kind_code, argc, call_byte_offset);
+    emit_direct_call(
+        ctx,
+        recv,
+        &operands,
+        is_set,
+        kind_code,
+        argc,
+        call_byte_offset,
+    );
     ctx.block().unreachable();
     ctx.current_block = cont;
 }
@@ -419,14 +540,26 @@ fn emit_inline(
     let blk = ctx.block();
     // Step 3: an exact integer offset in [0, 2^31) with offset + width <= length.
     let key = &lowered[0];
-    let converted = blk.fptosi(DOUBLE, key, I32);
-    // Out of range or NaN, `fptosi` is poison; frozen, it is some i32 that
-    // cannot convert back to the key, so the round trip rejects it.
-    let index = blk.freeze(I32, &converted);
-    let back = blk.sitofp(I32, &index, DOUBLE);
-    let exact = blk.fcmp("oeq", &back, key);
-    let non_negative = blk.icmp_sge(I32, &index, "0");
-    let index = blk.zext(I32, &index, I64);
+    let (exact, non_negative, index) = match blk.exact_double_source(key) {
+        // The key is `sitofp` of an exact i64 (an integer chain, an
+        // i64-slot local): an offset iff `0 <= k < 2^31`, one unsigned
+        // compare, and no conversion back.
+        Some(k) => {
+            let in_range = blk.icmp_ult(I64, &k, "2147483648");
+            (String::from("true"), in_range, k)
+        }
+        None => {
+            let converted = blk.fptosi(DOUBLE, key, I32);
+            // Out of range or NaN, `fptosi` is poison; frozen, it is some
+            // i32 that cannot convert back to the key, so the round trip
+            // rejects it.
+            let index = blk.freeze(I32, &converted);
+            let back = blk.sitofp(I32, &index, DOUBLE);
+            let exact = blk.fcmp("oeq", &back, key);
+            let non_negative = blk.icmp_sge(I32, &index, "0");
+            (exact, non_negative, blk.zext(I32, &index, I64))
+        }
+    };
     let end = blk.add(I64, &index, &width.to_string());
     let len = blk.zext(I32, &cell.len, I64);
     let in_bounds = blk.icmp_ule(I64, &end, &len);
@@ -448,10 +581,18 @@ fn emit_inline(
             Some(is_true)
         }
     };
-    // Step 5: a plain Number value.
+    // Step 5: a plain Number value, or a BigInt for the BigInt kinds (their
+    // ToBigInt is the value itself, with no side effect).
     if is_set {
         let bits = blk.bitcast_double_to_i64(&lowered[1]);
-        let number = if kind_code <= 5 {
+        let number = if kind_code >= 8 {
+            let tag = blk.and(
+                I64,
+                &bits,
+                &crate::nanbox::i64_literal(crate::nanbox::TAG_MASK),
+            );
+            blk.icmp_eq(I64, &tag, crate::nanbox::BIGINT_TAG_I64)
+        } else if kind_code <= 5 {
             // |v| < 2^63 (biased exponent below 1086): a finite Number whose
             // ToIntN is the low bits of `fptosi i64`. NaN, infinities, huge
             // values and every NaN-boxed value have a larger exponent field.
@@ -503,6 +644,15 @@ fn emit_inline(
                 r
             }
             7 => blk.bitcast_double_to_i64(value),
+            // The BigInt's low 64 bits in two's complement, its first limb:
+            // ToBigInt64 / ToBigUint64 of it share that bit pattern.
+            8 | 9 => {
+                let bits = blk.bitcast_double_to_i64(value);
+                let raw = blk.and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+                let limb = blk.add(I64, &raw, &BIGINT_LIMB0.to_string());
+                let limb = blk.inttoptr(I64, &limb);
+                blk.load(I64, &limb)
+            }
             _ => {
                 // In range (checked above): truncation, then the low bits,
                 // is ToIntN / ToUintN.
@@ -530,6 +680,15 @@ fn emit_inline(
                 let f = blk.bitcast_i32_to_float(&lane);
                 let f = blk.fpext(F32, &f, DOUBLE);
                 crate::expr::nanbox_inline::canonicalize_lane_f64(blk, &f)
+            }
+            8 | 9 => {
+                let birth = if kind_code == 8 {
+                    "js_bigint_from_i64"
+                } else {
+                    "js_bigint_from_u64"
+                };
+                let big = blk.call(I64, birth, &[(I64, &lane)]);
+                crate::expr::nanbox_inline::nanbox_bigint_inline(blk, &big)
             }
             _ => {
                 let f = blk.bitcast_i64_to_double(&lane);
@@ -560,9 +719,16 @@ fn emit_inline(
         // the element type's range (GetViewValue, RawBytesToNumeric) or
         // throws: its i32 bits are exact (`fptoui` for Uint32). Frozen, a
         // conversion can never be poison. The merged lane converts to a Number
-        // once, so a ToInt32 / ToUint32 consumer (`Math.imul`, `|`, `&`, `^`,
-        // the shifts, an Int32Array store) reads the integer bits directly:
-        // `fptosi (uitofp i32 x)` folds to `x`.
+        // once.
+        //
+        // R-DV-LANE: that Number is exactly the lane's integer, and the
+        // function says so (`note_exact_double`, INTSUM1's record: an i64
+        // with |v| < 2^53 defined beside its double). A ToInt32 / ToUint32
+        // consumer (`Math.imul`, `|`, `&`, `^`, the shifts, an integer
+        // typed-array store or key) in any later block then takes the
+        // integer: `toint32_wrap` is `trunc` of it, the lane itself. Without
+        // the record the consumer ran the complete inline ToInt32 on the
+        // double (LLVM folds `fptosi (uitofp x)`, not the guarded tower).
         let blk = ctx.block();
         let converted = if kind_code == 5 {
             blk.fptoui(DOUBLE, &slow_value, I32)
@@ -575,10 +741,27 @@ fn emit_inline(
         ctx.current_block = done;
         let blk = ctx.block();
         let merged = blk.phi(I32, &[(&fast, &fast_end), (&slow_lane, &slow_end)]);
-        return match kind_code {
-            1 | 3 | 5 => blk.uitofp(I32, &merged, DOUBLE),
-            _ => blk.sitofp(I32, &merged, DOUBLE),
+        let unsigned = matches!(kind_code, 1 | 3 | 5);
+        if !lane_enabled() {
+            return if unsigned {
+                blk.uitofp(I32, &merged, DOUBLE)
+            } else {
+                blk.sitofp(I32, &merged, DOUBLE)
+            };
+        }
+        let (wide, number) = if unsigned {
+            (
+                blk.zext(I32, &merged, I64),
+                blk.uitofp(I32, &merged, DOUBLE),
+            )
+        } else {
+            (
+                blk.sext(I32, &merged, I64),
+                blk.sitofp(I32, &merged, DOUBLE),
+            )
         };
+        blk.note_exact_double(&number, &wide);
+        return number;
     }
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
@@ -616,6 +799,7 @@ pub(crate) fn admit_cell(
             let len = ctx.block().load(I32, &param.length_slot);
             let owner = ctx.block().load(I64, &param.owner_raw_slot);
             let cell = crate::expr::byte_cell::Access {
+                shared: "false".to_string(),
                 raw,
                 word: String::new(),
                 owner,
@@ -625,7 +809,15 @@ pub(crate) fn admit_cell(
             (cell, true)
         }
         None => (
-            crate::expr::byte_cell::resolve(ctx, recv, &[DATA_VIEW_BRAND], slow_l),
+            // A DataView access is unaligned and may be byte-swapped: no single
+            // LLVM atomic expresses it, so shared storage keeps the runtime arm.
+            crate::expr::byte_cell::resolve(
+                ctx,
+                recv,
+                &[DATA_VIEW_BRAND],
+                Owners::Unshared,
+                slow_l,
+            ),
             false,
         ),
     };

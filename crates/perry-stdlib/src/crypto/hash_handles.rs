@@ -85,6 +85,7 @@ pub(super) fn update_hash_state(state: &mut HashState, bytes: &[u8]) {
         HashState::Shake128(x) => shake::Update::update(x, bytes),
         HashState::Shake256(x) => shake::Update::update(x, bytes),
         HashState::Md5(x) => Md5Digest::update(x, bytes),
+        HashState::Ripemd160(x) => Md5Digest::update(x, bytes),
     }
 }
 
@@ -112,6 +113,7 @@ fn finalize_hash_state(
             out
         }
         HashState::Md5(x) => x.finalize().to_vec(),
+        HashState::Ripemd160(x) => x.finalize().to_vec(),
     })
 }
 
@@ -124,6 +126,7 @@ pub(super) fn update_hmac_state(state: &mut HmacState, bytes: &[u8]) {
         HmacState::Sha2Wide(x) => x.update(bytes),
         HmacState::Sha512_256(x) => Mac::update(x, bytes),
         HmacState::Md5(x) => Mac::update(x, bytes),
+        HmacState::Ripemd160(x) => Mac::update(x, bytes),
     }
 }
 
@@ -136,6 +139,7 @@ fn finalize_hmac_state(state: Option<HmacState>) -> Vec<u8> {
         Some(HmacState::Sha2Wide(x)) => x.sign().as_ref().to_vec(),
         Some(HmacState::Sha512_256(x)) => x.finalize().into_bytes().to_vec(),
         Some(HmacState::Md5(x)) => x.finalize().into_bytes().to_vec(),
+        Some(HmacState::Ripemd160(x)) => x.finalize().into_bytes().to_vec(),
         None => Vec::new(),
     }
 }
@@ -156,6 +160,7 @@ pub enum HashState {
     Shake128(Shake128),
     Shake256(Shake256),
     Md5(Md5),
+    Ripemd160(ripemd::Ripemd160),
 }
 
 /// The digest state `createHash(alg, options)` starts from, shared by the
@@ -171,19 +176,23 @@ pub(super) unsafe fn new_hash_state_or_throw(
         .unwrap_or("")
         .to_ascii_lowercase();
     let state = match alg.as_str() {
-        "sha1" | "sha-1" => HashState::Sha1(Sha1::new()),
-        "sha224" | "sha-224" => HashState::Sha224(Sha224::new()),
-        "sha256" | "sha-256" => HashState::Sha256(Sha256::new()),
-        "sha384" | "sha-384" => HashState::Sha2Wide(super::wide_digest::Context::new(
-            super::wide_digest::Algorithm::Sha384,
-        )),
-        "sha512" | "sha-512" => HashState::Sha2Wide(super::wide_digest::Context::new(
-            super::wide_digest::Algorithm::Sha512,
-        )),
+        "sha1" | "sha-1" | "rsa-sha1" => HashState::Sha1(Sha1::new()),
+        "sha224" | "sha-224" | "rsa-sha224" => HashState::Sha224(Sha224::new()),
+        "sha256" | "sha-256" | "rsa-sha256" => HashState::Sha256(Sha256::new()),
+        "sha384" | "sha-384" | "rsa-sha384" => HashState::Sha2Wide(
+            super::wide_digest::Context::new(super::wide_digest::Algorithm::Sha384),
+        ),
+        "sha512" | "sha-512" | "rsa-sha512" => HashState::Sha2Wide(
+            super::wide_digest::Context::new(super::wide_digest::Algorithm::Sha512),
+        ),
         "sha512-256" | "sha512_256" | "sha-512-256" => HashState::Sha512_256(Sha512_256::new()),
         "shake128" | "shake-128" => HashState::Shake128(Shake128::default()),
         "shake256" | "shake-256" => HashState::Shake256(Shake256::default()),
-        "md5" => HashState::Md5(Md5::new()),
+        "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
+        "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
+        "ripemd160" | "ripemd-160" | "rmd160" | "rsa-ripemd160" => {
+            HashState::Ripemd160(ripemd::Ripemd160::new())
+        }
         _ => throw_plain_error("Digest method not supported"),
     };
     let output_len = object_field_bits(options_bits.to_bits(), b"outputLength")
@@ -250,6 +259,7 @@ pub enum HmacState {
     Sha2Wide(super::wide_digest::HmacContext),
     Sha512_256(hmac::Hmac<Sha512_256>),
     Md5(hmac::Hmac<Md5>),
+    Ripemd160(hmac::Hmac<ripemd::Ripemd160>),
 }
 
 /// The MAC state `createHmac(alg, key)` starts from, shared by the handle
@@ -278,36 +288,40 @@ unsafe fn new_hmac_state(alg_ptr: i64, key_ptr: i64) -> Option<HmacState> {
         .to_ascii_lowercase();
     let key = secret_bytes_from_ptr(key_ptr);
     let state = match alg.as_str() {
-        "sha1" | "sha-1" => match hmac::Hmac::<Sha1>::new_from_slice(&key) {
+        "sha1" | "sha-1" | "rsa-sha1" => match hmac::Hmac::<Sha1>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha1(m),
             Err(_) => return None,
         },
-        "sha224" | "sha-224" => match hmac::Hmac::<Sha224>::new_from_slice(&key) {
+        "sha224" | "sha-224" | "rsa-sha224" => match hmac::Hmac::<Sha224>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha224(m),
             Err(_) => return None,
         },
-        "sha256" | "sha-256" => match hmac::Hmac::<Sha256>::new_from_slice(&key) {
+        "sha256" | "sha-256" | "rsa-sha256" => match hmac::Hmac::<Sha256>::new_from_slice(&key) {
             Ok(m) => HmacState::Sha256(m),
             Err(_) => return None,
         },
-        "sha384" | "sha-384" => HmacState::Sha2Wide(super::wide_digest::HmacContext::new(
-            super::wide_digest::Algorithm::Sha384,
-            &key,
-        )),
-        "sha512" | "sha-512" => HmacState::Sha2Wide(super::wide_digest::HmacContext::new(
-            super::wide_digest::Algorithm::Sha512,
-            &key,
-        )),
+        "sha384" | "sha-384" | "rsa-sha384" => HmacState::Sha2Wide(
+            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha384, &key),
+        ),
+        "sha512" | "sha-512" | "rsa-sha512" => HmacState::Sha2Wide(
+            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha512, &key),
+        ),
         "sha512-256" | "sha512_256" | "sha-512-256" => {
             match hmac::Hmac::<Sha512_256>::new_from_slice(&key) {
                 Ok(m) => HmacState::Sha512_256(m),
                 Err(_) => return None,
             }
         }
-        "md5" => match hmac::Hmac::<Md5>::new_from_slice(&key) {
+        "md5" | "rsa-md5" => match hmac::Hmac::<Md5>::new_from_slice(&key) {
             Ok(m) => HmacState::Md5(m),
             Err(_) => return None,
         },
+        "ripemd160" | "ripemd-160" | "rmd160" | "rsa-ripemd160" => {
+            match hmac::Hmac::<ripemd::Ripemd160>::new_from_slice(&key) {
+                Ok(m) => HmacState::Ripemd160(m),
+                Err(_) => return None,
+            }
+        }
         _ => return None,
     };
     Some(state)
@@ -359,6 +373,9 @@ impl HashPayload {
 /// finalize it.
 pub struct HmacPayload {
     state: Option<HmacState>,
+    // The native state is consumed before push, but a reentrant update
+    // sees the JS finalized flag only after push returns.
+    finalized: bool,
     stream_out: Vec<u8>,
 }
 
@@ -416,18 +433,27 @@ macro_rules! builtin {
 // options.outputLength and keeps the options as `_options`. None of them
 // calls program code beyond that conversion or keeps an argument elsewhere.
 fn install_hash_prototype(proto: &mut PayloadPrototype) {
-    // node's own names on Hash.prototype: copy, update, digest; the stream
-    // methods are Transform's, inherited through LazyTransform.
-    proto.method("copy", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.copy", effects = { reads(field(arg(0), outputLength)); coerce(field(arg(0), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(0)})) })] export crate::crypto::hash_handles::hash_copy_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
-    proto.method("update", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hash_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2);
-    proto.method("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hash_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
+    proto.data("copy", native_payload::ordinary_function("copy", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.copy", effects = { reads(field(arg(0), outputLength)); coerce(field(arg(0), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(0)})) })] export crate::crypto::hash_handles::hash_copy_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    proto.data("_transform", native_payload::ordinary_function("_transform", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype._transform")] export crate::crypto::hash_handles::digest_transform, 3; with_declared(3), with_flags(perry_runtime::closure::FN_BUILTIN)), 3), true, true, true);
+    proto.data("_flush", native_payload::ordinary_function("_flush", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype._flush")] export crate::crypto::hash_handles::digest_flush, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    proto.data("update", native_payload::ordinary_function("update", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hash_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2), true, true, true);
+    proto.data("digest", native_payload::ordinary_function("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hash_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
 }
 
 // R-TOP-HOLDS: Hmac's `update` and `digest` are Hash's (a finalized Hmac
 // digests to an empty string or Buffer instead of throwing).
 fn install_hmac_prototype(proto: &mut PayloadPrototype) {
-    proto.method("update", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hmac_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2);
-    proto.method("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hmac_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
+    proto.data("update", native_payload::ordinary_function("update", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hmac_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2), true, true, true);
+    proto.data("digest", native_payload::ordinary_function("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hmac_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    proto.data("_flush", native_payload::ordinary_function("_flush", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype._flush")] export crate::crypto::hash_handles::hmac_flush, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1), true, true, true);
+    let hash = native_payload::prototype_value(&HASH_FAMILY);
+    proto.data(
+        "_transform",
+        digest_member(hash, "_transform"),
+        true,
+        true,
+        true,
+    );
 }
 
 fn install_mac_prototype(proto: &mut PayloadPrototype) {
@@ -520,6 +546,7 @@ pub unsafe extern "C" fn js_crypto_create_hmac(alg_ptr: i64, key_ptr: i64) -> f6
         &HMAC_FAMILY,
         HmacPayload {
             state: Some(state),
+            finalized: false,
             stream_out: Vec::new(),
         },
         UNDEFINED,
@@ -533,8 +560,10 @@ unsafe fn feed(this: f64, kind: DigestKind, bytes: &[u8]) -> bool {
             Ok(p) => {
                 if let Some(state) = p.state.as_mut() {
                     update_hash_state(state, bytes);
+                    true
+                } else {
+                    false
                 }
-                true
             }
             Err(_) => false,
         },
@@ -542,8 +571,10 @@ unsafe fn feed(this: f64, kind: DigestKind, bytes: &[u8]) -> bool {
             Ok(p) => {
                 if let Some(state) = p.state.as_mut() {
                     update_hmac_state(state, bytes);
+                    true
+                } else {
+                    false
                 }
-                true
             }
             Err(_) => false,
         },
@@ -574,6 +605,7 @@ unsafe fn finish(this: f64, kind: DigestKind, option_len: Option<usize>) -> Opti
         }
         DigestKind::Hmac => {
             let p = native_payload::payload_mut::<HmacPayload>(this, &HMAC_FAMILY).ok()?;
+            p.finalized = true;
             Some(finalize_hmac_state(p.state.take()))
         }
         DigestKind::Mac => {
@@ -591,7 +623,7 @@ fn payload_state(this: f64, kind: DigestKind) -> Result<(), PayloadMiss> {
             DigestKind::Hash => native_payload::payload_mut::<HashPayload>(this, &HASH_FAMILY)
                 .and_then(|p| (!p.finalized).then_some(()).ok_or(PayloadMiss::Closed)),
             DigestKind::Hmac => native_payload::payload_mut::<HmacPayload>(this, &HMAC_FAMILY)
-                .and_then(|p| p.state.as_ref().map(|_| ()).ok_or(PayloadMiss::Closed)),
+                .and_then(|p| (!p.finalized).then_some(()).ok_or(PayloadMiss::Closed)),
             DigestKind::Mac => native_payload::payload_mut::<MacPayload>(this, &MAC_FAMILY)
                 .and_then(|p| p.context.as_ref().map(|_| ()).ok_or(PayloadMiss::Closed)),
         }
@@ -626,20 +658,14 @@ fn digest_update(this: f64, kind: DigestKind, data: f64, enc: f64) -> f64 {
     }
     let args = [data, enc];
     unsafe { validate_update_encoding(data, enc) };
-    // A Hash whose stream ended is finalized natively but not by `digest()`:
-    // node's native update fails.
-    if matches!(kind, DigestKind::Hash)
-        && unsafe { native_payload::payload_mut::<HashPayload>(this, &HASH_FAMILY) }
-            .is_ok_and(|p| p.state.is_none())
-    {
+    // A stream can consume the native state before JS marks it finalized.
+    let ok = unsafe { with_hash_update_bytes(passed_args(&args), |bytes| feed(this, kind, bytes)) };
+    if !ok {
         perry_runtime::fs::validate::throw_error_with_code(
             "Hash update failed",
             "ERR_CRYPTO_HASH_UPDATE_FAILED",
         );
     }
-    // Validation and string decoding precede the payload borrow. Feeding a
-    // digest is native work only, so byte inputs stay in a B1 no-GC scope.
-    unsafe { with_hash_update_bytes(passed_args(&args), |bytes| feed(this, kind, bytes)) };
     this
 }
 
@@ -766,6 +792,109 @@ use perry_runtime::native_payload::{
     StepIn, StepOut, StepStatus, StepTiming, StreamHooks, StreamKind, StreamOp, StreamPayload,
 };
 
+fn digest_member(owner: f64, name: &str) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(owner);
+    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    perry_runtime::object::js_object_get_field_by_name_f64(
+        perry_runtime::value::js_nanbox_get_pointer(owner.get_nanbox_f64()) as *const _,
+        key,
+    )
+}
+
+// A direct call (including super) completes the supplied callback. Only
+// write/end own the stream's pending write and finish bookkeeping.
+extern "C" fn digest_transform(
+    _: *const ClosureHeader,
+    this: JsThis,
+    chunk: f64,
+    encoding: f64,
+    callback: f64,
+) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(this.as_f64());
+    let callback = scope.root_nanbox_f64(callback);
+    let kind = if native_payload::is_instance(this.as_f64(), &HASH_FAMILY) {
+        DigestKind::Hash
+    } else {
+        native_payload::require_brand(this, &HMAC_FAMILY);
+        DigestKind::Hmac
+    };
+    unsafe {
+        let ok = with_hash_update_bytes(passed_args(&[chunk, encoding]), |bytes| {
+            feed(owner.get_nanbox_f64(), kind, bytes)
+        });
+        let error = (!ok).then(|| digest_stream_error(owner.get_nanbox_f64(), UPDATE_FAILED_CODE));
+        let result = perry_runtime::closure::call_value(
+            callback.get_nanbox_f64(),
+            JsThis::from_f64(UNDEFINED),
+            error.as_slice(),
+        );
+        if ok {
+            UNDEFINED
+        } else {
+            result
+        }
+    }
+}
+
+extern "C" fn digest_flush(_: *const ClosureHeader, this: JsThis, callback: f64) -> f64 {
+    flush_digest(this, callback, false)
+}
+
+extern "C" fn hmac_flush(_: *const ClosureHeader, this: JsThis, callback: f64) -> f64 {
+    flush_digest(this, callback, true)
+}
+
+// Both methods can be borrowed. The receiver supplies the digest, but only
+// Hmac.prototype._flush sets the JS finalized flag (Node DEP0206).
+fn flush_digest(this: JsThis, callback: f64, finalize: bool) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let owner = scope.root_nanbox_f64(this.as_f64());
+    let callback = scope.root_nanbox_f64(callback);
+    let hash = native_payload::is_instance(this.as_f64(), &HASH_FAMILY);
+    if !hash {
+        native_payload::require_brand(this, &HMAC_FAMILY);
+    }
+    let push = scope.root_nanbox_f64(digest_member(owner.get_nanbox_f64(), "push"));
+    let receiver = owner.get_nanbox_f64();
+    let digest = unsafe {
+        if hash {
+            native_payload::payload_mut::<HashPayload>(receiver, &HASH_FAMILY)
+                .map(|p| p.close_digest(None))
+        } else {
+            native_payload::payload_mut::<HmacPayload>(receiver, &HMAC_FAMILY)
+                .map(|p| finalize_hmac_state(p.state.take()))
+        }
+    }
+    .unwrap_or_default();
+    unsafe {
+        let buffer = perry_runtime::value::js_nanbox_pointer(super::util::alloc_buffer_from_slice(
+            &digest,
+        ) as i64);
+        perry_runtime::closure::call_value(
+            push.get_nanbox_f64(),
+            JsThis::from_f64(owner.get_nanbox_f64()),
+            &[buffer],
+        );
+        if finalize {
+            let receiver = owner.get_nanbox_f64();
+            if let Ok(p) = native_payload::payload_mut::<HashPayload>(receiver, &HASH_FAMILY) {
+                p.finalized = true;
+            } else if let Ok(p) = native_payload::payload_mut::<HmacPayload>(receiver, &HMAC_FAMILY)
+            {
+                p.finalized = true;
+            }
+        }
+        perry_runtime::closure::call_value(
+            callback.get_nanbox_f64(),
+            JsThis::from_f64(UNDEFINED),
+            &[],
+        );
+    }
+    UNDEFINED
+}
+
 /// node's native update on a finalized Hash / Hmac.
 const UPDATE_FAILED_CODE: u32 = 1;
 const MAC_FINALIZED_CODE: u32 = 2;
@@ -866,7 +995,10 @@ unsafe extern "C" fn hmac_stream_step(payload: *mut c_void, op: &StepIn, out: &m
             None => Err(UPDATE_FAILED_CODE),
         },
         // A finalized Hmac digests to nothing, so its stream ends with no data.
-        StreamOp::FINAL => Ok(finalize_hmac_state(p.state.take())),
+        StreamOp::FINAL => {
+            p.finalized = true;
+            Ok(finalize_hmac_state(p.state.take()))
+        }
         _ => Ok(Vec::new()),
     };
     report_step(

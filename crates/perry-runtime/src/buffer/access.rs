@@ -142,7 +142,7 @@ unsafe fn buffer_set_source_len(source: BufferSetSource) -> usize {
     }
 }
 
-unsafe fn typed_array_bytes(
+unsafe fn typed_array_lanes_as_bytes(
     ptr: *const crate::typedarray_hook_slots::TypedArrayHeader,
     source_len: usize,
 ) -> Vec<u8> {
@@ -462,7 +462,10 @@ pub extern "C" fn js_buffer_set_from_value(
         match decode_buffer_set_source(f64::from_bits(source_root.get_nanbox_u64())) {
             BufferSetSource::TypedArray(ptr) => {
                 // The views can overlap, so every lane is read before a store.
-                for (i, byte) in typed_array_bytes(ptr, source_len).into_iter().enumerate() {
+                for (i, byte) in typed_array_lanes_as_bytes(ptr, source_len)
+                    .into_iter()
+                    .enumerate()
+                {
                     target_root.with_mut_ptr(|target| store_byte(target, offset + i, byte));
                 }
             }

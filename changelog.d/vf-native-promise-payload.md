@@ -1,0 +1,1 @@
+Verify-facts checks what a native library's `promise<T>` (manifest ABI 0.6) is fulfilled with: the settlement itself checks the value against the declared kind (number, string, boolean, void, json) before any reaction is queued, and a mismatch is a false proof (exit 86). A rejection is not checked: the ABI declares no rejection kind. Normal builds are unchanged.

@@ -103,8 +103,9 @@ argument_field!(
 /// Allocate the server's declared slots. Constructor writes use ordinary
 /// strict Set throughout, including after a getter mutates the prototype.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_server_birth() -> f64 {
-    let ctor = super::bound_native_callable_export_value("http", "Server");
+pub extern "C" fn js_node_http_server_birth(secure: bool) -> f64 {
+    let ctor =
+        super::bound_native_callable_export_value(if secure { "https" } else { "http" }, "Server");
     let proto = super::js_function_prototype_value_for_read(ctor);
     if let Some(obj) = unsafe {
         super::native_instance_layout::alloc_for_ordinary_set(proto, layouts::HTTP_SERVER::desc())
@@ -118,10 +119,11 @@ pub extern "C" fn js_node_http_server_birth() -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_is_server_instance(receiver: f64) -> f64 {
+pub extern "C" fn js_node_http_is_server_instance(receiver: f64, secure: bool) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let ctor = super::bound_native_callable_export_value("http", "Server");
+    let ctor =
+        super::bound_native_callable_export_value(if secure { "https" } else { "http" }, "Server");
     super::js_instanceof_dynamic(receiver.get_nanbox_f64(), ctor)
 }
 
@@ -163,7 +165,7 @@ mod tests {
     fn symbol_sets_and_private_children_keep_the_server_on_its_layout() {
         crate::gc::initialize_runtime_fixture();
         let scope = crate::gc::RuntimeHandleScope::new();
-        let server = scope.root_nanbox_f64(js_node_http_server_birth());
+        let server = scope.root_nanbox_f64(js_node_http_server_birth(false));
         for (atom, value) in [
             (&layouts::NP_SYMBOL_HTTP_INCOMING_MESSAGE, 7.0),
             (&layouts::NP_SYMBOL_HTTP_SERVER_RESPONSE, 8.0),

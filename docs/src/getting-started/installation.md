@@ -10,7 +10,7 @@ toolchain, so every install path needs a linker:
 - **Windows**: LLVM (`winget install LLVM.LLVM`) + `perry setup windows` (lightweight, ~1.5 GB, no Visual Studio needed), or MSVC Build Tools with the "Desktop development with C++" workload — see the [Windows platform guide](../platforms/windows.md) for both options
 
 Perry's shipped compiler generates and assembles object code with its own
-in-process LLVM 22, so a normal compile needs no host clang. Two paths still
+in-process LLVM 23, so a normal compile needs no host clang. Two paths still
 run a host **clang (version 15 or newer)**: `--embed` on a Windows host, and
 the external backend (`PERRY_LLVM_INPROCESS=0`, or a build without the default
 `llvm-inprocess` feature).
@@ -49,7 +49,7 @@ sudo xbps-install -S base-devel
 Run `perry doctor` afterwards to verify the linker and platform tools; it warns
 when clang is missing or too old, and fails if the external backend is selected.
 
-A source build has additional Rust, LLVM 22, and libclang prerequisites; see
+A source build has additional Rust, LLVM 23, and libclang prerequisites; see
 [Building from Source](../contributing/building.md) before running Cargo.
 
 ## Install Perry
@@ -152,7 +152,7 @@ sudo apt update && sudo apt install perry
 ### From Source
 
 Install the prerequisites in [Building from Source](../contributing/building.md)
-first. In particular, the default compiler build requires the LLVM 22
+first. In particular, the default compiler build requires the LLVM 23
 development archive; installing Rust alone is not sufficient.
 
 ```bash

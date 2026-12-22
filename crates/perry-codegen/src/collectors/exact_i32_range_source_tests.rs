@@ -28,8 +28,12 @@ fn int32_and_exit_names(source: &str, name: &str) -> (HashSet<String>, HashSet<S
                 .find(|f| f.name == name)
                 .expect("function under test");
             let empty = HashSet::new();
-            let not_bigint =
-                super::not_bigint_locals::NotBigIntFacts::collect(&f.body, &[], &HashMap::new());
+            let not_bigint = super::not_bigint_locals::NotBigIntFacts::collect(
+                &f.body,
+                &[],
+                &HashMap::new(),
+                &empty,
+            );
             let (ids, exits) = super::integer_locals::collect_integer_locals_and_exits(
                 &f.body,
                 &empty,
@@ -38,6 +42,7 @@ fn int32_and_exit_names(source: &str, name: &str) -> (HashSet<String>, HashSet<S
                 &empty,
                 &empty,
                 &not_bigint,
+                &empty,
             );
             let mut names = HashMap::new();
             collect_let_names(&f.body, &mut names);

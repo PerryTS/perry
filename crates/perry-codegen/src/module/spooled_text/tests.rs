@@ -145,12 +145,17 @@ fn spooled_late_leaf_fixed_point_pruning_and_eh_finish_match() {
         unused.create_block("entry").ret_void();
         let f = m.define_function("exceptional", VOID, vec![]);
         f.personality = Some("ptr @__gxx_personality_v0".into());
-        let b = f.create_block("entry");
-        b.emit_raw("invoke void @unknown() to label %ok unwind label %pad");
-        f.create_block("ok").ret_void();
+        f.create_block("entry");
+        let ok = f.create_block("ok");
+        ok.ret_void();
+        let ok = ok.label.clone();
         let b = f.create_block("pad");
         b.emit_raw("%exception = landingpad { ptr, i32 } cleanup");
         b.emit_raw("resume { ptr, i32 } %exception");
+        let pad = b.label.clone();
+        f.block_mut(0).unwrap().emit_raw(format!(
+            "invoke void @unknown() to label %{ok} unwind label %{pad}"
+        ));
         m.reclaim_completed_functions_since(&mut cursor).unwrap();
         m.prune_private_capabilities(&HashSet::from(["unused_accessor".into()]));
         crate::root_reload::apply_to_module(&mut m);

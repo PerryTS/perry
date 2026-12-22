@@ -1,0 +1,3 @@
+- Fixed: `hasOwnProperty`, `propertyIsEnumerable`, `valueOf`, `isPrototypeOf` and `toLocaleString` called on a Promise, Error, typed array or Buffer now run the method the receiver's prototype chain holds; a method read off a Buffer or `Uint8Array` is the prototype's own function, and `Buffer.set` on a relinked Buffer no longer overflows the stack.
+- Fixed: a typed array, Buffer or ArrayBuffer whose prototype was replaced or set to null reports that in `Object.getPrototypeOf`, `x[Symbol.toStringTag]` and `Object.prototype.toString` (it reported the built-in one).
+- Fixed: `Uint8Array.prototype.toBase64` and `setFromBase64` with a getter in the options object: the getter is no longer treated as code that never runs.

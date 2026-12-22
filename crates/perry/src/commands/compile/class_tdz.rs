@@ -8,6 +8,7 @@
 //! computed key (`ns[k]`) or through reflection (`Object.keys(ns)`) is not
 //! guarded.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -69,9 +70,13 @@ fn link(
     // (importer, read, where the class is declared, the importer's import it
     // reads the class through)
     let mut plans: Vec<(PathBuf, ImportedClassRead, Origin, Import)> = Vec::new();
+    // A module's reads of its own classes through a self-import.
+    let mut own_reads: HashMap<PathBuf, Vec<(ImportedClassRead, String)>> = HashMap::new();
     let graph = Graph {
         modules: &*modules,
         reexports,
+        resolved: RefCell::new(HashMap::new()),
+        names: RefCell::new(HashMap::new()),
     };
     for path in &paths {
         if !in_cycle(path) {
@@ -108,8 +113,8 @@ fn link(
                     ImportSpecifier::Named { imported, local } => {
                         if let Some(origin) = graph.origin(&target, imported) {
                             reads.push((ImportedClassRead::Binding(local.clone()), origin));
-                        } else if let Some((of, source)) = graph.namespace(&target, imported) {
-                            members(local, &of, vec![(target.clone(), source)], &mut reads);
+                        } else if let Some((of, via)) = graph.namespace(&target, imported) {
+                            members(local, &of, via, &mut reads);
                         }
                     }
                     ImportSpecifier::Default { local } => {
@@ -123,7 +128,12 @@ fn link(
                 }
             }
             for (read, origin) in reads {
-                if &origin.module != path && component.get(&origin.module) == component.get(path) {
+                if &origin.module == path {
+                    own_reads
+                        .entry(path.clone())
+                        .or_default()
+                        .push((read, origin.class));
+                } else if component.get(&origin.module) == component.get(path) {
                     plans.push((path.clone(), read, origin, import.clone()));
                 }
             }
@@ -208,6 +218,9 @@ fn link(
     for path in &paths {
         let cyclic = in_cycle(path);
         if let Some(module) = modules.get_mut(path) {
+            if let Some(reads) = own_reads.get(path) {
+                class_tdz::guard_own_classes(module, reads);
+            }
             class_tdz::apply_local(module, cyclic);
             class_tdz::strip_unused_markers(module);
         }
@@ -243,6 +256,7 @@ fn exported_classes(module: &Module) -> HashMap<&str, String> {
 type Hops = Vec<(PathBuf, String)>;
 
 /// Where an exported class is declared, and the re-exports leading there.
+#[derive(Clone)]
 struct Origin {
     module: PathBuf,
     class: String,
@@ -253,6 +267,21 @@ struct Origin {
 struct Graph<'a> {
     modules: &'a BTreeMap<PathBuf, Module>,
     reexports: &'a Reexports,
+    /// `(module, name)` -> its resolution, for each one no cycle cut short,
+    /// so a barrel reached by many routes resolves once.
+    resolved: RefCell<HashMap<(PathBuf, String), Resolved>>,
+    /// Module -> every name its namespace has.
+    names: RefCell<HashMap<PathBuf, Vec<String>>>,
+}
+
+/// What an exported name resolves to.
+#[derive(Clone)]
+enum Resolved {
+    Class(Origin),
+    /// No class, or an ambiguous star export.
+    NotClass,
+    /// Only through the resolution in progress: a star export skips it.
+    Cycle,
 }
 
 impl Graph<'_> {
@@ -265,70 +294,154 @@ impl Graph<'_> {
     /// The module declaring the class `module` exports as `name`, and the
     /// class, through `export { C } from`, `export *` and re-exported imports.
     fn origin(&self, module: &PathBuf, name: &str) -> Option<Origin> {
-        self.origin_in(module, name, &mut HashSet::new())
+        match self.resolve(module, name, &mut HashSet::new()).0 {
+            Resolved::Class(origin) => Some(origin),
+            Resolved::NotClass | Resolved::Cycle => None,
+        }
     }
 
-    fn origin_in(
+    /// `stack`: the resolutions in progress. The flag says a cycle cut this
+    /// resolution short, so it is not reused.
+    fn resolve(
+        &self,
+        path: &PathBuf,
+        name: &str,
+        stack: &mut HashSet<(PathBuf, String)>,
+    ) -> (Resolved, bool) {
+        let key = (path.clone(), name.to_string());
+        if let Some(resolved) = self.resolved.borrow().get(&key) {
+            return (resolved.clone(), false);
+        }
+        if !stack.insert(key.clone()) {
+            return (Resolved::Cycle, true);
+        }
+        let (resolved, cut) = self.resolve_uncached(path, name, stack);
+        stack.remove(&key);
+        if !cut {
+            self.resolved.borrow_mut().insert(key, resolved.clone());
+        }
+        (resolved, cut)
+    }
+
+    fn resolve_uncached(
+        &self,
+        path: &PathBuf,
+        name: &str,
+        stack: &mut HashSet<(PathBuf, String)>,
+    ) -> (Resolved, bool) {
+        let Some(module) = self.modules.get(path) else {
+            return (Resolved::NotClass, false);
+        };
+        if let Some(class) = exported_classes(module).get(name) {
+            let origin = Origin {
+                module: path.clone(),
+                class: class.clone(),
+                hops: Vec::new(),
+            };
+            return (Resolved::Class(origin), false);
+        }
+        let mut through = |source: String, target: PathBuf, imported: &str| {
+            let (mut resolved, cut) = self.resolve(&target, imported, stack);
+            if let Resolved::Class(origin) = &mut resolved {
+                origin.hops.insert(0, (path.clone(), source));
+            }
+            (resolved, cut)
+        };
+        for export in &module.exports {
+            let (source, target, imported) = match export {
+                Export::ReExport {
+                    source,
+                    imported,
+                    exported,
+                } if exported == name => {
+                    let Some(target) = self.reexport_target(path, source) else {
+                        return (Resolved::NotClass, false);
+                    };
+                    (source.clone(), target, imported.clone())
+                }
+                Export::Named { local, exported } if exported == name => {
+                    let Some((target, source, imported)) = imported_binding(module, local) else {
+                        return (Resolved::NotClass, false);
+                    };
+                    (source, target, imported)
+                }
+                _ => continue,
+            };
+            return through(source, target, &imported);
+        }
+        if name == "default" {
+            return (Resolved::NotClass, false);
+        }
+        // Star exports of `name` that differ in binding make it ambiguous, and
+        // the namespace has no such member; one that is no class has no origin.
+        let mut found: Option<Origin> = None;
+        let mut cut = false;
+        let mut cycles = false;
+        for export in &module.exports {
+            let Export::ExportAll { source } = export else {
+                continue;
+            };
+            let Some(target) = self.reexport_target(path, source) else {
+                continue;
+            };
+            if !self.names(&target).iter().any(|n| n == name) {
+                continue;
+            }
+            let (resolved, star_cut) = through(source.clone(), target, name);
+            cut |= star_cut;
+            match resolved {
+                Resolved::Cycle => cycles = true,
+                Resolved::NotClass => return (Resolved::NotClass, cut),
+                Resolved::Class(origin) => match &found {
+                    Some(f) if (&f.module, &f.class) != (&origin.module, &origin.class) => {
+                        return (Resolved::NotClass, cut)
+                    }
+                    Some(_) => {}
+                    None => found = Some(origin),
+                },
+            }
+        }
+        match found {
+            Some(origin) => (Resolved::Class(origin), cut),
+            None if cycles => (Resolved::Cycle, cut),
+            None => (Resolved::NotClass, cut),
+        }
+    }
+
+    /// The module whose namespace `module` exports as `name`
+    /// (`export * as name from`, possibly re-exported by name), and the
+    /// re-exports leading to it.
+    fn namespace(&self, module: &PathBuf, name: &str) -> Option<(PathBuf, Hops)> {
+        self.namespace_in(module, name, &mut HashSet::new())
+    }
+
+    fn namespace_in(
         &self,
         path: &PathBuf,
         name: &str,
         seen: &mut HashSet<(PathBuf, String)>,
-    ) -> Option<Origin> {
+    ) -> Option<(PathBuf, Hops)> {
         if !seen.insert((path.clone(), name.to_string())) {
             return None;
         }
-        let module = self.modules.get(path)?;
-        if let Some(class) = exported_classes(module).get(name) {
-            return Some(Origin {
-                module: path.clone(),
-                class: class.clone(),
-                hops: Vec::new(),
-            });
-        }
-        let mut through = |source: String, target: PathBuf, imported: &str| {
-            let mut origin = self.origin_in(&target, imported, seen)?;
-            origin.hops.insert(0, (path.clone(), source));
-            Some(origin)
-        };
-        for export in &module.exports {
-            match export {
+        self.modules
+            .get(path)?
+            .exports
+            .iter()
+            .find_map(|export| match export {
+                Export::NamespaceReExport { source, name: n } if n == name => Some((
+                    self.reexport_target(path, source)?,
+                    vec![(path.clone(), source.clone())],
+                )),
                 Export::ReExport {
                     source,
                     imported,
                     exported,
                 } if exported == name => {
                     let target = self.reexport_target(path, source)?;
-                    return through(source.clone(), target, imported);
-                }
-                Export::Named { local, exported } if exported == name => {
-                    let (target, source, imported) = imported_binding(module, local)?;
-                    return through(source, target, &imported);
-                }
-                _ => {}
-            }
-        }
-        if name == "default" {
-            return None;
-        }
-        module.exports.iter().find_map(|export| match export {
-            Export::ExportAll { source } => {
-                let target = self.reexport_target(path, source)?;
-                through(source.clone(), target, name)
-            }
-            _ => None,
-        })
-    }
-
-    /// The module whose namespace `module` exports as `name`
-    /// (`export * as name from`), and the export's source.
-    fn namespace(&self, module: &PathBuf, name: &str) -> Option<(PathBuf, String)> {
-        self.modules
-            .get(module)?
-            .exports
-            .iter()
-            .find_map(|export| match export {
-                Export::NamespaceReExport { source, name: n } if n == name => {
-                    Some((self.reexport_target(module, source)?, source.clone()))
+                    let (of, mut hops) = self.namespace_in(&target, imported, seen)?;
+                    hops.insert(0, (path.clone(), source.clone()));
+                    Some((of, hops))
                 }
                 _ => None,
             })
@@ -336,8 +449,12 @@ impl Graph<'_> {
 
     /// Every name `module`'s namespace has, through `export *`.
     fn names(&self, module: &PathBuf) -> Vec<String> {
+        if let Some(names) = self.names.borrow().get(module) {
+            return names.clone();
+        }
         let mut out = Vec::new();
         self.names_in(module, &mut HashSet::new(), &mut out);
+        self.names.borrow_mut().insert(module.clone(), out.clone());
         out
     }
 
@@ -690,6 +807,141 @@ mod tests {
             name = imported;
         }
         assert_eq!((module, name), (PathBuf::from("/p/owner.ts"), marker));
+    }
+
+    /// #16670: a name two star exports bind differently is no namespace
+    /// member, so its read takes no guard; one binding reached twice keeps it.
+    #[test]
+    fn an_ambiguous_star_export_is_not_guarded() {
+        let marker = format!("{}C", perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX);
+        let guarded = |other: &str| {
+            let modules = linked_program(&[
+                (
+                    "/p/owner.ts",
+                    "import './r';\nexport class C {}\n",
+                    &["/p/r.ts"],
+                ),
+                ("/p/other.ts", other, &[]),
+                (
+                    "/p/amb.ts",
+                    "export * from './owner';\nexport * from './other';\n",
+                    &["/p/owner.ts", "/p/other.ts"],
+                ),
+                (
+                    "/p/r.ts",
+                    "import * as amb from './amb';\nconsole.log(typeof (amb as any).C);\n",
+                    &["/p/amb.ts"],
+                ),
+            ]);
+            format!("{:?}", modules[&PathBuf::from("/p/r.ts")]).contains(&marker)
+        };
+        assert!(!guarded("export const C = 1;\n"));
+        assert!(guarded("export { C } from './owner';\n"));
+        assert!(guarded("export const D = 1;\n"));
+    }
+
+    /// A read of a module's own class through a self-import checks the
+    /// marker even in the class's static initializer, and still reads the
+    /// namespace, which sees the binding as it is.
+    #[test]
+    fn a_self_import_read_checks_the_marker_and_keeps_the_namespace_read() {
+        let modules = linked_program(&[(
+            "/p/s.ts",
+            "import * as self from './s';\n\
+             console.log(typeof (self as any).C);\n\
+             export class C { static x = (self as any).C; }\n",
+            &["/p/s.ts"],
+        )]);
+        let module = &modules[&PathBuf::from("/p/s.ts")];
+        let ir = format!("{module:?}");
+        let reads = ir.matches("property: \"C\"").count();
+        assert!(reads >= 2, "{ir}");
+        assert_eq!(
+            ir.matches(perry_hir::tdz_check::TDZ_CHECK).count(),
+            reads,
+            "{ir}"
+        );
+        let field = format!("{:?}", module.classes[0].static_fields[0].init);
+        assert!(field.contains(perry_hir::tdz_check::TDZ_CHECK), "{field}");
+    }
+
+    /// A star export back into the module being resolved is skipped, so the
+    /// other star still reaches the class.
+    #[test]
+    fn a_star_export_cycle_keeps_the_guard() {
+        let marker = format!("{}C", perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX);
+        let modules = linked_program(&[
+            (
+                "/p/owner.ts",
+                "import './r';\nexport class C {}\n",
+                &["/p/r.ts"],
+            ),
+            (
+                "/p/a.ts",
+                "export * from './b';\nexport * from './owner';\n",
+                &["/p/b.ts", "/p/owner.ts"],
+            ),
+            ("/p/b.ts", "export * from './a';\n", &["/p/a.ts"]),
+            (
+                "/p/r.ts",
+                "import { C } from './a';\nconsole.log(typeof C);\n",
+                &["/p/a.ts"],
+            ),
+        ]);
+        let reader = format!("{:?}", modules[&PathBuf::from("/p/r.ts")]);
+        assert!(reader.contains(&marker), "{reader}");
+    }
+
+    /// Barrels joined in a chain of diamonds resolve each barrel once: the
+    /// routes double per diamond.
+    #[test]
+    fn a_chain_of_barrel_diamonds_resolves_once_per_barrel() {
+        const DIAMONDS: usize = 40;
+        let mut program: Vec<(String, String, Vec<String>)> = Vec::new();
+        for i in 0..DIAMONDS {
+            let next = format!("/p/j{}.ts", i + 1);
+            let (left, right) = (format!("/p/l{i}.ts"), format!("/p/r{i}.ts"));
+            program.push((
+                format!("/p/j{i}.ts"),
+                format!("export * from './l{i}';\nexport * from './r{i}';\n"),
+                vec![left.clone(), right.clone()],
+            ));
+            for side in [left, right] {
+                program.push((
+                    side,
+                    format!("export * from './j{}';\n", i + 1),
+                    vec![next.clone()],
+                ));
+            }
+        }
+        program.push((
+            format!("/p/j{DIAMONDS}.ts"),
+            "export * from './owner';\n".to_string(),
+            vec!["/p/owner.ts".to_string()],
+        ));
+        program.push((
+            "/p/owner.ts".to_string(),
+            "import './reader';\nexport class C {}\n".to_string(),
+            vec!["/p/reader.ts".to_string()],
+        ));
+        program.push((
+            "/p/reader.ts".to_string(),
+            "import * as ns from './j0';\nconsole.log(typeof (ns as any).C);\n".to_string(),
+            vec!["/p/j0.ts".to_string()],
+        ));
+        let edges: Vec<Vec<&str>> = program
+            .iter()
+            .map(|(_, _, e)| e.iter().map(String::as_str).collect())
+            .collect();
+        let program: Vec<(&str, &str, &[&str])> = program
+            .iter()
+            .zip(&edges)
+            .map(|((path, source, _), edges)| (path.as_str(), source.as_str(), edges.as_slice()))
+            .collect();
+        let modules = linked_program(&program);
+        let marker = format!("{}C", perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX);
+        let reader = format!("{:?}", modules[&PathBuf::from("/p/reader.ts")]);
+        assert!(reader.contains(&marker), "{reader}");
     }
 
     #[test]

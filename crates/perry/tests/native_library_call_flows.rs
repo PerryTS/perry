@@ -33,6 +33,14 @@ fn check(main: &str, expected: &str) {
 }
 
 #[test]
+fn jsvalue_params_and_return_cross_in_float_registers() {
+    check(
+        include_str!("fixtures/native_library_call_flows/jsvalue_abi.ts"),
+        include_str!("fixtures/native_library_call_flows/jsvalue_abi.expected"),
+    );
+}
+
+#[test]
 fn native_library_call_flows_reach_the_program() {
     check(MAIN, MAIN_EXPECTED);
 }
@@ -162,6 +170,72 @@ fn extresult_wrong_result_kind_stops_at_the_boundary() {
     }
 }
 
+/// ABI 0.6 `bytes` and `number?` hand nothing: plain == VF, TypeErrors at
+/// the boundary, `undefined` and an omitted argument for `number?`.
+#[test]
+fn bytes_and_optional_number_hand_nothing() {
+    check(
+        include_str!("fixtures/native_library_call_flows/paykind.ts"),
+        include_str!("fixtures/native_library_call_flows/paykind.expected"),
+    );
+}
+
+/// `natx` declaring another `abiVersion`: what the compile says. `None`
+/// when the fixture packages could not be built here.
+fn natx_declaring(abi: &str) -> Option<String> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    package(root)?;
+    let manifest = root.join("node_modules/natx/package.json");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let declared = text.replace(
+        r#""abiVersion": "0.6","#,
+        &format!(r#""abiVersion": "{abi}","#),
+    );
+    assert_ne!(text, declared);
+    std::fs::write(&manifest, declared).unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        "import { sum } from \"natx\";\nconsole.log(sum(new Uint8Array([1, 2])));\n",
+    )
+    .unwrap();
+    Some(compile_fails(root))
+}
+
+/// `bytes` and `number?` are ABI 0.6 kinds: a package declaring ABI 0.5 may
+/// not use them.
+#[test]
+fn an_abi_0_6_kind_in_a_0_5_package_is_a_compile_error() {
+    if let Some(out) = natx_declaring("0.5") {
+        assert!(
+            out.contains("native library `natx` function `js_natx_sum` uses `bytes`")
+                && out.contains("declares ABI 0.5"),
+            "{out}"
+        );
+    }
+}
+
+/// A package declaring an ABI newer than this build implements is refused.
+#[test]
+fn a_package_declaring_a_newer_abi_is_a_compile_error() {
+    if let Some(out) = natx_declaring("0.7") {
+        assert!(
+            out.contains("native library `natx` declares native ABI \"0.7\"")
+                && out.contains("implements native ABI 0.6"),
+            "{out}"
+        );
+    }
+}
+
+/// Negative control: a `jsvalue` claimed a read-only span stops at the
+/// verifier's boundary check.
+#[test]
+fn paykind_raw_slot_claimed_bytes_stops_at_the_boundary() {
+    if let Some(rc) = born_sabotage("paykind") {
+        assert_eq!(rc, 86);
+    }
+}
+
 /// `natfix` writes a buffer and sets a property by name: its declaration of
 /// the premise is refused at the link, naming an entry.
 #[test]
@@ -235,4 +309,116 @@ fn a_lookup_in_an_unreached_unit_is_not_reached() {
     .unwrap();
     let (code, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "dead");
     assert_eq!((code, out.as_str()), (Some(0), "7\n"));
+}
+
+/// VFPROM1: ABI 0.6 `promise<T>` payloads. Plain == VF; a rejection is not
+/// checked (the ABI declares no rejection kind).
+#[test]
+fn promise_payloads_settle_with_the_declared_kind() {
+    check(
+        include_str!("fixtures/native_library_call_flows/promise.ts"),
+        include_str!("fixtures/native_library_call_flows/promise.expected"),
+    );
+}
+
+/// A library whose `promise<T>` is fulfilled with another kind stops at the
+/// settlement under verify-facts, naming the predicate and the declared kind.
+fn lying_promise(main: &str, declared: &str) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(root.join("main.ts"), main).unwrap();
+    let (rc, out) = compile_run(root, &[("PERRY_VERIFY_FACTS", "1")], "lie");
+    assert_eq!(rc, Some(86), "{out}");
+    assert!(!out.contains("never"), "no reaction ran: {out}");
+    let run = std::process::Command::new(root.join("lie"))
+        .env("PERRY_VERIFY_FACTS", "1")
+        .output()
+        .expect("run");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        err.contains("native promise payload") && err.contains(declared),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_promise_string_fulfilled_with_a_number_stops() {
+    lying_promise(
+        "import { plie } from \"natx\";\nplie(2).then((s: string) => console.log(\"never\", s));\nconsole.log(\"sync\");\n",
+        "promise<string>",
+    );
+}
+
+#[test]
+fn a_promise_json_fulfilled_with_an_error_stops() {
+    lying_promise(
+        "import { pjlie } from \"natx\";\nasync function f() { const v = await pjlie(1); console.log(\"never\", v); }\nf();\n",
+        "promise<json>",
+    );
+}
+
+/// R-EXT-BYTES: a `bytes` result is a fresh plain Uint8Array; another value
+/// is a TypeError at the boundary.
+const BYTES_RESULT: &str = include_str!("fixtures/native_library_call_flows/bytesret.ts");
+
+#[test]
+fn a_bytes_result_is_a_fresh_uint8array() {
+    check(
+        BYTES_RESULT,
+        include_str!("fixtures/native_library_call_flows/bytesret.expected"),
+    );
+}
+
+/// Negative control: a `jsvalue` result claimed `bytes` stops at the
+/// verifier's boundary check.
+#[test]
+fn extbytes_a_raw_result_claimed_bytes_stops_at_the_boundary() {
+    if let Some(rc) = born_sabotage("extbytes") {
+        assert_eq!(rc, 86);
+    }
+}
+
+#[test]
+fn a_declared_rejection_is_an_error() {
+    check(
+        include_str!("fixtures/native_library_call_flows/rejects.ts"),
+        include_str!("fixtures/native_library_call_flows/rejects.expected"),
+    );
+}
+
+#[test]
+fn a_declared_error_rejection_with_a_number_stops() {
+    lying_promise(
+        "import { prelie } from \"natx\";\nprelie(2).catch((e: any) => console.log(\"never\", e));\nconsole.log(\"sync\");\n",
+        // the stderr line is JSON: the quotes of the declared kind are escaped
+        "rejects \\\"error\\\"",
+    );
+}
+
+/// `rejects: "error"` is checked in every build: a reason the manifest does
+/// not declare reaches the program as a TypeError naming the function.
+#[test]
+fn an_undeclared_rejection_is_a_type_error_in_a_normal_build() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(
+        root.join("main.ts"),
+        include_str!("fixtures/native_library_call_flows/rejectslie.ts"),
+    )
+    .unwrap();
+    for facts in ["1", "0"] {
+        let (code, out) = compile_run(root, &[("PERRY_PROGRAM_FACTS", facts)], "lie");
+        assert_eq!(code, Some(0), "facts {facts}: {out}");
+        assert_eq!(
+            out,
+            include_str!("fixtures/native_library_call_flows/rejectslie.expected"),
+            "facts {facts}"
+        );
+    }
 }

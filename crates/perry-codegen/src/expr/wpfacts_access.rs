@@ -1506,8 +1506,9 @@ pub(crate) fn emit_complete_read_throw(ctx: &mut FnCtx<'_>, obj_bits: &str, prop
 /// instance and on its whole prototype chain (`ElisionFacts::key_absent`):
 /// OrdinaryGet (ECMA-262 10.1.8.1) reaches the chain's end and gives
 /// `undefined`. Unguarded proofs only (a guarded receiver may be another
-/// object). `Some(nullable)`: whether the nullish test stays.
-fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> {
+/// object). `Some((nullable, classes))`: whether the nullish test stays, and
+/// the receiver classes (check mode tests the claim: `verify_facts::absent`).
+fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<(bool, Vec<u32>)> {
     if property.starts_with('#')
         || crate::expr::element_shape_loop_fact_for_property_get(ctx, object, property).is_some()
     {
@@ -1523,7 +1524,8 @@ fn prove_absent(ctx: &FnCtx<'_>, object: &Expr, property: &str) -> Option<bool> 
     {
         return None;
     }
-    Some(recv.nullable && !tested_in_block(ctx, object))
+    let nullable = recv.nullable && !tested_in_block(ctx, object);
+    Some((nullable, recv.class_ids.to_vec()))
 }
 
 pub(crate) fn try_lower_get(
@@ -1532,12 +1534,13 @@ pub(crate) fn try_lower_get(
     property: &str,
     byte_offset: u32,
 ) -> Result<Option<String>> {
-    if let Some(nullable) = prove_absent(ctx, object, property) {
+    if let Some((nullable, classes)) = prove_absent(ctx, object, property) {
         crate::expr::note_site("case1-wpfacts-absent");
         let recv_box = lower_expr(ctx, object)?;
         if nullable {
             emit_nullish_throw_test(ctx, object, &recv_box, property, byte_offset, None);
         }
+        crate::verify_facts::absent_key(ctx, &recv_box, property, &classes);
         return Ok(Some(crate::nanbox::double_literal(f64::from_bits(
             crate::nanbox::TAG_UNDEFINED,
         ))));
@@ -2094,7 +2097,52 @@ pub(crate) fn try_lower_proven_getter(
     if nullable && !tested_in_block(ctx, object) {
         emit_nullish_throw_test(ctx, object, &recv, property, offset, None);
     }
+    if crate::verify_facts::enabled() {
+        witness_proven_accessor(ctx, &recv, property, &fn_name, false);
+    }
     Ok(Some(ctx.block().call(DOUBLE, &fn_name, &[(DOUBLE, &recv)])))
+}
+
+/// VFSUITE1: a facts-verification build checks what a proven accessor call
+/// relies on, at the call, after the receiver (and its nullish test) and
+/// before the getter runs (a setter: after the value, before the setter):
+/// the receiver `recv` is an object, has no own `property`, and its
+/// prototype chain gives an accessor whose getter (`setter`: setter) is
+/// exactly the body `fn_name`. A miss is a false proof
+/// (`perry_verify_facts_accessor`).
+pub(crate) fn witness_proven_accessor(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    property: &str,
+    fn_name: &str,
+    setter: bool,
+) {
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::AccessorCall,
+        || serde_json::json!({ "key": property, "callee": fn_name, "setter": setter }),
+    );
+    let idx = ctx.strings.intern(property);
+    let key_handle = format!("@{}", ctx.strings.entry(idx).handle_global);
+    let key = ctx.block().load(DOUBLE, &key_handle);
+    let entry = format!("ptrtoint (ptr @{fn_name} to i64)");
+    let half = if setter { "setter" } else { "getter" };
+    let what =
+        format!("the receiver of .{property} is an object whose {property} {half} is {fn_name}");
+    let site =
+        crate::verify_facts::site_arg(ctx, &what, crate::verify_facts::Fact::AccessorCall, &[]);
+    let len = site.len.clone().expect("verification site metadata");
+    ctx.block().call(
+        I32,
+        "perry_verify_facts_accessor",
+        &[
+            (DOUBLE, recv),
+            (DOUBLE, &key),
+            (I64, &entry),
+            (I32, if setter { "1" } else { "0" }),
+            (I64, &site.pointer),
+            (I64, &len),
+        ],
+    );
 }
 
 /// A named read proven to call a `URL.prototype` attribute getter

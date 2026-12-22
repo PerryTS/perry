@@ -250,12 +250,7 @@ pub(super) fn lower_iterator_protocol_for_of(
             }
             Some(pat) => {
                 let mut var_ids = Vec::new();
-                crate::lower::collect_head_pattern_leaves(
-                    ctx,
-                    pat,
-                    head_is_var,
-                    &mut var_ids,
-                );
+                crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,

@@ -1212,8 +1212,8 @@ fn protected_block(ctx: &Ctx, t: &ast::TryStmt, env_idx: usize) -> Flow {
 /// **Supported subset, deliberately narrow** (matches what the schema/codegen
 /// corpus behind #6559 actually emits, not general ES2022 class syntax):
 ///   * an optional `constructor`; missing one synthesizes an empty no-op
-///     constructor (there is no `extends`, so there is nothing to forward to
-///     a super constructor);
+///     constructor, or with `extends` the default derived constructor, which
+///     constructs the parent with this class as `new.target`;
 ///   * regular (non-getter/setter, non-generator/async) methods, instance or
 ///     `static`, keyed by identifier / string / numeric literal;
 ///   * a named class expression sees its own name inside its body, exactly
@@ -1221,9 +1221,9 @@ fn protected_block(ctx: &Ctx, t: &ast::TryStmt, env_idx: usize) -> Flow {
 ///
 /// **Explicitly unsupported** (throws the #6559 diagnostic naming the
 /// construct, same as every other out-of-subset form in this interpreter):
-/// `extends` (no superclass chain — no `super()`/`super.foo` machinery
-/// exists here), decorators, getters/setters, generator/async methods,
-/// class fields (public or private), private methods, static blocks,
+/// an explicit constructor in a derived class and `super.foo` (no `super`
+/// machinery exists here), `extends null`, decorators, getters/setters,
+/// generator/async methods, class fields (public or private), private methods, static blocks,
 /// auto-accessors, TS index signatures, TS parameter properties, and
 /// computed member keys.
 ///
@@ -1245,9 +1245,6 @@ fn protected_block(ctx: &Ctx, t: &ast::TryStmt, env_idx: usize) -> Flow {
 /// same prototype-chain walk any plain object uses.
 pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: usize) -> f64 {
     let class = class_expr.class.as_ref();
-    if class.super_class.is_some() {
-        throw_unsupported("class expression with `extends`");
-    }
     if !class.decorators.is_empty() {
         throw_unsupported("class decorator");
     }
@@ -1259,9 +1256,10 @@ pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: u
     // function expressions: chain a one-binding scope, alloc the closure
     // over it, then backfill the binding once the closure value exists.
     let name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
-    let body_env_idx = if name.is_some() {
-        let name_env = env::env_new(root_get(env_idx));
-        root_push(name_env)
+    let body_env_idx = if let Some(name) = &name {
+        let name_env_idx = root_push(env::env_new(root_get(env_idx)));
+        env::define_uninitialized(root_get(name_env_idx), name);
+        name_env_idx
     } else {
         env_idx
     };
@@ -1270,7 +1268,14 @@ pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: u
         ast::ClassMember::Constructor(c) => Some(c),
         _ => None,
     });
-    let ctor_fn_id = match ctor_member {
+    let parent_idx = class
+        .super_class
+        .as_ref()
+        .map(|heritage| eval_class_heritage(ctx, heritage, body_env_idx));
+    if parent_idx.is_some() && ctor_member.is_some() {
+        throw_unsupported("derived class constructor (`super(...)`)");
+    }
+    let ctor_fn_id = || match ctor_member {
         Some(c) => {
             let mut params = Vec::with_capacity(c.params.len());
             for p in &c.params {
@@ -1300,15 +1305,18 @@ pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: u
         }
     };
 
-    let ctor_closure = alloc_interp_closure(
-        ctor_fn_id,
-        root_get(body_env_idx),
-        None,
-        root_get(ctx.global_idx),
-        root_get(ctx.intrinsics_idx),
-        ctx.strings_allowed,
-        ctx.wasm_allowed,
-    );
+    let ctor_closure = match parent_idx {
+        Some(_) => alloc_derived_default_ctor(),
+        None => alloc_interp_closure(
+            ctor_fn_id(),
+            root_get(body_env_idx),
+            None,
+            root_get(ctx.global_idx),
+            root_get(ctx.intrinsics_idx),
+            ctx.strings_allowed,
+            ctx.wasm_allowed,
+        ),
+    };
     let ctor_idx = root_push(ctor_closure);
 
     if let Some(name) = &name {
@@ -1318,14 +1326,32 @@ pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: u
         env::define(root_get(body_env_idx), name, root_get(ctor_idx));
     }
 
-    // Plain object, `Object.prototype`-rooted — same as any object literal.
-    let prototype = bridge::attach_intrinsic_prototype(
-        bridge::object_new(),
-        root_get(ctx.intrinsics_idx),
-        "Object",
-    );
+    let prototype = match parent_idx {
+        Some(parent_idx) => {
+            // Static members inherit: `MyUint8Array.BYTES_PER_ELEMENT`.
+            crate::object::js_object_set_prototype_of(root_get(ctor_idx), root_get(parent_idx));
+            let parent_proto = bridge::get_member(root_get(parent_idx), "prototype");
+            let proto_bits = parent_proto.to_bits();
+            if proto_bits != crate::value::TAG_NULL
+                && !crate::value::JSValue::from_bits(proto_bits).is_pointer()
+            {
+                bridge::throw_type_error(&format!(
+                    "Class extends value does not have valid prototype property {}",
+                    crate::object::property_ops::value_display_string(parent_proto)
+                ));
+            }
+            crate::object::js_object_create(parent_proto)
+        }
+        // Plain object, `Object.prototype`-rooted — same as any object literal.
+        None => bridge::attach_intrinsic_prototype(
+            bridge::object_new(),
+            root_get(ctx.intrinsics_idx),
+            "Object",
+        ),
+    };
     let proto_idx = root_push(prototype);
-    bridge::set_member(root_get(proto_idx), "constructor", root_get(ctor_idx));
+    let key = bridge::make_string("constructor");
+    bridge::define_own_data(root_get(proto_idx), key, root_get(ctor_idx), true);
 
     for member in &class.body {
         match member {
@@ -1355,7 +1381,7 @@ pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: u
                     body_env_idx,
                 );
                 let target_idx = if m.is_static { ctor_idx } else { proto_idx };
-                set_class_member(target_idx, &m.key, value);
+                define_class_member(target_idx, &m.key, value);
             }
             ast::ClassMember::PrivateMethod(_) => throw_unsupported("private method (#field)"),
             ast::ClassMember::ClassProp(_) => throw_unsupported("class field"),
@@ -1369,38 +1395,158 @@ pub(crate) fn eval_class_expr(ctx: &Ctx, class_expr: &ast::ClassExpr, env_idx: u
         }
     }
 
-    // Wire the two together last: `Ctor.prototype = proto` is the dynamic
-    // expando write `js_new_function_construct` specifically looks for
-    // (`closure_get_dynamic_prop(fp, "prototype")`) to link a `new`-built
-    // instance's `[[Prototype]]` to `proto` instead of the closure's default
-    // (empty, per-function) prototype object.
-    bridge::set_member(root_get(ctor_idx), "prototype", root_get(proto_idx));
+    // Wire the two together last: `Ctor.prototype` is the own property
+    // `js_new_function_construct` reads to link a `new`-built instance's
+    // `[[Prototype]]` to `proto` instead of the closure's default prototype.
+    let key = bridge::make_string("prototype");
+    bridge::define_own_data(root_get(ctor_idx), key, root_get(proto_idx), false);
 
     let result = root_get(ctor_idx);
     roots_truncate(base);
     result
 }
 
-/// Set a class member (method) by its `PropName` onto the target (prototype
+/// Evaluate `extends <heritage>` and root the parent constructor.
+fn eval_class_heritage(ctx: &Ctx, heritage: &ast::Expr, env_idx: usize) -> usize {
+    let parent = eval_expr(ctx, heritage, env_idx);
+    if parent.to_bits() == crate::value::TAG_NULL {
+        throw_unsupported("class expression extending null");
+    }
+    if !crate::object::property_ops::is_constructor_function(parent) {
+        bridge::throw_type_error(&format!(
+            "Class extends value {} is not a constructor or null",
+            crate::object::property_ops::value_display_string(parent)
+        ));
+    }
+    root_push(parent)
+}
+
+/// The default derived constructor, `constructor(...args) { super(...args); }`.
+/// It captures nothing: the parent is its own `[[Prototype]]` when it runs.
+fn alloc_derived_default_ctor() -> f64 {
+    let closure = crate::closure::js_closure_alloc(
+        crate::fn_info!(unwind_in_tests derived_default_ctor_thunk, 1; with_rest(0)),
+        0,
+    );
+    if closure.is_null() {
+        bridge::throw_range_error("out of memory allocating dynamic class constructor");
+    }
+    crate::value::js_nanbox_pointer(closure as i64)
+}
+
+fn is_derived_default_ctor(func: f64) -> bool {
+    let value = crate::value::JSValue::from_bits(func.to_bits());
+    value.is_pointer()
+        && crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize)
+        && crate::closure::get_valid_func_ptr(value.as_pointer())
+            == derived_default_ctor_thunk as *const u8
+}
+
+/// `[[Construct]]` of a derived class built by [`eval_class_expr`]: it has no
+/// receiver of its own, so the runtime's construct paths call this before
+/// allocating one (which would read `newTarget.prototype` a second time).
+/// `None` for every other callee.
+pub(crate) fn construct_derived_default(func: f64, args: &[f64], new_target: f64) -> Option<f64> {
+    if !is_derived_default_ctor(func) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let func = scope.root_nanbox_f64(func);
+    let new_target = scope.root_nanbox_f64(new_target);
+    let rooted = scope.root_args(args);
+    let mut array = crate::array::js_array_alloc(args.len() as u32);
+    for index in 0..rooted.len() {
+        array = crate::array::js_array_push_f64(array, rooted.get(index).unwrap_or_default());
+    }
+    let args = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(array as i64));
+    Some(construct_derived(
+        func.get_nanbox_f64(),
+        args.get_nanbox_f64(),
+        new_target.get_nanbox_f64(),
+    ))
+}
+
+fn construct_derived(func: f64, args: f64, new_target: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let func = scope.root_nanbox_f64(func);
+    let args = scope.root_nanbox_f64(args);
+    let new_target = scope.root_nanbox_f64(new_target);
+    let parent = scope.root_nanbox_f64(crate::object::js_object_get_prototype_of(
+        func.get_nanbox_f64(),
+    ));
+    if !crate::object::property_ops::is_constructor_function(parent.get_nanbox_f64()) {
+        let name = bridge::to_rust_string(bridge::get_member(func.get_nanbox_f64(), "name"));
+        bridge::throw_type_error(&format!(
+            "Super constructor {} of {} is not a constructor",
+            crate::object::property_ops::value_display_string(parent.get_nanbox_f64()),
+            if name.is_empty() {
+                "anonymous class"
+            } else {
+                &name
+            }
+        ));
+    }
+    crate::object::property_ops::reflect_misc::js_reflect_construct(
+        parent.get_nanbox_f64(),
+        args.get_nanbox_f64(),
+        new_target.get_nanbox_f64(),
+    )
+}
+
+#[cfg(not(panic = "abort"))]
+extern "C-unwind" fn derived_default_ctor_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    raw_args: f64,
+) -> f64 {
+    derived_default_ctor_impl(closure, raw_args)
+}
+
+#[cfg(panic = "abort")]
+extern "C" fn derived_default_ctor_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    raw_args: f64,
+) -> f64 {
+    derived_default_ctor_impl(closure, raw_args)
+}
+
+/// A call of the class: only a `[[Construct]]` path that did not go through
+/// [`construct_derived_default`] gives it a `new.target`.
+fn derived_default_ctor_impl(closure: *const crate::closure::ClosureHeader, raw_args: f64) -> f64 {
+    let new_target = crate::object::own_new_target(closure);
+    if new_target.to_bits() == crate::value::TAG_UNDEFINED {
+        let name = bridge::get_member(crate::value::js_nanbox_pointer(closure as i64), "name");
+        bridge::throw_type_error(&format!(
+            "Class constructor {} cannot be invoked without 'new'",
+            bridge::to_rust_string(name)
+        ));
+    }
+    let args_bits = raw_args.to_bits() & crate::value::POINTER_MASK;
+    let args = if args_bits == 0 {
+        bridge::array_new()
+    } else {
+        f64::from_bits(crate::value::POINTER_TAG | args_bits)
+    };
+    construct_derived(
+        crate::value::js_nanbox_pointer(closure as i64),
+        args,
+        new_target,
+    )
+}
+
+/// Define a class member (method) by its `PropName` on the target (prototype
 /// or constructor, for instance vs. `static`). Rejects computed and bigint
 /// keys — see `eval_class_expr`'s documented subset.
-fn set_class_member(target_idx: usize, key: &ast::PropName, value: f64) {
+fn define_class_member(target_idx: usize, key: &ast::PropName, value: f64) {
     let value_idx = root_push(value);
-    match key {
-        ast::PropName::Ident(i) => {
-            bridge::set_member(root_get(target_idx), &i.sym, root_get(value_idx))
-        }
-        ast::PropName::Str(s) => bridge::set_member(
-            root_get(target_idx),
-            &String::from_utf8_lossy(s.value.as_bytes()),
-            root_get(value_idx),
-        ),
-        ast::PropName::Num(n) => {
-            let k = bridge::make_number(n.value);
-            bridge::set_index(root_get(target_idx), k, root_get(value_idx), false);
-        }
+    let key = match key {
+        ast::PropName::Ident(i) => bridge::make_string(&i.sym),
+        ast::PropName::Str(s) => bridge::make_string(&String::from_utf8_lossy(s.value.as_bytes())),
+        ast::PropName::Num(n) => bridge::to_string_value(bridge::make_number(n.value)),
         ast::PropName::Computed(_) => throw_unsupported("computed method name in class body"),
         ast::PropName::BigInt(_) => throw_unsupported("bigint method name in class body"),
-    }
+    };
+    bridge::define_own_data(root_get(target_idx), key, root_get(value_idx), true);
     roots_truncate(value_idx);
 }

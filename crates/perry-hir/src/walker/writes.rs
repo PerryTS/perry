@@ -57,10 +57,16 @@ mod tests {
 
     #[test]
     fn a_declaration_writes_its_local_as_an_assignment_does() {
-        assert!(stmt_writes_local_itself(&let_of(3, Some(Expr::Integer(1))), 3));
+        assert!(stmt_writes_local_itself(
+            &let_of(3, Some(Expr::Integer(1))),
+            3
+        ));
         assert!(stmt_writes_local_itself(&let_of(3, None), 3));
         assert!(!stmt_writes_local_itself(&let_of(4, None), 3));
-        assert!(expr_writes_local_itself(&Expr::LocalSet(3, Box::new(Expr::Integer(1))), 3));
+        assert!(expr_writes_local_itself(
+            &Expr::LocalSet(3, Box::new(Expr::Integer(1))),
+            3
+        ));
         assert!(!expr_writes_local_itself(&Expr::LocalGet(3), 3));
         assert!(matches!(let_stored_value(&None), Expr::Undefined));
     }

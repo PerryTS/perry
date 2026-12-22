@@ -4,7 +4,9 @@
 //! behavior change). Resolves every user function's mangled LLVM symbol up
 //! front so body lowering can emit forward/recursive calls without worrying
 //! about emission order, and records each function's ABI signature
-//! `(param_count, has_rest, returns_number, synthetic_is_rest)`.
+//! `(param_count, has_rest, synthetic_is_rest)`. The declared return type is
+//! not recorded: an annotation proves nothing about the value (a body may
+//! return anything, or complete without a `return`).
 
 use std::collections::HashMap;
 
@@ -18,7 +20,7 @@ use super::helpers::scoped_fn_name;
 /// Result bundle of the user-function name/signature registry pass.
 pub(crate) struct FuncRegistry {
     pub func_names: HashMap<u32, String>,
-    pub func_signatures: HashMap<u32, (usize, bool, bool, bool)>,
+    pub func_signatures: HashMap<u32, (usize, bool, bool)>,
     pub func_synthetic_arguments: std::collections::HashSet<u32>,
 }
 
@@ -31,7 +33,7 @@ pub(crate) struct FuncRegistry {
 /// cannot collide with the disambiguated symbol of a duplicate `A`.
 pub(crate) fn build_func_registry(hir: &HirModule, module_prefix: &str) -> FuncRegistry {
     let mut func_names: HashMap<u32, String> = HashMap::new();
-    let mut func_signatures: HashMap<u32, (usize, bool, bool, bool)> = HashMap::new();
+    let mut func_signatures: HashMap<u32, (usize, bool, bool)> = HashMap::new();
     let mut func_synthetic_arguments: std::collections::HashSet<u32> =
         std::collections::HashSet::new();
     // Distinct functions can mangle to the same symbol: minified code reuses
@@ -85,14 +87,7 @@ pub(crate) fn build_func_registry(hir: &HirModule, module_prefix: &str) -> FuncR
         {
             func_synthetic_arguments.insert(f.id);
         }
-        let returns_number = matches!(
-            f.return_type,
-            perry_hir::types::Type::Number | perry_hir::types::Type::Int32
-        );
-        func_signatures.insert(
-            f.id,
-            (f.params.len(), has_rest, returns_number, synthetic_is_rest),
-        );
+        func_signatures.insert(f.id, (f.params.len(), has_rest, synthetic_is_rest));
     }
 
     FuncRegistry {

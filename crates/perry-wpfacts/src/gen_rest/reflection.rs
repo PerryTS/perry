@@ -58,17 +58,30 @@ impl<'a> Gen<'a> {
                             },
                         );
                     }
+                    // A computed key reads as `o[k]` does (`Expr::IndexGet`):
+                    // the key node goes with the read, so the `get` trap of
+                    // a Proxy gets that key (rule PX-KEY-NUM,
+                    // `Model::proxy_key_arg`), not any String or Symbol.
                     other => {
                         let k = self.expr(fx, other);
                         self.to_property_key(k);
-                        self.m.cons(
-                            o,
-                            Cons::Load {
-                                key: Key::any(),
+                        let c = match self.read_key(mi, other) {
+                            Key::Named(a) => Cons::Load {
+                                key: Key::Named(a),
                                 dst,
                                 region: self.region(),
                             },
-                        );
+                            Key::Any(_) => Cons::IdxLoad {
+                                idx: k,
+                                dst,
+                                shape: self.key_shape(mi, other),
+                                enumerable: false,
+                                kept: false,
+                                conv: false,
+                                region: self.region(),
+                            },
+                        };
+                        self.m.cons(o, c);
                     }
                 }
                 self.raise_on(o);

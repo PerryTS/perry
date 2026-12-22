@@ -14,6 +14,8 @@ static double later_fn;
 double js_natfix_bytes(double n) { return box(js_uint8array_alloc((int32_t)n)); }
 /* jsvalue result: its argument */
 double js_natfix_echo(double v) { return v; }
+/* jsvalue result: its second argument; an integer-register lowering reads the first */
+double js_natfix_second(double a, double b) { (void)a; return b; }
 /* calls f(v) now, returns what f returns */
 double js_natfix_call(double f, double v) { return js_closure_call1(unbox(f), UNDEF, v); }
 /* keeps f; js_natfix_fire (all-primitive) calls it later */

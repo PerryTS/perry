@@ -187,10 +187,16 @@ fn emit_runtime_build_id() {
     println!("cargo:rustc-env=PERRY_RUNTIME_BUILD_ID={build_id}");
 }
 
-fn arg_kind_rust_type(k: ArgKind) -> &'static str {
-    match k {
-        ArgKind::Widget | ArgKind::I64Raw | ArgKind::Str => "i64",
-        ArgKind::F64 | ArgKind::Closure => "f64",
+/// The Rust parameters of argument `i`: a `Bytes` span is two.
+fn arg_kind_rust_params(i: usize, k: ArgKind) -> String {
+    match k.lowering() {
+        ArgKind::Widget | ArgKind::I64Raw | ArgKind::Str => format!("_a{i}: i64"),
+        ArgKind::F64 | ArgKind::Callback(_) => format!("_a{i}: f64"),
+        ArgKind::Bytes => format!("_a{i}: *const u8, _a{i}_len: usize"),
+        ArgKind::Held | ArgKind::Text | ArgKind::TextItems => unreachable!("lowered as F64"),
+        ArgKind::Config(_) | ArgKind::Widgets | ArgKind::Style => {
+            panic!("a config-literal or stack row is lowered by hand, not stubbed")
+        }
     }
 }
 
@@ -874,7 +880,7 @@ fn emit_stub(out: &mut String, stub: &perry_runtime_manifest::Stub) {
         .args
         .iter()
         .enumerate()
-        .map(|(i, k)| format!("_a{}: {}", i, arg_kind_rust_type(*k)))
+        .map(|(i, k)| arg_kind_rust_params(i, *k))
         .collect::<Vec<_>>()
         .join(", ");
     let (ret_ty, default) = return_kind(stub.ret);
