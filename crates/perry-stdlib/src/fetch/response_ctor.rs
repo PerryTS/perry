@@ -101,10 +101,11 @@ pub unsafe extern "C" fn js_response_new(
         Some(Err(error)) => (Some(Vec::new()), Some(error)),
         body => (body.and_then(Result::ok), None),
     };
-    let body_stream = take_pending_fetch_body_stream();
     // Consume before validation so a throwing constructor cannot leak body
-    // metadata into the next Response construction on this thread.
+    // metadata into the next Response construction on this thread, and before
+    // the stream, whose iterator's JS may construct one.
     let body_content_type = take_pending_fetch_body_content_type();
+    let body_stream = take_pending_fetch_body_stream();
     // Lossless raw-byte read so binary bodies survive byte-for-byte (#5435).
     // A binary body arrives as bytes with a null pointer.
     let body_opt = dispatch::body_bytes_from_header(body_ptr).or(pending_bytes);

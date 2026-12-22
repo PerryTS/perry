@@ -917,27 +917,37 @@ pub(crate) extern "C" fn global_this_response_thunk(
     // ArrayBuffer — copies its raw bytes instead of being stringified to a
     // zero-filled payload (#5435). String bodies fall back to the ordinary
     // coercion. Mirrors the Request thunk's body handling above.
-    let body_ptr = if matches!(
-        body.to_bits(),
-        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
-    ) {
-        std::ptr::null()
-    } else {
-        super::super::global_fetch::call_global_body_init_ptr(body)
-    };
-    let status = global_this_fetch_option(init, b"status");
+    //
+    // It runs last: it leaves part of the body in per-thread state that a
+    // Response or Request built by one of init's getters would consume.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let body = scope.root_nanbox_f64(body);
+    let init = scope.root_nanbox_f64(init);
+    let status = global_this_fetch_option(init.get_nanbox_f64(), b"status");
     let status = if status.to_bits() == crate::value::TAG_UNDEFINED {
         0.0
     } else {
         status
     };
-    let status_text_ptr = global_this_fetch_option_string_ptr(init, b"statusText");
-    let headers_handle = global_this_init_headers_handle(init);
+    let status = scope.root_nanbox_f64(status);
+    let status_text = scope.root_string_ptr(global_this_fetch_option_string_ptr(
+        init.get_nanbox_f64(),
+        b"statusText",
+    ));
+    let headers = scope.root_nanbox_f64(global_this_init_headers_handle(init.get_nanbox_f64()));
+    let body_ptr = if matches!(
+        body.get_nanbox_f64().to_bits(),
+        crate::value::TAG_UNDEFINED | crate::value::TAG_NULL
+    ) {
+        std::ptr::null()
+    } else {
+        super::super::global_fetch::call_global_body_init_ptr(body.get_nanbox_f64())
+    };
     super::super::global_fetch::call_global_response_new(
         body_ptr,
-        status,
-        status_text_ptr,
-        headers_handle,
+        status.get_nanbox_f64(),
+        status_text.get_raw_const_ptr(),
+        headers.get_nanbox_f64(),
     )
 }
 

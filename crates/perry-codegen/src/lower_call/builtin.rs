@@ -1014,36 +1014,43 @@ pub(super) fn lower_builtin_new<'a>(
         }
         "Response" => {
             // new Response(body?, init?) — init = { status?, statusText?, headers? }
-            // Clear BodyInit metadata before evaluating either argument: init
-            // evaluation can throw after the body was converted, in which case
-            // js_response_new never gets a chance to consume that metadata.
-            ctx.block().call(DOUBLE, "js_response_body_init_reset", &[]);
-            // Route the body through js_response_body_init_ptr (not the plain
-            // string coercion) so a ReadableStream body — e.g. Hono's
-            // `new Response(res.body, res)` header re-wrap — is drained to its
-            // bytes instead of stringified to its numeric stream handle.
-            // Non-stream bodies coerce exactly as get_raw_string_ptr did.
-            let body_ptr = if !args.is_empty() {
-                let v = lower_expr(ctx, &args[0])?;
-                let blk = ctx.block();
-                blk.call(I64, "js_response_body_init_ptr", &[(DOUBLE, &v)])
-            } else {
-                "0".to_string()
+            // The body's conversion leaves part of it (bytes, stream, content
+            // type) in per-thread state for js_response_new, so it runs after
+            // the init: a Response or Request built there would consume it.
+            let has_init = args.len() >= 2;
+            let body_root = match args.first() {
+                Some(body) => Some(group.lower(ctx, body, has_init)?),
+                None => None,
             };
-            // #11789 sweep: the body is converted BEFORE the init is evaluated
-            // (the BodyInit metadata reset above depends on that order), so
-            // its raw pointer is rooted across the init's evaluation and read
-            // back below it.
-            let body_root =
-                group.adopt_emitted(ctx, rooting::Repr::Ptr, &body_ptr, args.len() >= 2);
 
             // Default init: status=200, statusText=null, headers=0
-            let (status_val, status_text_ptr, headers_handle) = if args.len() >= 2 {
+            let (status_val, status_text_ptr, headers_handle) = if has_init {
                 super::options::lower_response_init(ctx, &args[1])?
             } else {
                 ("200.0".to_string(), "0".to_string(), "0.0".to_string())
             };
-            let body_ptr = group.reread_emitted(ctx, body_root);
+            // The conversion can run the body's `toString`.
+            let status_root = group.adopt_emitted(ctx, rooting::Repr::Boxed, &status_val, has_init);
+            let text_root =
+                group.adopt_emitted(ctx, rooting::Repr::Ptr, &status_text_ptr, has_init);
+            let headers_root =
+                group.adopt_emitted(ctx, rooting::Repr::Boxed, &headers_handle, has_init);
+
+            ctx.block().call(DOUBLE, "js_response_body_init_reset", &[]);
+            // js_response_body_init_ptr, not the plain string coercion, so a
+            // ReadableStream body (Hono's `new Response(res.body, res)` header
+            // re-wrap) is taken as a stream, not stringified to its handle.
+            let body_ptr = match body_root {
+                Some(root) => {
+                    let v = group.reread(ctx, root)?;
+                    ctx.block()
+                        .call(I64, "js_response_body_init_ptr", &[(DOUBLE, &v)])
+                }
+                None => "0".to_string(),
+            };
+            let status_val = group.reread_emitted(ctx, status_root);
+            let status_text_ptr = group.reread_emitted(ctx, text_root);
+            let headers_handle = group.reread_emitted(ctx, headers_root);
 
             let handle = ctx.block().call(
                 DOUBLE,

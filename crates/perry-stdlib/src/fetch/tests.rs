@@ -802,3 +802,77 @@ fn a_missing_bun_file_body_raises_enoent_when_it_is_read() {
         TAG_UNDEFINED
     );
 }
+
+unsafe fn response_with_body(value: f64) -> f64 {
+    let body = js_response_body_init_ptr(value);
+    js_response_new(
+        body as *const StringHeader,
+        200.0,
+        std::ptr::null(),
+        f64::from_bits(TAG_UNDEFINED),
+    )
+}
+
+/// The `code` of the error `promise` was rejected with.
+fn rejection_code(promise: *mut perry_runtime::Promise) -> Option<String> {
+    assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
+    let error = perry_runtime::promise::js_promise_reason(promise);
+    let key = perry_runtime::string::js_string_from_bytes(b"code".as_ptr(), 4);
+    let object = perry_runtime::value::js_nanbox_get_pointer(error) as *const _;
+    let code = perry_runtime::object::js_object_get_field_by_name(object, key);
+    let code = perry_runtime::value::js_jsvalue_to_string(f64::from_bits(code.bits()));
+    unsafe { crate::common::string_from_header(code) }
+}
+
+/// Exposing the body as a stream keeps the failed read: the readers, a
+/// re-wrapped body, a clone and Bun.serve all see it.
+#[test]
+fn a_missing_bun_file_body_still_fails_after_its_stream_is_taken() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let path = std::env::temp_dir().join(format!("perry-bun-stream-{}.txt", std::process::id()));
+    let path_value = rooted_str(&scope, path.to_str().unwrap());
+    let file = scope.root_nanbox_f64(perry_runtime::bun_compat::js_bun_file(path_value));
+    let respond = || scope.root_nanbox_f64(unsafe { response_with_body(file.get_nanbox_f64()) });
+
+    let response = respond();
+    let stream = unsafe { js_response_body(response.get_nanbox_f64()) };
+    let id = handle_id(response.get_nanbox_f64());
+    assert!(!response_body_is_used(id), "taking `.body` reads nothing");
+    let wrapped = scope.root_nanbox_f64(unsafe { response_with_body(stream) });
+    let text = unsafe { js_fetch_response_text(wrapped.get_nanbox_f64()) };
+    assert_eq!(rejection_code(text).as_deref(), Some("ENOENT"));
+
+    let response = respond();
+    unsafe { js_response_body(response.get_nanbox_f64()) };
+    let copy = scope.root_nanbox_f64(js_response_clone(response.get_nanbox_f64()));
+    for each in [&response, &copy] {
+        let text = unsafe { js_fetch_response_text(each.get_nanbox_f64()) };
+        assert_eq!(rejection_code(text).as_deref(), Some("ENOENT"));
+    }
+
+    let response = respond();
+    let stream = unsafe { js_response_body(response.get_nanbox_f64()) };
+    assert_ne!(
+        js_bun_http_response_body_error(response.get_nanbox_f64()).to_bits(),
+        TAG_UNDEFINED
+    );
+    let reader = unsafe { crate::streams::js_readable_stream_get_reader(stream) };
+    let read = unsafe { crate::streams::js_reader_read(reader) };
+    assert_eq!(rejection_code(read).as_deref(), Some("ENOENT"));
+}
+
+/// Parsed data that names a file is a plain object, whose body is its string.
+#[test]
+fn json_data_never_reads_a_file_as_a_body() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let text = br#"{"__perryBunFilePath":"/etc/passwd"}"#;
+    let text = perry_runtime::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    let forged = unsafe { perry_runtime::json::js_json_parse(text) };
+    let body = js_response_body_init_ptr(f64::from_bits(forged.bits()));
+    assert!(take_pending_fetch_body_bytes().is_none());
+    assert_eq!(
+        unsafe { dispatch::body_bytes_from_header(body as *const StringHeader) }.as_deref(),
+        Some(&b"[object Object]"[..])
+    );
+}

@@ -80,7 +80,14 @@ pub unsafe extern "C" fn js_bun_http_request_from_json(snapshot_ptr: *const Stri
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bun_http_response_body_error(response_handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[response_handle]);
-    take_response_file_error(handle_id(response_handle)).unwrap_or(f64::from_bits(TAG_UNDEFINED))
+    let id = handle_id(response_handle);
+    take_response_file_error(id)
+        .or_else(|| {
+            // `response.body` moves the failure into the stream.
+            let stream = FETCH_RESPONSES.lock().unwrap().get(&id)?.body_stream?;
+            crate::streams::errored_readable_reason(crate::streams::RsRef::from_bits(stream))
+        })
+        .unwrap_or(f64::from_bits(TAG_UNDEFINED))
 }
 
 /// Consume a Fetch `Response` and return its observable wire snapshot as JSON.

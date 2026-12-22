@@ -458,16 +458,21 @@ pub(super) fn set_pending_fetch_body_file_error(error: BodyFileError) {
 /// error reading it raises (node's fs error for `open`, as Bun reports it), or
 /// `None` for any other response, which is left untouched.
 pub(super) fn take_response_file_error(id: usize) -> Option<f64> {
-    let (path, errno) = {
-        let mut guard = FETCH_RESPONSES.lock().unwrap();
-        let resp = guard.get_mut(&id)?;
-        let error = resp.file_error.take()?;
-        resp.body_used = true;
-        error
-    };
-    // Built after the guard drops: it allocates, and the collector locks
-    // this registry.
-    Some(perry_runtime::bun_compat::bun_file_read_error(&path, errno))
+    let error = take_file_error(id, true)?;
+    Some(file_error_value(error))
+}
+
+pub(super) fn take_file_error(id: usize, consume_body: bool) -> Option<BodyFileError> {
+    let mut guard = FETCH_RESPONSES.lock().unwrap();
+    let resp = guard.get_mut(&id)?;
+    let error = resp.file_error.take()?;
+    resp.body_used |= consume_body;
+    Some(error)
+}
+
+/// Allocates, so no caller holds the registry's lock (the collector takes it).
+pub(super) fn file_error_value((path, errno): BodyFileError) -> f64 {
+    perry_runtime::bun_compat::bun_file_read_error(&path, errno)
 }
 
 pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {

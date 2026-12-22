@@ -49,6 +49,8 @@ pub extern "C" fn js_response_body_init_reset() -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     let _fetch_roots = lifecycle::pin_handles(&[value]);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(value);
     set_pending_fetch_body_bytes(None);
     set_pending_fetch_body_content_type(
         JSValue::from_bits(value.to_bits())
@@ -132,6 +134,8 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
         }
         return 0;
     }
+    // The BunFile probe reads a property, which can collect.
+    let value = rooted.get_nanbox_f64();
     // A heap-object body — a boxed `String` (hono's `raw()` / JSX `c.html()`
     // returns `new String(value)` with an `isEscaped` expando), an array, or a
     // plain object — is a `POINTER_TAG` value. `js_get_string_pointer_unified`
@@ -156,10 +160,10 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
             // not a ToString one. The consumer converts it; see
             // `PENDING_FETCH_BODY_ITERABLE`.
             if unsafe { crate::streams::has_async_iterator(value) } {
-                set_pending_fetch_body_iterable(value);
+                set_pending_fetch_body_iterable(rooted.get_nanbox_f64());
                 return 0;
             }
-            return js_jsvalue_to_string(value) as i64;
+            return js_jsvalue_to_string(rooted.get_nanbox_f64()) as i64;
         }
     }
     js_get_string_pointer_unified(value)
