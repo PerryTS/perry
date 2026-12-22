@@ -97,10 +97,11 @@ pub(crate) fn class_field_slot(
     // shape — where the `config;` declaration sits among method-ref class
     // fields — surfaces this as `column.config = 0` for every column
     // builder when read from the importing module.
-    // The packed layout lists the chain's public keys only; a private field's
-    // entry is claimed at its declaration (#11791), so a public field defined
-    // after one is not at its packed index on any instance (#8969,
-    // `perry_hir::private_names::construction_entries`): it has no slot here.
+    // The packed layout lists the chain's named public keys only; a private
+    // field's entry is claimed at its declaration (#11791) and a computed key
+    // is defined there, so a public field defined after one is not at its
+    // packed index on any instance (#8969,
+    // `perry_hir::private_names::unlisted_entry_precedes`): it has no slot here.
     fn count_keyable(fields: &[perry_hir::ClassField]) -> u32 {
         fields
             .iter()
@@ -183,11 +184,11 @@ pub(crate) fn class_field_slot(
                     continue;
                 }
                 if f.name == property {
-                    if perry_hir::private_names::private_entry_precedes(
+                    if perry_hir::private_names::unlisted_entry_precedes(
                         chain[..=i].iter().map(|(_, fields)| fields.as_slice()),
                         f,
                     ) {
-                        return Err("a private entry precedes the field");
+                        return Err("a private or computed-key entry precedes the field");
                     }
                     return on_both(prefix_counts[i] + own_idx);
                 }
@@ -254,7 +255,7 @@ pub(crate) fn class_field_slot(
             if f.name == property {
                 ancestor_fields.reverse();
                 ancestor_fields.push(&class.fields);
-                if perry_hir::private_names::private_entry_precedes(ancestor_fields, f) {
+                if perry_hir::private_names::unlisted_entry_precedes(ancestor_fields, f) {
                     return None;
                 }
                 return Some(offset + parent_count + own_idx);

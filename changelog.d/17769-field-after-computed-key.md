@@ -1,0 +1,1 @@
+fix(codegen): a class field declared after a field with a computed key (`[Symbol.toStringTag] = v`, `["k" + i] = v`) reads and writes its own slot; with program facts on it took the slot of the computed field.
