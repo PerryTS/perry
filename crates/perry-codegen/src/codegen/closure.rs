@@ -1628,6 +1628,7 @@ pub(super) fn compile_closure(
         branch_test: None,
         nopoll_stride: None,
         nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
