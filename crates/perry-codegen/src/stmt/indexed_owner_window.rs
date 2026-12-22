@@ -1,0 +1,328 @@
+//! The index windows of an indexed-owner region (`indexed_owner_loop`): the
+//! interval every value of an index expression lies in, tested once at entry
+//! against the receiver's length.
+//!
+//! An index is an affine form: integer literals, bitwise results with a
+//! static window, the loop counter, nested counters and loop-invariant
+//! locals, joined by `+`, `-` and `*` with an integer literal (R-REGION-SCALE:
+//! `g + 4 + 2 * j`). Each invariant leaf is tested once to be an int32, so
+//! every node is an integer. [`Plan::window`] bounds each node's magnitude
+//! below 2^52, so the double arithmetic of the source is exact and the i64
+//! arithmetic here computes the same integers; a negative intermediate (`2 *
+//! (j - 1)` at `j = 0`) needs no test of its own, only the final interval
+//! does.
+use super::*;
+
+/// Every node of an admitted index stays below 2^52 in magnitude.
+const MAX_BITS: u32 = 52;
+
+/// `PERRY_REGION_SCALE=0` admits no scaled index (`2 * j`, `(i & m) << k`).
+fn scale_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| super::switch_on("PERRY_REGION_SCALE"))
+}
+
+fn literal(e: &Expr) -> Option<i64> {
+    match e {
+        Expr::Integer(n) => Some(*n),
+        Expr::Number(n) if n.fract() == 0.0 && n.abs() < (1u64 << 52) as f64 => Some(*n as i64),
+        _ => None,
+    }
+}
+
+/// `x * c` or `c * x` with an integer literal `c >= 0`: `(x, c)`.
+pub(super) fn scaled(e: &Expr) -> Option<(&Expr, i64)> {
+    let Expr::Binary {
+        op: BinaryOp::Mul,
+        left,
+        right,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if !scale_enabled() {
+        return None;
+    }
+    let factor = |e: &Expr| literal(e).filter(|n| (0..=i64::from(i32::MAX)).contains(n));
+    factor(right)
+        .map(|c| (left.as_ref(), c))
+        .or_else(|| factor(left).map(|c| (right.as_ref(), c)))
+}
+
+/// A scaled term on the affine spine of the index `e`.
+pub(super) fn has_scaled(e: &Expr) -> bool {
+    match e {
+        _ if scaled(e).is_some() => true,
+        Expr::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub,
+            left,
+            right,
+            ..
+        } => has_scaled(left) || has_scaled(right),
+        _ => false,
+    }
+}
+
+/// `Σ factor * term + constant` of an admitted index, in wrapping i64
+/// arithmetic. A term is a node [`Plan::window`] does not take apart.
+#[derive(Default)]
+pub(super) struct Linear {
+    pub terms: Vec<(Expr, i64)>,
+    pub constant: i64,
+}
+
+impl Linear {
+    pub(super) fn add(&mut self, e: &Expr, factor: i64) {
+        if let Some(c) = literal(e) {
+            self.constant = self.constant.wrapping_add(c.wrapping_mul(factor));
+            return;
+        }
+        if let Some((x, c)) = scaled(e) {
+            return self.add(x, factor.wrapping_mul(c));
+        }
+        match e {
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub),
+                left,
+                right,
+                ..
+            } => {
+                self.add(left, factor);
+                let sub = matches!(op, BinaryOp::Sub);
+                self.add(right, if sub { factor.wrapping_neg() } else { factor });
+            }
+            Expr::LocalGet(id) => {
+                let same = |(t, _): &&mut (Expr, i64)| matches!(t, Expr::LocalGet(x) if x == id);
+                match self.terms.iter_mut().find(same) {
+                    Some((_, f)) => *f = f.wrapping_add(factor),
+                    None => self.terms.push((e.clone(), factor)),
+                }
+            }
+            _ => self.terms.push((e.clone(), factor)),
+        }
+    }
+}
+
+/// `Σ factor * term` of `terms`, or `None` for no term.
+fn sum_of(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    terms: &[(Expr, i64)],
+    values: &mut BTreeMap<u32, Number>,
+    storage: &BTreeMap<u32, Storage>,
+) -> Option<String> {
+    let mut sum: Option<String> = None;
+    for (leaf, factor) in terms.iter().filter(|(_, f)| *f != 0) {
+        let mut term = index_value(ctx, p, leaf, values, storage);
+        if *factor != 1 {
+            term = ctx.block().mul(I64, &term, &factor.to_string());
+        }
+        sum = Some(match sum {
+            Some(sum) => ctx.block().add(I64, &sum, &term),
+            None => term,
+        });
+    }
+    sum
+}
+
+/// The value of an index with a scaled term.
+pub(super) fn linear_value(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    e: &Expr,
+    values: &mut BTreeMap<u32, Number>,
+    storage: &BTreeMap<u32, Storage>,
+) -> String {
+    let mut form = Linear::default();
+    form.add(e, 1);
+    let constant = form.constant.to_string();
+    match sum_of(ctx, p, &form.terms, values, storage) {
+        Some(sum) => ctx.block().add(I64, &sum, &constant),
+        None => constant,
+    }
+}
+
+/// The element address of an index with a scaled term, stepped from the
+/// receiver's data by its loop-invariant terms (LICM hoists that step), then
+/// its varying terms, then its constant. `g + 4 + 2 * j` and `g + 5 + 2 * (j -
+/// 1)` then share all but a constant offset, the form in which LLVM sees one
+/// group of adjacent elements. A bisection reads once per step and waits for
+/// each read: there the constant joins the invariant step. Address arithmetic
+/// wraps, so the order does not change the address, and the entry window
+/// proves it inside the receiver.
+pub(super) fn linear_address(
+    ctx: &mut FnCtx<'_>,
+    p: &Plan,
+    receiver: &Storage,
+    e: &Expr,
+    values: &mut BTreeMap<u32, Number>,
+    storage: &BTreeMap<u32, Storage>,
+) -> String {
+    let mut form = Linear::default();
+    form.add(e, 1);
+    let (fixed, varying): (Vec<_>, Vec<_>) =
+        form.terms.into_iter().partition(|(t, _)| p.invariant(t));
+    let constant = (form.constant != 0).then(|| form.constant.to_string());
+    let fixed = sum_of(ctx, p, &fixed, values, storage);
+    let varying = sum_of(ctx, p, &varying, values, storage);
+    let steps = if p.single_step {
+        [fixed, constant, varying]
+    } else {
+        [fixed, varying, constant]
+    };
+    let mut ptr = ctx.block().inttoptr(I64, &receiver.data);
+    for step in steps.into_iter().flatten() {
+        ptr = advance(ctx, receiver, &ptr, &step);
+    }
+    ptr
+}
+
+/// `collectors::static_index_window`, and `x << k` of a window that stays a
+/// non-negative int32 when shifted: ToInt32 of `x` is `x`, and no bit is lost.
+pub(super) fn static_window(e: &Expr) -> Option<(i64, i64)> {
+    if let Some(w) = crate::collectors::static_index_window(e) {
+        return Some(w);
+    }
+    let Expr::Binary {
+        op: BinaryOp::Shl,
+        left,
+        right,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if !scale_enabled() {
+        return None;
+    }
+    let shift = literal(right).filter(|k| (0..32).contains(k))?;
+    let (lo, hi) = static_window(left)?;
+    (lo >= 0 && hi <= i64::from(i32::MAX) >> shift).then_some((lo << shift, hi << shift))
+}
+
+fn bits_of(v: i64) -> u32 {
+    64 - v.unsigned_abs().leading_zeros()
+}
+
+impl Plan {
+    /// The magnitude bound, in bits, of every value of the index `e` once the
+    /// entry tests of [`interval`] pass; `None` when `e` is not admitted.
+    pub(super) fn window(&self, e: &Expr) -> Option<u32> {
+        let bits = if let Some((lo, hi)) = static_window(e) {
+            bits_of(lo).max(bits_of(hi))
+        } else if let Some((x, c)) = scaled(e) {
+            self.window(x)? + bits_of(c)
+        } else {
+            match e {
+                Expr::LocalGet(id) if *id == self.counter || self.nested.contains_key(id) => 32,
+                Expr::LocalGet(_) if self.invariant(e) => 32,
+                Expr::Binary {
+                    op: BinaryOp::Add | BinaryOp::Sub,
+                    left,
+                    right,
+                    ..
+                } => self.window(left)?.max(self.window(right)?) + 1,
+                Expr::Binary {
+                    op: BinaryOp::Mul, ..
+                }
+                | Expr::MathMin(_)
+                | Expr::MathMax(_)
+                    if self.invariant(e) =>
+                {
+                    32
+                }
+                _ => return None,
+            }
+        };
+        (bits <= MAX_BITS).then_some(bits)
+    }
+}
+
+/// `n` as the int32 it is, or the original loop.
+pub(super) fn exact_i32(ctx: &mut FnCtx<'_>, n: &str, slow: &str) -> String {
+    let converted = ctx.block().fptosi(DOUBLE, n, I32);
+    let int = ctx.block().freeze(I32, &converted);
+    let back = ctx.block().sitofp(I32, &int, DOUBLE);
+    let exact = ctx.block().fcmp("oeq", n, &back);
+    branch_guard(ctx, &exact, slow);
+    int
+}
+
+/// The entry tests of the region's index windows.
+pub(super) struct Windows<'a> {
+    pub values: &'a BTreeMap<u32, Number>,
+    /// The least and the greatest value of the counter, as i64.
+    pub counter: (String, String),
+    /// Invariant locals already admitted as int32, as i64.
+    pub leaves: BTreeMap<u32, String>,
+    pub slow: &'a str,
+}
+
+impl Windows<'_> {
+    /// The interval of the admitted index `e` ([`Plan::window`]), as i64.
+    pub(super) fn interval(&mut self, ctx: &mut FnCtx<'_>, p: &Plan, e: &Expr) -> (String, String) {
+        if let Some((lo, hi)) = static_window(e) {
+            return (lo.to_string(), hi.to_string());
+        }
+        if let Some((x, c)) = scaled(e) {
+            let (lo, hi) = self.interval(ctx, p, x);
+            let c = c.to_string();
+            return (ctx.block().mul(I64, &lo, &c), ctx.block().mul(I64, &hi, &c));
+        }
+        match e {
+            Expr::LocalGet(id) if *id == p.counter => self.counter.clone(),
+            Expr::LocalGet(id) if p.nested.contains_key(id) => {
+                ("0".into(), p.nested[id].saturating_sub(1).to_string())
+            }
+            Expr::LocalGet(id) => {
+                if let Some(v) = self.leaves.get(id) {
+                    return (v.clone(), v.clone());
+                }
+                let n = self.values[id].f64(ctx);
+                let v = exact_i32(ctx, &n, self.slow);
+                let v = ctx.block().sext(I32, &v, I64);
+                self.leaves.insert(*id, v.clone());
+                (v.clone(), v)
+            }
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub),
+                left,
+                right,
+                ..
+            } => {
+                let (ll, lh) = self.interval(ctx, p, left);
+                let (rl, rh) = self.interval(ctx, p, right);
+                if matches!(op, BinaryOp::Add) {
+                    (
+                        ctx.block().add(I64, &ll, &rl),
+                        ctx.block().add(I64, &lh, &rh),
+                    )
+                } else {
+                    (
+                        ctx.block().sub(I64, &ll, &rh),
+                        ctx.block().sub(I64, &lh, &rl),
+                    )
+                }
+            }
+            // An opaque invariant: `index_value` computes it as this double.
+            _ => {
+                let n = invariant_value(ctx, e, self.values);
+                let v = exact_i32(ctx, &n, self.slow);
+                let v = ctx.block().sext(I32, &v, I64);
+                (v.clone(), v)
+            }
+        }
+    }
+
+    /// Every value of `index` addresses an element of a receiver of `len`
+    /// elements, or the original loop runs.
+    pub(super) fn guard(&mut self, ctx: &mut FnCtx<'_>, p: &Plan, index: &Expr, len: &str) {
+        let (lo, hi) = self.interval(ctx, p, index);
+        let len = ctx.block().zext(I32, len, I64);
+        let low = ctx.block().icmp_sge(I64, &lo, "0");
+        let high = ctx.block().icmp_slt(I64, &hi, &len);
+        let ok = ctx.block().and(I1, &low, &high);
+        branch_guard(ctx, &ok, self.slow);
+    }
+}

@@ -65,6 +65,8 @@ impl LlFunction {
             js_text,
             private_resume_entry,
             has_indexed_owner_region,
+            // Read before the body is handed over (`expr::stack_guard`).
+            region_miss_paths: _,
             disable_tail_calls,
             closed_target_preinline,
             inline_pays,
@@ -236,6 +238,7 @@ impl OwnedFunction {
             js_text,
             private_resume_entry,
             has_indexed_owner_region,
+            region_miss_paths: Vec::new(),
             disable_tail_calls,
             closed_target_preinline,
             inline_pays,
