@@ -1177,6 +1177,9 @@ pub(super) fn run_post_collect_preflight(
             .map_err(|e| anyhow::anyhow!("--emit-intents: cannot write {}: {e}", path.display()))?;
     }
 
+    ctx.app_intents_swift =
+        super::app_intents_build::source_for_app(ctx, args.target.as_deref(), &args.output_type);
+
     apply_geisterhand_args(args, ctx);
     validate_min_windows_version(args, ctx)?;
     validate_windows_subsystem(args, ctx)?;

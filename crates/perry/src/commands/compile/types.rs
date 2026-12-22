@@ -889,6 +889,8 @@ pub struct CompilationContext {
     pub(crate) uses_navigator: bool,
     /// A module declares a `@tool` method.
     pub(crate) declares_tools: bool,
+    /// The Swift App Intents of an app bundle built from a program with tools.
+    pub(crate) app_intents_swift: Option<String>,
     pub(crate) uses_typedarray: bool,
     /// An import of anything but local files and `perry/ui` can hand the
     /// program values whose kind its source never names.
@@ -1742,6 +1744,7 @@ impl CompilationContext {
             uses_event_target: false,
             uses_navigator: false,
             declares_tools: false,
+            app_intents_swift: None,
             uses_typedarray: false,
             has_opaque_imports: false,
             uses_promises: false,
