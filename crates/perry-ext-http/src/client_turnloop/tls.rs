@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rustls::client::danger::ServerCertVerifier;
+use perry_ext_net::NodeVerifier;
 use rustls::pki_types::ServerName;
 
 use crate::tls_client::TlsOptions;
@@ -51,12 +51,9 @@ impl TlsPlan {
     }
 }
 
-/// A config and, when it accepts any chain, the verifier that decides
-/// `socket.authorized`. Both depend on the same options.
-type Config = (
-    Arc<rustls::ClientConfig>,
-    Option<Arc<dyn ServerCertVerifier>>,
-);
+/// A config and the verifier of a rejecting request, which also decides
+/// `socket.authorized` when the config accepts any chain.
+type Config = (Arc<rustls::ClientConfig>, Arc<NodeVerifier>);
 
 fn configs() -> &'static Mutex<HashMap<u64, Config>> {
     static CONFIGS: OnceLock<Mutex<HashMap<u64, Config>>> = OnceLock::new();
@@ -100,15 +97,16 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
         .unwrap_or_else(|e| e.into_inner())
         .get(&key)
         .cloned();
-    let (config, audit) = match cached {
+    let (config, verifier) = match cached {
         Some(cached) => cached,
         None => {
-            let mut built = options.client_config()?;
+            let verifier = Arc::new(options.node_verifier());
+            let mut built = options.client_config(verifier.clone())?;
             // `servername: ''` is Node's way of sending no SNI at all.
             if options.servername.as_deref() == Some("") {
                 built.enable_sni = false;
             }
-            let built = (Arc::new(built), options.audit());
+            let built = (Arc::new(built), verifier);
             configs()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -135,7 +133,7 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
                 .clone()
                 .unwrap_or_else(|| name.to_string()),
             verify: !options.accept_invalid_certs(),
-            audit,
+            verifier,
             certificate_pem: options.client_certificate_pem()?,
         },
     })

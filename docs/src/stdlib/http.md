@@ -91,8 +91,8 @@ advertises `[h2, http/1.1]`).
 
 ### Server certificates a client accepts
 
-`tls.connect` and `https.request` / `https.get` accept and refuse a server's
-certificate as Node does, and a refusal has Node's `err.code`:
+`tls.connect`, `https.request` / `https.get` and `http2.connect` accept and
+refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 
 - `ca` replaces the default roots, which are the operating system's. A falsy
   `ca` (`undefined`, `null`, `""`, `0`) keeps them; `[]` trusts nothing.
@@ -109,6 +109,14 @@ certificate as Node does, and a refusal has Node's `err.code`:
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code.
 - TLS options of an `https.Agent` win over the same options of the request.
+
+`socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
+receives have an `issuerCertificate`: the issuer among the certificates the
+server sent, else among the trusted ones. A self-signed certificate is its own
+issuer, and one whose issuer is unknown has no such property. The default roots
+are the operating system's, so a chain can end in a root that Node's own list
+does not have; pin the server's or an intermediate's `fingerprint256` rather than
+the last certificate when `ca` is not set.
 
 Not supported: certificates with a P-521 or Ed448 key are never authorized.
 

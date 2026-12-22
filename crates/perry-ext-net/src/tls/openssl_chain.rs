@@ -8,13 +8,13 @@
 
 use rustls::pki_types::{TrustAnchor, UnixTime};
 use x509_cert::der::{
-    asn1::{AnyRef, ObjectIdentifier, UintRef},
+    asn1::{AnyRef, BitStringRef, ObjectIdentifier, UintRef},
     oid::AssociatedOid,
-    Decode, Encode, Reader, SliceReader, Tag,
+    Decode, Encode, Reader, SliceReader, Tag, Tagged,
 };
 use x509_cert::ext::pkix::{
-    AuthorityKeyIdentifier, CrlDistributionPoints, ExtendedKeyUsage, KeyUsage, NameConstraints,
-    SubjectAltName, SubjectKeyIdentifier,
+    name::GeneralName, CrlDistributionPoints, ExtendedKeyUsage, NameConstraints, SubjectAltName,
+    SubjectKeyIdentifier,
 };
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
 use x509_cert::Version;
@@ -60,9 +60,8 @@ pub(super) type RawCertificate =
 #[derive(Debug, PartialEq)]
 pub(super) struct Certificate {
     parsed: RawCertificate,
-    /// The encoded TBSCertificate, which is what the issuer signed; encoding
-    /// `parsed` again need not give the same bytes.
-    signed: Vec<u8>,
+    /// Encoding `parsed` again need not give the same bytes.
+    der: Vec<u8>,
     /// Every extension OpenSSL reads ahead is there at most once and parses.
     /// It takes any other certificate neither as an issuer nor as issued.
     readable: bool,
@@ -71,8 +70,6 @@ pub(super) struct Certificate {
 impl Certificate {
     pub(super) fn from_der(der: &[u8]) -> Option<Self> {
         let parsed = RawCertificate::from_der(der).ok()?;
-        let fields = AnyRef::from_der(der).ok()?.value();
-        let signed = SliceReader::new(fields).ok()?.tlv_bytes().ok()?.to_vec();
         let readable = is_readable::<KeyUsage>(&parsed)
             && is_readable::<ExtendedKeyUsage>(&parsed)
             && is_readable::<BasicConstraints>(&parsed)
@@ -83,9 +80,15 @@ impl Certificate {
             && is_readable::<CrlDistributionPoints>(&parsed);
         Some(Self {
             parsed,
-            signed,
+            der: der.to_vec(),
             readable,
         })
+    }
+
+    /// The encoded TBSCertificate, which is what the issuer signed.
+    fn signed(&self) -> Option<&[u8]> {
+        let fields = AnyRef::from_der(&self.der).ok()?.value();
+        SliceReader::new(fields).ok()?.tlv_bytes().ok()
     }
 }
 
@@ -94,6 +97,73 @@ impl std::ops::Deref for Certificate {
 
     fn deref(&self) -> &RawCertificate {
         &self.parsed
+    }
+}
+
+/// The first eight bits; OpenSSL takes any length but none.
+#[derive(Clone, Copy)]
+struct KeyUsage(u8);
+
+impl KeyUsage {
+    fn may_serve(self) -> bool {
+        const SIGNATURE_ENCIPHERMENT_OR_AGREEMENT: u8 = 0b1010_1000;
+        self.0 & SIGNATURE_ENCIPHERMENT_OR_AGREEMENT != 0
+    }
+
+    fn key_cert_sign(self) -> bool {
+        self.0 & 0b0000_0100 != 0
+    }
+}
+
+impl AssociatedOid for KeyUsage {
+    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
+}
+
+impl<'a> Decode<'a> for KeyUsage {
+    type Error = x509_cert::der::Error;
+
+    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
+        let bits = BitStringRef::decode(reader)?.raw_bytes().first().copied();
+        bits.map(Self)
+            .ok_or_else(|| Tag::BitString.value_error().into())
+    }
+}
+
+/// The issuer's name is only checked, as it decides nothing here.
+#[derive(Default)]
+struct AuthorityKeyIdentifier {
+    key: Option<Vec<u8>>,
+    serial: Option<Vec<u8>>,
+}
+
+impl AssociatedOid for AuthorityKeyIdentifier {
+    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.35");
+}
+
+impl<'a> Decode<'a> for AuthorityKeyIdentifier {
+    type Error = x509_cert::der::Error;
+
+    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
+        reader.sequence(|fields| {
+            let mut found = Self::default();
+            while !fields.is_finished() {
+                let field = AnyRef::decode(fields)?;
+                match context_tag(&field) {
+                    Some(0) => found.key = Some(field.value().to_vec()),
+                    Some(1) => {
+                        let mut names = field.value().to_vec();
+                        relax_texts(&mut names);
+                        let mut names = SliceReader::new(&names)?;
+                        while !names.is_finished() {
+                            GeneralName::decode(&mut names)?;
+                        }
+                    }
+                    Some(2) => found.serial = Some(field.value().to_vec()),
+                    _ => return Err(field.tag().value_error().into()),
+                }
+            }
+            Ok(found)
+        })
     }
 }
 
@@ -226,6 +296,37 @@ pub(super) fn judge<'a>(
     Some(verdict)
 }
 
+/// Those of the `trusted` certificates that `getPeerCertificate(true)` can
+/// reach from the chain the server sent, as DER one after another.
+pub(super) fn trusted_issuers(sent: &[Vec<u8>], trusted: &Trusted) -> Vec<u8> {
+    let sent: Vec<_> = sent
+        .iter()
+        .filter_map(|der| Certificate::from_der(der))
+        .collect();
+    let mut known: Vec<&Certificate> = sent.iter().collect();
+    let mut issuers: Vec<&Certificate> = Vec::new();
+    while let Some(issuer) = known.iter().find_map(|certificate| {
+        find_issuer(
+            certificate,
+            &trusted.certificates,
+            &issuers,
+            UnixTime::now(),
+        )
+    }) {
+        known.push(issuer);
+        issuers.push(issuer);
+    }
+    let issuers: Vec<_> = issuers.iter().map(|issuer| issuer.der.as_slice()).collect();
+    issuers.concat()
+}
+
+/// What came after the leaf and can be an issuer, as DER one after another.
+pub(super) fn sent_issuers(sent: &[Vec<u8>]) -> Vec<u8> {
+    let readable = |der: &&Vec<u8>| Certificate::from_der(der).is_some_and(|it| it.readable);
+    let issuers: Vec<_> = sent.iter().skip(1).filter(readable).cloned().collect();
+    issuers.concat()
+}
+
 impl Verdict {
     fn fail(&mut self, cause: Cause) {
         self.failure = Some(cause);
@@ -252,9 +353,7 @@ impl Verdict {
             let usable = if is_issuer {
                 may_issue
             } else {
-                extension::<KeyUsage>(certificate).is_none_or(|usage| {
-                    usage.digital_signature() || usage.key_encipherment() || usage.key_agreement()
-                })
+                extension::<KeyUsage>(certificate).is_none_or(KeyUsage::may_serve)
             };
             if !for_servers || !usable {
                 self.fail(INVALID_PURPOSE);
@@ -395,17 +494,13 @@ fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
     let Some(authority) = authority else {
         return true;
     };
-    let same_key = match (
-        authority.key_identifier,
-        extension::<SubjectKeyIdentifier>(issuer),
-    ) {
-        (Some(authority), Some(subject)) => authority == subject.0,
+    let subject = extension::<SubjectKeyIdentifier>(issuer);
+    let same_key = match (authority.key, subject) {
+        (Some(authority), Some(subject)) => authority == subject.0.as_bytes(),
         _ => true,
     };
-    same_key
-        && authority
-            .authority_cert_serial_number
-            .is_none_or(|serial| serial.as_bytes() == issuer_tbs.serial_number().as_bytes())
+    let serial = issuer_tbs.serial_number().as_bytes();
+    same_key && authority.serial.is_none_or(|own| own == serial)
 }
 
 /// Whether the issuer's key is of the kind that makes such signatures. An
@@ -450,13 +545,87 @@ fn public_key(certificate: &Certificate) -> &SubjectPublicKeyInfoOwned {
 /// `None` also for an extension that does not parse: see
 /// [`Certificate::readable`].
 fn extension<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &Certificate) -> Option<T> {
-    encoded::<T>(certificate).find_map(|der| T::from_der(der).ok())
+    encoded::<T>(certificate).find_map(first)
+}
+
+fn context_tag(element: &AnyRef<'_>) -> Option<u32> {
+    match element.tag() {
+        Tag::ContextSpecific { number, .. } => Some(number.value()),
+        _ => None,
+    }
+}
+
+/// The value `der` starts with. OpenSSL does not look at what follows it.
+fn first<'a, T: Decode<'a>>(der: &'a [u8]) -> Option<T> {
+    T::decode(&mut SliceReader::new(der).ok()?).ok()
 }
 
 /// The extension is absent, or there once and parses.
 fn is_readable<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &RawCertificate) -> bool {
     let mut found = encoded::<T>(certificate);
-    found.next().is_none_or(|der| T::from_der(der).is_ok()) && found.next().is_none()
+    let parses = |der: &[u8]| {
+        let mut der = der.to_vec();
+        relax_texts(&mut der);
+        first::<T>(&der).is_some()
+    };
+    found.next().is_none_or(parses) && found.next().is_none()
+}
+
+/// Makes the texts of a `GeneralName` ASCII, which x509-cert demands and
+/// OpenSSL does not: an email address, a DNS name, a URI. An X.400 address,
+/// which x509-cert lacks, becomes one of them. Only for a check of the
+/// structure: the result has other names than the certificate.
+fn relax_texts(der: &mut [u8]) {
+    let mut rest = der;
+    while let [tag, length, ..] = *rest {
+        let (header, size) = match length {
+            short @ ..0x80 => (2, usize::from(short)),
+            long => {
+                let header = 2 + usize::from(long & 0x7f);
+                let bytes = rest.get(2..header).unwrap_or_default();
+                let add = |size: usize, byte: &u8| size.saturating_mul(256) | usize::from(*byte);
+                (header, bytes.iter().fold(0, add))
+            }
+        };
+        let end = header.saturating_add(size);
+        if end > rest.len() {
+            return;
+        }
+        let (element, after) = rest.split_at_mut(end);
+        match tag {
+            0x81 | 0x82 | 0x86 | 0xa3 => {
+                element[0] = if tag == 0xa3 { 0x82 } else { tag };
+                element[header..].iter_mut().for_each(|byte| *byte &= 0x7f);
+            }
+            _ if tag & 0x20 != 0 => relax_texts(&mut element[header..]),
+            _ => {}
+        }
+        rest = after;
+    }
+}
+
+/// The certificate's DNS names, if it lists any. Node takes an empty list for
+/// one DNS name that covers nothing, and so is a list that does not parse here.
+pub(super) fn dns_names(certificate: &RawCertificate) -> Vec<String> {
+    let names = |der| {
+        let list: AnyRef<'_> = first(der)?;
+        let mut list = SliceReader::new(list.value()).ok()?;
+        let mut names = Vec::new();
+        if list.is_finished() {
+            return None;
+        }
+        while !list.is_finished() {
+            let name = AnyRef::decode(&mut list).ok()?;
+            if context_tag(&name) == Some(2) {
+                names.push(name.value().iter().copied().map(char::from).collect());
+            }
+        }
+        Some(names)
+    };
+    encoded::<SubjectAltName>(certificate)
+        .next()
+        .map(|der| names(der).unwrap_or_else(|| vec![String::new()]))
+        .unwrap_or_default()
 }
 
 fn encoded<T: AssociatedOid>(certificate: &RawCertificate) -> impl Iterator<Item = &[u8]> {
@@ -473,6 +642,7 @@ fn signed_by(certificate: &Certificate, key: &SubjectPublicKeyInfoOwned) -> Opti
     if certificate.tbs_certificate().signature() != certificate.signature_algorithm() {
         return Some(false);
     }
+    let signed = certificate.signed()?;
     let public_key = key.subject_public_key.as_bytes()?;
     let signature = certificate.signature().as_bytes()?;
     let key_algorithm = key.algorithm.to_der().ok()?;
@@ -491,7 +661,7 @@ fn signed_by(certificate: &Certificate, key: &SubjectPublicKeyInfoOwned) -> Opti
     known.peek()?;
     Some(known.any(|algorithm| {
         algorithm
-            .verify_signature(public_key, &certificate.signed, signature)
+            .verify_signature(public_key, signed, signature)
             .is_ok()
     }))
 }

@@ -626,7 +626,7 @@ fn an_unreadable_certificate_does_not_leave_the_verdict_to_webpki() {
 #[test]
 fn permissive_and_strict_connections_share_the_system_roots() {
     let _serial = crate::test_serial();
-    let _permissive = TlsClientConfigData::default().with_audit();
+    let _permissive = TlsClientConfigData::default().with_verifier();
     let strict = system_root_store();
     assert!(!strict.is_empty(), "this host has system roots");
     let permissive = system_root_store();

@@ -183,17 +183,22 @@ impl TlsOptions {
     /// becomes the client certificate. Without any of them this is webpki's
     /// public roots with hostname verification — plus the Node Common-Name
     /// fallback for certificates that carry no Subject Alternative Name.
-    pub(crate) fn client_config(&self) -> Result<rustls::ClientConfig, String> {
+    ///
+    /// `verifier` is this request's [`Self::node_verifier`].
+    pub(crate) fn client_config(
+        &self,
+        verifier: std::sync::Arc<NodeVerifier>,
+    ) -> Result<rustls::ClientConfig, String> {
         let verifier: std::sync::Arc<dyn ServerCertVerifier> = if self.accept_invalid_certs() {
             std::sync::Arc::new(perry_ext_net::AcceptAnyChain)
         } else {
-            std::sync::Arc::new(self.node_verifier())
+            verifier
         };
         build_node_tls_config(verifier, self.client_pfx.first())
     }
 
     /// The verifier a rejecting request with these options runs.
-    fn node_verifier(&self) -> NodeVerifier {
+    pub(crate) fn node_verifier(&self) -> NodeVerifier {
         let skip_hostname = self.check_server_identity_callback != 0;
         if let Some(ca) = &self.ca_pems {
             return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname);
@@ -205,13 +210,6 @@ impl TlsOptions {
             environment.ca_pems(),
             skip_hostname,
         )
-    }
-
-    /// For a request that accepts any chain, the verifier that decides
-    /// `socket.authorized`.
-    pub(crate) fn audit(&self) -> Option<std::sync::Arc<dyn ServerCertVerifier>> {
-        self.accept_invalid_certs()
-            .then(|| std::sync::Arc::new(self.node_verifier()) as _)
     }
 }
 
@@ -775,7 +773,7 @@ mod tests {
                 client_pfx: vec![(identity.clone(), "sample".to_string())],
                 ..TlsOptions::default()
             };
-            let built = options.client_config();
+            let built = options.client_config(options.node_verifier().into());
             assert!(built.is_ok(), "{:?}", built.err());
         }
     }

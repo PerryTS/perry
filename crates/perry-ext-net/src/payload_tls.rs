@@ -177,10 +177,10 @@ pub(crate) fn install_client(
     verify: bool,
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
+    let config = config.with_verifier();
     let client_config = crate::tls::build_client_config(verify, Some(&config))?;
     let name = config.host_without_sni.as_deref().unwrap_or(&servername);
     let server_name = crate::turnloop_tls::server_name(name)?;
-    let config = if verify { config } else { config.with_audit() };
     install_client_config(
         owner,
         client_config,
@@ -546,7 +546,7 @@ fn drive(owner: f64) {
                     layer.verify,
                     Some(&layer.config),
                 );
-                layer.config.drop_audit();
+                layer.config.drop_verifier();
                 Some(facts)
             } else {
                 None
@@ -710,17 +710,19 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
             events::string(facts.authorization_error)
         },
     );
+    for (key, der) in [
+        ("peerCertificateDer", &facts.peer),
+        ("sentIssuersDer", &facts.sent_issuers),
+        ("trustedIssuersDer", &facts.trusted_issuers),
+        ("ownCertificateDer", &facts.own_certificate),
+    ] {
+        let buffer = JsValue::from_object_ptr(perry_ffi::alloc_buffer(der));
+        p::record_set(state.get(), key, f64::from_bits(buffer.bits()));
+    }
     p::record_set(
         state.get(),
-        "peerCertificateDer",
-        f64::from_bits(JsValue::from_object_ptr(perry_ffi::alloc_buffer(&facts.peer)).bits()),
-    );
-    p::record_set(
-        state.get(),
-        "ownCertificateDer",
-        f64::from_bits(
-            JsValue::from_object_ptr(perry_ffi::alloc_buffer(&facts.own_certificate)).bits(),
-        ),
+        "trustsDefaultRoots",
+        f64::from_bits(JsValue::from_bool(facts.trusts_default_roots).bits()),
     );
 }
 

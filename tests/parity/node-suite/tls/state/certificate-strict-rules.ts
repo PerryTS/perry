@@ -2,6 +2,7 @@
 // that cannot be read, a CA that changed its key, wildcards, and values of `ca`
 // that hold no certificate. On `tls.connect` and HTTPS.
 // Certificates: fixtures/strict-certs.sh.
+import { X509Certificate } from "node:crypto";
 import https from "node:https";
 import tls from "node:tls";
 import { readFileSync } from "node:fs";
@@ -14,7 +15,6 @@ const [root, middle, leaf] = [strict("root"), strict("middle"), strict("leaf")];
 
 const listen = (server: any) =>
   new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
-const text = (error: any) => `${error.code}${error.reason ? ` ${error.reason}` : ""}`;
 
 const viaTls = (options: any) => new Promise<string>((resolve) => {
   try {
@@ -22,7 +22,7 @@ const viaTls = (options: any) => new Promise<string>((resolve) => {
       resolve(`${socket.authorized} ${socket.authorizationError}`);
       socket.destroy();
     });
-    socket.on("error", (error) => resolve(text(error)));
+    socket.on("error", (error: any) => resolve(error.code));
   } catch (error: any) {
     resolve(`throws ${error.code}`);
   }
@@ -34,7 +34,7 @@ const viaHttps = (options: any) => new Promise<string>((resolve) => {
       resolve(`${socket.authorized} ${socket.authorizationError}`);
       response.resume();
     });
-    request.on("error", (error) => resolve(text(error)));
+    request.on("error", (error: any) => resolve(error.code));
   } catch (error: any) {
     resolve(`throws ${error.code}`);
   }
@@ -81,6 +81,17 @@ for (const [label, cert, ca] of shapes) {
   const overTls = await viaTls({ ...base, port: ports[0], ca });
   const overHttps = await viaHttps({ ...base, port: ports[1], ca });
   console.log(`${label}: ${overTls}; https ${overHttps}`);
+  close();
+}
+
+// Certificates that only OpenSSL's reading accepts.
+for (const cert of strict("readable").split(/(?<=-----END CERTIFICATE-----\n)/)) {
+  const { ports, close } = await servers(cert + middle);
+  const { subjectaltname, infoAccess } = new X509Certificate(cert).toLegacyObject() as any;
+  const names = JSON.stringify([subjectaltname, infoAccess]);
+  const localhost = await viaTls({ ...base, port: ports[0], ca: root });
+  const other = await viaHttps({ ...base, port: ports[1], ca: root, servername: "loalhost" });
+  console.log(`${names}: ${localhost}; loalhost ${other}`);
   close();
 }
 

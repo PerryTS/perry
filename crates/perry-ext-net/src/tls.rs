@@ -21,18 +21,15 @@ pub(crate) struct TlsClientConfigData {
     custom_identity: bool,
     /// The host an empty `servername` leaves to verify; no SNI is sent.
     pub(crate) host_without_sni: Option<String>,
-    /// With `rejectUnauthorized: false`, the verifier a rejecting client would
-    /// run. It decides `socket.authorized` once the handshake is done.
-    audit: Option<Arc<dyn ServerCertVerifier>>,
+    /// The verifier of a rejecting client. With `rejectUnauthorized: false` it
+    /// decides `socket.authorized` once the handshake is done.
+    verifier: Option<Arc<NodeVerifier>>,
 }
 
 impl TlsClientConfigData {
-    pub(crate) fn for_cached_config(
-        audit: Option<Arc<dyn ServerCertVerifier>>,
-        certificate_pem: Vec<u8>,
-    ) -> Self {
+    pub(crate) fn for_cached_config(verifier: Arc<NodeVerifier>, certificate_pem: Vec<u8>) -> Self {
         Self {
-            audit,
+            verifier: Some(verifier),
             cert: certificate_pem,
             ..Self::default()
         }
@@ -57,13 +54,10 @@ impl TlsClientConfigData {
     /// protocol requirement and nothing else, and before this it had no way to
     /// say so — which is the whole reason `turnloop_tls_io` exposed only a
     /// server installer.
-    pub(crate) fn for_alpn(alpn_protocols: Vec<Vec<u8>>, ca: Vec<Vec<u8>>) -> Self {
+    pub(crate) fn for_alpn(alpn_protocols: Vec<Vec<u8>>, ca: Option<Vec<Vec<u8>>>) -> Self {
         Self {
             alpn_protocols,
-            // `None` and `Some(vec![])` are different answers: `None` keeps the
-            // platform roots, an empty explicit list would trust nothing. Node
-            // draws the same line for an absent `ca`.
-            ca: (!ca.is_empty()).then_some(ca),
+            ca,
             ..Self::default()
         }
     }
@@ -200,7 +194,7 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
                     !js.is_undefined() && !js.is_null()
                 }),
             host_without_sni: None,
-            audit: None,
+            verifier: None,
         }
     }
 }
@@ -300,18 +294,20 @@ pub(crate) fn build_client_config(
     if !verify {
         return client_config_with(Arc::new(AcceptAnyChain), data);
     }
-    client_config_with(Arc::new(node_verifier(data)), data)
+    let verifier = data.and_then(|data| data.verifier.clone());
+    let verifier = verifier.unwrap_or_else(|| Arc::new(node_verifier(data)));
+    client_config_with(verifier, data)
 }
 
 impl TlsClientConfigData {
-    pub(crate) fn drop_audit(&mut self) {
-        self.audit = None;
+    pub(crate) fn drop_verifier(&mut self) {
+        self.verifier = None;
     }
 
-    /// Keep the rejecting client's verifier for a session that will not reject,
-    /// until the handshake has read it: it can hold a root store of its own.
-    pub(crate) fn with_audit(mut self) -> Self {
-        self.audit = Some(Arc::new(node_verifier(Some(&self))));
+    /// Keep the rejecting client's verifier until the handshake has read it: it
+    /// can hold a root store of its own.
+    pub(crate) fn with_verifier(mut self) -> Self {
+        self.verifier = Some(Arc::new(node_verifier(Some(&self))));
         self
     }
 }
@@ -400,6 +396,12 @@ pub(crate) struct HandshakeFacts {
     pub(crate) cipher: Option<(String, String)>,
     pub(crate) alpn: Vec<u8>,
     pub(crate) peer: Vec<u8>,
+    /// The rest of what the peer sent that can be an issuer, as DER one after
+    /// another.
+    pub(crate) sent_issuers: Vec<u8>,
+    /// Those of `ca` that issued the chain, as DER one after another.
+    pub(crate) trusted_issuers: Vec<u8>,
+    pub(crate) trusts_default_roots: bool,
     pub(crate) own_certificate: Vec<u8>,
     pub(crate) authorized: bool,
     /// `socket.authorizationError` when `authorized` is false.
@@ -420,12 +422,12 @@ impl HandshakeFacts {
         data: Option<&TlsClientConfigData>,
     ) -> Self {
         let chain = session.peer_certificates().unwrap_or_default();
-        let peer = chain.first().cloned().unwrap_or_default();
+        let verifier = data.and_then(|data| data.verifier.as_deref());
         // A rejecting session has already verified its peer; a server's
         // `verify` is always set.
         let verdict = match session.server_name().filter(|_| !verify) {
             Some(name) => permissive::verdict(
-                data.and_then(|data| data.audit.as_deref()),
+                verifier.map(|verifier| verifier as _),
                 &chain,
                 name,
                 rustls::pki_types::UnixTime::now(),
@@ -438,7 +440,12 @@ impl HandshakeFacts {
             alpn: session.alpn_protocol().unwrap_or_default(),
             authorized: verdict.is_ok(),
             authorization_error: verdict.err().unwrap_or_default(),
-            peer,
+            peer: chain.first().cloned().unwrap_or_default(),
+            sent_issuers: openssl_chain::sent_issuers(&chain),
+            trusted_issuers: verifier
+                .map(|verifier| verifier.trusted_issuers(&chain))
+                .unwrap_or_default(),
+            trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
             own_certificate: own_certificate(data),
             servername: servername.to_string(),
             resumed: session.resumed(),
