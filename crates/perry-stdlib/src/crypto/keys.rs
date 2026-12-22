@@ -36,11 +36,10 @@ pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
         // Resolved before the key is copied: an unknown name throws.
         let named = name_bytes(encoding).is_some_and(|name| !name.is_empty());
         let tag = encoding_tag_from_arg(named.then_some(encoding)).unwrap_or(EncodingTag::Utf8);
-        decode_string_bytes_with_tag(&Zeroizing::new(argument_bytes(key)), tag)
+        encoded_argument_bytes(key, Some(tag))
     } else {
-        argument_bytes(key)
+        Zeroizing::new(argument_bytes(key))
     };
-    let bytes = Zeroizing::new(bytes);
     crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(

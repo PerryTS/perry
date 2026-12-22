@@ -29,7 +29,7 @@ pub unsafe extern "C" fn js_crypto_sha256(data_ptr: *const StringHeader) -> *mut
 pub unsafe extern "C" fn js_crypto_sha256_bytes(
     data_ptr: i64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let bytes = bytes_from_ptr(data_ptr);
+    let bytes = utf8_bytes_from_ptr(data_ptr);
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     let digest = hasher.finalize();
@@ -50,7 +50,7 @@ pub unsafe extern "C" fn js_crypto_sha256_bytes(
 pub unsafe extern "C" fn js_crypto_ed25519_verify(msg_ptr: i64, sig_ptr: i64, pk_ptr: i64) -> i32 {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
-    let msg = bytes_from_ptr(msg_ptr);
+    let msg = utf8_bytes_from_ptr(msg_ptr);
     let sig_bytes = bytes_from_ptr(sig_ptr);
     let pk_bytes = bytes_from_ptr(pk_ptr);
 

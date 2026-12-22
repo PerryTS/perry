@@ -285,12 +285,11 @@ pub enum HmacState {
 /// path above and the handle-free chain path (`hash_chain.rs`, #11516). An
 /// unsupported algorithm throws node's
 /// `TypeError [ERR_CRYPTO_INVALID_DIGEST]: Invalid digest: <alg>`.
-pub(super) unsafe fn new_hmac_state_or_throw(alg_ptr: i64, key_ptr: i64) -> HmacState {
-    hmac_state_or_throw(alg_ptr, secret_bytes_from_ptr(key_ptr))
-}
-
-unsafe fn hmac_state_or_throw(alg_ptr: i64, key: Zeroizing<Vec<u8>>) -> HmacState {
-    match new_hmac_state(alg_ptr, key) {
+pub(super) unsafe fn new_hmac_state_or_throw(alg_ptr: i64, key: Zeroizing<Vec<u8>>) -> HmacState {
+    let state = new_hmac_state(alg_ptr, &key);
+    // A throw skips destructors.
+    drop(key);
+    match state {
         Some(state) => state,
         None => {
             let alg_bytes = super::util::name_argument(alg_ptr, "hmac");
@@ -303,43 +302,43 @@ unsafe fn hmac_state_or_throw(alg_ptr: i64, key: Zeroizing<Vec<u8>>) -> HmacStat
     }
 }
 
-unsafe fn new_hmac_state(alg_ptr: i64, key: Zeroizing<Vec<u8>>) -> Option<HmacState> {
+unsafe fn new_hmac_state(alg_ptr: i64, key: &[u8]) -> Option<HmacState> {
     use hmac::KeyInit;
     let alg_bytes = bytes_from_ptr(alg_ptr);
     let alg = std::str::from_utf8(&alg_bytes)
         .unwrap_or("")
         .to_ascii_lowercase();
     let state = match alg.as_str() {
-        "sha1" | "sha-1" | "rsa-sha1" => match hmac::Hmac::<Sha1>::new_from_slice(&key) {
+        "sha1" | "sha-1" | "rsa-sha1" => match hmac::Hmac::<Sha1>::new_from_slice(key) {
             Ok(m) => HmacState::Sha1(m),
             Err(_) => return None,
         },
-        "sha224" | "sha-224" | "rsa-sha224" => match hmac::Hmac::<Sha224>::new_from_slice(&key) {
+        "sha224" | "sha-224" | "rsa-sha224" => match hmac::Hmac::<Sha224>::new_from_slice(key) {
             Ok(m) => HmacState::Sha224(m),
             Err(_) => return None,
         },
-        "sha256" | "sha-256" | "rsa-sha256" => match hmac::Hmac::<Sha256>::new_from_slice(&key) {
+        "sha256" | "sha-256" | "rsa-sha256" => match hmac::Hmac::<Sha256>::new_from_slice(key) {
             Ok(m) => HmacState::Sha256(m),
             Err(_) => return None,
         },
         "sha384" | "sha-384" | "rsa-sha384" => HmacState::Sha2Wide(
-            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha384, &key),
+            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha384, key),
         ),
         "sha512" | "sha-512" | "rsa-sha512" => HmacState::Sha2Wide(
-            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha512, &key),
+            super::wide_digest::HmacContext::new(super::wide_digest::Algorithm::Sha512, key),
         ),
         "sha512-256" | "sha512_256" | "sha-512-256" => {
-            match hmac::Hmac::<Sha512_256>::new_from_slice(&key) {
+            match hmac::Hmac::<Sha512_256>::new_from_slice(key) {
                 Ok(m) => HmacState::Sha512_256(m),
                 Err(_) => return None,
             }
         }
-        "md5" | "rsa-md5" => match hmac::Hmac::<Md5>::new_from_slice(&key) {
+        "md5" | "rsa-md5" => match hmac::Hmac::<Md5>::new_from_slice(key) {
             Ok(m) => HmacState::Md5(m),
             Err(_) => return None,
         },
         "ripemd160" | "ripemd-160" | "rmd160" | "rsa-ripemd160" => {
-            match hmac::Hmac::<ripemd::Ripemd160>::new_from_slice(&key) {
+            match hmac::Hmac::<ripemd::Ripemd160>::new_from_slice(key) {
                 Ok(m) => HmacState::Ripemd160(m),
                 Err(_) => return None,
             }
@@ -563,58 +562,31 @@ pub unsafe extern "C" fn js_crypto_create_mac(algorithm: f64, key: f64, options:
 /// throws node's `ERR_CRYPTO_INVALID_DIGEST`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_hmac(alg_ptr: i64, key_ptr: i64) -> f64 {
-    hmac_object(new_hmac_state_or_throw(alg_ptr, key_ptr))
+    let state = new_hmac_state_or_throw(alg_ptr, secret_bytes_from_ptr(key_ptr));
+    hmac_object(state, UNDEFINED)
 }
 
-/// `crypto.createHmac(alg, key, options)`: node checks `alg`, reads
-/// `options.encoding`, then checks `key`, a string of which it decodes by that
-/// encoding.
-///
-/// # Safety
-/// The arguments must be live NaN-boxed values.
+/// `crypto.createHmac(alg, key, options)`: `options.encoding` is the encoding of
+/// a string key. Checks its arguments in node's order.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_hmac_options(alg: f64, key: f64, options: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let alg = scope.root_nanbox_f64(alg);
     let key = scope.root_nanbox_f64(key);
+    let options = scope.root_nanbox_f64(options);
     perry_runtime::validators::validate_string(alg.get_nanbox_f64(), "hmac");
-    let encoding = scope.root_nanbox_f64(
-        object_field_bits(options.to_bits(), b"encoding").map_or(UNDEFINED, f64::from_bits),
+    let encoding = encoding_option(options.get_nanbox_f64());
+    let key = key.get_nanbox_f64();
+    perry_runtime::validators::js_runtime_validate_crypto_key_arg(key, b"key".as_ptr(), 3);
+    let encoding = string_encoding(key, encoding);
+    let state = new_hmac_state_or_throw(
+        perry_runtime::value::js_ffi_arg_ptr(alg.get_nanbox_f64()),
+        encoded_argument_bytes(key, encoding),
     );
-    if encoding.get_nanbox_u64() != UNDEFINED.to_bits() {
-        perry_runtime::validators::validate_string(encoding.get_nanbox_f64(), "options.encoding");
-    }
-    perry_runtime::validators::js_runtime_validate_crypto_key_arg(
-        key.get_nanbox_f64(),
-        std::ptr::null(),
-        0,
-    );
-    let is_string = JSValue::from_bits(key.get_nanbox_u64()).is_any_string();
-    let tag = is_string
-        .then(|| key_encoding_tag(encoding.get_nanbox_f64()))
-        .flatten();
-    let alg_ptr = scope.root_string_ptr(perry_runtime::js_get_string_pointer_unified(
-        alg.get_nanbox_f64(),
-    ) as *const StringHeader);
-    let mut bytes = Zeroizing::new(argument_bytes(key.get_nanbox_f64()));
-    if let Some(tag) = tag {
-        bytes = Zeroizing::new(decode_string_bytes_with_tag(&bytes, tag));
-    }
-    hmac_object(
-        alg_ptr.with_const_ptr(|ptr: *const StringHeader| hmac_state_or_throw(ptr as i64, bytes)),
-    )
+    hmac_object(state, options.get_nanbox_f64())
 }
 
-/// The encoding of a string key; `None` is UTF-8, which node also reads
-/// `"buffer"` and the empty string as.
-unsafe fn key_encoding_tag(encoding: f64) -> Option<EncodingTag> {
-    match name_bytes(encoding)?.as_slice() {
-        b"" | b"buffer" => None,
-        _ => encoding_tag_from_arg(Some(encoding)),
-    }
-}
-
-fn hmac_object(state: HmacState) -> f64 {
+fn hmac_object(state: HmacState, options: f64) -> f64 {
     digest_object(
         &HMAC_FAMILY,
         HmacPayload {
@@ -622,7 +594,7 @@ fn hmac_object(state: HmacState) -> f64 {
             finalized: false,
             stream_out: Vec::new(),
         },
-        UNDEFINED,
+        options,
     )
 }
 
@@ -1165,3 +1137,24 @@ pub(super) fn adopt_digest_prototype(family: &'static NativePayloadFamily, proto
 #[cfg(test)]
 #[path = "hash_handles_stream_tests.rs"]
 mod stream_step_tests;
+
+#[cfg(test)]
+mod string_argument_tests {
+    use super::*;
+
+    #[test]
+    fn a_lone_surrogate_is_replaced_and_bytes_are_kept() {
+        let text = b"a\xed\xa0\x80b";
+        unsafe {
+            let string = js_string_from_bytes(text.as_ptr(), text.len() as u32) as i64;
+            assert_eq!(utf8_bytes_from_ptr(string), "a\u{fffd}b".as_bytes());
+            assert_eq!(bytes_from_ptr(string), text);
+            let buffer = alloc_buffer_from_slice(text) as i64;
+            assert_eq!(utf8_bytes_from_ptr(buffer), text);
+            // `null` and `undefined` unbox to these.
+            for absent in [0, 1, 2] {
+                assert!(utf8_bytes_from_ptr(absent).is_empty());
+            }
+        }
+    }
+}

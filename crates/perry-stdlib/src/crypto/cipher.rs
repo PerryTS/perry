@@ -104,7 +104,7 @@ unsafe fn openssl_cipher_error(error: (&str, &str, &str)) -> perry_runtime::erro
 
 pub(super) unsafe fn create_cipher_handle(
     alg_ptr: i64,
-    key_ptr: i64,
+    key: Zeroizing<Vec<u8>>,
     iv_ptr: i64,
     auth_tag_len: Option<usize>,
     options_bits: f64,
@@ -115,13 +115,13 @@ pub(super) unsafe fn create_cipher_handle(
     let kind = CipherKind::parse(std::str::from_utf8(&alg_bytes).unwrap_or(""));
     drop(alg_bytes);
     let Some(kind) = kind else {
+        drop(key);
         perry_runtime::fs::validate::throw_error_with_code(
             "Unknown cipher",
             "ERR_CRYPTO_UNKNOWN_CIPHER",
         );
     };
-    let key = secret_bytes_from_ptr(key_ptr);
-    let iv = bytes_from_ptr(iv_ptr);
+    let iv = utf8_bytes_from_ptr(iv_ptr);
     // node validates the IV before the key. GCM accepts any non-empty IV,
     // ChaCha20-Poly1305 a 96-bit nonce (RFC 8439), ECB none, key wrap 8
     // bytes and CBC one block.
@@ -136,7 +136,17 @@ pub(super) unsafe fn create_cipher_handle(
     } else {
         iv.len() == 16
     };
-    if !iv_ok || key.len() != kind.key_len() {
+    let auth_tag_len = match auth_tag_len {
+        Some(len) if kind.is_aead() => len,
+        _ if kind.is_aead() => 16,
+        _ => 0,
+    };
+    let tag_ok = match kind {
+        _ if kind.is_gcm() => matches!(auth_tag_len, 4 | 8 | 12..=16),
+        CipherKind::ChaCha20Poly1305 => matches!(auth_tag_len, 1..=16),
+        _ => true,
+    };
+    if !iv_ok || !tag_ok || key.len() != kind.key_len() {
         drop((key, iv));
         if !iv_ok {
             perry_runtime::fs::validate::throw_type_error_with_code(
@@ -144,24 +154,14 @@ pub(super) unsafe fn create_cipher_handle(
                 "ERR_CRYPTO_INVALID_IV",
             );
         }
+        if !tag_ok {
+            throw_auth_tag_length(auth_tag_len);
+        }
         perry_runtime::fs::validate::throw_range_error_named(
             "Invalid key length",
             "ERR_CRYPTO_INVALID_KEYLEN",
         );
     }
-    // Node permits GCM auth-tag lengths {4, 8, 12, 13, 14, 15, 16}; values
-    // outside that set throw. The RustCrypto Aes*Gcm backend only natively
-    // produces 12-16 byte tags, but the cipher state truncates the tag
-    // down to `auth_tag_len` before `getAuthTag()` returns, so a request
-    // for 4 / 8 still produces a tag with the expected length. Filter to
-    // 1..=16 (Node-superset; out-of-range falls through to the default).
-    let auth_tag_len = if kind.is_aead() {
-        auth_tag_len
-            .filter(|len| (1..=16).contains(len))
-            .unwrap_or(16)
-    } else {
-        0
-    };
     let state = CipherState {
         kind,
         encrypt,
@@ -320,7 +320,7 @@ extern "C" fn cipher_set_auth_tag_thunk(
     tag: f64,
     enc: f64,
 ) -> f64 {
-    unsafe { dispatch_cipher(this.as_f64(), "setAuthTag", &[tag, enc]) }
+    unsafe { dispatch_decoded(this.as_f64(), "setAuthTag", tag, enc) }
 }
 
 extern "C" fn cipher_set_aad_thunk(
@@ -329,15 +329,60 @@ extern "C" fn cipher_set_aad_thunk(
     aad: f64,
     options: f64,
 ) -> f64 {
-    unsafe { dispatch_cipher(this.as_f64(), "setAAD", &[aad, options]) }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this.as_f64());
+    let aad = scope.root_nanbox_f64(aad);
+    let options = scope.root_nanbox_f64(options);
+    unsafe {
+        let encoding = scope.root_nanbox_f64(encoding_option(options.get_nanbox_f64()));
+        uint_option(options.get_nanbox_f64(), "plaintextLength");
+        let encoding = encoding.get_nanbox_f64();
+        dispatch_decoded(
+            this.get_nanbox_f64(),
+            "setAAD",
+            aad.get_nanbox_f64(),
+            encoding,
+        )
+    }
 }
 
-/// Node's argument checks for `createCipheriv`/`createDecipheriv`, run on the
-/// boxed values: `bytes_from_ptr` reads any other value as a `StringHeader`.
-/// A `null` IV unboxes to an empty one, which only ECB accepts.
-unsafe fn cipheriv_new(alg: f64, key: f64, iv: f64, options: f64, encrypt: bool) -> f64 {
-    perry_runtime::validators::validate_string(alg, "cipher");
-    perry_runtime::validators::js_runtime_validate_crypto_key_arg(key, b"key".as_ptr(), 3);
+/// Calls `method` with a string `data` replaced by the Buffer of its bytes in
+/// `encoding`. node checks both before it looks at the cipher's state.
+unsafe fn dispatch_decoded(this: f64, method: &str, data: f64, encoding: f64) -> f64 {
+    let name = if method == "setAAD" {
+        "aadbuf"
+    } else {
+        "buffer"
+    };
+    check_bytes_argument(data, name);
+    let Some(tag) = string_encoding(data, encoding) else {
+        return dispatch_cipher(this, method, &[data]);
+    };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let this = scope.root_nanbox_f64(this);
+    // The copy is gone before the call, which can throw.
+    let data = nanbox_pointer_f64(
+        alloc_buffer_from_slice(&encoded_argument_bytes(data, Some(tag))) as usize,
+    );
+    dispatch_cipher(this.get_nanbox_f64(), method, &[data])
+}
+
+/// `createCipheriv`/`createDecipheriv` after node's argument checks, in its
+/// order and on the boxed values: `bytes_from_ptr` reads any other value as a
+/// `StringHeader`. A `null` IV unboxes to an empty one, which only ECB accepts.
+unsafe fn create_checked_cipher(alg: f64, key: f64, iv: f64, options: f64, encrypt: bool) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let alg = scope.root_nanbox_f64(alg);
+    let key = scope.root_nanbox_f64(key);
+    let iv = scope.root_nanbox_f64(iv);
+    let options = scope.root_nanbox_f64(options);
+    perry_runtime::validators::validate_string(alg.get_nanbox_f64(), "cipher");
+    let encoding = encoding_option(options.get_nanbox_f64());
+    let key_value = key.get_nanbox_f64();
+    perry_runtime::validators::js_runtime_validate_crypto_key_arg(key_value, b"key".as_ptr(), 3);
+    let key_encoding = string_encoding(key_value, encoding);
+    let iv_root = iv;
+    let iv = iv_root.get_nanbox_f64();
     let iv_value = JSValue::from_bits(iv.to_bits());
     let iv_addr = (iv.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
     if !iv_value.is_null()
@@ -351,22 +396,14 @@ unsafe fn cipheriv_new(alg: f64, key: f64, iv: f64, options: f64, encrypt: bool)
             iv,
         );
     }
-    // Reading the option can run a getter, which can collect.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let [alg, key, iv, options] = [alg, key, iv, options].map(|v| scope.root_nanbox_f64(v));
-    let auth_tag_len =
-        object_field_bits(options.get_nanbox_f64().to_bits(), b"authTagLength").map(|bits| {
-            let value = JSValue::from_bits(bits);
-            int_option(value, "options.authTagLength", 0.0..=u32::MAX as f64) as usize
-        });
+    let auth_tag_len = uint_option(options.get_nanbox_f64(), "authTagLength");
     let ptr = perry_runtime::value::js_ffi_arg_ptr;
     create_cipher_handle(
         ptr(alg.get_nanbox_f64()),
-        ptr(key.get_nanbox_f64()),
-        if iv_value.is_null() {
-            0
-        } else {
-            ptr(iv.get_nanbox_f64())
+        encoded_argument_bytes(key.get_nanbox_f64(), key_encoding),
+        match iv_root.get_nanbox_f64() {
+            iv if JSValue::from_bits(iv.to_bits()).is_null() => 0,
+            iv => ptr(iv),
         },
         auth_tag_len,
         options.get_nanbox_f64(),
@@ -386,7 +423,7 @@ pub unsafe extern "C" fn js_crypto_create_cipheriv(
     iv: f64,
     options_bits: f64,
 ) -> f64 {
-    cipheriv_new(alg, key, iv, options_bits, true)
+    create_checked_cipher(alg, key, iv, options_bits, true)
 }
 
 /// `crypto.createDecipheriv(alg, key, iv)` — a new `Decipheriv` object for
@@ -401,7 +438,7 @@ pub unsafe extern "C" fn js_crypto_create_decipheriv(
     iv: f64,
     options_bits: f64,
 ) -> f64 {
-    cipheriv_new(alg, key, iv, options_bits, false)
+    create_checked_cipher(alg, key, iv, options_bits, false)
 }
 
 /// Run `update` / `final` / `getAuthTag` / `setAuthTag` / `setAAD` /
@@ -1041,6 +1078,26 @@ unsafe fn throw_encoding_change(current: DecodingMode, encoding: f64) -> ! {
     perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE")
 }
 
+/// Throws unless a byte tag has the length the decipher was created with.
+unsafe fn check_auth_tag_length(args: &[f64], expected: usize) {
+    let length = args.first().and_then(|&tag| {
+        perry_runtime::buffer::bytes::no_gc(|scope| {
+            let bytes = perry_runtime::buffer::bytes::bytes(tag, scope);
+            bytes.ok().map(<[u8]>::len)
+        })
+    });
+    if let Some(length) = length.filter(|&length| length != expected) {
+        throw_auth_tag_length(length);
+    }
+}
+
+fn throw_auth_tag_length(length: usize) -> ! {
+    perry_runtime::fs::validate::throw_type_error_with_code(
+        &format!("Invalid authentication tag length: {length}"),
+        "ERR_CRYPTO_INVALID_AUTH_TAG",
+    )
+}
+
 unsafe fn cipher_step(
     state_ptr: &mut CipherState,
     this_root: &perry_runtime::gc::RuntimeHandle<'_>,
@@ -1091,6 +1148,9 @@ unsafe fn cipher_step(
     }
     if let Some(message) = plain_error {
         throw_plain_error(message);
+    }
+    if method == "setAuthTag" {
+        check_auth_tag_length(args, (*state_ptr).auth_tag_len);
     }
     let state = &mut *state_ptr;
     match method {

@@ -245,9 +245,9 @@ pub(crate) unsafe fn create_hash_call(args_ptr: *const f64, args_len: usize) -> 
 // `new Hmac(hmac, key, options)`: validateString(hmac), options.encoding
 // read, the key a string, ArrayBufferView, KeyObject or CryptoKey (a
 // TypeError that describes anything else), the object born on
-// Hmac.prototype. node keeps the options as `_options`; perry's Hmac does not
-// (its `_options` is undefined on every path). It calls no program function.
-crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: prim(undefined)})) } }
+// Hmac.prototype with the options kept as its own `_options` (LazyTransform).
+// It calls no program function.
+crate::realm_decl! { "node:crypto.createHmac", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); reads(field(arg(2), encoding)); stores(fresh); returns(fresh("node:crypto.Hmac.prototype", fields = {_options: arg(2)})) } }
 pub(crate) unsafe fn create_hmac_call(args_ptr: *const f64, args_len: usize) -> f64 {
     stdlib_crypto_call("createHmac", args_ptr, args_len)
 }
