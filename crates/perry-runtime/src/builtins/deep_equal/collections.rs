@@ -1,6 +1,6 @@
 //! The members of a Map or a Set, which match in any order.
 
-use super::{is_null, is_object, is_undefined, read_both, Mode, Walk};
+use super::{is_null, is_object, is_undefined, Mode, Walk};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::map::MapHeader;
 use crate::object::map_set_subclass::{subclass_backing_of, CollectionBacking};
@@ -32,6 +32,24 @@ fn key_at(value: &RuntimeHandle<'_>, i: u32) -> f64 {
     match backing(value) {
         CollectionBacking::Map(map) => crate::map::js_map_entry_key_at(map, i),
         CollectionBacking::Set(set) => crate::set::js_set_value_at(set, i),
+    }
+}
+
+/// A member as it was when its turn came: comparing its key can run a getter
+/// that replaces it.
+struct Member<'s> {
+    key: RuntimeHandle<'s>,
+    /// `undefined` in a Set.
+    value: RuntimeHandle<'s>,
+}
+
+fn member_at<'s>(scope: &'s RuntimeHandleScope, of: &RuntimeHandle<'_>, i: u32) -> Member<'s> {
+    Member {
+        key: scope.root_nanbox_f64(key_at(of, i)),
+        value: scope.root_nanbox_f64(match backing(of) {
+            CollectionBacking::Map(map) => crate::map::js_map_entry_value_at(map, i),
+            CollectionBacking::Set(_) => f64::from_bits(crate::value::TAG_UNDEFINED),
+        }),
     }
 }
 
@@ -79,8 +97,8 @@ enum Step {
 }
 
 impl Walk<'_> {
-    fn keys_equal(self, a: &RuntimeHandle<'_>, i: u32, key: &RuntimeHandle<'_>) -> bool {
-        self.values(key_at(a, i), key.get_nanbox_f64())
+    fn keys_equal(self, member: &Member<'_>, key: &RuntimeHandle<'_>) -> bool {
+        self.values(member.key.get_nanbox_f64(), key.get_nanbox_f64())
     }
 
     /// Node's `setEquiv`.
@@ -111,16 +129,16 @@ impl Walk<'_> {
         if self.mode == Mode::Partial {
             return pair_some(
                 &mut pending,
-                || size(a),
-                |i| !has(b, key_at(a, i)),
-                |i, key| self.keys_equal(a, i, key),
+                a,
+                |member| !has(b, member.key.get_nanbox_f64()),
+                |member, key| self.keys_equal(member, key),
             );
         }
         pair_all(
             &mut pending,
-            || size(a),
-            |i| {
-                let key = key_at(a, i);
+            a,
+            |member| {
+                let key = member.key.get_nanbox_f64();
                 if has(b, key) {
                     Step::Done
                 } else if loose || is_object(key) {
@@ -129,7 +147,7 @@ impl Walk<'_> {
                     Step::Fail
                 }
             },
-            |i, key| self.keys_equal(a, i, key),
+            |member, key| self.keys_equal(member, key),
         )
     }
 
@@ -137,16 +155,11 @@ impl Walk<'_> {
     pub(super) fn map_entries(self, a: &RuntimeHandle<'_>, b: &RuntimeHandle<'_>) -> bool {
         let loose = self.mode == Mode::Loose;
         let scope = RuntimeHandleScope::new();
-        let values_equal = |left: f64, right: f64| {
+        let value_equals = |left: f64, key: f64| {
             let scope = RuntimeHandleScope::new();
-            let right = scope.root_nanbox_f64(right);
-            let left = lookup(a, left);
-            read_both(
-                &scope.root_nanbox_f64(left),
-                &scope.root_nanbox_f64(lookup(b, right.get_nanbox_f64())),
-                RuntimeHandle::get_nanbox_f64,
-                |left, right| self.values(left, right),
-            )
+            let left = scope.root_nanbox_f64(left);
+            let right = lookup(b, key);
+            self.values(left.get_nanbox_f64(), right)
         };
         // The keys of `b` that `a` does not hold by identity.
         let mut pending = Vec::new();
@@ -154,12 +167,12 @@ impl Walk<'_> {
             let key = scope.root_nanbox_f64(key_at(b, i));
             let bits = || key.get_nanbox_f64();
             if !is_object(bits()) {
-                if has(a, bits()) && values_equal(bits(), bits()) {
+                if has(a, bits()) && value_equals(lookup(a, bits()), bits()) {
                     continue;
                 }
                 let possible = loose
                     && loose_match(bits()).unwrap_or_else(|other| {
-                        has(a, other) && !has(b, other) && values_equal(other, bits())
+                        has(a, other) && !has(b, other) && value_equals(lookup(a, other), bits())
                     });
                 if !possible {
                     return false;
@@ -170,26 +183,29 @@ impl Walk<'_> {
         if pending.is_empty() {
             return true;
         }
-        let entries_equal = |i: u32, key: &RuntimeHandle<'_>| {
-            self.keys_equal(a, i, key) && values_equal(key_at(a, i), key.get_nanbox_f64())
+        let entries_equal = |member: &Member<'_>, key: &RuntimeHandle<'_>| {
+            self.keys_equal(member, key)
+                && value_equals(member.value.get_nanbox_f64(), key.get_nanbox_f64())
         };
         if self.mode == Mode::Partial {
             return pair_some(
                 &mut pending,
-                || size(a),
-                |i| is_object(key_at(a, i)),
+                a,
+                |member| is_object(member.key.get_nanbox_f64()),
                 entries_equal,
             );
         }
         pair_all(
             &mut pending,
-            || size(a),
-            |i| {
-                let key = key_at(a, i);
+            a,
+            |member| {
+                let key = member.key.get_nanbox_f64();
                 if is_object(key) {
                     Step::Pair
                 } else if has(b, key) {
-                    if !loose || values_equal(key, key_at(a, i)) {
+                    if !loose
+                        || value_equals(member.value.get_nanbox_f64(), member.key.get_nanbox_f64())
+                    {
                         Step::Done
                     } else {
                         Step::Pair
@@ -205,15 +221,14 @@ impl Walk<'_> {
     }
 }
 
-/// Take the first of `pending` that equals member `i` of the other side.
-/// Equal collections mostly share their order, so the search starts at the
-/// front.
+/// Take the first of `pending` that equals `member` of the other side. Equal
+/// collections mostly share their order, so the search starts at the front.
 fn take<'s>(
     pending: &mut Vec<RuntimeHandle<'s>>,
-    i: u32,
-    equal: &impl Fn(u32, &RuntimeHandle<'s>) -> bool,
+    member: &Member<'_>,
+    equal: &impl Fn(&Member<'_>, &RuntimeHandle<'s>) -> bool,
 ) -> bool {
-    let found = pending.iter().position(|key| equal(i, key));
+    let found = pending.iter().position(|key| equal(member, key));
     if let Some(at) = found {
         pending.remove(at);
     }
@@ -223,28 +238,33 @@ fn take<'s>(
 /// Whether each member of `a` that needs it pairs with its own of `pending`.
 fn pair_all<'s>(
     pending: &mut Vec<RuntimeHandle<'s>>,
-    len: impl Fn() -> u32,
-    step: impl Fn(u32) -> Step,
-    equal: impl Fn(u32, &RuntimeHandle<'s>) -> bool,
+    a: &RuntimeHandle<'_>,
+    step: impl Fn(&Member<'_>) -> Step,
+    equal: impl Fn(&Member<'_>, &RuntimeHandle<'s>) -> bool,
 ) -> bool {
-    (0..len()).all(|i| match step(i) {
-        Step::Done => true,
-        Step::Fail => false,
-        Step::Pair => take(pending, i, &equal),
+    (0..size(a)).all(|i| {
+        let scope = RuntimeHandleScope::new();
+        let member = member_at(&scope, a, i);
+        match step(&member) {
+            Step::Done => true,
+            Step::Fail => false,
+            Step::Pair => take(pending, &member, &equal),
+        }
     })
 }
 
 /// Whether every one of `pending` pairs with its own member of `a`.
 fn pair_some<'s>(
     pending: &mut Vec<RuntimeHandle<'s>>,
-    len: impl Fn() -> u32,
-    counts: impl Fn(u32) -> bool,
-    equal: impl Fn(u32, &RuntimeHandle<'s>) -> bool,
+    a: &RuntimeHandle<'_>,
+    counts: impl Fn(&Member<'_>) -> bool,
+    equal: impl Fn(&Member<'_>, &RuntimeHandle<'s>) -> bool,
 ) -> bool {
-    let len = len();
-    (0..len).any(|i| {
-        if counts(i) {
-            take(pending, i, &equal);
+    (0..size(a)).any(|i| {
+        let scope = RuntimeHandleScope::new();
+        let member = member_at(&scope, a, i);
+        if counts(&member) {
+            take(pending, &member, &equal);
         }
         pending.is_empty()
     })

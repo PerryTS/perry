@@ -190,6 +190,13 @@ add("cycles", loop({}), loop({}));
 add("cycles differ", loop({ x: 1 }), loop({ x: 2 }));
 const unrolled: any = { a: 1 }; unrolled.self = { a: 1, self: unrolled };
 add("cycles of two lengths", loop({}), unrolled);
+const [tail, inTail]: any[] = [{}, {}]; tail.x = inTail; inTail.x = inTail;
+const [two, ofTwo]: any[] = [{}, {}]; two.x = ofTwo; ofTwo.x = two;
+const one: any = {}; one.x = one;
+add("a cycle of one and of two", one, two);
+add("a tail into a cycle and a cycle", tail, two);
+add("a cycle entered on one side only", one, tail);
+add("a cycle and an open end", loop({}), { a: 1, self: { a: 1, self: { a: 1, self: null } } });
 const ring = (): any => { const a: any = [1]; a.push({ a }); return a; };
 add("array cycles", ring(), ring());
 const selfSet = () => { const s: any = new Set([1]); s.add({ s }); return s; };
@@ -211,6 +218,17 @@ for (const [name, a, b] of pairs) {
     passes(() => bare.deepStrictEqual(x, y)),
   ].join("");
   console.log(name + ":", all(a, b), all(b, a));
+}
+
+// A key's getter replaces its entry: the value compared is still the entry's.
+const replaced = (value: string) => {
+  const key: any = { get x() { if (map.delete(key)) map.set({ x: 9 }, "right"); return 1; } };
+  const map = new Map<any, string>([[key, value]]);
+  return map;
+};
+for (const value of ["wrong", "right"]) {
+  const other = new Map([[{ x: 1 }, "right"]]);
+  console.log("replaced entry", value, util.isDeepStrictEqual(replaced(value), other), passes(() => assert.deepEqual(replaced(value), other)));
 }
 
 // A getter that throws reaches the caller; endless values end in a RangeError.
