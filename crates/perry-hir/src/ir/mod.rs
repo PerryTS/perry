@@ -62,8 +62,8 @@ pub use source_text::SourceText;
 
 // ---- tool.rs ----
 pub use tool::{
-    tool_json_type, tools_manifest, tools_markdown, tools_mcp_schema, ToolDecl, ToolParam,
-    TOOL_GENERATED_KEYS,
+    tool_json_type, tool_result_nullable, tools_manifest, tools_markdown, tools_mcp_schema,
+    ToolDecl, ToolParam, TOOL_GENERATED_KEYS,
 };
 
 // ---- widget.rs ----

@@ -213,9 +213,11 @@ perry compile app.ts --output-type staticlib -o libapp.a \
   to the method name.
 - Parameters of type `string`, `number`, `integer` and `boolean` become
   `String`, `Double`, `Int` and `Bool` parameters, optional when the tool's
-  parameter is not required; any other parameter type fails the build.
+  parameter is not required; any other parameter type fails the build, and
+  so does a parameter named `perform` or containing `$`.
 - A `string`, `number`, `integer` or `boolean` result is returned with the
-  same Swift type, a `void` result returns nothing, and any other result is
+  same Swift type, optional when the result type admits `null` or `undefined`
+  (`string | null`), a `void` result returns nothing, and any other result is
   returned as its JSON text. An error the tool throws is thrown as
   `PerryToolError`, whose `message` is the error's text.
 - `perform()` runs on the main actor and calls `perry_intent_dispatch`, so the

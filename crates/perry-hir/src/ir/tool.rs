@@ -17,6 +17,8 @@ pub struct ToolDecl {
     pub parameters: Vec<ToolParam>,
     /// JSON type of the resolved result (`Promise<T>` reports `T`).
     pub result: &'static str,
+    /// The result type admits `null` or `undefined`, which a call reports as `null`.
+    pub result_nullable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +190,17 @@ pub fn tools_markdown<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Stri
     out
 }
 
+/// Whether a tool result of HIR type `ty` may be `null` or `undefined`.
+pub fn tool_result_nullable(ty: &crate::types::Type) -> bool {
+    use crate::types::Type;
+    match ty {
+        Type::Promise(inner) => tool_result_nullable(inner),
+        Type::Union(members) => members.iter().any(|m| matches!(m, Type::Null | Type::Void)),
+        Type::Null => true,
+        _ => false,
+    }
+}
+
 /// The JSON type a tool parameter or result of HIR type `ty` carries.
 pub fn tool_json_type(ty: &crate::types::Type) -> &'static str {
     use crate::types::Type;
@@ -261,6 +274,7 @@ mod tests {
                 },
             ],
             result: "string",
+            result_nullable: false,
         }
     }
 

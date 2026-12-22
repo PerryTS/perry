@@ -26,6 +26,11 @@ class GitTools {
     return a + b;
   }
 
+  @tool({ title: "Echo" })
+  static echo(@param({ title: "Args" }) args: string): string | null {
+    return args === "none" ? null : args;
+  }
+
   @tool({ title: "Fail" })
   static fail(): void {
     throw new Error("boom");
@@ -47,6 +52,12 @@ var add = GitToolsAddIntent()
 add.a = 2
 add.b = 3.5
 print(try await add.perform().value ?? 0)
+
+var echo = GitToolsEchoIntent()
+echo.args = "hi"
+print((try await echo.perform().value ?? nil) ?? "null")
+echo.args = "none"
+print((try await echo.perform().value ?? nil) ?? "null")
 
 do {
     _ = try await GitToolsFailIntent().perform()
@@ -120,6 +131,6 @@ fn generated_intents_perform_the_tools_of_a_linked_program() {
         .arg(&host));
     assert_eq!(
         run(&mut Command::new(&host)),
-        "git status in .\ngit status in /repo\n5.5\nerror: Error: boom\n"
+        "git status in .\ngit status in /repo\n5.5\nhi\nnull\nerror: Error: boom\n"
     );
 }

@@ -186,6 +186,14 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         );
     }
     for p in &tool.parameters {
+        // `perform` would share its name with the intent's method, and Swift
+        // reserves `$` for the property wrapper's projection.
+        if p.name == "perform" || p.name.contains('$') {
+            bail!(
+                "{what}: parameter `{}` cannot be an App Intent property",
+                p.name
+            );
+        }
         let Some(ty) = swift_type(p.ty) else {
             bail!(
                 "{what}: parameter `{}` of type `{}` has no App Intents type",
@@ -209,13 +217,28 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         "void" => (String::new(), None),
         "string" | "number" | "integer" | "boolean" => {
             let ty = swift_type(tool.result).unwrap_or("String");
-            (
-                format!(" & ReturnsValue<{ty}>"),
-                Some(format!(
-                    "guard let value = result as? {ty} else {{\n            throw PerryToolError(message: {})\n        }}",
-                    literal(&format!("{}.{}: the result is not {ty}", tool.class, tool.method))
-                )),
-            )
+            let mismatch = format!(
+                "throw PerryToolError(message: {})",
+                literal(&format!(
+                    "{}.{}: the result is not {ty}",
+                    tool.class, tool.method
+                ))
+            );
+            if tool.result_nullable {
+                (
+                    format!(" & ReturnsValue<{ty}?>"),
+                    Some(format!(
+                        "let value: {ty}?\n        if result is NSNull {{\n            value = nil\n        }} else if let typed = result as? {ty} {{\n            value = typed\n        }} else {{\n            {mismatch}\n        }}"
+                    )),
+                )
+            } else {
+                (
+                    format!(" & ReturnsValue<{ty}>"),
+                    Some(format!(
+                        "guard let value = result as? {ty} else {{\n            {mismatch}\n        }}"
+                    )),
+                )
+            }
         }
         _ => (
             " & ReturnsValue<String>".to_string(),
@@ -234,11 +257,16 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
     let _ = writeln!(out, "        {binding} args: [String: Any] = [:]");
     for p in &tool.parameters {
         if p.required {
-            let _ = writeln!(out, "        args[{}] = `{}`", literal(&p.name), p.name);
+            let _ = writeln!(
+                out,
+                "        args[{}] = self.`{}`",
+                literal(&p.name),
+                p.name
+            );
         } else {
             let _ = writeln!(
                 out,
-                "        if let value = `{0}` {{ args[{1}] = value }}",
+                "        if let value = self.`{0}` {{ args[{1}] = value }}",
                 p.name,
                 literal(&p.name)
             );
