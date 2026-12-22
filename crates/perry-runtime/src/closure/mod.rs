@@ -22,6 +22,8 @@ pub(crate) mod wasm_funcref;
 mod wide_call;
 
 #[cfg(test)]
+mod generator_prototype_read_tests;
+#[cfg(test)]
 mod receiver_param_tests;
 #[cfg(test)]
 mod tests;
