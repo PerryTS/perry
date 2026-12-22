@@ -420,7 +420,7 @@ fn is_event_instance(event: *const ObjectHeader) -> bool {
         && crate::value::JSValue::from_bits(
             state::get(event as *mut ObjectHeader, state::TYPE).to_bits(),
         )
-        .is_string()
+        .is_any_string()
 }
 
 /// `new Event(type, options?)`.
