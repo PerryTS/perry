@@ -57,7 +57,17 @@ pub(super) fn optimize_and_emit(
     let target = Target::from_triple(&triple)
         .map_err(|e| anyhow!("no LLVM target for `{effective_target}`: {e}"))?;
     let (cpu, features) = if effective_target.starts_with("wasm32") {
-        ("generic".to_string(), "+exception-handling".to_string())
+        // #10073: `return_call` only where proper tail calls are on, so the
+        // default build's tail calls stay calls.
+        let tail_call = if crate::function::program_proper_tail_calls() {
+            ",+tail-call"
+        } else {
+            ""
+        };
+        (
+            "generic".to_string(),
+            format!("+exception-handling{tail_call}"),
+        )
     } else if mcpu_native {
         (
             TargetMachine::get_host_cpu_name()
@@ -208,7 +218,10 @@ pub(super) fn optimize_and_emit(
         }
         rewrite(crate::linker::STATEPOINT_PRE_REWRITE_CLEANUP)?;
         // Before `stamp`: a gc-leaf call records no frame.
-        super::tail_calls::apply(module)?;
+        super::tail_calls::apply(
+            module,
+            super::loop_interrupt::polls_enabled_for(effective_target),
+        )?;
         if let Some(frames) = frames.as_ref() {
             inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
         }
@@ -250,6 +263,15 @@ pub(super) fn optimize_and_emit(
         enforce_rs4gc_instruction_budget(module, budget, &pre_sizes, &rewritten_functions)?;
     }
 
+    // Shadow frames: no statepoint rewrite, so the frame pops move instead.
+    // ARM64 Windows also roots through shadow frames and keeps its calls.
+    let wasm32 = effective_target.starts_with("wasm32");
+    if wasm32 {
+        super::tail_calls::apply(
+            module,
+            super::loop_interrupt::polls_enabled_for(effective_target),
+        )?;
+    }
     let opt = if super::loop_speed::applies(opt, effective_target) {
         super::loop_speed::apply(module);
         '2'
@@ -267,6 +289,9 @@ pub(super) fn optimize_and_emit(
     super::equivalent_shape_bodies::apply(module);
     // After every pass that rewrites branches: the slow arms' weights.
     super::cold_paths::reassert(module);
+    if wasm32 {
+        super::tail_calls::return_in_place(module);
+    }
     if native_roots {
         // After the optimizer, which is what shows the last constants.
         super::constant_relocates::fold(module);
