@@ -619,10 +619,8 @@ fn emit_native_method_str_dispatch_lanes(
     )
 }
 
-/// The dispatcher alone, for the non-builtin arm of a guarded BUILTIN call
-/// (kind guard, own-override guard, folded-builtin override): a user method of
-/// a builtin's name is the rare case there, and the site's `this` save would
-/// cost those arms a temporary root they otherwise do not pay.
+/// The dispatcher alone, for the non-string arm of a tag-guarded String
+/// method no other builtin family holds.
 pub(crate) fn emit_native_method_str_dispatch_plain(
     ctx: &mut FnCtx<'_>,
     property: &str,
