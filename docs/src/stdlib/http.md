@@ -226,6 +226,15 @@ the subclass forwards the source and queuing strategy to `ReadableStream`.
 An object created with `Object.create(ReadableStream.prototype)` has no stream
 state and cannot be piped.
 
+You can pass a `WritableStream` subclass instance directly to
+`new ReadableStream(source).pipeTo(sink)`. To keep the sink open for another
+pipe, pass `{ preventClose: true }` and await the first pipe before reusing it.
+
+With `pipeThrough({ readable, writable })`, the returned stream is the supplied
+`readable`. If both the source and that independent readable already have data,
+a fresh sink with synchronous startup receives the first write before an
+immediate `await reader.read()` resumes.
+
 `Headers` and `FormData` are iterable and can be passed to
 `Object.fromEntries`, which respects an own `Symbol.iterator` override.
 Their default `[Symbol.iterator]()` methods return iterators whose `next()`
