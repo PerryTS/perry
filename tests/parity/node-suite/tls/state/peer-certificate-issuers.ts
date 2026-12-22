@@ -1,7 +1,7 @@
 // The certificate object and its chain of `issuerCertificate`, as
 // `getPeerCertificate()` returns it and as `checkServerIdentity` receives it,
 // on `tls.connect` and HTTPS. Certificates: fixtures/trust-certs.sh,
-// fixtures/strict-certs.sh and fixtures/shape-certs.sh.
+// fixtures/strict-certs.sh, fixtures/shape-certs.sh and fixtures/issuer-certs.sh.
 import { X509Certificate } from "node:crypto";
 import https from "node:https";
 import tls from "node:tls";
@@ -36,6 +36,9 @@ const shapes: [string, string, any][] = [
   ...["with", "without", "rsa"].map((ids): [string, string, any] => [
     `CA key change (${ids})`, read(`strict-rollover-${ids}`) + read(`strict-new-${ids}`), { ca: read(`strict-old-${ids}`) },
   ]),
+  ...["name", "name-utf8", "name-other-case"].map((issuer): [string, string, any] => [
+    `CA name in another form (${issuer})`, read("issuer-leaf-name"), { ca: read(`issuer-${issuer}`) },
+  ]),
   ["self-signed, in ca", selfSigned, { ca: selfSigned }],
   ["self-signed, unknown", selfSigned, {}],
   ["self-signed that may not sign, in ca", mayNotSign, { ca: mayNotSign }],
@@ -63,6 +66,7 @@ function connect(kind: string, options: any): Promise<any> {
     const done = (socket: any) => {
       seen.detailed = socket.getPeerCertificate(true);
       seen.brief = socket.getPeerCertificate();
+      seen.falsy = ["", 0, NaN, null].some((detailed) => "issuerCertificate" in socket.getPeerCertificate(detailed));
       resolve(seen);
     };
     const all = { host: "127.0.0.1", servername: "localhost", rejectUnauthorized: false, checkServerIdentity: check, ...options };
@@ -83,16 +87,26 @@ for (const [label, cert, options] of shapes) {
     ["https", https.createServer({ key, cert }, (_request, response) => response.end("ok"))],
   ];
   for (const [kind, server] of servers) {
-    const { error, callback, detailed, brief } = await connect(kind, { port: await listen(server), ...options });
+    const { error, callback, detailed, brief, falsy } = await connect(kind, { port: await listen(server), ...options });
     if (error) {
       console.log(kind, label, error);
     } else {
       console.log(kind, label, "|", walk(detailed), "| callback", callback ? walk(callback) === walk(detailed) : "not asked");
-      console.log(" ", Object.keys(detailed).join(), "| brief", "issuerCertificate" in brief, plain(brief) === plain(detailed));
+      console.log(" ", Object.keys(detailed).join(), "| brief", "issuerCertificate" in brief, falsy, plain(brief) === plain(detailed));
       if (kind === "tls") console.log(" ", plain(brief));
     }
     server.close();
   }
+}
+
+// Perry cannot check what these keys sign, so only the object is compared.
+for (const kind of ["pss", "brainpool"]) {
+  const issuer = read(`issuer-${kind}`);
+  const server = tls.createServer({ key, cert: read(`issuer-leaf-${kind}`) + issuer }, (socket) => socket.on("error", () => {}));
+  server.on("tlsClientError", () => {});
+  const { detailed } = await connect("tls", { port: await listen(server), ca: issuer });
+  console.log(kind, walk(detailed), plain(detailed.issuerCertificate));
+  server.close();
 }
 
 // A callback that pins the server's or its root's fingerprint.

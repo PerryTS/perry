@@ -74,6 +74,8 @@ pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, detaile
     let trusted = Trusted {
         certificates: &[],
         default_roots: false,
+        // The server refuses a client whose chain it cannot verify.
+        authorized: true,
     };
     certificate_chain_object(&certificate, &issuers, trusted)
 }

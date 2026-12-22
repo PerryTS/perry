@@ -344,6 +344,58 @@ fn system_root_store() -> Arc<rustls::RootCertStore> {
     root_store
 }
 
+/// Lends the runtime what `getPeerCertificate(true)` needs to know the issuers.
+fn lend_verifier() {
+    type SignedBy = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32;
+    type IssuingRoot = unsafe extern "C" fn(*const u8, usize, i32, &mut *const u8) -> usize;
+    unsafe extern "C" {
+        fn js_tls_lend_verifier(signed_by: SignedBy, issuing_root: Option<IssuingRoot>);
+    }
+    unsafe extern "C" fn signed_by(
+        certificate: *const u8,
+        certificate_len: usize,
+        issuer: *const u8,
+        issuer_len: usize,
+    ) -> i32 {
+        // SAFETY: the runtime passes two live slices.
+        let (certificate, issuer) = unsafe {
+            (
+                std::slice::from_raw_parts(certificate, certificate_len),
+                std::slice::from_raw_parts(issuer, issuer_len),
+            )
+        };
+        openssl_chain::der_signed_by(certificate, issuer).map_or(-1, i32::from)
+    }
+    unsafe extern "C" fn issuing_root(
+        certificate: *const u8,
+        certificate_len: usize,
+        wanted: i32,
+        root: &mut *const u8,
+    ) -> usize {
+        // SAFETY: the runtime passes a live slice.
+        let certificate = unsafe { std::slice::from_raw_parts(certificate, certificate_len) };
+        let wanted = (wanted >= 0).then_some(wanted == 1);
+        let found = openssl_chain::issuing_root(certificate, system_root_certificates(), wanted);
+        *root = found.map_or(std::ptr::null(), <[u8]>::as_ptr);
+        found.map_or(0, <[u8]>::len)
+    }
+    // SAFETY: both functions keep the contract of the runtime's types.
+    unsafe { js_tls_lend_verifier(signed_by, Some(issuing_root)) }
+}
+
+/// The certificates [`system_root_store`] was made from, of which it keeps only
+/// the name and key. Read on the first `getPeerCertificate(true)` that needs one.
+fn system_root_certificates() -> &'static [rustls::pki_types::CertificateDer<'static>] {
+    #[cfg(target_os = "wasi")]
+    return &[];
+    #[cfg(not(target_os = "wasi"))]
+    {
+        static ROOTS: std::sync::OnceLock<Vec<rustls::pki_types::CertificateDer<'static>>> =
+            std::sync::OnceLock::new();
+        ROOTS.get_or_init(|| rustls_native_certs::load_native_certs().certs)
+    }
+}
+
 fn client_config_with(
     verifier: Arc<dyn ServerCertVerifier>,
     data: Option<&TlsClientConfigData>,
@@ -421,6 +473,7 @@ impl HandshakeFacts {
         verify: bool,
         data: Option<&TlsClientConfigData>,
     ) -> Self {
+        lend_verifier();
         let chain = session.peer_certificates().unwrap_or_default();
         let verifier = data.and_then(|data| data.verifier.as_deref());
         // A rejecting session has already verified its peer; a server's

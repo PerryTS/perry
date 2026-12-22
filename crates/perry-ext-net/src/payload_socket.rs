@@ -403,6 +403,7 @@ fn initialize_open_state(owner: f64, state: f64) {
         "sentIssuersDer",
         "trustedIssuersDer",
         "trustsDefaultRoots",
+        "chainAuthorized",
         "ownCertificateDer",
         "checkServerIdentity",
         "identityHost",

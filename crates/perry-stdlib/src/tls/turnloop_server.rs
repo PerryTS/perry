@@ -484,6 +484,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
         .as_ref()
         .map(|resolver| resolver.selected(servername.as_deref()).1)
         .unwrap_or_default();
+    perry_runtime::tls::certificate::js_tls_lend_verifier(super::signed_by::signed_by, None);
     let (peer_certificate, peer_issuers) = session
         .peer_certificates()
         .and_then(|certificates| certificates.split_first())

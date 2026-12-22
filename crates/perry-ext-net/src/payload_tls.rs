@@ -719,11 +719,16 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
         let buffer = JsValue::from_object_ptr(perry_ffi::alloc_buffer(der));
         p::record_set(state.get(), key, f64::from_bits(buffer.bits()));
     }
-    p::record_set(
-        state.get(),
-        "trustsDefaultRoots",
-        f64::from_bits(JsValue::from_bool(facts.trusts_default_roots).bits()),
-    );
+    for (key, value) in [
+        ("trustsDefaultRoots", facts.trusts_default_roots),
+        ("chainAuthorized", facts.authorized),
+    ] {
+        p::record_set(
+            state.get(),
+            key,
+            f64::from_bits(JsValue::from_bool(value).bits()),
+        );
+    }
 }
 
 pub(crate) fn settle_upgrade(owner: f64, failure: Option<&str>) {

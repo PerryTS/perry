@@ -14,8 +14,9 @@ use super::openssl_chain::{self as chain, Cause, Certificate, RawCertificate, Tr
 use super::{permissive, signature_algorithms};
 
 /// Accepts the chain when webpki and OpenSSL's rules both do. OpenSSL's alone
-/// are enough for two shapes that webpki refuses unseen: a leaf that is also
-/// a CA, and a version 1 leaf.
+/// are enough for two shapes that webpki refuses unseen, a leaf that is also a
+/// CA and a version 1 leaf, and for an issuer whose name is encoded in another
+/// way than in the certificate it issued.
 #[derive(Debug)]
 pub struct NodeVerifier {
     /// Everything trusted, for webpki.
@@ -88,6 +89,11 @@ impl NodeVerifier {
         match (webpki, verdict.failure) {
             (Ok(()), None) => Ok(()),
             (Err(error), None) if verdict.complete && refused_unseen(&error) => Ok(()),
+            (Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)), None)
+                if verdict.complete && verdict.renamed =>
+            {
+                Ok(())
+            }
             (Err(error), None) => Err(webpki_cause(&error).map_or(error, rejection)),
             (_, Some(cause)) => Err(rejection(cause)),
         }

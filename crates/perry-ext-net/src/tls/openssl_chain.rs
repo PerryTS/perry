@@ -16,6 +16,7 @@ use x509_cert::ext::pkix::{
     name::GeneralName, CrlDistributionPoints, ExtendedKeyUsage, NameConstraints, SubjectAltName,
     SubjectKeyIdentifier,
 };
+use x509_cert::name::Name;
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
 use x509_cert::Version;
 
@@ -152,7 +153,9 @@ impl<'a> Decode<'a> for AuthorityKeyIdentifier {
                     Some(0) => found.key = Some(field.value().to_vec()),
                     Some(1) => {
                         let mut names = field.value().to_vec();
-                        relax_texts(&mut names);
+                        if !relax_texts(&mut names, MAX_NESTING) {
+                            return Err(field.tag().value_error().into());
+                        }
                         let mut names = SliceReader::new(&names)?;
                         while !names.is_finished() {
                             GeneralName::decode(&mut names)?;
@@ -209,6 +212,9 @@ pub(super) struct Verdict {
     /// Every property of the chain was checked here, signatures included, so
     /// that no failure means the chain is good.
     pub(super) complete: bool,
+    /// A certificate writes its issuer's name in another way than the issuer
+    /// does. webpki compares names byte by byte.
+    pub(super) renamed: bool,
     /// This build has no algorithm for a signature of the chain.
     unchecked: bool,
 }
@@ -228,6 +234,7 @@ pub(super) fn judge<'a>(
     let mut verdict = Verdict {
         failure: None,
         complete: true,
+        renamed: false,
         unchecked: false,
     };
 
@@ -256,11 +263,24 @@ pub(super) fn judge<'a>(
         }
         if let Some(issuer) = find_issuer(top, &trusted.certificates, &chain, now) {
             reached_trusted = true;
+            verdict.renamed |= !same_bytes(top, issuer);
             chain.push(issuer);
             continue;
         }
+        let mut signers: Vec<_> = anchors(trusted, top).collect();
+        if signers.is_empty() {
+            let sent = find_issuer(top, untrusted, &chain, now).filter(|_| !reached_trusted);
+            if let Some(issuer) = sent {
+                verdict.renamed |= !same_bytes(top, issuer);
+                chain.push(issuer);
+                continue;
+            }
+            signers = renamed_anchors(trusted, top).collect();
+            verdict.renamed |= !signers.is_empty();
+        }
         // Two roots can share a name; prefer the one that signed.
-        let mut keys: Vec<_> = anchors(trusted, top)
+        let mut keys: Vec<_> = signers
+            .into_iter()
             .filter_map(|root| Some((anchor_key(root)?, root.name_constraints.is_none())))
             .collect();
         if !keys.is_empty() {
@@ -271,12 +291,8 @@ pub(super) fn judge<'a>(
             let (key, unconstrained) = keys.swap_remove(signer);
             verdict.complete &= unconstrained;
             anchor = Some(key);
-            break false;
         }
-        match find_issuer(top, untrusted, &chain, now).filter(|_| !reached_trusted) {
-            Some(issuer) => chain.push(issuer),
-            None => break false,
-        }
+        break false;
     };
     if anchor.is_none() {
         match (self_signed, reached_trusted) {
@@ -296,8 +312,8 @@ pub(super) fn judge<'a>(
     Some(verdict)
 }
 
-/// Those of the `trusted` certificates that `getPeerCertificate(true)` can
-/// reach from the chain the server sent, as DER one after another.
+/// Those of the `trusted` certificates that name as an issuer in the chain the
+/// server sent, or as one of theirs, as DER one after another.
 pub(super) fn trusted_issuers(sent: &[Vec<u8>], trusted: &Trusted) -> Vec<u8> {
     let sent: Vec<_> = sent
         .iter()
@@ -306,12 +322,8 @@ pub(super) fn trusted_issuers(sent: &[Vec<u8>], trusted: &Trusted) -> Vec<u8> {
     let mut known: Vec<&Certificate> = sent.iter().collect();
     let mut issuers: Vec<&Certificate> = Vec::new();
     while let Some(issuer) = known.iter().find_map(|certificate| {
-        find_issuer(
-            certificate,
-            &trusted.certificates,
-            &issuers,
-            UnixTime::now(),
-        )
+        let mut candidates = trusted.certificates.iter();
+        candidates.find(|it| names_as_issuer(certificate, it) && !issuers.contains(it))
     }) {
         known.push(issuer);
         issuers.push(issuer);
@@ -365,7 +377,7 @@ impl Verdict {
                     self.fail(PATH_TOO_LONG);
                 }
                 let names = certificate.tbs_certificate();
-                path_length += usize::from(names.subject() != names.issuer());
+                path_length += usize::from(!names_match(names.subject(), names.issuer()));
             }
         }
     }
@@ -488,7 +500,7 @@ fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
     }
     let authority = extension::<AuthorityKeyIdentifier>(certificate);
     let (tbs, issuer_tbs) = (certificate.tbs_certificate(), issuer.tbs_certificate());
-    if tbs.issuer() != issuer_tbs.subject() {
+    if !names_match(tbs.issuer(), issuer_tbs.subject()) {
         return false;
     }
     let Some(authority) = authority else {
@@ -501,6 +513,59 @@ fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
     };
     let serial = issuer_tbs.serial_number().as_bytes();
     same_key && authority.serial.is_none_or(|own| own == serial)
+}
+
+/// OpenSSL's `X509_NAME_cmp`, which the runtime has for the certificate object.
+fn names_match(one: &Name, other: &Name) -> bool {
+    if one == other {
+        return true;
+    }
+    match (one.to_der(), other.to_der()) {
+        (Ok(one), Ok(other)) => encoded_names_match(&one, &other),
+        _ => false,
+    }
+}
+
+fn encoded_names_match(one: &[u8], other: &[u8]) -> bool {
+    unsafe extern "C" {
+        fn js_tls_names_match(
+            one: *const u8,
+            one_len: usize,
+            other: *const u8,
+            other_len: usize,
+        ) -> i32;
+    }
+    // SAFETY: both are live slices.
+    unsafe { js_tls_names_match(one.as_ptr(), one.len(), other.as_ptr(), other.len()) != 0 }
+}
+
+fn same_bytes(certificate: &Certificate, issuer: &Certificate) -> bool {
+    let (tbs, issuer_tbs) = (certificate.tbs_certificate(), issuer.tbs_certificate());
+    tbs.issuer() == issuer_tbs.subject()
+}
+
+/// Whether the key of `issuer` signed `certificate`, both DER. `None` when it
+/// cannot be told.
+pub(super) fn der_signed_by(certificate: &[u8], issuer: &[u8]) -> Option<bool> {
+    let issuer = Certificate::from_der(issuer)?;
+    signed_by(&Certificate::from_der(certificate)?, public_key(&issuer))
+}
+
+/// The first of the DER `roots` that names as the issuer of `certificate` and
+/// for which [`signed_by`] answers `wanted`.
+pub(super) fn issuing_root<'a>(
+    certificate: &[u8],
+    roots: &'a [rustls::pki_types::CertificateDer<'static>],
+    wanted: Option<bool>,
+) -> Option<&'a [u8]> {
+    let certificate = Certificate::from_der(certificate)?;
+    let issued = |root: Certificate| {
+        names_as_issuer(&certificate, &root) && signed_by(&certificate, public_key(&root)) == wanted
+    };
+    roots
+        .iter()
+        .map(|root| root.as_ref())
+        .find(|root| Certificate::from_der(root).is_some_and(issued))
 }
 
 /// Whether the issuer's key is of the kind that makes such signatures. An
@@ -519,7 +584,7 @@ fn may_be_signed_by(certificate: &Certificate, issuer: &Certificate) -> bool {
     }
 }
 
-/// The built-in roots that `certificate` names as its issuer.
+/// The built-in roots that `certificate` names as its issuer, byte by byte.
 fn anchors<'a>(
     trusted: &'a Trusted,
     certificate: &Certificate,
@@ -530,6 +595,22 @@ fn anchors<'a>(
     let name = issuer.and_then(|der| Some(AnyRef::from_der(&der).ok()?.value().to_vec()));
     let roots = trusted.anchors.roots.iter();
     roots.filter(move |root| name.as_deref() == Some(root.subject.as_ref()))
+}
+
+/// [`anchors`] for a name in another encoding. It parses the name of every
+/// root, so it runs only for a chain nothing else completes.
+fn renamed_anchors<'a>(
+    trusted: &'a Trusted,
+    certificate: &Certificate,
+) -> impl Iterator<Item = &'a TrustAnchor<'static>> {
+    let issuer = certificate.tbs_certificate().issuer().to_der().ok();
+    let issuer = issuer.filter(|_| certificate.readable);
+    let roots = trusted.anchors.roots.iter();
+    roots.filter(move |root| {
+        let name = AnyRef::new(Tag::Sequence, &root.subject).and_then(|name| name.to_der());
+        let same = |issuer| name.is_ok_and(|name| encoded_names_match(issuer, &name));
+        issuer.as_deref().is_some_and(same)
+    })
 }
 
 fn anchor_key(anchor: &TrustAnchor<'_>) -> Option<SubjectPublicKeyInfoOwned> {
@@ -565,17 +646,21 @@ fn is_readable<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &RawCertifica
     let mut found = encoded::<T>(certificate);
     let parses = |der: &[u8]| {
         let mut der = der.to_vec();
-        relax_texts(&mut der);
-        first::<T>(&der).is_some()
+        relax_texts(&mut der, MAX_NESTING) && first::<T>(&der).is_some()
     };
     found.next().is_none_or(parses) && found.next().is_none()
 }
 
+/// The peer chooses the nesting, and each level takes stack. A distinguished
+/// name, the deepest structure these extensions define, takes a third of it.
+const MAX_NESTING: usize = 30;
+
 /// Makes the texts of a `GeneralName` ASCII, which x509-cert demands and
 /// OpenSSL does not: an email address, a DNS name, a URI. An X.400 address,
 /// which x509-cert lacks, becomes one of them. Only for a check of the
-/// structure: the result has other names than the certificate.
-fn relax_texts(der: &mut [u8]) {
+/// structure: the result has other names than the certificate. Returns false
+/// for more than `depth` elements inside each other.
+fn relax_texts(der: &mut [u8], depth: usize) -> bool {
     let mut rest = der;
     while let [tag, length, ..] = *rest {
         let (header, size) = match length {
@@ -589,7 +674,7 @@ fn relax_texts(der: &mut [u8]) {
         };
         let end = header.saturating_add(size);
         if end > rest.len() {
-            return;
+            return true;
         }
         let (element, after) = rest.split_at_mut(end);
         match tag {
@@ -597,11 +682,16 @@ fn relax_texts(der: &mut [u8]) {
                 element[0] = if tag == 0xa3 { 0x82 } else { tag };
                 element[header..].iter_mut().for_each(|byte| *byte &= 0x7f);
             }
-            _ if tag & 0x20 != 0 => relax_texts(&mut element[header..]),
+            _ if tag & 0x20 != 0
+                && (depth == 0 || !relax_texts(&mut element[header..], depth - 1)) =>
+            {
+                return false
+            }
             _ => {}
         }
         rest = after;
     }
+    true
 }
 
 /// The certificate's DNS names, if it lists any. Node takes an empty list for

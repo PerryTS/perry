@@ -738,3 +738,124 @@ fn a_leaf_key_this_build_cannot_check_is_never_authorized() {
     assert_eq!(judge(p521), Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"));
     assert_eq!(judge(self_signed_leaf()), Ok(()));
 }
+
+fn der(name: &str) -> Vec<u8> {
+    let pem = fixture(&format!("{name}.pem"));
+    let certificate = rustls_pemfile::certs(&mut pem.as_slice()).next();
+    certificate.unwrap().unwrap().as_ref().to_vec()
+}
+
+/// The certificates of `getPeerCertificate(true)`, from the server's own up.
+fn reported(leaf: &str, sent: &[&str], ca: &[&str], authorized: bool) -> Vec<String> {
+    use perry_runtime::tls::certificate::{certificate_chain_object, Trusted};
+    super::lend_verifier();
+    let list = |names: &[&str]| names.iter().flat_map(|name| der(name)).collect::<Vec<u8>>();
+    let trusted = Trusted {
+        certificates: &list(ca),
+        default_roots: false,
+        authorized,
+    };
+    let scope = perry_ffi::TransientRootScope::enter();
+    let object = certificate_chain_object(&der(leaf), &list(sent), trusted);
+    let mut at = scope.root_nanbox(object);
+    let mut names = Vec::new();
+    loop {
+        let raw = unsafe { perry_ffi::runtime_get(at.get(), b"raw") };
+        let raw = perry_ffi::bytes::no_gc(|scope| {
+            perry_ffi::bytes::borrow(JsValue::from_bits(raw.to_bits()), scope).map(<[u8]>::to_vec)
+        });
+        let raw = raw.unwrap();
+        let known = [
+            "leaf-middle",
+            "middle",
+            "decoy",
+            "by-entity",
+            "entity",
+            "pinned",
+            "root",
+        ];
+        let name = known
+            .iter()
+            .find(|name| der(&format!("issuer-{name}")) == raw);
+        names.push(name.unwrap().to_string());
+        let issuer = unsafe { perry_ffi::runtime_get(at.get(), b"issuerCertificate") };
+        let is_known = JsValue::from_bits(issuer.to_bits()).is_pointer();
+        if !is_known || issuer.to_bits() == at.get().to_bits() {
+            return names;
+        }
+        at = scope.root_nanbox(issuer);
+    }
+}
+
+/// Node shows the first certificate with the issuer's name, so a server could
+/// put a certificate the program pins into a chain it has no part in.
+#[test]
+fn an_issuer_is_reported_only_when_its_key_signed() {
+    let _serial = crate::test_serial();
+    let (decoy, middle) = ("issuer-decoy", "issuer-middle");
+    let (pinned, root) = ("issuer-pinned", "issuer-root");
+    let leaf = "issuer-leaf-middle";
+    for authorized in [true, false] {
+        let sent = |sent: &[&str], ca: &[&str]| reported(leaf, sent, ca, authorized).join(" ");
+        let all = "leaf-middle middle root";
+        assert_eq!(sent(&[decoy, pinned, middle], &[root]), all);
+        assert_eq!(sent(&[decoy, pinned], &[middle, root]), all);
+        assert_eq!(sent(&[decoy, pinned], &[]), "leaf-middle");
+    }
+    // The issuer's key signed, but the certificate it is in came from an end
+    // entity of the pinned CA, which may issue nothing.
+    let chain = ["issuer-by-entity", "issuer-entity", pinned];
+    assert!(!reported(leaf, &chain, &[middle, root], true).contains(&"pinned".to_string()));
+}
+
+/// The peer chooses how deep the elements of an extension are nested.
+#[test]
+fn a_deeply_nested_extension_makes_a_certificate_unusable() {
+    fn header(tag: u8, length: usize) -> Vec<u8> {
+        let bytes = length.to_be_bytes();
+        let used = &bytes[bytes.iter().take_while(|byte| **byte == 0).count()..];
+        match length {
+            short @ ..0x80 => vec![tag, short as u8],
+            _ => [&[tag, 0x80 | used.len() as u8], used].concat(),
+        }
+    }
+    fn wrap(tag: u8, contents: &[u8]) -> Vec<u8> {
+        [header(tag, contents.len()).as_slice(), contents].concat()
+    }
+    let certificate = |levels: usize| {
+        let mut length = 0;
+        let mut headers = Vec::new();
+        for _ in 0..levels {
+            headers.push(header(0x30, length));
+            length += headers[headers.len() - 1].len();
+        }
+        headers.reverse();
+        let nested = headers.concat();
+        let other = [&[6, 1, 0x2a][..], &wrap(0xa0, &nested)].concat();
+        let names = wrap(0x30, &wrap(0xa0, &other));
+        let extension = [&[6, 3, 0x55, 0x1d, 0x11][..], &wrap(4, &names)].concat();
+        let extensions = wrap(0xa3, &wrap(0x30, &wrap(0x30, &extension)));
+        let algorithm = wrap(0x30, &[6, 1, 0x2a]);
+        let time = wrap(0x17, b"260101000000Z");
+        let fields = [
+            wrap(0xa0, &[2, 1, 2]),
+            vec![2, 1, 1],
+            algorithm.clone(),
+            wrap(0x30, &[]),
+            wrap(0x30, &[time.clone(), time].concat()),
+            wrap(0x30, &[]),
+            wrap(0x30, &[algorithm.clone(), vec![3, 1, 0]].concat()),
+            extensions,
+        ];
+        let signature = vec![3, 1, 0];
+        wrap(
+            0x30,
+            &[wrap(0x30, &fields.concat()), algorithm, signature].concat(),
+        )
+    };
+    let usable =
+        |levels| !openssl_chain::sent_issuers(&[Vec::new(), certificate(levels)]).is_empty();
+    assert!(usable(10));
+    assert!(!usable(40));
+    assert!(!usable(1_000_000));
+}

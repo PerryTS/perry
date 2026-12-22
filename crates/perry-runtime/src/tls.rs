@@ -676,13 +676,17 @@ pub extern "C" fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64)
         return certificate::certificate_object(&bytes("ownCertificateDer"));
     }
     let leaf = bytes("peerCertificateDer");
-    if !JSValue::from_bits(detailed.to_bits()).to_bool() {
+    if crate::value::js_is_truthy(detailed) == 0 {
         return certificate::certificate_object(&leaf);
     }
-    let default_roots = state_field(state.get_nanbox_f64(), "trustsDefaultRoots");
+    let is_set = |key| {
+        let value = state_field(state.get_nanbox_f64(), key);
+        JSValue::from_bits(value.to_bits()).to_bool()
+    };
     let trusted = certificate::Trusted {
         certificates: &bytes("trustedIssuersDer"),
-        default_roots: JSValue::from_bits(default_roots.to_bits()).to_bool(),
+        default_roots: is_set("trustsDefaultRoots"),
+        authorized: is_set("chainAuthorized"),
     };
     certificate::certificate_chain_object(&leaf, &bytes("sentIssuersDer"), trusted)
 }
@@ -1484,12 +1488,65 @@ pub fn tls_dns_name_matches(host: &str, pattern: &str) -> bool {
         && host_label.ends_with(suffix)
 }
 
-fn san_entries(subject_alt_name: &str, prefix: &str) -> Vec<String> {
-    subject_alt_name
-        .split(',')
-        .filter_map(|part| part.trim().strip_prefix(prefix).map(str::trim))
-        .map(str::to_string)
-        .collect()
+fn san_entries<'a>(names: &'a [String], prefix: &'a str) -> impl Iterator<Item = &'a str> {
+    names
+        .iter()
+        .filter_map(move |name| name.strip_prefix(prefix))
+}
+
+/// Node's `splitEscapedAltNames`. A quoted name is unescaped only after the
+/// list was split around it, so nothing in it can start another entry. `None`
+/// when a quoted part is not a JSON string.
+fn alternative_names(list: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut name = String::new();
+    let mut rest = list;
+    loop {
+        let separator = rest.find(", ").unwrap_or(rest.len());
+        if let Some(quote) = rest.find('"').filter(|quote| *quote < separator) {
+            name.push_str(&rest[..quote]);
+            rest = unescape(&rest[quote + 1..], &mut name)?;
+            continue;
+        }
+        name.push_str(&rest[..separator]);
+        names.push(std::mem::take(&mut name));
+        rest = match rest.get(separator + 2..) {
+            Some(rest) => rest,
+            None => return Some(names),
+        };
+    }
+}
+
+/// Adds the JSON string `text` is inside of to `out`, and returns what follows
+/// its closing quote.
+fn unescape<'a>(text: &'a str, out: &mut String) -> Option<&'a str> {
+    let mut chars = text.chars();
+    loop {
+        let next = match chars.next()? {
+            '"' => return Some(chars.as_str()),
+            '\\' => match chars.next()? {
+                escaped @ ('"' | '\\' | '/') => escaped,
+                'b' => '\u{8}',
+                'f' => '\u{c}',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'u' => {
+                    let digits = chars.as_str().get(..4)?;
+                    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+                        return None;
+                    }
+                    chars = chars.as_str()[4..].chars();
+                    let code = u32::from_str_radix(digits, 16).ok()?;
+                    char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER)
+                }
+                _ => return None,
+            },
+            '\0'..='\u{1f}' => return None,
+            next => next,
+        };
+        out.push(next);
+    }
 }
 
 fn cert_common_names(cert: f64) -> Vec<String> {
@@ -1570,20 +1627,17 @@ pub extern "C" fn js_tls_check_server_identity(hostname: f64, cert: f64) -> f64 
         .map(|ip| ip.to_string())
         .unwrap_or_else(|_| tls_domain_to_ascii(&host));
     let san = value_to_string(get_field(cert_obj, "subjectaltname")).unwrap_or_default();
-    let dns_names = if san.is_empty() {
-        Vec::new()
-    } else {
-        san_entries(&san, "DNS:")
+    let Some(names) = alternative_names(&san) else {
+        crate::process::module_throw_syntax_error_with_code(
+            "Invalid subject alternative name string",
+            "ERR_TLS_CERT_ALTNAME_FORMAT",
+        );
     };
-    let ip_names: Vec<String> = if san.is_empty() {
-        Vec::new()
-    } else {
-        san_entries(&san, "IP Address:")
-            .into_iter()
-            .filter_map(|candidate| candidate.parse::<std::net::IpAddr>().ok())
-            .map(|candidate| candidate.to_string())
-            .collect()
-    };
+    let dns_names: Vec<_> = san_entries(&names, "DNS:").collect();
+    let ip_names: Vec<String> = san_entries(&names, "IP Address:")
+        .filter_map(|candidate| candidate.parse::<std::net::IpAddr>().ok())
+        .map(|candidate| candidate.to_string())
+        .collect();
 
     if let Ok(ip) = match_host.parse::<std::net::IpAddr>() {
         let canonical_ip = ip.to_string();
