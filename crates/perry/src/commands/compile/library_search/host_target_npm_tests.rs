@@ -26,9 +26,12 @@ fn the_host_target_probes_the_npm_lib_directory() {
         host_targets += usize::from(host);
         assert_eq!(probes_lib(Some(target)), host, "--target {target}");
     }
-    // `--target macos` is the Apple silicon triple on every host.
-    assert_eq!(
-        host_targets,
-        usize::from(HOST_TRIPLE != "x86_64-apple-darwin")
-    );
+    let expected = match HOST_TRIPLE {
+        // `--target macos` is the Apple silicon triple on every host.
+        "x86_64-apple-darwin" => 0,
+        // `windows` is the host's own architecture.
+        "aarch64-pc-windows-msvc" => 2,
+        _ => 1,
+    };
+    assert_eq!(host_targets, expected);
 }
