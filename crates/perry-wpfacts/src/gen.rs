@@ -583,6 +583,15 @@ pub struct Gen<'a> {
     /// Rule ALIAS-GUARD: the `(v, x)` pairs of `let v = x` right before
     /// the early-exit guard being narrowed (`narrow::guard_aliases`).
     pub(crate) guard_aliases: Vec<(u32, u32)>,
+    /// Rule R-DIFF-CLIP: the `(v, d, x)` of `let v = d - x` in the same
+    /// run (`narrow::guard_aliases`' second list).
+    /// The fourth member are the webs (rule WEB) of the let's reads of `d`
+    /// and `x`: the test need not read them, and nothing writes them in
+    /// between, so a read of either at the test would be of that web.
+    pub(crate) guard_diffs: Vec<(u32, narrow::Bound, u32, Vec<(u32, Option<u32>)>)>,
+    /// The negative control of rule R-DIFF-CLIP in force
+    /// (`PERRY_FACTS_SABOTAGE=diffclip-<kind>`).
+    pub diff_clip_sabotage: narrow::DiffSab,
     /// Rule EXIT-ARM (`Gen::exit_arm_begin`): while the early-exit guard
     /// after an `if` is narrowed, the locals the arm that completes may
     /// write, each with the collector of the writes the `if` made.
@@ -1215,6 +1224,8 @@ impl<'a> Gen<'a> {
             guard_ranges: true,
             guard_presence: true,
             guard_aliases: Vec::new(),
+            guard_diffs: Vec::new(),
+            diff_clip_sabotage: narrow::DiffSab::Off,
             exit_arm_written: Vec::new(),
             exit_arm_cells: None,
             exit_narrow_sabotage: false,

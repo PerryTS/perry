@@ -73,6 +73,16 @@
 //!   a `v` (the arm's last step stored it: 13.15.2 evaluates `v` before
 //!   PutValue, and nothing runs after it). That version is a cell narrowing:
 //!   it ends at the first interleaving point after the `if`.
+//!
+//! Rule R-DIFF-CLIP (a guard of a difference: `const r = n - pos; if (r < 4)
+//! return 0;`). `d - x OP y` implies `x OP' d - y`, `OP'` the mirrored
+//! comparison, for a local `x`, a literal or local `d` and a bound `y`
+//! (`Bound::Diff`, gated in `Gen::bound_node`); with `let v = d - x` in the
+//! run right before an early-exit guard (`guard_aliases`) a fact `v OP y`
+//! of the guard is that fact of the difference (`Gen::narrow_guard_skip`).
+//! `x` is a scope local, never a cell. `PERRY_FACTS_DIFF_CLIP=0` turns it
+//! off; `PERRY_FACTS_SABOTAGE=diffclip-gate|diffclip-mirror|diffclip-run|
+//! diffclip-v` are its negative controls (`DiffSab`).
 //! `PERRY_FACTS_SUM_GUARD=0` turns the three off; the `cellguard` sabotage
 //! is their negative control too.
 //!
@@ -545,7 +555,11 @@ impl<'a> Gen<'a> {
             .filter(|(l, _, b)| {
                 *l == id
                     && !matches!(b, Bound::Char(_))
-                    && (self.guard_ranges || !matches!(b, Bound::Op(..) | Bound::Offset { .. }))
+                    && (self.guard_ranges
+                        || !matches!(
+                            b,
+                            Bound::Op(..) | Bound::Offset { .. } | Bound::Diff { .. }
+                        ))
             })
             .filter(|_| simple)
             .map(|(_, k, b)| (k, b))
@@ -2028,10 +2042,68 @@ pub(crate) enum Bound {
         sub: bool,
         ey: std::rc::Rc<(Bound, Bound)>,
     },
+    /// Rule R-DIFF-CLIP: the bound of local `x` in `d - x OP y`: `d - y`
+    /// (the comparison mirrored), `dy` = `(d, y)`, `d` a literal or a
+    /// local. Its node is ⊤ (no clip) unless `d` holds only integers
+    /// inside ±2^53 and `y` only integers strictly inside (`bound_node`).
+    /// `whole_d`: `d` is read off the local's own node (every value it
+    /// ever holds), never off a narrowed one (`narrow_guard_skip`).
+    Diff {
+        x: u32,
+        whole_d: bool,
+        dy: std::rc::Rc<(Bound, Bound)>,
+    },
 }
 
 /// The web of each split local read in a test (`Gen::webs_read_in`).
 type BoundWebs = crate::pts::FxHashMap<u32, Option<u32>>;
+
+/// The negative controls of rule R-DIFF-CLIP
+/// (`PERRY_FACTS_SABOTAGE=diffclip-<kind>`), one per condition.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DiffSab {
+    #[default]
+    Off,
+    /// `diffclip-gate`: the bound is not gated by `d` and `y`.
+    Gate,
+    /// `diffclip-mirror`: the subtrahend takes the comparison unmirrored.
+    Mirror,
+    /// `diffclip-run`: the difference alias is taken across statements
+    /// that are no part of the guard run (a write of `x` or `v` between).
+    Run,
+    /// `diffclip-v`: the difference local need not be a scope local.
+    V,
+}
+
+impl DiffSab {
+    pub fn of(spec: Option<&str>) -> DiffSab {
+        match spec {
+            Some("diffclip-gate") => DiffSab::Gate,
+            Some("diffclip-mirror") => DiffSab::Mirror,
+            Some("diffclip-run") => DiffSab::Run,
+            Some("diffclip-v") => DiffSab::V,
+            _ => DiffSab::Off,
+        }
+    }
+}
+
+/// Rule R-DIFF-CLIP is on unless `PERRY_FACTS_DIFF_CLIP=0`.
+pub(crate) fn diff_clip_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_DIFF_CLIP").as_deref() != Ok("0"))
+}
+
+/// The clip kind of the mirrored comparison (`<` and `>`, `<=` and `>=`).
+fn mirror_kind(kind: u8) -> u8 {
+    use crate::model::range::{CLIP_GE, CLIP_GT, CLIP_LE, CLIP_LT};
+    match kind {
+        CLIP_LT => CLIP_GT,
+        CLIP_LE => CLIP_GE,
+        CLIP_GT => CLIP_LT,
+        CLIP_GE => CLIP_LE,
+        k => k,
+    }
+}
 
 impl Bound {
     /// Whether the bound reads local `id`.
@@ -2041,6 +2113,7 @@ impl Bound {
             Bound::Lit(_) | Bound::Char(_) => false,
             Bound::Op(_, ab) => ab.0.reads(id) || ab.1.as_ref().is_some_and(|b| b.reads(id)),
             Bound::Offset { x, ey, .. } => *x == id || ey.0.reads(id) || ey.1.reads(id),
+            Bound::Diff { x, dy, .. } => *x == id || dy.0.reads(id) || dy.1.reads(id),
         }
     }
 }
@@ -2894,8 +2967,64 @@ fn implied_w<'p>(
                     }
                 }
             }
+            // Rule R-DIFF-CLIP: `d - x OP y` is `x OP' d - y`, `OP'` the
+            // mirrored comparison, for a local `x`, a literal or local `d`
+            // and a bound `y` that do not read it (`Bound::Diff`: no clip
+            // unless `d` and `y` are integers inside ±2^53, `y` strictly).
+            // ECMA-262 6.1.6.1.8 Number::subtract rounds the exact
+            // difference t = D - X to nearest; rounding is monotone and
+            // leaves every integer up to 2^53 in magnitude as it is, so
+            // with |Y| < 2^53 the rounded t compares with Y as t does
+            // (7.2.13 IsLessThan), whatever integer X is (it may be past
+            // 2^53). Ordered comparisons only.
+            let ordered = |kind: &u8| *kind != crate::model::range::CLIP_NE;
+            if let (true, Some((d, id)), Some(y)) = (diff_clip_on(), diff_of(left, subst), &r) {
+                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
+                    if let Some(kind) = k(&mirror(op), positive).filter(ordered) {
+                        out.push(Implied::Clip(id, kind, diff(id, false, d, y.clone())));
+                    }
+                }
+            }
+            if let (true, Some((d, id)), Some(y)) = (diff_clip_on(), diff_of(right, subst), &l) {
+                if !y.reads(id) && !matches!(y, Bound::Char(_)) {
+                    if let Some(kind) = k(op, positive).filter(ordered) {
+                        out.push(Implied::Clip(id, kind, diff(id, false, d, y.clone())));
+                    }
+                }
+            }
         }
         _ => {}
+    }
+}
+
+/// Rule R-DIFF-CLIP: `e` as `d - x` of a local `x` and a literal or
+/// another local `d`: `(d, x)`.
+fn diff_of(e: &Expr, subst: &dyn Fn(u32) -> Option<Bound>) -> Option<(Bound, u32)> {
+    let Expr::Binary {
+        op: perry_hir::BinaryOp::Sub,
+        left,
+        right,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    let Some(Bound::Local(x)) = bound_of(right, subst) else {
+        return None;
+    };
+    match bound_of(left, subst)? {
+        d @ Bound::Lit(_) => Some((d, x)),
+        Bound::Local(l) if l != x => Some((Bound::Local(l), x)),
+        _ => None,
+    }
+}
+
+/// The bound of `x` in `d - x OP y` (`diff_of`).
+fn diff(x: u32, whole_d: bool, d: Bound, y: Bound) -> Bound {
+    Bound::Diff {
+        x,
+        whole_d,
+        dy: std::rc::Rc::new((d, y)),
     }
 }
 
@@ -3060,6 +3189,45 @@ impl<'a> Gen<'a> {
                 let b = rule(self, RangeOp::Sub, yn, d);
                 rule(self, RangeOp::Gate, b, sum)
             }
+            // Rule R-DIFF-CLIP: `d - y`, gated twice. By `|y| + 1`: ⊤ once
+            // `y` may be anything but an integer strictly inside ±2^53 (at
+            // `y` = ±2^53 the rounded difference no longer compares as the
+            // exact one). By `d`: ⊤ once `d` may be anything but an integer
+            // inside ±2^53 (its bound is then not the exact integer).
+            // `x` is not gated: it may be `BIG`. `y` is read as it is at
+            // the test (a narrowed node where it has one: the test reads
+            // `y` there). So is `d` in the direct form `d - x OP y`. In the
+            // alias form (`let v = d - x`, tested later) a narrowing of `d`
+            // found at the test speaks of the value the let read only if
+            // nothing wrote `d` in between: `d` is then read narrowed only
+            // when it is a scope local (the run holds no write of the
+            // body's own, and no other code writes a scope local), else
+            // off the local's own node (`whole_d`).
+            Bound::Diff { whole_d, dy, .. } => {
+                use crate::model::RangeOp;
+                let (d, y) = (*dy).clone();
+                let dn = match (&d, whole_d) {
+                    (Bound::Local(l), true) => self.local(mi, *l),
+                    _ => self.bound_node(mi, d, webs),
+                };
+                let yn = self.bound_node(mi, y, webs);
+                let rule = |g: &mut Self, op: RangeOp, l: NodeId, r: Option<NodeId>| {
+                    let dst = g.tmp("narrow-bound");
+                    g.zs_carrier(dst);
+                    g.range_rule(op, l, r, dst);
+                    g.m.add_prim(dst, prim::NUM);
+                    dst
+                };
+                let b = rule(self, RangeOp::Sub, dn, Some(yn));
+                if self.diff_clip_sabotage == DiffSab::Gate {
+                    return b;
+                }
+                let one = self.num_literal(1.0);
+                let abs = rule(self, RangeOp::Abs, yn, None);
+                let past = rule(self, RangeOp::Add, abs, Some(one));
+                let gated = rule(self, RangeOp::Gate, b, Some(past));
+                rule(self, RangeOp::Gate, gated, Some(dn))
+            }
             Bound::Lit(v) => self.num_literal(v),
             Bound::Char(c) => {
                 let s = if c < 0 {
@@ -3147,13 +3315,54 @@ impl<'a> Gen<'a> {
                 facts.push(Implied::Present(s, record_presence(needs)));
             }
         }
+        let sab = self.diff_clip_sabotage;
+        if sab == DiffSab::Mirror {
+            for f in &mut facts {
+                if let Implied::Clip(_, kind, Bound::Diff { .. }) = f {
+                    *kind = mirror_kind(*kind);
+                }
+            }
+        }
         // Rule ALIAS-GUARD (`guard_aliases`): a fact of `v` holds of `x`,
         // through a chain of such lets too.
         let mut k = 0;
-        let cap = facts.len() * (1 + self.guard_aliases.len());
+        let mut diff_webs: Vec<(u32, Option<u32>)> = Vec::new();
+        let cap = facts.len() * (1 + self.guard_aliases.len() + self.guard_diffs.len());
         while k < facts.len().min(cap) {
             let (Implied::Clip(v, ..) | Implied::Present(v, _)) = &facts[k];
             let v = *v;
+            // Rule R-DIFF-CLIP through a named difference (`guard_aliases`'
+            // second list): an ordered fact `v OP b` of `let v = d - x` is
+            // `x OP' d - b`. Judged here, at the test: `v` must be a scope
+            // local (a closure called by a test of the run could write it
+            // otherwise, and the test would read that value, not the
+            // difference); `x` is checked as every clipped host is
+            // (`narrow_guard_facts`: a `Diff` bound narrows no cell); `d`
+            // is read narrowed only as a scope local (`bound_node`).
+            if let Implied::Clip(_, kind, b) = &facts[k] {
+                let (kind, b) = (*kind, b.clone());
+                let scoped = |g: &Self, id: u32| {
+                    g.narrow_scope
+                        .as_ref()
+                        .is_some_and(|(_, ls)| ls.contains(&id))
+                };
+                let ordered = kind != crate::model::range::CLIP_NE && !matches!(b, Bound::Char(_));
+                let v_ok = sab == DiffSab::V || scoped(self, v);
+                if ordered && v_ok {
+                    for (a, d, x, lw) in self.guard_diffs.clone() {
+                        if a != v || x == v || b.reads(x) {
+                            continue;
+                        }
+                        let whole_d = matches!(&d, Bound::Local(l) if !scoped(self, *l));
+                        let kd = match sab {
+                            DiffSab::Mirror => kind,
+                            _ => mirror_kind(kind),
+                        };
+                        facts.push(Implied::Clip(x, kd, diff(x, whole_d, d, b.clone())));
+                        diff_webs.extend(lw);
+                    }
+                }
+            }
             for &(a, x) in &self.guard_aliases {
                 if a != v || x == v {
                     continue;
@@ -3166,7 +3375,10 @@ impl<'a> Gen<'a> {
             }
             k += 1;
         }
-        let webs = self.webs_read_in(fx.module, cond);
+        let mut webs = self.webs_read_in(fx.module, cond);
+        for (x, w) in diff_webs {
+            webs.entry(x).or_insert(w);
+        }
         let prev = std::mem::replace(
             &mut self.cell_guard,
             self.cell_guard_on
