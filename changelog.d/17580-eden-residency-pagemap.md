@@ -1,0 +1,1 @@
+Test-only: `eden_entry_residency` counts the discarded Eden pages that still hold memory of the process (pagemap present and exclusively mapped) instead of every present PTE (`mincore`) on Linux, so a PTE that maps no private page no longer fails it on a loaded runner (#17246).
