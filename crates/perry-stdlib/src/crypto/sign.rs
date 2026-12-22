@@ -356,24 +356,39 @@ pub unsafe extern "C-unwind" fn js_crypto_verify_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-/// The RSA key of `publicEncrypt` and its siblings, whose generated caller has
-/// converted the key argument to its KeyObject text.
-unsafe fn rsa_public_argument(key: i64) -> Result<RsaPublicKey, KeyRefusal> {
-    let pem = String::from_utf8(bytes_from_ptr(key)).map_err(|_| UNSUPPORTED_KEY)?;
-    match PublicKeyMaterial::parse(&pem) {
-        Some(PublicKeyMaterial::Rsa(key)) => Ok(key),
-        Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(UNSUPPORTED_KEY),
+/// The key of an RSA transform and the bytes of its `buffer` argument, which is
+/// checked and copied once the key has been read.
+unsafe fn with_buffer<K>(read_key: impl FnOnce() -> K, buffer: f64) -> (K, Zeroizing<Vec<u8>>) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let buffer = scope.root_nanbox_f64(buffer);
+    let key = read_key();
+    let buffer = buffer.get_nanbox_f64();
+    if !is_byte_source(buffer) {
+        drop(key);
+        throw_not_bytes(buffer, "buffer");
+    }
+    (key, Zeroizing::new(argument_bytes(buffer)))
+}
+
+unsafe fn rsa_public_arguments(
+    key: f64,
+    buffer: f64,
+) -> Result<(RsaPublicKey, Zeroizing<Vec<u8>>), KeyRefusal> {
+    let read = || PublicKeyMaterial::from_argument(key, KeyArg::PUBLIC);
+    match with_buffer(read, buffer) {
+        (PublicKeyMaterial::Rsa(key), buffer) => Ok((key, buffer)),
+        _ => Err(NOT_FOR_THIS_KEY),
     }
 }
 
-/// [`rsa_public_argument`] for a private key.
-unsafe fn rsa_private_argument(key: i64) -> Result<RsaPrivateKey, KeyRefusal> {
-    let pem = secret_utf8(bytes_from_ptr(key)).ok_or(UNSUPPORTED_KEY)?;
-    match PrivateKeyMaterial::parse(&pem) {
-        Some(PrivateKeyMaterial::Rsa(key)) => Ok(key),
-        Some(_) => Err(NOT_FOR_THIS_KEY),
-        None => Err(UNSUPPORTED_KEY),
+unsafe fn rsa_private_arguments(
+    key: f64,
+    buffer: f64,
+) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>), KeyRefusal> {
+    let arg = KeyArg::PRIVATE.named("privateKey");
+    match with_buffer(|| PrivateKeyMaterial::from_argument(key, arg), buffer) {
+        (PrivateKeyMaterial::Rsa(key), buffer) => Ok((key, buffer)),
+        _ => Err(NOT_FOR_THIS_KEY),
     }
 }
 
@@ -387,59 +402,61 @@ unsafe fn transform_result(
     }
 }
 
-/// `crypto.publicEncrypt(key, data)`, with node's default padding:
+/// `crypto.publicEncrypt(key, buffer)`, with node's default padding:
 /// RSA_PKCS1_OAEP_PADDING with SHA-1.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_public_encrypt(
-    key_ptr: i64,
-    data_ptr: i64,
+    key: f64,
+    buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    transform_result(rsa_public_argument(key_ptr).and_then(|key| {
-        let data = Zeroizing::new(bytes_from_ptr(data_ptr));
-        key.encrypt(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &data)
+    transform_result(rsa_public_arguments(key, buffer).and_then(|(key, buffer)| {
+        key.encrypt(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &buffer)
             .map_err(|_| TOO_LARGE_FOR_KEY)
     }))
 }
 
-/// `crypto.privateDecrypt(key, ciphertext)`, with `publicEncrypt`'s padding.
+/// `crypto.privateDecrypt(key, buffer)`, with `publicEncrypt`'s padding.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_private_decrypt(
-    key_ptr: i64,
-    data_ptr: i64,
+    key: f64,
+    buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    transform_result(rsa_private_argument(key_ptr).and_then(|key| {
-        let ciphertext = bytes_from_ptr(data_ptr);
-        key.decrypt_blinded(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &ciphertext)
-            .map_err(|_| {
-                (
-                    "error:02000079:rsa routines::oaep decoding error",
-                    "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
-                )
-            })
-    }))
+    transform_result(
+        rsa_private_arguments(key, buffer).and_then(|(key, buffer)| {
+            key.decrypt_blinded(&mut rand::rngs::SysRng, Oaep::<Sha1>::new(), &buffer)
+                .map_err(|_| {
+                    (
+                        "error:02000079:rsa routines::oaep decoding error",
+                        "ERR_OSSL_RSA_OAEP_DECODING_ERROR",
+                    )
+                })
+        }),
+    )
 }
 
-/// `crypto.privateEncrypt(key, data)`: node's default RSA_PKCS1_PADDING is the
+/// `crypto.privateEncrypt(key, buffer)`: node's default RSA_PKCS1_PADDING is the
 /// type-1 block of an unprefixed RSA signature.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_private_encrypt(
-    key_ptr: i64,
-    data_ptr: i64,
+    key: f64,
+    buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    transform_result(rsa_private_argument(key_ptr).and_then(|key| {
-        key.sign(Pkcs1v15Sign::new_unprefixed(), &bytes_from_ptr(data_ptr))
-            .map_err(|_| TOO_LARGE_FOR_KEY)
-    }))
+    transform_result(
+        rsa_private_arguments(key, buffer).and_then(|(key, buffer)| {
+            key.sign(Pkcs1v15Sign::new_unprefixed(), &buffer)
+                .map_err(|_| TOO_LARGE_FOR_KEY)
+        }),
+    )
 }
 
-/// `crypto.publicDecrypt(key, ciphertext)`, the inverse of `privateEncrypt`.
+/// `crypto.publicDecrypt(key, buffer)`, the inverse of `privateEncrypt`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_public_decrypt(
-    key_ptr: i64,
-    data_ptr: i64,
+    key: f64,
+    buffer: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    transform_result(rsa_public_argument(key_ptr).and_then(|key| {
-        rsa_public_unpad_pkcs1_type1(&key, &bytes_from_ptr(data_ptr)).ok_or((
+    transform_result(rsa_public_arguments(key, buffer).and_then(|(key, buffer)| {
+        rsa_public_unpad_pkcs1_type1(&key, &buffer).ok_or((
             "error:0200006A:rsa routines::block type is not 01",
             "ERR_OSSL_RSA_BLOCK_TYPE_IS_NOT_01",
         ))

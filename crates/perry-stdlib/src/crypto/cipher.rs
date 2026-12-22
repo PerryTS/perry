@@ -1868,26 +1868,21 @@ unsafe fn cipher_step(
         // chained `d.setAuthTag(t).update(x).final()` case.
         "setAuthTag" => {
             // After-final rejection handled in the pre-lock guard above.
-            if args.is_empty() {
-                return nanbox_undefined();
-            }
             if state.encrypt || !state.kind.is_aead() {
                 return nanbox_undefined();
             }
-            check_bytes_argument(args[0], "buffer");
-            state.auth_tag = Some(argument_bytes(args[0]));
+            let tag = args.first().copied().unwrap_or_else(nanbox_undefined);
+            check_bytes_argument(tag, "buffer");
+            state.auth_tag = Some(argument_bytes(tag));
             this_root.get_nanbox_f64()
         }
         // `.setAAD(buf)` — bind additional authenticated data for GCM.
         "setAAD" => {
             // After-update / after-final rejection handled in the pre-lock
             // guard above.
-            if args.is_empty() {
-                state.aad.clear();
-            } else {
-                check_bytes_argument(args[0], "aadbuf");
-                state.aad = argument_bytes(args[0]);
-            }
+            let aad = args.first().copied().unwrap_or_else(nanbox_undefined);
+            check_bytes_argument(aad, "aadbuf");
+            state.aad = argument_bytes(aad);
             this_root.get_nanbox_f64()
         }
         // `.setAutoPadding([autoPadding])` — Node defaults to PKCS#7

@@ -1,12 +1,22 @@
 use super::*;
 
+/// The digest a Sign or Verify is created with. One Perry does not implement is
+/// refused as an unknown one.
+unsafe fn stream_digest(algorithm: f64) -> RsaDigestKind {
+    perry_runtime::validators::validate_string(algorithm, "algorithm");
+    let digest = js_string_bytes(algorithm.to_bits())
+        .and_then(|algorithm| normalize_sign_algorithm(&algorithm));
+    digest.unwrap_or_else(|| {
+        perry_runtime::fs::validate::throw_type_error_with_code(
+            "Invalid digest",
+            "ERR_CRYPTO_INVALID_DIGEST",
+        )
+    })
+}
+
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_sign(alg_ptr: i64) -> f64 {
-    let alg_bytes = bytes_from_ptr(alg_ptr);
-    let alg = match normalize_sign_algorithm(&alg_bytes) {
-        Some(alg) => alg,
-        None => return f64::from_bits(0x7FFC_0000_0000_0001),
-    };
+pub unsafe extern "C-unwind" fn js_crypto_create_sign(algorithm: f64) -> f64 {
+    let alg = stream_digest(algorithm);
     crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(SignHandle {
         alg,
@@ -17,12 +27,8 @@ pub unsafe extern "C" fn js_crypto_create_sign(alg_ptr: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
-    let alg_bytes = bytes_from_ptr(alg_ptr);
-    let alg = match normalize_sign_algorithm(&alg_bytes) {
-        Some(alg) => alg,
-        None => return f64::from_bits(0x7FFC_0000_0000_0001),
-    };
+pub unsafe extern "C-unwind" fn js_crypto_create_verify(algorithm: f64) -> f64 {
+    let alg = stream_digest(algorithm);
     crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(VerifyHandle {
         alg,

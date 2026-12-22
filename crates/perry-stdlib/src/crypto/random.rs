@@ -404,8 +404,8 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
                 .then(|| arg(2));
             crypto_hash_one_shot(str_ptr(0), arg(1), encoding)
         }
-        "createSign" | "Sign" => js_crypto_create_sign(str_ptr(0)),
-        "createVerify" | "Verify" => js_crypto_create_verify(str_ptr(0)),
+        "createSign" | "Sign" => js_crypto_create_sign(arg(0)),
+        "createVerify" | "Verify" => js_crypto_create_verify(arg(0)),
         // One-shot `crypto.sign(alg, data, key[, cb])` / `crypto.verify(alg,
         // data, key, sig[, cb])` reached through a CommonJS `require('crypto')`
         // receiver or as a detached value. Without these arms both fell to
@@ -414,25 +414,10 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "sign" => pointer_value(js_crypto_sign_rsa_sha256(arg(0), arg(1), arg(2)) as *mut u8),
         "verify" if args_len >= 5 => js_crypto_verify_async(arg(0), arg(1), arg(2), arg(3), arg(4)),
         "verify" => js_crypto_verify_rsa_sha256(arg(0), arg(1), arg(2), arg(3)),
-        "publicEncrypt" | "publicDecrypt" | "privateEncrypt" | "privateDecrypt" => {
-            // Reading the key can run getters, which can collect.
-            let scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let data = scope.root_nanbox_f64(arg(1));
-            let key = scope.root_raw_mut_ptr(if method.starts_with("public") {
-                js_crypto_create_public_key_value(arg(0))
-            } else {
-                js_crypto_create_private_key_value(arg(0))
-            });
-            let data = perry_runtime::js_get_string_pointer_unified(data.get_nanbox_f64()) as i64;
-            let key = key.get_raw_mut_ptr::<StringHeader>() as i64;
-            let transform = match method {
-                "publicEncrypt" => js_crypto_public_encrypt,
-                "publicDecrypt" => js_crypto_public_decrypt,
-                "privateEncrypt" => js_crypto_private_encrypt,
-                _ => js_crypto_private_decrypt,
-            };
-            pointer_value(transform(key, data) as *mut u8)
-        }
+        "publicEncrypt" => pointer_value(js_crypto_public_encrypt(arg(0), arg(1)) as *mut u8),
+        "publicDecrypt" => pointer_value(js_crypto_public_decrypt(arg(0), arg(1)) as *mut u8),
+        "privateEncrypt" => pointer_value(js_crypto_private_encrypt(arg(0), arg(1)) as *mut u8),
+        "privateDecrypt" => pointer_value(js_crypto_private_decrypt(arg(0), arg(1)) as *mut u8),
         "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
         "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
@@ -476,15 +461,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // The missing throw left `secretOrPrivateKey` undefined and crashed at
         // `secretOrPrivateKey.type` ("Cannot read properties of undefined").
         // The runtime helpers throw on invalid material, matching Node.
-        "createSecretKey" => {
-            let encoding = if args_len >= 2 && JSValue::from_bits(arg(1).to_bits()).is_any_string()
-            {
-                str_ptr(1)
-            } else {
-                0
-            };
-            pointer_value(js_crypto_create_secret_key(bytes_ptr(0), encoding) as *mut u8)
-        }
+        "createSecretKey" => pointer_value(js_crypto_create_secret_key(arg(0), arg(1)) as *mut u8),
         "createPrivateKey" => {
             f64::from_bits(JSValue::string_ptr(js_crypto_create_private_key_value(arg(0))).bits())
         }
