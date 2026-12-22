@@ -31,11 +31,17 @@ fn compile(root: &Path, source: &str) -> PathBuf {
 /// dynamic symbol table.
 fn exported(binary: &Path) -> Vec<String> {
     let mut nm = Command::new("nm");
-    nm.arg("-gU");
-    if !cfg!(target_os = "macos") {
-        nm.arg("-D");
+    if cfg!(target_os = "macos") {
+        nm.arg("-gU");
+    } else {
+        nm.args(["-g", "--defined-only", "-D"]);
     }
     let out = nm.arg(binary).output().unwrap();
+    assert!(
+        out.status.success(),
+        "nm failed\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter_map(|line| line.split_whitespace().last())
