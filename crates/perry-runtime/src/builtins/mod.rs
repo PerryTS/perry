@@ -126,8 +126,8 @@ mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
 pub(crate) use formatting::{
-    inspect_table_cell, install_json_format, retire_inspect_runs, rooted_array,
-    scan_inspect_runs_mut,
+    inspect_table_cell, install_json_format, retire_inspect_runs, retire_inspect_settings,
+    rooted_array, scan_inspect_runs_mut,
 };
 pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
 mod globals;
@@ -192,9 +192,8 @@ pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
-    is_array_hole, is_negative_zero, jsvalue_string_content, InspectCompactGuard,
-    InspectCustomInspectGuard, InspectDepthLimitGuard, InspectGettersGuard, InspectShowHiddenGuard,
-    InspectSortedGuard, INT_EXACT_FASTPATH_LIMIT,
+    is_array_hole, is_negative_zero, jsvalue_string_content, InspectSettings, InspectSettingsGuard,
+    INT_EXACT_FASTPATH_LIMIT,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};

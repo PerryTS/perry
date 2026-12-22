@@ -311,6 +311,7 @@ pub(crate) fn runtime_handle_stack_restore_to(height: usize) {
     }
     stack.truncate(height);
     crate::builtins::retire_inspect_runs(height);
+    crate::builtins::retire_inspect_settings(height);
 }
 
 /// Save the displaced `new.target` value `previous_bits` for the duration of
