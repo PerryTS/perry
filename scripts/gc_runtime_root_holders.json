@@ -2523,10 +2523,6 @@
       "name": "CONSOLE_TIMERS"
     },
     {
-      "file": "crates/perry-runtime/src/builtins/formatting.rs",
-      "name": "INSPECT_CIRCULAR"
-    },
-    {
       "file": "crates/perry-runtime/src/child_process/reactor.rs",
       "name": "CP_PUMPING"
     },

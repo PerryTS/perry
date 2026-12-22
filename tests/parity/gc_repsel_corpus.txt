@@ -1042,3 +1042,6 @@ test_gap_gc_typed_array_of_custom_ctor
 
 # --- #17145: inspecting a native namespace runs its values' hooks and getters
 test_gap_gc_namespace_inspect_hook
+
+# --- #17604: an inspect hook moves the container whose child it is
+test_gap_gc_inspect_hook_containers
