@@ -2,8 +2,8 @@
 
 `perry/tools` marks class methods as tools an external agent can call with
 typed parameters: App Intents on Apple platforms and MCP on every platform.
-The manifests and the runtime dispatch table are implemented; the Swift App
-Intent codegen and the `--mcp-server` mode are not yet available
+The manifests, the runtime dispatch table and the `--mcp-server` mode are
+implemented; the Swift App Intent codegen is not yet available
 ([#3888](https://github.com/PerryTS/perry/issues/3888)).
 
 ```typescript,no-test
@@ -83,6 +83,37 @@ is `null`. Free the string with `perry_intent_free`.
 - A program that declares a `@tool` method exports both symbols from its
   executable on macOS and Linux, so a host can resolve them with `dlsym`; a
   program without one exports neither.
+
+## Serving MCP
+
+A program with `@tool` methods is an MCP server over stdio when launched with
+`--mcp-server`, which is how an MCP client such as Claude Desktop starts it:
+
+```json
+{ "mcpServers": { "git": { "command": "/path/to/app", "args": ["--mcp-server"] } } }
+```
+
+- The program runs as usual first: its top-level code, then its event loop.
+  It reads `--mcp-server` in `process.argv` like any other argument and may
+  skip work it does not need as a server.
+- Before any module initializes, the program's own writes to stdout are sent
+  to stderr; stdout carries only the protocol.
+- Once the event loop drains, the binary answers newline-delimited JSON-RPC
+  on stdin until stdin closes, then exits as usual. The event loop keeps
+  running between messages, so timers and callbacks a tool schedules run
+  during the session.
+- `initialize` answers with the client's protocol version when it is
+  `2025-06-18`, `2025-03-26` or `2024-11-05`, else with `2025-06-18`, and
+  declares the `tools` capability. `ping` answers `{}`.
+- `tools/list` returns the entries of `--intents-format mcp`; a tool whose
+  MCP name is invalid there is not served.
+- `tools/call` runs the tool through the dispatch table. A string result is
+  the text content as is, any other result is its JSON, and an error is the
+  text content with `isError: true`. An unknown tool name is the JSON-RPC
+  error `-32602`, a message that is not a request object `-32600`.
+
+`--mcp-server` is available on macOS and Linux; elsewhere the program prints
+an error and exits with status 2.
 
 ## The manifest
 
