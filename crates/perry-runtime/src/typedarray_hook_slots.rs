@@ -550,6 +550,21 @@ pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
         .map_or_else(|| Vec::new(), |run| unsafe { run(val) })
 }
 
+/// What `%TypedArray%.from` reads its elements from.
+pub(crate) enum TypedArraySource {
+    /// An exhausted iterable.
+    Values(Vec<f64>),
+    /// An array-like of this length, read index by index between callbacks.
+    ArrayLike(u32),
+}
+static TYPED_ARRAY_FROM_SOURCE: Hook<unsafe fn(f64) -> TypedArraySource> = Hook::empty();
+pub(crate) unsafe fn typed_array_from_source(val: f64) -> TypedArraySource {
+    TYPED_ARRAY_FROM_SOURCE.get().map_or_else(
+        || TypedArraySource::Values(Vec::new()),
+        |run| unsafe { run(val) },
+    )
+}
+
 static TYPED_ARRAY_TO_ARRAY: Hook<fn(*const TypedArrayHeader) -> *mut crate::array::ArrayHeader> =
     Hook::empty();
 pub(crate) fn typed_array_to_array(ta: *const TypedArrayHeader) -> *mut crate::array::ArrayHeader {
@@ -724,6 +739,7 @@ pub(crate) fn install() {
         TYPED_ARRAY_SET_ELEMENT.set(crate::typedarray::typed_array_set_element);
         TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
             .set(crate::typedarray::typed_array_from_source_raw_values);
+        TYPED_ARRAY_FROM_SOURCE.set(crate::typedarray::typed_array_from_source);
         TYPED_ARRAY_TO_ARRAY.set(crate::typedarray::typed_array_to_array);
         TYPED_ARRAY_METHOD_DISPATCH
             .set(crate::object::native_call_method::typed_array_method_tower);
