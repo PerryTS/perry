@@ -306,6 +306,7 @@ fn format_function_for_console(
             registered_name_string(&*(*closure_ptr).info).filter(|n| !n.is_empty())
         }
     };
+    let kind = function_kind_name(closure_ptr);
     let label = match registry_name
         .or_else(|| {
             props
@@ -331,8 +332,8 @@ fn format_function_for_console(
             }
             .flatten()
         }) {
-        Some(name) => format!("[Function: {name}]"),
-        None => "[Function (anonymous)]".to_string(),
+        Some(name) => format!("[{kind}: {name}]"),
+        None => format!("[{kind} (anonymous)]"),
     };
     if inspect_show_hidden() {
         return format_function_show_hidden(closure_ptr, label, depth);
@@ -358,6 +359,19 @@ fn format_function_for_console(
         parts.push(format!("{}: {}", k, format_jsvalue(v, 1)));
     }
     function_props_body(label, parts, depth)
+}
+
+/// Node's `getFunctionBase` type word: `Function`, or its generator/async kind.
+fn function_kind_name(closure_ptr: *const crate::closure::ClosureHeader) -> &'static str {
+    use perry_abi::FunctionProtoKind;
+    match crate::closure::closure_info(closure_ptr)
+        .map(|info| FunctionProtoKind::of_flags(info.flags))
+    {
+        Some(FunctionProtoKind::AsyncFunction) => "AsyncFunction",
+        Some(FunctionProtoKind::Generator) => "GeneratorFunction",
+        Some(FunctionProtoKind::AsyncGenerator) => "AsyncGeneratorFunction",
+        _ => "Function",
+    }
 }
 
 /// Node's `reduceToSingleString` for a function base and its property
@@ -410,7 +424,13 @@ fn format_function_show_hidden(
     } else {
         crate::array::js_array_length(names_ptr())
     };
-    let mut parts: Vec<String> = Vec::with_capacity(count as usize);
+    let kind = function_kind_name(closure_ptr);
+    let generator_tag = match kind {
+        "GeneratorFunction" => Some("Generator"),
+        "AsyncGeneratorFunction" => Some("AsyncGenerator"),
+        _ => None,
+    };
+    let mut parts: Vec<String> = Vec::with_capacity(count as usize + 1);
     for i in 0..count {
         let key_value = crate::array::js_array_get_f64(names_ptr(), i);
         let Some(name) = jsvalue_string_content(key_value) else {
@@ -436,9 +456,16 @@ fn format_function_show_hidden(
             crate::object::js_object_property_is_enumerable(function.get_nanbox_f64(), key_value)
                 .to_bits()
                 == crate::value::TAG_TRUE;
-        let rendered = match accessor {
-            Some(accessor) => format_accessor_property(accessor, depth),
-            None => format_jsvalue_for_json(value, depth + 1),
+        let rendered = match (accessor, generator_tag) {
+            (Some(accessor), _) => format_accessor_property(accessor, depth),
+            // shortcut: the intrinsic generator prototype's fixed rendering; a
+            // program that adds keys to `g.prototype` still sees them omitted.
+            (None, Some(tag)) if name == "prototype" => function_props_body(
+                format!("Object [{tag}]"),
+                vec![format!("[Symbol(Symbol.toStringTag)]: '{tag}'")],
+                depth + 1,
+            ),
+            (None, _) => format_jsvalue_for_json(value, depth + 1),
         };
         let key = format_inspect_property_key(&name);
         parts.push(if enumerable {
@@ -446,6 +473,10 @@ fn format_function_show_hidden(
         } else {
             format!("[{key}]: {rendered}")
         });
+    }
+    if kind != "Function" {
+        // Inherited from the kind's intrinsic prototype (`addPrototypeProperties`).
+        parts.push(format!("[Symbol(Symbol.toStringTag)]: '{kind}'"));
     }
     inspect_finish_circular(addr, function_props_body(base, parts, depth))
 }
