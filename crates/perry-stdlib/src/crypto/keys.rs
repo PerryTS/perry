@@ -151,6 +151,12 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
     options_bits: f64,
     callback_bits: f64,
 ) -> f64 {
+    // `generateKeyPair(type, callback)`.
+    let (options_bits, callback_bits) = if js_is_function(options_bits) {
+        (nanbox_undefined(), options_bits)
+    } else {
+        (options_bits, callback_bits)
+    };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback_bits);
     let generated = super::sign::generate_named_key_pair(alg_ptr, options_bits);
@@ -180,15 +186,19 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
         );
         return undefined;
     }
-    let public_key =
-        js_object_get_field_by_name(pair, js_string_from_bytes(b"publicKey".as_ptr(), 9));
-    let private_key =
-        js_object_get_field_by_name(pair, js_string_from_bytes(b"privateKey".as_ptr(), 10));
+    let pair = scope.root_raw_mut_ptr(pair);
+    let member = |name: &[u8]| {
+        let name = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let value = js_object_get_field_by_name(pair.get_raw_mut_ptr(), name);
+        scope.root_nanbox_f64(f64::from_bits(value.bits()))
+    };
+    let public_key = member(b"publicKey");
+    let private_key = member(b"privateKey");
     schedule_node_style_callback3(
         callback.get_nanbox_f64(),
         null,
-        f64::from_bits(public_key.bits()),
-        f64::from_bits(private_key.bits()),
+        public_key.get_nanbox_f64(),
+        private_key.get_nanbox_f64(),
         "KEYPAIRGENREQUEST",
     );
     undefined

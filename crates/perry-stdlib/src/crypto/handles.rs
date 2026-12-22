@@ -18,7 +18,16 @@ pub struct VerifyHandle {
 
 pub struct EcdhHandle {
     pub(super) curve: super::ecdh_curve::EcdhCurve,
-    pub(super) private_key: std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>,
+    pub(super) keys: std::sync::Mutex<EcdhKeys>,
+}
+
+/// `setPublicKey` can leave a public point that is not the private key's.
+#[derive(Default)]
+pub(super) struct EcdhKeys {
+    /// A valid scalar at the curve's width.
+    pub(super) private: Option<Zeroizing<Vec<u8>>>,
+    /// An uncompressed point.
+    pub(super) public: Option<Vec<u8>>,
 }
 
 pub struct DiffieHellmanHandle {

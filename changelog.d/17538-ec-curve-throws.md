@@ -4,5 +4,14 @@
   name` for a `namedCurve` Perry does not implement (including `secp256k1`
   and the spellings OpenSSL rejects, such as `secp256r1` and `p-256`), and
   `ERR_INVALID_ARG_TYPE` for a non-string one, where they generated a P-256
-  key. `createECDH` supports `secp384r1` and `secp521r1`, and throws the same
-  error for any other name instead of returning `undefined` (#17011).
+  key. JWK encodings of a P-384 or P-521 pair were P-256 keys too; they now
+  name the requested curve, and `createPublicKey`, `createPrivateKey` and
+  `KeyObject.export` read and write those JWKs.
+- **`createECDH` and `ECDH.convertKey` support `secp384r1` and `secp521r1`.**
+  Any other name throws `ERR_CRYPTO_INVALID_CURVE` instead of returning
+  `undefined`, as `createECDH` always did when called as a value.
+  `getPrivateKey` omits leading zero bytes as Node does, and `setPrivateKey`
+  accepts a key of any length. An invalid key, point, format or encoding
+  throws Node's error instead of returning `undefined`, `setPrivateKey` and
+  `setPublicKey` return the object, `setPublicKey` takes effect, and the
+  `hybrid` format and every string encoding work (#17011).

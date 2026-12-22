@@ -1379,14 +1379,3 @@ pub(super) unsafe fn decode_dh_generator_value(value: Option<f64>, encoding: &st
         decoded
     }
 }
-
-pub(super) fn generate_p256_secret_key() -> Option<P256SecretKey> {
-    for _ in 0..128 {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).expect("OS RNG");
-        if let Ok(key) = P256SecretKey::from_slice(&bytes) {
-            return Some(key);
-        }
-    }
-    None
-}

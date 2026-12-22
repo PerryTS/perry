@@ -504,72 +504,32 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
 pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    use p256::pkcs8::{EncodePrivateKey, EncodePublicKey};
-
-    // JWK encodings of `secp384r1` / `secp521r1` are still P-256-only.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let options_handle = scope.root_nanbox_f64(options_bits);
     refuse_unencryptable_keygen(options_handle.get_nanbox_f64());
     let options = || options_handle.get_nanbox_f64().to_bits();
-    let wants_jwk = keygen_encoding_wants_jwk(options(), b"publicKeyEncoding")
-        || keygen_encoding_wants_jwk(options(), b"privateKeyEncoding");
-    let wide_curve = match keygen_named_curve(options()).asym_type() {
-        t @ (ASYM_EC_P384 | ASYM_EC_P521) if !wants_jwk => Some(t),
-        _ => None,
-    };
-    let (asym_type, p256_key, private_pem, public_pem) = if let Some(asym_type) = wide_curve {
-        let Some((private_pem, public_pem)) = generate_ec_pem_pair(asym_type) else {
-            return js_object_alloc(0, 0);
-        };
-        (asym_type, None, private_pem, public_pem)
-    } else {
-        let private_key = match generate_p256_secret_key() {
-            Some(key) => key,
-            None => return js_object_alloc(0, 0),
-        };
-        let private_pem = private_key
-            .to_pkcs8_pem(Default::default())
-            .map(|pem| pem.to_string())
-            .unwrap_or_default();
-        let public_pem = private_key
-            .public_key()
-            .to_public_key_pem(Default::default())
-            .unwrap_or_default();
-        (ASYM_EC_P256, Some(private_key), private_pem, public_pem)
-    };
-    let jwk_key = |field: &[u8]| {
-        p256_key
-            .as_ref()
-            .filter(|_| keygen_encoding_wants_jwk(options(), field))
-    };
-    let public_as_jwk = jwk_key(b"publicKeyEncoding");
-    let private_as_jwk = jwk_key(b"privateKeyEncoding");
-
+    let private_key = EcSigningKey::generate(keygen_named_curve(options()));
+    let public_key = private_key.public_key();
+    let asym_type = private_key.asym_type();
     let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
 
-    if let Some(private_key) = public_as_jwk {
-        if let Some(public_jwk) = ec_p256_public_jwk_object(&private_key.public_key()) {
-            set_object_value_field(
-                obj.get_raw_mut_ptr(),
-                b"publicKey",
-                nanbox_pointer(public_jwk),
-            );
+    if keygen_encoding_wants_jwk(options(), b"publicKeyEncoding") {
+        if let Some(jwk) = ec_public_jwk_object(&public_key) {
+            set_object_value_field(obj.get_raw_mut_ptr(), b"publicKey", nanbox_pointer(jwk));
         }
     } else {
-        let val = keygen_key_string(&public_pem, options(), KeyKind::Public, asym_type);
+        let pem = public_key.to_public_key_pem().unwrap_or_default();
+        let val = keygen_key_string(&pem, options(), KeyKind::Public, asym_type);
         set_object_value_field(obj.get_raw_mut_ptr(), b"publicKey", nanbox_str(val));
     }
 
-    if let Some(private_key) = private_as_jwk {
-        if let Some(private_jwk) = ec_p256_private_jwk_object(private_key) {
-            set_object_value_field(
-                obj.get_raw_mut_ptr(),
-                b"privateKey",
-                nanbox_pointer(private_jwk),
-            );
+    if keygen_encoding_wants_jwk(options(), b"privateKeyEncoding") {
+        if let Some(jwk) = ec_private_jwk_object(&private_key) {
+            set_object_value_field(obj.get_raw_mut_ptr(), b"privateKey", nanbox_pointer(jwk));
         }
     } else {
-        let val = keygen_key_string(&private_pem, options(), KeyKind::Private, asym_type);
+        let pem = private_key.to_private_key_pem().unwrap_or_default();
+        let val = keygen_key_string(&pem, options(), KeyKind::Private, asym_type);
         set_object_value_field(obj.get_raw_mut_ptr(), b"privateKey", nanbox_str(val));
     }
 

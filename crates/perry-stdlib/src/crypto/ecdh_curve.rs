@@ -10,6 +10,9 @@ pub enum EcdhCurve {
     P521,
 }
 
+/// The SEC1 encoding of the point at infinity.
+const INFINITY: &[u8] = &[0];
+
 macro_rules! per_curve {
     ($curve:expr, $c:ident => $body:expr) => {
         match $curve {
@@ -40,24 +43,28 @@ impl EcdhCurve {
         }
     }
 
-    /// `generateKeyPair("ec")` also takes the NIST names, case-sensitively,
-    /// and the short names in any case; `secp256r1` and `p-256` are not names
-    /// OpenSSL knows.
-    pub fn from_keygen_name(name: &str) -> Option<Self> {
+    /// The NIST names, case-sensitively: a JWK's `crv`.
+    pub fn from_nist_name(name: &str) -> Option<Self> {
         match name {
-            "P-256" => return Some(Self::P256),
-            "P-384" => return Some(Self::P384),
-            "P-521" => return Some(Self::P521),
-            _ => {}
+            "P-256" => Some(Self::P256),
+            "P-384" => Some(Self::P384),
+            "P-521" => Some(Self::P521),
+            _ => None,
         }
-        Self::from_ecdh_name(&name.to_ascii_lowercase())
     }
 
-    pub fn asym_type(self) -> u8 {
+    /// `generateKeyPair("ec")` takes the NIST names and the short names in any
+    /// case; `secp256r1` and `p-256` are not names OpenSSL knows.
+    pub fn from_keygen_name(name: &str) -> Option<Self> {
+        Self::from_nist_name(name).or_else(|| Self::from_ecdh_name(&name.to_ascii_lowercase()))
+    }
+
+    /// Bytes of a scalar, and of each coordinate of a point.
+    pub fn width(self) -> usize {
         match self {
-            Self::P256 => ASYM_EC_P256,
-            Self::P384 => ASYM_EC_P384,
-            Self::P521 => ASYM_EC_P521,
+            Self::P256 => 32,
+            Self::P384 => 48,
+            Self::P521 => 66,
         }
     }
 
@@ -67,20 +74,47 @@ impl EcdhCurve {
         ))
     }
 
-    /// The scalar re-encoded at the curve's width, or `None` when it is not a
-    /// valid private key on this curve.
+    /// The scalar at the curve's width, or `None` when it is not a valid
+    /// private key on this curve. Like OpenSSL, reads `bytes` as an integer of
+    /// any length: `getPrivateKey` omits leading zero bytes.
     pub fn checked_scalar(self, bytes: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-        per_curve!(self, c => c::SecretKey::from_slice(bytes)
-            .ok()
-            .map(|k| Zeroizing::new(k.to_bytes().to_vec())))
+        let start = bytes.iter().position(|&b| b != 0)?;
+        let digits = &bytes[start..];
+        let mut scalar = Zeroizing::new(vec![0; self.width()]);
+        let pad = scalar.len().checked_sub(digits.len())?;
+        scalar[pad..].copy_from_slice(digits);
+        per_curve!(self, c => c::SecretKey::from_slice(&scalar).is_ok()).then_some(scalar)
     }
 
-    pub fn public_point(self, scalar: &[u8], compressed: bool) -> Option<Vec<u8>> {
+    /// The uncompressed public point of `scalar`.
+    pub fn public_point(self, scalar: &[u8]) -> Option<Vec<u8>> {
         per_curve!(self, c => Some(
             c::SecretKey::from_slice(scalar)
                 .ok()?
                 .public_key()
-                .to_sec1_point(compressed)
+                .to_sec1_point(false)
+                .as_bytes()
+                .to_vec()
+        ))
+    }
+
+    /// The uncompressed form of any point encoding OpenSSL reads: compressed,
+    /// uncompressed, hybrid, or the point at infinity (a single zero byte).
+    pub fn parse_point(self, bytes: &[u8]) -> Option<Vec<u8>> {
+        if bytes == INFINITY {
+            return Some(INFINITY.to_vec());
+        }
+        let mut sec1 = bytes.to_vec();
+        if let (Some(tag @ (6 | 7)), Some(last)) = (bytes.first(), bytes.last()) {
+            if tag & 1 != last & 1 {
+                return None;
+            }
+            sec1[0] = 4;
+        }
+        per_curve!(self, c => Some(
+            c::PublicKey::from_sec1_bytes(&sec1)
+                .ok()?
+                .to_sec1_point(false)
                 .as_bytes()
                 .to_vec()
         ))
@@ -96,6 +130,34 @@ impl EcdhCurve {
     }
 }
 
+/// The encodings of a public point that `getPublicKey` and `convertKey` name.
+#[derive(Clone, Copy)]
+pub enum PointFormat {
+    Compressed,
+    Uncompressed,
+    Hybrid,
+}
+
+impl PointFormat {
+    /// Encodes the uncompressed `point`; infinity has a single encoding.
+    pub fn encode(self, point: &[u8]) -> Vec<u8> {
+        let mut out = point.to_vec();
+        if point == INFINITY {
+            return out;
+        }
+        let y_is_odd = out[out.len() - 1] & 1;
+        match self {
+            Self::Uncompressed => {}
+            Self::Compressed => {
+                out.truncate(1 + point.len() / 2);
+                out[0] = 2 | y_is_odd;
+            }
+            Self::Hybrid => out[0] = 6 | y_is_odd,
+        }
+        out
+    }
+}
+
 /// Node's `TypeError [ERR_CRYPTO_INVALID_CURVE]: Invalid EC curve name`.
 pub(super) unsafe fn throw_invalid_curve() -> ! {
     let message = "Invalid EC curve name";
@@ -108,6 +170,7 @@ pub(super) unsafe fn throw_invalid_curve() -> ! {
 /// `ERR_INVALID_ARG_TYPE`, an unsupported name `ERR_CRYPTO_INVALID_CURVE`;
 /// neither falls back to another curve.
 pub(super) unsafe fn keygen_named_curve(options_bits: u64) -> EcdhCurve {
+    perry_runtime::validators::validate_object(f64::from_bits(options_bits), "options");
     let value = object_field_value(options_bits, b"namedCurve").bits();
     let Some(name) = string_from_jsvalue(value) else {
         perry_runtime::validators::throw_invalid_arg_type(
@@ -121,7 +184,7 @@ pub(super) unsafe fn keygen_named_curve(options_bits: u64) -> EcdhCurve {
 
 #[cfg(test)]
 mod tests {
-    use super::EcdhCurve;
+    use super::{EcdhCurve, PointFormat};
 
     #[test]
     fn names_follow_openssl_spelling() {
@@ -142,23 +205,56 @@ mod tests {
     }
 
     #[test]
+    fn a_scalar_is_an_integer_of_any_length() {
+        for curve in [EcdhCurve::P256, EcdhCurve::P384, EcdhCurve::P521] {
+            let mut one = vec![0; curve.width()];
+            *one.last_mut().unwrap() = 1;
+            assert_eq!(*curve.checked_scalar(&[1]).unwrap(), one);
+            assert_eq!(
+                *curve.checked_scalar(&[&[0; 9], &one[..]].concat()).unwrap(),
+                one
+            );
+            let zeros = vec![0; curve.width()];
+            let ones = vec![0xff; curve.width()];
+            let long = vec![1; curve.width() + 1];
+            for bad in [&[][..], &zeros, &ones, &long] {
+                assert!(curve.checked_scalar(bad).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn every_point_encoding_is_read() {
+        for curve in [EcdhCurve::P256, EcdhCurve::P384, EcdhCurve::P521] {
+            let point = curve.public_point(&curve.generate_scalar()).unwrap();
+            for format in [
+                PointFormat::Compressed,
+                PointFormat::Uncompressed,
+                PointFormat::Hybrid,
+            ] {
+                assert_eq!(curve.parse_point(&format.encode(&point)).unwrap(), point);
+            }
+            let mut wrong_parity = PointFormat::Hybrid.encode(&point);
+            wrong_parity[0] ^= 1;
+            assert!(curve.parse_point(&wrong_parity).is_none());
+            assert!(curve.parse_point(&[]).is_none());
+            assert_eq!(curve.parse_point(&[0]).unwrap(), [0]);
+        }
+    }
+
+    #[test]
     fn every_curve_agrees_on_a_shared_secret() {
-        for (curve, width, point) in [
-            (EcdhCurve::P256, 32, 65),
-            (EcdhCurve::P384, 48, 97),
-            (EcdhCurve::P521, 66, 133),
-        ] {
+        for curve in [EcdhCurve::P256, EcdhCurve::P384, EcdhCurve::P521] {
             let a = curve.generate_scalar();
             let b = curve.generate_scalar();
-            assert_eq!(a.len(), width);
-            let a_pub = curve.public_point(&a, false).unwrap();
-            let b_pub = curve.public_point(&b, true).unwrap();
-            assert_eq!(a_pub.len(), point);
-            assert_eq!(b_pub.len(), 1 + width);
+            assert_eq!(a.len(), curve.width());
+            let a_pub = curve.public_point(&a).unwrap();
+            let b_pub = curve.public_point(&b).unwrap();
+            assert_eq!(a_pub.len(), 1 + 2 * curve.width());
             let ab = curve.shared_secret(&a, &b_pub).unwrap();
             let ba = curve.shared_secret(&b, &a_pub).unwrap();
             assert_eq!(*ab, *ba);
-            assert_eq!(ab.len(), width);
+            assert_eq!(ab.len(), curve.width());
             assert!(curve.shared_secret(&a, &[4, 1, 2]).is_none());
             assert_eq!(*curve.checked_scalar(&a).unwrap(), *a);
         }

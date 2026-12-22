@@ -33,13 +33,14 @@ pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_ecdh(curve_ptr: i64) -> f64 {
-    let name = String::from_utf8(bytes_from_ptr(curve_ptr)).unwrap_or_default();
+pub unsafe extern "C" fn js_crypto_create_ecdh(curve: f64) -> f64 {
+    perry_runtime::validators::validate_string(curve, "curve");
+    let name = string_from_jsvalue(curve.to_bits()).unwrap_or_default();
     let curve = EcdhCurve::from_ecdh_name(&name).unwrap_or_else(|| throw_invalid_curve());
     crate::crypto::install_at_birth();
     let handle: Handle = register_handle(EcdhHandle {
         curve,
-        private_key: std::sync::Mutex::new(None),
+        keys: Default::default(),
     });
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
@@ -112,40 +113,134 @@ pub unsafe extern "C" fn js_crypto_ecdh_convert_key(
     output_encoding_val: f64,
     format_val: f64,
 ) -> f64 {
-    let curve_ptr = arg_ptr(curve_val);
-    let curve = String::from_utf8(bytes_from_ptr(curve_ptr))
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if !matches!(curve.as_str(), "prime256v1" | "secp256r1" | "p-256") {
-        return f64::from_bits(0x7FFC_0000_0000_0001);
-    }
-
-    let input_encoding =
-        String::from_utf8(bytes_from_ptr(arg_ptr(input_encoding_val))).unwrap_or_default();
-    let output_encoding =
-        String::from_utf8(bytes_from_ptr(arg_ptr(output_encoding_val))).unwrap_or_default();
-    let format = String::from_utf8(bytes_from_ptr(arg_ptr(format_val))).unwrap_or_default();
-    let key_bytes = decode_ecdh_input(arg_ptr(key_val), &input_encoding);
-    // OpenSSL's empty-key conversion returns the empty string even when no
-    // output encoding was supplied. Keep direct and saved calls identical.
-    if key_bytes.is_empty() {
-        return perry_runtime::js_nanbox_string(js_string_from_bytes(b"".as_ptr(), 0) as i64);
-    }
-    let public = match P256PublicKey::from_sec1_bytes(&key_bytes) {
-        Ok(public) => public,
-        Err(_) => perry_runtime::fs::validate::throw_error_with_code(
-            "Failed to convert Buffer to EC_POINT",
-            "ERR_CRYPTO_OPERATION_FAILED",
-        ),
-    };
-    let compressed = format.eq_ignore_ascii_case("compressed");
-    let converted = public.to_sec1_point(compressed).as_bytes().to_vec();
-    ecdh_output(
-        &converted,
-        (!output_encoding.is_empty()).then_some(output_encoding.as_str()),
-    )
+    perry_runtime::validators::validate_string(curve_val, "curve");
+    let args = [
+        key_val,
+        curve_val,
+        input_encoding_val,
+        output_encoding_val,
+        format_val,
+    ];
+    convert_key(&args).unwrap_or_else(|error| error.throw())
 }
 
+unsafe fn convert_key(args: &[f64]) -> Result<f64, EcdhError> {
+    let key = ecdh_key_arg(args, 0, 2)?;
+    let format = ecdh_format_arg(args, 4)?;
+    // OpenSSL's empty-key conversion returns the empty string even when no
+    // output encoding was supplied. Keep direct and saved calls identical.
+    if key.is_empty() {
+        return Ok(string_value(b""));
+    }
+    let name = string_from_jsvalue(args[1].to_bits()).unwrap_or_default();
+    let curve = EcdhCurve::from_ecdh_name(&name).ok_or(EcdhError::Curve)?;
+    let point = curve.parse_point(&key).ok_or(EcdhError::Point)?;
+    ecdh_key_output(&format.encode(&point), args, 3)
+}
+
+/// What an ECDH operation throws. Returned to the entry point, so that no lock
+/// is held and no key bytes are live when it throws.
+enum EcdhError {
+    Curve,
+    Format(String),
+    Encoding(String),
+    /// The `key` argument is neither a string nor bytes.
+    KeyType(f64),
+    PrivateKey,
+    PeerKey,
+    KeyPair,
+    Point,
+    /// `ERR_CRYPTO_OPERATION_FAILED` with this message.
+    Failed(&'static str),
+}
+
+impl EcdhError {
+    unsafe fn throw(self) -> ! {
+        use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
+        let range_error = |message: &str, code: &'static str| -> ! {
+            let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+            perry_runtime::node_submodules::register_error_code_pub(msg, code);
+            perry_runtime::exception::throw_core(perry_runtime::error::CoreError::range_error(msg))
+        };
+        match self {
+            Self::Curve => throw_invalid_curve(),
+            Self::Format(name) => throw_type_error_with_code(
+                &format!("Invalid ECDH format: {name}"),
+                "ERR_CRYPTO_ECDH_INVALID_FORMAT",
+            ),
+            Self::Encoding(name) => throw_unknown_encoding(&name),
+            Self::KeyType(value) => perry_runtime::validators::throw_invalid_arg_type(
+                "key",
+                "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+                value,
+            ),
+            Self::PrivateKey => range_error(
+                "Private key is not valid for specified curve.",
+                "ERR_CRYPTO_INVALID_KEYTYPE",
+            ),
+            Self::KeyPair => range_error("Invalid key pair", "ERR_CRYPTO_INVALID_KEYPAIR"),
+            Self::PeerKey => throw_error_with_code(
+                "Public key is not valid for specified curve",
+                "ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY",
+            ),
+            Self::Point => throw_error_with_code(
+                "Failed to convert Buffer to EC_POINT",
+                "ERR_CRYPTO_OPERATION_FAILED",
+            ),
+            Self::Failed(message) => throw_error_with_code(message, "ERR_CRYPTO_OPERATION_FAILED"),
+        }
+    }
+}
+
+/// A non-empty string argument.
+unsafe fn ecdh_text_arg(args: &[f64], idx: usize) -> Option<String> {
+    string_from_jsvalue(args.get(idx)?.to_bits()).filter(|text| !text.is_empty())
+}
+
+/// The encoding argument at `idx`; `None` stands for bytes.
+unsafe fn ecdh_encoding_arg(args: &[f64], idx: usize) -> Result<Option<EncodingTag>, EcdhError> {
+    match ecdh_text_arg(args, idx) {
+        None => Ok(None),
+        Some(name) if name == "buffer" => Ok(None),
+        Some(name) => encoding_tag_from_name(&name.to_ascii_lowercase())
+            .map(Some)
+            .ok_or(EcdhError::Encoding(name)),
+    }
+}
+
+unsafe fn ecdh_format_arg(args: &[f64], idx: usize) -> Result<PointFormat, EcdhError> {
+    match ecdh_text_arg(args, idx).as_deref() {
+        None | Some("uncompressed") => Ok(PointFormat::Uncompressed),
+        Some("compressed") => Ok(PointFormat::Compressed),
+        Some("hybrid") => Ok(PointFormat::Hybrid),
+        Some(name) => Err(EcdhError::Format(name.to_string())),
+    }
+}
+
+/// The bytes of the `key` argument at `idx`, whose encoding is at `encoding`.
+unsafe fn ecdh_key_arg(
+    args: &[f64],
+    idx: usize,
+    encoding: usize,
+) -> Result<Zeroizing<Vec<u8>>, EcdhError> {
+    let value = args.get(idx).copied().unwrap_or_else(nanbox_undefined);
+    if let Some(text) = string_from_jsvalue(value.to_bits()).map(Zeroizing::new) {
+        let tag = ecdh_encoding_arg(args, encoding)?.unwrap_or(EncodingTag(0));
+        return Ok(Zeroizing::new(decode_string_bytes_with_tag(
+            text.as_bytes(),
+            tag,
+        )));
+    }
+    super::mac::buffer_source_bytes(value)
+        .map(Zeroizing::new)
+        .ok_or(EcdhError::KeyType(value))
+}
+
+unsafe fn ecdh_key_output(bytes: &[u8], args: &[f64], encoding: usize) -> Result<f64, EcdhError> {
+    Ok(signature_output(bytes, ecdh_encoding_arg(args, encoding)?))
+}
+
+/// `bytes` as a string in `encoding`, or as a Buffer without one.
 unsafe fn signature_output(bytes: &[u8], encoding: Option<EncodingTag>) -> f64 {
     match encoding {
         Some(tag) => encode_bytes_with_tag(bytes, tag),
@@ -260,90 +355,71 @@ pub unsafe fn dispatch_sign_property(handle: i64, property: &str) -> f64 {
 }
 
 pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
-    let h = match get_handle_mut::<EcdhHandle>(handle) {
-        Some(h) => h,
-        None => return f64::from_bits(0x7FFC_0000_0000_0001),
+    ecdh_call(handle, method, args).unwrap_or_else(|error| error.throw())
+}
+
+unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<f64, EcdhError> {
+    let undefined = nanbox_undefined();
+    let Some(h) = get_handle_mut::<EcdhHandle>(handle) else {
+        return Ok(undefined);
+    };
+    let curve = h.curve;
+    let mut keys = h.keys.lock().unwrap();
+    let set_private = |keys: &mut EcdhKeys, key: Zeroizing<Vec<u8>>| {
+        keys.public = curve.public_point(&key);
+        keys.private = Some(key);
     };
 
     match method {
-        "generateKeys" | "dhGenerateKeys" => {
-            let key = h.curve.generate_scalar();
-            let encoding = arg_string(args, 0);
-            let format = arg_string(args, 1);
-            let Some(public) = h
-                .curve
-                .public_point(&key, format.eq_ignore_ascii_case("compressed"))
-            else {
-                return f64::from_bits(0x7FFC_0000_0000_0001);
-            };
-            *h.private_key.lock().unwrap() = Some(key);
-            ecdh_output(&public, (!encoding.is_empty()).then_some(encoding.as_str()))
-        }
-        "getPublicKey" => {
-            let guard = h.private_key.lock().unwrap();
-            let key = match guard.as_ref() {
-                Some(key) => key,
-                None => return f64::from_bits(0x7FFC_0000_0000_0001),
-            };
-            let encoding = arg_string(args, 0);
-            let format = arg_string(args, 1);
-            let Some(public) = h
-                .curve
-                .public_point(key, format.eq_ignore_ascii_case("compressed"))
-            else {
-                return f64::from_bits(0x7FFC_0000_0000_0001);
-            };
-            ecdh_output(&public, (!encoding.is_empty()).then_some(encoding.as_str()))
+        "generateKeys" | "dhGenerateKeys" | "getPublicKey" => {
+            if method != "getPublicKey" {
+                set_private(&mut keys, curve.generate_scalar());
+            }
+            let format = ecdh_format_arg(args, 1)?;
+            let point = keys
+                .public
+                .as_deref()
+                .ok_or(EcdhError::Failed("Failed to get ECDH public key"))?;
+            ecdh_key_output(&format.encode(point), args, 0)
         }
         "getPrivateKey" | "dhGetPrivateKey" => {
-            let guard = h.private_key.lock().unwrap();
-            let key = match guard.as_ref() {
-                Some(key) => key,
-                None => return f64::from_bits(0x7FFC_0000_0000_0001),
-            };
-            let encoding = arg_string(args, 0);
+            let key = keys
+                .private
+                .as_deref()
+                .ok_or(EcdhError::Failed("Failed to get ECDH private key"))?;
             // Node returns the scalar without leading zero bytes.
             let start = key.iter().position(|&b| b != 0).unwrap_or(key.len());
-            ecdh_output(
-                &key[start..],
-                (!encoding.is_empty()).then_some(encoding.as_str()),
-            )
+            ecdh_key_output(&key[start..], args, 0)
         }
-        "setPrivateKey" if !args.is_empty() => {
-            let encoding = arg_string(args, 1);
-            let mut bytes = Zeroizing::new(arg_bytes(args, 0));
-            if encoding.eq_ignore_ascii_case("hex") {
-                let s = secret_utf8(std::mem::take(&mut *bytes)).unwrap_or_default();
-                *bytes = perry_hex::decode(&*s).unwrap_or_default();
-            }
-            match h.curve.checked_scalar(&bytes) {
-                Some(key) => {
-                    *h.private_key.lock().unwrap() = Some(key);
-                    f64::from_bits(JSValue::undefined().bits())
-                }
-                None => f64::from_bits(0x7FFC_0000_0000_0001),
-            }
+        "setPrivateKey" => {
+            let bytes = ecdh_key_arg(args, 0, 1)?;
+            let key = curve.checked_scalar(&bytes).ok_or(EcdhError::PrivateKey)?;
+            set_private(&mut keys, key);
+            Ok(perry_runtime::value::js_nanbox_pointer(handle))
         }
         // "deprecated" is the bound-method alias for setPublicKey (#1368).
-        "setPublicKey" | "deprecated" => f64::from_bits(JSValue::undefined().bits()),
-        "computeSecret" | "dhComputeSecret" if !args.is_empty() => {
-            let guard = h.private_key.lock().unwrap();
-            let key = match guard.as_ref() {
-                Some(key) => key,
-                None => return f64::from_bits(0x7FFC_0000_0000_0001),
-            };
-            let input_encoding = arg_string(args, 1);
-            let output_encoding = arg_string(args, 2);
-            let public_bytes = decode_ecdh_input(arg_ptr(args[0]), &input_encoding);
-            let Some(secret) = h.curve.shared_secret(key, &public_bytes) else {
-                return f64::from_bits(0x7FFC_0000_0000_0001);
-            };
-            ecdh_output(
-                secret.as_slice(),
-                (!output_encoding.is_empty()).then_some(output_encoding.as_str()),
-            )
+        "setPublicKey" | "deprecated" => {
+            let bytes = ecdh_key_arg(args, 0, 1)?;
+            keys.public = Some(curve.parse_point(&bytes).ok_or(EcdhError::Point)?);
+            Ok(perry_runtime::value::js_nanbox_pointer(handle))
         }
-        _ => f64::from_bits(0x7FFC_0000_0000_0001),
+        "computeSecret" | "dhComputeSecret" => {
+            let bytes = ecdh_key_arg(args, 0, 1)?;
+            if let Some(private) = keys.private.as_deref() {
+                if curve.public_point(private) != keys.public {
+                    return Err(EcdhError::KeyPair);
+                }
+            }
+            let peer = curve.parse_point(&bytes).ok_or(EcdhError::PeerKey)?;
+            // No key, or a peer at infinity.
+            let secret = keys
+                .private
+                .as_deref()
+                .and_then(|private| curve.shared_secret(private, &peer))
+                .ok_or(EcdhError::Failed("Failed to compute ECDH key"))?;
+            ecdh_key_output(&secret, args, 2)
+        }
+        _ => Ok(undefined),
     }
 }
 

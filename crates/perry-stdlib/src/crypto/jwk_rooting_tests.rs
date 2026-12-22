@@ -1,4 +1,5 @@
 use super::*;
+use crate::crypto::ec_sign::{EcPublicKey, EcSigningKey};
 
 use std::cell::RefCell;
 
@@ -104,11 +105,11 @@ fn rsa_key() -> RsaPrivateKey {
     crate::crypto::rsa_keygen::generate_rsa_key(1024, 65537).expect("RSA keygen")
 }
 
-fn p256_key() -> P256SecretKey {
-    P256SecretKey::from_slice(&[7u8; 32]).expect("a valid P-256 scalar")
+fn p256_key() -> p256::SecretKey {
+    p256::SecretKey::from_slice(&[7u8; 32]).expect("a valid P-256 scalar")
 }
 
-fn p256_members(key: &P256SecretKey) -> Vec<(&'static [u8], String)> {
+fn p256_members(key: &p256::SecretKey) -> Vec<(&'static [u8], String)> {
     let point = key.public_key().to_sec1_point(false);
     let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     vec![
@@ -150,12 +151,9 @@ fn rsa_private_jwk_members_survive_a_moving_collection() {
 
 #[test]
 fn p256_public_jwk_members_survive_a_moving_collection() {
-    let public = p256_key().public_key();
+    let public = EcPublicKey::P256(p256_key().public_key());
     let expected = p256_members(&p256_key());
-    members_survive_moving_collections(
-        move || unsafe { ec_p256_public_jwk_object(&public) },
-        expected,
-    );
+    members_survive_moving_collections(move || unsafe { ec_public_jwk_object(&public) }, expected);
 }
 
 #[test]
@@ -165,7 +163,7 @@ fn p256_private_jwk_members_survive_a_moving_collection() {
     let d = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
     expected.push((b"d", d));
     members_survive_moving_collections(
-        move || unsafe { ec_p256_private_jwk_object(&key) },
+        move || unsafe { ec_private_jwk_object(&EcSigningKey::P256(key.clone())) },
         expected,
     );
 }
