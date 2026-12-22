@@ -39,7 +39,7 @@ use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
     alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
 };
-use crate::server::server::{with_base_server, with_base_server_mut, HttpPendingRequest};
+use crate::server::server::{limits, with_base_server, with_base_server_mut, HttpPendingRequest};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -169,14 +169,15 @@ pub(crate) struct Conn {
     clock: Clock,
     active: Option<Active>,
     seq: u64,
-    /// Requests decoded on this connection, for `maxRequestsPerSocket`.
+    /// Requests that arrived while `maxRequestsPerSocket` was set.
     requests: u64,
-    /// Node's idle close: `keepAliveTimeout + keepAliveTimeoutBuffer`, in ms.
-    /// Zero means "never time out" (Node 26.5.1, measured).
+    /// The idle close the last finished response set, in ms; zero is never.
     idle_close_ms: u64,
-    /// `server.keepAliveTimeout` itself, which is what the `Keep-Alive`
-    /// response header advertises.
+    /// `server.keepAliveTimeout` as the current request arrived, which its
+    /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
+    /// `server.maxRequestsPerSocket` as the current request arrived.
+    max_requests: f64,
     /// Bytes still to decode are held while a response is in flight, so a
     /// pipelined request is not dispatched before the current one finishes.
     paused: bool,
@@ -413,23 +414,6 @@ pub(crate) fn start_http_connection(socket: f64, server: f64) {
     let link = net::server_link(server.get()).expect("HTTP connection has a net.Server transport");
     let state = scope.root_nanbox(net::state(socket.get()));
     net::own_set(state.get(), "httpServer", server.get());
-    // `keepAliveTimeout` and `keepAliveTimeoutBuffer` are the server's own
-    // properties, which the program may write after construction: each
-    // connection takes their values when it arms its idle deadline, as Node's
-    // does. A non-number keeps the last value.
-    let timeout = unsafe { perry_ffi::runtime_get(server.get(), b"keepAliveTimeout") };
-    let buffer = unsafe { perry_ffi::runtime_get(server.get(), b"keepAliveTimeoutBuffer") };
-    crate::server::server::with_base_server_mut(
-        crate::server::server::object_handle(server.get()),
-        |base| {
-            if timeout.is_finite() {
-                base.keep_alive_timeout = timeout;
-            }
-            if buffer.is_finite() {
-                base.keep_alive_timeout_buffer = buffer;
-            }
-        },
-    );
     initialize_connection(socket.get(), ServerOwner::Http(link), false);
 }
 
@@ -441,13 +425,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
     let peer_port = net::endpoint(socket.value(), true)
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
-    let (idle_close_ms, keep_alive_timeout_ms) = with_base_server(server.address(), |server| {
-        (
-            crate::server::server::idle_close_ms(server),
-            server.keep_alive_timeout,
-        )
-    })
-    .unwrap_or((0, 5_000.0));
+    limits::refresh_receipt_limits(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -470,8 +448,9 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 active: None,
                 seq: 0,
                 requests: 0,
-                idle_close_ms,
-                keep_alive_timeout_ms,
+                idle_close_ms: 0,
+                keep_alive_timeout_ms: 0.0,
+                max_requests: 0.0,
                 paused: false,
                 read_eof: false,
                 eof_deferred: false,
@@ -737,7 +716,6 @@ fn decode_step(c: &mut Conn) -> Step {
                         Step::Upgrade(building)
                     }
                     Some(building) => {
-                        c.requests += 1;
                         c.seq += 1;
                         c.paused = true;
                         let (request, message, send_continue) = finish_request(c, building);
@@ -778,7 +756,6 @@ fn dispatch_streamed(c: &mut Conn) -> Step {
     let Some(mut building) = c.building.take() else {
         return Step::Again;
     };
-    c.requests += 1;
     c.seq += 1;
     c.paused = true;
     c.feed = Some(BodyFeed {
@@ -862,12 +839,10 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                         request.route = response_route(id.value(), seq);
                         id.value()
                     }
-                    ServerOwner::Legacy(server) => alloc_http1_server_response_for_turnloop(
-                        id.value(),
-                        seq,
-                        req.get(),
-                        with_base_server(server, |s| s.max_requests_per_socket).unwrap_or(0.0),
-                    ),
+                    ServerOwner::Legacy(server) => {
+                        let max = begin_exchange(id, server);
+                        alloc_http1_server_response_for_turnloop(id.value(), seq, req.get(), max)
+                    }
                 };
                 if streamed {
                     // The socket's traced edge to the request its feed pushes to.
@@ -1062,10 +1037,7 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
             with_base_server(id, |server| !server.listening).unwrap_or(false)
         }
     };
-    let max_requests =
-        with_base_server(c.server.address(), |server| server.max_requests_per_socket)
-            .unwrap_or(0.0);
-    let over_quota = max_requests > 0.0 && c.requests as f64 >= max_requests;
+    let over_quota = c.max_requests > 0.0 && c.requests as f64 >= c.max_requests;
     let default_connection = if server_closing || over_quota {
         Some("close".to_string())
     } else {
@@ -1075,6 +1047,7 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
         version,
         default_connection.as_deref(),
         c.keep_alive_timeout_ms,
+        c.max_requests,
     );
     let keep_alive = shape
         .headers
@@ -1197,7 +1170,7 @@ pub(crate) fn send_response_notified(
 pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> Option<f64> {
     with_conn(conn_id, |c| {
         let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
-        if !listening || !owns(c, seq) {
+        if !listening || c.max_requests > 0.0 || !owns(c, seq) {
             return None;
         }
         let timeout = c.keep_alive_timeout_ms;
@@ -1438,15 +1411,49 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
         // against a decoder that never restarted.
         let reuse = reusable && c.decoder.reset().is_ok();
         Some(reuse.then(|| {
+            c.idle_close_ms = 0;
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
         }))
     });
     match decision {
-        Some(Some(Some(turn))) => decode_after(conn_id, Some(turn)),
+        Some(Some(Some(turn))) => {
+            decode_after(conn_id, Some(turn));
+            arm_idle_close(conn_id);
+        }
         Some(Some(None)) => finish_and_close(conn_id),
         _ => {}
+    }
+}
+
+/// Give the request being answered the limits its server has as it arrives,
+/// and count it against `maxRequestsPerSocket`. Returns that limit.
+pub(crate) fn begin_exchange(id: &RootedSocket, server: i64) -> f64 {
+    let (keep_alive_timeout, max_requests) = limits::request_limits(server);
+    with_conn(id, |c| {
+        c.keep_alive_timeout_ms = keep_alive_timeout;
+        c.max_requests = max_requests;
+        // node counts only HTTP/1.1 requests, and only under a limit.
+        if max_requests > 0.0 && c.active.as_ref().is_some_and(|a| a.version == 1) {
+            c.requests += 1;
+        }
+    });
+    max_requests
+}
+
+/// Close a connection that became idle after the interval its server has now.
+/// The connection is already reusable, so a throwing accessor leaves it open
+/// without a limit, as in node.
+fn arm_idle_close(id: &RootedSocket) {
+    let server = with_conn(id, |c| {
+        (matches!(c.clock, Clock::KeepAlive(_)) && !c.closing).then(|| c.server.address())
+    });
+    let Some(Some(server)) = server else { return };
+    let idle = limits::idle_limit(server);
+    if idle > 0 {
+        with_conn(id, |c| c.idle_close_ms = idle);
+        refresh_deadline(id);
     }
 }
 
@@ -1611,13 +1618,17 @@ fn end_feed(id: &RootedSocket, state: f64) {
         c.paused = false;
         let reuse = !c.read_eof && c.decoder.reset().is_ok();
         reuse.then(|| {
+            c.idle_close_ms = 0;
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
         })
     });
     match decision {
-        Some(Some(turn)) => decode_after(id, Some(turn)),
+        Some(Some(turn)) => {
+            decode_after(id, Some(turn));
+            arm_idle_close(id);
+        }
         Some(None) => finish_and_close(id),
         None => {}
     }
@@ -1944,6 +1955,12 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
+    // The program may have raised the limit since this deadline was armed.
+    if let Some(Some(server)) = with_conn(id, |c| {
+        matches!(c.clock, Clock::Receiving(_)).then(|| c.server.address())
+    }) {
+        limits::refresh_receipt_limits(server);
+    }
     match with_conn(id, |c| conn_deadline(c)) {
         // node's `socketOnError`: no 408 once the request's response has
         // started or finished; the connection is destroyed instead.

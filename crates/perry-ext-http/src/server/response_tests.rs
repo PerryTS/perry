@@ -78,7 +78,7 @@ fn header_of<'a>(shape: &'a ResponseShape, name: &str) -> Option<&'a str> {
 #[test]
 fn keep_alive_timeout_zero_keeps_the_connection_and_omits_the_header() {
     let mut shape = shape_with(Vec::new());
-    shape.apply_default_connection_headers_for(1, None, 0.0);
+    shape.apply_default_connection_headers_for(1, None, 0.0, 0.0);
     assert_eq!(header_of(&shape, "connection"), Some("keep-alive"));
     assert_eq!(
         header_of(&shape, "keep-alive"),
@@ -90,13 +90,13 @@ fn keep_alive_timeout_zero_keeps_the_connection_and_omits_the_header() {
 #[test]
 fn a_finite_keep_alive_timeout_advertises_whole_seconds() {
     let mut shape = shape_with(Vec::new());
-    shape.apply_default_connection_headers_for(1, None, 5_000.0);
+    shape.apply_default_connection_headers_for(1, None, 5_000.0, 0.0);
     assert_eq!(header_of(&shape, "connection"), Some("keep-alive"));
     assert_eq!(header_of(&shape, "keep-alive"), Some("timeout=5"));
 
     // Node floors: 300 ms reports `timeout=0` and still keeps the connection.
     let mut sub_second = shape_with(Vec::new());
-    sub_second.apply_default_connection_headers_for(1, None, 300.0);
+    sub_second.apply_default_connection_headers_for(1, None, 300.0, 0.0);
     assert_eq!(header_of(&sub_second, "connection"), Some("keep-alive"));
     assert_eq!(header_of(&sub_second, "keep-alive"), Some("timeout=0"));
 }
@@ -104,7 +104,7 @@ fn a_finite_keep_alive_timeout_advertises_whole_seconds() {
 #[test]
 fn an_explicit_close_request_still_closes_whatever_the_timeout_is() {
     let mut shape = shape_with(Vec::new());
-    shape.apply_default_connection_headers_for(1, Some("close"), 0.0);
+    shape.apply_default_connection_headers_for(1, Some("close"), 0.0, 0.0);
     assert_eq!(header_of(&shape, "connection"), Some("close"));
     assert_eq!(header_of(&shape, "keep-alive"), None);
 }
@@ -112,11 +112,11 @@ fn an_explicit_close_request_still_closes_whatever_the_timeout_is() {
 #[test]
 fn http_10_needs_an_explicit_keep_alive_request() {
     let mut implicit = shape_with(Vec::new());
-    implicit.apply_default_connection_headers_for(0, None, 5_000.0);
+    implicit.apply_default_connection_headers_for(0, None, 5_000.0, 0.0);
     assert_eq!(header_of(&implicit, "connection"), Some("close"));
 
     let mut explicit = shape_with(Vec::new());
-    explicit.apply_default_connection_headers_for(0, Some("keep-alive"), 5_000.0);
+    explicit.apply_default_connection_headers_for(0, Some("keep-alive"), 5_000.0, 0.0);
     assert_eq!(header_of(&explicit, "connection"), Some("keep-alive"));
     assert_eq!(header_of(&explicit, "keep-alive"), Some("timeout=5"));
 }
@@ -124,7 +124,7 @@ fn http_10_needs_an_explicit_keep_alive_request() {
 #[test]
 fn a_handler_set_connection_header_is_never_overridden() {
     let mut shape = shape_with(vec![("Connection".to_string(), "upgrade".to_string())]);
-    shape.apply_default_connection_headers_for(1, None, 5_000.0);
+    shape.apply_default_connection_headers_for(1, None, 5_000.0, 0.0);
     assert_eq!(header_of(&shape, "connection"), Some("upgrade"));
     assert_eq!(header_of(&shape, "keep-alive"), None);
 }
@@ -132,7 +132,7 @@ fn a_handler_set_connection_header_is_never_overridden() {
 #[test]
 fn http_2_carries_no_connection_header_at_all() {
     let mut shape = shape_with(Vec::new());
-    shape.apply_default_connection_headers_for(2, None, 5_000.0);
+    shape.apply_default_connection_headers_for(2, None, 5_000.0, 0.0);
     assert_eq!(header_of(&shape, "connection"), None);
     assert_eq!(header_of(&shape, "keep-alive"), None);
 }
@@ -209,4 +209,17 @@ fn cork_counts_on_the_message_and_buffered_chunks_count_their_framing() {
     assert_eq!(chunked_buffer_wire_len(0), 0);
     assert_eq!(chunked_buffer_wire_len(5), 10);
     assert_eq!(chunked_buffer_wire_len(16), 22);
+}
+
+#[test]
+fn a_request_limit_is_advertised_after_the_timeout() {
+    for (limit, expected) in [
+        (3.0, "timeout=5, max=3"),
+        (1.5, "timeout=5, max=1.5"),
+        (0.5, "timeout=5"),
+    ] {
+        let mut shape = shape_with(Vec::new());
+        shape.apply_default_connection_headers_for(1, None, 5_000.0, limit);
+        assert_eq!(header_of(&shape, "keep-alive"), Some(expected));
+    }
 }

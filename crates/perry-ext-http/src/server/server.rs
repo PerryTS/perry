@@ -42,11 +42,12 @@ pub(crate) use deferred_events::{
     queue_listen_error_parts, register_listen_callback, withdraw_listen_callbacks,
 };
 use deferred_events::{drain_deferred_close_for, drain_deferred_listen_for};
+pub(crate) mod limits;
 mod turnloop_listen;
 use turnloop_listen::try_listen_on_turnloop;
 pub(crate) use turnloop_listen::{
-    emit_connection, idle_close_ms, note_turnloop_request_aborted, queue_turnloop_upgrade,
-    turnloop_connection_closed,
+    emit_connection, idle_close, idle_close_ms, note_turnloop_request_aborted,
+    queue_turnloop_upgrade, turnloop_connection_closed,
 };
 
 /// Backing struct for an `http.Server` JS-side handle.

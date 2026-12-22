@@ -36,6 +36,7 @@ impl ResponseShape {
         wire_version: u8,
         req_connection: Option<&str>,
         keep_alive_timeout_ms: f64,
+        max_requests: f64,
     ) {
         if self
             .headers
@@ -77,9 +78,13 @@ impl ResponseShape {
             // timeouts servers commonly run with (Node's 5 s default, etc.), so
             // the per-response `format!` only fires for an unusual timeout. The
             // interned string equals `format!("timeout={}", secs)` exactly.
-            let value = crate::server::response_fast::keep_alive_header_value(secs)
+            let mut value = crate::server::response_fast::keep_alive_header_value(secs)
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("timeout={}", secs));
+            // node's `~~this._maxRequestsPerSocket > 0`.
+            if max_requests as i64 as i32 > 0 {
+                value.push_str(&format!(", max={max_requests}"));
+            }
             self.headers.push(("Keep-Alive".to_string(), value));
         }
     }
@@ -226,6 +231,12 @@ fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<Respon
         }
         None => birth_on_route(socket.get(), route, req.get()),
     });
+    if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        crate::server::turnloop_serve::begin_exchange(
+            &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
+            crate::server::server::object_handle(owner.get()),
+        );
+    }
     unsafe { js_node_http_response_copy_request_limit(owner.get(), response.get()) };
     response.get()
 }
