@@ -577,10 +577,10 @@ modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
 
 ```console
 $ perry compile label.js -o label --emit-types typed
---emit-types: 3 annotation(s) in 1 file(s) under typed
+--emit-types: 4 annotation(s) in 1 file(s) under typed
 $ cat typed/label.ts
-function label(k) {
-  const s: string = "item";
+function label(k: number): number {
+  const s = "item";
   let parts: string = "";
   for (let j: number = 0; j < k; j++) parts += s;
   return parts.length;
@@ -593,18 +593,19 @@ binding without a proof, one two analyses disagree on, one whose integer
 proof rests on a typed-array read coerced with ToInt32 (it may hold
 `undefined`), a local of a function
 that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
-head, a later declarator of a list, and an already-annotated binding are left
-as written. A `Ptr<Shape>` local gets its class name when the class is
+head, a later declarator of a list, an already-annotated binding, and a `const`
+whose initializer starts with a literal (TypeScript gives it the literal type,
+which a computed key such as `obj[K]` needs) are left as written. A `Ptr<Shape>` local gets its class name when the class is
 declared once, at the start of a line, in the same module, has no type
 parameters, and its name appears nowhere else in the module but after `new` or
 `instanceof` (so no type parameter, alias or local can shadow it), or the object type of its record literal (`{ x: number; s: any; }`,
 `number` only for fields whose every store is proven numeric) when the source
 literal spells out every key itself; a `{}` filled in by later stores keeps no
 annotation. CommonJS
-modules Perry wraps are skipped. The build behind `--emit-types` skips function
-inlining, which would take a call away from its callee: a signature proven
+modules Perry wraps are skipped. The build behind `--emit-types` inlines no call,
+since an inlined call no longer reaches its callee: a signature proven
 without that call would contradict the source, such as `x: number[]` on a
-function also called with a string. The compile fails, writing nothing, when a
+function also called with a string. The inliner's other passes still run. The compile fails, writing nothing, when a
 destination would replace any input source or resolves outside `DIR` through a
 symlink. The annotations are bounded by the proof rate
 `--opt-report` measures, so most bindings in dynamic code stay unannotated.

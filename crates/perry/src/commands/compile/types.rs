@@ -1603,7 +1603,7 @@ pub struct CompilationContext {
     pub debug_symbols: bool,
     /// Off under `--emit-types`: an inlined call no longer reaches its
     /// callee, so the facts the annotations come from would miss its
-    /// arguments.
+    /// arguments. The inliner's other passes still run.
     pub inline_functions: bool,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares

@@ -427,7 +427,15 @@ fn annotation_point(source: &str, offset: u32, name: &str) -> Option<usize> {
     let after = source[end..].trim_start();
     let next_ok = after.starts_with(';')
         || (after.starts_with('=') && !after.starts_with("==") && !after.starts_with("=>"));
-    next_ok.then_some(end)
+    // TypeScript gives a `const` its literal type (`"gen"`, `3`), which a
+    // computed key needs; `string` or `number` would only widen it.
+    let init = after.strip_prefix('=').unwrap_or("").trim_start();
+    let literal_const = keyword == "const"
+        && (init.starts_with(['"', '\'', '`', '-', '.'])
+            || init.starts_with(|c: char| c.is_ascii_digit())
+            || init.starts_with("true")
+            || init.starts_with("false"));
+    (next_ok && !literal_const).then_some(end)
 }
 
 #[cfg(test)]
@@ -470,7 +478,7 @@ mod tests {
 
     #[test]
     fn proven_locals_get_their_type_inline() {
-        let src = "function f() { let n = 0; const s = 'a'; let xs = [1, 2]; }";
+        let src = "function f() { let n = 0; let s = 'a'; let xs = [1, 2]; }";
         let entries = [
             selected("n", 1, Analysis::CanonicalSlot, "I32", src),
             Entry {
@@ -481,7 +489,7 @@ mod tests {
         ];
         assert_eq!(
             annotate(src, &entries).as_deref(),
-            Some("function f() { let n: number = 0; const s: string = 'a'; let xs: number[] = [1, 2]; }")
+            Some("function f() { let n: number = 0; let s: string = 'a'; let xs: number[] = [1, 2]; }")
         );
     }
 
@@ -714,6 +722,31 @@ mod tests {
         assert!(
             !out.contains("a: string") && !out.contains("t: string"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn a_const_keeps_the_literal_type_typescript_gives_it() {
+        let src = "function f(o) { const K = \"gen\"; const n = -1; let s = \"a\"; \
+                   const m = o.length; return o[K]; }";
+        let entries = [
+            Entry {
+                ts: Some("string".into()),
+                ..selected("K", 1, Analysis::CanonicalSlot, "Str", src)
+            },
+            selected("n", 2, Analysis::CanonicalSlot, "I32", src),
+            Entry {
+                ts: Some("string".into()),
+                ..selected("s", 3, Analysis::CanonicalSlot, "Str", src)
+            },
+            selected("m", 4, Analysis::CanonicalSlot, "I32", src),
+        ];
+        assert_eq!(
+            annotate(src, &entries).as_deref(),
+            Some(
+                "function f(o) { const K = \"gen\"; const n = -1; let s: string = \"a\"; \
+                 const m: number = o.length; return o[K]; }"
+            )
         );
     }
 

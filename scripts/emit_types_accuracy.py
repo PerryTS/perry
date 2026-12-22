@@ -9,10 +9,11 @@ recovered by diffing the emitted `.ts` against that JavaScript.
   original source: the annotation the author wrote there is the reference.
 * A `.js` input (dependency code) has no reference. With `--tsc`, both the
   JavaScript and the emitted `.ts` are type-checked; an error present only in
-  the emitted file is charged to an annotation on its line.
+  the emitted file is charged to an annotation on its line. It compiles where
+  it is, so Perry may leave a `node_modules/.cache/perry` beside it.
 
-    scripts/emit_types_accuracy.py tests/parity/typescript --perry target/perry-dev/perry
-    scripts/emit_types_accuracy.py node_modules/dayjs/esm --tsc node_modules/.bin/tsc
+    python3 scripts/emit_types_accuracy.py tests/parity/typescript --perry target/perry-dev/perry
+    python3 scripts/emit_types_accuracy.py node_modules/dayjs/esm --tsc node_modules/.bin/tsc
 
 `--self-test` checks the annotation reader without compiling anything.
 """
@@ -40,12 +41,25 @@ process.stdout.write(JSON.stringify(out));
 """
 
 CLOSE = {"(": ")", "[": "]", "{": "}", "<": ">"}
+# The extension `--emit-types` gives each JavaScript module it writes.
+EMITTED_SUFFIX = {".js": ".ts", ".mjs": ".mts", ".cjs": ".cts", ".jsx": ".tsx"}
+
+
+def read(path):
+    """The file as written: Node and Perry keep CRLF, so no newline translation."""
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
 
 
 def original_annotation(src, at):
     """The type annotation `src` carries at offset `at`, or None."""
     i = at
-    while i < len(src) and src[i] in "?!":
+    while i < len(src) and src[i] in "?! \t":
         i += 1
     if i >= len(src) or src[i] != ":":
         return None
@@ -71,6 +85,13 @@ def original_annotation(src, at):
             stack.append(CLOSE[c])
         i += 1
     return src[start:i].strip()
+
+
+def annotation_at_byte(original, at):
+    """`original_annotation` at UTF-8 byte `at`: type stripping keeps byte
+    offsets, not character ones (a non-ASCII type blanks to several spaces)."""
+    head = original[:at].decode("utf-8")
+    return original_annotation(original.decode("utf-8"), len(head))
 
 
 def normalize(ty):
@@ -153,13 +174,14 @@ def strip_all(ts_files):
 
 
 def compile_one(perry, timeout, src, js, work):
-    """Compile `js` and return the `.ts` the emitter wrote for it. A `.js`
-    input compiles where it is, so its relative imports resolve."""
+    """Compile `js` and return the text the emitter wrote for it (`js` itself
+    when it wrote nothing: a module without annotations). A `.js` input
+    compiles where it is, so its relative imports resolve."""
     work.mkdir(parents=True)
     entry = src.resolve()
     if src.suffix == ".ts":
         entry = work / (src.stem + ".js")
-        entry.write_text(js)
+        write(entry, js)
     types = work / "types"
     try:
         run = subprocess.run(
@@ -171,13 +193,20 @@ def compile_one(perry, timeout, src, js, work):
         )
     except subprocess.TimeoutExpired:
         return None, f"timed out after {timeout} s"
-    # A binary per input fills the disk on a corpus; only the `.ts` is read.
-    (work / "out").unlink(missing_ok=True)
+    finally:
+        # A binary per input fills the disk on a corpus; only the `.ts` is read.
+        (work / "out").unlink(missing_ok=True)
     if run.returncode != 0:
         return None, run.stderr[-400:]
-    want = (entry.parent.name, entry.stem + ".ts")
-    emitted = [t for t in types.rglob("*.ts") if (t.parent.name, t.name) == want or t.parent == types and t.name == want[1]]
-    return (emitted[0].read_text() if emitted else js), None
+    # The emitter writes each module at its project-relative path: the entry's
+    # file is the written one whose relative path ends the entry's.
+    want = entry.with_suffix(EMITTED_SUFFIX[entry.suffix]).parts
+    emitted = [
+        t for t in types.rglob("*") if t.is_file() and want[-len(t.relative_to(types).parts) :] == t.relative_to(types).parts
+    ]
+    if len(emitted) > 1:
+        raise ValueError(f"{src}: several emitted files match: {emitted}")
+    return (read(emitted[0]) if emitted else js), None
 
 
 def run_tsc(tsc, files):
@@ -227,11 +256,11 @@ def measure(args):
 
 
 def measure_in(args, tmp):
-    files = list(sources(args.paths, {".ts", ".js", ".mjs"}))
+    files = list(sources(args.paths, {".ts", *EMITTED_SUFFIX}))
     stripped = strip_all([f for f in files if f.suffix == ".ts"])
     jobs = []
     for n, f in enumerate(files):
-        js = stripped.get(str(f)) if f.suffix == ".ts" else f.read_text()
+        js = stripped.get(str(f)) if f.suffix == ".ts" else read(f)
         if js is not None:
             jobs.append((f, js, tmp / str(n)))
     tally, rows, failed = Counter(), [], []
@@ -242,11 +271,11 @@ def measure_in(args, tmp):
             if emitted is None:
                 failed.append((src, err))
                 continue
-            original = src.read_text() if src.suffix == ".ts" else None
+            original = read(src).encode() if src.suffix == ".ts" else None
             for at, text in insertions(js, emitted):
                 emitted_ty = text.lstrip(":").strip()
                 line = js.count("\n", 0, at) + 1
-                ref = original and original_annotation(original, at)
+                ref = original and annotation_at_byte(original, len(js[:at].encode()))
                 if not ref:
                     kind = "unreferenced"
                 elif normalize(ref) == normalize(emitted_ty):
@@ -256,8 +285,8 @@ def measure_in(args, tmp):
                 rows.append((kind, src, line, emitted_ty, ref))
                 tally[kind] += 1
             if args.tsc:
-                (work / "base.ts").write_text(js + "\nexport {};\n")
-                (work / "emitted.ts").write_text(emitted + "\nexport {};\n")
+                write(work / "base.ts", js + "\nexport {};\n")
+                write(work / "emitted.ts", emitted + "\nexport {};\n")
                 checked.append((src, work))
     if args.tsc and checked:
         pairs = [(w / "base.ts", w / "emitted.ts") for _, w in checked]
@@ -291,6 +320,15 @@ def self_test():
     assert original_annotation(src, src.index("y") + 1) == "Array<number>"
     assert original_annotation(src, src.index(")", src.index("y")) + 1) == "(n: number) => string"
     assert original_annotation("let b = 2", 5) is None
+    assert original_annotation("let n : number = 1", 5) == "number"
+    assert original_annotation("let n! : number;", 5) == "number"
+    # Node blanks `: "🙂"` byte for byte (spaces and a U+FEFF), so only byte
+    # offsets line up with the original.
+    orig = 'let e: "🙂" = x; let n: number = 1;'
+    stripped = "let e    \ufeff  = x; let n         = 1;"
+    at = stripped.index(" ", stripped.index("n"))
+    assert annotation_at_byte(orig.encode(), len(stripped[:at].encode())) == "number"
+    assert insertions("let a = 1\r\n", "let a: number = 1\r\n") == [(5, ": number")]
     assert normalize("{ k: string; n: number; }") == normalize("{k: string, n: number}")
     assert normalize("Array<number>") == "number[]"
     assert insertions("let a = 1", "let a: number = 1") == [(5, ": number")]
