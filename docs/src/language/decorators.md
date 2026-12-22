@@ -47,10 +47,10 @@ supports two paths:
   the constructor for a static one, so the NestJS idiom
   `Reflect.defineMetadata(key, value, target.constructor)` lands on the
   class, and `Class.constructor === Function` as in node.
-- **Compile-time-only transforms.** The bundled `@log` transform is the
-  canonical example — it rewrites a decorated method into a wrapper that
-  prints entry/exit at compile time, with zero runtime decorator
-  machinery. See `crates/perry-hir/src/decorator_log.rs` for the
+- **Compile-time-only annotations.** `@tool` and `@param` from
+  [`perry/tools`](../tools/overview.md) are read while compiling and
+  removed before the class is built, so they need no runtime decorator
+  machinery. See `crates/perry-hir/src/lower/tool_decl.rs` for the
   implementation.
 
 ## What does not work

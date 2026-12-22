@@ -1153,6 +1153,12 @@ pub(super) fn run_post_collect_preflight(
     // doesn't fail the build, since the SBOM is observational
     // metadata, not a correctness gate.
     write_audit_manifest_logging_failures(ctx, format);
+    if let Some(path) = &args.emit_intents {
+        let tools = ctx.native_modules.values().flat_map(|m| &m.tools);
+        let json = serde_json::to_string_pretty(&perry_hir::ir::tools_manifest(tools))?;
+        std::fs::write(path, json + "\n")
+            .map_err(|e| anyhow::anyhow!("--emit-intents: cannot write {}: {e}", path.display()))?;
+    }
 
     apply_geisterhand_args(args, ctx);
     validate_min_windows_version(args, ctx)?;

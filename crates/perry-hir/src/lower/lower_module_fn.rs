@@ -1685,6 +1685,7 @@ pub fn lower_module_full_with_browser_context(
 
     module.uses_fetch = ctx.uses_fetch;
     module.uses_webassembly = ctx.uses_webassembly;
+    module.tools = std::mem::take(&mut ctx.tools);
     module.extern_funcs = ctx.extern_func_types.clone();
 
     // Pre-pass (#5951): a class capture that is MUTATED and shared between the
