@@ -598,6 +598,9 @@ pub struct LoweringContext {
     /// `inside_block_scope == 0`; `const captured = i` inside a top-level for
     /// loop must still be per-iteration box, not a shared global slot.
     pub(crate) inside_block_scope: usize,
+    /// A part of a module-level loop that no block scope covers is being
+    /// lowered: the condition of a `while`, a `do` loop.
+    pub(crate) in_module_loop: bool,
     /// The names each namespace's blocks export, by qualified namespace name
     /// (`Outer.Inner`). A block reaches another block's exports as
     /// properties of the shared namespace object.

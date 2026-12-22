@@ -1935,6 +1935,15 @@ impl LoweringContext {
         self.functions.truncate(mark);
     }
 
+    /// Whether the code being lowered runs at most once: module code outside
+    /// every function, class, block and loop. `false` says nothing.
+    pub(crate) fn runs_once(&self) -> bool {
+        self.scope_depth == 0
+            && self.inside_block_scope == 0
+            && self.current_class_scope_depth.is_none()
+            && !self.in_module_loop
+    }
+
     /// Enter a nested block scope for `{ ... }`, `if`/`else`, loop body, etc.
     /// Unlike `enter_scope` (function boundaries), this is designed for
     /// block-scoped `let`/`const`: `pop_block_scope` removes inner `let`/`const`
