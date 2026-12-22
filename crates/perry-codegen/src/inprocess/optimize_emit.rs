@@ -207,6 +207,8 @@ pub(super) fn optimize_and_emit(
             super::stack_checks::apply(module);
         }
         rewrite(crate::linker::STATEPOINT_PRE_REWRITE_CLEANUP)?;
+        // Before `stamp`: a gc-leaf call records no frame.
+        super::tail_calls::apply(module);
         if let Some(frames) = frames.as_ref() {
             inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
         }

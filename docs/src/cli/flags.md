@@ -278,7 +278,7 @@ The program's static shape seed image (the precomputed key lists and records of 
 | Flag | Description |
 |---|---|
 | `-o, --output <PATH>` | Output executable, bundle, shared library, archive, or object path. |
-| `--platform node\|bun` | Select the JavaScript host global surface. `node` is the default; `bun` installs a real, stable `Bun === globalThis.Bun` namespace. |
+| `--platform node\|bun` | Select the JavaScript host global surface. `node` is the default; `bun` installs a real, stable `Bun === globalThis.Bun` namespace and, as JavaScriptCore does, makes a JS call in tail position (`return f(x)`) reuse its caller's frame, so deep tail recursion does not overflow the stack; such frames are then absent from `Error.stack`, and unbounded tail recursion loops instead of throwing `RangeError`. |
 | `--libc glibc\|musl` | Select Linux libc/linkage; `musl` upgrades the corresponding Linux target to a fully static headless build. |
 | `--app-bundle-id <ID>` | Bundle identifier required by home-screen widget targets. |
 | `--bundle-extensions <DIR>` | Discover and statically bundle native extension packages from a directory. |
