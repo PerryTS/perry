@@ -165,3 +165,177 @@ fn failed_and_keeps_a_write_in_the_right_operand() {
     let pf = facts(&join("x && (x = keep, y)"));
     assert_eq!(hit(&pf).0, names(&["N", "Q"]));
 }
+
+// ---- R-ELEM-GUARD ----
+
+fn elem(body: &str, calls: &str) -> String {
+    format!(
+        "{CLASSES}
+         function swap(a: any[]) {{ a[0] = keep; }}
+         const call = (...p: any[]) => {{ {body} }};
+         call(new N()); call(new Q()); call(); {calls}"
+    )
+}
+
+const GUARD: &str = "p.length > 1 || (p[0] && p[0].isNode === true)";
+
+#[test]
+fn rest_element_is_narrowed_in_the_false_arm() {
+    let pf = facts(&elem(&format!("return {GUARD} ? 0 : p[0].hit();"), ""));
+    let (r, prims) = hit(&pf);
+    assert_eq!(r, names(&["Q"]));
+    assert!(prims & prim::UNDEF != 0, "{prims:#x}");
+}
+
+#[test]
+fn rest_element_is_narrowed_after_an_early_exit() {
+    let pf = facts(&elem(
+        "if (p[0] && p[0].isNode === true) { return 0; } return p[0].hit();",
+        "",
+    ));
+    assert_eq!(hit(&pf).0, names(&["Q"]));
+}
+
+#[test]
+fn rest_element_guard_holds_while_the_other_arm_hands_the_array_on() {
+    let pf = facts(&elem(
+        &format!("(p as any) = {GUARD} ? swap(p) : p[0].hit(); return p;"),
+        "",
+    ));
+    assert_eq!(hit(&pf).0, names(&["Q"]));
+}
+
+const STORE: &str =
+    "if (p[0] && p[0].isNode === true) { return 0; } p[0] = keep; return p[0].hit();";
+
+#[test]
+fn a_store_into_the_rest_array_ends_the_guard() {
+    let pf = facts(&elem(STORE, ""));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn sabotage_elemguard_narrows_past_the_store() {
+    let pf = facts_with(&elem(STORE, ""), sabotage("elemguard"));
+    assert_eq!(
+        hit(&pf).0,
+        names(&["Q"]),
+        "the negative control did not bite"
+    );
+}
+
+const ESCAPE: &str = "if (p[0] && p[0].isNode === true) { return 0; } swap(p); return p[0].hit();";
+
+#[test]
+fn handing_the_rest_array_on_ends_the_guard() {
+    let pf = facts(&elem(ESCAPE, ""));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn sabotage_elemguard_narrows_past_the_escape() {
+    let pf = facts_with(&elem(ESCAPE, ""), sabotage("elemguard"));
+    assert_eq!(
+        hit(&pf).0,
+        names(&["Q"]),
+        "the negative control did not bite"
+    );
+}
+
+#[test]
+fn a_rest_array_handed_on_before_the_test_is_not_narrowed() {
+    let pf = facts(&elem(
+        "swap(p); if (p[0] && p[0].isNode === true) { return 0; } return p[0].hit();",
+        "",
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn a_closure_naming_the_rest_array_is_not_narrowed() {
+    let pf = facts(&elem(
+        "const w = () => { p[0] = keep; };
+         if (p[0] && p[0].isNode === true) { return 0; } w(); return p[0].hit();",
+        "",
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn a_loop_with_a_store_is_not_narrowed() {
+    let pf = facts(&elem(
+        "let r = 0;
+         for (let i = 0; i < 2; i++) {
+           if (!(p[0] && p[0].isNode === true)) { r = p[0].hit(); }
+           p[0] = keep;
+         }
+         return r;",
+        "",
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn a_push_on_the_rest_array_ends_the_guard() {
+    let pf = facts(&elem(
+        "if (p[0] && p[0].isNode === true) { return 0; } p.unshift(keep); return p[0].hit();",
+        "",
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn another_element_is_not_narrowed() {
+    let pf = facts(&elem(
+        "return p[0] && p[0].isNode === true ? 0 : p[1].hit();",
+        "call(new Q(), new N()); call(new Q(), new Q());",
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn an_array_parameter_is_not_narrowed() {
+    // The caller holds the array: the getter the test runs rewrites the
+    // element between the test and the arm.
+    let pf = facts(&format!(
+        "{CLASSES}
+         const shared: any[] = [];
+         class W {{ get isNode() {{ shared[0] = keep; return false; }} hit() {{ return 4; }} }}
+         shared[0] = new W();
+         const call = (p: any[]) => {{ return p[0] && p[0].isNode === true ? 0 : p[0].hit(); }};
+         call(shared);"
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "W"]));
+}
+
+#[test]
+fn the_guard_keeps_nodes_out_of_the_for_in_rewrite() {
+    // The three.js shape: without the guard every Node reaches `objs`,
+    // whose for-in stores a wrapped value under every inherited key.
+    let pf = facts(
+        "class N { isNode: boolean; constructor() { this.isNode = true; } }
+         (N.prototype as any).inv = function () { return 1; };
+         (N.prototype as any).zw = function () { return 2; };
+         const conv = (v: any) => (typeof v === \"function\" ? { wrapped: v } : v);
+         const objs = (o: any) => { for (const k in o) o[k] = conv(o[k]); return o; };
+         const arr = (a: any) => a;
+         const call = (...p: any[]) => {
+           (p as any) = p.length > 1 || (p[0] && p[0].isNode === true) ? arr(p) : objs(p[0]);
+           return p;
+         };
+         const n: any = new N();
+         call(n);
+         const o: any = call({ a: 1, f() { return 3; } });
+         console.log(n.inv(), n.zw(), Object.keys(o).join(\",\"));",
+    );
+    for key in ["inv", "zw"] {
+        let s = pf
+            .sites
+            .iter()
+            .filter(|s| s.key == key && s.is_call)
+            .last()
+            .expect("the call");
+        assert_eq!(s.targets.len(), 1, "{key}: {:?}", s.targets);
+        assert!(!s.top, "{key}");
+    }
+}
