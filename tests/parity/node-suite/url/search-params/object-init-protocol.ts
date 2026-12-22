@@ -25,6 +25,34 @@ const withOwnIterator = () => {
   return p;
 };
 
+// The order of the user code an init runs, and which iterators it closes.
+let trace: string[] = [];
+const log = (step: string) => { trace.push(step); collect(); };
+const iter = (name: string, items: any[], onReturn = () => {}) => ({
+  [Symbol.iterator]() {
+    let i = 0;
+    log(name + ".open");
+    return {
+      next() { log(name + ".next"); return i < items.length ? { done: false, value: items[i++] } : { done: true }; },
+      return() { log(name + ".return"); onReturn(); return {}; },
+    };
+  },
+});
+const str = (value: string, fails = false) => ({
+  toString() { log(value); if (fails) throw new Error("bad " + value); return value; },
+});
+const traced = (name: string, target: any) => new Proxy(target, {
+  get(t: any, key: any, receiver: any) { log(name + " " + String(key)); return Reflect.get(t, key, receiver); },
+});
+function* reusedPair(): any {
+  const pair = ["k", "1"];
+  yield pair;
+  pair[1] = "2";
+  yield pair;
+}
+const failingReturn = () => { throw new Error("return"); };
+const ownIterator = (pair: any[]) => Object.assign(pair, { [Symbol.iterator]: failingReturn });
+
 const inits: [string, () => any][] = [
   ["empty key", () => ({ "": "x", a: "" })],
   ["integer keys", () => ({ b: 1, 2: "two", 1: "one" })],
@@ -62,7 +90,22 @@ const inits: [string, () => any][] = [
   ["null", () => null],
   ["lone surrogate", () => ({ "\uD800": "a\uDC00" })],
   ["collecting pairs", () => [[text("k"), text("v")], [text("k2"), text("v2")]]],
+  ["colliding keys", () => ({ "\uD800": "a", m: "1", "\uFFFD": "b", "\uD801": "c", n: "2" })],
+  ["colliding pairs", () => [["\uD800", "a"], ["\uFFFD", "b"], ["\uD800", "c"]]],
   ["collecting record", () => ({ a: text("1"), b: text("2"), c: text("3") })],
+  ["reused pair", () => reusedPair()],
+  ["order", () => iter("o", [[str("a"), str("b")], [str("c"), str("d")]])],
+  ["bad pair", () => iter("o", [["a", "1"], null, ["b", "2"]])],
+  ["bad pair, bad return", () => iter("o", [["a"]], failingReturn)],
+  ["bad coercion", () => iter("o", [[str("a"), str("b", true)], ["c", "d"]])],
+  ["inner order", () => iter("o", [iter("i", [str("a"), str("b")]), ["c", "d"]])],
+  ["inner of three", () => iter("o", [iter("i", [str("a"), str("b"), str("c")])])],
+  ["inner empty", () => iter("o", [iter("i", [])])],
+  ["inner bad coercion", () => iter("o", [iter("i", [str("a", true), str("b")])])],
+  ["array pair with own iterator", () => [ownIterator(["a", "b"])]],
+  ["proxy pair", () => [traced("p", ["a", "b"])]],
+  ["proxy pair of three", () => [traced("p", ["a", "b", "c"])]],
+  ["throwing trap", () => new Proxy({ a: 1 }, { get(t: any, key: any) { log(String(key)); if (key === "a") throw new Error("trap"); return t[key]; } })],
 ];
 const constructors: [string, (init: any) => URLSearchParams][] = [
   ["direct", (init) => new URLSearchParams(init)],
@@ -70,11 +113,23 @@ const constructors: [string, (init: any) => URLSearchParams][] = [
 ];
 for (const [name, make] of inits) {
   for (const [how, construct] of constructors) {
+    trace = [];
     try {
       const params = construct(make());
       console.log(name, how, params.toString(), params.size);
     } catch (e: any) {
       console.log(name, how, e.name, e.code, e.message);
     }
+    if (trace.length) console.log("  " + trace.join(" | "));
   }
 }
+
+// A replaced prototype iterator still copies the list and is never called.
+const prototype: any = URLSearchParams.prototype;
+const original = prototype[Symbol.iterator];
+let calls = 0;
+prototype[Symbol.iterator] = function* () { calls++; yield ["replaced", "1"]; };
+for (const [how, construct] of constructors) {
+  console.log("replaced iterator", how, construct(new URLSearchParams("a=1")).toString(), calls);
+}
+prototype[Symbol.iterator] = original;
