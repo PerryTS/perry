@@ -282,6 +282,10 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
             )
         };
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
+    } else if args.emit_types.is_some() {
+        // `--emit-types` reads the same entries; the report itself stays unprinted.
+        unsafe { std::env::set_var("PERRY_OPT_REPORT", "1") };
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 
     // Native-stack GC root-pressure report. Like `--opt-report`, this is

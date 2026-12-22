@@ -670,7 +670,8 @@ fn never_negative_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 fn wide_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     int_lane_enabled()
         && !int_key(ctx, index)
-        && super::i32_fast_path::exact::wide_bits(ctx, index).is_some()
+        && (super::i32_fast_path::exact::wide_bits(ctx, index).is_some()
+            || super::int_or_miss::clear_key(ctx, index))
 }
 
 /// `PERRY_TA_KEY_INTEGRAL=0` keeps an integral key on the Number path (A/B).
@@ -811,6 +812,10 @@ fn lower_key(ctx: &mut FnCtx<'_>, index: &Expr, int: bool) -> Result<Lane> {
     }
     if int_key(ctx, index) {
         return Ok(Lane::Int(super::lower_expr_as_i32(ctx, index)?));
+    }
+    // R-INT-OR-MISS: a counter inside its loop, a node that is no miss.
+    if let Some(k) = super::int_or_miss::try_lower_clear_key(ctx, index)? {
+        return Ok(Lane::Wide(k));
     }
     match super::i32_fast_path::exact::try_lower_i64(ctx, index, "ta-key")? {
         Some(k) => Ok(Lane::Wide(k)),
@@ -2940,6 +2945,9 @@ pub(crate) fn try_lower_relational(
         CompareOp::Ge => ("oge", "js_rel_ge"),
         _ => return Ok(None),
     };
+    if let Some(bit) = super::int_or_miss::try_lower_relational(ctx, op, left, right)? {
+        return Ok(Some(bit));
+    }
     if let Some(bit) = super::oob_nan::try_lower_relational(ctx, pred, helper, left, right)? {
         return Ok(Some(bit));
     }
@@ -3124,5 +3132,98 @@ pub(crate) fn try_lower_read_lane(
             vec![format!("kind={kind}"), proof_note(proven).to_string()],
         );
         Ok(Some((value, nan)))
+    })
+}
+
+/// R-INT-OR-MISS: the integer kind the facts prove for every receiver value
+/// of site `element_offset` (an owner or a view; `null` / `undefined`
+/// throw). Never a BigInt kind. Facts only: the answer is the same at every
+/// program point.
+pub(crate) fn iom_site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
+    let (kind, proven) = site_proof(ctx, element_offset)?;
+    (matches!(
+        proven,
+        Proof::Owner | Proof::OwnerOrView | Proof::OwnerOrViewOrNullish
+    ) && is_int_kind(kind))
+    .then_some(kind)
+}
+
+/// R-INT-OR-MISS: `index` may name an element (no string, no symbol).
+pub(crate) fn iom_key_candidate(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    key_is_element_candidate(ctx, index)
+}
+
+/// R-INT-OR-MISS: an [`iom_site_kind`] read with a Number key as a pair
+/// `(v: i64, miss: i1)`. The admitted arm is the element, sign-extended for
+/// Int8 / Int16 / Int32 and zero-extended for Uint8 / Uint8Clamped / Uint16
+/// / Uint32 (`miss` false). The cold `[[Get]]` arm can only give
+/// `undefined` (`miss` true) or, for a key the inline test did not admit
+/// that still names an element, the element. `zero_extend` is a negative
+/// control only.
+pub(crate) fn try_lower_read_iom(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+    zero_extend: bool,
+) -> Result<Option<(String, String)>> {
+    let Some((kind, proven)) = site_proof(ctx, element_offset) else {
+        return Ok(None);
+    };
+    if iom_site_kind(ctx, element_offset).is_none() {
+        return Ok(None);
+    }
+    let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let held = held_for(ctx, object, kind, proven);
+    let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
+    with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
+        let slow = ctx.new_cold_block("tael.iom.slow");
+        let done = ctx.new_block("tael.iom.done");
+        let slow_l = ctx.block_label(slow);
+        let done_l = ctx.block_label(done);
+        let admit = Admit {
+            kind,
+            integer_index,
+            proven,
+            hoisted: hoisted.as_ref(),
+            in_range,
+            drop_bounds: false,
+            in_bounds,
+            held: held.clone(),
+        };
+        let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
+        let lane_kind = if zero_extend && matches!(kind, 0 | 2 | 4) {
+            kind + 1
+        } else {
+            kind
+        };
+        let lane = emit_int_lane(ctx.block(), &ptr, lane_kind, I64, LaneMem::Plain);
+        let fast_end = ctx.block().label.clone();
+        ctx.block().br(&done_l);
+        ctx.current_block = slow;
+        let _fallback_decision = crate::fallback_diag::decision(
+            "typed element guard declined; complete dynamic indexed semantics required",
+            "receiver brand/index/value admissibility",
+        );
+        let key = key.number(ctx);
+        let fallback = ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, boxed), (DOUBLE, &key)],
+        );
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(&fallback);
+        let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+        // Not `undefined`: an element of the kind, an exact integer.
+        let number = blk.select(I1, &undef, DOUBLE, "0.0", &fallback);
+        let wide = blk.fptosi(DOUBLE, &number, I64);
+        let slow_end = blk.label.clone();
+        blk.br(&done_l);
+        ctx.current_block = done;
+        let blk = ctx.block();
+        let value = blk.phi(I64, &[(&lane, &fast_end), (&wide, &slow_end)]);
+        let miss = blk.phi(I1, &[("false", &fast_end), (&undef, &slow_end)]);
+        Ok(Some((value, miss)))
     })
 }

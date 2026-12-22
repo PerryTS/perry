@@ -1253,6 +1253,9 @@ pub(super) fn compile_function(
             .return_shape_class(f.id)
             .is_some(),
     );
+    // A typed function's `$sig` body is its only body; any other spec entry
+    // is a clone beside the generic body.
+    crate::opt_report::mark_specialized(spec_entry.is_some_and(|p| p.signature.is_none()));
     // Lets the whole-program interval proof shows hold only int32 values.
     let facts_int32_lets = super::facts_int32_locals::lets(
         &cross_module.wpfacts,
@@ -1693,6 +1696,7 @@ pub(super) fn compile_function(
         // i32 params (empty otherwise — identical to the pre-phase behavior).
         i64_local_slots: std::collections::HashMap::new(),
         u8_lane_locals: std::collections::HashMap::new(),
+        iom: Default::default(),
         u8_lane_let: None,
         u8_miss_arm: None,
         exact_lane_locals: std::collections::HashMap::new(),
