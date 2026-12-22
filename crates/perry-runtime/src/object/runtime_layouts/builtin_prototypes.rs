@@ -234,6 +234,30 @@ const _: () = assert!(
     "`toStringTag` is well-known symbol 4"
 );
 
+/// `Symbol.unscopables` as a layout key (a well-known symbol atom).
+#[used(linker)]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
+    unsafe(link_section = "perry_atoms")
+)]
+#[linkage = "weak_odr"]
+#[unsafe(export_name = "perry_atom_well_known_unscopables")]
+static ATOM_SYMBOL_UNSCOPABLES: StaticAtom = StaticAtom {
+    hash: crate::codegen_abi::well_known_symbol_atom_hash(WELL_KNOWN_SYMBOL_UNSCOPABLES),
+    string: std::ptr::null(),
+    kind: crate::codegen_abi::ATOM_KIND_WELL_KNOWN_SYMBOL,
+    _pad: [0; 3],
+    index: WELL_KNOWN_SYMBOL_UNSCOPABLES,
+};
+wasm_atom!(ATOM_SYMBOL_UNSCOPABLES);
+const WELL_KNOWN_SYMBOL_UNSCOPABLES: u32 = 12;
+const _: () = assert!(
+    crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_UNSCOPABLES as usize].len() == 11,
+    "`unscopables` is well-known symbol 12"
+);
+
 /// A getter-only accessor (`Map.prototype.size`): not enumerable,
 /// configurable.
 const BUILTIN_GETTER: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE
@@ -328,6 +352,7 @@ runtime_layout!(ARRAY_PROTOTYPE_NAMED, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5
     BP_ATOM_AT => BUILTIN_METHOD,
     BP_ATOM_JOIN => BUILTIN_METHOD,
     BP_ATOM_CONCAT => BUILTIN_METHOD,
+    ATOM_SYMBOL_UNSCOPABLES => BUILTIN_READ_ONLY,
 ], realm = ["Array.prototype"], chain_image = ARRAY_PROTOTYPE_NAMED);
 // `%Map.prototype%` (ECMA-262 §24.1.3), in the realm's own-key order (the
 // order its population defines them). `@@iterator` is `entries` itself.
@@ -346,8 +371,8 @@ runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013
     BP_ATOM_VALUES => BUILTIN_METHOD,
     CP_ATOM_GET_OR_INSERT => BUILTIN_METHOD,
     CP_ATOM_GET_OR_INSERT_COMPUTED => BUILTIN_METHOD,
-    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
 ], realm = ["Map.prototype"], chain_image = MAP_PROTOTYPE);
 
 // `%Set.prototype%` (ECMA-262 §24.2.4 and the set-methods proposal), in the
@@ -371,8 +396,8 @@ runtime_layout!(SET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0014
     CP_ATOM_HAS => BUILTIN_METHOD,
     BP_ATOM_KEYS => BUILTIN_METHOD,
     BP_ATOM_VALUES => BUILTIN_METHOD,
-    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
 ], realm = ["Set.prototype"], chain_image = SET_PROTOTYPE);
 
 /// The fixed slot of `Symbol.iterator` in [`ARRAY_PROTOTYPE_NAMED`].
@@ -483,8 +508,8 @@ pub(crate) mod map_proto_pos {
     pub(crate) const VALUES: u32 = 10;
     pub(crate) const GET_OR_INSERT: u32 = 11;
     pub(crate) const GET_OR_INSERT_COMPUTED: u32 = 12;
-    pub(crate) const ITERATOR: u32 = 13;
-    pub(crate) const TO_STRING_TAG: u32 = 14;
+    pub(crate) const TO_STRING_TAG: u32 = 13;
+    pub(crate) const ITERATOR: u32 = 14;
 }
 
 /// R-DECL-FILL: the key positions of [`SET_PROTOTYPE`] (its key order). The
@@ -502,8 +527,8 @@ pub(crate) mod set_proto_pos {
     pub(crate) const HAS: u32 = 14;
     pub(crate) const KEYS: u32 = 15;
     pub(crate) const VALUES: u32 = 16;
-    pub(crate) const ITERATOR: u32 = 17;
-    pub(crate) const TO_STRING_TAG: u32 = 18;
+    pub(crate) const TO_STRING_TAG: u32 = 17;
+    pub(crate) const ITERATOR: u32 = 18;
 }
 
 #[cfg(test)]
@@ -535,8 +560,8 @@ mod decl_fill_positions {
             (mp::VALUES, &BP_ATOM_VALUES),
             (mp::GET_OR_INSERT, &CP_ATOM_GET_OR_INSERT),
             (mp::GET_OR_INSERT_COMPUTED, &CP_ATOM_GET_OR_INSERT_COMPUTED),
-            (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
             (mp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+            (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
         ];
         let set_rows: [(u32, &StaticAtom); 19] = [
             (sp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
@@ -556,8 +581,8 @@ mod decl_fill_positions {
             (sp::HAS, &CP_ATOM_HAS),
             (sp::KEYS, &BP_ATOM_KEYS),
             (sp::VALUES, &BP_ATOM_VALUES),
-            (sp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
             (sp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+            (sp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
         ];
         unsafe {
             assert_eq!((*m).key_count as usize, map_rows.len());
