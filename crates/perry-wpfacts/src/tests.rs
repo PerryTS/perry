@@ -419,6 +419,7 @@ mod realm_accessor_receivers;
 mod realm_chain_computed_key;
 mod realm_chain_members;
 mod realm_present;
+mod realm_proto_receiver;
 mod realmval_stream_getters;
 mod rebound_parent;
 mod receiver_slots;

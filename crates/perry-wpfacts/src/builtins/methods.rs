@@ -829,18 +829,25 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
                 }
             }
         },
-        // An intrinsic prototype the realm declares under its exact name,
-        // called as a method of its own (`getPrototypeOf(f).constructor(k)`):
-        // the member its declaration holds runs with it as `this`, as the
-        // call of the member read as a value does (`loads::exact_realm_proto`).
-        TokKind::NativeProto(..) if loads::exact_realm_proto(m, t).is_some() => {
-            if let (Some(n), TokKind::NativeProto(native, _)) =
-                (name.as_deref(), m.toks[t as usize].clone())
-            {
-                native_method(m, t, &native, t, n, call);
-            }
+        // `Function.prototype` is itself a function (ECMA-262 20.2.3).
+        TokKind::NativeProto(_, Some(BuiltinNs::Function)) => {
+            function_method(m, t, name.as_deref(), call)
         }
-        TokKind::NativeProto(..) => {}
+        // A realm prototype as the receiver of its own member
+        // (`Array.prototype.concat(xs)`, `getPrototypeOf(f).constructor(k)`):
+        // the member runs with the prototype as `this`, as an object that
+        // inherits it runs it. The chain walk starts past the receiver, so
+        // no other rule calls what the prototype itself holds. A computed or
+        // well-known-symbol key names no member here: the call runs the
+        // values its read gives.
+        TokKind::NativeProto(..) => match name {
+            Some(_) => proto_method_inner(m, t, t, key, call),
+            None => {
+                let member = m.node_l("realm prototype member");
+                loads::tok_load(m, t, key, member);
+                m.bind_via(member, call, t);
+            }
+        },
         // `Object.prototype`'s own members are its methods: called on it
         // they run with it as the receiver (the chain walk starts past it,
         // at its null prototype, and finds none of them).
