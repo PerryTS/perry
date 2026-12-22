@@ -131,7 +131,17 @@ pub fn collect_let_decls_in_stmt(stmt: &Stmt, out: &mut std::collections::HashSe
     }
 }
 
-pub fn build_default_param_stmts(params: &[Param]) -> Vec<Stmt> {
+/// The guards that apply `params`' defaults, for the head of `body`.
+///
+/// `body` gets its parameters' other statement form as well: a `var` that names
+/// a parameter declares nothing (10.2.11 FunctionDeclarationInstantiation), so
+/// its initializer is an assignment to the parameter. As a `Stmt::Let` it would
+/// be a second definition, and an analysis that reads a local's values off its
+/// `Let` would miss the argument.
+pub fn build_default_param_stmts(params: &[Param], body: &mut [Stmt]) -> Vec<Stmt> {
+    if !params.is_empty() {
+        assign_redeclared_params(params, body);
+    }
     let mut out: Vec<Stmt> = Vec::new();
     for (idx, param) in params.iter().enumerate() {
         if param.is_rest {
@@ -183,6 +193,63 @@ pub fn build_default_param_stmts(params: &[Param]) -> Vec<Stmt> {
         });
     }
     out
+}
+
+fn assign_redeclared_params(params: &[Param], stmts: &mut [Stmt]) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Let { id, init, .. } if params.iter().any(|p| p.id == *id) => {
+                *stmt = Stmt::Expr(match init.take() {
+                    Some(value) => Expr::LocalSet(*id, Box::new(value)),
+                    None => Expr::Undefined,
+                });
+            }
+            // The call gives a captured parameter its cell.
+            Stmt::PreallocateBoxes(ids) => ids.retain(|id| params.iter().all(|p| p.id != *id)),
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                assign_redeclared_params(params, then_branch);
+                if let Some(else_branch) = else_branch {
+                    assign_redeclared_params(params, else_branch);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                assign_redeclared_params(params, body)
+            }
+            Stmt::Labeled { body, .. } => {
+                assign_redeclared_params(params, std::slice::from_mut(body))
+            }
+            Stmt::For { init, body, .. } => {
+                if let Some(init) = init {
+                    assign_redeclared_params(params, std::slice::from_mut(init));
+                }
+                assign_redeclared_params(params, body);
+            }
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                assign_redeclared_params(params, body);
+                if let Some(catch) = catch {
+                    assign_redeclared_params(params, &mut catch.body);
+                }
+                if let Some(finally) = finally {
+                    assign_redeclared_params(params, finally);
+                }
+            }
+            Stmt::Switch { cases, .. } => {
+                for case in cases {
+                    assign_redeclared_params(params, &mut case.body);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn rewrite_default_param_tdz_refs(

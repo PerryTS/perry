@@ -354,11 +354,13 @@ fn function_expression_var_redeclarations_share_parameter_ids() {
     else {
         panic!("function expression retained");
     };
-    let mut declarations = Vec::new();
+    // The redeclarations are assignments to the parameters.
+    let mut writes = Vec::new();
     fn visit(stmts: &[Stmt], ids: &mut Vec<u32>) {
         for s in stmts {
             match s {
-                Stmt::Let { id, name, .. } if name == "a" || name == "b" => ids.push(*id),
+                Stmt::Let { name, .. } => assert!(name != "a" && name != "b", "{s:?}"),
+                Stmt::Expr(Expr::LocalSet(id, _)) => ids.push(*id),
                 Stmt::If {
                     then_branch,
                     else_branch,
@@ -373,7 +375,7 @@ fn function_expression_var_redeclarations_share_parameter_ids() {
             }
         }
     }
-    visit(body, &mut declarations);
-    declarations.sort_unstable();
-    assert_eq!(declarations, vec![params[0].id, params[1].id]);
+    visit(body, &mut writes);
+    writes.sort_unstable();
+    assert_eq!(writes, vec![params[0].id, params[1].id]);
 }

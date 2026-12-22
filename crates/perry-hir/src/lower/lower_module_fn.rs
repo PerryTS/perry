@@ -1062,6 +1062,9 @@ pub fn lower_module_full_with_browser_context(
                         }
                         ctx.pre_registered_module_vars.insert(name);
                         if var_decl.kind == ast::VarDeclKind::Var {
+                            // A nested `var` of the name writes this binding
+                            // even when it runs first (`var_binding`).
+                            ctx.var_hoisted_ids.insert(pre_id);
                             ctx.pre_registered_module_var_decls
                                 .insert(ident.id.sym.to_string());
                         }
@@ -1090,6 +1093,7 @@ pub fn lower_module_full_with_browser_context(
                             }
                             ctx.pre_registered_module_vars.insert(name.clone());
                             if var_decl.kind == ast::VarDeclKind::Var {
+                                ctx.var_hoisted_ids.insert(leaf_id);
                                 ctx.pre_registered_module_var_decls.insert(name);
                             }
                         }
