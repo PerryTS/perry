@@ -323,11 +323,13 @@ pub(super) fn build(
                     }
                 }
             } else if fe.source_module == target_name {
-                // Local binding — find what kind it is in target_hir.
+                // Local binding — find what kind it is in target_hir. A
+                // declaration is the export only while it `is_exported`: a
+                // written one is exported as its mutable local (a getter).
                 if let Some(func) = target_hir
                     .functions
                     .iter()
-                    .find(|f| f.name == fe.source_local)
+                    .find(|f| f.name == fe.source_local && f.is_exported)
                 {
                     perry_codegen::NamespaceEntryKind::LocalFunction {
                         wrap_symbol: namespace_local_function_wrapper_symbol(
@@ -338,7 +340,7 @@ pub(super) fn build(
                 } else if let Some(class) = target_hir
                     .classes
                     .iter()
-                    .find(|c| c.name == fe.source_local)
+                    .find(|c| c.name == fe.source_local && c.is_exported)
                 {
                     perry_codegen::NamespaceEntryKind::LocalClass { class_id: class.id }
                 } else if let Some(global) = target_hir
@@ -390,14 +392,20 @@ pub(super) fn build(
                 // singleton path; otherwise treat as a foreign var
                 // (`perry_fn_<src>__<local>()` getter).
                 if let Some(src) = source_mod {
-                    if let Some(func) = src.functions.iter().find(|f| f.name == fe.source_local) {
+                    if let Some(func) = src
+                        .functions
+                        .iter()
+                        .find(|f| f.name == fe.source_local && f.is_exported)
+                    {
                         perry_codegen::NamespaceEntryKind::ForeignFunction {
                             source_prefix: source_prefix.clone(),
                             source_local: fe.source_local.clone(),
                             param_count: func.params.len(),
                         }
-                    } else if let Some(class) =
-                        src.classes.iter().find(|c| c.name == fe.source_local)
+                    } else if let Some(class) = src
+                        .classes
+                        .iter()
+                        .find(|c| c.name == fe.source_local && c.is_exported)
                     {
                         perry_codegen::NamespaceEntryKind::LocalClass { class_id: class.id }
                     } else if let Some(func) = src

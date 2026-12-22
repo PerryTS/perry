@@ -168,6 +168,16 @@ impl LoweringContext {
         self.classes_index.get(name).map(|&idx| self.classes[idx].1)
     }
 
+    /// `name` is a module-level class or function declaration whose binding
+    /// some code assigns (13.15.2). Its value lives in a mutable module local
+    /// seeded with the declaration, and an export of the name is an export of
+    /// that binding (16.2.1.6.3 ResolveExport, 9.1.1.5.1 GetBindingValue):
+    /// importers read the local, never the declaration.
+    pub(crate) fn declaration_binding_is_written(&self, name: &str) -> bool {
+        self.assigned_bindings.module.contains(name)
+            && (self.module_class_decl_names.contains(name) || self.lookup_func(name).is_some())
+    }
+
     /// A renamed class normally resolves statically. A per-evaluation or
     /// reassigned declaration instead binds its value under the source name.
     pub(crate) fn heritage_ident_is_lexical_local(&self, name: &str) -> bool {

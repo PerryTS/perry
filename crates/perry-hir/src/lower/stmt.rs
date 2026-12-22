@@ -30,6 +30,37 @@ pub(super) fn push_class_start(
     }
 }
 
+/// A module class declaration whose binding is assigned holds its value in a
+/// mutable module local seeded with the class; every other class stays a
+/// `ClassRef` for static recognition. Returns whether the local was emitted.
+pub(super) fn push_written_class_binding(
+    ctx: &mut LoweringContext,
+    module: &mut Module,
+    binding_name: &str,
+    class: &Class,
+    ident_span: swc_common::Span,
+    byte_offset: u32,
+) -> bool {
+    if !ctx.assigned_bindings.module.contains(binding_name) {
+        return false;
+    }
+    let class_local_id = match ctx.lookup_local(binding_name) {
+        Some(id) => id,
+        None => ctx.define_local(binding_name.to_string(), Type::Any),
+    };
+    ctx.record_local_source_span(class_local_id, ident_span);
+    module.init.push(Stmt::Let {
+        lexical: false,
+        byte_offset,
+        id: class_local_id,
+        name: binding_name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::ClassRef(class.name.clone())),
+    });
+    true
+}
+
 /// Initializes a top-level class's outer binding once its static elements
 /// have run, before its decorators (#15750).
 pub(super) fn push_class_binding(
@@ -1200,23 +1231,14 @@ fn lower_stmt_inner(
                     push_class_start(ctx, module, &class, class_decl.class.span.lo.0);
                     // R9BIRTH6: the init index its evaluation starts at.
                     class.decl_stmt = (!class.is_nested).then_some(module.init.len() as u32);
-                    // Keep unwritten classes as ClassRefs for static recognition.
-                    if ctx.assigned_bindings.module.contains(&binding_name) {
-                        let class_local_id = match ctx.lookup_local(&binding_name) {
-                            Some(id) => id,
-                            None => ctx.define_local(binding_name.clone(), Type::Any),
-                        };
-                        ctx.record_local_source_span(class_local_id, class_decl.ident.span);
-                        module.init.push(Stmt::Let {
-                            lexical: false,
-                            byte_offset: stmt.span().lo.0,
-                            id: class_local_id,
-                            name: binding_name,
-                            ty: Type::Any,
-                            mutable: true,
-                            init: Some(Expr::ClassRef(class.name.clone())),
-                        });
-                    }
+                    push_written_class_binding(
+                        ctx,
+                        module,
+                        &binding_name,
+                        &class,
+                        class_decl.ident.span,
+                        stmt.span().lo.0,
+                    );
                     // Issue #711: emit dynamic parent-class registration
                     // at the source-order position of the class declaration
                     // BEFORE the static-field-init stmts. Static field
