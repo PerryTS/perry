@@ -9,6 +9,19 @@
 //! key is a canonical numeric string, so the access is TypedArrayGetElement
 //! and never reaches a property. BigInt kinds are no integer kinds here.
 //!
+//! **A key that is a pair (R-TA-KEY-MISS).** At a site the facts list in
+//! `ta_key_miss` the key may also be `undefined`: it is then the property
+//! name "undefined" (7.1.19), which no receiver and no object of its chain
+//! holds, so the read is `undefined` and runs no code. The key of such a
+//! read may be a node of this module: a missed key is the integer -1, which
+//! the read's own bounds test sends to its cold `[[Get]]` (the Number -1
+//! names no element). No test and no block is added. The proofs about the
+//! key's Numbers (in bounds, in range, a hoisted test) are off at such a
+//! read: they say nothing of a missed key. **`v` of a missed read is 0**
+//! (the cold arm), so every bound on `v` holds whether or not the bit is
+//! set. Negative controls: `iomkeymiss` (the missed key reads element 0),
+//! `iomkeybounds` (the key's proofs are kept).
+//!
 //! **The pair.** A tree over such reads is lowered as `(v: i64, miss: i1)`.
 //! The element is sign-extended for Int8 / Int16 / Int32 and zero-extended
 //! for Uint8 / Uint8Clamped / Uint16 / Uint32. `miss` is true exactly when
@@ -557,6 +570,53 @@ fn key_static(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
+/// The key of a read is a Number on every evaluation (`here`: as [`shape`]).
+fn number_key(ctx: &FnCtx<'_>, index: &Expr, here: bool) -> bool {
+    super::typed_element::iom_key_candidate(ctx, index)
+        && if here {
+            super::ta_element_read::key_is_number(ctx, index) || clear_node(ctx, index)
+        } else {
+            key_static(ctx, index)
+        }
+}
+
+/// R-TA-KEY-MISS: the key of the read at `offset` is itself a pair. The
+/// key's own [`shape`] proves it a Number or `undefined` (its element kinds
+/// are integer kinds, never BigInt), and the fact proves that a read under
+/// `undefined` finds no property "undefined" on any receiver or its chain
+/// (`typed_element::iom_key_miss`), so the read is the element or
+/// `undefined` whatever the key's bit says. A site fact: the same at every
+/// program point; the key's own shape is judged as `here` says.
+fn pair_key(ctx: &FnCtx<'_>, index: &Expr, offset: u32, here: bool) -> bool {
+    super::typed_element::iom_key_miss(ctx, offset)
+        && super::typed_element::iom_key_candidate(ctx, index)
+        && contains_own(ctx, index)
+        && shape(ctx, index, here).is_some()
+}
+
+/// The key of a [`pair_key`] read as the `i64` its bounds test compares,
+/// and its bit: a missed key is -1, which is below no length, so the read's
+/// own test sends it to the read's cold `[[Get]]`, whose Number key -1
+/// names no element and no property (TypedArrayGetElement, 10.4.5.15).
+pub(crate) fn lower_pair_key(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<(String, String)> {
+    let (v, miss) = lower(ctx, index)?;
+    note(ctx, "pairkey");
+    let key = if sabotaged("iomkeymiss") {
+        v
+    } else {
+        ctx.block().select(I1, &miss, I64, "-1", &v)
+    };
+    Ok((key, miss))
+}
+
+/// Negative control `iomkeybounds`: a [`pair_key`] read claims its key in
+/// bounds, so a missed key loads ahead of the elements; the in-bounds witness
+/// of a verify build must catch it. (No proof of the key can stand here by
+/// itself: a key that may be `undefined` has no interval.)
+pub(crate) fn pair_key_bounds_sabotaged() -> bool {
+    sabotaged("iomkeybounds")
+}
+
 /// The shape of node `e`, or `None` when `e` is no node. `here`: `e` is
 /// evaluated at the point being lowered, so what holds there may be used (a
 /// counter's clear bit, the exact leaves of R-EXACT-SUM, the key's proof).
@@ -569,12 +629,7 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
     }
     if let Some((_, index, offset)) = read_parts(e) {
         let kind = super::typed_element::iom_site_kind(ctx, offset)?;
-        let key = super::typed_element::iom_key_candidate(ctx, index)
-            && if here {
-                super::ta_element_read::key_is_number(ctx, index) || clear_node(ctx, index)
-            } else {
-                key_static(ctx, index)
-            };
+        let key = number_key(ctx, index, here) || pair_key(ctx, index, offset, here);
         return key.then_some(Shape {
             bits: kind_bits(kind),
             miss: Miss::Undef,
@@ -735,6 +790,23 @@ fn contains_local(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     }
 }
 
+/// `e` has a [`pair_key`] read among its leaves.
+fn contains_pair_key(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    if ctx.wpfacts.ta_key_miss.is_empty() {
+        return false;
+    }
+    if let Some((_, index, offset)) = read_parts(e) {
+        return !number_key(ctx, index, true) && pair_key(ctx, index, offset, true);
+    }
+    match e {
+        Expr::Binary { left, right, .. } | Expr::Logical { left, right, .. } => {
+            contains_pair_key(ctx, left) || contains_pair_key(ctx, right)
+        }
+        Expr::Unary { operand, .. } => contains_pair_key(ctx, operand),
+        _ => false,
+    }
+}
+
 /// `PERRY_IOM_VALUE_READS=0`: only a local whose every read stands in a
 /// node position takes a pair (A/B arm).
 fn value_reads() -> bool {
@@ -819,12 +891,14 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
         return Ok((n.to_string(), "false".to_owned()));
     }
     if let Some((object, index, offset)) = read_parts(e) {
+        let pair = !number_key(ctx, index, true) && pair_key(ctx, index, offset, true);
         return super::typed_element::try_lower_read_iom(
             ctx,
             object,
             index,
             offset,
             sabotaged("iomext"),
+            pair,
         )?
         .ok_or_else(|| anyhow::anyhow!("R-INT-OR-MISS: read declined after shape()"));
     }
@@ -1107,7 +1181,10 @@ fn write(
 /// update of a local with a pair, and an operator node with a leaf of this
 /// module (its JavaScript value).
 pub(crate) fn try_lower_expr(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
-    if ctx.iom.depth == 0 || ctx.iom.locals.is_empty() {
+    if ctx.iom.depth == 0
+        || !enabled()
+        || (ctx.iom.locals.is_empty() && ctx.wpfacts.ta_key_miss.is_empty())
+    {
         return Ok(None);
     }
     match e {
@@ -1168,9 +1245,11 @@ pub(crate) fn try_lower_expr(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<Str
 }
 
 fn value(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
-    // Only a tree over a local with a pair: a tree of reads alone keeps
-    // its own lowering.
-    if !contains_local(ctx, e) {
+    // Only a tree over a local with a pair, or over a read whose key is a
+    // pair: that read's own lowering makes the key a Number, tests that it
+    // is an integer and converts it back. Any other tree of reads alone
+    // keeps its own lowering.
+    if !contains_local(ctx, e) && !contains_pair_key(ctx, e) {
         return Ok(None);
     }
     let Some(s) = shape(ctx, e, true) else {

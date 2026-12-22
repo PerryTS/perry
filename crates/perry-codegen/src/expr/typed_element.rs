@@ -3164,6 +3164,69 @@ pub(crate) fn iom_site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> 
     .then_some(kind)
 }
 
+/// R-TA-KEY-MISS (wpfacts `ta_key_miss`): the key of the read at
+/// `element_offset` is a Number, a BigInt or `undefined`, and under
+/// `undefined` the read finds no property on any receiver or its chain. The
+/// fact says nothing of a BigInt: the caller's key is an integer element or
+/// a miss by its own site's kind, which is never a BigInt kind. Facts only,
+/// under the gates of [`site_proof`].
+pub(crate) fn iom_key_miss(ctx: &FnCtx<'_>, element_offset: u32) -> bool {
+    element_offset != 0
+        && !ctx.disable_buffer_fast_path
+        && !ctx.wpfacts_off
+        && !super::typed_feedback_emission_enabled()
+        && ctx.wpfacts.ta_key_miss.contains(&element_offset)
+}
+
+/// Verify build: a missed pair key is the key `undefined`; the generic
+/// `[[Get]]` under it must give `undefined` (R-TA-KEY-MISS), else exit 86.
+fn verify_key_miss(ctx: &mut FnCtx<'_>, boxed: &str, miss: &str, element_offset: u32) {
+    if !crate::verify_facts::enabled() {
+        return;
+    }
+    crate::verify_facts::covered(
+        crate::verify_facts::Fact::QuietSites,
+        || serde_json::json!({ "ta_key_miss": element_offset }),
+    );
+    crate::verify_facts::tick(ctx);
+    let ask = ctx.new_cold_block("tael.keymiss.ask");
+    let bad = ctx.new_cold_block("tael.keymiss.bad");
+    let next = ctx.new_block("tael.keymiss.ok");
+    let (ask_l, bad_l, next_l) = (
+        ctx.block_label(ask),
+        ctx.block_label(bad),
+        ctx.block_label(next),
+    );
+    ctx.block().cond_br(miss, &ask_l, &next_l);
+    ctx.current_block = ask;
+    let blk = ctx.block();
+    let key = blk.bitcast_i64_to_double(crate::nanbox::TAG_UNDEFINED_I64);
+    let got = blk.call(
+        DOUBLE,
+        "js_dyn_index_get",
+        &[(DOUBLE, boxed), (DOUBLE, &key)],
+    );
+    let bits = blk.bitcast_double_to_i64(&got);
+    let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    blk.cond_br(&undef, &next_l, &bad_l);
+    ctx.current_block = bad;
+    let site = crate::verify_facts::site_arg(
+        ctx,
+        "typed-array read under the key undefined finds a property",
+        crate::verify_facts::Fact::QuietSites,
+        &[],
+    );
+    let _ = crate::verify_facts::check(
+        ctx,
+        I32,
+        "perry_wpfacts_check_miss",
+        &[(DOUBLE, boxed)],
+        &site,
+    );
+    ctx.block().unreachable();
+    ctx.current_block = next;
+}
+
 /// R-INT-OR-MISS: `index` may name an element (no string, no symbol).
 pub(crate) fn iom_key_candidate(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     key_is_element_candidate(ctx, index)
@@ -3176,12 +3239,21 @@ pub(crate) fn iom_key_candidate(ctx: &FnCtx<'_>, index: &Expr) -> bool {
 /// `undefined` (`miss` true) or, for a key the inline test did not admit
 /// that still names an element, the element. `zero_extend` is a negative
 /// control only.
+///
+/// `pair_key` (R-TA-KEY-MISS, `int_or_miss::pair_key`): the key is a pair
+/// of that module, lowered after the object (13.3.3) as one `i64`, -1 where
+/// it missed. The bounds test compares that full-width value unsigned, so
+/// -1 takes the cold arm, whose `[[Get]]` under the Number -1 is
+/// `undefined`. Every proof about the key's Numbers is off: none of them
+/// covers the missed key, and with the test gone -1 would load ahead of the
+/// elements.
 pub(crate) fn try_lower_read_iom(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
     element_offset: u32,
     zero_extend: bool,
+    pair_key: bool,
 ) -> Result<Option<(String, String)>> {
     let Some((kind, proven)) = site_proof(ctx, element_offset) else {
         return Ok(None);
@@ -3189,11 +3261,23 @@ pub(crate) fn try_lower_read_iom(
     if iom_site_kind(ctx, element_offset).is_none() {
         return Ok(None);
     }
-    let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
-    let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let integer_index = !pair_key
+        && super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let (hoisted, in_range) = if pair_key {
+        (None, false)
+    } else {
+        hoisted_for(ctx, object, index, kind)
+    };
     let held = held_for(ctx, object, kind, proven);
-    let in_bounds = fixed_in_bounds(ctx, object, element_offset, proven);
-    with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
+    let in_bounds = if pair_key {
+        super::int_or_miss::pair_key_bounds_sabotaged()
+    } else {
+        fixed_in_bounds(ctx, object, element_offset, proven)
+    };
+    let body = |ctx: &mut FnCtx<'_>, boxed: &str, key: &Lane, key_miss: Option<&str>| {
+        if let Some(miss) = key_miss {
+            verify_key_miss(ctx, boxed, miss, element_offset);
+        }
         let slow = ctx.new_cold_block("tael.iom.slow");
         let done = ctx.new_block("tael.iom.done");
         let slow_l = ctx.block_label(slow);
@@ -3241,5 +3325,19 @@ pub(crate) fn try_lower_read_iom(
         let value = blk.phi(I64, &[(&lane, &fast_end), (&wide, &slow_end)]);
         let miss = blk.phi(I1, &[("false", &fast_end), (&undef, &slow_end)]);
         Ok(Some((value, miss)))
-    })
+    };
+    if pair_key {
+        // The key holds no reference: only the object is rooted across it.
+        crate::rooting::with_operands_rooted_across(
+            ctx,
+            &[object],
+            &[index],
+            |ctx| super::int_or_miss::lower_pair_key(ctx, index),
+            |ctx, values, (key, miss)| body(ctx, &values[0], &Lane::Wide(key), Some(&miss)),
+        )
+    } else {
+        with_receiver_and_key(ctx, object, index, |ctx, boxed, key| {
+            body(ctx, boxed, key, None)
+        })
+    }
 }
