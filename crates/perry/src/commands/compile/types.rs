@@ -13,6 +13,18 @@ use std::path::PathBuf;
 use perry_hir::{Module as HirModule, ModuleKind};
 use serde::{Deserialize, Serialize};
 
+/// Format of the `--emit-intents` manifest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum IntentsFormat {
+    /// Perry's manifest (`perry_intents`), every `@tool` field verbatim.
+    #[default]
+    Json,
+    /// Human-readable documentation, one section per tool.
+    Markdown,
+    /// An MCP `tools/list` result with a JSON Schema per tool.
+    Mcp,
+}
+
 /// JavaScript host compatibility surface exposed to compiled code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum JavaScriptPlatform {
@@ -147,6 +159,10 @@ pub struct CompileArgs {
     /// (`perry/tools`) to this path
     #[arg(long, value_name = "PATH")]
     pub emit_intents: Option<PathBuf>,
+
+    /// Format of the `--emit-intents` manifest
+    #[arg(long, value_enum, default_value_t, value_name = "FORMAT")]
+    pub intents_format: IntentsFormat,
 
     /// Don't link, just produce object file
     #[arg(long)]

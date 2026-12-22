@@ -8,6 +8,7 @@ use swc_ecma_ast as ast;
 use super::LoweringContext;
 use crate::ir::{tool_json_type, ToolDecl, ToolParam, TOOL_GENERATED_KEYS};
 use crate::lower_types::{extract_param_type_with_ctx, extract_ts_type_with_ctx};
+use crate::types::Type;
 
 const TOOLS_MODULE: &str = "perry/tools";
 
@@ -197,9 +198,12 @@ pub(crate) fn lower_tool_decl(
             Some(Value::Bool(b)) => b,
             Some(_) => bail!("{what}: `@param` `required` must be a boolean"),
         };
+        let ty = extract_param_type_with_ctx(&param.pat, Some(ctx));
         parameters.push(ToolParam {
             name: ident.id.sym.to_string(),
-            ty: tool_json_type(&extract_param_type_with_ctx(&param.pat, Some(ctx))),
+            ty: tool_json_type(&ty),
+            nullable: matches!(&ty, Type::Null)
+                || matches!(&ty, Type::Union(members) if members.contains(&Type::Null)),
             required: required && !ident.id.optional && !has_default,
             config: param_config,
         });
@@ -368,5 +372,18 @@ import { tool } from "perry/tools";
             .methods
             .iter()
             .all(|m| m.decorators.is_empty()));
+    }
+
+    #[test]
+    fn a_nullable_parameter_is_marked_for_the_mcp_schema() {
+        let module = lower_src(
+            r#"
+import { tool } from "perry/tools";
+class C { @tool({}) run(a: string | null, b: string) {} }
+"#,
+        );
+        let params = &module.tools[0].parameters;
+        assert_eq!((params[0].ty, params[0].nullable), ("string", true));
+        assert_eq!((params[1].ty, params[1].nullable), ("string", false));
     }
 }
