@@ -759,6 +759,7 @@ impl<'a> Gen<'a> {
                 end,
                 written: false,
                 in_update: false,
+                stepped: false,
                 jumps: self.jumps,
                 tries: self.tries,
                 below_length: None,

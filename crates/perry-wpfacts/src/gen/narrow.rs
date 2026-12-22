@@ -237,6 +237,24 @@
 //! reads may run after its own write). Reads in another function body
 //! (a closure walked meanwhile) are never substituted.
 //!
+//! ## The update of a `for` (rule LOOP-STEP)
+//!
+//! `for (init; test; update) body` runs test, body, update per iteration
+//! (ECMA-262 14.7.4.3 ForBodyEvaluation), and the update's operands run
+//! left to right (13.16.1 the comma operator, 13.15.2 assignment). The
+//! update is walked with the loop's narrowings: its reads see the end node
+//! (the value the test saw, or a write of the body). The update's own write
+//! of a narrowed local stays out of that end node (the next test clips it
+//! again), so the reads the update makes after the write are reads of a
+//! value no test has seen: from that write to the end of the update the
+//! narrowing is `stepped` and narrows nothing; the read sees an enclosing
+//! narrowing the write reached, else the local's own node. In `i--, j = i`
+//! the `j` holds `i - 1`, not the test's `i >= 0`; in `j = i, i--` the read
+//! runs first and keeps the test's fact. The flag is not undone by an arm
+//! of `?:`, `&&` or `||` that runs instead of the writing one: the local's
+//! node holds every value the end node does.
+//! `PERRY_FACTS_SABOTAGE=loopstep` never sets it (the negative control).
+//!
 //! ## Arms that run instead of each other
 //!
 //! The branches of an `if`, of `?:` and the cases of a `switch` that no
@@ -269,6 +287,10 @@ pub(crate) struct Narrow {
     /// The update is walked: it reads the end node, and its write (which
     /// runs after the body) reaches only the counter.
     in_update: bool,
+    /// Rule LOOP-STEP: the update being walked wrote the local; the
+    /// narrowing says nothing of the reads the update makes after it
+    /// (`narrowed_write_web`).
+    stepped: bool,
     /// `Gen::jumps` and `Gen::tries` where the narrowed code starts (for a
     /// loop, inside it): "Writes on a leaving path".
     jumps: u32,
@@ -653,6 +675,7 @@ impl<'a> Gen<'a> {
             end,
             written: false,
             in_update: false,
+            stepped: false,
             jumps: self.jumps,
             tries: self.tries,
             below_length: below,
@@ -673,6 +696,7 @@ impl<'a> Gen<'a> {
         for x in &mut self.narrow[len - n..] {
             x.in_update = on;
             x.written = on;
+            x.stepped = false;
         }
     }
 
@@ -775,7 +799,9 @@ impl<'a> Gen<'a> {
             .narrow
             .iter()
             .rev()
-            .find(|n| !n.dead && n.mi == mi && n.id == id && fs.contains(&n.f) && of(n))
+            .find(|n| {
+                !n.dead && !n.stepped && n.mi == mi && n.id == id && fs.contains(&n.f) && of(n)
+            })
             .map(|n| if n.written { n.end } else { n.start })?;
         if cur != NO_FN && self.m.node_fn[n as usize] != cur {
             self.m.captures.insert((n, cur));
@@ -805,14 +831,22 @@ impl<'a> Gen<'a> {
     pub(crate) fn narrowed_write_web(&mut self, mi: u32, id: u32, vn: NodeId, web: Option<u32>) {
         let cur = self.m.cur_fn;
         let fs = self.write_fns(cur);
+        let step = !self.loop_step_sabotage;
         let ends: Vec<NodeId> = self
             .narrow
             .iter_mut()
-            .filter(|n| n.mi == mi && n.id == id && fs.contains(&n.f) && !n.in_update)
+            .filter(|n| n.mi == mi && n.id == id && fs.contains(&n.f))
             .filter(|n| web.is_none() || n.web.is_none() || n.web == web)
-            .map(|n| {
+            .filter_map(|n| {
+                if n.in_update {
+                    // Rule LOOP-STEP (module docs): the update's write
+                    // stays out of the end node and ends the narrowing
+                    // for the rest of the update.
+                    n.stepped = step;
+                    return None;
+                }
                 n.written = true;
-                n.end
+                Some(n.end)
             })
             .collect();
         // R-END-RELAY: an end a write reaches joins and widens again. The
@@ -3573,6 +3607,7 @@ impl<'a> Gen<'a> {
                 end,
                 written: arm_writes.is_some(),
                 in_update: false,
+                stepped: false,
                 jumps: self.jumps,
                 tries: self.tries,
                 below_length: below,
@@ -4008,6 +4043,7 @@ impl<'a> Gen<'a> {
             end,
             written: false,
             in_update: false,
+            stepped: false,
             jumps: self.jumps,
             tries: self.tries,
             below_length: None,

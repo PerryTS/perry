@@ -680,6 +680,8 @@ pub struct Gen<'a> {
     pub leaving_write_sabotage: bool,
     /// `PERRY_FACTS_SABOTAGE=narrowelse`: exclusive arms (`narrow_arms_join`) keep only the last arm's writes.
     pub narrow_else_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=loopstep`: a `for` update's write of a narrowed local leaves the narrowing to the update's later reads (rule LOOP-STEP).
+    pub loop_step_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
@@ -1249,6 +1251,7 @@ impl<'a> Gen<'a> {
             compound_get: None,
             leaving_write_sabotage: false,
             narrow_else_sabotage: false,
+            loop_step_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
             bound_web_sabotage: false,

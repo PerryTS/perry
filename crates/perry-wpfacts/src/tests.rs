@@ -294,6 +294,7 @@ mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
 mod loop_condition_write;
+mod loop_step;
 mod made_root_calls;
 mod map_entry_pairs;
 mod map_identity_ops;
