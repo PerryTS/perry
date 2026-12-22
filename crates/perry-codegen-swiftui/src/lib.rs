@@ -6,7 +6,10 @@
 
 #![forbid(unsafe_code)]
 
+mod app_intents;
 mod emit;
+
+pub use app_intents::emit_app_intents;
 
 use anyhow::Result;
 use perry_hir::ir::WidgetDecl;

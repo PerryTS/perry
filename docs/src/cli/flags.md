@@ -286,7 +286,7 @@ The program's static shape seed image (the precomputed key lists and records of 
 | `--min-windows-version 7\|8\|10` | Set the Windows PE compatibility floor; ignored for non-Windows targets. |
 | `--windows-subsystem auto\|console\|windows` | Select the Windows PE subsystem instead of relying on import-based auto detection. |
 | `--emit-intents <PATH>` | Write the manifest of the program's [`@tool` methods](../tools/overview.md) to `PATH`. |
-| `--intents-format json\|markdown\|mcp` | Format of the `--emit-intents` manifest: Perry's JSON manifest (default), Markdown documentation, or an MCP `tools/list` result. |
+| `--intents-format json\|markdown\|mcp\|swift` | Format of the `--emit-intents` manifest: Perry's JSON manifest (default), Markdown documentation, an MCP `tools/list` result, or a Swift App Intents source. `swift` needs a perry built with the `backend-swiftui` feature, as the default build is. |
 | `--skip-swift-build` | For Apple widget targets, emit SwiftUI source and metadata without invoking `swiftc`. |
 | `--p12-keystore <PATH>` / `--p12-password <VALUE>` | Select HarmonyOS HAP signing material. Prefer the corresponding environment/config sources for secrets. |
 | `--harmonyos-cert <PATH>` | HarmonyOS application certificate chain. |
