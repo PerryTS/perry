@@ -154,6 +154,7 @@ pub(crate) use encode::{
 pub use encode::{
     buffer_to_array, js_buffer_length, js_buffer_print, js_buffer_to_string,
     js_buffer_to_string_range, js_value_to_string_with_encoding,
+    js_value_to_string_with_encoding_or_radix,
 };
 
 // ---- Re-exports: TC39 Uint8Array base64/hex codecs (#2901) ----
