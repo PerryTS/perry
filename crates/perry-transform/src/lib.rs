@@ -18,6 +18,7 @@ pub mod deforest;
 pub mod effects;
 mod field_forward;
 mod field_push_local_bind;
+mod guard_bind;
 pub mod finally_inline;
 pub mod generator;
 pub mod i18n;
@@ -91,6 +92,10 @@ pub fn post_inline_cleanups(module: &mut perry_hir::Module) {
     // Last: the loop spelling codegen's loop tiers match. After the unroller,
     // which must see the source's own `for` loops only.
     counted_while::run(module);
+    // After the copy folds (a guard that tests a copy of a difference is the
+    // guard of the difference only then) and after the loops have their
+    // final spelling: it adds one statement to a body's own list.
+    guard_bind::run(module);
 }
 
 mod native_function_provenance;

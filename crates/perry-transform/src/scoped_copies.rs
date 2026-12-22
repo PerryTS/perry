@@ -246,7 +246,7 @@ fn reads_in_expr(expr: &Expr, q: LocalId) -> usize {
     n
 }
 
-fn reads_in_stmts(stmts: &[Stmt], q: LocalId) -> usize {
+pub(crate) fn reads_in_stmts(stmts: &[Stmt], q: LocalId) -> usize {
     stmts.iter().map(|s| reads_in_stmt(s, q)).sum()
 }
 
@@ -325,7 +325,7 @@ fn rename_in_stmts(stmts: &mut [Stmt], q: LocalId, p: LocalId) {
     }
 }
 
-fn rename_in_stmt(stmt: &mut Stmt, q: LocalId, p: LocalId) {
+pub(crate) fn rename_in_stmt(stmt: &mut Stmt, q: LocalId, p: LocalId) {
     match stmt {
         Stmt::Let { init, .. } | Stmt::Return(init, _) => {
             if let Some(e) = init {
