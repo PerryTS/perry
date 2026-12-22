@@ -104,6 +104,29 @@ pub(crate) fn encoding_name(value: f64) -> String {
     crate::fs::validate::read_js_string_pub(value)
 }
 
+/// The encoding of a string `fill` or `Buffer.alloc` fills with.
+pub(crate) fn fill_encoding_tag(encoding: f64) -> i32 {
+    let js = JSValue::from_bits(encoding.to_bits());
+    if js.is_undefined() || js.is_null() {
+        return 0;
+    }
+    if !is_buffer_dispatch_string(encoding) {
+        // Node knows the name in a String object, then fills as utf8.
+        if crate::builtins::boxed_primitive_payload(encoding)
+            .is_some_and(|(_, name)| crate::buffer::js_buffer_is_encoding(name) != 0)
+        {
+            return 0;
+        }
+        crate::validators::throw_invalid_arg_type("encoding", "of type string", encoding);
+    }
+    if crate::buffer::js_buffer_is_encoding(encoding) == 0
+        && crate::value::js_is_truthy(encoding) != 0
+    {
+        throw_unknown_encoding(encoding);
+    }
+    crate::buffer::js_encoding_tag_from_value(encoding)
+}
+
 /// Throw `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>` with
 /// the offending encoding name spelled out, matching node's message. `value`
 /// is the rejected encoding argument (a string).
@@ -1288,20 +1311,16 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // `fill(string, [offset[, end]], encoding)`: the encoding takes the
             // place of the arguments left out before it.
             let is_string = |i: usize| args.get(i).is_some_and(is_buffer_dispatch_string);
-            let encoding = if is_string(0) {
-                [1, 2, 3].into_iter().find(|&i| is_string(i))
-            } else {
-                None
+            let no_offset = JSValue::from_bits(args.at(1).to_bits()).is_undefined();
+            let encoding = match () {
+                _ if !is_string(0) => None,
+                _ if no_offset || is_string(1) => Some(1),
+                _ if is_string(2) => Some(2),
+                _ => Some(3),
             };
-            let enc = encoding.map_or(0, |i| {
-                let name = args.at(i);
-                if crate::buffer::js_buffer_is_encoding(name) == 0
-                    && crate::value::js_is_truthy(name) != 0
-                {
-                    throw_unknown_encoding(name);
-                }
-                crate::buffer::js_encoding_tag_from_value(name)
-            });
+            let enc = encoding
+                .and_then(|i| args.get(i))
+                .map_or(0, fill_encoding_tag);
             // Node skips coercion for an explicitly empty range. With no
             // offset the binding still converts even on a zero-length buffer.
             let supplied = |i: usize| {

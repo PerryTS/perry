@@ -954,14 +954,21 @@ pub extern "C" fn js_buffer_alloc(size: i32, fill: i32) -> *mut BufferHeader {
 pub extern "C" fn js_buffer_alloc_fill_value(
     size: i32,
     fill_value: f64,
-    encoding: i32,
+    encoding: f64,
 ) -> *mut BufferHeader {
     let size = validate_buffer_alloc_size(size);
+    let encoding = if size > 0 && crate::JSValue::from_bits(fill_value.to_bits()).is_any_string() {
+        crate::object::fill_encoding_tag(encoding)
+    } else {
+        0
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let fill_value = scope.root_nanbox_f64(fill_value);
     let buf = buffer_alloc(size);
     unsafe {
         super::store::set_length(buf as usize, size);
     }
-    js_buffer_fill_value_range(buf, fill_value, 0, i32::MAX, encoding)
+    js_buffer_fill_value_range(buf, fill_value.get_nanbox_f64(), 0, i32::MAX, encoding)
 }
 
 /// Fill an existing buffer with a byte value. Returns the same buffer pointer.
