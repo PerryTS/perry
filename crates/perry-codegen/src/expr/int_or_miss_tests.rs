@@ -73,7 +73,9 @@ fn compile(stmts: Vec<Stmt>) -> String {
     let mut elision = ElisionFacts::default();
     // Sites 0 and 2 read `a` (Int16, kind 2), sites 1 and 3 read `b` (Uint8, kind 1).
     for (n, site) in SITES.iter().enumerate() {
-        elision.ta_elements.insert(*site, if n % 2 == 0 { 2 } else { 1 });
+        elision
+            .ta_elements
+            .insert(*site, if n % 2 == 0 { 2 } else { 1 });
     }
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
@@ -157,7 +159,12 @@ fn counter_loop(head_lexical_elsewhere: bool) -> Vec<Stmt> {
         stmts.push(Stmt::Expr(Expr::LocalGet(5)));
     }
     stmts.push(Stmt::For {
-        init: Some(Box::new(declare(5, "m", false, read(0, A, Expr::Integer(0))))),
+        init: Some(Box::new(declare(
+            5,
+            "m",
+            false,
+            read(0, A, Expr::Integer(0)),
+        ))),
         condition: Some(compare(
             CompareOp::Lt,
             Expr::LocalGet(5),
@@ -190,7 +197,11 @@ fn a_bounded_counter_has_its_bit_clear_in_the_body_and_the_update() {
     let f = compile(counter_loop(false));
     // The exit compare; the key of `b[m]` has its own sign test.
     assert!(count(&f, "icmp slt i64") >= 1, "{f}");
-    assert_eq!(count(&f, "load i1,"), 1, "only the exit compare reads the bit:\n{f}");
+    assert_eq!(
+        count(&f, "load i1,"),
+        1,
+        "only the exit compare reads the bit:\n{f}"
+    );
     assert!(labels(&f, "tael.iom.slow") >= 2, "{f}");
 }
 

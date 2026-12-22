@@ -174,7 +174,8 @@ fn sabotaged(rule: &str) -> bool {
 fn dump() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var_os("PERRY_IOM_DUMP").is_some() || std::env::var_os("PERRY_FACTS_DUMP").is_some()
+        std::env::var_os("PERRY_IOM_DUMP").is_some()
+            || std::env::var_os("PERRY_FACTS_DUMP").is_some()
     })
 }
 
@@ -266,9 +267,7 @@ impl Walk {
                     Some(u @ Expr::Update { id, op, .. }) => {
                         let upd = Upd {
                             expr: u as *const Expr as usize,
-                            cond: condition
-                                .as_ref()
-                                .map_or(0, |c| c as *const Expr as usize),
+                            cond: condition.as_ref().map_or(0, |c| c as *const Expr as usize),
                             body: if body.is_empty() {
                                 0
                             } else {
@@ -330,7 +329,9 @@ impl Walk {
                 }
             }
             Expr::LocalSet(id, value) => {
-                self.of(*id).writes.push(value.as_ref() as *const Expr as usize);
+                self.of(*id)
+                    .writes
+                    .push(value.as_ref() as *const Expr as usize);
                 self.expr(value, true);
             }
             Expr::Update { id, op, .. } => {
@@ -496,7 +497,9 @@ fn literal(e: &Expr) -> Option<i64> {
     match e {
         Expr::Integer(n) if n.unsigned_abs() < (1u64 << 53) => Some(*n),
         Expr::Number(f)
-            if f.fract() == 0.0 && f.abs() < 9007199254740992.0 && !(*f == 0.0 && f.is_sign_negative()) =>
+            if f.fract() == 0.0
+                && f.abs() < 9007199254740992.0
+                && !(*f == 0.0 && f.is_sign_negative()) =>
         {
             Some(*f as i64)
         }
@@ -986,7 +989,14 @@ fn derive(ctx: &mut FnCtx<'_>, raw: &str) -> (String, String) {
 
 /// Store the pair, then `js` into the binding's own slot by its own
 /// assignment. Returns the assignment's value.
-fn write(ctx: &mut FnCtx<'_>, id: u32, local: &IomLocal, v: &str, miss: &str, js: &str) -> Result<String> {
+fn write(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    local: &IomLocal,
+    v: &str,
+    miss: &str,
+    js: &str,
+) -> Result<String> {
     ctx.block().store(I64, v, &local.v);
     ctx.block().store(I1, miss, &local.miss);
     let slot = ctx.func.alloca_entry(DOUBLE);
@@ -994,10 +1004,7 @@ fn write(ctx: &mut FnCtx<'_>, id: u32, local: &IomLocal, v: &str, miss: &str, js
     let carrier = carrier_id(ctx);
     ctx.locals.insert(carrier, slot);
     ctx.iom.raw_write = true;
-    let stored = super::lower_expr(
-        ctx,
-        &Expr::LocalSet(id, Box::new(Expr::LocalGet(carrier))),
-    );
+    let stored = super::lower_expr(ctx, &Expr::LocalSet(id, Box::new(Expr::LocalGet(carrier))));
     ctx.iom.raw_write = false;
     ctx.locals.remove(&carrier);
     stored
@@ -1149,7 +1156,12 @@ pub(crate) fn lower_let(
         return refuse(ctx, name, id, "initializer is no node");
     };
     if first.miss == Miss::Mixed {
-        return refuse(ctx, name, id, "copies a local written as undefined and as NaN");
+        return refuse(
+            ctx,
+            name,
+            id,
+            "copies a local written as undefined and as NaN",
+        );
     }
     let (mut bits, mut kind) = (first.bits, first.miss);
     for w in &info.writes {
@@ -1157,10 +1169,20 @@ pub(crate) fn lower_let(
         // being lowered, which outlives its own lowering (`list_enter`).
         let value = unsafe { &*(*w as *const Expr) };
         let Some(s) = shape(ctx, value, false) else {
-            return refuse(ctx, name, id, "a write is no node (or names itself: no trip-count bound)");
+            return refuse(
+                ctx,
+                name,
+                id,
+                "a write is no node (or names itself: no trip-count bound)",
+            );
         };
         if s.miss == Miss::Mixed {
-            return refuse(ctx, name, id, "copies a local written as undefined and as NaN");
+            return refuse(
+                ctx,
+                name,
+                id,
+                "copies a local written as undefined and as NaN",
+            );
         }
         bits = bits.max(s.bits);
         kind = join(kind, s.miss);
@@ -1203,7 +1225,12 @@ pub(crate) fn lower_let(
         return refuse(ctx, name, id, "magnitude may pass 2^53");
     }
     if kind == Miss::Mixed && info.other_reads {
-        return refuse(ctx, name, id, "written as undefined and as NaN, and read as a value");
+        return refuse(
+            ctx,
+            name,
+            id,
+            "written as undefined and as NaN, and read as a value",
+        );
     }
     let (v, miss) = lower(ctx, init)?;
     let js = to_value(ctx.block(), &v, &miss, first.miss);
