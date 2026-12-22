@@ -346,7 +346,6 @@ js_arraylike_with	f64	f64,f64,f64
 js_assert_assert_ctor	f64	f64
 js_assert_assertion_error_ctor	f64	f64
 js_assert_deep_equal	f64	f64,f64,f64
-js_assert_deep_equal_skip_prototype	f64	f64,f64,f64
 js_assert_deep_strict_equal	f64	f64,f64,f64
 js_assert_deep_strict_equal_skip_prototype	f64	f64,f64,f64
 js_assert_does_not_match	f64	f64,f64,f64
@@ -357,7 +356,6 @@ js_assert_fail	f64	f64
 js_assert_if_error	f64	f64
 js_assert_match	f64	f64,f64,f64
 js_assert_not_deep_equal	f64	f64,f64,f64
-js_assert_not_deep_equal_skip_prototype	f64	f64,f64,f64
 js_assert_not_deep_strict_equal	f64	f64,f64,f64
 js_assert_not_deep_strict_equal_skip_prototype	f64	f64,f64,f64
 js_assert_not_equal	f64	f64,f64,f64
