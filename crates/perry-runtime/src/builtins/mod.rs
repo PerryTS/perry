@@ -123,7 +123,7 @@ mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
 pub(crate) use formatting::install_json_format;
-pub(crate) use formatting::scan_inspect_runs_mut;
+pub(crate) use formatting::{retire_inspect_runs, scan_inspect_runs_mut};
 pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
 mod globals;
 mod numbers;

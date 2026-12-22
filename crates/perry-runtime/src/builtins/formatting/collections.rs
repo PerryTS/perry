@@ -70,7 +70,9 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
     // by `used` and skip the holes, exactly as the Map iterator object does.
     //
     // A member's inspect hook can move the Map or change it: the bound and the
-    // entry are read through the root at each step.
+    // entry are read through the root at each step. As in Node, at most the
+    // `size` members it began with are shown, or a hook that adds one on each
+    // call would never end the walk.
     let scope = crate::gc::RuntimeHandleScope::new();
     let map = scope.root_raw_const_ptr(map);
     let entry_at = |i: usize| {
@@ -83,7 +85,9 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
     };
     let mut parts: Vec<String> = Vec::with_capacity(size);
     let mut i = 0;
-    while let Some((key, value)) = entry_at(i) {
+    while parts.len() < size
+        && let Some((key, value)) = entry_at(i)
+    {
         i += 1;
         if key.to_bits() == crate::map::MAP_HOLE_KEY_BITS {
             continue;
@@ -114,7 +118,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
     }
     // #9415: same tombstone bound as `format_map` above — `new Set([1,2,3])`
     // after `delete 1` printed `Set(2) { NaN, 2 }`, both rendering the hole and
-    // never reaching the live `3`. Read through the root, as `format_map` does.
+    // never reaching the live `3`. Read and bounded as in `format_map`.
     let scope = crate::gc::RuntimeHandleScope::new();
     let set = scope.root_raw_const_ptr(set);
     let value_at = |i: usize| {
@@ -124,7 +128,9 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
     };
     let mut parts: Vec<String> = Vec::with_capacity(size);
     let mut i = 0;
-    while let Some(value) = value_at(i) {
+    while parts.len() < size
+        && let Some(value) = value_at(i)
+    {
         i += 1;
         if value.to_bits() == crate::set::SET_HOLE_VALUE_BITS {
             continue;
