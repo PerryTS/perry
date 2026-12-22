@@ -202,8 +202,10 @@ A program with tools built as an app bundle, a `perry/ui` app on macOS or any
 app: `swiftc` builds them into the executable and `appintentsmetadataprocessor`
 writes the `Metadata.appintents` the system reads to list them into the
 bundle's resources, before the bundle is signed. Both come from Xcode. A tool
-the rules below reject, which fails `--emit-intents`, leaves the app without
-intents and prints a warning.
+the rules below reject, which fails `--intents-format swift` (the JSON format
+accepts it), leaves the app without intents and prints a warning. An app built
+on a host other than macOS, or linked as a library through
+`PERRY_EXTRA_LINK_ARGS`, gets no intents.
 
 `--intents-format swift` writes the same Swift source, one `AppIntent` per
 tool (iOS 16, macOS 13), for an app Perry does not bundle. Add it to the app

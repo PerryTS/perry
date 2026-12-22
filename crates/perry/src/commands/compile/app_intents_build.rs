@@ -23,8 +23,8 @@ pub(super) struct Platform {
     deployment: &'static str,
 }
 
-/// The App Intents platform of an app built for `target`. macOS needs a
-/// macOS host, where `swiftc` and the SDK are.
+/// The App Intents platform of an app built for `target`. It needs a macOS
+/// host, where `swiftc` and the SDKs are.
 pub(super) fn platform(target: Option<&str>) -> Option<Platform> {
     let ios = |sdk, triple: &str| Platform {
         sdk,
@@ -32,10 +32,13 @@ pub(super) fn platform(target: Option<&str>) -> Option<Platform> {
         family: "iOS",
         deployment: "17.0",
     };
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
     match target {
         Some("ios") => Some(ios("iphoneos", "arm64-apple-ios17.0")),
         Some("ios-simulator") => Some(ios("iphonesimulator", "arm64-apple-ios17.0-simulator")),
-        None | Some("macos") if cfg!(target_os = "macos") => Some(Platform {
+        None | Some("macos") => Some(Platform {
             sdk: "macosx",
             triple: format!(
                 "{}-apple-macos13.0",
@@ -62,10 +65,17 @@ pub(super) fn source_for_app(
 ) -> Option<String> {
     let ios = matches!(target, Some("ios" | "ios-simulator"));
     let macos_app = ctx.needs_ui && matches!(target, None | Some("macos"));
-    if !ctx.declares_tools || output_type != "executable" || !(ios || macos_app) {
+    if !ctx.declares_tools
+        || output_type != "executable"
+        || !(ios || macos_app)
+        || super::link::extra_link_args_link_a_library()
+    {
         return None;
     }
-    platform(target)?;
+    if platform(target).is_none() {
+        eprintln!("warning: the app has no App Intents: they build only on a macOS host");
+        return None;
+    }
     #[cfg(feature = "backend-swiftui")]
     let source =
         perry_codegen_swiftui::emit_app_intents(ctx.native_modules.values().flat_map(|m| &m.tools))
@@ -103,11 +113,15 @@ fn toolchain_dir(swiftc: &str) -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("no toolchain above {swiftc}"))
 }
 
-/// Where the intents' source, object and constant values live. Absolute,
+/// Where the intents' source, object and constant values live, one per
+/// process so concurrent builds of a project do not share them. Absolute,
 /// because the constant values name the source and the metadata processor
 /// matches that name against its source list.
 fn work_dir(ctx: &CompilationContext) -> Result<PathBuf> {
-    let dir = ctx.cache_dir.join("app-intents");
+    let dir = ctx
+        .cache_dir
+        .join("app-intents")
+        .join(std::process::id().to_string());
     std::fs::create_dir_all(&dir)?;
     Ok(dir.canonicalize()?)
 }
@@ -159,15 +173,20 @@ pub(super) fn link_inputs(ctx: &CompilationContext, platform: &Platform) -> Resu
     ])
 }
 
-/// Writes `Metadata.appintents` into `resources` from the linked `binary`.
+/// Writes `Metadata.appintents` into `resources` from the linked `binary`,
+/// or removes one an earlier build left there when this build has no intents.
 pub(super) fn extract_metadata(
     ctx: &CompilationContext,
     platform: &Platform,
     binary: &Path,
     resources: &Path,
 ) -> Result<()> {
+    let metadata = resources.join("Metadata.appintents");
     if ctx.app_intents_swift.is_none() {
-        return Ok(());
+        return match std::fs::remove_dir_all(&metadata) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        };
     }
     let dir = work_dir(ctx)?;
     let sources = dir.join("sources.txt");
@@ -220,7 +239,6 @@ pub(super) fn extract_metadata(
         ])
         .output()
         .context("run appintentsmetadataprocessor")?;
-    let metadata = resources.join("Metadata.appintents");
     if !out.status.success() || !metadata.exists() {
         return Err(anyhow!(
             "appintentsmetadataprocessor wrote no Metadata.appintents:\n{}{}",
@@ -228,5 +246,50 @@ pub(super) fn extract_metadata(
             String::from_utf8_lossy(&out.stderr)
         ));
     }
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tools_ctx(dir: &Path) -> CompilationContext {
+        let mut ctx = CompilationContext::new(dir.to_path_buf());
+        ctx.cache_dir = dir.join("cache");
+        ctx.declares_tools = true;
+        ctx
+    }
+
+    #[test]
+    fn ios_apps_get_intents_only_on_a_macos_host_and_never_as_a_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = tools_ctx(dir.path());
+        let ios = || source_for_app(&ctx, Some("ios"), "executable");
+        assert_eq!(
+            ios().is_some(),
+            cfg!(all(target_os = "macos", feature = "backend-swiftui"))
+        );
+        // SAFETY: each test runs in its own process (`panic-abort-tests`).
+        unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", "-dynamiclib") };
+        assert!(ios().is_none());
+    }
+
+    #[test]
+    fn a_build_without_intents_removes_stale_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = tools_ctx(dir.path());
+        let stale = dir.path().join("Metadata.appintents");
+        std::fs::create_dir_all(&stale).unwrap();
+        std::fs::write(stale.join("extract.actionsdata"), "{}").unwrap();
+        let platform = Platform {
+            sdk: "macosx",
+            triple: String::new(),
+            family: "macOS",
+            deployment: "13.0",
+        };
+        extract_metadata(&ctx, &platform, &dir.path().join("app"), dir.path()).unwrap();
+        assert!(!stale.exists());
+        extract_metadata(&ctx, &platform, &dir.path().join("app"), dir.path()).unwrap();
+    }
 }
