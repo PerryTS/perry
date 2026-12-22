@@ -646,7 +646,7 @@ jobs:
     permissions:
       contents: read
     runs-on: macos-15-intel
-    timeout-minutes: 330
+    timeout-minutes: 360
     continue-on-error: true
     steps:
       - name: Checkout repository (inline git)
