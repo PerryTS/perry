@@ -347,6 +347,18 @@ impl LlBlock {
         &mut self.instructions
     }
 
+    /// Let `emit` add instructions in front of instruction `at`, also in a
+    /// finished block (whose emitters otherwise drop what comes after the
+    /// terminator). `at` is not behind the terminator.
+    pub(crate) fn emit_before(&mut self, at: usize, emit: impl FnOnce(&mut Self)) {
+        let rest = self.instructions.split_off(at);
+        debug_assert!(!self.terminated || !rest.is_empty());
+        let terminated = std::mem::replace(&mut self.terminated, false);
+        emit(self);
+        self.instructions.extend(rest);
+        self.terminated = terminated;
+    }
+
     /// Reopen a block an emitter closed with a plain `br` whose contents it
     /// fills later (the lazy receiver-run re-proof,
     /// `expr::layout_read::Pending`): removes that terminator and returns
