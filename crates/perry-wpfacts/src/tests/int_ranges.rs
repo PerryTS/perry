@@ -880,3 +880,149 @@ fn an_observed_negative_zero_has_no_interval() {
         assert_eq!(r[name], None, "{name} can be an observed -0");
     }
 }
+
+/// The programs of `a_bound_is_read_in_its_own_web`: `D` is narrowed by a
+/// guard, then written again (inside a call's argument, where the write is no
+/// version of its own, `narrow_assigned`); the later test reads the new value.
+const BOUND_WEBS: &str = "function use(n: number): number { return n & 1; }\n\
+     function pl(c: number, p: number): number {\n\
+       const P = p & 65535;\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (P >= D) return 0;\n\
+       const a = P;\n\
+       return a + s;\n\
+     }\n\
+     function lp(c: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       let s = use(D);\n\
+       use(D = 1000);\n\
+       for (let i = 0; i < D; i++) { const g = i; s += g; }\n\
+       return s;\n\
+     }\n\
+     function ln(q: string, p: number): number {\n\
+       const P = p & 65535;\n\
+       let S = q;\n\
+       if (S.length > 3) return 1;\n\
+       const s = use(S.length);\n\
+       use((S = 'abcdefghijklmnopqrstuvwxyz').length);\n\
+       if (P >= S.length) return 0;\n\
+       const h = P;\n\
+       return h + s;\n\
+     }\n\
+     function da(c: number, p: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       use(D = 1000);\n\
+       if (p > 3) { D = 5; }\n\
+       const j = D;\n\
+       return j + s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 70000; i++) t += pl(i, i) + lp(i) + ln(String(i), i) + da(i, i);\n\
+     console.log(t);";
+
+/// The names of `want` whose proven interval misses a value they take.
+fn uncovered(
+    r: &HashMap<String, Option<(i64, i64)>>,
+    want: &[(&'static str, i64, i64)],
+) -> Vec<&'static str> {
+    want.iter()
+        .filter(|&&(n, lo, hi)| !covers(r, n, lo, hi))
+        .map(|&(n, ..)| n)
+        .collect()
+}
+
+/// [`ranges`] under the negative control of `Gen::web_read`: a read takes
+/// the innermost narrowing of any web.
+fn ranges_any_web(src: &str) -> HashMap<String, Option<(i64, i64)>> {
+    ranges_with(
+        src,
+        &crate::FactsConfig {
+            sabotage: Some("boundweb".into()),
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn a_bound_is_read_in_its_own_web() {
+    // Rule WEB: a guard of an earlier value of a split local says nothing of
+    // the value a later write stored. The bound a test reads (of a plain
+    // comparison, a loop, a length) and the value the other arm of an `if`
+    // keeps (rule DA-G) are of the web of that read.
+    let want = [("a", 0, 999), ("g", 0, 999), ("h", 0, 25), ("j", 5, 1000)];
+    let r = ranges(BOUND_WEBS);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    let r = ranges_any_web(BOUND_WEBS);
+    assert_eq!(uncovered(&r, &want), ["a", "g", "j"], "{r:?}");
+}
+
+/// Reads that see the local's node, not a web's, and a test that reads two
+/// values of one local. `D` of `pw` has a default, so the web of its entry
+/// value (and of the write in the test, which reaches the loop's first read)
+/// has no node.
+const NO_ONE_WEB: &str = "function use(n: number): number { return n & 1; }\n\
+     function obj(o: any): number { return o.zz === 1 ? 1 : 0; }\n\
+     function tw(c: number): number {\n\
+       let D = c & 255;\n\
+       if (D > 20) return 1;\n\
+       const s = use(D);\n\
+       if (use(D) + use(D = 1000) >= 0 && D > 5) { const a = D; return a + s; }\n\
+       return s;\n\
+     }\n\
+     function pw(c: number, D: number = 700): number {\n\
+       let s = 0;\n\
+       for (let r = 0; r < 3; r++) {\n\
+         s += use(D);\n\
+         D = c & 255;\n\
+         if (D > 20) return s;\n\
+         s += use(D);\n\
+         if (use(D) + use(D = 1000) >= 0 && D > 5) { const b = D; s += b; }\n\
+       }\n\
+       return s;\n\
+     }\n\
+     function nw(c: number): number {\n\
+       let D = c & 255;\n\
+       if (use(D) + use(D = c & 127) >= 0 && D > 5) {\n\
+         const s = use(D);\n\
+         use(D = 3000);\n\
+         const g = D;\n\
+         return g + s;\n\
+       }\n\
+       return 0;\n\
+     }\n\
+     function ky(q: any): number {\n\
+       const T: any = { a: 1, b: 500 };\n\
+       let o: any = { a: 7 };\n\
+       if (o === q) return 0;\n\
+       let s = obj(o);\n\
+       obj(o = { b: 8 });\n\
+       for (const k of Object.keys(o)) { const h = T[k]; s += h; }\n\
+       return s;\n\
+     }\n\
+     let t = 0;\n\
+     for (let i = 0; i < 300; i++) t += tw(i) + pw(i) + nw(i) + ky(null);\n\
+     console.log(t);";
+
+#[test]
+fn a_read_of_no_one_web_takes_no_other_webs_guard() {
+    let want = [
+        ("a", 1000, 1000),
+        ("b", 1000, 1000),
+        ("g", 3000, 3000),
+        ("h", 500, 500),
+    ];
+    let r = ranges(NO_ONE_WEB);
+    assert_eq!(uncovered(&r, &want), Vec::<&str>::new(), "{r:?}");
+    // The keys walk reads `o` in the web of `Object.keys(o)`: one key.
+    assert_eq!(r["h"], Some((500, 500)), "{r:?}");
+    // `a`, `b` and `g` hold under the control too: a write of no one web
+    // reaches every narrowing, and one of any web a narrowing of none.
+    let r = ranges_any_web(NO_ONE_WEB);
+    assert_eq!(uncovered(&r, &want), ["h"], "{r:?}");
+}

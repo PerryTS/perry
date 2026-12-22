@@ -679,6 +679,10 @@ pub struct Gen<'a> {
     /// predicate call narrows a local its own argument list wrote (rule
     /// ARG-WRITE, `narrow::holds_past_args`).
     pub arg_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=boundweb`): a read of
+    /// a split local takes a guard of another web (`Gen::narrowed_read`,
+    /// `Gen::web_read`, `Gen::in_bounds_holds`).
+    pub bound_web_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=aliaswrite`): rule
     /// ALIAS-GUARD carries a fact over from a copy other code can write
     /// (`narrow::guard_aliases`).
@@ -780,7 +784,7 @@ pub struct Gen<'a> {
     /// `ForInKeys` it holds; or (E1) the for-of source local (and its
     /// `__forof_lit_arr_` copy) holding `Object.keys(o)` /
     /// `Object.getOwnPropertyNames(o)` of local `o`, with the key list.
-    pub(crate) for_in_keys_of: FxHashMap<(u32, u32), (u32, crate::model::KeyList)>,
+    pub(crate) for_in_keys_of: FxHashMap<(u32, u32), for_in::KeysOf>,
     /// A keys local made by a namespace pair (`namespace_pair`): the node of
     /// its generic arm's result (what a replaced member returns).
     pub(crate) keys_generic: FxHashMap<(u32, u32), NodeId>,
@@ -1236,6 +1240,7 @@ impl<'a> Gen<'a> {
             narrow_else_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
+            bound_web_sabotage: false,
             alias_write_sabotage: false,
             jumps: 0,
             total_switch: None,

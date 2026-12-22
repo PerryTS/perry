@@ -475,7 +475,16 @@ impl<'a> Gen<'a> {
                 };
                 if let Some((o, list)) = keys_src {
                     if let perry_hir::Expr::LocalGet(obj) = o.as_ref() {
-                        self.for_in_keys_of.insert((fx.module, *id), (*obj, list));
+                        let site = crate::r#gen::webs::Site::expr(o);
+                        let web = self.web_of_use(fx.module, site, *obj);
+                        self.for_in_keys_of.insert(
+                            (fx.module, *id),
+                            crate::r#gen::for_in::KeysOf {
+                                obj: *obj,
+                                web,
+                                list,
+                            },
+                        );
                         if let Some(g) = generic {
                             self.keys_generic.insert((fx.module, *id), g);
                         }
