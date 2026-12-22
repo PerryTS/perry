@@ -59,7 +59,12 @@
 //! operand is not zeroed on a miss), `iomadd` (a sum drops the bit),
 //! `iomkind` (`undefined` and NaN swapped), `iomext` (a signed element is
 //! zero-extended), `iomor` (`||` ignores the bit), `iomand` (`&&` yields
-//! its right side on a miss).
+//! its right side on a miss), `iomcap` (a sum may pass 2^53).
+//!
+//! **R-INT-ADD.** Under a ToInt32 operator, or stored into an integer
+//! element, such a tree needs no Number at all, with a local's pair or
+//! without one: the `i64` sum, truncated, and 0 where any operand missed
+//! ([`toint32_operand_bits`]).
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -619,18 +624,17 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
             } else {
                 Miss::Nan
             };
-            (bits <= 53).then_some(Shape { bits, miss })
+            (bits <= if sabotaged("iomcap") { 63 } else { 53 }).then_some(Shape { bits, miss })
         })(),
         Expr::Binary {
             op, left, right, ..
-        } if is_bitwise(*op) => (|| {
-            shape(ctx, left, here)?;
-            shape(ctx, right, here)?;
-            Some(Shape {
+        } if is_bitwise(*op) => {
+            let nodes = shape(ctx, left, here).is_some() && shape(ctx, right, here).is_some();
+            (nodes || (here && exact_bitwise(ctx, e))).then_some(Shape {
                 bits: 32,
                 miss: Miss::Never,
             })
-        })(),
+        }
         Expr::Unary {
             op: UnaryOp::BitNot,
             operand,
@@ -665,6 +669,34 @@ fn shape(ctx: &FnCtx<'_>, e: &Expr, here: bool) -> Option<Shape> {
         bits,
         miss: Miss::Never,
     })
+}
+
+/// A bitwise node over operands that are no nodes (`t[d[i]] | 0`, whose key
+/// may be `undefined`): its result is an int32 (`>>>`: a uint32) whatever
+/// they are, never a miss, unless both may be BigInts. Its own lowering
+/// computes it.
+fn exact_bitwise(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    int_add()
+        && exact::enabled()
+        && match e {
+            // `>>>` of a BigInt throws.
+            Expr::Binary {
+                op: BinaryOp::UShr, ..
+            } => true,
+            Expr::Binary { op, .. } => is_bitwise(*op) && super::is_known_i32_range(ctx, e),
+            _ => false,
+        }
+}
+
+/// `e`, an operator node ([`shape`] is `Some`), is an exact integer that
+/// its own lowering computes, not this module from its operands: an
+/// R-EXACT-SUM form without a leaf of this module (a local with a pair may
+/// still stand in the key of a read, `t[c] | 0`), or a bitwise node over an
+/// operand that is no node ([`exact_bitwise`]).
+fn is_foreign(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    (!contains_own(ctx, e) && exact::int_bits(ctx, e).is_some())
+        || matches!(e, Expr::Binary { op, left, right, .. } if is_bitwise(*op)
+            && (shape(ctx, left, true).is_none() || shape(ctx, right, true).is_none()))
 }
 
 /// The right side of `||` / `&&`, which the pair evaluates where JavaScript
@@ -796,7 +828,7 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
         )?
         .ok_or_else(|| anyhow::anyhow!("R-INT-OR-MISS: read declined after shape()"));
     }
-    if !contains_own(ctx, e) {
+    if is_foreign(ctx, e) {
         return Ok((exact::lower(ctx, e, exact::Width::I64)?, "false".to_owned()));
     }
     match e {
@@ -963,6 +995,67 @@ pub(crate) fn lower_local_toint32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Optio
     Ok(Some(to_int32(ctx.block(), &v, &miss)))
 }
 
+/// R-INT-ADD: `|ToInt32(e)| < 2^bits` for a `+`, `-`, `*` (by a positive
+/// literal), `||` or `&&` node with an element read or a local with a pair
+/// among its leaves, or for an exact integer sum (R-EXACT-SUM).
+///
+/// The sum is an `i64` below 2^53 ([`shape`] refuses a wider one), so it is
+/// the mathematical one and its low 32 bits are ToInt32 of the Number. A miss
+/// of ANY operand makes the whole sum NaN, whose ToInt32 is 0: the bits are
+/// ORed over the tree and the result is zeroed once, at the top. Which of
+/// `undefined` and NaN a miss is does not matter here: both convert to 0.
+/// Every leaf is a Number or `undefined` (a string or BigInt is no node), so
+/// ToNumeric runs no code and the conversion is not observable.
+pub(crate) fn toint32_operand_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    if !enabled() || !int_add() {
+        return None;
+    }
+    let sum = matches!(e, Expr::Binary { op, .. } if is_sum(*op));
+    let select = matches!(
+        e,
+        Expr::Logical {
+            op: LogicalOp::Or | LogicalOp::And,
+            ..
+        }
+    );
+    if !sum && !select {
+        return None;
+    }
+    let bits = if contains_own(ctx, e) {
+        shape(ctx, e, true)?.bits
+    } else {
+        exact::sum_bits(ctx, e)?
+    };
+    Some(bits.min(32))
+}
+
+/// [`toint32_operand_bits`], or a local with a pair: a value whose ToInt32
+/// an integer element store takes.
+pub(crate) fn toint32_value_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
+    if !int_add() {
+        return None;
+    }
+    local_toint32_bits(ctx, e).or_else(|| toint32_operand_bits(ctx, e))
+}
+
+/// ToInt32 of a node [`toint32_value_bits`] admits.
+pub(crate) fn lower_toint32_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
+    note(ctx, "intadd");
+    let (v, miss) = lower(ctx, e)?;
+    Ok(to_int32(ctx.block(), &v, &miss))
+}
+
+/// `PERRY_INT_ADD=0` keeps the double form of such a tree (A/B arm).
+fn int_add() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_INT_ADD").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
 /// A free id for a private binding that carries one value into the
 /// binding's own declaration or assignment.
 fn carrier_id(ctx: &FnCtx<'_>) -> u32 {
@@ -1083,7 +1176,9 @@ fn value(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
     let Some(s) = shape(ctx, e, true) else {
         return Ok(None);
     };
-    if s.miss == Miss::Mixed {
+    // A foreign node's own lowering is the caller's next step; [`lower`]
+    // would ask for it through `lower_expr`, which asks here again.
+    if s.miss == Miss::Mixed || is_foreign(ctx, e) {
         return Ok(None);
     }
     note(ctx, "val");

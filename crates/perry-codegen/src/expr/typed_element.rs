@@ -1020,7 +1020,7 @@ pub(crate) fn try_lower_store(
                 let (v, nan) = lowered?;
                 Lane::U8(v, nan, super::u8_arith::miss_of(ctx, value))
             } else if value_int || lane {
-                Lane::Int(super::lower_expr_as_i32(ctx, value)?)
+                Lane::Int(lower_store_lane(ctx, value)?)
             } else {
                 Lane::Num(super::lower_expr(ctx, value)?)
             };
@@ -1154,10 +1154,24 @@ fn store_lane_admitted(ctx: &FnCtx<'_>, value: &Expr, kind: u8, proven: Proof) -
     if !proven.facts() || mode == LaneMode::Off {
         return false;
     }
-    match super::i32_fast_path::region_i32_chain_bits(ctx, value) {
+    // R-INT-ADD: a tree over element reads is a lane too: `undefined` and NaN
+    // store 0 in every integer kind, Uint8Clamped included.
+    match super::i32_fast_path::region_i32_chain_bits(ctx, value)
+        .or_else(|| super::int_or_miss::toint32_value_bits(ctx, value))
+    {
         Some(bits) => kind != KIND_UINT8_CLAMPED || bits <= 31 || mode == LaneMode::Sabotage,
         None => false,
     }
+}
+
+/// The lane of a value [`store_lane_admitted`] (or `int_value`) admits.
+fn lower_store_lane(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<String> {
+    if super::i32_fast_path::region_i32_chain_bits(ctx, value).is_none()
+        && super::int_or_miss::toint32_value_bits(ctx, value).is_some()
+    {
+        return super::int_or_miss::lower_toint32_operand(ctx, value);
+    }
+    super::lower_expr_as_i32(ctx, value)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
