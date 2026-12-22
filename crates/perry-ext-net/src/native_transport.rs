@@ -688,7 +688,9 @@ pub fn install_server_tls(
 pub struct ClientTlsMetadata {
     pub servername: String,
     pub verify: bool,
-    pub ca: Option<Vec<Vec<u8>>>,
+    /// When `verify` is off, the verifier a rejecting request would run: it
+    /// decides `socket.authorized`. `None` trusts no peer.
+    pub audit: Option<std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier>>,
     pub certificate_pem: Vec<u8>,
 }
 
@@ -704,8 +706,27 @@ pub fn install_client_tls(
         server_name,
         metadata.servername,
         metadata.verify,
-        crate::TlsClientConfigData::for_cached_config(metadata.ca, metadata.certificate_pem),
+        crate::TlsClientConfigData::for_cached_config(metadata.audit, metadata.certificate_pem),
     )
+}
+/// The request's `checkServerIdentity(host, cert)`, which the handshake runs
+/// against the peer's certificate. `accepted` says it already accepted the
+/// session this connection may resume; a full handshake asks it again.
+pub fn set_identity_check(owner: f64, callback: f64, host: &str, accepted: bool) {
+    let scope = TransientRootScope::enter();
+    let callback = scope.root_nanbox(callback);
+    let state = scope.root_nanbox(socket::state(owner));
+    p::record_set(state.get(), "checkServerIdentity", callback.get());
+    p::record_set(
+        state.get(),
+        "identityHost",
+        crate::payload_events::string(host),
+    );
+    p::record_set(
+        state.get(),
+        "identityAccepted",
+        f64::from_bits(JsValue::from_bool(accepted).bits()),
+    );
 }
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(crate::payload_tls::installed)

@@ -1120,7 +1120,7 @@ js_crypto_check_prime_sync	f64	f64,f64
 js_crypto_create_cipheriv	f64	f64,f64,f64,f64
 js_crypto_create_decipheriv	f64	f64,f64,f64,f64
 js_crypto_create_diffie_hellman	f64	f64,f64,f64
-js_crypto_create_ecdh	f64	i64
+js_crypto_create_ecdh	f64	f64
 js_crypto_create_hash	f64	i64
 js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64

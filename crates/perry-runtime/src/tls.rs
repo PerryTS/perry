@@ -639,7 +639,11 @@ pub extern "C" fn js_tls_client_check_identity(
     if !crate::closure::is_closure_ptr(callback_ptr as usize) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let host = scope.root_nanbox_f64(state_field(state.get_nanbox_f64(), "servername"));
+    // An HTTPS request that sends no SNI still names the host it verifies.
+    let mut host = scope.root_nanbox_f64(state_field(state.get_nanbox_f64(), "identityHost"));
+    if host.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
+        host = scope.root_nanbox_f64(state_field(state.get_nanbox_f64(), "servername"));
+    }
     crate::exception::catch_js_throw(|| {
         crate::closure::js_closure_call2(
             crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64())

@@ -698,11 +698,11 @@ extern "C" fn mac_update_thunk(_c: *const ClosureHeader, this: JsThis, data: f64
 /// update drops the context and throws.
 unsafe fn mac_feed(this: f64, data: f64, enc: f64) {
     let data = validate_update_data(&[data]);
-    let bytes = match string_from_jsvalue(data.to_bits()) {
+    let bytes = match super::util::js_string_bytes(data.to_bits()) {
         Some(text) => {
             let tag = super::mac::mac_encoding(enc, "inputEncoding", false)
                 .unwrap_or(super::util::EncodingTag(0));
-            super::util::decode_string_bytes_with_tag(text.as_bytes(), tag)
+            super::util::decode_string_bytes_with_tag(&text, tag)
         }
         None => super::mac::buffer_source_bytes(data).unwrap_or_default(),
     };

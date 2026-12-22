@@ -1803,18 +1803,13 @@ unsafe fn cipher_step(
                     }
                 };
             }
-            // If `data` is a string and an input encoding is supplied, decode
-            // it with Buffer semantics; otherwise treat `data` as raw bytes
-            // (Buffer input, or a utf8 string with no/utf8 encoding).
-            let bytes = match encoding_tag_from_arg(args.get(1).copied()) {
-                Some(in_tag) => {
-                    let str_bytes = string_bytes_from_arg(args[0]);
-                    decode_string_bytes_with_tag(&str_bytes, in_tag)
+            // `inputEncoding` applies to a string only, as in Node.
+            let bytes = match js_string_bytes(args[0].to_bits()) {
+                Some(text) => {
+                    let tag = encoding_tag_from_arg(args.get(1).copied());
+                    decode_string_bytes_with_tag(&text, tag.unwrap_or(EncodingTag(0)))
                 }
-                None => {
-                    let ptr = arg_ptr(args[0]);
-                    bytes_from_ptr(ptr)
-                }
+                None => bytes_from_ptr(arg_ptr(args[0])),
             };
             let Some(output) = update_output(state, &bytes) else {
                 drop(bytes);
