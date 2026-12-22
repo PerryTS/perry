@@ -461,4 +461,4 @@ runtime_layout!(HTTP_SERVER, 0x5349000A, 0, &raw const HTTP_SERVER_PROTO_FAMILY,
     HS_ATOM_MAX_HEADERS_COUNT: (prim(null)) => OPT,
     HS_ATOM_MAX_REQUESTS_PER_SOCKET: (prim(num)) => OPT,
     NP_SYMBOL_HTTP_UNIQUE_HEADERS: (fresh(Set.prototype) | prim(null)) => OPT,
-], realm = ["node:http.Server", "node:http.createServer"]);
+], realm = ["node:http.Server", "node:http.createServer", "node:https.Server", "node:https.createServer"]);

@@ -117,9 +117,8 @@ pub fn interpreted_code_runs(m: &mut Model) {
 /// gives nothing to unknown code. The Function constructor converts every
 /// argument to a string first (`toString`/`valueOf` run: the ToPrimitive
 /// protocol), then throws a TypeError (perry-runtime
-/// `js_function_ctor_from_strings_impl`). The other constructors the token
-/// stands for as a function's `constructor` (`%AsyncFunction%`,
-/// `%GeneratorFunction%`, `%AsyncGeneratorFunction%`) run nothing and return
+/// `js_function_ctor_from_strings_impl`). The constructors of the other
+/// function kinds (`dynamic_function_ctor`) run nothing and return
 /// `undefined`, or under `new` an object of the runtime's. Six arguments or
 /// a spread may be the runtime's depd `wrapfunction` shape, which returns a
 /// runtime-made function: that call runs code (true), as does any call with
@@ -218,4 +217,36 @@ pub(crate) fn indirect_eval(m: &mut Model, call: CallId) -> bool {
     });
     m.add_prim(c.ret, prim::ALL);
     true
+}
+
+/// Is `t` a constructor that makes a function of source text (ECMA-262
+/// 20.2.1.1.1 CreateDynamicFunction): `%Function%` (20.2.1.1), or a realm
+/// constructor declared with `%Function%` as its [[Prototype]]
+/// (`%AsyncFunction%` 27.7.1.1, `%GeneratorFunction%` 27.3.1.1,
+/// `%AsyncGeneratorFunction%` 27.4.1.1: each "is a subclass of Function"
+/// and runs the same steps with another kind)?
+pub(crate) fn dynamic_function_ctor(m: &Model, t: Tok) -> bool {
+    use perry_hir::realm_manifest::RealmKind;
+    match &m.toks[t as usize] {
+        TokKind::Builtin(ns) => *ns == BuiltinNs::Function,
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => members::realm_entry(identity)
+            .is_some_and(|e| e.kind == RealmKind::Constructor && e.proto == Some("Function")),
+        _ => false,
+    }
+}
+
+/// A call (`construct`: `new`) of a [`dynamic_function_ctor`]: the source
+/// text runs (rule DYN-SRC), or without the interpreter nothing does.
+pub(crate) fn function_ctor_call(m: &mut Model, call: CallId, construct: bool) {
+    let why = match construct {
+        true => "E14 new Function(...)",
+        false => "E14 Function(...) call",
+    };
+    if !function_ctor_runs_code(m, call, 0, construct) {
+        return;
+    }
+    if !dynamic_function(m, call, 0, why) {
+        set_dyn_eval(m, why);
+        unknown_method(m, call, "E14 dynamic code");
+    }
 }

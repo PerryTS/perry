@@ -1288,6 +1288,15 @@ pub(crate) extern "C" fn array_prototype_to_string_thunk(
     crate::value::array_prototype_to_string(this)
 }
 
+pub(crate) extern "C" fn array_prototype_to_locale_string_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    locales: f64,
+    options: f64,
+) -> f64 {
+    crate::array::array_like_to_locale_string(this.as_f64(), locales, options)
+}
+
 pub(crate) extern "C" fn array_prototype_concat_thunk(
     _c: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,

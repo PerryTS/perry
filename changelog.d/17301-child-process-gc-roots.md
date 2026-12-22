@@ -1,0 +1,1 @@
+- child_process and cluster keep their operands, options, abort signal, exec callbacks and error fields rooted across collecting calls (spawn, fork, execFile and cluster.fork with option getters no longer crash under a moving collection) (#17301).

@@ -31,6 +31,29 @@ pub(crate) fn lower_let(
     // when the initializer emits no call. Invalidate its existing proof at
     // the binding, then use the same receiver-invariance proof as parameters.
     let immutable = !mutable && !ctx.reassigned_locals.contains(&id);
+    // R-U8-ARITH: a `const` of lane arithmetic read only inside lanes keeps
+    // the integer pair; this declaration then stores the pair's value.
+    if ctx.u8_lane_let.take() == Some(id) && immutable {
+        if let Some(init) = init {
+            if crate::expr::u8_arith::lower_let(ctx, id, name, init, ty, mutable)? {
+                return Ok(());
+            }
+        }
+    }
+    // R-U32-LANE: a `const` of an exact integer wider than int32 keeps the
+    // integer in an i64 slot beside its own.
+    if immutable {
+        if let Some(init) = init {
+            if crate::expr::exact_local::lower_let(ctx, id, name, init, ty, mutable)? {
+                return Ok(());
+            }
+        }
+    }
+    // R-INT-OR-MISS: a binding whose every write is an integer-or-miss node
+    // keeps the pair beside its own slot.
+    if crate::expr::int_or_miss::lower_let(ctx, id, name, init, ty, mutable)? {
+        return Ok(());
+    }
     // DYNP E13: a for-in desugar's keys binding; its begin call then takes a
     // bound slot, read by the desugar's `let __n = __keys.length`.
     if let Some(perry_hir::Expr::ForInKeys(recv)) = init {
@@ -117,8 +140,17 @@ pub(crate) fn lower_let(
             } {
                 ctx.const_number_locals.insert(id, value);
             }
-            if let Some(props) = crate::lower_call::extract_options_fields(ctx, init_expr) {
-                ctx.option_object_locals.insert(id, props);
+            // A bound option literal: its fields when no code can write the
+            // object before a call reads it, else `None` (an alias of one is
+            // the same object).
+            let bound = match init_expr {
+                perry_hir::Expr::LocalGet(other) => ctx.option_object_locals.get(other).cloned(),
+                e => crate::lower_call::extract_options_fields(ctx, e).map(Some),
+            };
+            if let Some(props) = bound {
+                let stable = ctx.option_stable_bindings.contains(&id);
+                ctx.option_object_locals
+                    .insert(id, props.filter(|_| stable));
             }
             // Structural allocation provenance, independent of annotations.
             // Do not recognize factories by a parameter name or first argument:
@@ -468,8 +500,7 @@ pub(crate) fn lower_let(
     // `LocalSet` would heap-allocate into the dummy while the reads kept
     // loading the field slots, which only the first copy wrote, so they read
     // `undefined`. The scalar paths below reuse the existing slots.
-    if local_is_bound(ctx, id) && !scalar_rebind(ctx, id, init)
-    {
+    if local_is_bound(ctx, id) && !scalar_rebind(ctx, id, init) {
         // A birth table already bore this declaration's closure and stored it
         // in the binding's scope slot (`closure_births`). Record what the
         // store records; the binding is a preallocated cell, so its type
@@ -1099,6 +1130,12 @@ pub(crate) fn lower_let(
     // the ordinary `ctx.locals` double slot, so a re-declaration must take
     // exactly the pre-phase plain path below (`local_rep_is_canonical_i32`
     // is false for `SlotRep::Str`).
+    // INT64D: a local the facts give `I64` lives in an i64 slot, its only
+    // storage (`expr::int64_local`); a re-declaration stores into the same.
+    if crate::expr::int64_local::lower_let(ctx, id, init)? {
+        ctx.local_types.insert(id, refined_ty.clone());
+        return Ok(());
+    }
     if crate::expr::local_rep_is_canonical_i32(ctx, id) {
         if let Some(init_expr) = init {
             let i32_slots = ctx.i32_counter_slots.clone();
@@ -1261,7 +1298,7 @@ pub(crate) fn lower_let(
         ctx.i32_counter_slots.insert(id, i32_slot.clone());
         ctx.local_slot_reps.insert(id, rep);
         ctx.local_types.insert(id, refined_ty.clone());
-        crate::expr::note_canonical_local(ctx, id, name, rep);
+        crate::expr::note_canonical_local(ctx, id, name, rep, true);
         if let Some(init_expr) = init {
             let i32_slots = ctx.i32_counter_slots.clone();
             let flat_ca = ctx.flat_const_arrays.clone();
@@ -1334,7 +1371,11 @@ pub(crate) fn lower_let(
     }
     if canonical_str {
         ctx.local_slot_reps.insert(id, crate::expr::SlotRep::Str);
-        crate::expr::note_canonical_local(ctx, id, name, crate::expr::SlotRep::Str);
+        // The selection rests on the static type; the report's `string` needs
+        // the value itself (a user `toString` returns anything).
+        let proven =
+            init.is_some_and(|e| crate::type_analysis::string_value_is_runtime_guaranteed(ctx, e));
+        crate::expr::note_canonical_local(ctx, id, name, crate::expr::SlotRep::Str, proven);
         // Fall through: storage, init lowering, aliasing demotes, and GC
         // binding are exactly the plain path's.
     }

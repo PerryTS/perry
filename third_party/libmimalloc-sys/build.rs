@@ -61,6 +61,16 @@ fn main() {
         build.file(&static_source);
     }
 
+    // Perry: the first arena mimalloc reserves is 64 MiB, not upstream's 1 GiB (64-bit). An
+    // arena's bitmaps are sized for its whole reservation and written when it is created, on the
+    // process's first allocation: a 1 GiB arena cost every program 47 page faults of bitmap
+    // headers at startup. A compile-time default is in effect before that first allocation by
+    // construction (a `mi_option_set` from Rust can run after it and then changes nothing,
+    // #6882), and it stays a default, so `MIMALLOC_ARENA_RESERVE` from the environment still
+    // overrides it. Later arenas grow as upstream's do (x2 every 8 arenas), and a large request
+    // still gets an arena that fits it. In KiB, as `options.c` reads it.
+    build.define("MI_DEFAULT_ARENA_RESERVE", "65536L");
+
     let compiler = build.get_compiler();
 
     if env::var_os("CARGO_FEATURE_OVERRIDE").is_some() {

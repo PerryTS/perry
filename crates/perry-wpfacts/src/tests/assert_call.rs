@@ -469,3 +469,146 @@ fn d4_not_a_local_copy() {
         "startsWith",
     );
 }
+
+fn facts_sabotaged(src: &str) -> crate::ProgramFacts {
+    let h = hirs(src);
+    let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
+    let cfg = FactsConfig {
+        unit_io: true,
+        sabotage: Some("aliaswrite".to_string()),
+        ..Default::default()
+    };
+    crate::compute(&list, &cfg)
+}
+
+/// Not proven, and proven under `PERRY_FACTS_SABOTAGE=aliaswrite` (the
+/// check of the copy is what holds the fact back).
+fn alias_refused(body: &str) {
+    let src = t("", body);
+    not_proven(&src, "startsWith");
+    let pf = facts_sabotaged(&src);
+    let v = reads(&pf, "startsWith");
+    assert!(
+        !v.is_empty() && v.iter().all(|x| !x.starts_with("No(")),
+        "sabotage does not bite: {v:?}"
+    );
+}
+
+// KEEP e1: a call in an earlier guard's test writes the copy through a
+// closure (ECMA-262 9.1.1.1.5); the guard then tests the written value,
+// which the source never held.
+#[test]
+fn e1_call_writes_copy_before_guard() {
+    alias_refused(
+        "const m = params[0]; const set = () => { value = 'T'; return false; }; let value = m; if (set()) return 2; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+    );
+}
+
+// KEEP e2: the call is in the guard's own test, before the read of the copy.
+#[test]
+fn e2_call_in_same_test_writes_copy() {
+    alias_refused(
+        "const m = params[0]; const set = () => { value = 'T'; return false; }; let value = m; if (set() || typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+    );
+}
+
+// KEEP e3: a chain; the middle link is the written one.
+#[test]
+fn e3_chain_middle_link_written() {
+    alias_refused(
+        "const m = params[0]; const set = () => { value = 'T'; return false; }; let value = m; if (set()) return 2; const w = value; if (typeof w !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+    );
+}
+
+// KEEP e4: the writer is a getter the test reads.
+#[test]
+fn e4_getter_writes_copy() {
+    alias_refused(
+        "const m = params[0]; const o = { get p() { value = 'T'; return false; } }; let value = m; if (o.p) return 2; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+    );
+}
+
+// KEEP e5: the writer is a function declaration hoisted over the let.
+#[test]
+fn e5_hoisted_function_writes_copy() {
+    alias_refused(
+        "const m = params[0]; let value = m; if (inner()) return 2; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1; function inner() { value = 'T'; return false; }",
+    );
+}
+
+// e6: a call between them that cannot write the copy (no closure writes
+// it) keeps the fact.
+#[test]
+fn e6_call_between_copy_unwritten() {
+    proven(
+        &t(
+            "",
+            "const m = params[0]; const other = () => params.length > 9; let value = m; if (other()) return 2; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+        ),
+        "startsWith",
+    );
+}
+
+// e7: a `const` copy a closure declared before it reads (a hoisted box
+// holds it) is still written once, by its initialization.
+#[test]
+fn e7_const_copy_in_box() {
+    proven(
+        &t(
+            "",
+            "const m = params[0]; const peek = () => typeof value; const value = m; if (peek() === 'x') return 2; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+        ),
+        "startsWith",
+    );
+}
+
+// KEEP n1 (ASSERT-CALL): a function declaration hoisted in the asserting
+// callee writes the parameter in the first guard's test; the second guard
+// then tests the written value, not the argument.
+#[test]
+fn n1_hoisted_function_writes_asserted_parameter() {
+    not_proven(
+        &t(
+            "function validateHoisted(a: any) { if (inner()) throw new TypeError('e'); if (typeof a !== 'string') throw new TypeError('a'); function inner() { a = 'T'; return false; } }",
+            "const m = params[0]; validateHoisted(m); if (m.startsWith('T')) return 1;",
+        ),
+        "startsWith",
+    );
+}
+
+// KEEP n2 (predicate call): the same writer in a one-return predicate.
+#[test]
+fn n2_hoisted_function_writes_predicate_parameter() {
+    not_proven(
+        &t(
+            "function isStringHoisted(a: any) { return inner() || typeof a === 'string'; function inner() { a = 'T'; return false; } }",
+            "const m = params[0]; if (!isStringHoisted(m)) return 2; if (m.startsWith('T')) return 1;",
+        ),
+        "startsWith",
+    );
+}
+
+// KEEP h1: a second `var` declarator of the copy stores into the same
+// binding (ECMA-262 14.3.2.1); the guard tests the second value.
+#[test]
+fn h1_var_copy_declared_again() {
+    not_proven(
+        &t(
+            "",
+            "const m = params[0]; const o = params[1]; var value = m; var value = o; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+        ),
+        "startsWith",
+    );
+}
+
+// KEEP h2: a `var` declarator rewrites the source after the copy.
+#[test]
+fn h2_var_source_declared_again() {
+    not_proven(
+        &t(
+            "",
+            "var m = params[0]; const o = params[1]; var value = m; var m = o; if (typeof value !== 'string') { throw new TypeError('m'); } if (m.startsWith('T')) return 1;",
+        ),
+        "startsWith",
+    );
+}

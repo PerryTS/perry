@@ -24,7 +24,15 @@ fn shape(pf: &ProgramFacts) -> Vec<String> {
             let fields: Vec<String> = t
                 .fields
                 .iter()
-                .map(|f| format!("{}:{}{}:{}", f.key, f.readonly as u8, f.definite as u8, f.kind.desc()))
+                .map(|f| {
+                    format!(
+                        "{}:{}{}:{}",
+                        f.key,
+                        f.readonly as u8,
+                        f.definite as u8,
+                        f.kind.desc()
+                    )
+                })
                 .collect();
             format!(
                 "T {} hard={:?} escape={:?} chain={:?} stable={} fixed={} [{}]",
@@ -38,11 +46,12 @@ fn shape(pf: &ProgramFacts) -> Vec<String> {
             )
         })
         .collect();
-    out.extend(
-        pf.sites
-            .iter()
-            .map(|s| format!("S {} {} {:?} {:?}", s.byte_offset, s.key, s.verdict, s.receivers)),
-    );
+    out.extend(pf.sites.iter().map(|s| {
+        format!(
+            "S {} {} {:?} {:?}",
+            s.byte_offset, s.key, s.verdict, s.receivers
+        )
+    }));
     out.sort();
     out
 }
@@ -67,7 +76,10 @@ const RECEIVERS: &[(&str, &str)] = &[
     ("array", "[1, 2, 3]"),
     ("typed array", "new Uint8Array(4)"),
     ("string wrapper", "new String(\"ab\")"),
-    ("arguments", "(function (a: any, b: any) { return arguments; } as any)(1, 2)"),
+    (
+        "arguments",
+        "(function (a: any, b: any) { return arguments; } as any)(1, 2)",
+    ),
 ];
 
 fn program(key: &str, recv: &str) -> String {
@@ -100,7 +112,11 @@ fn a_number_key_is_the_name_it_converts_to_on_every_path() {
                     .iter()
                     .filter(|l| !b.contains(l))
                     .map(|l| format!("num: {l}"))
-                    .chain(b.iter().filter(|l| !a.contains(l)).map(|l| format!("str: {l}")))
+                    .chain(
+                        b.iter()
+                            .filter(|l| !a.contains(l))
+                            .map(|l| format!("str: {l}")),
+                    )
                     .collect();
                 bad.push(format!("{what} {num} vs {s}:\n  {}", diff.join("\n  ")));
             }
@@ -126,7 +142,12 @@ fn a_number_define_is_a_named_define() {
     let pf = facts(&define_src("3"));
     let p = tmpl(&pf, "P");
     assert!(p.hard.is_none(), "{}", pf.dump_text());
-    assert_eq!(site(&pf, "x").verdict, Verdict::T0Mono, "{}", pf.dump_text());
+    assert_eq!(
+        site(&pf, "x").verdict,
+        Verdict::T0Mono,
+        "{}",
+        pf.dump_text()
+    );
     // The sabotage control: a Number key is any key (E5 HARD).
     let pf = facts_with(&define_src("3"), sabotage());
     assert!(tmpl(&pf, "P").hard.is_some(), "{}", pf.dump_text());

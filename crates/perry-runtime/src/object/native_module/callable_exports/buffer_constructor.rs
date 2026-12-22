@@ -288,6 +288,15 @@ pub(crate) fn buffer_prototype_method_value(
     if !crate::buffer::is_node_buffer(addr) {
         return None;
     }
+    // A Buffer with a [[Prototype]] of its own inherits from that link.
+    let bag = unsafe { crate::buffer::store::bag(addr) };
+    if !bag.is_null()
+        && unsafe {
+            crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes())
+        }
+    {
+        return None;
+    }
     let index = buffer_prototype_method_index(name)?;
     let proto_f64 =
         cached_buffer_intrinsic_prototype_value().unwrap_or_else(buffer_original_prototype_value);

@@ -508,6 +508,46 @@ pub(crate) fn string_header_to_string(ptr: *const StringHeader) -> String {
     }
 }
 
+/// `util.inspect` of a one-line string, as Node's ERR_INVALID_ARG_VALUE
+/// prints it: a delimiter absent from the value, controls and backslashes
+/// escaped.
+pub(crate) fn inspect_string_quoted(received: &str) -> String {
+    let quote = if !received.contains('\'') {
+        '\''
+    } else if !received.contains('"') {
+        '"'
+    } else if !received.contains('`') && !received.contains("${") {
+        '`'
+    } else {
+        '\''
+    };
+    let mut display = String::with_capacity(received.len() + 2);
+    display.push(quote);
+    for ch in received.chars() {
+        match ch {
+            '\0' => display.push_str("\\x00"),
+            '\x08' => display.push_str("\\b"),
+            '\x0c' => display.push_str("\\f"),
+            '\n' => display.push_str("\\n"),
+            '\r' => display.push_str("\\r"),
+            '\t' => display.push_str("\\t"),
+            '\x0b' => display.push_str("\\v"),
+            '\\' => display.push_str("\\\\"),
+            ch if ch == quote => {
+                display.push('\\');
+                display.push(ch);
+            }
+            ch if ch.is_ascii_control() => {
+                use std::fmt::Write;
+                let _ = write!(display, "\\x{:02x}", ch as u32);
+            }
+            ch => display.push(ch),
+        }
+    }
+    display.push(quote);
+    display
+}
+
 /// Truncate the original UTF-16 value before choosing Node's quoting form.
 pub(crate) fn inspect_string_for_received_js(value: f64) -> *mut StringHeader {
     let scope = crate::gc::RuntimeHandleScope::new();

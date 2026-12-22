@@ -25,6 +25,7 @@ mod owner_cv;
 mod param_key;
 pub(crate) mod ret_param;
 pub(crate) mod settled;
+pub(crate) mod trip_bound;
 pub(crate) use own_guard::Region;
 mod primitives;
 mod private_methods;
@@ -210,6 +211,9 @@ pub struct Gen<'a> {
     /// NDISP2: every HIR-specialized member op (`member_ops`).
     pub(crate) member_ops: Vec<crate::member_ops::MemberOp>,
     pub(crate) element_sites: Vec<ElementSite>,
+    /// Every run's copy of each shared body node, for the derive: empty
+    /// until the solve has ended (`copies::Copies`).
+    pub(crate) copies: crate::copies::Copies,
     /// Check mode: every `+`, `-`, `*` operation (`zero_absorbs`).
     pub(crate) binary_sites: Vec<crate::zero_absorbs::BinarySite>,
     /// `(module, element_offset, value node)` of every `IndexGet` copy
@@ -341,11 +345,9 @@ pub struct Gen<'a> {
     /// (`arrayRecordPayload(.., p = ..)`), whose protocol arm never sees a
     /// held Array (`Cons::RecordEntry`).
     pub(crate) record_locals: crate::pts::FxHashSet<(u32, u32)>,
-    /// The (module, local) of every iterator record's source, guarded or
-    /// not (`arrayRecordPayload(s, p = (mode ? GetIterator(s) : s), ..)`):
-    /// its GetIterator is the record's payload, which holds `s` in the
-    /// returned iterator's place (`Cons::IterNext` steps it).
-    pub(crate) record_sources: crate::pts::FxHashSet<(u32, u32)>,
+    /// Rule RP2 through a mode local: an immutable local holding
+    /// `arrayRecordNeedsIterator(s = s)` -> `s` (`narrow_guard_skip`).
+    pub(crate) needs_iter_locals: crate::pts::FxHashMap<(u32, u32), u32>,
     /// The (module, local, value node, `Fx::guard`) of the last local
     /// write walked (`narrow::Gen::narrow_assigned`).
     pub(crate) last_local_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
@@ -376,6 +378,40 @@ pub struct Gen<'a> {
     /// The function body being walked and its locals a guard may narrow
     /// (`narrow::scope_locals`).
     pub(crate) narrow_scope: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// Rule R-CELL-GUARD (`gen/narrow.rs`): the body being walked and its
+    /// cells (bindings it captures, or declares and a closure writes) a
+    /// guard may narrow up to the first interleaving point.
+    pub(crate) narrow_cells: Option<(FnIdx, crate::pts::FxHashSet<u32>)>,
+    /// The cell the guard test being applied may narrow (`cell_test`).
+    pub(crate) cell_guard: Option<u32>,
+    /// `PERRY_FACTS_CELL_GUARD=0` turns rule R-CELL-GUARD off.
+    pub cell_guard_on: bool,
+    /// Rule R-SUM-GUARD (`gen/narrow.rs`); `PERRY_FACTS_SUM_GUARD=0` turns
+    /// it off.
+    pub sum_guard_on: bool,
+    /// Rule R-SUM-GUARD: per module, the bindings its top-level body
+    /// declares (`Gen::module_bindings`).
+    pub(crate) module_lets: crate::pts::FxHashMap<u32, std::rc::Rc<crate::pts::FxHashSet<u32>>>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=cellguard`): a cell
+    /// narrowing never ends (it narrows past calls).
+    pub cell_guard_sabotage: bool,
+    /// Negative control of rule AND-JOIN (`gen/narrow.rs`,
+    /// `PERRY_FACTS_SABOTAGE=andjoin`): the right operand's side alone.
+    pub and_join_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=g1true`): a failed
+    /// `x.f === true` is taken for a falsy `x.f`.
+    pub g1_sabotage: bool,
+    /// Negative control of rule R-ELEM-GUARD (`gen/narrow.rs`,
+    /// `PERRY_FACTS_SABOTAGE=elemguard`): every element
+    /// read of a rest array is taken for one no use of the array precedes.
+    pub elem_guard_sabotage: bool,
+    /// Rule R-ELEM-GUARD: the reads `p[c]` of the bodies being walked that
+    /// run before any use of the rest array `p` (`clean_stmts`), by address.
+    pub(crate) elem_clean: crate::pts::FxHashSet<usize>,
+    /// Rule R-ELEM-GUARD: the narrowing id of element `(module, p, c)`.
+    pub(crate) elem_ids: crate::pts::FxHashMap<(u32, u32, u32), u32>,
+    /// Rule R-ELEM-GUARD: the node of the last such read walked.
+    pub(crate) elem_nodes: crate::pts::FxHashMap<(u32, u32, u32), NodeId>,
     /// The parameters of the body being walked that a sloppy mapped
     /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
     /// writes one at no write of it in the text (rule FOR-ASSIGN).
@@ -504,8 +540,22 @@ pub struct Gen<'a> {
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=nsvarearly` (negative control): rule
+    /// R-NS-VAR-EARLY (`link_exports`) gives no export its `undefined`.
+    pub ns_var_early_sabotage: bool,
     /// Negative control `extresult` (`Gen::native_call`).
     pub ext_result_sabotage: bool,
+    /// Negative control `extbytes` (`native_call`).
+    pub ext_bytes_sabotage: bool,
+    /// Negative control `uirow`: a perry/ui callback is called with no
+    /// arguments (R-UI-ROW).
+    pub ui_row_sabotage: bool,
+    /// Negative control `uistack`: a stack's children that are no array
+    /// literal are not walked (`ArgKind::Widgets`).
+    pub ui_stack_sabotage: bool,
+    /// Sabotage `uishape`: a table call is read by position, not by the slot
+    /// each argument fills, and a config that is no literal is not read.
+    pub ui_shape_sabotage: bool,
     /// The birth of each manifest extern's function value: one function
     /// object per link symbol (the linker binds a symbol to one address),
     /// as a module export has one birth. Its identity, not a memo: two
@@ -537,6 +587,11 @@ pub struct Gen<'a> {
     /// after an `if` is narrowed, the locals the arm that completes may
     /// write, each with the collector of the writes the `if` made.
     pub(crate) exit_arm_written: Vec<(u32, NodeId)>,
+    /// Rule EXIT-ARM for cells (`narrow::arm_cells_kept`): while the
+    /// early-exit guard after an `if` is narrowed, `Some(kept)` when the
+    /// completing arm may run code outside the body's text; a cell of the
+    /// body not in `kept` is then not narrowed (that code may write it).
+    pub(crate) exit_arm_cells: Option<Vec<u32>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=exitnarrow`): the early-exit
     /// guard narrows a local the completing arm wrote as if the arm had not
     /// run.
@@ -550,6 +605,20 @@ pub struct Gen<'a> {
     /// (`gen::narrow`, "Writes on a leaving path";
     /// `FactsConfig::no_leaving_writes`).
     pub leaving_writes: bool,
+    /// R-WEB-DERIVED: the start of a version (`narrow::push_version`) is a
+    /// relay (`FactsConfig::no_version_relay`).
+    pub version_relay: bool,
+    /// R-END-RELAY: a narrowing's end no write reaches is a relay of its
+    /// start (`narrow::end_relay_of`; `FactsConfig::no_end_relay`).
+    pub end_relay: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=endrelay`): a write of a
+    /// narrowed local does not reach the narrowing's end.
+    pub end_relay_sabotage: bool,
+    /// R-TRIP-BOUND on (`FactsConfig::no_trip_bound`).
+    pub trip_bound: bool,
+    /// R-TRIP-BOUND: the capped increments of the walked body
+    /// (`trip_bound::trip_caps`), saved and restored with its scope.
+    pub trip_caps: trip_bound::TripCaps,
     /// −0 tolerance (`zero_sign`): the expression `expr` evaluates next is
     /// an operand whose parent classifies its use (a compare, an integer
     /// rule, a copy, a store, a call argument); any other is a
@@ -561,6 +630,13 @@ pub struct Gen<'a> {
     /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
     /// is held by nothing after the operator. Taken by `expr`.
     pub conv_operand: bool,
+    /// Rule R-KEY-CONCAT: the address of the `+` (or template part) whose
+    /// value is directly a computed member key (`Gen::key_expr`), or of a
+    /// direct sum operand of one; 0 = none. Taken by the `+` it names.
+    pub(crate) key_sum: usize,
+    /// R-DV-READONLY: the `.buffer` read node (and its offset) of the
+    /// `new DataView` being generated (`gen_expr/classes/construct.rs`).
+    pub(crate) dv_buf_arg: Option<(NodeId, u32)>,
     /// DECISIONS 217: the expression being generated is a [[Set]] whose key
     /// the program checks (`Gen::expr`); its store sites get
     /// `StoreSite::proto_checked`.
@@ -581,6 +657,10 @@ pub struct Gen<'a> {
     /// (`Gen::if_stmt`): its node, the then and else tests, and whether it
     /// is a plain-async step arm. `Gen::stmts` takes it after an `if`.
     pub(crate) last_if_test: Option<(NodeId, u8, u8, bool)>,
+    /// R-LOOP-EXIT: the test node of the `while`, `do`-`while` or `for`
+    /// statement walked last (a `for` without a test: the `true` node).
+    /// `Gen::stmts` takes it after a loop.
+    pub(crate) last_loop_test: Option<NodeId>,
     /// The compound `o.k op= v` read being walked (13.15.3 step 2): the
     /// PropertySet's value's `PropertyGet` of the same key at the store's
     /// offset. It is the compound's `UpdateGet` site, not a read site.
@@ -589,6 +669,8 @@ pub struct Gen<'a> {
     /// branch's writes are dropped from the reads after it, also a branch
     /// that falls through to them.
     pub leaving_write_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=narrowelse`: exclusive arms (`narrow_arms_join`) keep only the last arm's writes.
+    pub narrow_else_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
@@ -597,10 +679,19 @@ pub struct Gen<'a> {
     /// predicate call narrows a local its own argument list wrote (rule
     /// ARG-WRITE, `narrow::holds_past_args`).
     pub arg_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=aliaswrite`): rule
+    /// ALIAS-GUARD carries a fact over from a copy other code can write
+    /// (`narrow::guard_aliases`).
+    pub alias_write_sabotage: bool,
     /// The loops and `switch`es (`jumps`) and `try` statements (`tries`)
     /// the walk is inside: where an unlabeled `break`/`continue` lands, and
     /// whether a `throw` or a `finally` stays inside a narrowing's code.
     pub jumps: u32,
+    /// Rule R-SWITCH-TOTAL: the `switch` the body being walked completes
+    /// only by leaving unmatched (`narrow::completes_only_past_switch`, the
+    /// statement's address), and whether its walk made the body's
+    /// `undefined` result the rule's (`Cons::PrimNoneOf`).
+    pub total_switch: Option<(usize, bool)>,
     pub tries: u32,
     /// The `import()` / `require(expr)` specifiers of the bodies walked, by
     /// module (`live_dynamic_imports`): in the activation pass, the sites a
@@ -781,6 +872,12 @@ pub(crate) struct Fx {
     /// a local or of `this`, a local write and a `return` in the arm pass
     /// only once it holds one (`Gen::live_gate`).
     pub live: Option<NodeId>,
+    /// R-LOOP-EXIT (ECMA-262 14.7.3.2, 14.7.4.2, 14.7.2.2): the node that
+    /// holds a value once the statements walked can be reached past the
+    /// break-free loops before them in their lists, each of which ends
+    /// only when its test is falsy. A `return` passes only once it holds
+    /// one (`Gen::ret_gate`); `None` when no such loop precedes.
+    pub ret_live: Option<NodeId>,
 }
 
 #[path = "gen/import_values.rs"]
@@ -974,6 +1071,7 @@ impl<'a> Gen<'a> {
             store_sites: Vec::new(),
             folded_sites: Vec::new(),
             member_ops: Vec::new(),
+            copies: Default::default(),
             element_sites: Vec::new(),
             binary_sites: Vec::new(),
             element_values: Vec::new(),
@@ -1024,7 +1122,7 @@ impl<'a> Gen<'a> {
             binding_writes: FxHashMap::default(),
             for_binding: None,
             record_locals: Default::default(),
-            record_sources: Default::default(),
+            needs_iter_locals: Default::default(),
             last_local_set: None,
             stmt_seq: None,
             stmt_seq_kept: 0,
@@ -1036,6 +1134,18 @@ impl<'a> Gen<'a> {
             new_array_elem: false,
             in_bounds: Default::default(),
             narrow_scope: None,
+            narrow_cells: None,
+            cell_guard: None,
+            cell_guard_on: false,
+            sum_guard_on: false,
+            module_lets: Default::default(),
+            cell_guard_sabotage: false,
+            and_join_sabotage: false,
+            g1_sabotage: false,
+            elem_guard_sabotage: false,
+            elem_clean: Default::default(),
+            elem_ids: Default::default(),
+            elem_nodes: Default::default(),
             mapped_params: None,
             webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
@@ -1086,7 +1196,12 @@ impl<'a> Gen<'a> {
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             native_export_sabotage: false,
+            ns_var_early_sabotage: false,
             ext_result_sabotage: false,
+            ext_bytes_sabotage: false,
+            ui_row_sabotage: false,
+            ui_stack_sabotage: false,
+            ui_shape_sabotage: false,
             extern_births: Default::default(),
             int_ranges: true,
             arr_lengths: true,
@@ -1097,21 +1212,33 @@ impl<'a> Gen<'a> {
             guard_presence: true,
             guard_aliases: Vec::new(),
             exit_arm_written: Vec::new(),
+            exit_arm_cells: None,
             exit_narrow_sabotage: false,
             name_folds: true,
             leaving_writes: true,
+            version_relay: true,
+            end_relay: true,
+            end_relay_sabotage: false,
+            trip_bound: true,
+            trip_caps: Default::default(),
             zs_ok: false,
             conv_operand: false,
+            key_sum: 0,
+            dv_buf_arg: None,
             set_checked: false,
             conv_here: false,
             conv_wrap: false,
             typeof_operand: None,
             last_if_test: None,
+            last_loop_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
+            narrow_else_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
+            alias_write_sabotage: false,
             jumps: 0,
+            total_switch: None,
             tries: 0,
             dynimport_seen: Default::default(),
             dynamic_only: Default::default(),

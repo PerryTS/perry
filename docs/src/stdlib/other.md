@@ -107,6 +107,13 @@ ee.on("data", (chunk) => console.log("got:", chunk));
 ee.emit("data", "hello");
 ```
 
+The module helper `on(emitter, name)` from `node:events` returns an async
+iterator of argument arrays. On an EventEmitter, an `error` event ends
+iteration and rejects the oldest pending `next()` with the emitted error.
+If no call is waiting, the iterator yields queued events before rejecting
+once. Subsequent calls finish with `done: true`. Iterating `"error"` itself
+yields those events as data. A web EventTarget gets no extra error listener.
+
 ## worker_threads
 
 `markAsUncloneable(obj)` returns `undefined`. Marking an ordinary object makes
@@ -284,15 +291,18 @@ each flag once. Membership does not enable Node runtime options in a Perry binar
 
 ## node-pty (Pseudo-terminals)
 
-A runtime-native pty (#6563) — `openpty`/`fork` with the slave as the child's
-controlling terminal, no N-API addon. Importable as both `node-pty` and the
-API-identical `@lydell/node-pty` fork, statically or via dynamic `import()`.
-POSIX only for now (macOS + Linux); on other hosts `spawn` throws, which
-triggers consumers' non-pty fallback paths.
+A runtime-native pty (#6563), no N-API addon: on macOS and Linux,
+`openpty`/`fork` with the slave as the child's controlling terminal; on
+Windows, ConPTY. Importable as `node-pty`, the API-identical
+`@lydell/node-pty` fork, and `bun-pty`, statically or via dynamic `import()`.
+On other hosts `spawn` throws, which triggers consumers' non-pty fallback
+paths.
 
 `onData` delivers UTF-8 strings (multi-byte sequences split across reads are
 reassembled); `onExit` fires `{ exitCode, signal }` with the numeric signal
-for a signal death and `undefined` otherwise; `kill()` defaults to `SIGHUP`
+for a signal death and `0` otherwise (`undefined` on Windows, as in
+node-pty's Windows terminal). `bun-pty` keeps its own payload: a normal exit
+fires `{ exitCode }` with no `signal` key. `kill()` defaults to `SIGHUP`
 like node-pty. `TERM` in the child comes from `name`.
 
 ```typescript,no-test
@@ -341,6 +351,10 @@ options; it stops the native watcher and drains queued events before its
 promise resolves, so no callback fires afterward. Live subscriptions keep the
 event loop active. `writeSnapshot` and `getEventsSince` use the same snapshot
 diff semantics as overflow recovery.
+
+`subscribe` resolves to a subscription object, as the root package does:
+`subscription.unsubscribe()` stops that one subscription and returns the same
+promise `unsubscribe(dir, callback, options)` would.
 
 ## External native bindings
 

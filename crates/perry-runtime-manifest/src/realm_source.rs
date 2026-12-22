@@ -464,7 +464,9 @@ fn take_dispatch(all: &mut Vec<Value>) -> Vec<Value> {
     marks
         .into_iter()
         .map(|m| {
-            let Value::Object(mut m) = m else { unreachable!() };
+            let Value::Object(mut m) = m else {
+                unreachable!()
+            };
             Value::Object(BTreeMap::from([
                 ("keys".into(), m.remove("dispatch").unwrap()),
                 ("body".into(), m.remove("dispatch_body").unwrap()),
@@ -803,7 +805,14 @@ fn declarations_with_receivers(
             if ts.get(open + 1).is_some_and(|t| t.text == "dispatch")
                 && ts.get(open + 2).is_some_and(|t| t.text == "=")
             {
-                out.push(dispatch_at_body(&ts[open + 3..end], &ts, end, source, path, &mut resolve)?);
+                out.push(dispatch_at_body(
+                    &ts[open + 3..end],
+                    &ts,
+                    end,
+                    source,
+                    path,
+                    &mut resolve,
+                )?);
                 skip_until = end + 1;
                 continue;
             }

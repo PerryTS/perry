@@ -283,7 +283,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         let key = if op < 4 { op & !1 } else { op };
         let (block, incoming) = groups
             .entry(key)
-            .or_insert_with(|| (ctx.new_block("cmpgraph.coerce"), Vec::new()));
+            .or_insert_with(|| (ctx.new_cold_block("cmpgraph.coerce"), Vec::new()));
         let pred = ctx.block().label.clone();
         let (yes, no) = if op == 1 || op == 3 {
             (node.no, node.yes)

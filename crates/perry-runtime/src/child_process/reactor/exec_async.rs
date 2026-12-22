@@ -74,24 +74,29 @@ pub(in crate::child_process) fn cp_exec_async(
             crate::fn_info!(cp_method_unref, 0; with_declared(0)),
         ),
     ];
-    let cp = cp_box_ptr(cp_build_object(&methods, CP_SHAPE_ID + methods.len() as u32) as *const u8);
-    cp_set_field(cp, b"exitCode", TAG_NULL_F64);
-    cp_set_field(cp, b"signalCode", TAG_NULL_F64);
-    cp_set_field(cp, b"killed", TAG_FALSE_F64);
-    cp_set_field(cp, b"connected", TAG_FALSE_F64);
+    // The ChildProcess, its methods, keys and `spawnfile` allocate: the
+    // callback and the ChildProcess are rooted, and the pending record takes
+    // the callback's current value after the last allocation here.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cb = scope.root_nanbox_f64(cb_val);
+    let cp = scope
+        .root_nanbox_f64(cp_box_ptr(
+            cp_build_object(&methods, CP_SHAPE_ID + methods.len() as u32) as *const u8,
+        ));
+    cp_set_field(cp.get_nanbox_f64(), b"exitCode", TAG_NULL_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"signalCode", TAG_NULL_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"killed", TAG_FALSE_F64);
+    cp_set_field(cp.get_nanbox_f64(), b"connected", TAG_FALSE_F64);
     // `cp_command_for_program` may resolve a bare executable against PATH to
     // keep macOS on `posix_spawn`, but Node exposes the caller's original
     // `execFile` spelling through `ChildProcess.spawnfile`. Keep the resolved
     // path above for launch-error metadata and publish the explicit spelling
     // when that API supplied one. `exec` continues to expose its real shell.
-    cp_set_field(
-        cp,
-        b"spawnfile",
-        cp_box_string(public_spawnfile.as_deref().unwrap_or(&file)),
-    );
+    let spawnfile = cp_box_string(public_spawnfile.as_deref().unwrap_or(&file));
+    cp_set_field(cp.get_nanbox_f64(), b"spawnfile", spawnfile);
 
     let exec = Box::new(CpExecPending {
-        cb_bits: cb_val.to_bits(),
+        cb_bits: cb.get_nanbox_u64(),
         stdout: Vec::new(),
         stderr: Vec::new(),
         run_options,
@@ -101,7 +106,7 @@ pub(in crate::child_process) fn cp_exec_async(
         exceeded: false,
         timed_out: false,
     });
-    cp_exec_launch(cp, command, exec, timeout, kill_signal)
+    cp_exec_launch(cp.get_nanbox_f64(), command, exec, timeout, kill_signal)
 }
 
 /// Unix: Node's `execFile` is a `spawn` with the default stdio (three pipes,
@@ -111,10 +116,16 @@ pub(in crate::child_process) fn cp_exec_async(
 fn cp_exec_launch(
     cp: f64,
     mut command: Command,
-    exec: Box<CpExecPending>,
+    mut exec: Box<CpExecPending>,
     timeout: Option<Duration>,
     kill_signal: i32,
 ) -> f64 {
+    // The sockets, the registration (async-hooks `init` is user code) and the
+    // listeners allocate: the ChildProcess and the callback stay rooted until
+    // the live-child record (a root of its own) holds them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
+    let cb = scope.root_nanbox_u64(exec.cb_bits);
     let kinds = [CpStdio::Pipe, CpStdio::Pipe, CpStdio::Pipe];
     let launch = cp_apply_live_stdio(&mut command, &kinds)
         .map_err(|error| (error, Vec::new()))
@@ -124,9 +135,9 @@ fn cp_exec_launch(
         });
     match launch {
         Ok((child, parents)) => {
-            let sockets = cp_attach_pipe_sockets(cp, &kinds, parents);
+            let sockets = cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &kinds, parents);
             let handle = cp_register_live_child(
-                cp,
+                cp.get_nanbox_f64(),
                 sockets.slot(1),
                 sockets.slot(2),
                 sockets.slot(0),
@@ -139,16 +150,18 @@ fn cp_exec_launch(
             );
             // The reactor only runs on a later pump, so the pending callback is
             // in place before any event of this child is handled.
+            exec.cb_bits = cb.get_nanbox_u64();
             if let Some(lc) = cp_live_lock().as_mut().and_then(|map| map.get_mut(&handle)) {
                 lc.exec = Some(exec);
             }
             cp_watch_exec_output(handle, &sockets);
             cp_watch_pipe_closes(handle, &sockets);
-            cp
+            cp.get_nanbox_f64()
         }
         Err((error, pipes)) => {
-            cp_attach_pipe_sockets(cp, &kinds, pipes);
-            cp_exec_spawn_failed(cp, exec, &error)
+            cp_attach_pipe_sockets(&scope, cp.get_nanbox_f64(), &kinds, pipes);
+            exec.cb_bits = cb.get_nanbox_u64();
+            cp_exec_spawn_failed(cp.get_nanbox_f64(), exec, &error)
         }
     }
 }
@@ -284,6 +297,11 @@ fn cp_exec_launch(
 /// Could not spawn at all (ENOENT, EACCES…). Build the same callback error
 /// the sync path produced and fire it on a later tick.
 fn cp_exec_spawn_failed(cp: f64, exec: Box<CpExecPending>, error: &std::io::Error) -> f64 {
+    // The callback arguments allocate: the ChildProcess and the callback are
+    // rooted across them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
+    let cb = scope.root_nanbox_u64(exec.cb_bits);
     let run = CpRun {
         stdout: Vec::new(),
         stderr: Vec::new(),
@@ -304,8 +322,8 @@ fn cp_exec_spawn_failed(cp: f64, exec: Box<CpExecPending>, error: &std::io::Erro
         &exec.mode,
     )
     .unwrap_or_else(|_| crate::string::throw_invalid_string_length());
-    cp_defer_exec_callback(f64::from_bits(exec.cb_bits), err, out, errout);
-    cp
+    cp_defer_exec_callback(cb.get_nanbox_f64(), err, out, errout);
+    cp.get_nanbox_f64()
 }
 
 /// Append a chunk to an exec child's captured stdout/stderr. Returns
@@ -346,11 +364,14 @@ pub(super) fn cp_exec_fire_close(
     signal: Option<i32>,
     pid: i32,
 ) {
-    let cb_bits = exec.cb_bits;
+    // The record left the live table (no longer scanned) and the arguments
+    // allocate and may collect: the callback is rooted across them.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cb = scope.root_nanbox_u64(exec.cb_bits);
     let Ok((err, out, errout)) = cp_exec_close_args(*exec, code, signal, pid) else {
         crate::string::throw_invalid_string_length()
     };
-    let cb = crate::fs::extract_closure_ptr(f64::from_bits(cb_bits));
+    let cb = crate::fs::extract_closure_ptr(cb.get_nanbox_f64());
     if !cb.is_null() {
         crate::closure::js_closure_call3(
             cb,
@@ -406,11 +427,14 @@ pub(in crate::child_process) fn cp_defer_exec_callback(
     stdout: f64,
     stderr: f64,
 ) {
+    // The closure allocates and may collect: the four values are rooted across
+    // it and captured from the roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let values = [cb_val, err, stdout, stderr].map(|value| scope.root_nanbox_f64(value));
     let deferred = js_closure_alloc(crate::fn_info!(cp_exec_cb_thunk, 0; with_declared(0)), 4);
-    js_closure_set_capture_ptr(deferred, 0, cb_val.to_bits() as i64);
-    js_closure_set_capture_ptr(deferred, 1, err.to_bits() as i64);
-    js_closure_set_capture_ptr(deferred, 2, stdout.to_bits() as i64);
-    js_closure_set_capture_ptr(deferred, 3, stderr.to_bits() as i64);
+    for (slot, value) in values.iter().enumerate() {
+        js_closure_set_capture_ptr(deferred, slot as u32, value.get_nanbox_u64() as i64);
+    }
     crate::timer::schedule_native_immediate(deferred as i64, &[], "PIPEWRAP");
 }
 

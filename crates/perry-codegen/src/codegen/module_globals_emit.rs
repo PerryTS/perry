@@ -680,7 +680,7 @@ pub(crate) fn emit_module_globals(
 
     // Phase E: register and emit static class fields as module globals.
     // Each `static foo: T = init` becomes `@perry_static_<modprefix>__
-    // <class>__<field>` initialized to 0.0. The init expression runs
+    // <class>__<field>` initialized to `undefined`. The init expression runs
     // in compile_module_entry's main/init function before user code.
     let mut static_field_globals: HashMap<(String, String), String> = HashMap::new();
     // Track which `@perry_static_*` globals we've already emitted (defining or
@@ -717,7 +717,9 @@ pub(crate) fn emit_module_globals(
             // assignments execute against this single slot.
             if external_globals_emitted.insert(name.clone()) {
                 // #10399: static class fields are written by module init.
-                llmod.add_module_state_global(&name, DOUBLE, "0.0");
+                // `undefined` until the field's definition: an earlier read
+                // (`static a = C.b; static b = 1;`) finds no own property.
+                llmod.add_module_state_global(&name, DOUBLE, "0x7FFC000000000001");
             }
             static_field_globals.insert((c.name.clone(), sf.name.clone()), name);
         }

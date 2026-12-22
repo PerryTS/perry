@@ -142,6 +142,7 @@ struct State {
 pub fn collect_loop_bounded_i32_locals(
     stmts: &[Stmt],
     compile_time_constants: &HashMap<u32, f64>,
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
     let mut st = State::default();
     st.module_consts = compile_time_constants
@@ -156,6 +157,7 @@ pub fn collect_loop_bounded_i32_locals(
         .collect();
     collect_declarations(stmts, &mut st);
     collect_const_ints(stmts, &mut st);
+    st.written_elsewhere(written_elsewhere);
 
     let empty: HashMap<u32, GuardedLevel> = HashMap::new();
     walk_stmts(stmts, &empty, &mut st);
@@ -219,8 +221,9 @@ pub fn collect_loop_bounded_i32_locals(
 pub fn collect_reassociable_f64_accumulators(
     stmts: &[Stmt],
     compile_time_constants: &HashMap<u32, f64>,
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
-    let st = analysed_state(stmts, compile_time_constants);
+    let st = analysed_state(stmts, compile_time_constants, written_elsewhere);
     let induction_intervals = induction_intervals(&st);
     collect_bounded_accumulator_locals(
         stmts,
@@ -249,8 +252,9 @@ pub(crate) struct LoopInductionFacts {
 pub fn collect_loop_induction_facts(
     stmts: &[Stmt],
     compile_time_constants: &HashMap<u32, f64>,
+    written_elsewhere: &HashSet<u32>,
 ) -> LoopInductionFacts {
-    let st = analysed_state(stmts, compile_time_constants);
+    let st = analysed_state(stmts, compile_time_constants, written_elsewhere);
     let intervals = induction_intervals(&st);
     let mut integer_constants = st.module_consts.clone();
     integer_constants.extend(st.const_ints.iter().map(|(&id, &v)| (id, v)));
@@ -261,7 +265,11 @@ pub fn collect_loop_induction_facts(
 }
 
 /// Run the whole-function walk once; both interval consumers start here.
-fn analysed_state(stmts: &[Stmt], compile_time_constants: &HashMap<u32, f64>) -> State {
+fn analysed_state(
+    stmts: &[Stmt],
+    compile_time_constants: &HashMap<u32, f64>,
+    written_elsewhere: &HashSet<u32>,
+) -> State {
     let mut st = State::default();
     st.module_consts = compile_time_constants
         .iter()
@@ -275,6 +283,7 @@ fn analysed_state(stmts: &[Stmt], compile_time_constants: &HashMap<u32, f64>) ->
         .collect();
     collect_declarations(stmts, &mut st);
     collect_const_ints(stmts, &mut st);
+    st.written_elsewhere(written_elsewhere);
     let empty: HashMap<u32, GuardedLevel> = HashMap::new();
     walk_stmts(stmts, &empty, &mut st);
     st
@@ -343,6 +352,16 @@ fn const_i32_value(e: &Expr, st: &State) -> Option<i64> {
 /// hoisted `var`, a `let` in two switch arms sharing an id) loses the
 /// single-entry-value premise the interval rests on, so it is rejected
 /// outright.
+impl State {
+    /// Module bindings another body writes have no interval and are no
+    /// constant: this body does not show all their writes.
+    fn written_elsewhere(&mut self, ids: &HashSet<u32>) {
+        self.bad_decl.extend(ids);
+        self.const_ints.retain(|id, _| !ids.contains(id));
+        self.declared_init.retain(|id, _| !ids.contains(id));
+    }
+}
+
 fn collect_declarations(stmts: &[Stmt], st: &mut State) {
     for_each_let(stmts, &mut |id, init, _mutable| {
         if st.declared_init.contains_key(&id) {

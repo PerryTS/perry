@@ -221,3 +221,82 @@ fn a_stream_detach_reaches_another_view_of_the_buffer() {
         ElemRep::Boxed
     );
 }
+
+#[test]
+fn typed_store_calls_the_concrete_setter_with_the_view() {
+    let install = r#"Object.defineProperty(Float32Array.prototype, "mark", {
+        set(this: any, value: number) { this.buffer.transfer(); }
+    });"#;
+    assert_eq!(
+        elem(&format!("{install} (ta as any).mark = 1;")),
+        ElemRep::Boxed
+    );
+    assert_eq!(
+        elem(&format!("{install} (ta as any).other = 1;")),
+        ElemRep::F64
+    );
+}
+
+#[test]
+fn typed_store_undefined_key_reaches_the_shared_setter() {
+    assert_eq!(
+        elem(
+            r#"Object.defineProperty(TAP, "undefined", {
+        set(v: number) { (ta.buffer as any).transfer(); }
+    });
+    const keys = [0]; ta[keys[4]] = 1;"#
+        ),
+        ElemRep::Boxed
+    );
+}
+
+#[test]
+fn typed_store_canonical_key_only_converts_the_value() {
+    // Test the view directly. A numeric accessor is also mirrored on
+    // ObjectProto, so even fill's *destination Array* may see its setter.
+    for key in ["1.5", "-0", "NaN", "Infinity", "01"] {
+        let src = format!(
+            r#"
+            const ta = new Float32Array(4);
+            Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), "{key}", {{
+                set(this: any, v: number) {{ this.buffer.transfer(); }}
+            }});
+            (ta as any)["{key}"] = 1;
+        "#
+        );
+        let ast = perry_parser::parse_typescript(&src, "t.ts").unwrap();
+        let hir = perry_hir::lower_module(&ast, "t", "t.ts").unwrap();
+        let mut g = crate::r#gen::Gen::new(vec![("t.ts", &hir)], false, false);
+        g.m.max_work = 50_000_000;
+        g.register_all();
+        g.link_exports();
+        g.walk_all();
+        g.feed_parent_values();
+        g.m.summarize_and_replay();
+        g.m.solve();
+        assert!(!g.m.aborted);
+        let store = g
+            .element_sites
+            .iter()
+            .find(|e| e.op == crate::derive::ElementOp::Write)
+            .unwrap();
+        let receivers = g.m.nodes[store.recv as usize].pts.to_sorted();
+        assert_eq!(receivers.len(), 1);
+        let canonical = key != "01";
+        assert_eq!(
+            g.m.ta_fixed_len(receivers[0]),
+            canonical.then_some(4),
+            "{key}"
+        );
+        assert_eq!(
+            g.m.quiet_ta_store_key(store.recv, store.idx, true),
+            canonical,
+            "{key}"
+        );
+        assert_eq!(
+            g.m.quiet_ta_store_key(store.recv, store.idx, false),
+            canonical,
+            "{key}"
+        );
+    }
+}

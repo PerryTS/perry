@@ -1,6 +1,11 @@
-pub(super) fn throw_invalid_buffer_size() -> ! {
+fn throw_invalid_buffer_size(width: usize) -> ! {
+    let message: &[u8] = match width {
+        2 => b"Buffer size must be a multiple of 16-bits",
+        4 => b"Buffer size must be a multiple of 32-bits",
+        _ => b"Buffer size must be a multiple of 64-bits",
+    };
     crate::exception::throw_core(crate::error::CoreError::range_error_with_own_code(
-        b"Buffer size must be a multiple of the requested word size",
+        message,
         b"ERR_INVALID_BUFFER_SIZE",
     ))
 }
@@ -20,7 +25,7 @@ fn swap_words(value: f64, width: usize) {
         true
     });
     if !result {
-        throw_invalid_buffer_size();
+        throw_invalid_buffer_size(width);
     }
 }
 

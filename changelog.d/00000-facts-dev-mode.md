@@ -1,0 +1,1 @@
+Use `perry compile app.ts --facts dev` to stop at the first unknown value and see its origin. Dev mode runs without limits. Use `--facts-stop-at N` to select an unknown or `--facts-list-unknown` to list them all and continue.

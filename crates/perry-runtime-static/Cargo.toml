@@ -39,6 +39,7 @@ wasi-node-modules = [
     "perry-stdlib/async-bridge",
     "perry-stdlib/bundled-events",
     "perry-stdlib/bundled-streams",
+    "perry-stdlib/streams-compression",
     "perry-stdlib/crypto",
     "perry-stdlib/http-server",
     "perry-stdlib/web-fetch",

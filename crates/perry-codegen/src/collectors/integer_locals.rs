@@ -412,7 +412,13 @@ pub fn collect_integer_locals(
         arg_dependent_clamp_fn_ids,
         numeric_locals,
         &HashSet::new(),
-        &super::not_bigint_locals::NotBigIntFacts::collect(stmts, &[], &HashMap::new()),
+        &super::not_bigint_locals::NotBigIntFacts::collect(
+            stmts,
+            &[],
+            &HashMap::new(),
+            &HashSet::new(),
+        ),
+        &HashSet::new(),
     )
 }
 
@@ -429,6 +435,7 @@ pub(crate) fn collect_integer_locals_with_seeds(
     seed_locals: &HashSet<u32>,
     // #10418: which bitwise results are Numbers rather than possible BigInts.
     not_bigint: &super::not_bigint_locals::NotBigIntFacts,
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
     collect_integer_locals_and_exits(
         stmts,
@@ -438,6 +445,7 @@ pub(crate) fn collect_integer_locals_with_seeds(
         numeric_locals,
         seed_locals,
         not_bigint,
+        written_elsewhere,
     )
     .0
 }
@@ -448,6 +456,9 @@ pub(crate) fn collect_integer_locals_with_seeds(
 /// with overflow checks (`stmt/loops/overflow_exit/lower.rs::lower_overflow_exit_for`); every
 /// other consumer may read them as ordinary int32 locals, because the loop
 /// they are scoped to only ever observes their exact value.
+///
+/// `written_elsewhere` names the module bindings a body other than `stmts`
+/// writes: `stmts` does not show those writes, so no such binding is admitted.
 pub(crate) fn collect_integer_locals_and_exits(
     stmts: &[perry_hir::Stmt],
     flat_const_ids: &HashSet<u32>,
@@ -456,6 +467,7 @@ pub(crate) fn collect_integer_locals_and_exits(
     numeric_locals: &HashSet<u32>,
     seed_locals: &HashSet<u32>,
     not_bigint: &super::not_bigint_locals::NotBigIntFacts,
+    written_elsewhere: &HashSet<u32>,
 ) -> (HashSet<u32>, HashSet<u32>) {
     let mut candidates: HashSet<u32> = seed_locals.clone();
 
@@ -522,7 +534,7 @@ pub(crate) fn collect_integer_locals_and_exits(
     // full rescans of the function body per disqualification.
     let mut localset_written: HashSet<u32> = HashSet::new();
     collect_localset_ids_in_stmts(stmts, &mut localset_written);
-    let known = super::exact_i32_range::KnownRanges::collect(stmts);
+    let known = super::exact_i32_range::KnownRanges::collect(stmts, written_elsewhere);
 
     let mut judge = ProvenanceJudge {
         candidates: &candidates,
@@ -558,6 +570,10 @@ pub(crate) fn collect_integer_locals_and_exits(
             disqualified.insert(id);
         }
     }
+    // A module binding another body writes: that write is not in `stmts`, so
+    // nothing above judged it. Copies of the binding fall with it through the
+    // dependency edges.
+    disqualified.extend(candidates.intersection(written_elsewhere).copied());
     // #12658: the optimistic `undefined` seed is exempt from judgment above,
     // and a hoisted `var` read before its first real write sees exactly that
     // `undefined` (`f(k){ if (k) r = n + 1; var n = 5; n = n * 2 }`). The
@@ -987,7 +1003,8 @@ fn int32_producing_deps(
                     return false;
                 }
                 if arg_dependent_clamp_fn_ids.contains(fid) {
-                    args.iter().all(|a| recurse(a, deps))
+                    // A missing argument is `undefined`, and can be returned.
+                    args.len() == 3 && args.iter().all(|a| recurse(a, deps))
                 } else {
                     true
                 }

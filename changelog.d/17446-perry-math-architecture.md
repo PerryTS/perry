@@ -1,0 +1,1 @@
+- `perry-math` is classified as `runtime-core` in `workspace-architecture.json`, the default dependency closure records `perry-ui`, and the crate is clippy- and rustfmt-clean, so `workspace_architecture.py --check` passes again (#17233).

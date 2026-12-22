@@ -676,7 +676,11 @@ impl LoweringContext {
     /// redeclare its simple parameter with `var` (Annex B.3.4): there the
     /// write goes to the catch parameter and the `var` binding keeps its value.
     pub(crate) fn var_declarator_target(&mut self, name: &str, ty: Type) -> LocalId {
-        if self.catch_param_scopes.iter().any(|scope| scope.contains(name)) {
+        if self
+            .catch_param_scopes
+            .iter()
+            .any(|scope| scope.contains(name))
+        {
             if let Some(id) = self.lookup_local(name) {
                 if !self.var_hoisted_ids.contains(&id) {
                     return id;

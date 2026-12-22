@@ -102,6 +102,7 @@ fn swizzle_loop_defines_all_four_letter_names() {
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),
+        0,
     );
     g.m.solve();
     let m = &g.m;

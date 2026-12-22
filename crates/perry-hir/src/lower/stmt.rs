@@ -235,8 +235,7 @@ pub(crate) fn collect_head_pattern_leaves(
                 match prop {
                     ast::ObjectPatProp::Assign(assign) => {
                         let name = assign.key.sym.to_string();
-                        let id =
-                            ctx.define_head_binding(is_var, &name, Type::Any, assign.key.span);
+                        let id = ctx.define_head_binding(is_var, &name, Type::Any, assign.key.span);
                         out.push((name, id));
                     }
                     ast::ObjectPatProp::KeyValue(kv) => {
@@ -1043,7 +1042,6 @@ fn lower_stmt_inner(
                                 // both lower to a receiver-less NativeMethodCall here, so
                                 // this arm covers both shapes.
                                 let http_class = match (mod_name.as_str(), method.as_str()) {
-                                    ("https", "createServer") => Some("HttpsServer"),
                                     ("http2", "createSecureServer") => Some("Http2SecureServer"),
                                     ("tls", "createServer" | "Server") => Some("Server"),
                                     ("async_hooks", "createHook") => Some("AsyncHook"),

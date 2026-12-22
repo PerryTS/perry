@@ -107,7 +107,11 @@ unsafe fn place_in(widget: i64, window: *mut AnyObject, place: CGPoint) -> Optio
 
 /// Where `place` is in the widget, from its top left, and whether that is inside it. `None` when
 /// the widget is gone or in another window.
-unsafe fn place_of(widget: i64, window: *mut AnyObject, place: CGPoint) -> Option<(f64, f64, bool)> {
+unsafe fn place_of(
+    widget: i64,
+    window: *mut AnyObject,
+    place: CGPoint,
+) -> Option<(f64, f64, bool)> {
     let view: Retained<NSView> = get_widget(widget)?;
     let own_window: *mut AnyObject = msg_send![&*view, window];
     if own_window != window {
@@ -130,8 +134,7 @@ unsafe fn place_of(widget: i64, window: *mut AnyObject, place: CGPoint) -> Optio
 /// Our window at `screen` (a point on the screen), and the point in it. Off our windows, the
 /// window of the widget that has the drag or the lock, as AppKit gives a drag its window.
 unsafe fn window_at(screen: CGPoint) -> Option<(*mut AnyObject, CGPoint)> {
-    let number: isize =
-        msg_send![class!(NSWindow), windowNumberAtPoint: screen, belowWindowWithWindowNumber: 0isize];
+    let number: isize = msg_send![class!(NSWindow), windowNumberAtPoint: screen, belowWindowWithWindowNumber: 0isize];
     let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
     let mut window: *mut AnyObject = msg_send![app, windowWithWindowNumber: number];
     if window.is_null() {
@@ -247,8 +250,12 @@ unsafe fn handle_event(event: *mut AnyObject) {
 /// The widget a press lands on when none listens to presses but one listens to moves or the
 /// release, so that its drag is captured too.
 unsafe fn captured_on_down(window: *mut AnyObject, place: CGPoint) -> Option<i64> {
-    let listening = pointer::widgets(Event::Move).into_iter().chain(pointer::widgets(Event::Up));
-    listening.into_iter().find(|widget| place_in(*widget, window, place).is_some())
+    let listening = pointer::widgets(Event::Move)
+        .into_iter()
+        .chain(pointer::widgets(Event::Up));
+    listening
+        .into_iter()
+        .find(|widget| place_in(*widget, window, place).is_some())
 }
 
 fn listen(widget: i64, event: Event, callback: f64) {
@@ -332,10 +339,15 @@ pub fn lock_pointer(widget: i64) -> bool {
     unsafe {
         // the middle of the view, in the global display space (origin top left of the main screen)
         let bounds: CGRect = view.bounds();
-        let middle = CGPoint::new(bounds.origin.x + bounds.size.width / 2.0, bounds.origin.y + bounds.size.height / 2.0);
-        let in_window: CGPoint = msg_send![&*view, convertPoint: middle, toView: std::ptr::null::<AnyObject>()];
+        let middle = CGPoint::new(
+            bounds.origin.x + bounds.size.width / 2.0,
+            bounds.origin.y + bounds.size.height / 2.0,
+        );
+        let in_window: CGPoint =
+            msg_send![&*view, convertPoint: middle, toView: std::ptr::null::<AnyObject>()];
         let on_screen: CGPoint = msg_send![&*window, convertPointToScreen: in_window];
-        let screens: Retained<objc2_foundation::NSArray<AnyObject>> = msg_send![class!(NSScreen), screens];
+        let screens: Retained<objc2_foundation::NSArray<AnyObject>> =
+            msg_send![class!(NSScreen), screens];
         let main_height = screens.firstObject().map(|screen| {
             let frame: CGRect = msg_send![&*screen, frame];
             frame.size.height
@@ -369,4 +381,28 @@ pub fn unlock_pointer() {
         release_cursor();
         pointer::set_locked(None);
     }
+}
+
+/// Tell the program the size `widget` has now, if it is new.
+fn report_size(widget: i64) {
+    if let Some(view) = get_widget(widget) {
+        let frame: CGRect = unsafe { msg_send![&*view, frame] };
+        perry_ui::resize::resized(widget, frame.size.width, frame.size.height);
+    }
+}
+
+/// `callback` gets `(width, height)` in points: once with the size the widget has (after the
+/// current event, so the layout has run), then each time its frame changes size.
+pub fn set_on_resize(widget: i64, callback: f64) {
+    if perry_ui::resize::listen(widget, callback) {
+        if let Some(view) = get_widget(widget) {
+            let _: () = unsafe { msg_send![&*view, setPostsFrameChangedNotifications: true] };
+            perry_ui_apple::callbacks::action::on_notification(
+                &view,
+                "NSViewFrameDidChangeNotification",
+                move |_| report_size(widget),
+            );
+        }
+    }
+    perry_ui_apple::queue::later_on_main(move || report_size(widget));
 }

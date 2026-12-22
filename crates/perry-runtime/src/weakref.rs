@@ -1061,7 +1061,8 @@ enum HolderDisposition {
     /// Live holder at its current address: process its weak slots.
     Process(usize),
     /// Cannot be proven dead in a minor (an unmarked OLD/longlived holder — a
-    /// minor doesn't mark old-gen): leave it registered for a full GC.
+    /// minor doesn't mark old-gen): clear its targets that died, queue no job,
+    /// and leave it registered for a full GC.
     Keep,
     /// Provably dead (unmarked nursery holder) or unclassifiable (stale /
     /// recycled address): remove it from the registry.
@@ -1078,9 +1079,9 @@ enum HolderDisposition {
 ///   copy or the object carries MARKED and had its weak slots repaired this
 ///   cycle → `Process`;
 /// * a holder that died in this minor → `Drop`;
-/// * an unmarked OLD/longlived holder is live-but-unmarked and its weak slots
-///   were neither repaired nor remembered, so it can be neither proven dead nor
-///   safely processed here → `Keep` (a full GC handles it).
+/// * an unmarked OLD/longlived holder can be neither proven dead nor live
+///   here → `Keep`: the minor clears its targets that died in this minor, and
+///   a full GC queues its jobs.
 unsafe fn resolve_weak_holder_copied(
     ptrs: &crate::gc::CopyingPointerSet,
     addr: usize,
@@ -1170,10 +1171,14 @@ pub(crate) fn process_weak_targets_from_registry(
                     holders.borrow_mut().remove(&addr);
                 });
             }
-            // Live old holder: keep tracking it, but do not process it this
-            // minor (a full GC will). Not dropping keeps a promoted holder from
-            // being forgotten by the registry.
-            HolderDisposition::Keep => {}
+            // Old holder: a minor never marks or frees it, so it may be dead,
+            // and only a full cycle may queue its jobs. Its young targets that
+            // died here must still be cleared now: after the flip their slots
+            // would name reused from-space, which the full can take for live.
+            // A cleared cell stays `Collected` until a full queues it.
+            HolderDisposition::Keep => unsafe {
+                dispatch_weak_holder(addr as *mut ObjectHeader, &liveness, false);
+            },
             HolderDisposition::Process(current) => {
                 if current != addr {
                     WEAK_HOLDERS.with(|holders| {
@@ -1725,8 +1730,8 @@ fn rebuild_finreg_cells(registry: f64) {
 // the object across GC moves, so `js_native_call_method` can recognise a
 // WeakMap/WeakSet held in an `any`-typed binding (e.g. effect's
 // `globalValue(() => new WeakMap())`) and dispatch .has/.get/.set/.delete/
-// .add through to these helpers. 0x27/0x28 are the next free slots after
-// CLASS_ID_BLOB (0x26). Issue #1757/#1758.
+// .add through to these helpers. Issue #1757/#1758. They must differ from
+// every reserved `instanceof` id (perry-abi `builtin_records.rs`).
 /// Weak storage cells exist on a host heap only when the host clears them
 /// (version 3); refuse at construction rather than at the first entry.
 #[cfg(feature = "external-gc")]
@@ -1737,8 +1742,8 @@ pub(crate) fn require_host_weak_collections() {
     );
 }
 
-pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0027;
-pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0028;
+pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0066;
+pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0067;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_new() -> *mut ObjectHeader {
@@ -1781,18 +1786,20 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
         map_handle: crate::gc::RuntimeHandle<'_>,
         adder_handle: crate::gc::RuntimeHandle<'_>,
         entry: f64,
-        iter_to_close: Option<f64>,
+        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
     ) {
-        if !crate::collection_iter::is_entry_object(entry) {
-            if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
-            }
-            crate::collection_iter::throw_not_entry_object(entry);
+        // The entry's "0" / "1" getters and the adder are user code: every value
+        // needed after one of them is read back from its root.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let entry = scope.root_nanbox_f64(entry);
+        if !crate::collection_iter::is_entry_object(entry.get_nanbox_f64()) {
+            crate::collection_iter::close_and_throw_not_entry_object(
+                iter_to_close.map(|iter| iter.get_nanbox_f64()),
+                entry.get_nanbox_f64(),
+            );
         }
-        let entry_bits = entry.to_bits() as i64;
         let result = crate::collection_iter::call_capturing_throw(|| {
-            let key = crate::object::js_object_get_index_polymorphic(entry_bits, 0.0);
-            let val = crate::object::js_object_get_index_polymorphic(entry_bits, 1.0);
+            let (key, val) = crate::collection_iter::entry_key_value(entry);
             let adder = adder_handle.get_nanbox_f64();
             let map = map_handle.get_nanbox_f64();
             crate::collection_iter::call_with_this_capturing_throw(adder, map, &[key, val])
@@ -1800,7 +1807,7 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
         });
         if let Err(exc) = result {
             if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
+                crate::collection_iter::iterator_close_and_rethrow(iter.get_nanbox_f64(), exc);
             }
             crate::exception::rethrow_caught(exc);
         }
@@ -1812,14 +1819,10 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
             let arr_handle = scope.root_nanbox_f64(arr_value);
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
-                let len = js_array_length(arr_ptr) as usize;
-                for i in 0..len {
-                    let entry = {
-                        let arr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const ArrayHeader;
-                        js_array_get_f64(arr, i as u32)
-                    };
+                let mut i = 0;
+                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_entry(map_handle, adder_handle, entry, None);
+                    i += 1;
                 }
             }
         }
@@ -1834,7 +1837,7 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, entry, Some(iter));
+                add_entry(map_handle, adder_handle, entry, Some(iter_handle));
             }
         }
     }
@@ -1890,13 +1893,13 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
-    let add_value = |element: f64, iter_to_close: Option<f64>| {
+    let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_nanbox_f64();
         let result = crate::collection_iter::call_with_this_capturing_throw(adder, set, &[element]);
         if let Err(exc) = result {
             if let Some(iter) = iter_to_close {
-                crate::collection_iter::iterator_close(iter);
+                crate::collection_iter::iterator_close_and_rethrow(iter.get_nanbox_f64(), exc);
             }
             crate::exception::rethrow_caught(exc);
         }
@@ -1908,14 +1911,10 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
             let arr_handle = scope.root_nanbox_f64(arr_value);
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
-                let len = js_array_length(arr_ptr) as usize;
-                for i in 0..len {
-                    let element = {
-                        let arr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64())
-                            as *const ArrayHeader;
-                        js_array_get_f64(arr, i as u32)
-                    };
+                let mut i = 0;
+                while let Some(element) = crate::collection_iter::array_step_value(arr_handle, i) {
                     add_value(element, None);
+                    i += 1;
                 }
             }
         }
@@ -1930,7 +1929,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_value(element, Some(iter));
+                add_value(element, Some(iter_handle));
             }
         }
     }

@@ -976,12 +976,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 // Pre-register leaf vars before lowering the body so the body can
                 // reference them, then emit destructuring assignments.
                 let mut var_ids = Vec::new();
-                crate::lower::collect_head_pattern_leaves(
-                    ctx,
-                    pat,
-                    head_is_var,
-                    &mut var_ids,
-                );
+                crate::lower::collect_head_pattern_leaves(ctx, pat, head_is_var, &mut var_ids);
                 let mut var_idx = 0usize;
                 emit_for_of_pattern_binding(
                     ctx,

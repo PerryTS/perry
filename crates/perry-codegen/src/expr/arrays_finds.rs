@@ -260,10 +260,16 @@ pub(crate) fn lower_uint8array_get_i32(
     // accessors nor a numeric string on a byte view: `u8["length"] | 0` was 0.
     // The proven-numeric fast paths above are untouched.
     if !is_numeric_expr(ctx, index) {
+        let proven = super::ta_element_read::byte_receiver_is_proven(ctx, array);
         let result = rooting::with_operands_rooted(ctx, &[array, index], |ctx, vals| {
             let a = vals[0].clone();
             let key = vals[1].clone();
             let blk = ctx.block();
+            if !proven {
+                // A declaration alone does not prove the receiver: the boxed
+                // [[Get]] keeps its tag, so `null[k]` throws.
+                return Ok(blk.call(DOUBLE, "js_dyn_index_get", &[(DOUBLE, &a), (DOUBLE, &key)]));
+            }
             let handle = unbox_to_i64(blk, &a);
             Ok(blk.call(
                 DOUBLE,
@@ -991,6 +997,7 @@ pub(crate) fn lower(
                         array,
                         &vals[0],
                         &super::u8_buffer_read::U8_BRANDS,
+                        super::byte_cell::Owners::MaybeShared,
                     ) {
                         return Ok(super::index_get::inline_dyn_typed_array::lower_inline_dyn_typed_array_get_with_byte_view_param(
                             ctx, &vals[0], &vals[1], false, Some(&access),
@@ -1025,6 +1032,7 @@ pub(crate) fn lower(
                 |ctx, vals, idx_i32| {
                     Ok(super::u8_buffer_read::emit_u8_cached_get_value(
                         ctx,
+                        array,
                         &vals[0],
                         &idx_i32,
                         "js_uint8array_index_get_value",
@@ -1063,6 +1071,7 @@ pub(crate) fn lower(
                 |ctx, vals, idx_i32| {
                     Ok(super::u8_buffer_read::emit_u8_cached_get_value(
                         ctx,
+                        buffer,
                         &vals[0],
                         &idx_i32,
                         "js_buffer_index_get_value",
@@ -1110,7 +1119,7 @@ pub(crate) fn lower(
             }
             // R-TA-SITE-DECL: a site the facts prove an owner of one kind
             // takes the single proven store (expr/typed_element.rs).
-            if super::typed_element::site_kind(ctx, *element_offset).is_some() {
+            if super::typed_element::taken_site_kind(ctx, *element_offset).is_some() {
                 let strict = ctx.is_strict_fn;
                 if let Some(stored) = super::typed_element::try_lower_store(
                     ctx,
@@ -1119,6 +1128,7 @@ pub(crate) fn lower(
                     value,
                     *element_offset,
                     strict,
+                    value_discarded,
                 )? {
                     if value_discarded {
                         return Ok(double_literal(0.0));
@@ -1126,15 +1136,10 @@ pub(crate) fn lower(
                     return Ok(stored);
                 }
             }
-            if !super::ta_element_read::byte_receiver_is_proven(ctx, array) {
-                return super::index_set_typed_array::lower_dynamic_byte_store(
-                    ctx,
-                    array,
-                    index,
-                    value,
-                    ctx.is_strict_fn,
-                );
-            }
+            // A byte declaration alone does not prove the receiver: an
+            // unproven one keeps the guarded store below, but its misses take
+            // the complete dynamic `[[Set]]` with the boxed receiver.
+            let proven = super::ta_element_read::byte_receiver_is_proven(ctx, array);
             // A value that needs ToNumber (an object, a string, a Boolean, a
             // BigInt, ...) takes the runtime's element store with the JS
             // value: it converts before its bounds test (the conversion can
@@ -1143,6 +1148,15 @@ pub(crate) fn lower(
             if !numeric_index_has_integer_array_index_proof(ctx, index)
                 || super::byte_store_value_needs_tonumber(ctx, value)
             {
+                if !proven {
+                    return super::index_set_typed_array::lower_dynamic_byte_store(
+                        ctx,
+                        array,
+                        index,
+                        value,
+                        ctx.is_strict_fn,
+                    );
+                }
                 // A non-numeric key uses ordinary [[Set]] semantics (including
                 // typed-array named expandos and Symbol keys). The numeric-only
                 // polymorphic index helper can handle byte indices, but its
@@ -1170,37 +1184,42 @@ pub(crate) fn lower(
                             // dropped values (#11450).
                             return Ok(val);
                         }
-                        super::u8_buffer_read::emit_u8_cached_dyn_set(ctx, &a, &key, &val, |ctx| {
-                            let blk = ctx.block();
-                            if key_maybe_string {
-                                // `Uint8ArraySet` is an assignment expression: use
-                                // the canonical receiver-aware setter so expando
-                                // keys, numeric-looking runtime strings, Symbols
-                                // and strictness all match ordinary JavaScript
-                                // property assignment.
-                                blk.call(
-                                    DOUBLE,
-                                    "js_put_value_set",
-                                    &[
-                                        (DOUBLE, &a),
-                                        (DOUBLE, &key),
-                                        (DOUBLE, &val),
-                                        (DOUBLE, &a),
-                                        (I32, strict),
-                                    ],
-                                );
-                            } else {
-                                let handle = unbox_to_i64(blk, &a);
-                                blk.call(
-                                    DOUBLE,
-                                    "js_typed_array_index_set_dynamic",
-                                    &[(I64, &handle), (DOUBLE, &key), (DOUBLE, &val)],
-                                );
-                            }
-                        });
-                        // Both runtime stores return the right-hand side, the
-                        // assignment's value on every arm.
-                        Ok(val)
+                        // Both runtime stores return the right-hand side they
+                        // kept across program code, the assignment's value.
+                        Ok(super::u8_buffer_read::emit_u8_cached_dyn_set(
+                            ctx,
+                            &a,
+                            &key,
+                            &val,
+                            |ctx| {
+                                let blk = ctx.block();
+                                if key_maybe_string {
+                                    // `Uint8ArraySet` is an assignment expression: use
+                                    // the canonical receiver-aware setter so expando
+                                    // keys, numeric-looking runtime strings, Symbols
+                                    // and strictness all match ordinary JavaScript
+                                    // property assignment.
+                                    blk.call(
+                                        DOUBLE,
+                                        "js_put_value_set",
+                                        &[
+                                            (DOUBLE, &a),
+                                            (DOUBLE, &key),
+                                            (DOUBLE, &val),
+                                            (DOUBLE, &a),
+                                            (I32, strict),
+                                        ],
+                                    )
+                                } else {
+                                    let handle = unbox_to_i64(blk, &a);
+                                    blk.call(
+                                        DOUBLE,
+                                        "js_typed_array_index_set_dynamic",
+                                        &[(I64, &handle), (DOUBLE, &key), (DOUBLE, &val)],
+                                    )
+                                }
+                            },
+                        ))
                     })?;
                 if value_discarded {
                     return Ok(double_literal(0.0));
@@ -1232,17 +1251,23 @@ pub(crate) fn lower(
                 ctx.integer_returning_functions,
                 ctx.i32_identity_functions,
             );
-            let idx_i32 = if idx_is_i32 {
-                lower_expr_as_i32(ctx, index)?
+            // `idx_d` / `val_d`: the key and value as Numbers, for an
+            // unproven receiver's dynamic miss.
+            let (idx_i32, idx_d) = if idx_is_i32 {
+                let i32v = lower_expr_as_i32(ctx, index)?;
+                let d = (!proven).then(|| ctx.block().sitofp(I32, &i32v, DOUBLE));
+                (i32v, d)
             } else {
                 let i = lower_expr(ctx, index)?;
-                ctx.block().fptosi(DOUBLE, &i, I32)
+                (ctx.block().fptosi(DOUBLE, &i, I32), Some(i))
             };
             // `raw_value`: the assignment's result when the value is no exact
             // int32 (`(u8[i] = 1.5)` is 1.5, not the stored 1).
             let mut raw_value = None;
-            let val_i32 = if val_is_i32 {
-                lower_expr_as_i32(ctx, value)?
+            let (val_i32, val_d) = if val_is_i32 {
+                let i32v = lower_expr_as_i32(ctx, value)?;
+                let d = (!proven).then(|| ctx.block().sitofp(I32, &i32v, DOUBLE));
+                (i32v, d)
             } else {
                 // A byte store is ToInt32 mod 2^8. A bare `fptosi -> i32` is
                 // poison outside int32 range (x86 yields 0x80000000), so
@@ -1250,22 +1275,28 @@ pub(crate) fn lower(
                 let v = lower_expr(ctx, value)?;
                 let wrapped = ctx.toint32_wrap(&v);
                 if super::byte_store_tonumber_on() {
-                    raw_value = Some(v);
+                    raw_value = Some(v.clone());
                 }
-                wrapped
+                (wrapped, Some(v))
+            };
+            let strict = ctx.is_strict_fn;
+            // A heap value took the runtime store above: the miss arm's
+            // result needs no re-read.
+            debug_assert!(!super::byte_store_value_needs_tonumber(ctx, value));
+            let miss = |helper| match (proven, idx_d.as_deref(), val_d.as_deref()) {
+                (false, Some(idx_d), Some(val_d)) => super::u8_buffer_read::ByteSetMiss::Dynamic {
+                    idx_d,
+                    val_d,
+                    strict,
+                },
+                _ => super::u8_buffer_read::ByteSetMiss::Helper(helper),
             };
             // Slow path accepts either BufferHeader-backed Uint8Arrays or
             // NativeArena typed views.
             let a = lower_expr(ctx, array)?;
             // #10515: admitted owning byte views store inline.
-            super::u8_buffer_read::emit_u8_cached_set_i32(
-                ctx,
-                array,
-                &a,
-                &idx_i32,
-                &val_i32,
-                "js_uint8array_set",
-            );
+            let miss = miss("js_uint8array_set");
+            super::u8_buffer_read::emit_u8_cached_set_i32(ctx, array, &a, &idx_i32, &val_i32, miss);
             let reason = buffer_access_materialization_reason(ctx, array);
             let slow = LoweredValue {
                 semantic: SemanticKind::JsNumber,
@@ -1317,7 +1348,7 @@ pub(crate) fn lower(
                 ));
             }
             // R-TA-SITE-DECL, as `Uint8ArraySet`.
-            if super::typed_element::site_kind(ctx, *element_offset).is_some() {
+            if super::typed_element::taken_site_kind(ctx, *element_offset).is_some() {
                 let strict = ctx.is_strict_fn;
                 if let Some(stored) = super::typed_element::try_lower_store(
                     ctx,
@@ -1326,6 +1357,7 @@ pub(crate) fn lower(
                     value,
                     *element_offset,
                     strict,
+                    value_discarded,
                 )? {
                     if value_discarded {
                         return Ok(double_literal(0.0));
@@ -1333,7 +1365,16 @@ pub(crate) fn lower(
                     return Ok(stored);
                 }
             }
-            if !super::ta_element_read::byte_receiver_is_proven(ctx, buffer) {
+            // The same rule as `Uint8ArraySet`: an unproven receiver keeps the
+            // guarded store, its misses the complete dynamic `[[Set]]`. Its
+            // i32 key must then be the exact index: `fptosi` of another Number
+            // would hit a byte the dynamic `[[Set]]` never writes.
+            let proven = super::ta_element_read::byte_receiver_is_proven(ctx, buffer);
+            // The receiver proof says nothing about a named key. Retain
+            // the boxed key and RHS for OrdinarySet on a proven Buffer too.
+            if !numeric_index_has_integer_array_index_proof(ctx, index)
+                && (!proven || !super::ta_element_read::key_is_number(ctx, index))
+            {
                 return super::index_set_typed_array::lower_dynamic_byte_store(
                     ctx,
                     buffer,
@@ -1389,17 +1430,23 @@ pub(crate) fn lower(
                 ctx.integer_returning_functions,
                 ctx.i32_identity_functions,
             );
-            let idx_i32 = if idx_is_i32 {
-                lower_expr_as_i32(ctx, index)?
+            // `idx_d` / `val_d`: the key and value as Numbers, for an
+            // unproven receiver's dynamic miss.
+            let (idx_i32, idx_d) = if idx_is_i32 {
+                let i32v = lower_expr_as_i32(ctx, index)?;
+                let d = (!proven).then(|| ctx.block().sitofp(I32, &i32v, DOUBLE));
+                (i32v, d)
             } else {
                 let i = lower_expr(ctx, index)?;
-                ctx.block().fptosi(DOUBLE, &i, I32)
+                (ctx.block().fptosi(DOUBLE, &i, I32), Some(i))
             };
             // `raw_value`: the assignment's result when the value is no exact
             // int32 (`(u8[i] = 1.5)` is 1.5, not the stored 1).
             let mut raw_value = None;
-            let val_i32 = if val_is_i32 {
-                lower_expr_as_i32(ctx, value)?
+            let (val_i32, val_d) = if val_is_i32 {
+                let i32v = lower_expr_as_i32(ctx, value)?;
+                let d = (!proven).then(|| ctx.block().sitofp(I32, &i32v, DOUBLE));
+                (i32v, d)
             } else {
                 // A byte store is ToInt32 mod 2^8. A bare `fptosi -> i32` is
                 // poison outside int32 range (x86 yields 0x80000000), so
@@ -1407,18 +1454,26 @@ pub(crate) fn lower(
                 let v = lower_expr(ctx, value)?;
                 let wrapped = ctx.toint32_wrap(&v);
                 if super::byte_store_tonumber_on() {
-                    raw_value = Some(v);
+                    raw_value = Some(v.clone());
                 }
-                wrapped
+                (wrapped, Some(v))
+            };
+            let strict = ctx.is_strict_fn;
+            // A heap value took the runtime store above: the miss arm's
+            // result needs no re-read.
+            debug_assert!(!super::byte_store_value_needs_tonumber(ctx, value));
+            let miss = |helper| match (proven, idx_d.as_deref(), val_d.as_deref()) {
+                (false, Some(idx_d), Some(val_d)) => super::u8_buffer_read::ByteSetMiss::Dynamic {
+                    idx_d,
+                    val_d,
+                    strict,
+                },
+                _ => super::u8_buffer_read::ByteSetMiss::Helper(helper),
             };
             let a = lower_expr(ctx, buffer)?;
+            let miss = miss("js_buffer_set");
             super::u8_buffer_read::emit_u8_cached_set_i32(
-                ctx,
-                buffer,
-                &a,
-                &idx_i32,
-                &val_i32,
-                "js_buffer_set",
+                ctx, buffer, &a, &idx_i32, &val_i32, miss,
             );
             let reason = buffer_access_materialization_reason(ctx, buffer);
             let slow = LoweredValue {
@@ -1663,6 +1718,10 @@ pub(crate) fn lower(
 #[cfg(test)]
 #[path = "uint8array_set_tonumber_tests.rs"]
 mod uint8array_set_tonumber_tests;
+
+#[cfg(test)]
+#[path = "byte_read_miss_tests.rs"]
+mod byte_read_miss_tests;
 
 #[cfg(test)]
 mod map_header_layout_tests {

@@ -608,12 +608,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "TextDecoder" => Some(crate::object::builtin_constructor_value("TextDecoder")),
             _ => None,
         },
-        "assert" => match property {
-            "strict" => Some(create_sub_namespace("assert/strict")),
-            _ => None,
-        },
-        "assert/strict" => match property {
-            "strict" => Some(native_namespace_or_create("assert/strict", namespace_obj)),
+        "assert" | "assert/strict" => match property {
+            "strict" => cjs_default_export_value("assert/strict"),
             _ => None,
         },
         "domain" => match property {
@@ -1219,20 +1215,12 @@ pub(crate) unsafe fn nm_const_inspector(
             "DOMStorage" => Some(cached_inspector_object("DOMStorage", || {
                 create_sub_namespace("inspector.DOMStorage")
             })),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector", "Session");
-                crate::node_inspector::install_session_prototype(value, false);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_session_export(0)),
             _ => None,
         },
         "inspector/promises" => match property {
             "default" if !is_cjs_default_object => cjs_default_export_value("inspector/promises"),
-            "Session" => {
-                let value = bound_native_callable_export_value("inspector/promises", "Session");
-                crate::node_inspector::install_session_prototype(value, true);
-                Some(value)
-            }
+            "Session" => Some(super::inspector_promises_session_export(0)),
             // Node's promise entry point spreads the callback namespace and
             // replaces only Session, so read the callback export itself.
             _ => {

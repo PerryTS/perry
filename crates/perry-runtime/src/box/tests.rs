@@ -83,9 +83,7 @@ fn trusted_box_access_matches_valid_public_access_and_tdz_suppression() {
     let b = js_box_alloc_bits(initial as i64);
 
     assert_eq!(unsafe { js_box_get_bits_trusted(b) } as u64, initial);
-    unsafe {
-        js_box_set_bits_trusted_no_barrier(b, replacement as i64);
-    }
+    js_box_set_bits(b, replacement as i64);
     assert_eq!(js_box_get_bits(b) as u64, replacement);
 
     js_box_set_bits(b, crate::value::TAG_TDZ as i64);

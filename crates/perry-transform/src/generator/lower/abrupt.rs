@@ -653,9 +653,10 @@ pub(crate) fn build_yield_star_return_routes(
         // if (Type(__r) is not Object) throw new TypeError(...);
         let obj_check = Stmt::If {
             condition: not_object_condition(Expr::LocalGet(r_id), route.byte_offset),
-            then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(
-                "Iterator result is not an object".to_string(),
-            ))))],
+            then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
+                Box::new(Expr::String("Iterator result is not an object".to_string())),
+                route.byte_offset,
+            ))],
             else_branch: None,
         };
         // if (__r.done) { done = true; return {__r.value, true}; }
@@ -941,9 +942,10 @@ pub(crate) fn build_yield_star_throw_routes(
                 },
                 Stmt::If {
                     condition: not_object_condition(Expr::LocalGet(ic_id), route.byte_offset),
-                    then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(
-                        "Iterator result is not an object".to_string(),
-                    ))))],
+                    then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
+                        Box::new(Expr::String("Iterator result is not an object".to_string())),
+                        route.byte_offset,
+                    ))],
                     else_branch: None,
                 },
             ],
@@ -969,9 +971,12 @@ pub(crate) fn build_yield_star_throw_routes(
             then_branch: vec![
                 read_return,
                 close_inner,
-                Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(
-                    "The iterator does not provide a 'throw' method".to_string(),
-                )))),
+                Stmt::Throw(Expr::TypeErrorNew(
+                    Box::new(Expr::String(
+                        "The iterator does not provide a 'throw' method".to_string(),
+                    )),
+                    route.byte_offset,
+                )),
             ],
             else_branch: None,
         };
@@ -989,9 +994,10 @@ pub(crate) fn build_yield_star_throw_routes(
         // if (Type(__del_result) is not Object) throw new TypeError(...);
         let obj_check = Stmt::If {
             condition: not_object_condition(Expr::LocalGet(route.result_id), route.byte_offset),
-            then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(
-                "Iterator result is not an object".to_string(),
-            ))))],
+            then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
+                Box::new(Expr::String("Iterator result is not an object".to_string())),
+                route.byte_offset,
+            ))],
             else_branch: None,
         };
 

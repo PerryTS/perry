@@ -59,6 +59,7 @@ mod expr;
 pub(crate) mod function_cell;
 mod function_owner;
 mod interp;
+pub(crate) use interp::construct_derived_default;
 #[cfg(test)]
 mod interp_ns_tests;
 #[cfg(test)]

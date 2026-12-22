@@ -11,12 +11,14 @@ mod fixed;
 pub(crate) use fixed::{compact_slots, fixed_class};
 
 /// A codegen ABI fact, shared by definitions, split declarations and calls.
-/// PreserveMost moves register saves into the shared slow/color routine.
+/// PreserveMost moves register saves into the shared slow/color routine
+/// (and into a typed-array view hold's refresh helper, whose calls sit on
+/// the cold exits of hot loops: `ta_hold::emit_refresh`).
 pub(crate) fn calling_convention(name: &str) -> Option<&'static str> {
-    matches!(
+    (matches!(
         name,
         "perry_birth_class" | "perry_birth_empty_array" | shared::PUSHED | shared::SIZED
-    )
+    ) || name.starts_with(crate::expr::ta_hold::VIEW_REFRESH_PREFIX))
     .then_some("preserve_mostcc")
 }
 

@@ -51,7 +51,6 @@ pub(in crate::builtins) fn iterate_in(
                 site,
                 region,
                 fwd_of: None,
-                top_recv: false,
             },
         ) else {
             return ret;
@@ -64,7 +63,12 @@ pub(in crate::builtins) fn iterate_in(
     let it = sub(m, v, wk, 0);
     let na = Key::Named(m.atom("next"));
     let r1 = sub(m, it, na, 1);
-    let r2 = sub(m, v, na, 2);
+    // R-ITER-SELF (`Cons::IterSelf`): only a value whose `@@iterator` read
+    // may find no function is its own iterator.
+    let own = m.node_l("b-iter-self");
+    m.set_native_frame(own, m.call_run(call));
+    m.cons(v, Cons::IterSelf { dst: own });
+    let r2 = sub(m, own, na, 2);
     let va = m.yield_key();
     m.cons(
         r1,
@@ -90,8 +94,88 @@ pub(in crate::builtins) fn iterate_in(
     if m.reach_iter_close {
         let ra = Key::Named(m.atom("return"));
         let _ = sub(m, it, ra, 3);
-        let _ = sub(m, v, ra, 4);
+        let _ = sub(m, own, ra, 4);
     }
+    out
+}
+
+/// The values an async consumer (`Array.fromAsync`) reads from `v`:
+/// GetIterator(v, async) (ECMA-262 7.4.3) and its awaited steps, as
+/// `Gen::async_iterator_of` models a `for await`; where `v` has no
+/// `@@asyncIterator`, the awaited values of its sync iterator or, having
+/// neither, of its indices. What a step throws or rejects with goes to `rej`.
+pub(in crate::builtins) fn iterate_async(
+    m: &mut Model,
+    call: CallId,
+    v: NodeId,
+    rej: NodeId,
+) -> NodeId {
+    let out = m.node_l("b-async-iterated");
+    m.set_native_frame(out, m.call_run(call));
+    let site = m.calls[call as usize].site;
+    let sub = |m: &mut Model, this: NodeId, key: Key, step: u32| -> NodeId {
+        let ret = m.node_l("b-async-iter-ret");
+        m.set_native_frame(ret, m.call_run(call));
+        let made = m.solver_call_keyed(
+            call,
+            (crate::summary::MK_ITERATE, step, 0),
+            Some(this),
+            CallSite {
+                arg_list: crate::model::ArgList::Complete,
+                ordered_spreads: Vec::new(),
+                first_arg_fixed: false,
+                spread_pos: None,
+                this: ThisArg::Node(this),
+                args: vec![],
+                spread: vec![],
+                ret,
+                site,
+                region: rej,
+                fwd_of: None,
+            },
+        );
+        if let Some(c2) = made {
+            m.protocol_calls.insert(c2);
+            m.cons(this, Cons::MCall { key, call: c2 });
+        }
+        ret
+    };
+    let wk = Key::Named(m.atom(WK_ASYNC_ITERATOR));
+    let it = sub(m, v, wk, 5);
+    let na = Key::Named(m.atom("next"));
+    let next = sub(m, it, na, 6);
+    // Await(next()): the iterator result, whose value is read, not awaited.
+    let step = m.node_l("b-async-iter-step");
+    adopt_r(m, call, next, step, rej);
+    let va = m.yield_key();
+    m.cons(
+        step,
+        Cons::Load {
+            key: va,
+            dst: out,
+            region: rej,
+        },
+    );
+    m.step_done(step);
+    if m.reach_iter_close {
+        // AsyncIteratorClose (7.4.13): the result of `return()` is awaited.
+        let ra = Key::Named(m.atom("return"));
+        let closed = sub(m, it, ra, 7);
+        let drop = m.node_l("b-async-iter-closed");
+        adopt_r(m, call, closed, drop, rej);
+    }
+    let sync = iterate_in(m, call, v, rej);
+    let ek = m.elem_key();
+    m.cons(
+        v,
+        Cons::Load {
+            key: ek,
+            dst: sync,
+            region: rej,
+        },
+    );
+    string_methods::read_prim(m, v, "length", "fromAsync source length ToLength");
+    adopt_r(m, call, sync, out, rej);
     out
 }
 

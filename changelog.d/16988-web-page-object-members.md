@@ -1,0 +1,1 @@
+On `--target web`, the program can use a page object as JavaScript does: read its properties, call its methods and functions with the right `this`, construct a page class with `new`, test `in` and `typeof`, and iterate it with `for...of`, spread and destructuring.

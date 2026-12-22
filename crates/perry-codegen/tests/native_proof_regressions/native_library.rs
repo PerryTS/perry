@@ -246,6 +246,7 @@ fn native_library_manifest_native_async_promise_artifact_records_metadata() {
         result: Box::new(perry_api_manifest::NativeAbiType::F64),
         completion: perry_api_manifest::NativePromiseCompletion::NativeAsync,
         thread: perry_api_manifest::NativePromiseThread::Main,
+        rejects: perry_api_manifest::NativePromiseRejects::Any,
     });
     let opts = native_library_opts_typed(vec![("native_ret_native_async", vec![], ret)]);
     let module = module(

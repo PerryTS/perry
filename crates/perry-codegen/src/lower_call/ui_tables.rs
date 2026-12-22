@@ -16,7 +16,7 @@ use crate::expr::{
 };
 use crate::nanbox::double_literal;
 use crate::native_value::NativeRep;
-use crate::types::{DOUBLE, I1, I64};
+use crate::types::{DOUBLE, I1, I64, PTR};
 
 use perry_dispatch::{
     ArgKind as UiArgKind, MethodRow as UiSig, ReturnKind as UiReturnKind, PERRY_AUDIO_TABLE,
@@ -32,28 +32,6 @@ pub fn perry_ui_table_lookup(method: &str) -> Option<&'static UiSig> {
 
 /// `Canvas.drawImage`'s three HTML overloads as the one runtime ABI,
 /// `(image, sx, sy, sw, sh, dx, dy, dw, dh)`; a size of -1 means the image's own.
-pub(crate) fn draw_image_args(args: &[Expr]) -> Option<Vec<Expr>> {
-    let zero = || Expr::Integer(0);
-    let natural = || Expr::Integer(-1);
-    let (image, rest) = args.split_first()?;
-    let (dx, dy, dw, dh) = match rest {
-        [dx, dy] => (dx.clone(), dy.clone(), natural(), natural()),
-        [dx, dy, dw, dh] => (dx.clone(), dy.clone(), dw.clone(), dh.clone()),
-        _ if args.len() == 9 => return Some(args.to_vec()),
-        _ => return None,
-    };
-    Some(vec![
-        image.clone(),
-        zero(),
-        zero(),
-        natural(),
-        natural(),
-        dx,
-        dy,
-        dw,
-        dh,
-    ])
-}
 
 pub fn perry_ui_instance_method_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_UI_INSTANCE_TABLE.iter().find(|s| s.method == method)
@@ -250,7 +228,13 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "registerHook",
         runtime: "perry_plugin_register_hook",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.registerHookEx(hookName, handler, priority, mode) -> undefined
@@ -259,7 +243,10 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
         runtime: "perry_plugin_register_hook_ex",
         args: &[
             UiArgKind::F64,
-            UiArgKind::Closure,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
             UiArgKind::I64Raw,
             UiArgKind::I64Raw,
         ],
@@ -269,21 +256,38 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "registerTool",
         runtime: "perry_plugin_register_tool",
-        args: &[UiArgKind::F64, UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            UiArgKind::F64,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.registerService(name, startFn, stopFn) -> undefined
     UiSig {
         method: "registerService",
         runtime: "perry_plugin_register_service",
-        args: &[UiArgKind::F64, UiArgKind::Closure, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::with(&[]),
+            perry_dispatch::Callback::with(&[]),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.registerRoute(path, handler) -> undefined
     UiSig {
         method: "registerRoute",
         runtime: "perry_plugin_register_route",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::returning(
+                &[perry_dispatch::CbArg::Held],
+                perry_dispatch::CbResult::Held,
+            ),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.getConfig(key) -> any
@@ -311,7 +315,10 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "on",
         runtime: "perry_plugin_on",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[
+            UiArgKind::F64,
+            perry_dispatch::Callback::with(&[perry_dispatch::CbArg::Held]),
+        ],
         ret: UiReturnKind::F64,
     },
     // api.emit(event, data) -> undefined
@@ -328,7 +335,7 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "unregisterHook",
         runtime: "perry_plugin_unregister_hook",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[UiArgKind::F64, perry_dispatch::Callback::with(&[])],
         ret: UiReturnKind::F64,
     },
     // api.unregisterTool(name) -> undefined
@@ -359,7 +366,7 @@ static PERRY_PLUGIN_INSTANCE_TABLE: &[UiSig] = &[
     UiSig {
         method: "off",
         runtime: "perry_plugin_off",
-        args: &[UiArgKind::F64, UiArgKind::Closure],
+        args: &[UiArgKind::F64, perry_dispatch::Callback::with(&[])],
         ret: UiReturnKind::F64,
     },
 ];
@@ -403,104 +410,41 @@ pub fn lower_perry_ui_table_call(
     sig: &UiSig,
     args: &[Expr],
 ) -> Result<String> {
-    // Issue #185 Phase C step 4: when a Widget-returning constructor is
-    // called with one extra trailing arg, treat it as an inline `style`
-    // object and apply via `apply_inline_style` after the create call.
-    // Lets every widget in the table (Text, Toggle, Slider, TextField,
-    // Spacer, Divider, ImageFile, ImageSymbol, ProgressView, NavStack,
-    // ZStack, etc.) accept the same React-style ergonomics that Button
-    // already has, with no per-widget code edits.
-    // Issue #389: `appSetTimer` accepts both `(intervalMs, callback)`
-    // (the user-facing 2-arg form per the type stub) and
-    // `(app, intervalMs, callback)` (the historical 3-arg form). The
-    // dispatch table declares 3 args (`Widget, F64, Closure`); the
-    // platform runtime helpers all ignore `_app_handle`. When the
-    // user supplies only 2 args, prepend a synthetic 0 Widget so the
-    // call still matches the 3-arg ABI without changing the runtime
-    // signatures across 8 platform crates.
-    let uniform_padding = sig.method == "setPadding" && args.len() == 2 && sig.args.len() == 5;
-    let synthesised_args: Vec<Expr>;
-    let args: &[Expr] = if sig.method == "appSetTimer" && args.len() == 2 && sig.args.len() == 3 {
-        synthesised_args = std::iter::once(Expr::Integer(0))
-            .chain(args.iter().cloned())
-            .collect();
-        &synthesised_args[..]
-    } else if sig.method == "appSetActivationPolicy" && args.len() == 1 && sig.args.len() == 2 {
-        // User-facing `appSetActivationPolicy(policy)` → 2-arg ABI
-        // `(app_handle, policy)`; synthesise the ignored 0 app-handle,
-        // mirroring the `appSetTimer` adapter above.
-        synthesised_args = std::iter::once(Expr::Integer(0))
-            .chain(args.iter().cloned())
-            .collect();
-        &synthesised_args[..]
-    } else if sig.runtime == "perry_ui_scrollview_set_offset" && args.len() == 2 {
-        // `(scrollView, y)`, the form that predates `x`.
-        synthesised_args = vec![args[0].clone(), Expr::Integer(0), args[1].clone()];
-        &synthesised_args[..]
-    } else if sig.method == "drawImage" {
-        match draw_image_args(args) {
-            Some(expanded) => {
-                synthesised_args = expanded;
-                &synthesised_args[..]
-            }
-            None => args,
-        }
-    } else {
-        args
-    };
-
-    // Issue #6087: pad TS-optional trailing params so the call is actually
-    // emitted. The dispatch row always spells the full runtime ABI, but the
-    // `.d.ts` lets the caller omit a trailing `title?` / `alt?` / `fadeMs?`.
-    // Pre-fix those calls hit the arity mismatch below and were dropped
-    // wholesale — `shareText("hi")` and `Image(url)` compiled to nothing.
-    // Only value-shaped kinds have a meaningful empty value; a missing
-    // `Widget` handle or `Closure` can't be synthesized, so those fall
-    // through to the hard error.
-    let padded_args: Vec<Expr>;
-    let args: &[Expr] = if !uniform_padding
-        && args.len() < sig.args.len()
-        && sig.args[args.len()..]
-            .iter()
-            .all(|k| matches!(k, UiArgKind::Str | UiArgKind::F64))
-    {
-        let mut padded: Vec<Expr> = args.to_vec();
-        for kind in &sig.args[args.len()..] {
-            padded.push(match kind {
-                UiArgKind::Str => Expr::String(String::new()),
-                _ => Expr::Integer(0),
-            });
-        }
-        padded_args = padded;
-        &padded_args[..]
-    } else {
-        args
-    };
-
-    let inline_style_arg: Option<&Expr> =
-        if args.len() == sig.args.len() + 1 && matches!(sig.ret, UiReturnKind::Widget) {
-            Some(&args[sig.args.len()])
-        } else {
-            None
-        };
-    let declared_arg_count = sig.args.len();
-
-    if !uniform_padding && args.len() != declared_arg_count && inline_style_arg.is_none() {
-        // Issue #6087: a `perry/*` builtin called with an arity the runtime
-        // ABI cannot accept. Everything legitimate has been absorbed above
-        // (arg adapters, inline style, optional trailing params), so this is
-        // a genuine mismatch — fail the compile instead of quietly emitting
-        // no call at all, which is what let #6087 hide for so long.
+    // The call's alignment with the row's ABI (`perry_dispatch::ui_call_shape`):
+    // an app handle the runtime ignores (`appSetTimer(intervalMs, cb)`, issue
+    // #389), `scrollviewSetOffset(view, y)`, `drawImage`'s short forms, the
+    // one `setPadding` value for four edges, omitted trailing optional strings
+    // and numbers (issue #6087: `shareText("hi")` and `Image(url)` used to be
+    // dropped), and one extra trailing argument of a widget constructor read as
+    // an inline style (issue #185). Any other arity is a compile error: the
+    // runtime ABI is fixed, and a dropped call must never be the answer.
+    let Some(shape) = perry_dispatch::ui_call_shape(sig, args.len(), false) else {
         anyhow::bail!(
             "perry/* builtin `{}` takes {} argument(s), but it was called with {}.\n  \
              note: it lowers to the native runtime symbol `{}`, whose ABI is fixed — \
              the call cannot be emitted with this arity.",
             sig.method,
-            declared_arg_count,
+            sig.args.len(),
             args.len(),
             sig.runtime,
         );
-    }
+    };
+    let uniform_padding = shape.fans_out();
+    let inline_style_arg: Option<&Expr> = shape.style.map(|i| &args[i]);
+    let synthesised_args: Vec<Expr> = shape
+        .slots
+        .iter()
+        .map(|slot| match *slot {
+            perry_dispatch::UiSlot::Arg(i) => args[i].clone(),
+            perry_dispatch::UiSlot::Num(v) => Expr::Integer(v),
+            perry_dispatch::UiSlot::EmptyStr => Expr::String(String::new()),
+        })
+        .collect();
+    let args: &[Expr] = match uniform_padding {
+        true => args,
+        false => &synthesised_args[..],
+    };
+    let declared_arg_count = sig.args.len();
 
     // Lower each arg according to its declared kind. Build two parallel
     // vectors so we can pass them through to `blk.call(...)` in one shot
@@ -653,7 +597,7 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                 ctx,
                 pairs[i + 1..].iter().map(|(_, later)| *later),
             );
-        match kind {
+        match kind.lowering() {
             UiArgKind::Widget => {
                 // Widgets are NaN-boxed handles. Lower as JSValue, strip the
                 // POINTER_TAG bits to get the raw 1-based handle as i64.
@@ -677,8 +621,23 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                 };
                 slots.push(Slot::Ready(I64, i));
             }
-            UiArgKind::Str | UiArgKind::F64 | UiArgKind::Closure => {
-                slots.push(Slot::Rooted(**kind, group.lower(ctx, arg, collects)?, None));
+            lowered @ (UiArgKind::Str
+            | UiArgKind::F64
+            | UiArgKind::Callback(_)
+            | UiArgKind::Bytes) => {
+                slots.push(Slot::Rooted(
+                    lowered,
+                    group.lower(ctx, arg, collects)?,
+                    None,
+                ));
+            }
+            UiArgKind::Held | UiArgKind::Text | UiArgKind::TextItems => {
+                unreachable!("lowered as F64")
+            }
+            UiArgKind::Config(_) | UiArgKind::Widgets | UiArgKind::Style => {
+                anyhow::bail!(
+                    "perry/ui: a config-literal or stack argument is lowered by its own branch"
+                )
             }
         }
     }
@@ -711,6 +670,19 @@ pub(super) fn lower_ui_args_by_kind<'a>(
                         }
                     };
                     llvm_args.push((I64, h));
+                    runtime_param_types.push(I64);
+                } else if matches!(kind, UiArgKind::Bytes) {
+                    // The span is taken last, after every argument that could move the view,
+                    // and the two guards neither allocate nor run JS: the pointer holds until
+                    // the call. A value with no bytes throws a TypeError here.
+                    let v = group.reread(ctx, root)?;
+                    let blk = ctx.block();
+                    let data =
+                        blk.call(PTR, "js_native_abi_check_buffer_data_ptr", &[(DOUBLE, &v)]);
+                    let len = blk.call(I64, "js_native_abi_check_buffer_byte_len", &[(DOUBLE, &v)]);
+                    llvm_args.push((PTR, data));
+                    runtime_param_types.push(PTR);
+                    llvm_args.push((I64, len));
                     runtime_param_types.push(I64);
                 } else {
                     // `F64` is a number; `Closure` a NaN-boxed pointer passed

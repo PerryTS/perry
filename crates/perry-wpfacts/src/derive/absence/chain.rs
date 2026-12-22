@@ -9,6 +9,18 @@ pub(in crate::derive) fn builtin_protos_unwritten(
     fam: Option<crate::builtins::NativeFamily>,
     a: Atom,
 ) -> Result<(), String> {
+    builtin_protos_unwritten_for(m, fam, &[], a)
+}
+
+/// [`builtin_protos_unwritten`] for receivers `toks`: typed arrays ask the
+/// concrete prototypes of their own kinds (`builtins::typed_array_holders`;
+/// every kind's when `toks` is empty).
+pub(in crate::derive) fn builtin_protos_unwritten_for(
+    m: &Model,
+    fam: Option<crate::builtins::NativeFamily>,
+    toks: &[Tok],
+    a: Atom,
+) -> Result<(), String> {
     let objproto = m.tok_index.get(&TokKind::ObjectProto).copied();
     // DEC 250: a final read (the runtime refuses every write that would
     // change it: `members::store_admitted` on each prototype the lookup
@@ -58,7 +70,13 @@ pub(in crate::derive) fn builtin_protos_unwritten(
     // alone (`solve::native_proto_alias`), not under `ObjectProto`: ask
     // each prototype of the realm's declared chain (`native_chain`) here.
     if let Some(fam) = fam.filter(|_| !locked) {
-        for name in crate::builtins::native_chain(fam.chain_holder()) {
+        let holders = match fam {
+            crate::builtins::NativeFamily::TypedArray => {
+                crate::builtins::typed_array_holders(m, toks)
+            }
+            _ => crate::builtins::native_chain(fam.chain_holder()),
+        };
+        for name in holders {
             let Some(&np) = m.tok_index.get(&TokKind::native_proto(&name)) else {
                 continue;
             };
@@ -135,7 +153,9 @@ fn tok_unwritten(m: &Model, h: Tok, a: Atom) -> bool {
     holds_nothing(m.fields.get(&(h, a)))
         && holds_nothing(m.field_any.get(&h))
         && !m.super_relink.contains(&h)
-        && m.accessor_keys.get(&h).is_none_or(|k| !m.accessor_key_in(k, a))
+        && m.accessor_keys
+            .get(&h)
+            .is_none_or(|k| !m.accessor_key_in(k, a))
 }
 
 /// RAYBOX15 (`FieldFacts::absent`): every token of a class template lacks

@@ -80,7 +80,10 @@ fn a_realm_confirmed_absence_still_reads_undefined() {
         if (O.newInstance !== undefined) console.log("never");
     "#;
     let l = site(src, "newInstance");
-    assert!(l.contains("top=0") && l.contains("verdict=own-data-or-absent"), "{l}");
+    assert!(
+        l.contains("top=0") && l.contains("verdict=own-data-or-absent"),
+        "{l}"
+    );
 }
 
 /// The require() value of a node submodule has no `@@toStringTag` (Node's

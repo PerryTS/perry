@@ -188,10 +188,7 @@ fn non_atom_pool_literals_are_immortal_image_strings() {
         crate::string::js_string_pool_atom(b"".as_ptr(), 0, empty_hash, 0) as *const _,
         crate::object::runtime_layouts::empty_string_atom()
     );
-    for (bytes, wtf8) in [
-        (&[b'x'; 100][..], 0),
-        (&[0xed, 0xa0, 0x80][..], 1),
-    ] {
+    for (bytes, wtf8) in [(&[b'x'; 100][..], 0), (&[0xed, 0xa0, 0x80][..], 1)] {
         let hash = crate::object::key_bytes_hash(bytes.as_ptr(), bytes.len());
         let string =
             crate::string::js_string_pool_atom(bytes.as_ptr(), bytes.len() as u32, hash, wtf8);

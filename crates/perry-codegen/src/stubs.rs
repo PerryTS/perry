@@ -1479,8 +1479,9 @@ pub fn static_shape_seed_ll_with_plan(
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
                     if plain && seed_record_imageable(shape, class_id != 0) {
                         let row = seed_record_row(shape, parent, &names, row_colours);
-                        let word =
-                            perry_abi::LayoutWord(word.expect("an imageable record has its request"));
+                        let word = perry_abi::LayoutWord(
+                            word.expect("an imageable record has its request"),
+                        );
                         let mut record = perry_abi::shape_record::plain_seed_row(
                             0,
                             shape.key_count,
@@ -1613,8 +1614,13 @@ pub fn static_shape_seed_ll_with_plan(
             shape.constfn.len()
         ));
     }
+    // R-CLASS-DECL-IMAGE: the compiled classes' declaration array and the
+    // ids whose holder word every agent writes after its seeds.
+    for global in plan.class_declaration_globals() {
+        llmod.add_raw_global(global);
+    }
     llmod.insert_raw_global(mark, format!(
-        "@perry_static_seeds = constant {{ i32, i32, i32, i32, i64, ptr, [{n} x {SEED_TY}] }} {{ i32 {n}, {}, [{n} x {SEED_TY}] [{}] }}, align 8",
+        "@perry_static_seeds = constant {{ i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, [{n} x {SEED_TY}] }} {{ i32 {n}, {}, [{n} x {SEED_TY}] [{}] }}, align 8",
         plan.table_span_initializer(),
         rows.join(", "),
         n = rows.len()
@@ -2703,7 +2709,9 @@ mod tests {
             "{walked}"
         );
         assert!(
-            walked.contains(&format!("i32 0, ptr null, i32 0, i32 {builtins}, [2 x i32]")),
+            walked.contains(&format!(
+                "i32 0, ptr null, i32 0, i32 {builtins}, [2 x i32]"
+            )),
             "no row: {walked}"
         );
     }
@@ -2869,7 +2877,7 @@ mod tests {
         );
         assert!(ll.contains("@perry_seed_list_75007600 = global { i8, i8, i16, i32, i32, i32, ptr, i32, i32, { i64, i64 } } { i8 1, i8 13, i16 40960, i32 48, i32 2, i32 2, ptr null, i32 0, i32 0, { i64, i64 } { i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_75, i64 8) to i64), i64 9223090561878065152), i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_image_literal_0_76, i64 8) to i64), i64 9223090561878065152) } }, section \"perry_realm\""), "{ll}");
         assert!(
-            ll.contains("@perry_static_seeds = constant { i32, i32, i32, i32, i64, ptr, [1 x"),
+            ll.contains("@perry_static_seeds = constant { i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, [1 x"),
             "{ll}"
         );
         // A literal born with F64 lanes is seeded with its birth rep.
@@ -3091,18 +3099,40 @@ mod tests {
             with.contains("ptr @perry_layout_request_268435522, ptr @perry_static_seed_keys_0"),
             "{with}"
         );
-        assert!(with.contains("i32 4, i32 2, i32 2, i32 0, i32 7, i32 0 }"), "keyed: {with}");
-        assert!(with.contains("i32 0, i32 0, i32 2, i32 0, i32 7, i32 0 }"), "keyless: {with}");
+        assert!(
+            with.contains("i32 4, i32 2, i32 2, i32 0, i32 7, i32 0 }"),
+            "keyed: {with}"
+        );
+        assert!(
+            with.contains("i32 0, i32 0, i32 2, i32 0, i32 7, i32 0 }"),
+            "keyless: {with}"
+        );
         let rows = with
             .lines()
             .find(|line| line.starts_with("@perry_static_band_rows = "))
             .unwrap_or_else(|| panic!("the class rows are image rows: {with}"));
-        assert_eq!(rows.matches("@perry_program_proto_pages_data").count(), 2, "{rows}");
-        assert!(with.contains("@perry_program_proto_pages_data = internal global"), "{with}");
+        assert_eq!(
+            rows.matches("@perry_program_proto_pages_data").count(),
+            2,
+            "{rows}"
+        );
+        assert!(
+            with.contains("@perry_program_proto_pages_data = internal global"),
+            "{with}"
+        );
         let without = emit(&[keyed], Vec::new());
-        assert!(without.contains("ptr null, ptr @perry_static_seed_keys_0"), "list-only: {without}");
-        assert!(without.contains("i32 4, i32 2, i32 2, i32 0, i32 0, i32 0 }"), "{without}");
-        assert!(!without.contains("perry_program_proto_pages_data"), "{without}");
+        assert!(
+            without.contains("ptr null, ptr @perry_static_seed_keys_0"),
+            "list-only: {without}"
+        );
+        assert!(
+            without.contains("i32 4, i32 2, i32 2, i32 0, i32 0, i32 0 }"),
+            "{without}"
+        );
+        assert!(
+            !without.contains("perry_program_proto_pages_data"),
+            "{without}"
+        );
     }
 
     #[test]

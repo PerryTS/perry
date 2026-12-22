@@ -428,3 +428,123 @@ fn argument_element_survives_relocation(tagged: bool) {
         "the function must relocate, and the numeric address bits must stay numeric"
     );
 }
+
+/// A Proxy callee reached through the generic value call: the `apply` trap's
+/// argument array is allocated, then filled. Every argument is read from its
+/// root after that allocation; the sabotage run (the raw buffer) hands the
+/// target the pre-collection address.
+#[test]
+fn proxy_callee_argument_array_reads_each_argument_after_its_allocation() {
+    for sabotage in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        let _protection =
+            crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+        register_runtime_handle_root_scanner_for_tests();
+
+        let target = tenured_closure(crate::fn_info!(record_two_args, 2), 0);
+        let scope = RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(f64::from_bits(ptr_bits(target as usize)));
+        let handler = scope.root_nanbox_f64(f64::from_bits(ptr_bits(
+            crate::object::js_object_alloc(0, 0) as usize,
+        )));
+        let proxy = scope.root_nanbox_f64(crate::proxy::js_proxy_new(
+            target.get_nanbox_f64(),
+            handler.get_nanbox_f64(),
+        ));
+        let first = scope.root_nanbox_f64(test_string_value(b"proxy-call-first-argument"));
+        let first_original = first.get_nanbox_f64().to_bits();
+        let args = [first.get_nanbox_f64(), 2.0];
+        let _ = seen();
+
+        crate::gc::arm_collection_point("value_call.proxy_args.alloc");
+        let before = crate::gc::copying_minor_cycles();
+        {
+            let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
+            unsafe {
+                crate::closure::js_native_call_value(
+                    proxy.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(f64::from_bits(crate::value::TAG_UNDEFINED)),
+                    args.as_ptr(),
+                    args.len(),
+                );
+            }
+        }
+        assert!(
+            crate::gc::copying_minor_cycles() > before,
+            "premise: the armed collection point ran a copying minor"
+        );
+        let first_now = first.get_nanbox_f64().to_bits();
+        assert_ne!(first_now, first_original, "premise: the argument moved");
+        let got = seen();
+        if sabotage {
+            assert_eq!(got.len(), 2, "the sabotaged call reached the target");
+            assert_ne!(got[0], first_now, "the raw buffer must be stale here");
+        } else {
+            assert_eq!(got, vec![first_now, 2.0f64.to_bits()]);
+        }
+    }
+}
+
+extern "C" fn record_fixed_and_rest(a0: f64, rest: f64) -> f64 {
+    record(&[a0.to_bits(), array_element(rest, 0), array_element(rest, 1)]);
+    0.0
+}
+
+/// `static f(a, ...rest)` through the registered static-method call: the rest
+/// array is allocated before the fixed and rest values are copied out of the
+/// call's arguments. Both are read from their roots after the allocation.
+#[test]
+fn static_method_rest_array_reads_each_argument_after_its_allocation() {
+    for sabotage in [false, true] {
+        let _guard = CopyingNurseryTestGuard::new(0);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
+        let _protection =
+            crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+        register_runtime_handle_root_scanner_for_tests();
+
+        let scope = RuntimeHandleScope::new();
+        let fixed = scope.root_nanbox_f64(test_string_value(b"static-fixed-argument"));
+        let rest = scope.root_nanbox_f64(test_string_value(b"static-rest-argument"));
+        let originals = [
+            fixed.get_nanbox_f64().to_bits(),
+            rest.get_nanbox_f64().to_bits(),
+        ];
+        let args = [fixed.get_nanbox_f64(), rest.get_nanbox_f64(), 3.0];
+        let _ = seen();
+
+        crate::gc::arm_collection_point("static_method.rest.alloc");
+        let before = crate::gc::copying_minor_cycles();
+        {
+            let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
+            unsafe {
+                crate::object::call_registered_static_method(
+                    record_fixed_and_rest as *const () as usize,
+                    args.as_ptr(),
+                    args.len(),
+                    2,
+                    true,
+                );
+            }
+        }
+        assert!(
+            crate::gc::copying_minor_cycles() > before,
+            "premise: the armed collection point ran a copying minor"
+        );
+        let now = [
+            fixed.get_nanbox_f64().to_bits(),
+            rest.get_nanbox_f64().to_bits(),
+        ];
+        assert_ne!(now[0], originals[0], "premise: the fixed argument moved");
+        assert_ne!(now[1], originals[1], "premise: the rest argument moved");
+        let got = seen();
+        assert_eq!(got.len(), 3, "the static body ran");
+        if sabotage {
+            assert_ne!(got[..2], now[..], "the raw buffer must be stale here");
+        } else {
+            assert_eq!(got, vec![now[0], now[1], 3.0f64.to_bits()]);
+        }
+    }
+}

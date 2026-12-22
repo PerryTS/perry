@@ -16,7 +16,7 @@ pub(crate) fn tls_session_for_request(handle: Handle, key: &str, port: u16) -> (
         return (1, false);
     };
     if agent.max_cached_sessions > 0 {
-        if let Some((session, _)) = agent.tls_sessions.get(key).copied() {
+        if let Some((session, ..)) = agent.tls_sessions.get(key).copied() {
             return (session, true);
         }
     }
@@ -30,10 +30,26 @@ pub(crate) fn tls_session_for_request(handle: Handle, key: &str, port: u16) -> (
                 break;
             }
         }
-        agent.tls_sessions.insert(key.to_string(), (session, port));
+        agent
+            .tls_sessions
+            .insert(key.to_string(), (session, port, false));
         agent.tls_session_order.push_back(key.to_string());
     }
     (session, false)
+}
+
+pub(crate) fn tls_session_authorized(handle: Handle, key: &str) -> bool {
+    get_handle::<AgentHandle>(handle)
+        .and_then(|agent| agent.tls_sessions.get(key))
+        .is_some_and(|&(.., authorized)| authorized)
+}
+
+pub(crate) fn set_tls_session_authorized(handle: Handle, key: &str, authorized: bool) {
+    if let Some(session) =
+        get_handle_mut::<AgentHandle>(handle).and_then(|agent| agent.tls_sessions.get_mut(key))
+    {
+        session.2 = authorized;
+    }
 }
 
 pub(crate) fn merge_tls_defaults(handle: Handle, request: &mut crate::tls_client::TlsOptions) {
@@ -48,7 +64,7 @@ pub(crate) fn invalidate_tls_sessions_for_server_port(port: u16) {
     iter_handles_of_mut::<AgentHandle, _>(|agent| {
         agent
             .tls_sessions
-            .retain(|_, (_, session_port)| *session_port != port);
+            .retain(|_, (_, session_port, _)| *session_port != port);
         agent
             .tls_session_order
             .retain(|key| agent.tls_sessions.contains_key(key));

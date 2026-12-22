@@ -1,0 +1,5 @@
+parallelMap add 160000
+spawn add 160000
+u8 add 24 i64 sub -320048n
+cas lock counter 40000 lock 0
+exchange lock counter 40000

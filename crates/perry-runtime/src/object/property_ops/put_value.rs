@@ -215,9 +215,11 @@ pub extern "C" fn js_put_value_set(
         (target, property_key, value, receiver)
     };
 
+    // Every store below can run program code and collect: the result is the
+    // value re-read through its handle, never the local.
     if lookup(target).is_none() {
         if set_integer_indexed_exotic(target, property_key, value) {
-            return value;
+            return value_handle.get_nanbox_f64();
         }
         if target.to_bits() == receiver.to_bits() {
             if let Some(stored) = set_nonindexed_buffer_named_self(target, property_key, value) {
@@ -226,7 +228,7 @@ pub extern "C" fn js_put_value_set(
                         key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
                     crate::error::throw_immutable_write(0, &key_name);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
         // Integer-Indexed exotic objects: a key that is *not* a CanonicalNumeric
@@ -241,9 +243,14 @@ pub extern "C" fn js_put_value_set(
         if let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(target) {
             if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
                 unsafe {
-                    crate::symbol::js_object_set_symbol_property(target, property_key, value);
+                    crate::symbol::set_symbol_property_with_strictness(
+                        target,
+                        property_key,
+                        value,
+                        strict,
+                    );
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
             if let Some(name) = key_to_rust_string(property_key) {
                 let stored = unsafe {
@@ -256,7 +263,7 @@ pub extern "C" fn js_put_value_set(
                     let msg = format!("Cannot assign to read only property '{name}' of object");
                     return throw_type_error(&msg);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
         // Date / Error exotic cells: route to the expando-aware
@@ -293,7 +300,7 @@ pub extern "C" fn js_put_value_set(
             // ordinary `[[Set]]` walk, even when the expando write was a
             // no-op (dead handle / hooks absent / non-UTF-8 key). Mirrors
             // the `js_object_set_field_by_name` stream guard.
-            return value;
+            return value_handle.get_nanbox_f64();
         }
         if target.to_bits() == receiver.to_bits() && key_is_length(property_key) {
             // #7574: `sub.length = n` on a `class X extends Array` instance.
@@ -308,7 +315,7 @@ pub extern "C" fn js_put_value_set(
                     target,
                     crate::builtins::js_number_coerce(value),
                 );
-                return value;
+                return value_handle.get_nanbox_f64();
             }
             if let Some(arr) = array_ptr_from_value(target) {
                 // PutValue(`arr.length = v`) is `Set(O, "length", v, Throw)`. In
@@ -319,21 +326,13 @@ pub extern "C" fn js_put_value_set(
                 } else {
                     crate::array::js_array_set_length(arr, value);
                 }
-                return value;
+                return value_handle.get_nanbox_f64();
             }
         }
     }
 
     if target_bits == TAG_NULL || target_bits == TAG_UNDEFINED {
-        let key_name = key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
-        // Node's wording names which nullish value the base was.
-        let base = if target_bits == TAG_NULL {
-            "null"
-        } else {
-            "undefined"
-        };
-        let msg = format!("Cannot set properties of {base} (setting '{key_name}')");
-        return throw_type_error(&msg);
+        return throw_nullish_base_access(target_bits, property_key, true);
     }
     let ok = if lookup(target).is_some() {
         // A proxy in the prototype chain is the [[Set]] target, but the
@@ -1459,3 +1458,36 @@ pub extern "C" fn js_object_array_numeric_write2_guard(
 #[cfg(test)]
 #[path = "put_value/numeric_write_constfn_tests.rs"]
 mod numeric_write_constfn_tests;
+
+/// The TypeError of a property read or write on a `null` / `undefined` base
+/// (ToObject inside GetValue / PutValue, 7.1.18; strict or sloppy alike), in
+/// node's wording: `Cannot read properties of undefined (reading '0')`,
+/// `Cannot set properties of null (setting 'k')`. A primitive key is named by
+/// its string (a Symbol by its descriptive string, `Symbol(x)`); an object
+/// key is not converted, so no user code runs, and node names none.
+pub(crate) fn throw_nullish_base_access(base_bits: u64, key: f64, write: bool) -> f64 {
+    let base = if base_bits == TAG_NULL {
+        "null"
+    } else {
+        "undefined"
+    };
+    let jv = crate::JSValue::from_bits(key.to_bits());
+    let name = if unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+        let text = unsafe { crate::symbol::js_symbol_to_string(key) };
+        key_to_rust_string(crate::value::js_nanbox_string(text))
+    } else if jv.is_pointer() && !jv.is_any_string() && !jv.is_bigint() {
+        None
+    } else {
+        key_to_rust_string(key)
+    };
+    let (verb, doing) = if write {
+        ("set", "setting")
+    } else {
+        ("read", "reading")
+    };
+    let msg = match name {
+        Some(name) => format!("Cannot {verb} properties of {base} ({doing} '{name}')"),
+        None => format!("Cannot {verb} properties of {base}"),
+    };
+    throw_type_error(&msg)
+}

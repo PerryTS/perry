@@ -93,6 +93,18 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
         if preserve_none {
             site.set_call_convention(super::LLVM_CC_PRESERVE_NONE);
         }
+        // A slow arm's call says `cold` at its site (`LlBlock::push_inst`).
+        let trailing_attr = match trailing_attr.strip_prefix("cold") {
+            Some(rest) if rest.is_empty() || rest.starts_with(char::is_whitespace) => {
+                let id = inkwell::attributes::Attribute::get_named_enum_kind_id("cold");
+                site.add_attribute(
+                    inkwell::attributes::AttributeLoc::Function,
+                    self.ctx.create_enum_attribute(id, 0),
+                );
+                rest.trim_start()
+            }
+            _ => trailing_attr,
+        };
         match trailing_attr {
             "" => {}
             // #8596: whole-module GC-effect closure can prove a direct

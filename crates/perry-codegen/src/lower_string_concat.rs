@@ -358,7 +358,7 @@ fn lower_tag_dispatched_str_self_append(
 
             let dheap_idx = ctx.new_block("strapp.dheap");
             let append_idx = ctx.new_block("strapp.append");
-            let dynamic_idx = ctx.new_block("strapp.dynamic");
+            let dynamic_idx = ctx.new_cold_block("strapp.dynamic");
             let merge_idx = ctx.new_block("strapp.merge");
             let dheap_label = ctx.block_label(dheap_idx);
             let append_label = ctx.block_label(append_idx);
@@ -445,7 +445,7 @@ fn lower_tag_dispatched_str_self_append(
         let heap_idx = ctx.new_block("strapp.heap");
         let rnotheap_idx = ctx.new_block("strapp.rnotheap");
         let rsso_idx = ctx.new_block("strapp.rsso");
-        let dynamic_idx = ctx.new_block("strapp.dynamic");
+        let dynamic_idx = ctx.new_cold_block("strapp.dynamic");
         let dother_idx = ctx.new_block("strapp.dother");
         let merge_idx = ctx.new_block("strapp.merge");
         let dheap_label = ctx.block_label(dheap_idx);

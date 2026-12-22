@@ -96,11 +96,17 @@ fn sampler_cap_composes_with_the_assist_quantum() {
         // A sample trip at 600: the refresh keeps the quantum's point.
         let lim = alloc_sample::quantum_trip_limit(data, 600);
         assert_eq!(lim, 1100);
-        assert!(!allocators::quantum_tripped(600, TOTAL, lim, end), "sample trip");
+        assert!(
+            !allocators::quantum_tripped(600, TOTAL, lim, end),
+            "sample trip"
+        );
         assert_eq!(alloc_sample::quantum_point(data, 640, q), 1100);
         // The quantum's own trip.
         let lim = alloc_sample::quantum_trip_limit(data, 1100);
-        assert!(allocators::quantum_tripped(1090, TOTAL, lim, end), "quantum trip");
+        assert!(
+            allocators::quantum_tripped(1090, TOTAL, lim, end),
+            "quantum trip"
+        );
         alloc_sample::quantum_trip_taken();
         assert_eq!(alloc_sample::quantum_point(data, 1140, q), 2140);
         // Another block: a new point.

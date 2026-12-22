@@ -195,13 +195,9 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
     }
     // Non-reentrant fast path (issue #67): skip the shape_cache save/restore
     // round-trip (two RefCell.borrow_mut's + a Vec mem::take/assign) for the
-    // common outermost call. A simple Cell-based depth counter identifies
+    // common outermost call. The count of calls in flight identifies
     // reentrant calls (toJSON callbacks); only those pay for the save.
-    let prior_depth = STRINGIFY_DEPTH.with(|d| {
-        let c = d.get();
-        d.set(c + 1);
-        c
-    });
+    let prior_depth = stringify_enter();
     // Defensive: a throw (circular-ref TypeError) during a prior stringify
     // could longjmp past the arm/disarm pair around a `toJSON`-result recursion
     // and leave `SUPPRESS_NEXT_TO_JSON` set. Clear it at the outermost entry so
@@ -236,12 +232,6 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
         // `array_get_to_json`, the replacer walk) stay: they are cold, and
         // they keep a `toJSON` that rewrites `Object.prototype` mid-walk from
         // ever being answered from a verdict computed before it ran.
-        // A circular-ref `TypeError` longjmps past the `STRINGIFY_STACK`
-        // pops (js_throw doesn't unwind Rust), so a caught throw can leave
-        // stale ancestor pointers behind. Clear at the outermost entry so they
-        // can't trigger a spurious "circular structure" on the next top-level
-        // call (or, worse, mask a real cycle by colliding with a reused addr).
-        super::STRINGIFY_STACK.with(|s| s.borrow_mut().clear());
     }
     let saved_cache = if prior_depth > 0 {
         Some(take_shape_cache())
@@ -267,7 +257,7 @@ pub unsafe extern "C" fn js_json_stringify(value: f64, type_hint: u32) -> *mut S
         Some(s) => restore_shape_cache(s),
         None => clear_shape_cache(),
     }
-    STRINGIFY_DEPTH.with(|d| d.set(d.get() - 1));
+    stringify_exit();
     ptr
 }
 

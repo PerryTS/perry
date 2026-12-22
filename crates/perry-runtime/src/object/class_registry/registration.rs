@@ -28,7 +28,11 @@ pub(super) fn publish_unbuilt_holder(class_id: u32, has_surface: bool) {
 
 /// The string member order class `class_id`'s static record declares for
 /// `name` (instance methods only; static members keep their registrations).
-pub(crate) fn record_string_member_order(class_id: u32, is_static: bool, name: &[u8]) -> Option<u32> {
+pub(crate) fn record_string_member_order(
+    class_id: u32,
+    is_static: bool,
+    name: &[u8],
+) -> Option<u32> {
     if is_static {
         return None;
     }
@@ -44,7 +48,9 @@ pub(crate) fn class_string_member_order(
     name: &[u8],
 ) -> Option<u32> {
     orders
-        .and_then(|map| crate::object::class_image::string_member_order(map, class_id, is_static, name))
+        .and_then(|map| {
+            crate::object::class_image::string_member_order(map, class_id, is_static, name)
+        })
         .or_else(|| record_string_member_order(class_id, is_static, name))
 }
 

@@ -58,8 +58,12 @@ pub(crate) fn expression_has_numeric_length(ctx: &FnCtx<'_>, object: &Expr) -> b
                     | HirType::Array(_)
                     | HirType::Tuple(_),
                 ) => true,
+                // A view's brand proves its storage, but `length` is inherited.
+                // A shadowing descriptor or a relink can supply any JS value.
                 Some(HirType::Named(name)) => {
-                    name == "Buffer" || is_numeric_typed_array_class(name)
+                    (name == "Buffer" || is_numeric_typed_array_class(name))
+                        && !ctx.module_has_shape_barrier_sites
+                        && ctx.wpfacts.typed_metadata_unwritten
                 }
                 _ => false,
             };

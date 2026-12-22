@@ -93,6 +93,9 @@ pub(crate) fn mint_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool)
         } else if crate::expr::is_compiler_private_async_i1_control_local(ctx, id) {
             // 0x7FFC_0000_0000_0000
             ("9222246136947933184", "primitive_i1_control_cell")
+        } else if crate::scope_env::int_cell::is_int_cell(ctx, id) {
+            // R-INT-CELL: the i32 word of 0, before the object is published.
+            (crate::scope_env::int_cell::SEED_WORD, "int_cell")
         } else {
             continue;
         };

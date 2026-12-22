@@ -1,0 +1,1 @@
+- A class read before its declaration has run throws `ReferenceError` through a self-import namespace, `ns?.C`, and a named re-export of `export * as ns`; an `instanceof` evaluates its left operand before the class check; a name that two `export *` sources bind differently is no longer guarded as the class (#16670).

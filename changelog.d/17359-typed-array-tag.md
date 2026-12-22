@@ -1,0 +1,1 @@
+- **codegen/runtime**: a variable declared as a typed array that later holds a string, a number, `null` or another object no longer crashes on `t[i]`: reads of a receiver that is not proven keep its tag and take the complete `[[Get]]`, and `(42.5)[i]` on the generic path reads `undefined` instead of an address made of the number's bits.

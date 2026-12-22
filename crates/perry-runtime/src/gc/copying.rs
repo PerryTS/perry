@@ -61,6 +61,11 @@ pub(super) struct MinorHeap {
     /// (whose walk notes every carrier) nor a layout-scan trace (which counts
     /// every slot) is in progress. Read once at the start.
     pub(super) skip_leaves: bool,
+    /// R-EXACT-EDGE: the diagnostic collector under
+    /// `PERRY_GC_VERIFY_EVACUATION` re-derives every exact classification
+    /// with the full classifier, as test and debug builds always do. Read
+    /// once at the start.
+    pub(super) verify_exact_edges: bool,
 }
 
 /// One copying minor: the shared [`MinorHeap`] and the state of the worker
@@ -227,6 +232,7 @@ impl CopyingNurseryCollector {
                     && super::gc_birth_extra_flags() & GC_FLAG_MARKED != 0,
                 skip_leaves: !super::full_trace::full_trace_active()
                     && !super::telemetry::layout_scan_trace_active(),
+                verify_exact_edges: DIAGNOSTICS && gc_verify_evacuation_enabled(),
             },
             worklist: Vec::with_capacity(estimate),
             scan_from: 0,

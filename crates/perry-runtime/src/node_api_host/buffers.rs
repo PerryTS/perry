@@ -637,7 +637,12 @@ pub unsafe extern "C" fn napi_detach_arraybuffer(
     arraybuffer: NapiValue,
 ) -> NapiStatus {
     let owner = match pointer_owner(env, arraybuffer) {
-        Ok(owner) if crate::buffer::is_array_buffer(owner) => owner,
+        Ok(owner)
+            if crate::buffer::is_array_buffer(owner)
+                && !crate::buffer::is_untransferable_buffer(owner) =>
+        {
+            owner
+        }
         _ => {
             return set_status(
                 env,

@@ -28,7 +28,6 @@ use perry_ffi::{
 };
 
 use crate::server::http2_server::Http2SecureServer;
-use crate::server::https_server::HttpsServer;
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
@@ -61,18 +60,6 @@ unsafe extern "C" {
     fn js_node_http_server_set_timeout_method(handle: i64, msecs: f64, callback: i64) -> i64;
     fn js_node_http_server_ref(handle: i64) -> i64;
     fn js_node_http_server_unref(handle: i64) -> i64;
-    fn js_node_https_server_close(server_handle: i64, callback: i64);
-    fn js_node_https_server_close_all_connections(handle: i64);
-    fn js_node_https_server_close_idle_connections(handle: i64);
-    fn js_node_https_server_address_json(handle: i64) -> *mut StringHeader;
-    fn js_node_https_server_on(
-        handle: i64,
-        event_name_ptr: *const StringHeader,
-        callback: i64,
-    ) -> f64;
-    fn js_node_https_server_set_timeout_method(handle: i64, msecs: f64, callback: i64) -> i64;
-    fn js_node_https_server_ref(handle: i64) -> i64;
-    fn js_node_https_server_unref(handle: i64) -> i64;
     fn js_node_http2_server_close(server_handle: i64, callback: i64);
     fn js_node_http2_server_address_json(handle: i64) -> *mut StringHeader;
     fn js_node_http2_server_on(
@@ -183,7 +170,6 @@ pub extern "C" fn js_ext_http_server_is_handle(handle: i64) -> i32 {
     #[cfg(test)]
     SERVER_REGISTRY_PROBES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if get_handle::<HttpServer>(handle).is_some()
-        || get_handle::<HttpsServer>(handle).is_some()
         || get_handle::<Http2SecureServer>(handle).is_some()
     {
         1
@@ -236,12 +222,9 @@ pub(crate) extern "C" fn http_server_handle_kind(handle: i64) -> u8 {
             2 // IncomingMessage
         };
     }
-    // perry-runtime's `HTTP_SERVER_KIND` / `HTTPS_SERVER_KIND`.
+    // perry-runtime's `HTTP_SERVER_KIND`.
     if get_handle::<HttpServer>(handle).is_some_and(|server| !server.is_bun_server) {
         return 16;
-    }
-    if get_handle::<HttpsServer>(handle).is_some() {
-        return 17;
     }
     0
 }
@@ -257,13 +240,7 @@ unsafe fn event_arg(args: &[f64]) -> String {
 /// persistent listeners, then the one-shot ones (detached when `take_once`,
 /// as `emit` does before it calls them); the `createServer` handler is the
 /// first `'request'` listener.
-fn server_listeners(
-    handle: i64,
-    is_https: bool,
-    is_h2: bool,
-    event: &str,
-    take_once: bool,
-) -> Vec<i64> {
+fn server_listeners(handle: i64, is_h2: bool, event: &str, take_once: bool) -> Vec<i64> {
     let mut listeners = crate::server::server::with_base_server_mut(handle, |server| {
         let mut listeners = server.listeners.get(event).cloned().unwrap_or_default();
         let once = if take_once {
@@ -278,8 +255,6 @@ fn server_listeners(
     if event == "request" {
         let handler = if is_h2 {
             get_handle::<Http2SecureServer>(handle).map(|server| server.handler)
-        } else if is_https {
-            get_handle::<HttpsServer>(handle).map(|server| server.handler)
         } else {
             get_handle::<HttpServer>(handle).map(|server| server.handler)
         }
@@ -312,7 +287,6 @@ fn http_server_method_bytes(name: &str) -> Option<&'static [u8]> {
         "unref" => Some(b"unref"),
         "stop" => Some(b"stop"),
         "requestIP" => Some(b"requestIP"),
-        "setTicketKeys" => Some(b"setTicketKeys"),
         "@@__perry_wk_asyncDispose" => Some(b"@@__perry_wk_asyncDispose"),
         _ => None,
     }
@@ -345,7 +319,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
         } else {
             &[]
         };
-        let is_https = get_handle::<HttpsServer>(handle).is_some();
         let is_h2 = get_handle::<Http2SecureServer>(handle).is_some();
         // Server re-boxed as POINTER_TAG so chained calls (`server.on(...).on(...)`,
         // `server.listen(...).address()`) keep flowing through this same dispatcher.
@@ -358,8 +331,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     crate::server::types::parse_listen_values(args.iter().take(8).copied());
                 if is_h2 {
                     crate::server::http2_server::listen_http2_server(handle, parsed);
-                } else if is_https {
-                    crate::server::https_server::listen_https_server(handle, parsed);
                 } else {
                     crate::server::server::listen_http_server(handle, parsed);
                 }
@@ -370,8 +341,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let cb = closure_arg(args.first().copied());
                 if is_h2 {
                     js_node_http2_server_close(handle, cb);
-                } else if is_https {
-                    js_node_https_server_close(handle, cb);
                 } else {
                     js_node_http_server_close(handle, cb);
                 }
@@ -381,8 +350,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 if is_h2 {
                     // HTTP/2 close-all is represented by close() in this surface.
                     js_node_http2_server_close(handle, 0);
-                } else if is_https {
-                    js_node_https_server_close_all_connections(handle);
                 } else {
                     js_node_http_server_close_all_connections(handle);
                 }
@@ -391,21 +358,10 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             "closeIdleConnections" => {
                 if is_h2 {
                     // No separate idle-connection tracking for HTTP/2 yet.
-                } else if is_https {
-                    js_node_https_server_close_idle_connections(handle);
                 } else {
                     js_node_http_server_close_idle_connections(handle);
                 }
                 undef
-            }
-            "setTicketKeys" => {
-                if is_https {
-                    crate::server::https_server::set_ticket_keys(
-                        handle,
-                        args.first().copied().unwrap_or(undef),
-                    );
-                }
-                self_ref
             }
             "address" => {
                 // Node returns `{ port, address, family }` or null. The FFI hands
@@ -413,8 +369,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 // it through JSON.parse so the value the caller sees matches Node.
                 let s = if is_h2 {
                     js_node_http2_server_address_json(handle)
-                } else if is_https {
-                    js_node_https_server_address_json(handle)
                 } else {
                     js_node_http_server_address_json(handle)
                 };
@@ -432,8 +386,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let cb = closure_arg(Some(args[1]));
                 if is_h2 {
                     js_node_http2_server_on(handle, event_ptr, cb);
-                } else if is_https {
-                    js_node_https_server_on(handle, event_ptr, cb);
                 } else {
                     js_node_http_server_on(handle, event_ptr, cb);
                 }
@@ -453,15 +405,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                                 .or_default()
                                 .push(callback);
                         }
-                    } else if is_https {
-                        if let Some(server) = get_handle_mut::<HttpsServer>(handle) {
-                            server
-                                .base
-                                .once_listeners
-                                .entry(event)
-                                .or_default()
-                                .push(callback);
-                        }
                     } else if let Some(server) = get_handle_mut::<HttpServer>(handle) {
                         server
                             .once_listeners
@@ -474,7 +417,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             }
             "listeners" => {
                 let event = event_arg(args);
-                let listeners = server_listeners(handle, is_https, is_h2, &event, false);
+                let listeners = server_listeners(handle, is_h2, &event, false);
                 let scope = perry_ffi::TransientRootScope::enter();
                 let listeners = scope.root_addrs(&listeners);
                 let array = perry_ffi::js_array_alloc(listeners.len() as u32);
@@ -493,7 +436,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             // EventEmitter's `listenerCount(event)` over the same lists.
             "listenerCount" => {
                 let event = event_arg(args);
-                server_listeners(handle, is_https, is_h2, &event, false).len() as f64
+                server_listeners(handle, is_h2, &event, false).len() as f64
             }
             // EventEmitter's `emit(event, ...args)`: every listener in order with
             // `this` = the server (one-shot ones detached first); true when one
@@ -501,7 +444,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             "emit" => {
                 let event = event_arg(args);
                 let rest = args.get(1..).unwrap_or(&[]);
-                let listeners = server_listeners(handle, is_https, is_h2, &event, true);
+                let listeners = server_listeners(handle, is_h2, &event, true);
                 if listeners.is_empty() {
                     if event == "error" {
                         perry_ffi::throw_program_value(
@@ -529,22 +472,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                     .unwrap_or(std::ptr::null());
                 if is_h2 {
                     if let Some(server) = get_handle_mut::<Http2SecureServer>(handle) {
-                        if event_ptr.is_null() {
-                            server.base.listeners.clear();
-                            server.base.once_listeners.clear();
-                            server.handler = 0;
-                        } else if let Some(event) =
-                            read_string_header(event_ptr as *mut StringHeader)
-                        {
-                            server.base.listeners.remove(&event);
-                            server.base.once_listeners.remove(&event);
-                            if event == "request" {
-                                server.handler = 0;
-                            }
-                        }
-                    }
-                } else if is_https {
-                    if let Some(server) = get_handle_mut::<HttpsServer>(handle) {
                         if event_ptr.is_null() {
                             server.base.listeners.clear();
                             server.base.once_listeners.clear();
@@ -603,39 +530,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                             server.handler = 0;
                         }
                     }
-                } else if is_https {
-                    if let (Some(event), Some(server)) = (
-                        read_string_header(event_ptr as *mut StringHeader),
-                        get_handle_mut::<HttpsServer>(handle),
-                    ) {
-                        if let Some(listeners) = server.base.listeners.get_mut(&event) {
-                            if let Some(position) =
-                                listeners.iter().rposition(|listener| *listener == cb)
-                            {
-                                listeners.remove(position);
-                            } else if let Some(once) = server.base.once_listeners.get_mut(&event) {
-                                if let Some(position) =
-                                    once.iter().rposition(|listener| *listener == cb)
-                                {
-                                    once.remove(position);
-                                } else if event == "request" && server.handler == cb {
-                                    server.handler = 0;
-                                }
-                            } else if event == "request" && server.handler == cb {
-                                server.handler = 0;
-                            }
-                        } else if let Some(once) = server.base.once_listeners.get_mut(&event) {
-                            if let Some(position) =
-                                once.iter().rposition(|listener| *listener == cb)
-                            {
-                                once.remove(position);
-                            } else if event == "request" && server.handler == cb {
-                                server.handler = 0;
-                            }
-                        } else if event == "request" && server.handler == cb {
-                            server.handler = 0;
-                        }
-                    }
                 } else {
                     js_node_http_server_remove_listener(handle, event_ptr, cb);
                 }
@@ -646,8 +540,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 let cb = closure_arg(args.get(1).copied());
                 if is_h2 {
                     // Timeout storage is not surfaced separately on the HTTP/2 handle yet.
-                } else if is_https {
-                    js_node_https_server_set_timeout_method(handle, msecs, cb);
                 } else {
                     js_node_http_server_set_timeout_method(handle, msecs, cb);
                 }
@@ -658,17 +550,13 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
             // event-loop keepalive set. h2's keepalive is tracked separately
             // (`has_active_h2_clients`), so for h2 we just return the receiver.
             "ref" => {
-                if is_https {
-                    js_node_https_server_ref(handle);
-                } else if !is_h2 {
+                if !is_h2 {
                     js_node_http_server_ref(handle);
                 }
                 self_ref
             }
             "unref" => {
-                if is_https {
-                    js_node_https_server_unref(handle);
-                } else if !is_h2 {
+                if !is_h2 {
                     js_node_http_server_unref(handle);
                 }
                 self_ref
@@ -686,11 +574,9 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
                 )
             }
             "@@__perry_wk_asyncDispose" => {
-                if server_is_listening(handle, is_https, is_h2) {
+                if server_is_listening(handle, is_h2) {
                     if is_h2 {
                         js_node_http2_server_close(handle, 0);
-                    } else if is_https {
-                        js_node_https_server_close(handle, 0);
                     } else {
                         js_node_http_server_close(handle, 0);
                     }
@@ -707,7 +593,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_method(
     }
 }
 
-/// Dispatch a property read on a registered `HttpServer` / `HttpsServer`
+/// Dispatch a property read on a registered `HttpServer`
 /// handle. Bare method-value reads bind to a callable closure.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
@@ -724,7 +610,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
         if let Some(name) = http_server_method_bytes(&property) {
             return bind_handle_method(handle, name);
         }
-        let is_https = get_handle::<HttpsServer>(handle).is_some();
         let is_h2 = get_handle::<Http2SecureServer>(handle).is_some();
         match property.as_str() {
             "hostname" => crate::server::bun_server::hostname(handle)
@@ -739,28 +624,7 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
             "protocol" if crate::server::bun_server::is_bun_server(handle) => {
                 string_ptr_value(alloc_string("http").as_raw())
             }
-            "listening" => bool_value(server_is_listening(handle, is_https, is_h2)),
-            "ALPNProtocols" if is_https => get_handle::<HttpsServer>(handle)
-                .and_then(|server| server.alpn_protocols.as_ref())
-                .map(|protocols| {
-                    let buffer = perry_ffi::alloc_buffer(protocols);
-                    f64::from_bits(JsValue::from_object_ptr(buffer).bits())
-                })
-                .unwrap_or(undef),
-            "ALPNCallback" if is_https => get_handle::<HttpsServer>(handle)
-                .map(|server| {
-                    if server.alpn_callback == 0 {
-                        undef
-                    } else {
-                        f64::from_bits(
-                            perry_ffi::JsValue::from_object_ptr(
-                                server.alpn_callback as usize as *mut u8,
-                            )
-                            .bits(),
-                        )
-                    }
-                })
-                .unwrap_or(undef),
+            "listening" => bool_value(server_is_listening(handle, is_h2)),
             // #4974: `server[kConnectionsCheckingInterval]` — the
             // `_http_server` introspection key resolves to Node's
             // connections-checking interval timer; tests assert on its
@@ -769,9 +633,6 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
             "@@kConnectionsCheckingInterval" => {
                 let destroyed = if is_h2 {
                     get_handle::<Http2SecureServer>(handle)
-                        .map(|s| s.base.connections_checking_interval_destroyed)
-                } else if is_https {
-                    get_handle::<HttpsServer>(handle)
                         .map(|s| s.base.connections_checking_interval_destroyed)
                 } else {
                     get_handle::<HttpServer>(handle)
@@ -786,31 +647,24 @@ pub unsafe extern "C" fn js_ext_http_server_dispatch_property(
                 }
             }
             "headersTimeout" => {
-                server_base_property(handle, is_https, is_h2, |s| s.headers_timeout)
-                    .unwrap_or(undef)
+                server_base_property(handle, is_h2, |s| s.headers_timeout).unwrap_or(undef)
             }
             "keepAliveTimeout" => {
-                server_base_property(handle, is_https, is_h2, |s| s.keep_alive_timeout)
-                    .unwrap_or(undef)
+                server_base_property(handle, is_h2, |s| s.keep_alive_timeout).unwrap_or(undef)
             }
             "keepAliveTimeoutBuffer" => {
-                server_base_property(handle, is_https, is_h2, |s| s.keep_alive_timeout_buffer)
+                server_base_property(handle, is_h2, |s| s.keep_alive_timeout_buffer)
                     .unwrap_or(undef)
             }
             "requestTimeout" => {
-                server_base_property(handle, is_https, is_h2, |s| s.request_timeout)
-                    .unwrap_or(undef)
+                server_base_property(handle, is_h2, |s| s.request_timeout).unwrap_or(undef)
             }
-            "timeout" => {
-                server_base_property(handle, is_https, is_h2, |s| s.idle_timeout).unwrap_or(undef)
-            }
+            "timeout" => server_base_property(handle, is_h2, |s| s.idle_timeout).unwrap_or(undef),
             "maxHeadersCount" => {
-                server_base_property(handle, is_https, is_h2, |s| s.max_headers_count)
-                    .unwrap_or(undef)
+                server_base_property(handle, is_h2, |s| s.max_headers_count).unwrap_or(undef)
             }
             "maxRequestsPerSocket" => {
-                server_base_property(handle, is_https, is_h2, |s| s.max_requests_per_socket)
-                    .unwrap_or(undef)
+                server_base_property(handle, is_h2, |s| s.max_requests_per_socket).unwrap_or(undef)
             }
             _ => undef,
         }
@@ -1534,7 +1388,7 @@ mod response_socket_tests {
 
     #[test]
     fn response_socket_retains_initial_socket_after_request_reassignment() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         // A heap response is born from the http module's ServerResponse
         // constructor: install the module, as every heap-birth test does.
         unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
@@ -1586,7 +1440,7 @@ mod response_socket_tests {
     /// read as `http.IncomingMessage` / `http.ServerResponse`.
     #[test]
     fn server_handle_kind_names_the_compat_constructors() {
-        perry_ffi::initialize_runtime_fixture();
+        crate::test_runtime::initialize();
         unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
         let scope = perry_ffi::TransientRootScope::enter();
         let incoming = || {
@@ -1832,13 +1686,9 @@ pub(super) fn closure_arg(value: Option<f64>) -> i64 {
     (bits & PTR_MASK) as i64
 }
 
-fn server_is_listening(handle: i64, is_https: bool, is_h2: bool) -> bool {
+fn server_is_listening(handle: i64, is_h2: bool) -> bool {
     if is_h2 {
         get_handle::<Http2SecureServer>(handle)
-            .map(|server| server.base.listening)
-            .unwrap_or(false)
-    } else if is_https {
-        get_handle::<HttpsServer>(handle)
             .map(|server| server.base.listening)
             .unwrap_or(false)
     } else {
@@ -1848,14 +1698,12 @@ fn server_is_listening(handle: i64, is_https: bool, is_h2: bool) -> bool {
     }
 }
 
-fn server_base_property<F>(handle: i64, is_https: bool, is_h2: bool, f: F) -> Option<f64>
+fn server_base_property<F>(handle: i64, is_h2: bool, f: F) -> Option<f64>
 where
     F: Fn(&HttpServer) -> f64,
 {
     if is_h2 {
         get_handle::<Http2SecureServer>(handle).map(|server| f(&server.base))
-    } else if is_https {
-        get_handle::<HttpsServer>(handle).map(|server| f(&server.base))
     } else {
         get_handle::<HttpServer>(handle).map(|server| f(server))
     }

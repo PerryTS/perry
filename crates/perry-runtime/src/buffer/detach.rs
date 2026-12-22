@@ -28,6 +28,12 @@ pub fn is_detached_buffer(addr: usize) -> bool {
     unsafe { (*super::store::header(super::store::owner(addr)))._reserved & DETACHED != 0 }
 }
 
+/// Node's `markAsUntransferable` (the Buffer pool among them): every
+/// user-reachable detach (`transfer`, N-API, host transfer) refuses it.
+pub(crate) fn is_untransferable_buffer(addr: usize) -> bool {
+    crate::clone_markers::is_untransferable(crate::value::js_nanbox_pointer(addr as i64))
+}
+
 /// DetachArrayBuffer(buffer): idempotent.
 pub fn detach_array_buffer(addr: usize) {
     if is_detached_buffer(addr) {
@@ -172,7 +178,7 @@ pub(super) fn decommit_payload_pages_zeroed(data: *mut u8, len: usize) -> bool {
 
 fn throw_type_error(message: &str) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::named(b"TypeError", msg))
+    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
 }
 
 /// `ArrayBuffer.prototype.transfer(newLength?)` and `transferToFixedLength`
@@ -197,11 +203,18 @@ pub(crate) fn array_buffer_transfer(addr: usize, args: &[f64], preserve_resizabi
         _ => None,
     };
     if is_detached_buffer(addr) {
-        throw_type_error("Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer");
+        throw_type_error(if preserve_resizability {
+            "Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer"
+        } else {
+            "Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer"
+        });
     }
     #[cfg(feature = "native-host-objects")]
     if super::external::has_detach_key(addr) {
         throw_type_error("ArrayBuffer has a detach key and cannot be transferred");
+    }
+    if is_untransferable_buffer(addr) {
+        throw_type_error("ArrayBuffer is not detachable and could not be cloned.");
     }
     let src = addr as *mut BufferHeader;
     let old_len = unsafe { super::store::length(src as usize) } as i32;

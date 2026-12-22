@@ -3,7 +3,7 @@
 
 use super::arrays::array_method;
 use super::calls::{cb_call, cb_call_in, maybe_absent, method_call, to_prim};
-use super::iteration::{entry_pairs, iter_over, iterator_method, WK_ITERATOR};
+use super::iteration::{entry_pairs, iter_over, iterate, iterator_method, WK_ITERATOR};
 use super::species::{
     capability_executor, promise_species, regexp_species, regexp_species_constructor, then_finally,
 };
@@ -17,6 +17,11 @@ pub(in crate::builtins) fn bobj_method(
     name: Option<&str>,
     call: CallId,
 ) {
+    // R-DV-READONLY (c): a native member other than a read-only one runs
+    // with `this` = a DataView of a watch.
+    if what == "DataView" {
+        crate::dv_watch::method(m, t, name);
+    }
     let born = members::realm_born(what);
     if let Some(name) = name {
         let callable = match born {
@@ -122,17 +127,38 @@ pub(in crate::builtins) fn bobj_method(
             }
             ret_tok(m, call, t);
         }
+        ("Collection", Some(n @ ("getOrInsert" | "getOrInsertComputed")))
+            if matches!(kind, "Map" | "WeakMap") =>
+        {
+            use crate::builtins::object_statics::arg_or_undef;
+            let key = arg_or_undef(m, call, 0);
+            let key = maybe_absent(m, &c, key);
+            m.identity(key, IdentityRoute::Collection);
+            let arg = arg_or_undef(m, call, 1);
+            let value = if n == "getOrInsertComputed" {
+                cb_call(m, call, arg, ThisArg::Undef, vec![key], ArgList::Complete)
+            } else {
+                maybe_absent(m, &c, arg)
+            };
+            // Only the result of the callback enters the map on a miss.
+            // A hit can return any existing value, including undefined.
+            m.edge(key, elems);
+            m.edge(value, elems);
+            m.map_set(t, &[key, value], false);
+            let vals = m.map_vals(t);
+            m.edge(vals, c.ret);
+        }
         ("Collection", Some("get")) => {
             if let Some(&k) = c.arg(0) {
                 m.identity(k, IdentityRoute::Collection);
             }
             // A Map's or WeakMap's values, not its keys (24.1.3.6, 24.3.3.3;
-            // `solve/map_vals.rs`).
-            let vals = match kind {
-                "Map" | "WeakMap" => m.map_vals(t),
-                _ => elems,
-            };
-            m.edge(vals, c.ret);
+            // `solve/map_vals.rs`), per String constant key of a closed Map
+            // (R-MAP-GET-KEY).
+            match kind {
+                "Map" | "WeakMap" => m.map_get(t, c.arg(0).copied(), c.ret),
+                _ => m.edge(elems, c.ret),
+            }
             ret_prim(m, call, prim::UNDEF);
         }
         ("Collection", Some("has" | "delete")) => {
@@ -343,7 +369,6 @@ pub(in crate::builtins) fn bobj_method(
                     site: nested,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
-                    top_recv: false,
                 },
                 move |m, tg, nested| {
                     m.cons(
@@ -520,6 +545,17 @@ pub(in crate::builtins) fn bobj_method(
             let e = effects::declared_at("Buffer.prototype", n).expect("declared");
             effects::run_native(m, e, t, call);
         }
+        // A method only `Uint8Array.prototype` holds (`toBase64`, `toHex`,
+        // `setFromBase64`, `setFromHex`), on a typed array or a Buffer: its
+        // declaration runs. A typed array's template does not keep its kind;
+        // on another kind the lookup is `undefined` and the call throws
+        // before any of it: the declaration is a superset.
+        ("TypedArray" | "Buffer", Some(n))
+            if effects::declared_at("Uint8Array.prototype", n).is_some() =>
+        {
+            let e = effects::declared_at("Uint8Array.prototype", n).expect("declared");
+            effects::run_native(m, e, t, call);
+        }
         // A key no object of the Buffer's chain holds: [[Get]] is
         // `undefined`, the call throws before its arguments are used
         // (10.1.8.1, 13.3.6.2 EvaluateCall, 7.3.14 Call), unless the
@@ -578,7 +614,45 @@ pub(in crate::builtins) fn bobj_method(
                 (true, false) => prim::NUM,
                 (false, _) => prim::UNDEF,
             };
+            // Rule R-DV-KIND-READ: an integer get is an integer Number in
+            // the element type's whole interval, never -0 or NaN (25.3.1.5
+            // GetViewValue step 13, 25.1.3.17 RawBytesToNumeric, Table 73),
+            // whatever the bytes and the byte order. Float and BigInt kinds
+            // have none. A call that throws (offset out of range, detached
+            // buffer) returns nothing.
+            let kind = dataview_int_range(n)
+                .filter(|_| get && !big)
+                .map(|(lo, hi)| {
+                    let hi = if m.dv_kind_sabotage && n == "getUint8" {
+                        127
+                    } else {
+                        hi
+                    };
+                    crate::model::Rg {
+                        num: crate::model::Iv::int(lo, hi),
+                        chr: crate::model::range::CHAR_ANY,
+                        frac: false,
+                    }
+                });
+            let saved = match kind {
+                Some(rg) => m.cur_range.replace(rg),
+                None => m.cur_range,
+            };
             ret_prim(m, call, p);
+            m.cur_range = saved;
+        }
+        // R-BUF-INHERITED: an ArrayBuffer, SharedArrayBuffer or DataView
+        // owns no property (25.1.4.1 AllocateArrayBuffer, 25.2.2.1, 25.3.2.1:
+        // internal slots only), so a member its prototype does not own
+        // (`toLocaleString`, `toString`, `valueOf`, `hasOwnProperty`, `then`)
+        // is its realm chain's (`Object.prototype`'s, 20.1.3) or absent, as
+        // for a Date: `Object.prototype.toLocaleString` (20.1.3.5) invokes
+        // `this.toString()` and uses no argument.
+        ("DataView" | "ArrayBuffer" | "SharedArrayBuffer", Some(n))
+            if members::ownless_inherited(&what, n).is_some() =>
+        {
+            let p = members::ownless_inherited(&what, n).expect("inherited");
+            realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
         // A method the buffer's or DataView's prototype chain declares
         // (`slice` spread, `toString`): its arguments converted,
@@ -684,6 +758,20 @@ pub(crate) fn dataview_access(n: &str) -> Option<(bool, bool)> {
     }
 }
 
+/// Rule R-DV-KIND-READ: the interval of an integer `DataView.prototype`
+/// get (ECMA-262 Table 73 element types). Float and BigInt kinds: none.
+pub(crate) fn dataview_int_range(n: &str) -> Option<(i64, i64)> {
+    Some(match n {
+        "getInt8" => (-128, 127),
+        "getUint8" => (0, 255),
+        "getInt16" => (-32768, 32767),
+        "getUint16" => (0, 65535),
+        "getInt32" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        "getUint32" => (0, i64::from(u32::MAX)),
+        _ => return None,
+    })
+}
+
 /// `postMessage(v, transfer)` of a Worker (`worker_method`) and of the
 /// Worker global (WGPOST, builtins.rs: perry-stdlib worker_surface.rs
 /// `web_worker_post_message` ignores `this` and calls the same
@@ -704,31 +792,33 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
         );
     }
     if let Some(&tl) = c.arg(1) {
-        let rb = m.reason("B3 transfer list");
-        let inner = m.node_l("worker-transfer");
+        transfer_list(m, call, tl);
+    }
+    ret_prim(m, call, prim::UNDEF);
+}
+
+/// Worker and MessagePort postMessage read an Array by index and iterate
+/// other lists. A node can carry both kinds, directly or in options.transfer.
+/// Join both reads for B3, even when an Array replaces its iterator.
+pub(in crate::builtins) fn transfer_list(m: &mut Model, call: CallId, tl: NodeId) {
+    let rb = m.reason("B3 transfer list");
+    let ta = m.atom("transfer");
+    let option = m.node_l("transfer-option");
+    m.cons(
+        tl,
+        Cons::Load {
+            key: Key::Named(ta),
+            dst: option,
+            region: m.thrown,
+        },
+    );
+    for list in [tl, option] {
+        let items = iterate(m, call, list);
+        let key = m.elem_key();
         m.cons(
-            tl,
+            list,
             Cons::Load {
-                key: Key::any(),
-                dst: inner,
-                region: m.thrown,
-            },
-        );
-        let ta = m.atom("transfer");
-        m.cons(
-            tl,
-            Cons::Load {
-                key: Key::Named(ta),
-                dst: inner,
-                region: m.thrown,
-            },
-        );
-        let items = m.node_l("worker-transfer-item");
-        m.edge(inner, items);
-        m.cons(
-            inner,
-            Cons::Load {
-                key: Key::any(),
+                key,
                 dst: items,
                 region: m.thrown,
             },
@@ -741,7 +831,6 @@ pub(in crate::builtins) fn worker_post_message(m: &mut Model, call: CallId) {
             },
         );
     }
-    ret_prim(m, call, prim::UNDEF);
 }
 
 /// W-HOST (LADDER18): a method of the host Worker `t` (perry-stdlib

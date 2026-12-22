@@ -88,12 +88,18 @@ pub(crate) struct KnownRanges {
 }
 
 impl KnownRanges {
-    pub(crate) fn collect(stmts: &[Stmt]) -> Self {
-        let facts = super::loop_bounded_i32::collect_loop_induction_facts(stmts, &HashMap::new());
+    pub(crate) fn collect(stmts: &[Stmt], written_elsewhere: &HashSet<u32>) -> Self {
+        let facts = super::loop_bounded_i32::collect_loop_induction_facts(
+            stmts,
+            &HashMap::new(),
+            written_elsewhere,
+        );
         let mut floors = HashMap::new();
         collect_counter_floors(stmts, &mut floors);
+        floors.retain(|id, _| !written_elsewhere.contains(id));
         let mut ceilings = HashMap::new();
         collect_counter_ceilings(stmts, &facts.integer_constants, &floors, &mut ceilings);
+        ceilings.retain(|id, _| !written_elsewhere.contains(id));
         Self {
             intervals: facts.intervals,
             constants: facts.integer_constants,

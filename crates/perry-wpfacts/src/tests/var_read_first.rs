@@ -104,7 +104,11 @@ fn sabotage_vardeclwrite_proves_the_hoisted_undefined_again() {
             ..Default::default()
         },
     );
-    assert_eq!(r.get("s"), Some(&Some((0, 0))), "the sabotage claims `s` is 0: {r:?}");
+    assert_eq!(
+        r.get("s"),
+        Some(&Some((0, 0))),
+        "the sabotage claims `s` is 0: {r:?}"
+    );
 }
 
 #[test]
@@ -117,5 +121,8 @@ fn a_var_redeclared_in_a_loop_ends_the_length_its_test_reads() {
         FactsConfig::default(),
     );
     let t = r.get("t").copied().flatten();
-    assert!(t.is_none_or(|(lo, hi)| lo <= 2 && hi >= 8), "`t` holds 2 and 8: {r:?}");
+    assert!(
+        t.is_none_or(|(lo, hi)| lo <= 2 && hi >= 8),
+        "`t` holds 2 and 8: {r:?}"
+    );
 }

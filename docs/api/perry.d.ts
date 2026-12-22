@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2189 entries across 105 modules
+// Coverage: 2197 entries across 106 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2366,6 +2366,8 @@ declare module "perry/audio" {
   /** stdlib */
   export function loadSound(...args: any[]): any;
   /** stdlib */
+  export function loadSoundPcm(...args: any[]): any;
+  /** stdlib */
   export function muteBus(...args: any[]): any;
   /** stdlib */
   export function onEnded(...args: any[]): any;
@@ -2379,6 +2381,8 @@ declare module "perry/audio" {
   export function resume(...args: any[]): any;
   /** stdlib */
   export function resumeAll(...args: any[]): any;
+  /** stdlib */
+  export function setLowpass(...args: any[]): any;
   /** stdlib */
   export function setMasterVolume(...args: any[]): any;
   /** stdlib */
@@ -2754,6 +2758,8 @@ declare module "perry/system" {
   /** stdlib */
   export function notificationRegisterRemote(...args: any[]): any;
   /** stdlib */
+  export function notificationSchedule(...args: any[]): any;
+  /** stdlib */
   export function notificationSend(...args: any[]): any;
   /** stdlib */
   export function openURL(...args: any[]): any;
@@ -2776,6 +2782,17 @@ declare module "perry/thread" {
   export function parallelMap(p0: any, p1: any): any;
   /** stdlib */
   export function spawn(p0: any): Promise<any>;
+}
+
+declare module "perry/tools" {
+  /** stdlib */
+  export function appIntent(...args: any[]): any;
+  /** stdlib */
+  export function dispatch(...args: any[]): any;
+  /** stdlib */
+  export function param(...args: any[]): any;
+  /** stdlib */
+  export function tool(...args: any[]): any;
 }
 
 declare module "perry/tui" {
@@ -3532,6 +3549,8 @@ declare module "perry/ui" {
   export function widgetSetOnMouseMove(...args: any[]): any;
   /** stdlib */
   export function widgetSetOnMouseUp(...args: any[]): any;
+  /** stdlib */
+  export function widgetSetOnResize(...args: any[]): any;
   /** stdlib */
   export function widgetSetOnWheel(...args: any[]): any;
   /** stdlib */

@@ -105,8 +105,7 @@ pub(crate) fn try_lower_number_string_methods(
             // the string is the radix (ToNumber-coerced at runtime, #2864), not
             // an encoding. Disambiguation is by receiver type at runtime.
             // #11789 sweep: the receiver is held across the argument.
-            let (v, arg_vals, enc_group) =
-                crate::lower_call::lower_operands_rooted(ctx, object, &args[..1])?;
+            let (v, arg_vals, enc_group) = lower_receiver_and_argument(ctx, object, &args[..1])?;
             let arg_box = arg_vals[0].clone();
             let enc_tag_i32 = if let Expr::String(s) = &args[0] {
                 let lower = s.to_ascii_lowercase();
@@ -170,7 +169,7 @@ pub(crate) fn try_lower_number_string_methods(
             // silently collapse NaN/Infinity/string radices to 0 or garbage.
             // #11789 sweep: the receiver is held across the radix expression.
             let (v, radix_vals, radix_group) =
-                crate::lower_call::lower_operands_rooted(ctx, object, &args[..1])?;
+                lower_receiver_and_argument(ctx, object, &args[..1])?;
             let radix_v = radix_vals[0].clone();
             let blk = ctx.block();
             let handle = blk.call(
@@ -198,3 +197,28 @@ pub(crate) fn try_lower_number_string_methods(
     }
     Ok(None)
 }
+
+/// The receiver and the argument of `receiver.toString(arg)`. The runtime
+/// entry throws for a `null` or `undefined` receiver, which is after the
+/// argument ran: the member read comes first (ECMA-262 13.3.6.1), so an
+/// argument that can run code is evaluated behind a test of the receiver.
+fn lower_receiver_and_argument<'a>(
+    ctx: &mut FnCtx<'_>,
+    object: &'a Expr,
+    args: &'a [Expr],
+) -> Result<(String, Vec<String>, crate::rooting::RootedGroup<'a>)> {
+    let mut nullish_test = |ctx: &mut FnCtx<'_>, recv: &str| {
+        let bits = ctx.block().bitcast_double_to_i64(recv);
+        crate::expr::property_set::emit_nullish_write_guard(ctx, &bits, "toString", "tostring");
+    };
+    let inert = args
+        .iter()
+        .all(|a| crate::lower_call::dataview_intrinsic::inert_operand(ctx, a));
+    let check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)> =
+        if inert { None } else { Some(&mut nullish_test) };
+    crate::lower_call::lower_operands_rooted_checked(ctx, object, args, check)
+}
+
+#[cfg(test)]
+#[path = "number_string_tests.rs"]
+mod tests;

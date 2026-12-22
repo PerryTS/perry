@@ -13,10 +13,17 @@
 //!   runtime (feature `contract-checks`) checks every dynamic operation
 //!   against them;
 //! - `PERRY_FACTS_REPORT=1` prints the pass statistics and wall time;
-//! - `PERRY_FACTS_MAX_WORK` (default none): an explicit deterministic work
-//!   limit on the solve (token propagations). The analysis has no cheaper
-//!   mode (owner 2026-12-12): it runs to its fixpoint, and past a set limit
-//!   the compile fails with an error naming the limit. 0 = none;
+//! - `PERRY_FACTS_MAX_WORK` (default [`DEFAULT_WORK_BUDGET`]: none; 0 = none;
+//!   `--facts-budget <n|unlimited>` sets it): the facts phase's work budget,
+//!   counted in generation and solve work (token propagations and the solver's other
+//!   steps) over the whole phase (the activation pass, every round, a
+//!   restart), never in seconds: the same source gives the same binary on
+//!   every machine. Production mode (owner 2026-12-17): the solve starts
+//!   optimistic and grows to its fixpoint, so a stopped solve proves
+//!   nothing; past the budget the program is compiled with no facts (correct,
+//!   slower), the build finishes (exit 0) and one warning says so
+//!   ([`budget_warning`]). There is no cheaper mode to switch to (owner
+//!   2026-12-12).
 //! - `PERRY_FACTS_MAX_PTS` (default none): the same limit on points-to
 //!   entries (and nodes = entries / 8);
 //! - `PERRY_FACTS_BUDGET_SECS` (default off): an optional wall-clock bound;
@@ -49,7 +56,10 @@ pub(crate) fn native_externs(
     libraries: &[super::types::NativeLibraryManifest],
 ) -> perry_wpfacts::NativeExterns {
     use perry_api_manifest::NativeAbiType as T;
-    use perry_wpfacts::{NativeParam as P, NativePayload as Y, NativeResult as R, NativeSignature};
+    use perry_wpfacts::{
+        NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R,
+        NativeSignature,
+    };
     let mut out = BTreeMap::new();
     if std::env::var("PERRY_FACTS_NATIVE_EXTERN").is_ok_and(|v| v == "0") {
         return out;
@@ -82,14 +92,21 @@ pub(crate) fn native_externs(
             T::String | T::I64String | T::Ptr => R::String,
             T::Bool => R::Boolean,
             T::JsValue => R::Foreign,
-            T::Promise(p) => R::Promise(match p.result.as_ref() {
-                T::Void => Y::Undefined,
-                T::Json => Y::Json,
-                T::String | T::I64String => Y::String,
-                T::Bool => Y::Boolean,
-                t if numeric(t) => Y::Number,
-                _ => Y::Foreign,
-            }),
+            T::Bytes => R::Bytes,
+            T::Promise(p) => R::Promise(
+                match p.result.as_ref() {
+                    T::Void => Y::Undefined,
+                    T::Json => Y::Json,
+                    T::String | T::I64String => Y::String,
+                    T::Bool => Y::Boolean,
+                    t if numeric(t) => Y::Number,
+                    _ => Y::Foreign,
+                },
+                match p.rejects {
+                    perry_api_manifest::NativePromiseRejects::Any => J::Foreign,
+                    perry_api_manifest::NativePromiseRejects::Error => J::Error,
+                },
+            ),
             t if numeric(t) => R::Number,
             _ => continue,
         };
@@ -99,7 +116,8 @@ pub(crate) fn native_externs(
             .map(|t| match t {
                 T::Json => Some(P::Json),
                 T::JsValue | T::Ptr | T::Promise(_) => Some(P::Foreign),
-                T::String | T::I64String | T::Bool => Some(P::Checked),
+                T::Bytes => Some(P::Bytes),
+                T::String | T::I64String | T::Bool | T::OptionalF64 => Some(P::Checked),
                 t if numeric(t) => Some(P::Checked),
                 _ => None,
             })
@@ -175,7 +193,9 @@ pub(crate) fn module_roots(ctx: &super::CompilationContext) -> Vec<String> {
         .collect()
 }
 
-/// Every module's re-export sources resolved to compiled program modules.
+/// Every module's re-export sources resolved to compiled program modules, and
+/// to interpreted modules outside the program (their path is no program
+/// module's: perry may load them at run time, `import_cycles::Target`).
 pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::ExportSources {
     let mut out = perry_wpfacts::ExportSources::new();
     for (path, module) in &ctx.native_modules {
@@ -190,7 +210,12 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
             else {
                 continue;
             };
-            if ctx.native_modules.contains_key(&target) {
+            if ctx.native_modules.contains_key(&target)
+                || matches!(
+                    super::import_cycles::source_target(ctx, path, source),
+                    super::import_cycles::Target::Unknown
+                )
+            {
                 out.entry(path.display().to_string())
                     .or_default()
                     .insert(source.clone(), target.display().to_string());
@@ -200,29 +225,177 @@ pub(crate) fn export_sources(ctx: &super::CompilationContext) -> perry_wpfacts::
     out
 }
 
-/// The solve's explicit limits (work, points-to entries), default none
-/// (owner 2026-12-12: the precise analysis runs to its fixpoint, or the
-/// compile fails at a limit set here; there is no fallback to switch to).
+/// Apply mode options before probing the build cache. Even a cache hit
+/// must run a requested seed diagnostic.
+pub(super) fn configure(args: &mut super::types::CompileArgs) -> anyhow::Result<()> {
+    use super::types::FactsMode;
+    let mode = match args.facts {
+        Some(mode) => Some(mode),
+        None => match std::env::var("PERRY_FACTS_MODE").as_deref() {
+            Ok("dev") => Some(FactsMode::Dev),
+            Ok("production") => Some(FactsMode::Production),
+            Ok("off") => Some(FactsMode::Off),
+            Ok("") | Err(_) => None,
+            Ok(other) => anyhow::bail!("unknown PERRY_FACTS_MODE {other:?}"),
+        },
+    };
+    let dev = mode == Some(FactsMode::Dev);
+    if !dev && (args.facts_stop_at.is_some() || args.facts_list_unknown) {
+        anyhow::bail!("--facts-stop-at and --facts-list-unknown need --facts dev");
+    }
+    if dev && args.facts_budget.is_some() {
+        anyhow::bail!("--facts dev has no budget. Leave out --facts-budget.");
+    }
+    if let Some(mode) = mode {
+        // Set process knobs before starting compilation workers, like the
+        // other session knobs. The CLI takes precedence over inherited flags.
+        unsafe {
+            std::env::set_var(
+                "PERRY_PROGRAM_FACTS",
+                if mode == FactsMode::Off { "0" } else { "1" },
+            );
+            if args.facts.is_some()
+                || !dev
+                || args.facts_list_unknown
+                || args.facts_stop_at.is_some()
+            {
+                std::env::remove_var("PERRY_FACTS_STOP_AT_UNKNOWN");
+                std::env::remove_var("PERRY_FACTS_UNKNOWN_SEEDS");
+            }
+        }
+    }
+    let seed = std::env::var("PERRY_FACTS_STOP_AT_UNKNOWN")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let list =
+        args.facts_list_unknown || std::env::var("PERRY_FACTS_UNKNOWN_SEEDS").as_deref() == Ok("1");
+    if dev || seed.is_some() || list {
+        if args.facts_budget.is_some() {
+            anyhow::bail!("unknown-value diagnostics have no budget. Leave out --facts-budget.");
+        }
+        args.no_cache = true;
+        unsafe {
+            std::env::set_var("PERRY_FACTS_MAX_WORK", "0");
+            std::env::remove_var("PERRY_DYNAMIC_REACH_MAX_WORK");
+            std::env::remove_var("PERRY_FACTS_MAX_PTS");
+            std::env::remove_var("PERRY_FACTS_BUDGET_SECS");
+            if list {
+                std::env::set_var("PERRY_FACTS_UNKNOWN_SEEDS", "1");
+            }
+            if !list || seed.is_some() {
+                let n = seed.unwrap_or_else(|| args.facts_stop_at.unwrap_or(1).to_string());
+                std::env::set_var("PERRY_FACTS_STOP_AT_UNKNOWN", &n);
+                eprintln!("perry: dev mode: stopping at unknown value #{n} (exit 88).");
+            } else {
+                eprintln!("perry: dev mode: listing unknown values in discovery order.");
+            }
+        }
+    }
+    if let Some(budget) = args.facts_budget.as_deref() {
+        let units = parse_budget(budget).ok_or_else(|| {
+            anyhow::anyhow!("--facts-budget {budget}: expected a number of work units or unlimited")
+        })?;
+        unsafe { std::env::set_var("PERRY_FACTS_MAX_WORK", units.to_string()) };
+    }
+    Ok(())
+}
+
+/// The facts phase's default work budget, in work units (0 = none). It is
+/// none for now: a plain compile solves to its end, as before production
+/// mode. The production default value is a later decision (owner
+/// 2026-12-18: dev mode now, the budget later, set from measurements); it
+/// is this one constant. Work units, not seconds, so the same source gives
+/// the same binary on every machine. `--facts-budget` /
+/// `PERRY_FACTS_MAX_WORK` set an explicit budget.
+pub(crate) const DEFAULT_WORK_BUDGET: u64 = 0;
+
+/// The facts phase's work budget: `PERRY_FACTS_MAX_WORK` (0 = none), else
+/// [`DEFAULT_WORK_BUDGET`].
+pub(crate) fn work_budget() -> u64 {
+    env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_WORK_BUDGET)
+}
+
+/// The solve's limits (work, points-to entries): the work budget, and no
+/// points-to limit unless one is set (owner 2026-12-12: the precise
+/// analysis runs to its fixpoint or stops; there is no fallback to switch
+/// to).
 fn precise_bounds() -> (Option<u64>, Option<u64>) {
-    (
-        env_count("PERRY_FACTS_MAX_WORK"),
-        env_count("PERRY_FACTS_MAX_PTS"),
+    (Some(work_budget()), env_count("PERRY_FACTS_MAX_PTS"))
+}
+
+/// A diagnostic activation limit can stop the pass earlier, never extend
+/// the shared budget. Zero disables only the diagnostic limit.
+fn activation_budget() -> u64 {
+    let budget = work_budget();
+    match env_count("PERRY_DYNAMIC_REACH_MAX_WORK") {
+        Some(n) if n != 0 && (budget == 0 || n < budget) => n,
+        _ => budget,
+    }
+}
+
+/// `n` with thousands separators (`1,000,000,000`).
+fn grouped(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The one message of a facts phase stopped at its limit (production mode,
+/// owner 2026-12-17): what happened, what it means for the program, how to
+/// raise the limit, and how far the analysis got. Plain words: it is read
+/// by application developers.
+pub(crate) fn budget_warning(budget: u64, work: u64, secs: f64, pts_limit: bool) -> String {
+    let what = if pts_limit {
+        format!(
+            "at its size limit (PERRY_FACTS_MAX_PTS={}), after {} units of work in {secs:.0} s",
+            env_count("PERRY_FACTS_MAX_PTS").unwrap_or(0),
+            grouped(work)
+        )
+    } else {
+        format!(
+            "at its work budget of {} units, after {} units of work in {secs:.0} s",
+            grouped(budget),
+            grouped(work)
+        )
+    };
+    let raise = if pts_limit {
+        "To let it finish, unset PERRY_FACTS_MAX_PTS.".to_string()
+    } else {
+        format!(
+            "To let it finish, raise the budget: --facts-budget {} (or --facts-budget unlimited);\n  \
+             the environment variable PERRY_FACTS_MAX_WORK does the same (0 = unlimited).",
+            budget.saturating_mul(4).max(4)
+        )
+    };
+    format!(
+        "warning: perry stopped the whole-program analysis of this program {what}, before it was done.\n  \
+         The program is compiled without whole-program optimization: it runs correctly, but slower.\n  \
+         {raise}"
     )
 }
 
-/// The activation pass's explicit limits: the solve's (`precise_bounds`);
-/// `PERRY_DYNAMIC_REACH_MAX_WORK` sets its work limit alone.
-fn activation_bounds() -> (Option<u64>, Option<u64>) {
-    let (work, pts) = precise_bounds();
-    (env_count("PERRY_DYNAMIC_REACH_MAX_WORK").or(work), pts)
+/// The wall-clock bound's message (`PERRY_FACTS_BUDGET_SECS`).
+fn time_budget_warning(secs: u64) -> String {
+    format!(
+        "warning: perry stopped the whole-program analysis of this program at its time limit \
+         (PERRY_FACTS_BUDGET_SECS={secs}), before it was done.\n  \
+         The program is compiled without whole-program optimization: it runs correctly, but slower.\n  \
+         To let it finish, raise or unset PERRY_FACTS_BUDGET_SECS."
+    )
 }
 
-/// A solve stopped at an explicit limit: the compile fails with its
-/// one-line error (it never continues in a cheaper analysis).
-fn fail_at_limit(error: Option<&str>) {
-    if let Some(e) = error {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+/// A facts phase stopped before its end: the warning, and, in an
+/// analysis-only run, the end of the compile (there is nothing to dump).
+fn stopped(message: String, report: &str) {
+    eprintln!("{message}");
+    if std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1") {
+        eprintln!("perry: wpfacts: {report}: no facts");
     }
 }
 
@@ -241,6 +414,15 @@ fn env_count(name: &str) -> Option<u64> {
             std::process::exit(2);
         }
     }
+}
+
+/// `--facts-budget`'s value: a count ([`parse_count`]) or `unlimited` (0,
+/// no budget).
+pub(crate) fn parse_budget(v: &str) -> Option<u64> {
+    if v.trim().eq_ignore_ascii_case("unlimited") {
+        return Some(0);
+    }
+    parse_count(v)
 }
 
 /// A non-negative integer written as digits (`_` separators allowed) or in
@@ -293,11 +475,25 @@ pub(crate) fn run(
     native_externs: perry_wpfacts::NativeExterns,
     node_addons: bool,
     host: Option<&'static perry_wpfacts::host::HostTable>,
+    target: Option<&str>,
 ) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
     if !perry_wpfacts::enabled_from_env() {
         return None;
     }
     let started = std::time::Instant::now();
+    // The compile's activation pass stopped at the limit (`activation`):
+    // the phase claims nothing, so the solve is not run.
+    if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
+        let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
+        stopped(
+            budget_warning(activation_budget(), a.work(), a.secs(), pts),
+            "the activation pass stopped at its limit",
+        );
+        if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
+            std::process::exit(0);
+        }
+        return None;
+    }
     let dump = std::env::var_os("PERRY_FACTS_DUMP").map(PathBuf::from);
     let relations = dump.is_some()
         && (std::env::var("PERRY_FACTS_RELATIONS").is_ok_and(|v| v == "1")
@@ -308,6 +504,13 @@ pub(crate) fn run(
         dce_bodies: perry_codegen::verify_facts::dce_enabled(),
         roots,
         diagnostics: dump.is_some(),
+        // The integer webs are priced with the costs of the processor the
+        // program is compiled for.
+        int_costs: target
+            .and_then(perry_codegen::resolve_target_triple)
+            .map_or_else(perry_wpfacts::IntCosts::host, |t| {
+                perry_wpfacts::IntCosts::of_triple(&t)
+            }),
         birth_census: std::env::var_os("PERRY_FACTS_BIRTH_CENSUS").is_some(),
         relations,
         no_int_ranges: matches!(
@@ -350,6 +553,18 @@ pub(crate) fn run(
         ),
         no_leaving_writes: matches!(
             std::env::var("PERRY_FACTS_LEAVING_WRITES").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
+        no_version_relay: matches!(
+            std::env::var("PERRY_FACTS_VERSION_RELAY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
+        no_end_relay: matches!(
+            std::env::var("PERRY_FACTS_END_RELAY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
+        no_trip_bound: matches!(
+            std::env::var("PERRY_FACTS_TRIP_BOUND").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
         ),
         no_elem_undef: matches!(
@@ -431,8 +646,29 @@ pub(crate) fn run(
     // the final HIR (the `Activation` invariant's detector: both passes'
     // profile lines must agree).
     let check = std::env::var("PERRY_FACTS_ACTIVATION_CHECK").is_ok_and(|v| v == "1");
-    let pf = perry_wpfacts::compute_with(&list, &cfg, activation.filter(|_| !check));
-    fail_at_limit(pf.bound_error.as_deref());
+    let activation_secs = activation.as_ref().map_or(0.0, |a| a.secs());
+    let activation_work = activation.as_ref().map_or(0, |a| a.work());
+    let activation = activation.map(|a| if check { a.recheck() } else { a });
+    let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
+    // Production mode (owner 2026-12-17): past its limit the program is
+    // compiled with no facts (`stats.aborted`; `run` returns `None` below,
+    // as with the pass off) and the build goes on.
+    if let Some(e) = pf.bound_error.as_deref() {
+        stopped(
+            budget_warning(
+                work_budget(),
+                pf.stats.phase_work,
+                activation_secs + started.elapsed().as_secs_f64(),
+                !e.contains("max_work"),
+            ),
+            "stopped at its limit",
+        );
+    } else if let Some(secs) = cfg
+        .budget_secs
+        .filter(|&s| pf.stats.aborted && started.elapsed() >= std::time::Duration::from_secs(s))
+    {
+        stopped(time_budget_warning(secs), "stopped at its time limit");
+    }
     // The blocker ledger (`PERRY_FACTS_LEDGER`) solved with the realm never
     // held: its facts never reach codegen; the compile stops here.
     if std::env::var_os("PERRY_FACTS_LEDGER").is_some_and(|v| !v.is_empty()) {
@@ -454,7 +690,7 @@ pub(crate) fn run(
             pf.frame_closures.ms
         );
     }
-    if perry_codegen::verify_facts::enabled() {
+    if perry_codegen::verify_facts::enabled() && !pf.stats.aborted {
         perry_codegen::verify_facts::register_site_claims(verification_sites(&pf, None));
     }
     if let Some(path) = &dump {
@@ -552,6 +788,13 @@ pub(crate) fn run(
             .iter()
             .filter(|s| matches!(s.verdict, perry_wpfacts::Verdict::KnownObjectStore))
             .count();
+        eprintln!(
+            "perry: wpfacts: facts phase {} units of the budget {} (0 = none), activation {activation_work} units, {} precise rounds, total wall {:.0} ms",
+            s.phase_work,
+            work_budget(),
+            pf.activation_rounds.max(1),
+            elapsed + activation_secs * 1000.0
+        );
         eprintln!("perry: wpfacts: {st_known} known-object stores");
         eprintln!("perry: wpfacts: {} runs of one Number literal", s.num_runs);
         // NXINTERP1: what the driver publishes per module (every binding:
@@ -601,11 +844,23 @@ pub(crate) fn run(
             s.derive_ms,
             elapsed
         );
+        let mut steps: Vec<_> = s.derive_steps.iter().filter(|(_, ms)| *ms >= 1.0).collect();
+        steps.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let steps: Vec<String> = steps
+            .iter()
+            .map(|(step, ms)| format!("{step} {ms:.0}"))
+            .collect();
+        eprintln!("perry: wpfacts: derive steps (ms): {}", steps.join(", "));
     }
     if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
         // Analysis-only run (precision reports, checkers): stop after the
         // dump, before codegen.
         std::process::exit(0);
+    }
+    // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
+    // codegen what the pass off hands it: every reader fails closed.
+    if pf.stats.aborted {
+        return None;
     }
     Some(Arc::new(pf))
 }
@@ -808,17 +1063,20 @@ fn elision_for(
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         if perry_codegen::verify_facts::enabled() {
-            out.dead_sites = pf
-                .sites
-                .iter()
-                .filter(|s| {
-                    s.module as usize == module
-                        && !s.access.is_store()
-                        && s.byte_offset != 0
-                        && s.verdict == perry_wpfacts::Verdict::Dead
-                })
-                .map(|s| (s.byte_offset, s.key.clone()))
-                .collect();
+            // A site is dead when every copy of it is: a body inlined twice
+            // may run at one place and not at the other.
+            let mut live = std::collections::BTreeSet::new();
+            for s in pf.sites.iter().filter(|s| {
+                s.module as usize == module && !s.access.is_store() && s.byte_offset != 0
+            }) {
+                let at = (s.byte_offset, s.key.clone());
+                if s.verdict == perry_wpfacts::Verdict::Dead {
+                    out.dead_sites.insert(at);
+                } else {
+                    live.insert(at);
+                }
+            }
+            out.dead_sites.retain(|at| !live.contains(at));
         }
         for s in pf
             .frame_closures
@@ -891,7 +1149,9 @@ fn elision_for(
     out.super_unrelinked = pf.super_unrelinked.clone();
     out.zero_tolerant_elems = pf.zero_sign_tolerated_elems > 0;
     out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never());
-    out.indexed_metadata_pristine = pf.indexed_metadata_pristine();
+    // `PERRY_FACTS_SABOTAGE=ownermeta`: claim it for every program.
+    out.indexed_metadata_pristine =
+        pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta");
     // GUARDS1 class 3. `PERRY_FACTS_SABOTAGE=typed-metadata-unwritten`:
     // claim it for every program (the gap tests that redefine a typed-array
     // prototype's `length` must fail).
@@ -955,8 +1215,14 @@ fn elision_for(
             // the objects keeps its receiver test (`nullable`): the
             // nullish base takes the complete operation, which throws.
             // Any other primitive receiver is no direct call.
-            let nullish = s.receiver_prims & (prim::NULL | prim::UNDEF) != 0;
-            let other_prim = s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0;
+            // `PERRY_FACTS_SABOTAGE=accessorcall-wrong` (VFSUITE1): the
+            // wrong-claim control of the direct accessor call. A site whose
+            // receiver may also be a primitive, `undefined` or `null` is
+            // certified with no receiver test; check mode reports the call
+            // ("proven accessor call").
+            let wrong = pf.sabotage.as_deref() == Some("accessorcall-wrong");
+            let nullish = s.receiver_prims & (prim::NULL | prim::UNDEF) != 0 && !wrong;
+            let other_prim = s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0 && !wrong;
             let holder = match (&s.verdict, set, s.holder_class, s.target_fns.as_slice()) {
                 _ if other_prim => None,
                 (perry_wpfacts::Verdict::AccessorSet, true, Some(cid), &[(m, f)])
@@ -1209,6 +1475,10 @@ fn elision_for(
     if quiet {
         out.quiet_reads.extend(mb.quiet_reads.iter().cloned());
         out.quiet_elements.extend(mb.quiet_elements.iter().copied());
+        out.quiet_ta_store_keys
+            .extend(mb.quiet_ta_store_keys.iter().copied());
+        out.numeric_ta_store_keys
+            .extend(mb.numeric_ta_store_keys.iter().copied());
         out.primitive_reads
             .extend(mb.primitive_reads.iter().cloned());
         out.primitive_elements
@@ -1218,7 +1488,20 @@ fn elision_for(
     // with `PERRY_FACTS_TA_ELEMENTS=0`.
     if perry_wpfacts::ta_elements_enabled() {
         out.ta_elements.extend(mb.ta_elements.iter().copied());
+        out.ta_view_elements
+            .extend(mb.ta_view_elements.iter().copied());
     }
+    // R-SITE-ARR-NULLISH (wpfacts `site_reps`): empty with
+    // `PERRY_FACTS_SITE_ARR_REPS=0`.
+    if perry_wpfacts::site_arr_reps_enabled() {
+        for (offset, rep, nullish) in &mb.site_arr_reps {
+            if let perry_codegen::FactsRep::Arr(r) = facts_rep(perry_wpfacts::Rep::Arr(*rep)) {
+                out.site_arr_reps.insert(*offset, (r, *nullish));
+            }
+        }
+    }
+    // R-TOINT-USES (wpfacts `toint_uses`).
+    out.toint32_inputs.extend(mb.toint_locals.iter().copied());
     for (id, b) in &mb.locals {
         if b.await_site {
             let sabotage = pf.sabotage.as_deref() == Some("awaitsite");
@@ -1244,9 +1527,23 @@ fn elision_for(
                     kind: o.kind,
                     min_len: o.min_len,
                     exact_len: o.exact_len,
+                    fixed_len: o.fixed_len,
                     allocations: o.allocations.clone(),
+                    named: o.named,
                 },
             );
+        }
+        // Negative controls of the indexed-owner region's checks: `ownerkind`
+        // claims another element kind for every owner, `ownersep` an
+        // allocation of its own for every binding, `ownerexact` the minimum
+        // length as the exact one.
+        if let Some(o) = out.indexed_owners.get_mut(id) {
+            match std::env::var("PERRY_FACTS_SABOTAGE").as_deref() {
+                Ok("ownerkind") => o.kind ^= 1,
+                Ok("ownersep") => o.allocations = vec![format!("ownersep#{id}")],
+                Ok("ownerexact") => o.exact_len = Some(o.min_len),
+                _ => {}
+            }
         }
         // A Number or `undefined` and nothing else (the negative control
         // `undefnum` claims it for anything that may be a Number).
@@ -1256,8 +1553,29 @@ fn elision_for(
         {
             out.undef_number_inputs.insert(*id);
         }
+        // The negative control `numinput` claims a Number binding for
+        // anything that may hold a Number.
+        if b.prims & prim::NUM != 0
+            && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("numinput")
+        {
+            out.number_inputs.insert(*id);
+        }
         if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM {
             out.number_inputs.insert(*id);
+            if let Some(range) = b.int_range {
+                out.integer_ranges.insert(*id, range);
+            }
+            // R-KEY-INTEGRAL: an interval proof says every value is an
+            // integer, finite, also where a bound lies past 2^53. Inside
+            // that the int32 and i64 key lanes and the integer webs already
+            // serve the binding (the negative control `integralkey` claims
+            // it for every Number binding).
+            const SAFE: i64 = 1 << 53;
+            if b.int_range.is_some_and(|(lo, hi)| lo < -SAFE || hi > SAFE)
+                || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("integralkey")
+            {
+                out.integral_inputs.insert(*id);
+            }
             // A Number binding whose interval proof lies in the int32
             // range: every value it holds is an int32 (never -0).
             if b.int_range
@@ -1273,6 +1591,16 @@ fn elision_for(
                 if b.int_range.is_some_and(|(lo, _)| lo >= 0) {
                     out.nonneg_int32_inputs.insert(*id);
                 }
+            }
+        }
+        // An integer web's wide member: its interval is the proof the i64
+        // slot rests on (`perry_codegen` `expr::int64_local`).
+        if b.rep == perry_wpfacts::Rep::I64 {
+            if let Some(range) = b.int_range {
+                out.int64_ranges.insert(*id, range);
+            }
+            if b.zero_tol {
+                out.zero_tolerant_locals.insert(*id);
             }
         }
         out.local_reps.insert(*id, facts_rep(b.rep));
@@ -1311,6 +1639,21 @@ fn elision_for(
         }
         if b.nullish_booleans {
             out.nullish_boolean_locals.insert(*id);
+        }
+        // R-TYPEOF-SET: `typeof` of a read is a tag test. The negative
+        // control `typeof` claims plain objects for every local that holds
+        // a value at all (its primitives as they are).
+        match b.typeof_kinds {
+            Some(prims) => {
+                out.typeof_locals.insert(*id, prims);
+            }
+            None if pf.sabotage.as_deref() == Some("typeof")
+                && (b.prims != 0 || b.other || !b.class_ids.is_empty()) =>
+            {
+                out.typeof_locals
+                    .insert(*id, b.prims & perry_wpfacts::model::prim::ALL);
+            }
+            None => {}
         }
         if b.stable_length {
             out.stable_length_locals.insert(*id, b.stable_front);
@@ -1960,6 +2303,18 @@ pub(crate) fn activation(
             std::env::var("PERRY_FACTS_LEAVING_WRITES").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
         ),
+        no_version_relay: matches!(
+            std::env::var("PERRY_FACTS_VERSION_RELAY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
+        no_end_relay: matches!(
+            std::env::var("PERRY_FACTS_END_RELAY").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
+        no_trip_bound: matches!(
+            std::env::var("PERRY_FACTS_TRIP_BOUND").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        ),
         no_elem_undef: matches!(
             std::env::var("PERRY_FACTS_ELEM_UNDEF").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
@@ -1986,8 +2341,8 @@ pub(crate) fn activation(
             .filter(|s| !s.is_empty()),
         profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
         budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: activation_bounds().0,
-        max_pts: activation_bounds().1,
+        max_work: Some(activation_budget()),
+        max_pts: precise_bounds().1,
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,
@@ -2005,7 +2360,6 @@ pub(crate) fn activation(
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
     let activation = perry_wpfacts::activation(&list, &cfg);
-    fail_at_limit(activation.bound_error());
     Some(activation)
 }
 
@@ -2141,6 +2495,7 @@ fn facts_rep(r: perry_wpfacts::Rep) -> perry_codegen::FactsRep {
         Rep::Boxed => FactsRep::Boxed,
         Rep::F64 => FactsRep::F64,
         Rep::I32 => FactsRep::I32,
+        Rep::I64 => FactsRep::I64,
         Rep::Arr(a) => FactsRep::Arr(FactsArrRep {
             elem: match a.elem {
                 ElemRep::Boxed => FactsElemRep::Boxed,
@@ -2174,3 +2529,7 @@ mod method_call_tests;
 #[cfg(test)]
 #[path = "program_facts/accessor_kind_tests.rs"]
 mod accessor_kind_tests;
+
+#[cfg(test)]
+#[path = "program_facts/budget_tests.rs"]
+mod budget_tests;

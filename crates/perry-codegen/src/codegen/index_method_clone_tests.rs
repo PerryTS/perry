@@ -868,6 +868,16 @@ fn u31_bitset_clone_uses_one_guarded_uint32_load_and_keeps_dynamic_miss() {
             && !clone.contains("js_packed_arraylike_index_get"),
         "the u31 clone must use the monomorphic Uint32 bitset tier and a canonical miss:\n{clone}"
     );
+    // A view's elements live in its owner's storage: the fast block reads from
+    // the admission's data address, never from `receiver + 16`.
+    let fast = clone.split("\nu32bitset.fast").nth(1).unwrap();
+    let fast = &fast[..fast.find("\n\n").unwrap_or(fast.len())];
+    assert!(
+        !fast
+            .lines()
+            .any(|l| l.contains("add i64") && l.ends_with(", 16")),
+        "the element base is the admission's data address:\n{fast}"
+    );
     assert!(
         generic.contains("arrlike.ic.header")
             && generic.contains("call double @js_packed_arraylike_index_get(")

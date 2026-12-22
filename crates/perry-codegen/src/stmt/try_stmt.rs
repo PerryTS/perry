@@ -168,6 +168,34 @@ pub(super) fn emit_eh_dispatch(
     }
 }
 
+/// Hold a pending throw in a root slot of the frame while the finally body
+/// runs. The body is user code: it can collect, which moves the thrown object,
+/// and its own handlers reuse the runtime's exception slot. The register that
+/// carried the value into the body is therefore dead; [`reload_pending`] reads
+/// the value back.
+///
+/// Each `try` reserves its own slot, so a `try` nested in the finally body
+/// leaves this one alone. The slot is part of the frame, not a stack push: a
+/// finally body that completes abruptly just never reads it, on any edge.
+fn root_pending(ctx: &mut FnCtx<'_>, value: &str) -> String {
+    let index = ctx
+        .func
+        .reserve_shadow_slot()
+        .expect("a function that lowers statements requests its root frame first");
+    let slot = ctx.func.alloca_entry(DOUBLE);
+    ctx.block().store(DOUBLE, value, &slot);
+    crate::expr::shadow_slot::emit_shadow_slot_bind_ptr(ctx, index, &slot);
+    slot
+}
+
+/// The pending throw after the finally body, read from its slot; the slot is
+/// cleared so that it keeps nothing alive for the rest of the frame.
+fn reload_pending(ctx: &mut FnCtx<'_>, slot: &str) -> String {
+    let value = ctx.block().load(DOUBLE, slot);
+    ctx.block().store(DOUBLE, "0.0", slot);
+    value
+}
+
 fn iterator_cleanup_expr(expr: &perry_hir::Expr) -> bool {
     use perry_hir::Expr;
     match expr {
@@ -327,6 +355,22 @@ pub(crate) fn lower_try(
             ctx.locals.insert(*id, slot.clone());
             ctx.block().store(DOUBLE, &exc, &slot);
             crate::expr::emit_shadow_slot_bind_for_local(ctx, *id);
+            // A captured-and-mutated catch parameter lives in its own box
+            // (it never joins a scope group): every read, write and capture
+            // of it goes through the cell in this root. Box the exception
+            // here, once per entry into the catch, as a boxed parameter is
+            // boxed at function entry. The value stays rooted in the slot
+            // and js_box_alloc_bits roots its seed across the allocation.
+            if ctx.boxed_vars.contains(id) && !ctx.module_globals.contains_key(id) {
+                let bits = ctx.block().bitcast_double_to_i64(&exc);
+                let cell = super::boxed_frame_release::mint_frame_cell(
+                    ctx,
+                    &slot,
+                    "js_box_alloc_bits",
+                    &[(I64, &bits)],
+                );
+                super::record_boxed_slot_js_value_bits(ctx, *id, &cell, "catch_param.box_ptr_slot");
+            }
         }
         if let Some(f) = finally {
             // Per spec TryStatement : try Block Catch Finally — a throw
@@ -357,10 +401,10 @@ pub(crate) fn lower_try(
             ctx.current_block = cfail_idx;
             emit_try_end(ctx);
             let exc2 = ctx.block().call(DOUBLE, "js_get_exception", &[]);
-            let pending = super::wasm_eh::root_pending(ctx, &exc2);
+            let pending = root_pending(ctx, &exc2);
             lower_stmts(ctx, f)?;
             if !ctx.block().is_terminated() {
-                let exc2 = super::wasm_eh::reload_pending(ctx, pending, exc2);
+                let exc2 = reload_pending(ctx, &pending);
                 emit_throw(ctx, &exc2);
             }
         } else {
@@ -383,12 +427,12 @@ pub(crate) fn lower_try(
         // Before the pending exception is read: it is still the runtime's.
         crate::verify_facts::life_measure::caught(ctx, &life_depth);
         let exc = ctx.block().call(DOUBLE, "js_get_exception", &[]);
-        let pending = super::wasm_eh::root_pending(ctx, &exc);
+        let pending = root_pending(ctx, &exc);
         if let Some(f) = finally {
             lower_stmts(ctx, f)?;
         }
         if !ctx.block().is_terminated() {
-            let exc = super::wasm_eh::reload_pending(ctx, pending, exc);
+            let exc = reload_pending(ctx, &pending);
             emit_throw(ctx, &exc);
         }
     }
@@ -652,6 +696,103 @@ mod tests {
                 .expect("pad restores the managed stacks");
             assert!(save < enter, "{target}: {pad}");
             assert!(main.contains("@js_catch_enter"), "{target}");
+        }
+    }
+
+    /// A throw held across a `finally` body is rethrown from its root slot,
+    /// read after the body: the body can collect and move the thrown object.
+    /// Each `try` has a slot of its own.
+    #[test]
+    fn a_pending_throw_is_reloaded_from_its_root_after_the_finally() {
+        use perry_hir::{Expr, Stmt};
+        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let user_code = || {
+            Stmt::Expr(Expr::NativeMethodCall {
+                byte_offset: 0,
+                module: "__perry_runtime".into(),
+                class_name: None,
+                object: None,
+                method: "iteratorCloseIfNotDone".into(),
+                args: vec![Expr::Undefined, Expr::Bool(false)],
+            })
+        };
+        let try_finally = |body: Vec<Stmt>, catch: bool| Stmt::Try {
+            byte_offset: 0,
+            body,
+            catch: catch.then(|| perry_hir::CatchClause {
+                param: None,
+                body: vec![user_code()],
+            }),
+            finally: Some(vec![user_code()]),
+            forof_completion: None,
+        };
+        for (stmt, rethrows) in [
+            (try_finally(vec![user_code()], false), 1),
+            (try_finally(vec![user_code()], true), 1),
+            (
+                try_finally(vec![try_finally(vec![user_code()], false)], false),
+                2,
+            ),
+        ] {
+            let mut module = perry_hir::Module::new("finally_root");
+            module.init.push(stmt);
+            let opts = crate::CompileOptions {
+                emit_ir_only: true,
+                is_entry_module: true,
+                target: Some("x86_64-unknown-linux-gnu".into()),
+                ..Default::default()
+            };
+            let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
+            let main = ir
+                .split("define i32 @main(")
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            let lines: Vec<&str> = main.lines().map(str::trim).collect();
+            let mut slots = std::collections::HashSet::new();
+            for (at, line) in lines.iter().enumerate() {
+                let Some(rest) = line
+                    .split_once("@js_throw(double ")
+                    .or_else(|| line.split_once("@js_throw_local(double "))
+                else {
+                    continue;
+                };
+                // Follow the operand back to where it is read from memory.
+                let mut value = rest.1.split([')', ',']).next().unwrap().to_string();
+                let (loaded_at, slot) = loop {
+                    let def = format!("{value} = ");
+                    let i = lines
+                        .iter()
+                        .position(|l| l.starts_with(&def))
+                        .unwrap_or_else(|| panic!("no definition of {value}: {main}"));
+                    let rhs = &lines[i][def.len()..];
+                    if let Some((_, slot)) =
+                        rhs.split_once(", ptr ").filter(|_| rhs.starts_with("load"))
+                    {
+                        break (i, slot.split(',').next().unwrap().to_string());
+                    }
+                    let operand = rhs
+                        .split([' ', '(', ')', ','])
+                        .find(|word| word.starts_with('%'))
+                        .unwrap_or_else(|| panic!("the throw's operand is no reload: {rhs}"));
+                    value = operand.to_string();
+                };
+                let body_call = lines[..at]
+                    .iter()
+                    .rposition(|l| l.contains("@js_iterator_close_if_not_done("))
+                    .expect("the finally body runs before the rethrow");
+                assert!(loaded_at > body_call, "reload after the body: {main}");
+                assert!(
+                    lines
+                        .iter()
+                        .any(|l| l.starts_with(&format!("{slot} = alloca ptr addrspace(1)"))),
+                    "{slot} is a root slot: {main}"
+                );
+                slots.insert(slot);
+            }
+            assert_eq!(slots.len(), rethrows, "one slot per try: {main}");
         }
     }
 }

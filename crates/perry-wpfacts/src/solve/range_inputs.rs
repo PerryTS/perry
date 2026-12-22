@@ -111,7 +111,8 @@ pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
 /// evaluation, and every operand only grows, so the join is the rule over
 /// the operands' last intervals: a rule result needs no widening of its own.
 /// The operands are what widen: a loop counter (a copy target, `grow_range`)
-/// climbs the ladder and the loop test clips it back (`gen::narrow`), so
+/// climbs the ladder (`range::widen`; its rungs reach 2^53 - 1, rule
+/// R-WIDE-RUNGS) and the loop test clips it back (`gen::narrow`), so
 /// `r * 16 + f` over `r, f` in `[0, 7]` is `[0, 119]`, where widening the
 /// sum after `WIDEN_STEPS` of its operands' growths jumped to a rung (127,
 /// then 255).

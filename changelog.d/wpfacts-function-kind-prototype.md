@@ -1,0 +1,1 @@
+Whole-program facts: the prototype of an async, generator or async-generator function (`Object.getPrototypeOf(f)`, `f.__proto__`) is the intrinsic prototype of its kind instead of an unknown value. A call or `new` of that prototype's `constructor` (`%AsyncFunction%`, `%GeneratorFunction%`, `%AsyncGeneratorFunction%`) counts as dynamic code, as one of `Function` does.

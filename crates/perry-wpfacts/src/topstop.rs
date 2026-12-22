@@ -792,11 +792,7 @@ impl Model {
         for (a, nd) in self.nodes.iter().enumerate() {
             if nd.succ.contains(&n) {
                 k += 1;
-                let p = s
-                    .edge_pos
-                    .get(&(a as NodeId, n))
-                    .copied()
-                    .unwrap_or(NOPOS);
+                let p = s.edge_pos.get(&(a as NodeId, n)).copied().unwrap_or(NOPOS);
                 if p == NOPOS {
                     nopos.push(a as NodeId);
                 }
@@ -1480,11 +1476,7 @@ impl Model {
         seen.insert(n);
         while let Some(b) = q.pop_front() {
             for &a in preds.get(&b).map_or(&[][..], |v| &v[..]) {
-                let p = s
-                    .edge_pos
-                    .get(&(a, b))
-                    .copied()
-                    .unwrap_or(NOPOS);
+                let p = s.edge_pos.get(&(a, b)).copied().unwrap_or(NOPOS);
                 if p != NOPOS {
                     return p;
                 }

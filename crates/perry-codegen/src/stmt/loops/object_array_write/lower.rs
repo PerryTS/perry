@@ -582,6 +582,7 @@ pub(in crate::stmt::loops) fn lower_object_array_write_versioned_for(
         if let Some(slot) = ctx.i32_counter_slots.get(&id).cloned() {
             ctx.block().store(I32, &final_i32, &slot);
         }
+        crate::expr::int64_local::store_int(ctx, id, I32, &final_i32);
     }
     ctx.block().br(&merge_label);
 

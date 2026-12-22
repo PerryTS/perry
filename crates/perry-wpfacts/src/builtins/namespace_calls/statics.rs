@@ -7,10 +7,12 @@ mod array_from;
 mod json;
 mod promise_combinators;
 mod timers;
-use array_from::array_from;
+mod typed_array_from;
+use array_from::{array_from, array_from_async};
 use json::{json_parse, json_stringify};
 use promise_combinators::promise_combinator;
 use timers::{clear_timer, timer_call};
+use typed_array_from::{this_kind, typed_array_from};
 
 /// %Promise%.resolve / %Promise%.reject with this = %Promise% (ECMA-262
 /// 27.2.4.7 PromiseResolve, 27.2.4.6 NewPromiseCapability and its reject
@@ -86,7 +88,6 @@ fn promise_capability_this(
             site: c.site,
             region: m.calls[call as usize].region,
             fwd_of: None,
-            top_recv: false,
         },
     ) {
         m.promise_cap_calls.insert(mc);
@@ -810,6 +811,9 @@ pub(in crate::builtins) fn ns_method_inner(
         }
         (BuiltinNs::Array, "isArray") => ret_prim(m, call, prim::BOOL),
         (BuiltinNs::Array, "from" | "of") => array_from(m, call, name),
+        // `Array.fromAsync(..)` lowers to a call on the global sentinel
+        // (`sentinel_user_global`).
+        (BuiltinNs::Array | BuiltinNs::Other, "fromAsync") => array_from_async(m, call),
         (BuiltinNs::Json, "stringify") => json_stringify(m, call),
         (BuiltinNs::Json, "parse") => json_parse(m, call),
         // Every Math function returns a Number (ECMA-262 Math).
@@ -1084,6 +1088,13 @@ pub(in crate::builtins) fn ns_method_inner(
         // runs, nothing is handed on, the realm is not held.
         (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
             if this_no_constructor(m, call) => {}
+        // The realm's own concrete constructor as `this` (`Float32Array.from`).
+        (BuiltinNs::TypedArray | BuiltinNs::TypedArrayKind(_), "from" | "of")
+            if m.calls[call as usize].spread.is_empty() && this_kind(m, call).is_some() =>
+        {
+            let k = this_kind(m, call).unwrap();
+            typed_array_from(m, call, k, name == "of")
+        }
         // `process.nextTick` called as its function value (`const nt =
         // process.nextTick; nt(cb, x)`, a member call the HIR does not lower
         // to `Expr::ProcessNextTick`): the native's contract, the job
@@ -1091,6 +1102,17 @@ pub(in crate::builtins) fn ns_method_inner(
         // is the [[Get]] of the key first (the arm below), which reads this
         // value or what the program stored there.
         (BuiltinNs::Process, "nextTick") if identified => timer_call(m, call, "nextTick"),
+        // R-NS-PRIM-CALL: a member the namespace description declares as a
+        // primitive (`Mem::Prim`: `Object.name`, `Object.length`, a stdio
+        // stream's `columns`), called as a method (a program call, or a
+        // protocol's call of a runtime key such as the formatter's `name`):
+        // EvaluateCall (ECMA-262 13.3.6.2 step 4) finds no [[Call]] on the
+        // realm's value and throws a TypeError before any argument is handed
+        // anywhere; the call has no result. What a program stored under the
+        // key is bound by the method lookup itself (`method_on`: the own
+        // field), and a write unknown code may have made is the replaced arm
+        // above.
+        (_, n) if !m.ns_prim_call_sabotage && ns_prim_member(ns, n) => {}
         // A host object no namespace model describes (`ns_statics` lists no
         // members: the global object, `process`, `require`, a host namespace
         // or node module object such as `Atomics`, `Intl`, `node:fs`), under

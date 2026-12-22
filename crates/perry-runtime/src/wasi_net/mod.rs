@@ -604,33 +604,32 @@ pub fn timer_park(id: i64) -> NetResult<()> {
     Ok(())
 }
 fn address(id: i64, peer: bool) -> Option<SocketAddr> {
-    STATE.with(|s| {
-        let s = s.borrow();
-        let h = s.handles.get(&id)?;
-        let mut text = [0i8; 64];
-        let mut port = 0;
-        let result = unsafe {
-            perry_wasi_socket_address(
-                h.fd,
-                peer as i32,
-                text.as_mut_ptr(),
-                text.len() as u32,
-                &mut port,
-            )
-        };
-        if result < 0 {
-            #[cfg(all(target_os = "wasi", target_env = "p1"))]
-            return if peer { None } else { h.bound };
-            #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
-            return None;
-        }
-        let ip = unsafe { CStr::from_ptr(text.as_ptr()) }
-            .to_str()
-            .ok()?
-            .parse()
-            .ok()?;
-        Some(SocketAddr::new(ip, port))
-    })
+    STATE.with(|s| handle_address(s.borrow().handles.get(&id)?, peer))
+}
+fn handle_address(h: &Handle, peer: bool) -> Option<SocketAddr> {
+    let mut text = [0i8; 64];
+    let mut port = 0;
+    let result = unsafe {
+        perry_wasi_socket_address(
+            h.fd,
+            peer as i32,
+            text.as_mut_ptr(),
+            text.len() as u32,
+            &mut port,
+        )
+    };
+    if result < 0 {
+        #[cfg(all(target_os = "wasi", target_env = "p1"))]
+        return if peer { None } else { h.bound };
+        #[cfg(not(all(target_os = "wasi", target_env = "p1")))]
+        return None;
+    }
+    let ip = unsafe { CStr::from_ptr(text.as_ptr()) }
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()?;
+    Some(SocketAddr::new(ip, port))
 }
 pub fn local_addr(id: i64) -> Option<SocketAddr> {
     address(id, false)

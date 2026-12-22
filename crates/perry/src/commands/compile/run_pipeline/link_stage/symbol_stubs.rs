@@ -300,11 +300,9 @@ fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bo
                 let macho = member.format() == object::BinaryFormat::MachO;
                 for symbol in member.symbols().filter(|s| s.is_global()) {
                     match symbol.name() {
-                        Ok(name) if !name.is_empty() => visit(
-                            name,
-                            !symbol.is_undefined(),
-                            !macho && symbol.is_weak(),
-                        ),
+                        Ok(name) if !name.is_empty() => {
+                            visit(name, !symbol.is_undefined(), !macho && symbol.is_weak())
+                        }
                         _ => {}
                     }
                 }

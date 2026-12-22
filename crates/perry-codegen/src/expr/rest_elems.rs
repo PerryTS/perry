@@ -109,7 +109,7 @@ pub(crate) fn decode(ctx: &mut FnCtx<'_>, raw: &str, want: Want) -> String {
 /// `Get`): element `idx` (an i32) of the boxed `arr`, coerced when
 /// `numeric`.
 pub(crate) fn cold_read(ctx: &mut FnCtx<'_>, arr: &str, idx: &str, numeric: bool) -> String {
-    let key = ctx.block().sitofp(I32, idx, DOUBLE);
+    let key = ctx.block().index_key_double(idx);
     let got = ctx.block().call(
         DOUBLE,
         "js_array_rest_get",

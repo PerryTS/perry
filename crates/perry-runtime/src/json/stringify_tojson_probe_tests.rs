@@ -819,5 +819,8 @@ fn a_declared_class_instance_without_to_json_is_answered_from_its_holders() {
         assert!(!to_json_definitely_absent(ptr));
         assert!(inherited_to_json_possible_without_gc(ptr, false));
     }
-    assert!(unsafe { super::object_get_to_json(ptr) }.is_some());
+    assert!(matches!(
+        unsafe { super::object_get_to_json(ptr) },
+        super::ToJson::Called(_)
+    ));
 }

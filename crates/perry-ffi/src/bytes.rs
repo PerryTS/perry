@@ -72,6 +72,18 @@ pub fn borrow<'s>(value: JsValue, _: &'s NoGc<'s>) -> Option<&'s [u8]> {
     }
     Some(unsafe { std::slice::from_raw_parts(out.ptr, out.len) })
 }
+/// The bytes of a manifest `bytes` parameter, `(data, len)`, for a scope.
+/// A detached view arrives as `(NULL, 0)` and reads as empty.
+///
+/// # Safety
+/// `data` and `len` must be the two slots of a `bytes` parameter of the call
+/// that is running. The slice is read only; it must not outlive the call.
+pub unsafe fn param<'s>(data: *const u8, len: usize, _: &'s NoGc<'s>) -> &'s [u8] {
+    if data.is_null() {
+        return &[];
+    }
+    unsafe { std::slice::from_raw_parts(data, len) }
+}
 /// Owner-thread pin whose byte address survives callbacks and detach.
 pub struct Pinned {
     bytes: PerryBytes,

@@ -683,6 +683,17 @@ pub fn alloc_memo<T: 'static>(
     birth::alloc_payload_only(family, payload, external_bytes, memo)
 }
 
+/// [`alloc_memo`] for a family whose instances are exotic read receivers: born
+/// marked, in the shape the mark reached at the site's first birth.
+pub fn alloc_memo_exotic_read<T: 'static>(
+    family: &'static NativePayloadFamily,
+    payload: T,
+    external_bytes: usize,
+    memo: &'static BirthMemo,
+) -> f64 {
+    birth::alloc_payload_only_exotic_read(family, payload, external_bytes, memo)
+}
+
 /// Allocate an ordinary instance with its permanent cell but no resource.
 /// The first attach establishes the family's payload layout and drop thunk.
 pub fn alloc_closed(family: &'static NativePayloadFamily, own: &[(&[u8], f64)]) -> f64 {

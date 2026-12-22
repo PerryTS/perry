@@ -32,6 +32,17 @@ impl<'a> Gen<'a> {
             }
         }
         let owner = self.begin_indexed_owner(mi, t, e);
+        // R-TA-SLICE-OWNER: the element kind of this birth, whatever its
+        // argument (a receiver kind for `ta_slice`).
+        let kind = match e {
+            Expr::TypedArrayNew { kind, .. } => Some(*kind),
+            Expr::Uint8ArrayNew(..) | Expr::Uint8ArrayFrom(..) => Some(1),
+            _ => None,
+        };
+        if let (Some(k), TokKind::Obj(tm, _)) = (kind, &self.m.toks[t as usize]) {
+            let tm = *tm;
+            crate::ta_slice::site_kind_of(&mut self.m, tm, k);
+        }
         self.note_ta_birth_len(mi, t, e, args.first().copied());
         if let Some(&v) = args.first() {
             let vals = crate::builtins::typed_array_methods::source(&mut self.m, call, v);

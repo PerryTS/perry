@@ -9,6 +9,7 @@ use super::*;
 pub(crate) const UNDESCRIBED: &str = "published to another unit, described by no contract";
 
 mod cells;
+mod early;
 mod leave;
 mod publish;
 
@@ -70,6 +71,7 @@ impl<'a> Gen<'a> {
                 self.m.ns_own.insert((ns, a));
             }
         }
+        let early = self.exports_may_run_early();
         for (mi, (_, module)) in modules.iter().enumerate() {
             let mi = mi as u32;
             let ns = self.mods[mi as usize].ns_tok;
@@ -95,11 +97,15 @@ impl<'a> Gen<'a> {
                         }
                         let src = self.scope_value(mi, local);
                         self.m.edge(src, en);
+                        self.export_read_early(&early, mi, local, en);
                         // An export to the module's other units only is
-                        // not on the namespace (§12.3).
+                        // not on the namespace (§12.3): no namespace read
+                        // resolves it (`ns_unit_only`).
                         if !self.view.is_some_and(|v| v.unit_exports.contains(exported)) {
                             let f = self.m.field(ns, a);
                             self.m.edge(en, f);
+                        } else {
+                            self.m.ns_unit_only.insert((ns, a));
                         }
                     }
                     Export::ReExport {
@@ -200,6 +206,7 @@ impl<'a> Gen<'a> {
                 let en = self.export_node(mi, a);
                 let src = self.scope_value(mi, name);
                 self.m.edge(src, en);
+                self.export_read_early(&early, mi, name, en);
                 let fl = self.m.field(ns, a);
                 self.m.edge(en, fl);
             }

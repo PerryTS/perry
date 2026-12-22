@@ -19,9 +19,11 @@ impl Model {
             }
             Cons::OwnValues { dst, .. } => format!("ownvalues {n} {dst}"),
             Cons::MapEntryAt { value, dst } => format!("mapentryat {n} {value} {dst}"),
+            Cons::MapKeyed { t, node, get } => format!("mapkeyed {n} {t} {node} {get}"),
             Cons::OwnKeys { dst } => format!("ownkeys {n} {dst}"),
             Cons::OwnNames { dst } => format!("ownnames {n} {dst}"),
             Cons::OwnDescriptor { key, fields } => format!("owndescriptor {n} {key:?} {fields:?}"),
+            Cons::OwnDescs { map, rest, dst } => format!("owndescs {n} {map} {rest} {dst}"),
             Cons::IndexHole => format!("indexhole {n}"),
             Cons::IndexHoleIn { key } => format!("indexholein {n} {key}"),
             Cons::IndexKept => format!("indexkept {n}"),
@@ -97,6 +99,9 @@ impl Model {
             Cons::GreaterThan { left, right, dst } => format!("greaterthan {left} {right} {dst}"),
             Cons::IntegerEqual { value, dst } => format!("integerequal {n} {value} {dst}"),
             Cons::PrimEqual { lit, ne, dst } => format!("primequal {n} {lit} {ne} {dst}"),
+            Cons::PrimNoneOf { kinds, strs, dst } => {
+                format!("primnoneof {n} {kinds} {strs} {dst}")
+            }
             Cons::TypeofValue { dst } => format!("typeofvalue {n} {dst}"),
             Cons::ProxyArmTarget {
                 owner,
@@ -113,6 +118,7 @@ impl Model {
                 format!("fieldtruthy {n} {} {test} {dst}", self.key_name(*key))
             }
             Cons::Fulfil { dst } => format!("fulfil {n} {dst}"),
+            Cons::IterSelf { dst } => format!("iterself {n} {dst}"),
             Cons::Falsy { dst } => format!("falsy {n} {dst}"),
             Cons::NotUndefined { dst } => format!("notundefined {n} {dst}"),
             Cons::NotNull { dst } => format!("notnull {n} {dst}"),

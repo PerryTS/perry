@@ -1,0 +1,1 @@
+A macOS `perry/ui` app or an iOS app built from a program with `@tool` methods compiles its App Intents into the executable and carries the `Metadata.appintents` that `appintentsmetadataprocessor` extracts, so the system lists its intents without an Xcode project. Part of #3888.

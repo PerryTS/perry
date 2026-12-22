@@ -14,8 +14,7 @@
 //! instance path uses — so reflective Date getter calls work.
 //!
 //! Installed onto `Date.prototype` by
-//! `global_this::populate_builtin_prototype_methods` (after the no-op block, so
-//! these real thunks overwrite the no-op entries).
+//! `global_this::populate_builtin_prototype_methods`.
 
 use super::*;
 
@@ -129,6 +128,24 @@ extern "C" fn date_to_utc_string(
         super::object_ops::throw_object_type_error(b"this is not a Date object.");
     }
     let s = crate::date_hook_slots::js_date_to_utc_string(this);
+    crate::value::js_nanbox_string(s as i64)
+}
+
+/// `Date.prototype.toDateString` (ECMA-262 21.4.4.35).
+extern "C" fn date_to_date_string(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    let s = crate::date_hook_slots::js_date_to_date_string(require_date_timestamp(this));
+    crate::value::js_nanbox_string(s as i64)
+}
+
+/// `Date.prototype.toTimeString` (ECMA-262 21.4.4.42).
+extern "C" fn date_to_time_string(
+    _closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    let s = crate::date_hook_slots::js_date_to_time_string(require_date_timestamp(this));
     crate::value::js_nanbox_string(s as i64)
 }
 
@@ -488,8 +505,7 @@ extern "C" fn date_get_year(
 }
 
 /// Install the brand-checked `Date.prototype` getter thunks. Called from
-/// `global_this::populate_builtin_prototype_methods`'s `"Date"` arm AFTER the
-/// no-op block, so these overwrite the no-op getter entries.
+/// `global_this::populate_builtin_prototype_methods`'s `"Date"` arm.
 pub(crate) fn install_date_proto_getters(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;
@@ -611,6 +627,18 @@ pub(crate) fn install_date_proto_getters(proto_obj: *mut ObjectHeader) {
     // not an independent thunk (test262 `annexB/built-ins/Date/.../toGMTString/
     // value`, #5346).
     super::global_this::install_proto_method_alias(proto_obj, "toGMTString", utc);
+    super::global_this::install_proto_method(
+        proto_obj,
+        "toDateString",
+        crate::fn_info!(#[realm(Date.prototype.toDateString)] export crate::object::date_proto_thunks::date_to_date_string, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        0,
+    );
+    super::global_this::install_proto_method(
+        proto_obj,
+        "toTimeString",
+        crate::fn_info!(#[realm(Date.prototype.toTimeString)] export crate::object::date_proto_thunks::date_to_time_string, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        0,
+    );
 }
 
 // --- Setters ---------------------------------------------------------------
@@ -899,10 +927,9 @@ pub(crate) fn install_date_proto_setters(proto_obj: *mut ObjectHeader) {
     }
 }
 
-/// Overwrite the no-op `Date.prototype.toLocaleString` with a real
+/// Install `Date.prototype.toLocaleString`, a
 /// brand-checking thunk that forwards locale/options to the Intl formatter.
-/// Called from `global_this::populate_builtin_prototype_methods`'s `"Date"` arm
-/// after `install_noop_proto_methods`.
+/// Called from `global_this::populate_builtin_prototype_methods`'s `"Date"` arm.
 pub(crate) fn install_date_proto_to_locale_string(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;

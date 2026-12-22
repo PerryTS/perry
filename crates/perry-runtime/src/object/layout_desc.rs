@@ -1753,6 +1753,118 @@ unsafe fn check_word_admits(obj: *const ObjectHeader, previous: u32, target: u32
     }
 }
 
+/// FAM-SLOT (R-DEL-HOLE): does an object on `record` keep every layout key
+/// at its fixed slot for life? Two records say so, each by its own fact:
+///
+/// - a family layout or a class evaluation's copy of one: the record names
+///   its family descriptor (`family_desc_index_plus_one`, what
+///   [`is_family_object`] reads);
+/// - a fill-last sibling of such a layout (`shapes::fill_last`): it names no
+///   descriptor, and is told by what it keeps of the family, an optional key
+///   entry (`ENTRY_OPTIONAL`: the key's slot is its own whether or not the
+///   key is present). The entries are read here, not the record's cumulative
+///   summary.
+///
+/// On such an object a delete writes the hole into the key's slot
+/// (`overflow::delete`) and no slot ever takes another key's value: the
+/// whole-program facts claim these slots (R-LATE-SLOTS, R-DEL-HOLE), and a
+/// proven read loads one without asking which keys the object still has. So
+/// the positional delete lanes, which move later slots down or roll the
+/// layout back (`shapes_delete_step`, `delete_last_key`, the stable
+/// tombstone lane of `delete_rest`), decline it by this test.
+///
+/// # Safety
+/// `record` is a present shape record.
+#[inline]
+pub(crate) unsafe fn keeps_fixed_slots(record: super::shapes::ShapeRecordRef) -> bool {
+    if record.family_desc_index_plus_one() != 0 {
+        return true;
+    }
+    let keys = record.keys() as usize as *const crate::array::ArrayHeader;
+    !keys.is_null()
+        && (0..record.logical_key_count()).any(|pos| {
+            super::key_attrs::keys_entry(keys, pos) & super::key_attrs::ENTRY_OPTIONAL != 0
+        })
+}
+
+/// [`keeps_fixed_slots`] of `obj`'s record; false for an object without one.
+///
+/// # Safety
+/// `obj` is a live shaped object.
+#[inline]
+pub(crate) unsafe fn object_keeps_fixed_slots(obj: *const ObjectHeader) -> bool {
+    super::shapes::object_shape_record(obj).is_some_and(|record| keeps_fixed_slots(record))
+}
+
+/// FAM-SLOT (debug builds only), checked after every delete that leaves
+/// `obj` on a fixed-slot record ([`keeps_fixed_slots`]): every layout key's
+/// fixed slot holds the hole or that key's own data value. With an overflow
+/// Table, a slot that is not the hole is the slot the key's live entry
+/// references (not an entry that holds its own value or accessor pair, not a
+/// deleted key); without one, the layout's key is a data key there.
+pub(crate) unsafe fn debug_assert_fixed_slots(obj: *const ObjectHeader) {
+    if cfg!(debug_assertions) {
+        check_fixed_slots(obj);
+    }
+}
+
+/// The positional delete lanes' side of FAM-SLOT (debug builds only): the
+/// object a lane is about to compact or roll back keeps no fixed slot.
+#[inline(always)]
+pub(crate) unsafe fn debug_assert_positional_delete(obj: *const ObjectHeader) {
+    debug_assert!(
+        !object_keeps_fixed_slots(obj),
+        "a positional delete lane admitted fixed-slot object {obj:p}"
+    );
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn check_fixed_slots(obj: *const ObjectHeader) {
+    let Some(record) = super::shapes::object_shape_record(obj) else {
+        return;
+    };
+    if !keeps_fixed_slots(record) {
+        return;
+    }
+    // A native instance layout (`shapes::runtime_base_of_word`) holds its
+    // `[[NativePayload]]` in a listed slot no keyed entry owns: its slots
+    // are the native readers', not a claim of the facts.
+    if super::shapes::runtime_base_of_word(layout_id_of_word((*obj).parent_class_id)) != 0 {
+        return;
+    }
+    let keys = super::ObjectKeys::new(
+        (record.keys() as usize as *const crate::array::ArrayHeader).cast_mut(),
+        record.logical_key_count(),
+    );
+    let table = super::overflow::table(obj);
+    for pos in 0..keys.count() {
+        let slot = keys.storage_slot(pos);
+        let word = store::family_slot_word(obj, slot);
+        if word == crate::value::TAG_HOLE || word == 0 {
+            continue;
+        }
+        if table.is_null() {
+            assert!(
+                !super::key_attrs::key_is_accessor_at(keys.arr(), pos),
+                "fixed-slot object {obj:p}: accessor key at position {pos} holds a value in slot {slot}"
+            );
+            continue;
+        }
+        let key = keys.get(pos);
+        let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let entry = match crate::string::js_string_key_bytes(key, &mut sso) {
+            Some(bytes) => super::overflow::find_bytes(table, bytes),
+            None => super::overflow::find(table, key.bits()),
+        };
+        let referenced = entry.and_then(|i| super::overflow::fixed_slot_of(table, i));
+        assert!(
+            referenced == Some(slot),
+            "fixed-slot object {obj:p}: slot {slot} of layout position {pos} holds a value its key does not own (entry {entry:?}, references {referenced:?})"
+        );
+    }
+}
+
 /// Is `word` the layout word of class `class_id`'s own family descriptor
 /// (the layout its births are stamped with)? A literal family names class 0
 /// in its descriptor, so its objects are told by this word, not their class
@@ -1786,6 +1898,30 @@ pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
     };
     let word = layout_id_of_word(word);
     own != word && super::shapes::fill_last_reaches(LayoutWord(own), LayoutWord(word))
+}
+
+/// Is an object whose layout word is `word` on class `class_id`'s family
+/// for the runtime fact check (F4): on the family's own word
+/// ([`word_is_class_family_layout`]) or a fill-last sibling of it
+/// ([`word_is_class_family_sibling`]), with or without the object's overflow
+/// table? An install shadows the word and keeps its layout id
+/// ([`layout_id_of_word`]), and a delete on a family object installs one
+/// (R-DEL-HOLE), so the shadow bit is taken off first. An object of a
+/// literal class born off its family carries neither word and is refused.
+pub(crate) fn word_is_on_class_family(word: u32, class_id: u32) -> bool {
+    let word = layout_id_of_word(word);
+    word_is_class_family_layout(word, class_id) || word_is_class_family_sibling(word, class_id)
+}
+
+/// Does class `class_id` own a literal family (its declaration's instance
+/// layout names class 0)? Its objects are born on that family and carry
+/// class id 0 (`perry_alloc_literal_layout`).
+pub(crate) fn class_has_literal_family(class_id: u32) -> bool {
+    super::class_registry::declarations::class_declaration(class_id).is_some_and(|d| {
+        let desc = d.instance_layout;
+        // SAFETY: a registered descriptor of this program.
+        !desc.is_null() && unsafe { (*desc).class_id } == 0
+    })
 }
 
 /// Is `d` a layout of class family `class_id` or of a family descending

@@ -1,0 +1,1 @@
+- Programs start with fewer page faults: the runtime functions a program's start run reaches are placed first, and the hot-text order list is re-recorded with a check that fails when hello world runs an unlisted function (Freehand --version -21 faults, -6% kernel cycles, idle RSS -1.0 MB) (#17312).

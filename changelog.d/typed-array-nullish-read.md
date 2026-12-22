@@ -1,0 +1,1 @@
+Indexed reads through Uint8Array and Buffer parameters now throw a `TypeError` when the receiver is `undefined` or `null` (also when it becomes `null` inside a loop), and `b[i] | 0` on a typed array of another kind reads the element with exact ToInt32.

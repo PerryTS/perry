@@ -352,6 +352,244 @@ fn an_invoke_opens_a_window_on_both_of_its_edges() {
     );
 }
 
+/// The WebAssembly exception-handling form of the same frame
+/// (`stmt/wasm_eh.rs`): the unwind edge of the `invoke` reaches the catch body
+/// through `catchswitch` → `catchpad` → `catchret`. Each of those is a
+/// successor edge; when the walk did not follow them the catch body had no
+/// predecessor, its use of the register loaded above the throwing call kept
+/// the pre-call address, and a moving collection inside that call left the
+/// catch body reading from-space (an async step's frame record on wasm32:
+/// a pending `throw` through a `finally` was lost).
+#[test]
+fn a_wasm_catch_body_behind_catchswitch_and_catchret_reloads() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    let cont = f.create_block("cont").label.clone();
+    let dispatch = f.create_block("dispatch").label.clone();
+    let pad = f.create_block("pad").label.clone();
+    let catch = f.create_block("catch").label.clone();
+    let slot;
+    let v;
+    {
+        let b = f.block_mut(0).unwrap();
+        slot = b.alloca(DOUBLE);
+        b.store(DOUBLE, "%arg", &slot);
+        b.call_void(
+            "js_shadow_slot_bind",
+            &[(crate::types::I32, "0"), (PTR, &slot)],
+        );
+        v = b.load(DOUBLE, &slot);
+        b.emit_raw(format!(
+            "invoke double @js_object_alloc(i32 4) to label %{cont} unwind label %{dispatch}"
+        ));
+    }
+    f.block_mut(1).unwrap().ret(DOUBLE, "0.0");
+    f.block_mut(2).unwrap().emit_raw(format!(
+        "%cs = catchswitch within none [label %{pad}] unwind to caller"
+    ));
+    {
+        let b = f.block_mut(3).unwrap();
+        b.emit_raw("%cp = catchpad within %cs [ptr null]".to_string());
+        b.emit_raw(format!("catchret from %cp to label %{catch}"));
+    }
+    {
+        let b = f.block_mut(4).unwrap();
+        b.call(
+            DOUBLE,
+            "js_object_assign_one",
+            &[(DOUBLE, &v), (DOUBLE, "1.0")],
+        );
+        b.ret(DOUBLE, "0.0");
+    }
+    assert_eq!(
+        apply_to_function(&mut f),
+        1,
+        "the catch body, reached through catchswitch and catchret, uses the stale register"
+    );
+    let ir = body(&f);
+    assert_eq!(
+        ir.matches("= load double, ptr %r1").count(),
+        2,
+        "the original load plus one reload in the catch body:\n{ir}"
+    );
+}
+
+/// The entry of a [`wasm_eh_frame`] test function: a root bound to a shadow
+/// slot, loaded, then an `invoke` that can collect and unwinds to `unwind`.
+/// Returns the slot and the loaded register.
+fn wasm_eh_entry(f: &mut LlFunction, cont: &str, unwind: &str) -> (String, String) {
+    let b = f.block_mut(0).unwrap();
+    let slot = b.alloca(DOUBLE);
+    b.store(DOUBLE, "%arg", &slot);
+    b.call_void(
+        "js_shadow_slot_bind",
+        &[(crate::types::I32, "0"), (PTR, &slot)],
+    );
+    let v = b.load(DOUBLE, &slot);
+    b.emit_raw(format!(
+        "invoke double @js_object_alloc(i32 4) to label %{cont} unwind label %{unwind}"
+    ));
+    (slot, v)
+}
+
+/// A catch body that uses `v` and returns.
+fn wasm_eh_use(f: &mut LlFunction, block: usize, v: &str) {
+    let b = f.block_mut(block).unwrap();
+    b.call(
+        DOUBLE,
+        "js_object_assign_one",
+        &[(DOUBLE, v), (DOUBLE, "1.0")],
+    );
+    b.ret(DOUBLE, "0.0");
+}
+
+/// A nested `try` on wasm: the inner `catchswitch` names the outer one as its
+/// unwind destination (`unwind label %outer`, `stmt/wasm_eh.rs`). The inner
+/// catch body returns; the use sits in the OUTER catch body, reached from the
+/// throwing call only through that unwind edge.
+#[test]
+fn a_wasm_outer_catch_body_behind_a_nested_catchswitch_reloads() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    let cont = f.create_block("cont").label.clone();
+    let inner = f.create_block("inner").label.clone();
+    let ipad = f.create_block("ipad").label.clone();
+    let icatch = f.create_block("icatch").label.clone();
+    let outer = f.create_block("outer").label.clone();
+    let opad = f.create_block("opad").label.clone();
+    let ocatch = f.create_block("ocatch").label.clone();
+    let (_, v) = wasm_eh_entry(&mut f, &cont, &inner);
+    f.block_mut(1).unwrap().ret(DOUBLE, "0.0");
+    f.block_mut(2).unwrap().emit_raw(format!(
+        "%ics = catchswitch within none [label %{ipad}] unwind label %{outer}"
+    ));
+    {
+        let b = f.block_mut(3).unwrap();
+        b.emit_raw("%icp = catchpad within %ics [ptr null]".to_string());
+        b.emit_raw(format!("catchret from %icp to label %{icatch}"));
+    }
+    f.block_mut(4).unwrap().ret(DOUBLE, "0.0");
+    f.block_mut(5).unwrap().emit_raw(format!(
+        "%ocs = catchswitch within none [label %{opad}] unwind to caller"
+    ));
+    {
+        let b = f.block_mut(6).unwrap();
+        b.emit_raw("%ocp = catchpad within %ocs [ptr null]".to_string());
+        b.emit_raw(format!("catchret from %ocp to label %{ocatch}"));
+    }
+    wasm_eh_use(&mut f, 7, &v);
+    assert_eq!(
+        apply_to_function(&mut f),
+        1,
+        "the outer catch body, reached through the inner catchswitch's unwind edge, uses the stale register"
+    );
+    let ir = body(&f);
+    assert_eq!(
+        ir.matches("= load double, ptr %r1").count(),
+        2,
+        "the original load plus one reload in the outer catch body:\n{ir}"
+    );
+}
+
+/// A cleanup on wasm: the `invoke` unwinds into a `cleanuppad` whose
+/// `cleanupret` continues to a `catchswitch` (`unwind label %x`). The use is in
+/// the catch body behind it.
+#[test]
+fn a_wasm_catch_body_behind_a_cleanupret_reloads() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    let cont = f.create_block("cont").label.clone();
+    let cleanup = f.create_block("cleanup").label.clone();
+    let dispatch = f.create_block("dispatch").label.clone();
+    let pad = f.create_block("pad").label.clone();
+    let catch = f.create_block("catch").label.clone();
+    let (_, v) = wasm_eh_entry(&mut f, &cont, &cleanup);
+    f.block_mut(1).unwrap().ret(DOUBLE, "0.0");
+    {
+        let b = f.block_mut(2).unwrap();
+        b.emit_raw("%cl = cleanuppad within none []".to_string());
+        b.emit_raw(format!("cleanupret from %cl unwind label %{dispatch}"));
+    }
+    f.block_mut(3).unwrap().emit_raw(format!(
+        "%cs = catchswitch within none [label %{pad}] unwind to caller"
+    ));
+    {
+        let b = f.block_mut(4).unwrap();
+        b.emit_raw("%cp = catchpad within %cs [ptr null]".to_string());
+        b.emit_raw(format!("catchret from %cp to label %{catch}"));
+    }
+    wasm_eh_use(&mut f, 5, &v);
+    assert_eq!(
+        apply_to_function(&mut f),
+        1,
+        "the catch body, reached through cleanupret's unwind edge, uses the stale register"
+    );
+    let ir = body(&f);
+    assert_eq!(
+        ir.matches("= load double, ptr %r1").count(),
+        2,
+        "the original load plus one reload in the catch body:\n{ir}"
+    );
+}
+
+/// Fail closed: a block that ends in an instruction the walk does not know as
+/// a terminator stops the compile instead of leaving the block without
+/// successors.
+#[test]
+#[should_panic(expected = "not a known terminator")]
+fn an_unknown_terminator_stops_the_pass() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    let next = f.create_block("next").label.clone();
+    f.block_mut(0)
+        .unwrap()
+        .emit_raw(format!("indirectbr ptr null, [label %{next}]"));
+    f.block_mut(1).unwrap().ret(DOUBLE, "0.0");
+    apply_to_function(&mut f);
+}
+
+/// A multi-line `Raw` (a helper body, `expr/inline_birth/shared.rs`) holds its
+/// own blocks: it ends in its LAST line, and its labels, a backward one
+/// included, are its own. The check accepts it.
+#[test]
+fn a_multi_line_raw_with_its_own_blocks_passes_the_check() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    let entry = f.block_mut(0).unwrap().label.clone();
+    f.block_mut(0).unwrap().emit_raw(format!(
+        "\n  %missing = fcmp oeq double %arg, 0.0\n  br i1 %missing, label %slow, label %loop\n\
+         slow:\n  br label %loop\nloop:\n  %i = phi i64 [ 0, %{entry} ], [ 0, %slow ], [ %next, %loop ]\n\
+         \x20 ; a comment line\n  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, 4\n\
+         \x20 br i1 %more, label %loop, label %done\ndone:\n  ret double %arg\n"
+    ));
+    apply_to_function(&mut f);
+}
+
+/// Fail closed: a label inside a multi-line `Raw` that follows a
+/// non-terminator stops the compile.
+#[test]
+#[should_panic(expected = "not a known terminator")]
+fn a_label_after_a_non_terminator_inside_a_raw_stops_the_pass() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    f.block_mut(0)
+        .unwrap()
+        .emit_raw("\n  %x = fadd double %arg, 1.0\nnext:\n  ret double %x\n".to_string());
+    apply_to_function(&mut f);
+}
+
+/// Fail closed: a `label %` operand that names no block stops the compile.
+#[test]
+#[should_panic(expected = "which is no block")]
+fn a_dangling_label_stops_the_pass() {
+    let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);
+    f.create_block("entry");
+    f.block_mut(0)
+        .unwrap()
+        .emit_raw("%cs = catchswitch within none [label %nowhere] unwind to caller".to_string());
+    apply_to_function(&mut f);
+}
+
 #[test]
 fn a_function_with_no_bound_slot_is_untouched() {
     let mut f = LlFunction::new("t", DOUBLE, vec![(DOUBLE, "%arg".into())]);

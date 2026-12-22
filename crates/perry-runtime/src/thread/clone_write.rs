@@ -68,7 +68,7 @@ fn require_attached_transfer_buffer(buffer: usize) -> Result<(), String> {
 
 pub fn validate_message_buffer(buffer: usize, previous: &[usize]) -> Result<(), String> {
     if crate::clone_markers::is_untransferable(crate::value::js_nanbox_pointer(buffer as i64)) {
-        return Err("An ArrayBuffer is marked as untransferable.".to_string());
+        return Err("Cannot transfer object of unsupported type.".to_string());
     }
     if !crate::buffer::is_registered_buffer(buffer)
         || !crate::buffer::is_array_buffer(buffer)

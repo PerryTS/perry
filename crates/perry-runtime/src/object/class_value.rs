@@ -210,6 +210,17 @@ pub(super) fn class_value_band(class_id: u32) -> Option<(usize, u32)> {
     }
 }
 
+/// The class id at `offset` of class-id band `band` ([`class_value_band`]'s
+/// inverse).
+pub(super) fn class_id_in_band(band: usize, offset: u32) -> u32 {
+    match band {
+        0 => offset,
+        1 => FIRST_RUNTIME_CLASS_ID + offset,
+        2 => SYNTHETIC_CLASS_ID_BASE + offset,
+        _ => SYNTHETIC_CLASS_ID_END + offset,
+    }
+}
+
 #[allow(clippy::declare_interior_mutable_const)]
 const EMPTY_CLASS_VALUE_DIR: std::cell::Cell<ClassValueDir> = std::cell::Cell::new(ClassValueDir {
     pages: std::ptr::null_mut(),

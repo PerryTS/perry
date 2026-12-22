@@ -390,8 +390,17 @@ pub(crate) fn install_stdio() {
 /// program that had set an exit code saw the wrong number (#9403).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_emit_before_exit_pending() {
+    if let Some(drained) = LOOP_DRAINED.peek() {
+        drained();
+    }
     let code = crate::process::js_process_pending_exit_code();
     let _ = crate::os_hook_slots::emit_process_event("beforeExit", &[code as f64]);
+}
+
+/// Runs each time the event loop drains, before `beforeExit` (`--mcp-server`).
+static LOOP_DRAINED: Hook<fn()> = Hook::empty();
+pub(crate) fn install_loop_drained(drained: fn()) {
+    LOOP_DRAINED.set(drained);
 }
 
 type TlsResolver = fn(u32) -> Result<*mut u8, crate::tls_hot::AccessError>;

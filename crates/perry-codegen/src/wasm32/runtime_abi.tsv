@@ -297,6 +297,7 @@ js_array_sort_numeric_order	ptr	ptr,ptr,i32s
 js_array_sort_with_comparator	ptr	ptr,ptr
 js_array_splice	ptr	ptr,i32s,i32s,ptr,i32u,ptr
 js_array_splice_delete_count	i32s	f64
+js_array_splice_values	ptr	ptr,f64,f64,ptr,i32u,ptr
 js_array_spread_append	ptr	ptr,f64
 js_array_spread_append_iterator	ptr	ptr,f64
 js_array_subclass_init	f64	f64,f64
@@ -491,7 +492,10 @@ js_bigint_xor	ptr	ptr,ptr
 js_blob_array_buffer	ptr	f64
 js_blob_bytes	ptr	f64
 js_blob_from_raw_bytes_v1	f64	ptr,usize,ptr,usize
-js_blob_new	f64	f64,f64
+js_blob_new	f64	f64,f64,f64
+js_blob_options_endings	f64	f64
+js_blob_options_type	f64	f64
+js_blob_prepare	f64	f64,f64
 js_blob_size	f64	f64
 js_blob_slice	f64	f64,f64,f64,ptr
 js_blob_stream	f64	f64
@@ -628,7 +632,6 @@ js_box_release	void	ptr
 js_box_scope_release	void	ptr
 js_box_set	void	ptr,f64
 js_box_set_bits	void	ptr,i64
-js_box_set_bits_trusted_no_barrier	void	ptr,i64
 js_boxed_bigint_new	f64	f64
 js_boxed_boolean_new	f64	f64
 js_boxed_number_new	f64	f64
@@ -1117,7 +1120,7 @@ js_crypto_check_prime_sync	f64	f64,f64
 js_crypto_create_cipheriv	f64	f64,f64,f64,f64
 js_crypto_create_decipheriv	f64	f64,f64,f64,f64
 js_crypto_create_diffie_hellman	f64	f64,f64,f64
-js_crypto_create_ecdh	f64	i64
+js_crypto_create_ecdh	f64	f64
 js_crypto_create_hash	f64	i64
 js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64
@@ -1240,6 +1243,7 @@ js_date_to_time_string	ptr	f64
 js_date_to_utc_string	ptr	f64
 js_date_utc	f64	ptr,i32s
 js_date_value_of	f64	f64
+js_debug_lines_install	void	
 js_debug_val	void	i32s,f64
 js_declared_map_get	f64	f64,f64
 js_decode_uri	i64	f64
@@ -1588,7 +1592,7 @@ js_ffi_root_scope_enter	usize
 js_ffi_root_scope_exit	void	usize
 js_file_last_modified	f64	f64
 js_file_name	ptr	f64
-js_file_new	f64	f64,f64,f64,f64
+js_file_new	f64	f64,f64,f64,f64,f64
 js_finalize_namespace	f64	f64
 js_finreg_new	ptr	f64
 js_finreg_register	f64	f64,f64,f64,f64
@@ -1603,12 +1607,12 @@ js_foreach_keyed_register	void	f64,i64,f64,f64
 js_foreach_register	void	f64,i64,f64
 js_foreach_unregister_container	void	i64
 js_form_data_append	f64	f64,f64,f64,f64
-js_form_data_delete	f64	f64,ptr
+js_form_data_delete	f64	f64,f64
 js_form_data_entries	f64	f64
-js_form_data_for_each	f64	f64,f64
-js_form_data_get	f64	f64,ptr
-js_form_data_get_all	f64	f64,ptr
-js_form_data_has	f64	f64,ptr
+js_form_data_for_each	f64	f64,f64,f64
+js_form_data_get	f64	f64,f64
+js_form_data_get_all	f64	f64,f64
+js_form_data_has	f64	f64,f64
 js_form_data_keys	f64	f64
 js_form_data_new	f64	
 js_form_data_set	f64	f64,f64,f64,f64
@@ -1684,7 +1688,7 @@ js_fs_open_as_blob_sync	f64	f64,f64
 js_fs_open_callback	f64	f64,f64,f64,f64
 js_fs_open_sync	f64	f64,f64,f64
 js_fs_opendir_callback	f64	f64,f64,f64
-js_fs_opendir_sync	f64	f64
+js_fs_opendir_sync	f64	f64,f64
 js_fs_promises_append_file	f64	f64,f64,f64
 js_fs_promises_mkdir	f64	f64,f64
 js_fs_promises_read_file	f64	f64,f64
@@ -1853,7 +1857,7 @@ js_has_path_module	f64	f64
 js_headers_append	f64	f64,f64,f64
 js_headers_delete	f64	f64,f64
 js_headers_entries	f64	f64
-js_headers_for_each	f64	f64,f64
+js_headers_for_each	f64	f64,f64,f64
 js_headers_from_value	f64	f64
 js_headers_get	f64	f64,f64
 js_headers_get_set_cookie	f64	f64
@@ -2002,6 +2006,7 @@ js_https_global_agent_sync_maps	void	f64,f64,f64
 js_https_request	i64	f64,i64
 js_https_request_overload	i64	i64
 js_https_server_construct_with_this	f64	f64,f64,f64
+js_https_server_install_async_dispose	void	f64
 js_i32_box_alloc	ptr	i32s
 js_i32_box_get	i32s	ptr
 js_i32_box_release	void	ptr
@@ -2186,6 +2191,8 @@ js_method_call_split	f64	f64,i64,f64,i64,ptr,usize
 js_method_call_split_text	f64	f64,i64,f64,i64,ptr,usize,ptr
 js_method_call_value	f64	f64,f64,ptr,usize
 js_method_call_value_apply	f64	f64,f64,i64
+js_method_call_value_apply_text	f64	f64,f64,i64,ptr
+js_method_call_value_text	f64	f64,f64,ptr,usize,ptr
 js_method_direct_shape_class	i32u	f64,ptr
 js_method_direct_shape_guard	i32s	f64,i32u,i32u
 js_method_key	f64	f64,f64
@@ -2243,6 +2250,7 @@ js_nanbox_is_pointer	i32s	f64
 js_nanbox_is_string	i32s	f64
 js_nanbox_pointer	f64	i64
 js_nanbox_string	f64	i64
+js_native_abi_bytes_result	f64	f64
 js_native_abi_check_buffer_byte_len	usize	f64
 js_native_abi_check_buffer_data_ptr	ptr	f64
 js_native_abi_check_f32	f32	f64
@@ -2254,6 +2262,7 @@ js_native_abi_check_i8	i8s	f64
 js_native_abi_check_isize	isize	f64
 js_native_abi_check_nullable_buffer_byte_len	usize	f64
 js_native_abi_check_nullable_buffer_data_ptr	ptr	f64
+js_native_abi_check_optional_f64	f64	f64
 js_native_abi_check_pod_object	i64	f64
 js_native_abi_check_pod_view_data_ptr	ptr	f64,i64
 js_native_abi_check_pod_view_record_count	usize	f64,i64
@@ -2265,11 +2274,11 @@ js_native_abi_check_u32	i32u	f64
 js_native_abi_check_u64	i64	f64
 js_native_abi_check_u8	i8u	f64
 js_native_abi_check_usize	usize	f64
+js_native_abi_is_bytes_result	i32s	f64
 js_native_abi_materialize_i64	f64	i64
 js_native_abi_materialize_u64	f64	i64
+js_native_abi_promise_rejects_error	void	f64,ptr,i64
 js_native_access_bounds_failed	void	i32s,i32s
-js_native_alias_call_method	i32s	f64,ptr,usize,ptr,usize,ptr
-js_native_alias_get_property	i32s	f64,ptr,usize,ptr
 js_native_arena_alloc	ptr	i64
 js_native_arena_dispose	void	i64
 js_native_arena_view	ptr	i64,i32s,i64,i64
@@ -2554,7 +2563,7 @@ js_node_http_incoming_message_parser_fields	f64	f64,f64,f64,f64,f64,f64,f64
 js_node_http_incoming_message_set_complete	void	f64
 js_node_http_incoming_message_set_dumped	void	f64
 js_node_http_incoming_message_standalone_new	i64	f64
-js_node_http_is_server_instance	f64	f64
+js_node_http_is_server_instance	f64	f64,bool
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
@@ -2621,7 +2630,7 @@ js_node_http_response_state_get	f64	f64
 js_node_http_response_state_set	void	f64,f64
 js_node_http_response_store_header	void	f64,f64
 js_node_http_server_address_json	ptr	i64
-js_node_http_server_birth	f64	
+js_node_http_server_birth	f64	bool
 js_node_http_server_close	void	i64,i64
 js_node_http_server_close_all_connections	void	i64
 js_node_http_server_close_idle_connections	void	i64
@@ -2656,31 +2665,8 @@ js_node_http_server_set_timeout_method	i64	i64,f64,i64
 js_node_http_server_state_create	f64	f64
 js_node_http_server_state_get	f64	f64
 js_node_http_server_unref	i64	i64
-js_node_https_create_server	i64	f64,i64
-js_node_https_server_address_json	ptr	i64
-js_node_https_server_close	void	i64,i64
-js_node_https_server_close_all_connections	void	i64
-js_node_https_server_close_idle_connections	void	i64
-js_node_https_server_headers_timeout	f64	i64
-js_node_https_server_idle_timeout	f64	i64
-js_node_https_server_keep_alive_timeout	f64	i64
-js_node_https_server_keep_alive_timeout_buffer	f64	i64
-js_node_https_server_listen	i64	i64,i64
-js_node_https_server_listening_value	f64	i64
-js_node_https_server_max_headers_count	f64	i64
-js_node_https_server_max_requests_per_socket	f64	i64
-js_node_https_server_on	f64	i64,ptr,i64
-js_node_https_server_ref	i64	i64
-js_node_https_server_request_timeout	f64	i64
-js_node_https_server_set_headers_timeout	f64	i64,f64
-js_node_https_server_set_idle_timeout	f64	i64,f64
-js_node_https_server_set_keep_alive_timeout	f64	i64,f64
-js_node_https_server_set_keep_alive_timeout_buffer	f64	i64,f64
-js_node_https_server_set_max_headers_count	f64	i64,f64
-js_node_https_server_set_max_requests_per_socket	f64	i64,f64
-js_node_https_server_set_request_timeout	f64	i64,f64
-js_node_https_server_set_timeout_method	i64	i64,f64,i64
-js_node_https_server_unref	i64	i64
+js_node_https_create_server	f64	f64,f64
+js_node_https_server_new	f64	f64,f64
 js_node_inspector_close	f64	
 js_node_inspector_console_debug	f64	f64,f64,f64
 js_node_inspector_console_error	f64	f64,f64,f64
@@ -3126,6 +3112,7 @@ js_perry_event_call	f64	f64,f64,ptr,usize
 js_perry_event_call_in_resource	f64	f64,f64,f64,ptr,usize
 js_perry_event_emit	f64	f64,f64,f64
 js_perry_event_emit_in_resource	f64	f64,f64,f64,f64
+js_perry_event_emit_method_in_resource	f64	f64,f64,ptr,usize
 js_perry_event_emit_span_in_resource	f64	f64,f64,ptr,usize,ptr,usize
 js_perry_event_emit_span_rooted	f64	usize,usize,usize,ptr,usize,ptr,usize
 js_perry_event_get	f64	f64,f64
@@ -3145,6 +3132,8 @@ js_perry_native_u8	f64	f64
 js_perry_native_usize	f64	f64
 js_perry_net_abi_layout	i64	
 js_perry_net_accept_start	i32s	i64,ptr
+js_perry_net_accepted_local_address	i32s	i64,ptr,usize,ptr,ptr,ptr
+js_perry_net_accepted_peer_address	i32s	i64,ptr,usize,ptr,ptr,ptr
 js_perry_net_adopt_stream	i32s	i64,i32s,i64,ptr
 js_perry_net_available	i32s	
 js_perry_net_close	i32s	i64,ptr
@@ -3550,7 +3539,7 @@ js_readable_stream_pipe_through	f64	f64,f64,f64
 js_readable_stream_pipe_through_pair	f64	f64,f64,f64
 js_readable_stream_pipe_through_validate	f64	f64,f64,f64,f64
 js_readable_stream_pipe_to	ptr	f64,f64,f64
-js_readable_stream_subclass_init	f64	f64,f64,f64,f64,f64
+js_readable_stream_subclass_init	f64	f64,ptr,usize
 js_readable_stream_tee	f64	f64
 js_readable_stream_values	f64	f64
 js_reader_cancel	ptr	f64,f64
@@ -3731,6 +3720,7 @@ js_register_stream_handle_kind_probe	void	ptr
 js_register_stream_handle_probe	void	ptr
 js_register_text_id_handler	void	ptr
 js_register_tls_handle_kind_probe	void	ptr
+js_register_web_compression_stream_constructors	void	ptr,ptr
 js_register_web_stream_constructors	void	ptr,ptr,ptr
 js_register_widget_hidden_handler	void	ptr
 js_register_worker_threads_callable_dispatch	void	ptr
@@ -4048,6 +4038,7 @@ js_static_this_resolve	f64	f64
 js_static_this_resolve_class	f64	i32s,ptr
 js_stdlib_has_active_handles	i32s	
 js_stdlib_init_dispatch	void	
+js_stdlib_install_bs3_owner	void	
 js_stdlib_install_bundled_streams	void	
 js_stdlib_install_compiled	void	
 js_stdlib_install_compression_gzip	void	
@@ -4060,6 +4051,7 @@ js_stdlib_install_external_net_pump	void
 js_stdlib_install_external_net_tls	void	
 js_stdlib_install_external_tls_server	void	
 js_stdlib_install_external_zlib_pump	void	
+js_stdlib_install_streams_compression	void	
 js_stdlib_install_tls_runtime	void	
 js_stdlib_install_turnloop_http_client	void	
 js_stdlib_install_web_fetch	void	
@@ -4502,7 +4494,7 @@ js_trace_events_flush_output	void
 js_transform_stream_new	f64	f64,f64,f64,f64,f64
 js_transform_stream_new_from_transformer_object	f64	f64,f64,f64
 js_transform_stream_readable	f64	f64
-js_transform_stream_subclass_init	f64	f64,f64,f64,f64,f64
+js_transform_stream_subclass_init	f64	f64,ptr,usize
 js_transform_stream_writable	f64	f64
 js_transition_ic_probe_report	void	
 js_trap_call	i32s	ptr,ptr
@@ -4542,6 +4534,7 @@ js_typed_array_join_value	ptr	ptr,f64
 js_typed_array_length	i32s	ptr
 js_typed_array_map	ptr	ptr,ptr
 js_typed_array_masked_window_data_ptr	i64	f64
+js_typed_array_member_witness	i32s	f64,f64
 js_typed_array_new	ptr	i32s,f64
 js_typed_array_new_empty	ptr	i32s,i32s
 js_typed_array_new_from_array	ptr	i32s,ptr
@@ -4992,7 +4985,7 @@ js_writable_stream_locked	f64	f64
 js_writable_stream_new	f64	f64,f64,f64,f64,f64
 js_writable_stream_new_from_sink_object	f64	f64,f64
 js_writable_stream_new_with_sink_type	f64	f64,f64,f64,f64,f64,f64
-js_writable_stream_subclass_init	f64	f64,f64,f64,f64,f64
+js_writable_stream_subclass_init	f64	f64,ptr,usize
 js_writable_stream_throw_invalid_sink	f64	
 js_write_barrier	void	i64,i64
 js_write_barrier_birth_slots	void	i64,i64,i32u,i32u
@@ -5414,6 +5407,7 @@ perry_ffi_promise_resolve_bits	void	ptr,i64
 perry_ffi_promise_resolve_deferred	void	ptr,ptr,ptr
 perry_ffi_run_pending	void	i64
 perry_ffi_spawn_blocking	void	ptr,ptr
+perry_fn_bs3__factory	f64	
 perry_function_definition_copy_v2	i32u	ptr,ptr,ptr,i32u,ptr,i32u
 perry_function_family_symbol_set	f64	ptr,i32u,f64,f64,f64,i32s
 perry_function_run_admits	i32s	ptr,ptr,i64,i32u
@@ -5919,6 +5913,7 @@ perry_updater_verify_hash	i64	i64,i64
 perry_updater_verify_signature	i64	i64,i64,i64
 perry_updater_verify_signature_v2	i64	i64,i64,i64,i64
 perry_updater_write_sentinel	i64	i64,i64
+perry_verify_facts_accessor	i32s	f64,f64,i64,i32s,i64,i64
 perry_verify_facts_call	ptr	f64,i64,i64,i64
 perry_verify_facts_call_miss	i32s	ptr,i64,i64
 perry_verify_facts_entry	void	i64,i64
@@ -5929,7 +5924,9 @@ perry_verify_facts_init	void
 perry_verify_facts_life_arg	i64	i64
 perry_verify_facts_life_arg_dead	void	i64,i64,i64,i64
 perry_verify_facts_life_dead	void	i64,i64,i64,i64,i64
+perry_verify_facts_method	i32s	f64,f64,i64,i64,i64
 perry_verify_facts_miss	i32s	f64,i64,i64
+perry_verify_facts_native_promise	void	f64,i32s,i64,i64
 perry_verify_facts_record_array	i32s	f64,i64,i64
 perry_verify_facts_record_claim	void	f64
 perry_verify_facts_record_identity	i32s	f64,f64,i64,i64
@@ -5968,6 +5965,10 @@ perry_wpfacts_check_call	ptr	f64,i64,i64
 perry_wpfacts_check_call_miss	i32s	ptr,i64
 perry_wpfacts_check_field	i32s	f64,f64,i64,i64,i64,i32s,i32s,i32s,i32s,i64
 perry_wpfacts_check_miss	i32s	f64,i64
+ps_bs3_core_prepare	f64	ptr,i64,f64,f64,f64,f64
+ps_bs3_get	f64	ptr,i64,f64
+ps_bs3_run	f64	ptr,i64,f64
+ps_bs3_safe	f64	ptr,i64,f64
 setInterval	i64	i64,f64
 setenv	i32s	ptr,ptr,i32s
 unsetenv	i32s	ptr

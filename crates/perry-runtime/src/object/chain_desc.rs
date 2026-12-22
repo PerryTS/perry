@@ -613,6 +613,8 @@ pub(crate) unsafe fn from_image(
         } else {
             *pes.add(e.from as usize)
         };
+        // GC_STORE_AUDIT(INIT): `d` is this call's unpublished `alloc_zeroed`
+        // desc, malloc memory the collector never scans.
         es.add(e.bucket as usize).write(entry);
     }
     d

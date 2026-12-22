@@ -234,17 +234,6 @@ pub(crate) fn collect(
     }
     let mut cands: Vec<Cand> = Vec::new();
     let mut info: FxHashMap<Tok, TokInfo> = FxHashMap::default();
-    // A local of a summarized function holds, in each instance of the
-    // summary, that instance's values (an Array a literal of the body
-    // bears per instance is its own token, and only the instance's copy of
-    // the local holds it): the local's tokens are those of its node and of
-    // every instance copy.
-    let mut copies: FxHashMap<NodeId, Vec<NodeId>> = FxHashMap::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     for (mi, mb) in bindings.iter().enumerate().take(g.mods.len()) {
         for (at, (id, b)) in mb.locals.iter().enumerate() {
             if !matches!(b.rep, Rep::Arr(_)) {
@@ -258,7 +247,7 @@ pub(crate) fn collect(
                 continue;
             }
             let mut toks = m.nodes[n as usize].pts.to_sorted();
-            for &c in copies.get(&n).into_iter().flatten() {
+            for &c in g.copies.of(n) {
                 if let Some(node) = m.nodes.get(c as usize) {
                     node.pts.sorted_into(&mut toks);
                 }
@@ -293,9 +282,10 @@ pub(crate) fn collect(
         return;
     }
     if !info.is_empty() && !sabotage {
-        rule_holders(m, &bodies, &module_bodies(g), &mut info);
+        let mut holders = Holders::default();
+        rule_holders(m, &bodies, &module_bodies(g), &mut info, &mut holders);
         rule_events(m, &mut info);
-        rule_calls(m, &mut info);
+        rule_calls(m, &mut info, &mut holders);
     }
     for c in cands {
         let refusal = c.early.map(str::to_string).or_else(|| {
@@ -356,6 +346,32 @@ fn defined(m: &Model, t: Tok) -> bool {
     }
 }
 
+/// Which nodes hold a candidate token. Equal sets share their storage and
+/// most hold none: each storage is read for that once.
+#[derive(Default)]
+struct Holders {
+    buf: Vec<Tok>,
+    without: FxHashSet<usize>,
+}
+
+impl Holders {
+    /// The tokens node `n` holds, ascending, when a candidate is among them.
+    fn of(&mut self, m: &Model, n: usize, info: &FxHashMap<Tok, TokInfo>) -> Option<&[Tok]> {
+        let node = m.nodes.get(n)?;
+        let storage = node.pts.storage_id();
+        if node.pts.is_empty() || storage.is_some_and(|id| self.without.contains(&id)) {
+            return None;
+        }
+        self.buf.clear();
+        node.pts.sorted_into(&mut self.buf);
+        if !self.buf.iter().any(|t| info.contains_key(t)) {
+            self.without.extend(storage);
+            return None;
+        }
+        Some(&self.buf)
+    }
+}
+
 /// Rule 1: every holder of a candidate token is a frame node of a plain
 /// function that no other function references.
 fn rule_holders(
@@ -363,16 +379,20 @@ fn rule_holders(
     bodies: &FxHashSet<(u32, u32)>,
     inits: &FxHashSet<FnIdx>,
     info: &mut FxHashMap<Tok, TokInfo>,
+    holders: &mut Holders,
 ) {
     let captured: FxHashSet<NodeId> = m.captures.iter().map(|&(n, _)| n).collect();
     let mut plain_fn: FxHashMap<FnIdx, bool> = FxHashMap::default();
     // A shared set is judged once per verdict of its holder.
     let mut seen: FxHashSet<usize> = FxHashSet::default();
-    let mut buf: Vec<u32> = Vec::new();
     for (n, node) in m.nodes.iter().enumerate() {
-        if node.pts.is_empty() {
+        let storage = node.pts.storage_id();
+        if storage.is_some_and(|id| seen.contains(&id)) {
             continue;
         }
+        let Some(toks) = holders.of(m, n, info) else {
+            continue;
+        };
         let refused = if captured.contains(&(n as NodeId)) {
             Some("captured".to_string())
         } else {
@@ -391,14 +411,8 @@ fn rule_holders(
         let Some(why) = refused else {
             continue;
         };
-        if let Some(id) = node.pts.storage_id() {
-            if !seen.insert(id) {
-                continue;
-            }
-        }
-        buf.clear();
-        node.pts.sorted_into(&mut buf);
-        for t in &buf {
+        seen.extend(storage);
+        for t in toks {
             if let Some(i) = info.get_mut(t) {
                 i.refuse(format!("{why}:{}", m.labels[n]));
             }
@@ -432,13 +446,12 @@ fn rule_events(m: &Model, info: &mut FxHashMap<Tok, TokInfo>) {
 }
 
 /// Rule 2: which functions hand each candidate token down.
-fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>) {
+fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>, holders: &mut Holders) {
     // Calls that bind a function (or an unknown callee): their receiver is
     // handed over too.
     let mut binds: FxHashSet<u32> = m.bind_done.iter().map(|&(c, _, _)| c).collect();
     binds.extend(m.sum.composed.iter().map(|&(c, _)| c));
     let mut seen: FxHashSet<(usize, Option<FnIdx>)> = FxHashSet::default();
-    let mut buf: Vec<u32> = Vec::new();
     let hand = |info: &mut FxHashMap<Tok, TokInfo>, t: Tok, by: Option<FnIdx>, c: usize| {
         let Some(i) = info.get_mut(&t) else {
             return;
@@ -475,17 +488,15 @@ fn rule_calls(m: &Model, info: &mut FxHashMap<Tok, TokInfo>) {
             let Some(node) = m.nodes.get(n as usize) else {
                 continue;
             };
-            if node.pts.is_empty() {
+            let Some(toks) = holders.of(m, n as usize, info) else {
                 continue;
-            }
+            };
             if let Some(id) = node.pts.storage_id() {
                 if !seen.insert((id, by)) {
                     continue;
                 }
             }
-            buf.clear();
-            node.pts.sorted_into(&mut buf);
-            for &t in &buf {
+            for &t in toks {
                 hand(info, t, by, c);
             }
         }

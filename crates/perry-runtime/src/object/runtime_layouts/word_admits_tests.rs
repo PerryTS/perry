@@ -131,6 +131,8 @@ fn the_word_check_refuses_a_short_or_undefined_filled_object() {
         let fields =
             crate::meta_slots_of!(crate::meta_obj_runtime_born!(undefined_filled)) as *mut u64;
         for i in 0..HOLEY::SLOT_COUNT {
+            // GC_STORE_AUDIT(POINTER_FREE): a hole over `undefined` in the
+            // test's own fresh object; neither word is a pointer.
             *fields.add(i) = crate::value::TAG_HOLE;
         }
         // Holes in every slot: admitted.
@@ -150,6 +152,7 @@ unsafe fn short_object() -> *mut ObjectHeader {
         "the floor covers the layout"
     );
     for i in 0..capacity as usize {
+        // GC_STORE_AUDIT(POINTER_FREE): a hole into this test's fresh object.
         *fields.add(i) = crate::value::TAG_HOLE;
     }
     obj

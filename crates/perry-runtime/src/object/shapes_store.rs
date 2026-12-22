@@ -1757,8 +1757,12 @@ impl BandDir {
 /// lazy-init branch. An agent that has not built its runtime state yet has
 /// no shapes, and its all-empty directory says exactly that. Per agent by
 /// construction: every agent is its own thread with its own directory.
+///
+/// Named only by [`agent_shape_dir`] and [`agent_shape_dir_hot_addr`]: every
+/// reader goes through the first, which on Darwin reads the published
+/// `HotTls` address instead of calling `_tlv_get_addr`.
 #[thread_local]
-static AGENT_SHAPE_DIR: [BandDir; 4] = [
+static AGENT_SHAPE_DIR_TLS: [BandDir; 4] = [
     BandDir::empty(0),
     BandDir::empty(1),
     BandDir::empty(2),
@@ -1766,18 +1770,51 @@ static AGENT_SHAPE_DIR: [BandDir; 4] = [
 ];
 
 /// This agent's commit view of its Region (top vector of live-page leaves,
-/// its length, the page shift), published beside [`AGENT_SHAPE_DIR`] so a
+/// its length, the page shift), published beside [`AGENT_SHAPE_DIR_TLS`] so a
 /// held-word read proves its row is committed without reaching the slab.
 #[thread_local]
-static AGENT_COMMIT: (
-    std::cell::Cell<*const ()>,
-    std::cell::Cell<usize>,
-    std::cell::Cell<u32>,
-) = (
+static AGENT_COMMIT_TLS: AgentCommit = (
     std::cell::Cell::new(std::ptr::null()),
     std::cell::Cell::new(0),
     std::cell::Cell::new(0),
 );
+
+/// [`AGENT_COMMIT_TLS`]'s type: (top vector of live-page leaves, its length,
+/// the page shift).
+pub(super) type AgentCommit = (
+    std::cell::Cell<*const ()>,
+    std::cell::Cell<usize>,
+    std::cell::Cell<u32>,
+);
+
+/// THIS thread's shape directory ([`AGENT_SHAPE_DIR_TLS`]), without a TLV
+/// call on Darwin ([`crate::native_tls_addr`]).
+#[inline(always)]
+pub(super) fn agent_shape_dir() -> &'static [BandDir; 4] {
+    let addr =
+        crate::native_tls_addr!(AGENT_SHAPE_DIR_TLS, [BandDir; 4], |hot| hot.agent_shape_dir);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // cache's copy of its address), valid for the thread's life.
+    unsafe { &*addr }
+}
+
+/// THIS thread's commit view ([`AGENT_COMMIT_TLS`]), as [`agent_shape_dir`].
+#[inline(always)]
+pub(super) fn agent_commit() -> &'static AgentCommit {
+    let addr = crate::native_tls_addr!(AGENT_COMMIT_TLS, AgentCommit, |hot| hot.agent_commit);
+    // SAFETY: as in `agent_shape_dir`.
+    unsafe { &*addr }
+}
+
+/// [`AGENT_SHAPE_DIR_TLS`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn agent_shape_dir_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(AGENT_SHAPE_DIR_TLS) as *mut u8
+}
+
+/// [`AGENT_COMMIT_TLS`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn agent_commit_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(AGENT_COMMIT_TLS) as *mut u8
+}
 
 /// An ordinary-band directory of no pages, never written: the value of the
 /// agent's shape-directory pointer slot until the agent publishes its own
@@ -1834,7 +1871,7 @@ pub(crate) struct ShapeSlab<const GB: u32 = { crate::codegen_abi::LAYOUT_GEN_BIT
     /// `PERRY_GC_LOG` row line: [`Self::dynamic_row_usage`]).
     minted: u64,
     /// This is the agent's slab (the runtime state's shape table), so it
-    /// publishes its directories into [`AGENT_SHAPE_DIR`]. A slab a test
+    /// publishes its directories into [`AGENT_SHAPE_DIR_TLS`]. A slab a test
     /// builds on its own does not.
     agent: bool,
     /// The agent's identity -> [[Prototype]] words (`shapes_prototype`).
@@ -1844,7 +1881,7 @@ pub(crate) struct ShapeSlab<const GB: u32 = { crate::codegen_abi::LAYOUT_GEN_BIT
 impl<const GB: u32> Drop for ShapeSlab<GB> {
     fn drop(&mut self) {
         if self.agent {
-            for band in &AGENT_SHAPE_DIR[..3] {
+            for band in &agent_shape_dir()[..3] {
                 band.pages.set(std::ptr::null());
                 band.len.set(0);
                 band.flat_base.set(std::ptr::null_mut());
@@ -1852,8 +1889,8 @@ impl<const GB: u32> Drop for ShapeSlab<GB> {
                 band.proto_cell.set(std::ptr::null());
                 band.word_dir.set(std::ptr::null());
             }
-            AGENT_COMMIT.0.set(std::ptr::null());
-            AGENT_COMMIT.1.set(0);
+            agent_commit().0.set(std::ptr::null());
+            agent_commit().1.set(0);
             self.protos.unpublish();
         }
         // Retired records release on removal; live records release at agent
@@ -2179,6 +2216,8 @@ impl IdList {
                 .cast::<u8>()
                 .add(8)
                 .cast::<*mut SpillList>()
+                // GC_STORE_AUDIT(POINTER_FREE): the spill is a Rust `Box`, and
+                // an `IdList` lives in Rust or band memory: no GC heap edge.
                 .write(p)
         }
     }

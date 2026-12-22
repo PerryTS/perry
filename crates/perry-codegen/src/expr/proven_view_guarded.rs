@@ -179,7 +179,8 @@ pub(crate) fn try_lower_proven_view_guarded_load(
 }
 
 /// `object[index] = value` on a proven view with a numeric-key index and any
-/// value. Returns the assignment's value: the original `value`.
+/// value. Returns the assignment's value, as the exit kept it: the exit can
+/// run program code that moves `value`.
 pub(crate) fn try_lower_proven_view_guarded_store(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -233,11 +234,12 @@ pub(crate) fn try_lower_proven_view_guarded_store(
             _ => LoweredValue::i32(ctx.toint32_wrap(&number)),
         };
         emit_proven_view_store(ctx, &view, &data_ptr, &idx_i32, &native);
+        let store_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
         ctx.current_block = slow_idx;
         let strict_flag = if strict { "1" } else { "0" };
-        ctx.block().call(
+        let kept = ctx.block().call(
             DOUBLE,
             "js_dyn_index_set_strict",
             &[
@@ -247,10 +249,17 @@ pub(crate) fn try_lower_proven_view_guarded_store(
                 (I32, strict_flag),
             ],
         );
+        let slow_end = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
         ctx.current_block = merge_idx;
-        let lowered = LoweredValue::js_value(val_d.clone());
+        let result = if value_is_number {
+            val_d.clone()
+        } else {
+            ctx.block()
+                .phi(DOUBLE, &[(val_d, &store_end), (&kept, &slow_end)])
+        };
+        let lowered = LoweredValue::js_value(result.clone());
         ctx.record_lowered_value_with_access_mode(
             "TypedArraySet",
             Some(id),
@@ -267,6 +276,6 @@ pub(crate) fn try_lower_proven_view_guarded_store(
             vec!["proven_view=guarded_inline; exit=js_dyn_index_set_strict".to_string()],
         );
         attach_buffer_view_facts(ctx, &view);
-        Ok(Some(val_d.clone()))
+        Ok(Some(result))
     })
 }

@@ -274,6 +274,11 @@ pub enum Rep {
     F64,
     /// Only int32 Numbers (never `-0`) with int demand (`demand`).
     I32,
+    /// Only integer Numbers inside ±(2^53 - 1), not all of them int32, that
+    /// the body's integer web holds as integers (`int_webs`). A local's
+    /// representation only: across a border (a parameter, a result, a field,
+    /// an element) the value is its double, so the encoding is `F64`.
+    I64,
     /// Only plain program Arrays (DESIGN-p4l1 §2.1-2.2, `arr_rep`).
     Arr(ArrRep),
     /// Only instances of one admitted value-record template, or (`opt`)
@@ -391,11 +396,16 @@ impl Rep {
     /// and an Array have no common representation but Boxed.
     pub fn join(a: Rep, b: Rep) -> Rep {
         match (a, b) {
-            (Rep::Boxed, Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_)) => Rep::Boxed,
-            (Rep::F64 | Rep::I32 | Rep::Arr(_), Rep::Boxed) => Rep::Boxed,
-            (Rep::F64, Rep::F64 | Rep::I32) | (Rep::I32, Rep::F64) => Rep::F64,
+            (Rep::Boxed, Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_)) => Rep::Boxed,
+            (Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_), Rep::Boxed) => Rep::Boxed,
+            // I32 ⊑ I64 ⊑ F64.
+            (Rep::F64, Rep::F64 | Rep::I64 | Rep::I32) | (Rep::I64 | Rep::I32, Rep::F64) => {
+                Rep::F64
+            }
+            (Rep::I64, Rep::I64 | Rep::I32) | (Rep::I32, Rep::I64) => Rep::I64,
             (Rep::I32, Rep::I32) => Rep::I32,
-            (Rep::F64 | Rep::I32, Rep::Arr(_)) | (Rep::Arr(_), Rep::F64 | Rep::I32) => Rep::Boxed,
+            (Rep::F64 | Rep::I64 | Rep::I32, Rep::Arr(_))
+            | (Rep::Arr(_), Rep::F64 | Rep::I64 | Rep::I32) => Rep::Boxed,
             (Rep::Arr(x), Rep::Arr(y)) => Rep::Arr(ArrRep::join(x, y)),
             // A Record joins: one template joins with itself (`opt` OR'd).
             (Rep::Record(x), Rep::Record(y)) if x.tmpl == y.tmpl => Rep::Record(RecRep {
@@ -407,8 +417,10 @@ impl Rep {
             // else; over several nodes (a signature slot's copies) the
             // join is Boxed, a slot the typed signature does not carry.
             (Rep::Record(_), Rep::Record(_))
-            | (Rep::Record(_), Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_))
-            | (Rep::Boxed | Rep::F64 | Rep::I32 | Rep::Arr(_), Rep::Record(_)) => Rep::Boxed,
+            | (Rep::Record(_), Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_))
+            | (Rep::Boxed | Rep::F64 | Rep::I64 | Rep::I32 | Rep::Arr(_), Rep::Record(_)) => {
+                Rep::Boxed
+            }
         }
     }
 
@@ -417,7 +429,8 @@ impl Rep {
         match self {
             Rep::Boxed | Rep::Arr(_) => Enc::Boxed,
             Rep::Record(_) => Enc::Record,
-            Rep::F64 => Enc::F64,
+            // An I64 local crosses every border as its double.
+            Rep::F64 | Rep::I64 => Enc::F64,
             Rep::I32 => Enc::I32,
         }
     }
@@ -430,6 +443,7 @@ impl Rep {
             Rep::Boxed => "boxed".into(),
             Rep::F64 => "f64".into(),
             Rep::I32 => "i32".into(),
+            Rep::I64 => "i64".into(),
             Rep::Arr(r) => format!(
                 "arr<{},{}{}{}{}{}{}>",
                 r.elem.name(),
@@ -523,6 +537,10 @@ pub struct BindingFacts {
     /// It holds only sync generator objects whose for-of protocol is the
     /// intrinsic one (`gen_sources`): for-of over it resumes their bodies.
     pub generator_source: bool,
+    /// Rule R-TYPEOF-SET (`typeof_kinds`): every object it holds is a
+    /// plain program object (a `POINTER_TAG` word without [[Call]]); its
+    /// primitive kinds (`model::prim`). `None`: no such proof.
+    pub typeof_kinds: Option<u16>,
 }
 
 /// Storage proof over all values a binding can hold. Allocation identities
@@ -532,7 +550,17 @@ pub struct IndexedOwner {
     pub kind: u8,
     pub min_len: u32,
     pub exact_len: Option<u32>,
+    /// R-TA-INBOUNDS: a length every value keeps for its whole life, the
+    /// least over the values: rule TA-LEN (`Model::ta_fixed_len`, a fresh
+    /// owner never escaped nor HARD over buffers that are never exposed, so
+    /// no `transfer`, transfer list or resize reaches them). Not
+    /// `exact_len`: that is the birth length, which a detach drops to 0.
+    pub fixed_len: Option<u32>,
     pub allocations: Vec<String>,
+    /// Rule R-SEAL-NAME: a value was written under a name no object on its
+    /// chain declares (`Model::seal_named`). The seal holds, but a store
+    /// under a primitive key may run a setter of that name: no quiet store.
+    pub named: bool,
 }
 
 /// Only real stores revoke the metadata contract. Native reads may seed
@@ -541,6 +569,12 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
     let numeric_key = |site: &u32| {
         // A fill push (`push_fills`) stores an element, nothing else.
         m.push_fill_sites.contains_key(site)
+            // Rule R-SEAL-NAME: every application of the site on the
+            // template was under a number-only key (rule NUMAPP,
+            // `any_writer_objs` bit 8 clear). The `undefined`, `null` and
+            // Boolean members of its key are named stores of their own
+            // (`apply_indexed`), judged by name (`Model::seal_name`).
+            || m.any_writer_objs.get(&(tm, *site)).is_some_and(|&b| b & 8 == 0)
             || m.stores[*site as usize].key_value.is_some_and(|n| {
                 let n = &m.nodes[n as usize];
                 n.prim == crate::model::prim::NUM
@@ -561,22 +595,30 @@ pub(crate) fn owner_metadata_written(m: &Model, tm: u32) -> bool {
     m.tmpls.get(tm as usize).is_some_and(|t| t.named_writes)
 }
 
+/// The birth argument node `n` holds at least one primitive and no object
+/// (R-TA-BIRTH-PRIM, `ta_elements::primitive_birth`): the construction
+/// allocates an owner of `ToIndex` length or throws. A copy source is no
+/// sealed owner here.
+fn length_birth(m: &Model, n: NodeId) -> bool {
+    let src = &m.nodes[n as usize];
+    src.prim != 0
+        && crate::ta_elements::primitive_birth(src.prim)
+        && src
+            .pts
+            .to_sorted()
+            .into_iter()
+            .all(|v| v != TOP && m.beside_values(v))
+}
+
 pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
         return None;
     };
-    if m.hard.contains_key(&t) || m.escaped.contains_key(&t) {
+    if (m.hard.contains_key(&t) || m.escaped.contains_key(&t)) && !m.seal_setter_sabotage(t) {
         return None;
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
-        let src = &m.nodes[*n as usize];
-        if src.prim != crate::model::prim::NUM
-            || src
-                .pts
-                .to_sorted()
-                .into_iter()
-                .any(|v| v == TOP || !m.beside_values(v))
-        {
+        if !length_birth(m, *n) {
             return None;
         }
     } else if !m.ta_min_len.contains_key(&tm) {
@@ -586,6 +628,19 @@ pub(crate) fn sealed_owner(m: &Model, t: u32) -> Option<(u32, u8)> {
         return None;
     }
     Some((tm, *m.ta_elem.get(&tm)?))
+}
+
+/// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): the Number interval
+/// of a birth argument that may also be no Number, taken as the length.
+fn birth_interval_sabotage(m: &Model, tm: u32) -> Option<u32> {
+    if !m.ta_birth_len_sabotage {
+        return None;
+    }
+    let src = &m.nodes[*m.ta_birth_input.get(&tm)? as usize];
+    if src.prim & !crate::model::prim::NUM == 0 || src.range.is_top() || src.range.is_empty() {
+        return None;
+    }
+    u32::try_from(src.range.hi).ok()
 }
 
 /// The tokens `nodes` hold together, sorted and distinct.
@@ -645,15 +700,9 @@ fn owner_refusal(m: &Model, t: u32) -> String {
         return format!("escaped {}", m.reasons[*r as usize]);
     }
     if let Some(n) = m.ta_birth_input.get(&tm) {
-        let src = &m.nodes[*n as usize];
-        if src.prim != crate::model::prim::NUM
-            || src
-                .pts
-                .to_sorted()
-                .into_iter()
-                .any(|v| v == TOP || !m.beside_values(v))
-        {
-            return format!("birth length not a Number (prim {:#x})", src.prim);
+        if !length_birth(m, *n) {
+            let prim = m.nodes[*n as usize].prim;
+            return format!("birth argument may be an object (prim {prim:#x})");
         }
     } else if !m.ta_min_len.contains_key(&tm) {
         return "no birth length".into();
@@ -718,15 +767,25 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
             }
             return None;
         };
-        let len = *m.ta_min_len.get(&tm).unwrap_or(&0);
-        let exact_len = m.ta_exact_len.get(&tm).copied();
+        let mut len = *m.ta_min_len.get(&tm).unwrap_or(&0);
+        let mut exact_len = m.ta_exact_len.get(&tm).copied();
+        let mut fixed_len = m.ta_fixed_len(t).and_then(|l| u32::try_from(l).ok());
+        if let Some(k) = birth_interval_sabotage(m, tm) {
+            (len, exact_len, fixed_len) = (k, Some(k), Some(k));
+        }
         let d = m.tmpls[tm as usize].display.clone();
+        let named = m.seal_named.contains(&tm);
         match &mut out {
             Some(o) if o.kind == kind => {
+                o.named |= named;
                 o.min_len = o.min_len.min(len);
                 if o.exact_len != exact_len {
                     o.exact_len = None;
                 }
+                o.fixed_len = match (o.fixed_len, fixed_len) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    _ => None,
+                };
                 o.allocations.push(d);
             }
             Some(_) => return None,
@@ -735,7 +794,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
                     kind,
                     min_len: len,
                     exact_len,
+                    fixed_len,
                     allocations: vec![d],
+                    named,
                 })
             }
         }
@@ -759,6 +820,10 @@ pub struct ModuleBindings {
     /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
     /// their writes `| 0` (`perry_hir::trunc_writes`) before codegen.
     pub trunc_locals: Vec<u32>,
+    /// R-TOINT-USES locals (`toint_uses`), sorted: each holds integer
+    /// Numbers inside the int32 range, `undefined` or `null`, and every read
+    /// of it is a use that ToInt32 of its value answers alike.
+    pub toint_locals: Vec<u32>,
     /// Numeric leaf functions: evaluating the expression on numeric arguments
     /// has no calls, allocation, mutation or user coercion.
     pub numeric_functions: Vec<(u32, Vec<u32>, perry_hir::Expr)>,
@@ -824,6 +889,10 @@ pub struct ModuleBindings {
     /// Module-scope bindings (by local id) whose every value is this one
     /// integer Number, sorted (`const_numbers`, N6).
     pub const_numbers: Vec<(u32, i64)>,
+    /// Rule R-SWITCH-TOTAL, for the dump: the functions (`func_id`) whose
+    /// `undefined` result is decided by the values of a `switch`
+    /// discriminant, and whether some value opened it; sorted.
+    pub switch_totals: Vec<(u32, bool)>,
     /// PR-C2: element reads by `element_offset` whose key is an integer
     /// Number at every copy, with the hull of its interval; sorted
     /// (`element_keys`).
@@ -848,10 +917,24 @@ pub struct ModuleBindings {
     /// Sorted.
     pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
+    /// Every possible key at this element write is primitive and cannot
+    /// dispatch a setter or trap on the typed receiver. RHS coercion is separate.
+    pub quiet_ta_store_keys: Vec<u32>,
+    /// Canonical numeric keys only. A quiet expando still stores the original RHS.
+    pub numeric_ta_store_keys: Vec<u32>,
     /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
     /// `element_offset`, the one owner kind every receiver value has at
-    /// every copy. Sorted.
+    /// every copy, with bit `ta_elements::NULLISH` when the receiver may
+    /// also be `null` or `undefined` (R-TA-SITE-NULLISH). Sorted.
     pub ta_elements: Vec<(u32, u8)>,
+    /// Rule R-SITE-ARR-NULLISH (`site_reps`): by `element_offset`, the
+    /// `Arr` rep of an element read's receiver at every copy of the site,
+    /// and whether it may also be `undefined` or `null`. Sorted.
+    pub site_arr_reps: Vec<(u32, ArrRep, bool)>,
+    /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
+    /// `subarray` view of an owner of the site's kind (codegen's
+    /// owner-or-view address arm). Sorted.
+    pub ta_view_elements: Vec<u32>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at
@@ -1010,6 +1093,11 @@ pub(crate) fn rep_of_node(g: &Gen, n: u32) -> Rep {
     facts_of(g, &[n]).rep
 }
 
+/// The integral interval the values of `nodes` share, when they have one.
+pub(crate) fn int_range_of_nodes(g: &Gen, nodes: &[NodeId]) -> Option<(i64, i64)> {
+    facts_of(g, nodes).int_range
+}
+
 /// The facts of the binding whose shared node is `n`: `facts_of` over its
 /// nodes (`BindingNodes::of`).
 pub(crate) fn facts_of_binding(g: &Gen, nodes: &BindingNodes<'_>, n: NodeId) -> BindingFacts {
@@ -1110,6 +1198,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     out.class_object = class_object_of(m, nodes);
     out.booleans = crate::booleans::holds(m, nodes);
     out.nullish_booleans = crate::booleans::holds_or_nullish(m, nodes);
+    out.typeof_kinds = crate::typeof_kinds::of(m, nodes);
     out.rep = match arr_rep(m, nodes) {
         Some(r) => Rep::Arr(r),
         None => match record_rep(m, nodes) {
@@ -1432,6 +1521,14 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                 b.int_demand as u8,
                 node.int_use() as u8,
             ));
+            // R-KEY-INTEGRAL: a Number binding the solve leaves a double
+            // whose interval still says "an integer, finite".
+            if b.rep == Rep::F64
+                && b.int_range
+                    .is_some_and(|(lo, hi)| lo < -(1 << 53) || hi > 1 << 53)
+            {
+                out.push(format!("# integral module={mi} local={id} range={range}"));
+            }
         }
     }
     out.extend(rest_probe(m));

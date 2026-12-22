@@ -155,7 +155,7 @@ pub fn build_default_param_stmts(params: &[Param]) -> Vec<Stmt> {
         );
         let default_is_eval_syntax_error = matches!(
             default_expr,
-            Expr::SyntaxErrorNew(msg)
+            Expr::SyntaxErrorNew(msg, _)
                 if matches!(
                     msg.as_ref(),
                     Expr::String(message)

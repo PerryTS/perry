@@ -132,8 +132,7 @@ pub(crate) fn native_described(m: &Model, fam: NativeFamily, name: &str, call: b
         NativeFamily::BigInt => members::intrinsic_member(Family::BigInt, name),
         NativeFamily::TypedArray => return !call && typed_array_read_member(name),
         NativeFamily::DataView => {
-            return call
-                && crate::builtins::collections::dataview_access(name).is_some()
+            return call && crate::builtins::collections::dataview_access(name).is_some()
         }
         // A member P declares own: a method (a call or a read of it), or an
         // accessor with a getter for a read. `constructor` is no member.

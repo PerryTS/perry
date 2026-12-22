@@ -102,6 +102,11 @@ pub(crate) unsafe fn try_delete_named_step(
     if crate::object::overflow::has_overflow(obj) || !shape_word_is_writable(obj) {
         return NamedDelete::Declined;
     }
+    // FAM-SLOT: the step moves later slots down (or rolls the last key
+    // back); an object that keeps fixed slots takes the hole instead.
+    if crate::object::layout_desc::keeps_fixed_slots(record) {
+        return NamedDelete::Declined;
+    }
     let r = &*record.0.as_ptr();
     let Some(n) = step_key_count(r) else {
         return NamedDelete::Declined;
@@ -134,6 +139,7 @@ pub(crate) unsafe fn try_delete_named_step(
 /// no allocation, no user code, so no collection sees a half-moved object.
 #[inline]
 unsafe fn step_to(obj: *mut crate::object::ObjectHeader, p: u32, n: u32, to: LayoutWord) {
+    crate::object::layout_desc::debug_assert_positional_delete(obj);
     let fields =
         (obj as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
     let moved = (n - 1 - p) as usize;

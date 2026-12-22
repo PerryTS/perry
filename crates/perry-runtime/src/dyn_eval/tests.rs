@@ -417,16 +417,12 @@ fn parse_error_throws_syntax_error() {
 
 #[test]
 fn unsupported_construct_diagnostic_names_the_construct() {
-    // #10661 narrowed what counts as "unsupported" here: a plain class
-    // expression is now interpreted (see the `class_expression_*` tests
-    // above). `extends` stays out of the supported subset (no superclass
-    // chain / `super()` machinery exists in this interpreter), so it is
-    // still the representative "diagnostic names the construct" case.
+    // A class getter is outside the interpreted class subset.
     let result = catch_throw(|| {
-        let f = dyn_fn(&["return class extends Array {}"]);
+        let f = dyn_fn(&["return class { get x() { return 1; } }"]);
         call(f, &[])
     });
-    let exc = result.expect_err("class expression with extends must be rejected");
+    let exc = result.expect_err("class getter must be rejected");
     let msg = error_message(exc);
     assert!(
         msg.contains("unsupported construct") && msg.contains("class"),
@@ -1102,7 +1098,7 @@ fn promise_static_result_retains_intrinsic_prototype() {
 // which is out of unit-test scope the same way
 // `interpreted_code_constructs_host_class_parameter` above notes) plus the
 // rest of the documented subset, and confirm the documented boundary
-// (`extends`, getters/setters, private members, computed keys, class fields,
+// (derived constructors, getters/setters, private members, computed keys, class fields,
 // static blocks) still throws the #6559 diagnostic.
 
 #[test]
@@ -1208,12 +1204,130 @@ fn class_expression_named_self_reference() {
     assert_eq!(as_str(r), "function");
 }
 
+/// #15045: test262's `resizableArrayBufferUtils.js` builds its TypedArray
+/// subclasses as `new Function('return class MyUint8Array extends Uint8Array {}')()`.
 #[test]
-fn class_expression_with_extends_is_unsupported() {
-    let f = dyn_fn(&["return class Sub extends Array {};"]);
-    let err = catch_throw(|| call(f, &[])).expect_err("extends must throw");
+fn class_expression_extends_builtin_constructor() {
+    let f = dyn_fn(&[r#"
+        var S = class MyUint8Array extends Uint8Array {};
+        var a = new S(new ArrayBuffer(4));
+        return [a instanceof S, a instanceof Uint8Array, a.length, S.BYTES_PER_ELEMENT,
+                Object.getPrototypeOf(S) === Uint8Array, a.constructor === S, S.name].join();
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "true,true,4,1,true,true,MyUint8Array");
+}
+
+#[test]
+fn class_expression_extends_function_inherits_methods() {
+    let f = dyn_fn(&[r#"
+        function B(v) { this.v = v; }
+        B.prototype.get = function () { return this.v; };
+        var D = class extends B { twice() { return this.get() * 2; } };
+        return new D(21).twice();
+    "#]);
+    assert_eq!(as_num(call(f, &[])), 42.0);
+}
+
+#[test]
+fn interpreted_function_has_default_prototype() {
+    let f = dyn_fn(&[r#"
+        function B() {}
+        B.prototype.get = function () { return 7; };
+        return new B().get() + " " + (B.prototype.constructor === B);
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "7 true");
+}
+
+#[test]
+fn class_heritage_sees_its_own_name_uninitialized() {
+    let f = dyn_fn(&["function C() {} return class C extends C {};"]);
+    let err = catch_throw(|| call(f, &[])).expect_err("the class name is in its TDZ");
+    assert_eq!(
+        error_message(err),
+        "Cannot access 'C' before initialization"
+    );
+}
+
+#[test]
+fn class_members_are_defined_not_assigned_through_the_parent() {
+    let f = dyn_fn(&[r#"
+        var hit = 0;
+        function B() {}
+        Object.defineProperty(B.prototype, "m", { value: function () { return 1; }, writable: false });
+        Object.defineProperty(B, "s", { set: function (v) { hit++; } });
+        var D = class extends B { m() { return 2; } static s() { return 3; } };
+        return [new D().m(), D.s(), hit,
+                Object.getOwnPropertyDescriptor(D.prototype, "m").enumerable].join();
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "2,3,0,false");
+}
+
+#[test]
+fn derived_class_construct_reads_new_target_prototype_once() {
+    let f = dyn_fn(&[r#"
+        var reads = 0;
+        function B() { this.v = 1; }
+        var D = class extends B {};
+        var NT = new Proxy(function () {}, {
+            get: function (t, k) { if (k === "prototype") reads++; return t[k]; }
+        });
+        var o = Reflect.construct(D, [], NT);
+        return reads + " " + o.v;
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "1 1");
+}
+
+#[test]
+fn derived_class_constructs_its_current_parent() {
+    let f = dyn_fn(&[r#"
+        function B() { this.v = "B"; }
+        function O() { this.v = "O"; }
+        var D = class extends B {};
+        Object.setPrototypeOf(D, O);
+        return new D().v;
+    "#]);
+    assert_eq!(as_str(call(f, &[])), "O");
+    let f = dyn_fn(&[r#"
+        function B() {}
+        var D = class D extends B {};
+        Object.setPrototypeOf(D, {});
+        return new D();
+    "#]);
+    let err = catch_throw(|| call(f, &[])).expect_err("a non-constructor parent must throw");
+    let message = error_message(err);
     assert!(
-        error_message(err).contains("class expression with `extends`"),
+        message.starts_with("Super constructor ")
+            && message.ends_with(" of D is not a constructor"),
+        "unexpected message: {message}"
+    );
+}
+
+#[test]
+fn derived_class_expression_without_new_throws() {
+    let f = dyn_fn(&["var D = class D extends Array {}; return D();"]);
+    let err = catch_throw(|| call(f, &[])).expect_err("a class constructor needs new");
+    assert_eq!(
+        error_message(err),
+        "Class constructor D cannot be invoked without 'new'"
+    );
+}
+
+#[test]
+fn class_expression_extends_non_constructor_throws() {
+    let f = dyn_fn(&["return class extends 5 {};"]);
+    let err = catch_throw(|| call(f, &[])).expect_err("extends 5 must throw");
+    assert_eq!(
+        error_message(err),
+        "Class extends value 5 is not a constructor or null"
+    );
+}
+
+#[test]
+fn derived_class_expression_constructor_is_unsupported() {
+    let f = dyn_fn(&["return class D extends Array { constructor() { super(); } };"]);
+    let err = catch_throw(|| call(f, &[])).expect_err("derived constructor must throw");
+    assert!(
+        error_message(err).contains("derived class constructor"),
         "unexpected message: {}",
         error_message(err)
     );

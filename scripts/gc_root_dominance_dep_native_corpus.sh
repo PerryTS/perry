@@ -35,7 +35,7 @@ ENTRY="${ENTRY:-tests/fixtures/programs/gc-dep-corpus/main.ts}"
 PASSES="$(python3 scripts/read_statepoint_rewrite_passes.py)" || exit 2
 OPT_BIN="${PERRY_LLVM_OPT:-}"
 if [ ! -x "$OPT_BIN" ]; then
-  for c in "${LLVM_SYS_221_PREFIX:-}/bin/opt" /opt/homebrew/opt/llvm/bin/opt /usr/local/opt/llvm/bin/opt; do
+  for c in "${LLVM_SYS_231_PREFIX:-}/bin/opt" /opt/homebrew/opt/llvm/bin/opt /usr/local/opt/llvm/bin/opt; do
     [ -n "$c" ] && [ -x "$c" ] && OPT_BIN="$c" && break
   done
 fi

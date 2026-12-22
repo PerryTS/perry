@@ -923,6 +923,9 @@ pub enum Expr {
         args: Vec<Expr>,
         /// The call's source offset (`call.span.lo.0`); ignored by stable hashing.
         byte_offset: u32,
+        /// The callee as V8 prints it, for a not-a-function TypeError
+        /// (`lower::call_site_text`); ignored by stable hashing.
+        callee_text: Option<Box<str>>,
     },
 
     // This expression
@@ -2288,12 +2291,20 @@ pub enum Expr {
     DateToJSON(Box<Expr>),       // date.toJSON() -> string
 
     // Error operations
-    ErrorNew(Option<Box<Expr>>), // new Error() or new Error(message) -> Error object
-    ErrorMessage(Box<Expr>),     // error.message -> string
+    //
+    // ERRLINE1: the last field of every `*ErrorNew*` construct below is the
+    // source byte offset (`span.lo.0`) of the `new` (or call) expression that
+    // builds the error, like `New::byte_offset`. `--debug-symbols` builds mark
+    // that line at the construct site, so the error's `.stack` names the line
+    // the error was created on, as node does. `0` when synthesized. Excluded
+    // from stable-hashing.
+    ErrorNew(Option<Box<Expr>>, u32), // new Error() or new Error(message) -> Error object
+    ErrorMessage(Box<Expr>),          // error.message -> string
     /// new Error(message, { cause })
     ErrorNewWithCause {
         message: Box<Expr>,
         cause: Box<Expr>,
+        byte_offset: u32,
     },
     /// #2836: `new <Error-kind>(message, options)` where `options` is an
     /// arbitrary runtime value (variable, dynamic object, or literal) whose
@@ -2305,15 +2316,16 @@ pub enum Expr {
         kind: u32,
         message: Box<Expr>,
         options: Box<Expr>,
+        byte_offset: u32,
     },
     /// new TypeError(message)
-    TypeErrorNew(Box<Expr>),
+    TypeErrorNew(Box<Expr>, u32),
     /// new RangeError(message)
-    RangeErrorNew(Box<Expr>),
+    RangeErrorNew(Box<Expr>, u32),
     /// new ReferenceError(message)
-    ReferenceErrorNew(Box<Expr>),
+    ReferenceErrorNew(Box<Expr>, u32),
     /// new SyntaxError(message)
-    SyntaxErrorNew(Box<Expr>),
+    SyntaxErrorNew(Box<Expr>, u32),
     /// new AggregateError(errors, message?, options?)
     ///
     /// #2838: `errors` is passed through as a raw runtime value (NOT
@@ -2324,6 +2336,7 @@ pub enum Expr {
         errors: Box<Expr>,
         message: Box<Expr>,
         options: Option<Box<Expr>>,
+        byte_offset: u32,
     },
 
     // URL operations

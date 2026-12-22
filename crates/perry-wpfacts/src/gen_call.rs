@@ -34,7 +34,13 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         // The object-literal IIFE: `(o => { js_object_literal_define(o, …);
         // …; return o })(seed)`. Its defines are the literal's birth.
-        if let (Expr::Closure { params, func_id, .. }, [seed]) = (callee, args) {
+        if let (
+            Expr::Closure {
+                params, func_id, ..
+            },
+            [seed],
+        ) = (callee, args)
+        {
             if crate::decl_units::obj_literal_iife(params) && literal_seed(seed) {
                 // An exported method literal's seed is its shape class,
                 // its constructor storing `undefined` into every field the
@@ -134,7 +140,11 @@ impl<'a> Gen<'a> {
         };
         if let Expr::ExternFuncRef { name, .. } = callee {
             if self.is_runtime_extern(fx.module, name)
-                && (self.m.native_externs.is_empty() || !self.m.native_externs.contains_key(&(String::new(), name.clone())))
+                && (self.m.native_externs.is_empty()
+                    || !self
+                        .m
+                        .native_externs
+                        .contains_key(&(String::new(), name.clone())))
             {
                 let lits: Vec<Option<String>> = args
                     .iter()
@@ -398,7 +408,8 @@ impl<'a> Gen<'a> {
                                 key: Key::Named(a),
                                 call,
                             },
-                        )
+                        );
+                        self.using_disposal(o, property, ret);
                     }
                 }
                 ret
@@ -681,6 +692,7 @@ impl<'a> Gen<'a> {
         let cfx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f,
             this: info.this,
@@ -787,6 +799,7 @@ impl<'a> Gen<'a> {
             is_arrow,
             is_strict,
             captures,
+            func_id,
             ..
         } = e
         else {
@@ -825,7 +838,14 @@ impl<'a> Gen<'a> {
         #[cfg(test)]
         self.m.packet_declarations(body);
         // Rule WEB: the body's webs before its parameters are walked.
-        self.webs_enter(cfx.module, params, body);
+        let resumable = *is_async
+            || *is_generator
+            || self.modules[cfx.module as usize]
+                .1
+                .async_step_closures
+                .contains(func_id)
+            || perry_hir::fn_proto::function_body_returns_generator_object(body);
+        self.webs_enter(cfx.module, params, body, resumable);
         self.params(cfx, params);
         self.step_register(cfx.module, params, body);
         if *is_generator {
@@ -834,12 +854,11 @@ impl<'a> Gen<'a> {
         }
         self.order_ok = true;
         let own = self.own_helper_shape(params, body, *is_async || *is_generator);
-        let scope = self.narrow_enter_body(cfx.module, f, params, body, captures);
+        let scope = self.narrow_enter_body(cfx.module, f, params, body, captures, resumable);
+        let total = self.completion_enter(body);
         self.stmts(cfx, body);
-        if crate::r#gen::narrow::may_complete(body) {
-            // The body's normal completion returns `undefined`.
-            self.m.add_prim(ret, prim::UNDEF);
-        }
+        // The body's normal completion returns `undefined`.
+        self.completion_exit(total, body, ret);
         self.narrow_exit_body(scope);
         self.webs_exit();
         self.own_helper_finish(f, own);
@@ -923,6 +942,11 @@ impl<'a> Gen<'a> {
         args: Vec<NodeId>,
         spread: Vec<NodeId>,
     ) -> NodeId {
+        if let Some((n, offset)) = self.dv_buf_arg.take() {
+            if name == "DataView" && args.first() == Some(&n) && spread.is_empty() {
+                crate::dv_watch::watch(&mut self.m, n, _fx.module, offset);
+            }
+        }
         // `new Array(k)` of an integer literal: the length its birth has,
         // when the runtime backs it densely (`capacity >= k`, every slot a
         // hole: `js_array_constructor_single`). A longer one has length `k`

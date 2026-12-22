@@ -461,7 +461,8 @@ pub use clone_write::{
     serialize_message, serialize_message_with_ports, serialize_nanbox_for_thread,
     validate_message_buffer,
 };
-pub use transfer_list::js_worker_transfer_sequence;
+pub(crate) use transfer_list::structured_clone_transfer_sequence;
+pub use transfer_list::{js_worker_transfer_sequence, worker_data_transfer_sequence};
 
 pub(crate) use crate::thread_hook_slots::fs_thread_codec;
 

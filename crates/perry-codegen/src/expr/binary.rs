@@ -185,7 +185,7 @@ fn lower_guarded_numeric_add(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String>
         };
 
         let fast_idx = ctx.new_block("guarded_add.numeric");
-        let slow_idx = ctx.new_block("guarded_add.dynamic");
+        let slow_idx = ctx.new_cold_block("guarded_add.dynamic");
         let merge_idx = ctx.new_block("guarded_add.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);
@@ -392,7 +392,7 @@ fn lower_guarded_numeric_arith(
         };
 
         let fast_idx = ctx.new_block("guarded_arith.numeric");
-        let slow_idx = ctx.new_block("guarded_arith.dynamic");
+        let slow_idx = ctx.new_cold_block("guarded_arith.dynamic");
         let merge_idx = ctx.new_block("guarded_arith.merge");
         let fast_label = ctx.block_label(fast_idx);
         let slow_label = ctx.block_label(slow_idx);
@@ -504,7 +504,7 @@ pub(super) fn lower_bitwise_i32_left(
         is_num
     };
     let fast_idx = ctx.new_block("bitwise_i32_left.numeric");
-    let slow_idx = ctx.new_block("bitwise_i32_left.dynamic");
+    let slow_idx = ctx.new_cold_block("bitwise_i32_left.dynamic");
     let merge_idx = ctx.new_block("bitwise_i32_left.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);
@@ -1557,6 +1557,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         Expr::Binary {
             op, left, right, ..
         } => {
+            // INTSUM1 R-EXACT-SUM: an exact integer chain past int32 is an
+            // i64 sum, `sitofp` once (exact below 2^53).
+            if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+                if let Some(value) = crate::try_lower!(
+                    ctx,
+                    super::i32_fast_path::exact::try_lower_double(ctx, expr)
+                )? {
+                    return Ok(value);
+                }
+            }
             // A proven-u31 index turns the canonical 32-bit ECS bitset test
             // into one guarded Uint32Array load. Match before the erased
             // receiver makes the ordinary BitAnd arm choose its fully dynamic

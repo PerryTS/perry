@@ -3,7 +3,12 @@
 //! caller owns that write, so this walk never re-enters the by-name store.
 use super::*;
 
-pub(crate) fn set_interceptor(target: f64, key: f64, value: f64, receiver: f64) -> Option<bool> {
+pub(crate) fn set_interceptor(
+    target: f64,
+    mut key: f64,
+    mut value: f64,
+    mut receiver: f64,
+) -> Option<bool> {
     // ChainDesc: an ordinary receiver whose layout proves the key absent asks
     // its [[Prototype]]'s desc once; what it does not settle walks below.
     if target.to_bits() == receiver.to_bits() {
@@ -80,19 +85,32 @@ pub(crate) fn set_interceptor(target: f64, key: f64, value: f64, receiver: f64) 
                         }
                         return None;
                     }
-                    // Ordinary key on a TA in the chain: stop the walk (Perry's
-                    // TA prototype methods are served natively, not as data
-                    // descriptors visible to `own_set_descriptor`) and define
-                    // on the receiver. A native typed owner has a real
-                    // creation-realm chain: consult its own/inherited
-                    // descriptors below before defining on the receiver.
                     None => {
-                        #[cfg(feature = "native-host-objects")]
-                        if !crate::gc::host_active() {
-                            return None;
+                        if current.to_bits() == receiver.to_bits() {
+                            return Some(unsafe {
+                                crate::typedarray_props::typed_array_set_property_by_name(
+                                    cur_addr, &name, value,
+                                )
+                            });
                         }
-                        #[cfg(not(feature = "native-host-objects"))]
-                        return None;
+                        // With a distinct receiver only the descriptor
+                        // belongs to the view. Keep the receiver through
+                        // every subsequent hop, including proxy traps.
+                        if let Some(desc) = own_set_descriptor(current, key) {
+                            return match desc {
+                                OwnSetDescriptor::Data { writable } => (!writable).then_some(false),
+                                OwnSetDescriptor::Accessor { setter_bits } => {
+                                    Some(call_setter_with_receiver(setter_bits, receiver, value))
+                                }
+                            };
+                        }
+                        // Materializing a lazy prototype can collect: the
+                        // next hop reads the operands through their roots.
+                        let scope = crate::gc::RuntimeHandleScope::new();
+                        let rooted = [key, value, receiver].map(|v| scope.root_nanbox_f64(v));
+                        current = crate::typedarray_props::typed_array_prototype_for_set(current)?;
+                        [key, value, receiver] = rooted.each_ref().map(|h| h.get_nanbox_f64());
+                        continue;
                     }
                 }
             }

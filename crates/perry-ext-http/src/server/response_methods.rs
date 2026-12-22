@@ -301,8 +301,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(16 << 20)
             .spawn(|| unsafe {
-                gc::initialize_runtime_fixture();
-                super::super::native_dispatch::js_ext_http_nm_install();
+                crate::test_runtime::initialize();
                 let scope = gc::RuntimeHandleScope::new();
                 let response = scope.root_nanbox_f64(value::js_nanbox_pointer(
                     super::super::response::js_node_http_server_response_standalone_new(

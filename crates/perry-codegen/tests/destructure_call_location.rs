@@ -2,13 +2,14 @@
 //! `null`/`undefined` source throws "Cannot convert undefined or null to
 //! object" via the `requireObjectCoercible` runtime call. The throw must not render the
 //! *stale* last-tracked call location (often in an unrelated module), so the
-//! destructuring path emits `js_set_call_location`.
+//! destructuring path marks its own line before the check.
 //!
 //! The HIR destructuring lowering carries the object-pattern's source byte
 //! offset as a second literal argument to the `requireObjectCoercible` call;
-//! under `--debug-symbols` codegen emits a `js_set_call_location(file, line)`
-//! immediately before `js_require_object_coercible` so the thrown TypeError's
-//! `.stack` points at the destructure.
+//! under `--debug-symbols` codegen drops a line marker for it immediately before
+//! `js_require_object_coercible` (CALLLOC1; it stored the location with
+//! `js_set_call_location` before), so the thrown TypeError's `.stack` points at
+//! the destructure.
 //!
 //! This asserts the codegen contract directly on the emitted LLVM IR: with a
 //! debug-location context installed, the location call precedes the coercibility
@@ -128,17 +129,23 @@ fn destructure_emits_call_location_before_coercible_check() {
     let ir = String::from_utf8(compile_module(&module_with_destructure_coercible(), opts).unwrap())
         .expect("LLVM IR should be UTF-8");
 
-    // Match the CALLS, not the always-present `declare`s in the runtime
-    // preamble (which appear earlier in the IR than any call).
-    let set_loc = ir
-        .find("call void @js_set_call_location")
-        .expect("expected a js_set_call_location call under --debug-symbols:\n");
+    // CALLLOC1: on a target whose `Error` capture walks native frames (every
+    // host this test runs on), nothing is stored per call: the destructure's
+    // line marker precedes the check, so the check's call instruction carries
+    // line 2 in the DWARF line table and `.stack` reads it from the frame.
+    let marker = ir
+        .find("; perrydbg 2 destr.ts")
+        .expect("expected the destructure's line marker under --debug-symbols:\n");
     let coercible = ir
         .find("call double @js_require_object_coercible")
         .expect("expected a js_require_object_coercible call in IR");
     assert!(
-        set_loc < coercible,
-        "js_set_call_location must precede js_require_object_coercible:\n{ir}"
+        marker < coercible,
+        "the line marker must precede js_require_object_coercible:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call void @js_set_call_location"),
+        "no per-call location store where frames are walked:\n{ir}"
     );
 }
 

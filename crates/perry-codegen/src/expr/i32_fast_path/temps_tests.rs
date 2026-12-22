@@ -105,3 +105,66 @@ fn integer_selections_and_their_tests_stay_i32() {
         assert!(l.contains("@llvm.smin.i32(i32 7,"), "{l}\n{ir}");
     }
 }
+
+const LCG: &str = "export function lcg(x: number): number {\n\
+                   return (Math.imul(x, 1103515245) + 12345) >>> 0;\n\
+                   }\n";
+
+/// Every `define` of `name` and its variants (`$sig`, `$spec_*`) in `ir`.
+fn define_of(ir: &str, name: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for l in ir.lines() {
+        if l.starts_with("define") {
+            inside = l.contains(&format!("@perry_fn_tp__{name}("))
+                || l.contains(&format!("@perry_fn_tp__{name}$"));
+        }
+        if inside {
+            out.push_str(l);
+            out.push('\n');
+            if l == "}" {
+                inside = false;
+            }
+        }
+    }
+    assert!(!out.is_empty(), "{name} is defined");
+    out
+}
+
+/// `Math.imul` is an int32 whatever its operands (ECMA-262 21.3.2.19), so its
+/// sum with a literal is an exact integer chain: an `i64` add, not a double
+/// add, feeds the `>>> 0`.
+#[test]
+fn an_imul_sum_is_an_integer_add() {
+    let m = lower(LCG);
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&m, opts).expect("compiles")).expect("UTF-8");
+    let f = &define_of(&ir, "lcg");
+    assert!(
+        f.lines()
+            .any(|l| l.contains("add nsw i64") && l.trim_end().ends_with(", 12345")),
+        "integer add of the imul product:\n{f}"
+    );
+}
+
+/// Negative control: `PERRY_IMUL_EXACT=0` keeps the double sum.
+#[test]
+fn imul_exact_off_switch_keeps_the_double_sum() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_IMUL_EXACT", "0") };
+    let m = lower(LCG);
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&m, opts).expect("compiles")).expect("UTF-8");
+    let f = &define_of(&ir, "lcg");
+    assert!(
+        !f.lines()
+            .any(|l| l.contains("add nsw i64") && l.trim_end().ends_with(", 12345")),
+        "{f}"
+    );
+}

@@ -74,7 +74,7 @@ pub(super) fn selection_bits(
 /// under operators, no call, write or property read. A chain is an operand
 /// like any other leaf, and some consumers lower an operand on more than
 /// one path; a test that runs code must not be one of them.
-fn pure_test(e: &Expr) -> bool {
+pub(super) fn pure_test(e: &Expr) -> bool {
     match e {
         Expr::Integer(_) | Expr::Number(_) | Expr::Bool(_) | Expr::LocalGet(_) => true,
         Expr::Compare { left, right, .. }
@@ -117,6 +117,9 @@ pub(super) fn lower_selection(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<St
             )))
         }
         Expr::MathMin(args) | Expr::MathMax(args) if !args.is_empty() => {
+            // `lower_expr` tests the operands of a selection it lowers; one
+            // nested in an integer chain is lowered here.
+            crate::verify_facts::zero_sign::witness(ctx, e);
             let f = if matches!(e, Expr::MathMin(_)) {
                 "llvm.smin.i32"
             } else {
@@ -164,6 +167,10 @@ pub(crate) fn exact(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         Expr::MathMin(args) | Expr::MathMax(args) if enabled() && !args.is_empty() => {
             args.iter().all(|a| exact(ctx, a))
         }
+        // `Math.imul` returns an int32 Number whatever its operands hold
+        // (ECMA-262 21.3.2.19: ToUint32 of each, the low 32 bits of the
+        // product, then the signed reading); its own lowering converts them.
+        Expr::MathImul(..) if enabled() && imul_exact() => true,
         _ => super::is_known_i32_range(ctx, e),
     }
 }
@@ -192,9 +199,17 @@ pub(crate) fn try_lower_compare(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<
         return Ok(None);
     }
     // Two operands LLVM already compares as integers (`sitofp` of i32 slots
-    // and literals) gain nothing; take only a test with a temporary.
+    // and literals) gain nothing; take only a test with a temporary. Two
+    // i32 slots are the exception: once LLVM proves one of them
+    // non-negative it rewrites that `sitofp` as `uitofp`, and the mixed
+    // pair no longer folds to an i32 compare (a binary search's
+    // `lo < hi` became a 64-bit compare of a sign- and a zero-extension).
+    let slot = |e: &Expr| {
+        matches!(e, Expr::LocalGet(id)
+            if matches!(ctx.local_slot_reps.get(id), Some(crate::expr::SlotRep::I32)))
+    };
     let plain = |e: &Expr| matches!(e, Expr::Integer(_) | Expr::LocalGet(_));
-    if plain(left) && plain(right) {
+    if plain(left) && plain(right) && !(slot_compare() && slot(left) && slot(right)) {
         return Ok(None);
     }
     if !(super::can_lower_expr_as_i32_in_current_region(ctx, left)
@@ -220,3 +235,27 @@ pub(crate) fn try_lower_compare(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<
 #[cfg(test)]
 #[path = "temps_tests.rs"]
 mod tests;
+
+/// `PERRY_I32_SLOT_COMPARE=0`: a compare of two i32-slot locals is left to
+/// LLVM's fold of the two `sitofp` (the lowering before).
+fn slot_compare() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_I32_SLOT_COMPARE").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// `PERRY_IMUL_EXACT=0` keeps a `Math.imul` result off the exact-int32
+/// leaves (its sum with a literal is then computed in doubles).
+fn imul_exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_IMUL_EXACT").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}

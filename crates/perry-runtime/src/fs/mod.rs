@@ -50,8 +50,8 @@ pub mod validate;
 pub use time::js_fs_to_unix_timestamp;
 mod fd_sync_ops;
 pub(crate) use fd_sync_ops::{
-    fchown_sync_inner, fdatasync_sync_inner, fstat_stats_value, fsync_sync_inner,
-    js_fs_fchown_result, js_fs_ftruncate_result, js_fs_truncate_result,
+    fchown_sync_inner, fdatasync_result, fstat_stats_value, fsync_result, js_fs_fchown_result,
+    js_fs_ftruncate_result, js_fs_truncate_result,
 };
 pub use fd_sync_ops::{
     js_fs_fchmod_sync, js_fs_fchown_sync, js_fs_fdatasync_sync, js_fs_fstat_sync,
@@ -231,6 +231,8 @@ mod embedded_fd_tests;
 #[cfg(all(test, unix))]
 #[path = "fd_adopt_tests.rs"]
 mod fd_adopt_tests;
+#[cfg(test)]
+mod fd_sync_error_tests;
 #[cfg(all(test, unix))]
 #[path = "file_mode_tests.rs"]
 mod file_mode_tests;

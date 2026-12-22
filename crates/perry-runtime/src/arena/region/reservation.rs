@@ -297,6 +297,16 @@ pub(crate) fn owned_storage_by(
     })
 }
 
+/// R-EXACT-EDGE: the published space of the region of `owner`'s heap at
+/// `addr`, unless that region is a large extent. The publication word alone
+/// answers: a caller that holds an object start needs neither the base guard
+/// nor the start bits [`owned_storage_by`] hands out.
+#[inline(always)]
+pub(crate) fn owned_small_space_by(addr: usize, owner: usize) -> Option<HeapSpace> {
+    let (_, word) = owned_descriptor_by(addr, owner)?;
+    ((word >> 8) & 15 != 3).then(|| decode_space(word))
+}
+
 pub(crate) fn owned_uniform_generation(base: usize, end: usize) -> Option<HeapGeneration> {
     let (d, word) = owned_descriptor(base)?;
     (end > base && end <= d.end.load(SeqCst)).then(|| generation_for_space(decode_space(word)))

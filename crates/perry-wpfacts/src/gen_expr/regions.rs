@@ -99,6 +99,52 @@ impl<'a> Gen<'a> {
         Some(l)
     }
 
+    /// R-LOOP-EXIT: the `ret_live` of the statements after a break-free
+    /// loop whose test node is `t`, inside `fx`: the loop ends once its
+    /// test can be falsy and the loop itself can be passed (`fx.ret_live`,
+    /// or none: no earlier loop gates it). A control node, as an arm's
+    /// `live` (`Model::arm_live`).
+    pub(crate) fn loop_exit_live(&mut self, fx: &Fx, t: NodeId) -> Option<NodeId> {
+        if !dead_arm_on() {
+            return fx.ret_live;
+        }
+        let from = match fx.ret_live {
+            Some(l) => l,
+            None => self.prim_node(crate::model::prim::TRUE),
+        };
+        let l = self.tmp("loop-exit-live");
+        self.m.arm_live.insert(l);
+        self.m.cons(
+            t,
+            Cons::Guard {
+                test: crate::model::guard::FALSY,
+                from,
+                dst: l,
+            },
+        );
+        Some(l)
+    }
+
+    /// R-LOOP-EXIT: a returned value `n` passes once the `return` can be
+    /// reached past the loops before it (`Fx::ret_live`).
+    pub(crate) fn ret_gate(&mut self, fx: &Fx, n: NodeId) -> NodeId {
+        let Some(l) = fx.ret_live else {
+            return n;
+        };
+        let g = self.tmp("ret-live");
+        self.zs_carrier(g);
+        self.m.nodes[g as usize].set_relay(true);
+        self.m.cons(
+            l,
+            Cons::Guard {
+                test: crate::model::guard::NOT_UNDEF,
+                from: n,
+                dst: g,
+            },
+        );
+        g
+    }
+
     fn presence_read(&mut self, fx: &Fx, n: NodeId) -> NodeId {
         use crate::model::guard::*;
         let Some((t, test)) = fx.guard else {

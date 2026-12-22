@@ -185,7 +185,7 @@ python3 "$HERE/gc_ratchet.py" assemble \
   --tolerances "$HERE/tolerances.json" \
   --perry "$PERRY_BIN" \
   --commit "$(git rev-parse HEAD)" \
-  "${SUITE_ARG[@]}" \
+  ${SUITE_ARG[@]+"${SUITE_ARG[@]}"} \
   --notes "$NOTES" \
   --output "$ARTIFACT"
 

@@ -230,7 +230,7 @@ fn to_spliced_keeps_its_item_buffer_in_the_entry_block() {
 fn local_splice_keeps_its_out_slot_and_item_buffer_in_the_entry_block() {
     assert_entry_block_allocas_only(
         "Expr::ArraySplice",
-        &["js_array_splice"],
+        &["js_array_splice_values"],
         vec![
             Stmt::Expr(Expr::ArraySplice {
                 array_id: ARR,
@@ -257,7 +257,7 @@ fn array_methods_keep_their_buffers_in_the_entry_block() {
         &[
             "js_array_concat_variadic",
             "js_array_unshift_variadic",
-            "js_array_splice",
+            "js_array_splice_values",
         ],
         vec![
             method_call(ARR, "concat", vec![Expr::LocalGet(I)]),

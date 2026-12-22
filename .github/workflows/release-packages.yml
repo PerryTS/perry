@@ -677,7 +677,7 @@ jobs:
         with:
           cache-generation: perry-release-x86_64-apple-darwin
           save-on-workflow-dispatch: true
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
       # Keep the proven partial-failure cache for this exceptionally slow
       # Intel leg. mbx's object bundle is saved only after a successful job.
       - uses: ./.github/actions/perry/Swatinem/rust-cache # v2
@@ -855,10 +855,10 @@ jobs:
       # without it the check has no nm of LLVM 22+ and fails closed.
       - name: Install Rust toolchain
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --component llvm-tools --target ${{ matrix.target }}
-      # The old-sysroot image carries LLVM 22 under /usr/lib/llvm-22.
+      # The old-sysroot image carries LLVM 23 under /usr/lib/llvm-23.
       # Its host-side GTK4 build does not depend on perry-codegen, so avoid
       # installing a second LLVM copy on the noble runner for these two legs.
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
         with:
           static-lld: 'true'
@@ -1000,6 +1000,25 @@ jobs:
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
         run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}
 
+      # Homebrew's LLVM 23 names /opt/homebrew/lib/libz3.dylib in
+      # `llvm-config --system-libs`, so the link records a load command for
+      # it (#16548). perry's build script dead-strips unreferenced dylibs;
+      # this fails the release if a Homebrew dylib still gets through, since
+      # such a binary does not start on a Mac without that package.
+      - name: Verify perry links no Homebrew dylib (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/prod/perry"
+          otool -L "$bin"
+          if otool -L "$bin" | tail -n +2 | grep -E '/opt/homebrew/|/usr/local/(opt|Cellar)/'; then
+            echo "::error::$bin links a Homebrew dylib (above)"
+            exit 1
+          fi
+
       - name: Build runtime libraries
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
         run: |
@@ -1021,7 +1040,9 @@ jobs:
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
-          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
+          # The UI archive bundles the runtime too: only this invocation gives it
+          # the stdlib's build of it (scripts/check_ui_runtime_build.sh).
+          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static -p perry-ui-windows ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if cargo build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
             exit 0
@@ -1103,7 +1124,7 @@ jobs:
       # #6351: only GTK4 needs noble. Build the compiler, runtime, stdlib and
       # extension archives in a Debian 11 container so their ABI floor is
       # glibc 2.31, then let the ordinary host step below add GTK4 to the same
-      # package. apt.llvm.org still publishes LLVM 22 for this sysroot, keeping
+      # package. apt.llvm.org still publishes LLVM 23 for this sysroot, keeping
       # the now-default in-process backend enabled.
       - name: Build Linux GNU core artifacts on glibc 2.31
         if: matrix.old_glibc_image != ''
@@ -1119,7 +1140,7 @@ jobs:
           set -euo pipefail
           docker build \
             --build-arg "OLD_GLIBC_IMAGE=$OLD_GLIBC_IMAGE" \
-            --tag perry-glibc-2.31-llvm22 \
+            --tag perry-glibc-2.31-llvm23 \
             --file scripts/linux-glibc-2.31.Dockerfile \
             .
           # build_linux_*.sh build with mbx, which perry-mbx-cache installed on
@@ -1150,7 +1171,7 @@ jobs:
             --env HOME=/tmp/perry-home \
             --env CARGO_HOME=/tmp/cargo-home \
             --env RUSTUP_HOME=/tmp/rustup-home \
-            --env LLVM_SYS_221_PREFIX=/usr/lib/llvm-22 \
+            --env LLVM_SYS_231_PREFIX=/usr/lib/llvm-23 \
             --env CARGO_TARGET_DIR=/work/target-glibc231 \
             --env GITHUB_TOKEN \
             --env PERRY_RELEASE_WASI \
@@ -1165,7 +1186,7 @@ jobs:
             --env MBX_SCHEDULER=false \
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
-            perry-glibc-2.31-llvm22 \
+            perry-glibc-2.31-llvm23 \
             bash scripts/build_linux_glibc_2_31.sh "$TARGET"
 
           # Keep old-sysroot objects isolated from the noble GTK4 build. Only
@@ -1207,8 +1228,8 @@ jobs:
             --build-arg "ALPINE_IMAGE=$MUSL_IMAGE" \
             --build-arg "GLIBC_IMAGE=$MUSL_GLIBC_IMAGE" \
             --build-arg "WITH_LLD=${PERRY_RELEASE_WASI:-0}" \
-            --tag perry-musl-llvm22 \
-            --file scripts/linux-musl-llvm22.Dockerfile \
+            --tag perry-musl-llvm23 \
+            --file scripts/linux-musl-llvm23.Dockerfile \
             .
           # build_linux_*.sh build with mbx, which perry-mbx-cache installed on
           # the runner (a static musl binary): hand the container that binary.
@@ -1251,7 +1272,7 @@ jobs:
             --env MBX_SCHEDULER=false \
             --volume "$GITHUB_WORKSPACE:/work" \
             --workdir /work \
-            perry-musl-llvm22 \
+            perry-musl-llvm23 \
             bash scripts/build_linux_musl.sh "$TARGET"
 
           # Same boundary as the old-sysroot leg: only the artifacts packaging
@@ -1314,13 +1335,6 @@ jobs:
           # shared runner IP hits the rate limit (403) and the job fails.
           GITHUB_TOKEN: ${{ github.token }}
         run: mbx build --profile prod --target ${{ matrix.target }} -p perry-ui-gtk4
-
-      - name: Build UI library (Windows)
-        if: runner.os == 'Windows'
-        # lto=false: see "Build UI library (macOS)".
-        env:
-          CARGO_PROFILE_PROD_LTO: "false"
-        run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-ui-windows
 
       # Closes #872 / #4823: cross-compile the Android runtime libs (and the
       # perry-ui-android UI backend) on the Windows leg so the WinGet zip
@@ -1471,7 +1485,7 @@ jobs:
           set -euo pipefail
           if [ "$RUNNER_OS" = "Windows" ]; then
             # The analyzer imports LLVM-C.dll.
-            export PATH="$(cygpath -u "$LLVM_SYS_221_PREFIX")/bin:$PATH"
+            export PATH="$(cygpath -u "$LLVM_SYS_231_PREFIX")/bin:$PATH"
           fi
           # mbx makes target/ a symlink into its store: -H follows it.
           dirs=$(find -H target \( -path "*/prod/libperry_runtime.a" -o -path "*/prod/perry_runtime.lib" \) -exec dirname {} \; | sort -u)
@@ -1480,10 +1494,22 @@ jobs:
             exit 1
           fi
           for dir in $dirs; do
+            if [ -f "$dir/perry_stdlib.lib" ]; then
+              # The vendored OpenSSL is compiled by OpenSSL's own MSVC
+              # Configure target, which hardcodes `/Zi` and has no switch to
+              # turn it off; the CodeView records (about 37 MB) point at a PDB
+              # that is not shipped. Drop them with the std bitcode before the
+              # sidecar is computed: it is keyed to the archive's exact bytes,
+              # and perry ignores a sidecar of other bytes.
+              python scripts/strip-archive-members.py --strip-debug "$dir/perry_stdlib.lib"
+            fi
             echo "::group::sidecars $dir"
             time ./scripts/gc_call_effects/sidecars.sh "$dir"
             echo "::endgroup::"
           done
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+          fi
 
       - name: Verify runtime archives are fresh (#4856)
         shell: bash
@@ -1730,7 +1756,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $binary = "target/${{ matrix.target }}/prod/perry.exe"
-          $llvmBin = Join-Path $env:LLVM_SYS_221_PREFIX 'bin'
+          $llvmBin = Join-Path $env:LLVM_SYS_231_PREFIX 'bin'
           $llvmReadObj = Join-Path $llvmBin 'llvm-readobj.exe'
           $llvmRuntime = Join-Path $llvmBin 'LLVM-C.dll'
 
@@ -2068,7 +2094,7 @@ jobs:
           fi
       - name: Install Rust toolchain + cross target
         run: rustup toolchain install nightly-2026-11-15 --profile minimal --target ${{ matrix.target }}
-      - uses: ./.github/actions/setup-llvm22
+      - uses: ./.github/actions/setup-llvm23
 
       - uses: ./.github/actions/perry/Swatinem/rust-cache # v2
         with:
@@ -2205,13 +2231,18 @@ jobs:
             export OPENSSL_SRC_PERL
             echo "OPENSSL_SRC_PERL=$OPENSSL_SRC_PERL"
           fi
-          ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
-          ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
           # UI crate is matrix-driven. perry-ui-android needs the NDK env
           # we wired above; perry-ui-windows builds against the MSVC SDK
-          # already on windows-latest. Both go through plain `cargo build`.
-          # lto=false: see "Build UI library (macOS)" in the build job.
-          CARGO_PROFILE_PROD_LTO=false ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
+          # already on windows-latest.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # One invocation: see scripts/check_ui_runtime_build.sh.
+            cargo build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static -p ${{ matrix.ui_crate }}
+          else
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
+            # lto=false: see "Build UI library (macOS)" in the build job.
+            CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
+          fi
 
       # #4856 — defense in depth behind the cache eviction above: a stale
       # cached runtime archive fails the release here instead of breaking
@@ -2223,9 +2254,15 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RUNNER_OS" = "Windows" ]; then
-            export PATH="$(cygpath -u "$LLVM_SYS_221_PREFIX")/bin:$PATH"
+            export PATH="$(cygpath -u "$LLVM_SYS_231_PREFIX")/bin:$PATH"
           fi
           time ./scripts/gc_call_effects/sidecars.sh "target/${{ matrix.target }}/prod"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # Built under the profile's thin LTO, the UI archive carries bitcode
+            # no native link reads: about 60% of the file.
+            python scripts/strip-archive-members.py "target/${{ matrix.target }}/prod/${{ matrix.ui_lib }}"
+            ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+          fi
 
       - name: Verify runtime archive is fresh (#4856)
         shell: bash
@@ -3080,9 +3117,8 @@ jobs:
           }
 
           # The GC effects sidecar rides in the same package as its runtime
-          # archive. NOTE: the strip above rewrites the archive bytes, so the
-          # SHA-256 in this sidecar names the unstripped archive that was
-          # analyzed (the rows hold: --strip-debug removes no code).
+          # archive. It is keyed to the archives' size and digest, so this job
+          # must package them exactly as the build job wrote them.
           copy_runtime_sidecar() {
             local lib="$1"
             local pkg_dir="$2"

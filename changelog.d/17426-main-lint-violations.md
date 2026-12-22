@@ -1,0 +1,1 @@
+- The `perry/ui` camera frame callback refuses a frame larger than a Uint8Array can hold instead of letting the host write past a truncated buffer, and fills the frame through the scoped byte API. The `clippy`, `warnings` and buffer-layout `lint` gates pass on main again.

@@ -153,7 +153,7 @@ fn two_arrays_join_to_what_both_have() {
 fn an_array_slot_is_encoded_boxed() {
     for r in SAMPLES {
         let want = match r {
-            Rep::F64 => Enc::F64,
+            Rep::F64 | Rep::I64 => Enc::F64,
             Rep::I32 => Enc::I32,
             Rep::Boxed | Rep::Arr(_) => Enc::Boxed,
             Rep::Record(_) => Enc::Record,

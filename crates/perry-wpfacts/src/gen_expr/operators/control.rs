@@ -83,16 +83,24 @@ impl<'a> Gen<'a> {
                 let plan = self.own_guard_plan(condition, crate::r#gen::Region::Expr(then_expr));
                 let (t, then_test, else_test) = self.guard_test(fx, condition);
                 let own = self.own_guard_arm(plan, t);
+                // The two branches are exclusive: the else one starts from
+                // the state before the then one (`narrow_arm_start`), and
+                // after the conditional a write of either counts.
+                let start = self.narrow_written_all();
                 let k = self.narrow_guard(fx, condition, true);
                 // R-B1-CONV: a branch is the conditional's value.
                 self.conv_operand = cw;
                 let a = self.expr_zs(fx, then_expr);
                 self.narrow_pop(k);
                 self.own_guard_done(own);
+                let after_then = self.narrow_written_all();
+                self.narrow_arm_start(&start);
                 let k = self.narrow_guard(fx, condition, false);
                 self.conv_operand = cw;
                 let b = self.expr_zs(fx, else_expr);
                 self.narrow_pop(k);
+                let after_else = self.narrow_written_all();
+                self.narrow_arms_join(&[after_then, after_else]);
                 let out = self.tmp("cond");
                 self.m.cons(
                     t,

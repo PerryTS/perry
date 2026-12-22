@@ -2690,6 +2690,13 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
                 index,
                 value,
             );
+        } else if !crate::value::JSValue::from_bits(index.to_bits()).is_number()
+            && crate::typedarray_props::is_typed_array_owner(raw_addr)
+        {
+            // A non-number can name an inherited setter, including
+            // "undefined" from an out-of-bounds element read.
+            let view = crate::value::js_nanbox_pointer(raw_addr as i64);
+            crate::proxy::js_put_value_set(view, index, value, view, strict);
         }
         return receiver;
     }

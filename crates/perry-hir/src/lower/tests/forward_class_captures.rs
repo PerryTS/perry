@@ -109,6 +109,41 @@ fn local_id(body: &str, name: &str) -> String {
     digits.chars().rev().collect()
 }
 
+/// The locals named `name` that a class declaration initializes, in order:
+/// the local's id and the class template it is initialized with.
+fn class_bindings(body: &str, name: &str) -> Vec<(String, String)> {
+    let marker = format!(",name:\"{name}\"");
+    let init = "init:Some(ClassExprFresh{template:\"";
+    body.match_indices(&marker)
+        .map(|(at, _)| {
+            let rest = &body[at..];
+            let template = &rest[rest.find(init).expect("a class initializes it") + init.len()..];
+            let template = &template[..template.find('"').expect("the template name ends")];
+            (
+                local_id(rest_from_let(body, at), name),
+                template.to_string(),
+            )
+        })
+        .collect()
+}
+
+/// `body` from the `Let{` whose id ends at `at`.
+fn rest_from_let(body: &str, at: usize) -> &str {
+    &body[body[..at].rfind("Let{").expect("a declaration")..]
+}
+
+/// The local id that the arrow function bound to `name` returns.
+fn returned_local(body: &str, name: &str) -> String {
+    let rest = &body[body
+        .find(&format!(",name:\"{name}\""))
+        .unwrap_or_else(|| panic!("`{name}` is declared in the body: {body}"))..];
+    let read = "body:[Return(Some(LocalGet(";
+    rest[rest.find(read).expect("the closure returns a local") + read.len()..]
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect()
+}
+
 /// Every capture list `RegisterClassCaptures` records for `class`.
 fn registered_captures(body: &str, class: &str) -> Vec<String> {
     let marker = format!("RegisterClassCaptures{{class_name:\"{class}\",captures:[");
@@ -501,10 +536,30 @@ fn shadowed_pending_class_resolves_to_the_inner_class_statically() {
         !holder.contains("ClassEnvGet") && registered_captures(&body, "Holder").is_empty(),
         "Holder captures neither pending C: {holder} {body}"
     );
-    assert!(
-        body.contains("PreallocateTdzBoxes([0])") && body.contains("PreallocateTdzBoxes([1])"),
-        "both pending bindings stay boxes the earlier closures read: {body}"
+    // The two bindings, found by what declares them: the inner one is
+    // initialized with the class Holder reads, the outer one is the other.
+    let bindings = class_bindings(&body, "C");
+    let (inner, outer): (Vec<_>, Vec<_>) = bindings
+        .iter()
+        .partition(|(_, template)| template.as_str() == "C$1");
+    let ([(inner, _)], [(outer, _)]) = (&inner[..], &outer[..]) else {
+        panic!("one inner and one outer C are declared: {bindings:?} {body}");
+    };
+    assert_ne!(
+        inner, outer,
+        "the two pending bindings are distinct: {body}"
     );
+    for (closure, binding) in [("innerRead", inner), ("outerRead", outer)] {
+        assert_eq!(
+            &returned_local(&body, closure),
+            binding,
+            "{closure} reads the C of its own block live: {body}"
+        );
+        assert!(
+            body.contains(&format!("PreallocateTdzBoxes([{binding}])")),
+            "the C that {closure} reads stays a box made before it: {body}"
+        );
+    }
 }
 
 #[test]

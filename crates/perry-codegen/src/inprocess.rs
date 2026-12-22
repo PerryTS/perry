@@ -25,8 +25,11 @@ mod constant_relocates;
 mod dead_statepoint_tests;
 mod equivalent_shape_bodies;
 mod function_layout;
+mod inline_frames;
+mod inline_pays;
 mod loop_alignment;
 mod loop_interrupt;
+mod loop_speed;
 mod nanbox_operands;
 mod native_homes;
 mod optimize_emit;
@@ -34,6 +37,7 @@ mod optimize_emit;
 mod parse_ir_text_tests;
 mod root_box;
 pub(crate) mod stack_checks;
+mod tail_calls;
 mod verify_facts_copies;
 use optimize_emit::optimize_and_emit;
 
@@ -50,6 +54,7 @@ use inkwell::targets::{
 use inkwell::values::AsValueRef;
 use inkwell::OptimizationLevel;
 
+#[cfg(test)]
 use crate::linker::STATEPOINT_REWRITE_PASSES;
 
 /// Test seam (#7502): parse `ll_text`, run [`STATEPOINT_REWRITE_PASSES`] for

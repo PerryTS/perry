@@ -370,7 +370,7 @@ def main():
     ap.add_argument("--node", required=True, type=Path)
     ap.add_argument("--build-receipt", required=True, type=Path)
     ap.add_argument("--out", required=True, type=Path)
-    ap.add_argument("--llvm-opt", type=Path, help="LLVM 22 opt for production native-root rewriting")
+    ap.add_argument("--llvm-opt", type=Path, help="LLVM 23 opt for production native-root rewriting")
     args = ap.parse_args()
     repo = Path(__file__).resolve().parents[1]
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
@@ -645,10 +645,10 @@ def main():
         from read_statepoint_rewrite_passes import find_declaration
         passes_source, passes = find_declaration()
         opt = args.llvm_opt or (Path(shutil.which("opt")) if shutil.which("opt") else None)
-        require(opt is not None and opt.is_file(), "native root gate needs LLVM 22 opt; supply --llvm-opt")
+        require(opt is not None and opt.is_file(), "native root gate needs LLVM 23 opt; supply --llvm-opt")
         version = run([str(opt.resolve()), "--version"], env, repo, out / "llvm-opt-version")
         good(version, "LLVM opt version")
-        require(re.search(r"LLVM version 22\.", version.stdout), "root rewrite must use LLVM 22")
+        require(re.search(r"LLVM version 23\.", version.stdout), "root rewrite must use LLVM 23")
         native = out / "native-ir"
         native.mkdir()
         rewrites = []

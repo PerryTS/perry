@@ -1,0 +1,1 @@
+A `WeakSet` is no longer `instanceof Response`, nor a `WeakMap` `instanceof Promise`: the class ids their instances carry no longer equal the ids those two `instanceof` checks compile to. A top-level `class R extends Response` defined before any global read takes its `Response` parent from the class id again.

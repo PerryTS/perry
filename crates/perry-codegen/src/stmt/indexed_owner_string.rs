@@ -92,10 +92,13 @@ pub(super) fn admit(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Storage {
         .block()
         .phi(I32, &[(&short_len, &short_end), (&heap_len, &heap_end)]);
     Storage {
+        owner: bits.clone(),
         raw: bits,
         data,
         len,
         kind: STRING_KIND,
         metadata: String::new(),
+        shared: None,
+        mem: crate::expr::byte_cell::LaneMem::Plain,
     }
 }
