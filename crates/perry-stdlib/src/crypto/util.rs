@@ -784,7 +784,7 @@ pub(super) unsafe fn js_string_bytes(bits: u64) -> Option<Vec<u8>> {
 }
 
 /// `obj[name]`, `undefined` when `obj_bits` is not an object.
-pub(super) unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
+pub(crate) unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
     if (obj_bits >> 48) as u16 != 0x7FFD {
         return JSValue::undefined();
     }

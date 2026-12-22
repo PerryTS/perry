@@ -240,18 +240,21 @@ unsafe fn okp_jwk_object(
 /// `options` names a cipher for a private key.
 pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) -> f64 {
     use crate::crypto::util::{curve25519_pem_from_surrogate, private_pem_for_encoding};
-    let (Some((kind, _)), Some(text)) = (
+    let (Some((kind, asym_type)), Some(text)) = (
         perry_runtime::string::asymmetric_key_meta(key),
         string_from_jsvalue(key.to_bits()),
     ) else {
         throw_type_error("KeyObject.export receiver is not a KeyObject");
     };
-    if object_field_string(options.to_bits(), b"format").as_deref() == Some("der") {
-        return export_der(&text, key, options);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let format = object_field_string(options.get_nanbox_f64().to_bits(), b"format");
+    if format.as_deref() == Some("der") {
+        return export_der(&text, kind, asym_type, &options);
     }
     let mut pem = curve25519_pem_from_surrogate(&text).unwrap_or(text);
     if kind == 2 {
-        pem = private_pem_for_encoding(pem, options.to_bits(), "options");
+        pem = private_pem_for_encoding(pem, options.get_nanbox_f64().to_bits(), "options");
     }
     let ptr = perry_runtime::js_string_from_bytes(pem.as_ptr(), pem.len() as u32);
     f64::from_bits(JSValue::string_ptr(ptr).bits())
@@ -260,22 +263,28 @@ pub(super) unsafe fn js_webcrypto_key_object_export_pem(key: f64, options: f64) 
 /// node's `export({ format: "der", type })`: a Buffer of the key in the
 /// encoding `type` names. A private key takes `pkcs8`, `pkcs1` (RSA) or `sec1`
 /// (EC), a public key `spki` or `pkcs1` (RSA); only `pkcs8` can be encrypted.
-unsafe fn export_der(text: &str, key: f64, options: f64) -> f64 {
+unsafe fn export_der(
+    text: &str,
+    kind: u8,
+    asym_type: u8,
+    options: &perry_runtime::gc::RuntimeHandle<'_>,
+) -> f64 {
     use crate::crypto::ec_sign::{ASYM_EC_P256, ASYM_EC_P384, ASYM_EC_P521};
-    use crate::crypto::util::private_pem_for_encoding;
-    let Some((kind, asym_type)) = perry_runtime::string::asymmetric_key_meta(key) else {
-        throw_type_error("KeyObject.export receiver is not a KeyObject");
-    };
-    let encoding = object_field_string(options.to_bits(), b"type");
-    let encoding = match (kind, encoding.as_deref()) {
+    use crate::crypto::util::{object_field_value, private_pem_for_encoding};
+    let requested = object_field_value(options.get_nanbox_f64().to_bits(), b"type");
+    let requested = f64::from_bits(requested.bits());
+    let name = string_from_jsvalue(requested.to_bits());
+    let encoding = match (kind, name.as_deref()) {
         (2, Some(name @ ("pkcs8" | "pkcs1" | "sec1"))) | (1, Some(name @ ("spki" | "pkcs1"))) => {
             name
         }
-        (_, name) => {
-            let received = name.map_or("undefined".to_string(), |name| format!("'{name}'"));
-            perry_runtime::fs::validate::throw_type_error_with_code(
-                &format!("The property 'options.type' is invalid. Received {received}"),
-                "ERR_INVALID_ARG_VALUE",
+        _ => {
+            let undefined = f64::from_bits(JSValue::undefined().bits());
+            let received = perry_runtime::builtins::js_util_inspect(requested, undefined);
+            perry_runtime::validators::throw_invalid_arg_value(
+                "options.type",
+                "is invalid",
+                &string_from_jsvalue(received.to_bits()).unwrap_or_default(),
             )
         }
     };
@@ -293,7 +302,9 @@ unsafe fn export_der(text: &str, key: f64, options: f64) -> f64 {
         "sec1" if !ec => {
             incompatible("The selected key encoding sec1 can only be used for EC keys.".into())
         }
-        "pkcs1" | "sec1" if object_field_bits(options.to_bits(), b"cipher").is_some() => {
+        "pkcs1" | "sec1"
+            if object_field_string(options.get_nanbox_f64().to_bits(), b"cipher").is_some() =>
+        {
             incompatible(format!(
                 "The selected key encoding {encoding} does not support encryption."
             ))
@@ -304,7 +315,7 @@ unsafe fn export_der(text: &str, key: f64, options: f64) -> f64 {
         throw_dom_exception("DataError", "The key data is invalid");
     };
     if kind == 2 {
-        pem = private_pem_for_encoding(pem, options.to_bits(), "options");
+        pem = private_pem_for_encoding(pem, options.get_nanbox_f64().to_bits(), "options");
     }
     let Ok((_, der)) = pkcs8::der::pem::decode_vec(pem.as_bytes()) else {
         throw_dom_exception("DataError", "The key data is invalid");
