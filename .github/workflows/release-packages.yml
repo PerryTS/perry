@@ -1522,6 +1522,9 @@ jobs:
           fi
           # shellcheck disable=SC2086
           ./scripts/check_runtime_symbols.sh $libs
+          for lib in $(find -H target -path "*/prod/perry_stdlib.lib"); do
+            ./scripts/check_coff_layout_readers.sh "$lib"
+          done
 
       - name: Download the matching WASI runtime
         if: env.PERRY_RELEASE_WASI == '1'
@@ -2272,6 +2275,8 @@ jobs:
           # Windows MSVC emits perry_runtime.lib (no `lib` prefix).
           [ -f "$lib" ] || lib="target/${{ matrix.target }}/prod/perry_runtime.lib"
           ./scripts/check_runtime_symbols.sh "$lib"
+          stdlib="target/${{ matrix.target }}/prod/perry_stdlib.lib"
+          [ ! -f "$stdlib" ] || ./scripts/check_coff_layout_readers.sh "$stdlib"
 
       # --- Package + manifest ----------------------------------------------
       # Manifest schema (per issue #1083):

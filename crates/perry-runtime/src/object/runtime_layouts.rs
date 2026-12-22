@@ -524,6 +524,9 @@ macro_rules! runtime_layout {
             // in every crate that inlines it. So on Windows exactly one object
             // reads the symbol: this reader, which every birth calls. Wrapper
             // crates call it by its C name (perry-ffi `runtime_layouts`).
+            // `black_box`: the address is a link-time constant, which LLVM
+            // would propagate into the callers of a function that returns it,
+            // and ThinLTO copies those into the wrappers' objects.
             #[cfg(target_os = "windows")]
             #[inline(never)]
             #[unsafe(export_name = concat!("perry_layout_reader_", stringify!($name)))]
@@ -531,7 +534,7 @@ macro_rules! runtime_layout {
                 #[cfg(not(any(test, feature = "test-layout-descriptors")))]
                 {
                     // SAFETY: as above.
-                    unsafe { DEFINITION }
+                    std::hint::black_box(unsafe { DEFINITION })
                 }
                 #[cfg(any(test, feature = "test-layout-descriptors"))]
                 {
