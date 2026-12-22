@@ -1053,15 +1053,6 @@ pub(super) fn compile_function(
     } else {
         Vec::new()
     };
-    // A parameter cell allocation can collect. Root the receiver before the
-    // first such allocation so a moving collection rewrites its entry slot.
-    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
-        lf,
-        &f.params,
-        &boxed_vars,
-        &cross_module.scope_map,
-        &locals,
-    );
 
     // Param types feed local_types so type-aware dispatch (e.g. string
     // concat detection on a `: string` parameter) works inside the body.
@@ -1395,6 +1386,15 @@ pub(super) fn compile_function(
             }
         }
     }
+    // A parameter cell allocation can collect, and after a tail call nothing
+    // but these bound slots roots the arguments (`inprocess::tail_calls`).
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        &f.params,
+        &boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
     let shadow_slot_clears_after_stmt = crate::collectors::collect_shadow_slot_clear_points(
         &f.body,
         &shadow_slot_map,
