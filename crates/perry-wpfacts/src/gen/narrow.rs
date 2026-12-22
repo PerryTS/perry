@@ -119,6 +119,19 @@
 //! `Object.getPrototypeOf(x)` there is not `Function.prototype`.
 //! `PERRY_FACTS_TYPEOF_CALL=0` turns it off.
 //!
+//! Rule AND-JOIN: `a && b` false and `a || b` true tell that one of the
+//! two operands had that outcome (ECMA-262 13.13: `a && b` is falsy only
+//! when `a` is, or `a` is truthy and `b` is falsy). A local both operands
+//! narrow by presence then holds a value that passes the left operand's
+//! filters or the right one's: one narrowing whose node takes both filtered
+//! sets (`Presence::Either`, `join_sides`). A falsy local is a filter here
+//! (7.1.2 ToBoolean: no object is falsy, `Presence::Falsy`), so `x && x.f
+//! === true` false leaves `x` its falsy values and the values whose read of
+//! `f` may be anything but `true` (rule G1's `NOT_TRUE`). A local only one
+//! operand speaks of is told nothing.
+//! `PERRY_FACTS_SABOTAGE=andjoin` takes the right operand's side alone
+//! (the negative control).
+//!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
 //!
@@ -1663,6 +1676,61 @@ impl Bound {
 /// A predicate function: one `return <expr>` over its plain parameters.
 pub(crate) type Predicate<'e> = (&'e [perry_hir::Param], &'e Expr);
 
+/// How `implied_w` reads a condition: the switches and negative controls
+/// of its rules.
+#[derive(Clone, Copy)]
+pub(crate) struct Ctl {
+    /// Rule ARG-WRITE on (off: `PERRY_FACTS_SABOTAGE=assertw`).
+    arg_writes: bool,
+    /// `PERRY_FACTS_SABOTAGE=andjoin`: rule AND-JOIN takes the right
+    /// operand's side alone.
+    join_sabotage: bool,
+}
+
+impl Ctl {
+    fn plain() -> Ctl {
+        Ctl {
+            arg_writes: true,
+            join_sabotage: false,
+        }
+    }
+}
+
+/// Rule AND-JOIN: what `a && b` false (`a || b` true) implies of each local
+/// both operands speak of. `l`: what `a` false (true) implies; `r`: what `b`
+/// false (true) implies. The condition has that outcome only when one of
+/// the two operands has it (ECMA-262 13.13), so a local holds a value that
+/// passes every filter of `l` or every filter of `r`: `Presence::Either`.
+/// A local only one side speaks of is told nothing (the other side leaves
+/// it every value), and a clip is not joined.
+fn join_sides(l: Vec<Implied>, r: Vec<Implied>, out: &mut Vec<Implied>) {
+    let of = |v: &[Implied], id: u32| -> Vec<Presence> {
+        v.iter()
+            .filter_map(|f| match f {
+                Implied::Present(i, p) if *i == id => Some(p.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut done: Vec<u32> = Vec::new();
+    for f in &l {
+        let Implied::Present(id, _) = f else {
+            continue;
+        };
+        if done.contains(id) || matches!(*id, THIS_LOCAL | GLOBAL_LOCAL) {
+            continue;
+        }
+        done.push(*id);
+        let (a, b) = (of(&l, *id), of(&r, *id));
+        if !b.is_empty() {
+            out.push(Implied::Present(
+                *id,
+                Presence::Either(std::rc::Rc::new((a, b))),
+            ));
+        }
+    }
+}
+
 /// What a guard's outcome implies of one local.
 #[derive(Clone, Debug)]
 pub(crate) enum Implied {
@@ -1719,6 +1787,14 @@ pub(crate) enum Presence {
     /// (`Cons::ArrayRecordEntry`): only a value the runtime may take the
     /// array arm for.
     ArrayRecord,
+    /// A falsy local (ECMA-262 7.1.2 ToBoolean): only the primitives that
+    /// have a falsy value, no object (`Cons::TypeIs` of `guard::FALSY`'s
+    /// kinds). It is one side of a join (`Either`); alone it narrows
+    /// nothing (`Gen::narrow_facts_apply`).
+    Falsy,
+    /// Rule AND-JOIN (`join_sides`): a value that passes every filter of
+    /// the first list or every filter of the second.
+    Either(std::rc::Rc<(Vec<Presence>, Vec<Presence>)>),
 }
 
 /// What `arrayRecordNeedsIterator(t)` decided `needs` tells of `t`: rule
@@ -1810,7 +1886,7 @@ fn implied<'p>(
     depth: u8,
     out: &mut Vec<Implied>,
 ) {
-    implied_w(c, positive, subst, pred, depth, true, out)
+    implied_w(c, positive, subst, pred, depth, Ctl::plain(), out)
 }
 
 /// `implied`; `arg_writes` off is the negative control of rule ARG-WRITE
@@ -1822,7 +1898,7 @@ fn implied_w<'p>(
     subst: &dyn Fn(u32) -> Option<Bound>,
     pred: &dyn Fn(u32) -> Option<Predicate<'p>>,
     depth: u8,
-    arg_writes: bool,
+    ctl: Ctl,
     out: &mut Vec<Implied>,
 ) {
     use crate::model::range::{CLIP_GE, CLIP_GT, CLIP_LE, CLIP_LT};
@@ -1835,9 +1911,9 @@ fn implied_w<'p>(
             ..
         } if positive => {
             let mut l = Vec::new();
-            implied_w(left, true, subst, pred, depth, arg_writes, &mut l);
+            implied_w(left, true, subst, pred, depth, ctl, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied_w(right, true, subst, pred, depth, arg_writes, out);
+            implied_w(right, true, subst, pred, depth, ctl, out);
         }
         Expr::Logical {
             op: LogicalOp::Or,
@@ -1846,14 +1922,39 @@ fn implied_w<'p>(
             ..
         } if !positive => {
             let mut l = Vec::new();
-            implied_w(left, false, subst, pred, depth, arg_writes, &mut l);
+            implied_w(left, false, subst, pred, depth, ctl, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied_w(right, false, subst, pred, depth, arg_writes, out);
+            implied_w(right, false, subst, pred, depth, ctl, out);
+        }
+        // Rule AND-JOIN: `a && b` false, `a || b` true (the arms above take
+        // the other outcomes): one operand had that outcome (13.13). The
+        // left one's facts are of the values the test saw when the right
+        // one did not run; the right one's are of the values it saw.
+        Expr::Logical {
+            op: LogicalOp::And | LogicalOp::Or,
+            left,
+            right,
+            ..
+        } => {
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            implied_w(left, positive, subst, pred, depth, ctl, &mut l);
+            implied_w(right, positive, subst, pred, depth, ctl, &mut r);
+            match ctl.join_sabotage {
+                // The negative control: the right operand's side alone.
+                true => out.extend(r),
+                false => join_sides(l, r, out),
+            }
         }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,
-        } => implied_w(operand, !positive, subst, pred, depth, arg_writes, out),
+        } => implied_w(operand, !positive, subst, pred, depth, ctl, out),
+        // A falsy local: one side of rule AND-JOIN.
+        Expr::LocalGet(_) if !positive => {
+            if let Some(Bound::Local(id)) = bound_of(c, subst) {
+                out.push(Implied::Present(id, Presence::Falsy));
+            }
+        }
         // A predicate's result is its body's: what the body implies of its
         // parameters, it implies of the arguments that are locals.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } if depth < 2 => {
@@ -1874,19 +1975,11 @@ fn implied_w<'p>(
                     .and_then(|i| actual[i].clone())
             };
             let mut found = Vec::new();
-            implied_w(
-                body,
-                positive,
-                &inner,
-                pred,
-                depth + 1,
-                arg_writes,
-                &mut found,
-            );
+            implied_w(body, positive, &inner, pred, depth + 1, ctl, &mut found);
             // Only a fact of a parameter that the call binds to a local.
             // Rule ARG-WRITE: and of a local that still holds the value
             // the call saw.
-            if arg_writes {
+            if ctl.arg_writes {
                 found.retain(|f| holds_past_args(f, args));
             }
             out.extend(found);
@@ -2527,13 +2620,17 @@ impl<'a> Gen<'a> {
                 .find(|f| f.id == fid)
                 .and_then(predicate_of)
         };
+        let ctl = Ctl {
+            arg_writes: !self.arg_write_sabotage,
+            join_sabotage: self.and_join_sabotage,
+        };
         implied_w(
             cond,
             positive,
             &|l| Some(Bound::Local(l)),
             &pred,
             0,
-            !self.arg_write_sabotage,
+            ctl,
             &mut facts,
         );
         // Rule RP2 / RP2-false through the record's mode local: `use == b`
@@ -2598,6 +2695,9 @@ impl<'a> Gen<'a> {
         let unit_mode = self.m.unit_mode;
         facts.retain(|x| match x {
             Implied::Clip(id, ..) | Implied::Present(id, _) if Some(*id) == skip => false,
+            // A falsy local alone is not narrowed: it is a side of rule
+            // AND-JOIN only.
+            Implied::Present(_, Presence::Falsy) => false,
             Implied::Clip(..) => self.guard_ranges && local_scope,
             Implied::Present(GLOBAL_LOCAL, _) => self.guard_presence && !unit_mode,
             Implied::Present(..) => self.guard_presence && local_scope,
@@ -2712,166 +2812,7 @@ impl<'a> Gen<'a> {
                     self.m.edge(src, start);
                     self.range_rule(op, src, Some(b), start);
                 }
-                // The local's values but the ones the guard excludes: a
-                // filter of the program text, so a summary replays it.
-                Implied::Present(_, Presence::NotNullish) => {
-                    self.m.cons(src, Cons::NotNullish { dst: start })
-                }
-                Implied::Present(_, Presence::NotUndefined) => {
-                    self.m.cons(src, Cons::NotUndefined { dst: start })
-                }
-                Implied::Present(_, Presence::NotNull) => {
-                    self.m.cons(src, Cons::NotNull { dst: start })
-                }
-                Implied::Present(_, Presence::RecordProtocol) => {
-                    self.m.cons(src, Cons::RecordEntry { dst: start })
-                }
-                Implied::Present(_, Presence::ArrayRecord) => {
-                    self.m.cons(src, Cons::ArrayRecordEntry { dst: start })
-                }
-                Implied::Present(_, Presence::TypeIs(mask)) => {
-                    self.m.cons(src, Cons::TypeIs { mask, dst: start })
-                }
-                // Rule TYPEOF-OBJECT: the objects, and the primitives of
-                // the mask (`null` under "object").
-                // Rule TYPEOF-CALL: of the objects, those without [[Call]]
-                // ("object", `null` in the mask) or with it ("function").
-                Implied::Present(_, Presence::ObjectOr(mask)) => {
-                    if typeof_call_on() {
-                        let function = mask & crate::model::prim::NULL == 0;
-                        self.m.cons(
-                            src,
-                            Cons::TypeofObject {
-                                function,
-                                dst: start,
-                            },
-                        );
-                    } else {
-                        self.m.cons(src, Cons::Objects { dst: start });
-                    }
-                    if mask != 0 {
-                        self.m.cons(src, Cons::TypeIs { mask, dst: start });
-                    }
-                }
-                Implied::Present(_, Presence::NotBuffer(shared)) => {
-                    self.m.cons(src, Cons::NotBuffer { shared, dst: start });
-                    // The global's value (`globalThis.ArrayBuffer`, the
-                    // read the right-hand side makes): any value but the
-                    // intrinsic constructor lets every value through.
-                    let name = match shared {
-                        true => "SharedArrayBuffer",
-                        false => "ArrayBuffer",
-                    };
-                    let global = self.expr(fx, &Expr::GlobalGet(0));
-                    let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom(name));
-                    self.m.cons(
-                        global,
-                        Cons::Load {
-                            key,
-                            dst: ctor,
-                            region: self.region(),
-                        },
-                    );
-                    let test = match shared {
-                        true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
-                        false => crate::model::guard::NOT_BUFFER_CTOR,
-                    };
-                    self.m.cons(
-                        ctor,
-                        Cons::Guard {
-                            test,
-                            from: src,
-                            dst: start,
-                        },
-                    );
-                }
-                Implied::Present(_, Presence::NotObjectProto) => {
-                    self.m.cons(src, Cons::NotObjectProto { dst: start });
-                    // The global's value (`globalThis.Object`, the read the
-                    // right-hand side makes): any value but the intrinsic
-                    // constructor lets every value through.
-                    let global = self.expr(fx, &Expr::GlobalGet(0));
-                    let ctor = self.tmp("object-ctor");
-                    let key = Key::Named(self.m.atom("Object"));
-                    self.m.cons(
-                        global,
-                        Cons::Load {
-                            key,
-                            dst: ctor,
-                            region: self.region(),
-                        },
-                    );
-                    self.m.cons(
-                        ctor,
-                        Cons::Guard {
-                            test: crate::model::guard::NOT_OBJECT_CTOR,
-                            from: src,
-                            dst: start,
-                        },
-                    );
-                }
-                Implied::Present(_, Presence::NotInstance(ns)) => {
-                    // The global's value (`globalThis.Error`, the read the
-                    // right-hand side makes): any value but the intrinsic
-                    // constructor lets every value through. `hook`: what
-                    // `GetMethod(Error, @@hasInstance)` may find (13.10.2
-                    // step 2); a program-installed one lets every value
-                    // through as well (`Model::not_instance_drops`).
-                    let global = self.expr(fx, &Expr::GlobalGet(0));
-                    let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom(&format!("{ns:?}")));
-                    self.m.cons(
-                        global,
-                        Cons::Load {
-                            key,
-                            dst: ctor,
-                            region: self.region(),
-                        },
-                    );
-                    let hook = self.tmp("instanceof-hook");
-                    let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
-                    self.m.cons(
-                        ctor,
-                        Cons::Load {
-                            key: hk,
-                            dst: hook,
-                            region: self.region(),
-                        },
-                    );
-                    self.m.cons(
-                        src,
-                        Cons::NotInstance {
-                            ns,
-                            hook,
-                            dst: start,
-                        },
-                    );
-                    let test = match ns {
-                        BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
-                        BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
-                        _ => crate::model::guard::NOT_ERROR_CTOR,
-                    };
-                    self.m.cons(
-                        ctor,
-                        Cons::Guard {
-                            test,
-                            from: src,
-                            dst: start,
-                        },
-                    );
-                }
-                Implied::Present(_, Presence::FieldTruthy(property, test)) => {
-                    let key = Key::Named(self.m.atom(&property));
-                    self.m.cons(
-                        src,
-                        Cons::FieldTruthy {
-                            key,
-                            test,
-                            dst: start,
-                        },
-                    )
-                }
+                Implied::Present(_, presence) => self.presence_cons(fx, src, presence, start),
             }
             let end = self.tmp("guard-end");
             self.zs_carrier(end);
@@ -2917,6 +2858,166 @@ impl<'a> Gen<'a> {
             pushed += 1;
         }
         pushed
+    }
+
+    /// The filter of `presence` from `src` into `dst`: the local's values
+    /// but the ones the guard excludes. A filter of the program text, so a
+    /// summary replays it.
+    fn presence_cons(&mut self, fx: &Fx, src: NodeId, presence: Presence, dst: NodeId) {
+        match presence {
+            // The local's values but the ones the guard excludes: a
+            // filter of the program text, so a summary replays it.
+            Presence::NotNullish => self.m.cons(src, Cons::NotNullish { dst }),
+            Presence::NotUndefined => self.m.cons(src, Cons::NotUndefined { dst }),
+            Presence::NotNull => self.m.cons(src, Cons::NotNull { dst }),
+            Presence::RecordProtocol => self.m.cons(src, Cons::RecordEntry { dst }),
+            Presence::ArrayRecord => self.m.cons(src, Cons::ArrayRecordEntry { dst }),
+            Presence::TypeIs(mask) => self.m.cons(src, Cons::TypeIs { mask, dst }),
+            // Rule TYPEOF-OBJECT: the objects, and the primitives of
+            // the mask (`null` under "object").
+            // Rule TYPEOF-CALL: of the objects, those without [[Call]]
+            // ("object", `null` in the mask) or with it ("function").
+            Presence::ObjectOr(mask) => {
+                if typeof_call_on() {
+                    let function = mask & crate::model::prim::NULL == 0;
+                    self.m.cons(src, Cons::TypeofObject { function, dst });
+                } else {
+                    self.m.cons(src, Cons::Objects { dst });
+                }
+                if mask != 0 {
+                    self.m.cons(src, Cons::TypeIs { mask, dst });
+                }
+            }
+            Presence::NotBuffer(shared) => {
+                self.m.cons(src, Cons::NotBuffer { shared, dst });
+                // The global's value (`globalThis.ArrayBuffer`, the
+                // read the right-hand side makes): any value but the
+                // intrinsic constructor lets every value through.
+                let name = match shared {
+                    true => "SharedArrayBuffer",
+                    false => "ArrayBuffer",
+                };
+                let global = self.expr(fx, &Expr::GlobalGet(0));
+                let ctor = self.tmp("instanceof-ctor");
+                let key = Key::Named(self.m.atom(name));
+                self.m.cons(
+                    global,
+                    Cons::Load {
+                        key,
+                        dst: ctor,
+                        region: self.region(),
+                    },
+                );
+                let test = match shared {
+                    true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
+                    false => crate::model::guard::NOT_BUFFER_CTOR,
+                };
+                self.m.cons(
+                    ctor,
+                    Cons::Guard {
+                        test,
+                        from: src,
+                        dst,
+                    },
+                );
+            }
+            Presence::NotObjectProto => {
+                self.m.cons(src, Cons::NotObjectProto { dst });
+                // The global's value (`globalThis.Object`, the read the
+                // right-hand side makes): any value but the intrinsic
+                // constructor lets every value through.
+                let global = self.expr(fx, &Expr::GlobalGet(0));
+                let ctor = self.tmp("object-ctor");
+                let key = Key::Named(self.m.atom("Object"));
+                self.m.cons(
+                    global,
+                    Cons::Load {
+                        key,
+                        dst: ctor,
+                        region: self.region(),
+                    },
+                );
+                self.m.cons(
+                    ctor,
+                    Cons::Guard {
+                        test: crate::model::guard::NOT_OBJECT_CTOR,
+                        from: src,
+                        dst,
+                    },
+                );
+            }
+            Presence::NotInstance(ns) => {
+                // The global's value (`globalThis.Error`, the read the
+                // right-hand side makes): any value but the intrinsic
+                // constructor lets every value through. `hook`: what
+                // `GetMethod(Error, @@hasInstance)` may find (13.10.2
+                // step 2); a program-installed one lets every value
+                // through as well (`Model::not_instance_drops`).
+                let global = self.expr(fx, &Expr::GlobalGet(0));
+                let ctor = self.tmp("instanceof-ctor");
+                let key = Key::Named(self.m.atom(&format!("{ns:?}")));
+                self.m.cons(
+                    global,
+                    Cons::Load {
+                        key,
+                        dst: ctor,
+                        region: self.region(),
+                    },
+                );
+                let hook = self.tmp("instanceof-hook");
+                let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
+                self.m.cons(
+                    ctor,
+                    Cons::Load {
+                        key: hk,
+                        dst: hook,
+                        region: self.region(),
+                    },
+                );
+                self.m.cons(src, Cons::NotInstance { ns, hook, dst });
+                let test = match ns {
+                    BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
+                    BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
+                    _ => crate::model::guard::NOT_ERROR_CTOR,
+                };
+                self.m.cons(
+                    ctor,
+                    Cons::Guard {
+                        test,
+                        from: src,
+                        dst,
+                    },
+                );
+            }
+            Presence::FieldTruthy(property, test) => {
+                let key = Key::Named(self.m.atom(&property));
+                self.m.cons(src, Cons::FieldTruthy { key, test, dst })
+            }
+
+            Presence::Falsy => {
+                let mask = crate::model::guard::prims(crate::model::guard::FALSY);
+                self.m.cons(src, Cons::TypeIs { mask, dst })
+            }
+            // Rule AND-JOIN: each side's filters in a row (a value passes
+            // the side when it passes each), both sides into `dst`.
+            Presence::Either(sides) => {
+                for side in [&sides.0, &sides.1] {
+                    let mut cur = src;
+                    for (i, p) in side.iter().enumerate() {
+                        let to = match i + 1 == side.len() {
+                            true => dst,
+                            false => {
+                                let t = self.tmp("guard-side");
+                                self.zs_carrier(t);
+                                t
+                            }
+                        };
+                        self.presence_cons(fx, cur, p.clone(), to);
+                        cur = to;
+                    }
+                }
+            }
+        }
     }
 
     /// Rule G3 for clause `i` of `switch (disc)`, `disc` a property read:

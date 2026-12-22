@@ -160,6 +160,7 @@ mod ee_init;
 mod eefacts1;
 mod eefacts2;
 mod eeproto1;
+mod elem_guard;
 mod elem_undef;
 mod element_reads;
 mod element_sites;
