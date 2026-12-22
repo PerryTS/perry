@@ -561,10 +561,7 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         Some(alg) => alg,
         None => return js_bool(false),
     };
-    let pem = match crypto_key_input_to_public_pem(key_value.to_bits()) {
-        Some(pem) => pem,
-        None => return js_bool(false),
-    };
+    let pem = crypto_key_input_to_public_pem(key_value, KeyArg::PUBLIC);
     let public_key = match parse_rsa_public_key_pem(&pem) {
         Some(key) => key,
         None => return js_bool(false),
@@ -598,10 +595,7 @@ unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64
         return js_bool(x509_public_key_matches(handle, key_value));
     }
 
-    let pem = match crypto_key_input_to_private_pem(key_value.to_bits()) {
-        Some(pem) => pem,
-        None => return js_bool(false),
-    };
+    let pem = crypto_key_input_to_private_pem(key_value, KeyArg::PRIVATE);
     let private_key = match parse_rsa_private_key_pem(&pem) {
         Some(key) => key,
         None => return js_bool(false),
@@ -633,13 +627,14 @@ unsafe fn x509_public_key_matches(handle: &X509Handle, private_key: f64) -> bool
     };
     let cert_pem = x509_public_key_pem(&spki_der);
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let private_key = scope.root_nanbox_f64(private_key);
     let cert_value = scope.root_nanbox_f64(nanbox_str(js_string_from_bytes(
         cert_pem.as_ptr(),
         cert_pem.len() as u32,
     )));
-    let from_key = crypto_key_input_to_public_pem(private_key.to_bits());
-    let from_cert = crypto_key_input_to_public_pem(cert_value.get_nanbox_f64().to_bits());
-    matches!((from_key, from_cert), (Some(a), Some(b)) if a == b)
+    let from_key = crypto_key_input_to_public_pem(private_key.get_nanbox_f64(), KeyArg::PUBLIC);
+    let from_cert = crypto_key_input_to_public_pem(cert_value.get_nanbox_f64(), KeyArg::PUBLIC);
+    from_key == from_cert
 }
 
 fn x509_handle_value(handle: Handle) -> f64 {
@@ -884,14 +879,7 @@ unsafe fn x509_required_string_arg(args: &[f64], arg_name: &str) -> String {
         .first()
         .copied()
         .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-    if !JSValue::from_bits(value.to_bits()).is_any_string() {
-        let message = format!(
-            "The \"{}\" argument must be of type string. Received {}",
-            arg_name,
-            perry_runtime::fs::validate::describe_received(value)
-        );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    }
+    perry_runtime::validators::validate_string(value, arg_name);
     string_from_jsvalue(value.to_bits()).unwrap_or_default()
 }
 
@@ -952,14 +940,6 @@ pub(super) fn bigint_to_padded_bytes(n: &RsaBigUint, len: usize) -> Vec<u8> {
 
 pub(super) fn nanbox_ptr<T>(ptr: *mut T) -> f64 {
     perry_runtime::value::js_nanbox_pointer(ptr as i64)
-}
-
-pub(super) fn arg_ptr(arg: f64) -> i64 {
-    // #11430: an SSO short string (`String(7)`, `` `${n}` ``) carries its
-    // characters inline in the NaN-box — masking it yields a garbage address
-    // that `bytes_from_ptr` then dereferences. `js_ffi_arg_ptr` copies it into
-    // a non-GC scratch header and masks every other value as before.
-    perry_runtime::value::js_ffi_arg_ptr(arg)
 }
 
 pub(super) unsafe fn string_value(bytes: &[u8]) -> f64 {

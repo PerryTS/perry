@@ -28,7 +28,7 @@ fn derived_pbkdf2_key_is_cleared_on_drop() {
 
 #[test]
 fn private_key_text_is_cleared_on_drop() {
-    let _: unsafe fn(u64) -> Option<Zeroizing<String>> = crypto_key_input_to_private_pem;
+    let _: unsafe fn(f64, KeyArg) -> Zeroizing<String> = crypto_key_input_to_private_pem;
     let text = secret_utf8(b"-----BEGIN PRIVATE KEY-----".to_vec()).unwrap();
     cleared_on_drop(&text);
     assert!(secret_utf8(vec![0xff, 0xfe]).is_none());

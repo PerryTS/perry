@@ -85,9 +85,7 @@ fn validate_stream_encoding(value: f64) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value);
         let text = crate::value::js_jsvalue_to_string(value.get_nanbox_f64());
-        let text = crate::fs::validate::read_js_string_pub(f64::from_bits(
-            JSValue::string_ptr(text).bits(),
-        ));
+        let text = crate::object::encoding_name(f64::from_bits(JSValue::string_ptr(text).bits()));
         crate::fs::validate::throw_type_error_with_code(
             &format!("Unknown encoding: {text}"),
             "ERR_UNKNOWN_ENCODING",

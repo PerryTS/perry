@@ -538,6 +538,9 @@ pub struct ElisionFacts {
     /// Primitive keys that cannot intercept a typed-array store.
     pub quiet_ta_store_keys: std::collections::BTreeSet<u32>,
     pub numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    /// Rule R-TA-KEY-MISS (wpfacts `ModuleBindings::ta_key_miss`): element
+    /// reads whose key may be `undefined` and then misses, running no code.
+    pub ta_key_miss: std::collections::BTreeSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
     /// has, with bit 0x80 when it may also be `null` or `undefined`

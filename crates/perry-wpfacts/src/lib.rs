@@ -848,11 +848,13 @@ fn generate<'a>(
     g.trip_bound = !cfg.no_trip_bound;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.narrow_else_sabotage = cfg.sabotage.as_deref() == Some("narrowelse");
+    g.loop_step_sabotage = cfg.sabotage.as_deref() == Some("loopstep");
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
     g.bound_web_sabotage = cfg.sabotage.as_deref() == Some("boundweb");
     g.alias_write_sabotage = cfg.sabotage.as_deref() == Some("aliaswrite");
+    g.diff_clip_sabotage = r#gen::narrow::DiffSab::of(cfg.sabotage.as_deref());
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
     g.and_join_sabotage = cfg.sabotage.as_deref() == Some("andjoin");

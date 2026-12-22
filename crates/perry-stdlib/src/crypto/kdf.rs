@@ -59,7 +59,7 @@ unsafe fn pbkdf2_digest_name(digest_ptr: i64) -> String {
     if (digest_ptr as usize) < 0x1000 {
         return String::new();
     }
-    let raw = String::from_utf8_lossy(&bytes_from_ptr(digest_ptr)).to_string();
+    let raw = String::from_utf8_lossy(&name_argument(digest_ptr, "digest")).to_string();
     match raw.to_ascii_lowercase().as_str() {
         // The seven PBKDF2 digests Perry implements, under the spellings node
         // accepts. node's remaining set (sha3-*, shake*, blake2*, ripemd160,
@@ -454,7 +454,7 @@ unsafe fn node_argon2_plan(
 ) -> (argon2::Algorithm, argon2::Params, NodeArgon2Params) {
     use argon2::{Algorithm, AssociatedData, Params, ParamsBuilder};
 
-    let algorithm = String::from_utf8_lossy(&bytes_from_ptr(algorithm_ptr)).to_string();
+    let algorithm = String::from_utf8_lossy(&name_argument(algorithm_ptr, "algorithm")).to_string();
     let algorithm_kind = match algorithm.as_str() {
         "argon2d" => Algorithm::Argon2d,
         "argon2i" => Algorithm::Argon2i,

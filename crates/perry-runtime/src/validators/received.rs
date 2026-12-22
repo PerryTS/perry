@@ -51,6 +51,14 @@ pub(crate) fn describe_received_js(value: f64) -> *mut StringHeader {
         };
         return received_text(&format!("type number ({number})"));
     }
+    // Before the string arm: the text of a KeyObject is its key.
+    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
+        return received_text(if kind == 1 {
+            "an instance of PublicKeyObject"
+        } else {
+            "an instance of PrivateKeyObject"
+        });
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);
     if jv.is_any_string() {
