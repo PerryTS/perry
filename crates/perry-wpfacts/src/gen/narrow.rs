@@ -578,10 +578,7 @@ impl<'a> Gen<'a> {
                 *l == id
                     && !matches!(b, Bound::Char(_))
                     && (self.guard_ranges
-                        || !matches!(
-                            b,
-                            Bound::Op(..) | Bound::Offset { .. } | Bound::Diff { .. }
-                        ))
+                        || !matches!(b, Bound::Op(..) | Bound::Offset { .. } | Bound::Diff { .. }))
             })
             .filter(|_| simple)
             .map(|(_, k, b)| (k, b))

@@ -94,4 +94,3 @@ pub(super) fn promise_combinator(m: &mut Model, call: CallId, name: &str) {
     }
     ret_tok(m, call, p);
 }
-
