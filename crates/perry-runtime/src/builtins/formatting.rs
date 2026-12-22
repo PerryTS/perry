@@ -14,7 +14,6 @@ use super::*;
 
 mod array_buffer;
 mod boxed_primitives;
-mod collection_equality;
 mod errors;
 #[cfg(test)]
 pub(crate) use boxed_primitives::test_boxed_primitive_allocation_count;
@@ -35,10 +34,12 @@ pub(crate) use array_layout::format_view;
 mod circular;
 pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
-mod identity_equality;
-mod prototype_equality;
+mod frame_stack;
+mod settings;
+pub(crate) use settings::{
+    inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
+};
 mod strip_vt;
-mod typed_array_equality;
 mod url_search_params;
 pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
@@ -163,36 +164,6 @@ pub(crate) fn format_bigint_literal(val: f64) -> String {
     }
 }
 
-// Per-thread override for the depth at which nested objects/arrays
-// collapse to `[Object]` / `[Array]`. Defaults to Node's `util.inspect`
-// default of 2. The `%o` format specifier raises this temporarily to
-// Node's object-format depth of 4, while `%O` uses the current inspect
-// options unchanged.
-thread_local! {
-    static INSPECT_DEPTH_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(2) };
-}
-
-pub(crate) fn inspect_depth_limit() -> usize {
-    INSPECT_DEPTH_LIMIT.with(|c| c.get())
-}
-
-/// RAII guard that sets the per-thread inspect depth limit for the
-/// lifetime of the guard and restores the previous value on drop.
-pub(crate) struct InspectDepthLimitGuard(usize);
-
-impl InspectDepthLimitGuard {
-    pub(crate) fn new(limit: usize) -> Self {
-        let prev = INSPECT_DEPTH_LIMIT.with(|c| c.replace(limit));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectDepthLimitGuard {
-    fn drop(&mut self) {
-        INSPECT_DEPTH_LIMIT.with(|c| c.set(self.0));
-    }
-}
-
 /// Format a JS function/closure for `console.log` / `util.inspect`. Returns
 /// `[Function: <name>]` when codegen has registered a name for the
 /// function pointer, otherwise `[Function (anonymous)]` (matching Node's
@@ -211,7 +182,7 @@ fn format_function_for_console(
         return "[Function (anonymous)]".to_string();
     }
     if let Some(class_id) = crate::object::class_value::class_closure_id(closure_ptr as usize) {
-        if inspect_show_hidden() {
+        if inspect_settings().show_hidden {
             return format_function_show_hidden(
                 closure_ptr,
                 value_repr::class_label_for_id(class_id),
@@ -274,7 +245,7 @@ fn format_function_for_console(
         Some(name) => format!("[{kind}: {name}]"),
         None => format!("[{kind} (anonymous)]"),
     };
-    if inspect_show_hidden() {
+    if inspect_settings().show_hidden {
         return format_function_show_hidden(closure_ptr, label, depth);
     }
 
@@ -295,7 +266,7 @@ fn format_function_for_console(
     if let Err(back_edge) = circular::enter(closure_ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_depth_limit() {
+    if depth > inspect_settings().depth {
         return circular::finish("[Function]".to_string());
     }
     let mut parts: Vec<String> = Vec::with_capacity(user_props.len());
@@ -382,7 +353,7 @@ fn function_kind_name(closure_ptr: *const crate::closure::ClosureHeader) -> &'st
 }
 
 /// Node's `reduceToSingleString` for a function base and its property
-/// entries, at breakLength 80.
+/// entries.
 fn function_props_body(base: String, parts: Vec<String>, depth: usize) -> String {
     props_body(base, parts, depth, 1)
 }
@@ -396,7 +367,7 @@ fn props_body(base: String, parts: Vec<String>, depth: usize, brace_len: usize) 
     let start =
         parts.len() + array_layout::indentation_for_depth(depth) + brace_len + base.len() + 10;
     let total = parts.len() + start + parts.iter().map(String::len).sum::<usize>();
-    if total <= 80 && !parts.iter().any(|p| p.contains('\n')) {
+    if total <= inspect_settings().break_length && !parts.iter().any(|p| p.contains('\n')) {
         return format!("{} {{ {} }}", base, parts.join(", "));
     }
     let body = parts
@@ -421,7 +392,7 @@ fn format_function_show_hidden(
     if let Err(back_edge) = circular::enter(addr) {
         return back_edge;
     }
-    if depth > inspect_depth_limit() {
+    if depth > inspect_settings().depth {
         return circular::finish("[Function]".to_string());
     }
     let kind = function_kind_name(closure_ptr);
@@ -563,169 +534,6 @@ fn format_class_for_console(
         ));
     }
     format!("{} {{ {} }}", label, parts.join(", "))
-}
-
-// Per-thread override for the `showHidden` inspect option. Defaults to
-// `false` (Node default): `util.inspect` / `console.log` only show
-// enumerable properties. `console.dir(value, { showHidden: true })`
-// flips this for the duration of the print so non-enumerable props
-// surface in `[bracketed]` form. See #1200.
-thread_local! {
-    static INSPECT_SHOW_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static INSPECT_SHOW_PROXY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-pub(crate) fn inspect_show_hidden() -> bool {
-    INSPECT_SHOW_HIDDEN.with(|c| c.get())
-}
-
-fn inspect_show_proxy() -> bool {
-    INSPECT_SHOW_PROXY.with(|c| c.get())
-}
-
-/// RAII guard for `INSPECT_SHOW_HIDDEN`; restores the previous value on
-/// drop so nested format calls don't leak the override.
-pub(crate) struct InspectShowHiddenGuard(bool);
-
-impl InspectShowHiddenGuard {
-    pub(crate) fn new(show: bool) -> Self {
-        let prev = INSPECT_SHOW_HIDDEN.with(|c| c.replace(show));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectShowHiddenGuard {
-    fn drop(&mut self) {
-        INSPECT_SHOW_HIDDEN.with(|c| c.set(self.0));
-    }
-}
-
-pub(crate) struct InspectShowProxyGuard(bool);
-
-impl InspectShowProxyGuard {
-    pub(crate) fn new(show: bool) -> Self {
-        let prev = INSPECT_SHOW_PROXY.with(|c| c.replace(show));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectShowProxyGuard {
-    fn drop(&mut self) {
-        INSPECT_SHOW_PROXY.with(|c| c.set(self.0));
-    }
-}
-
-// Per-thread override for the `customInspect` inspect option. Defaults to
-// `true` (Node default for `util.inspect` / `console.log`): when an object
-// has a `[util.inspect.custom]` symbol-keyed method, the hook is invoked
-// and its return value replaces the default object body. `console.dir`
-// flips this to `false` so the symbol surfaces as a property listing.
-// See #1201.
-thread_local! {
-    static INSPECT_CUSTOM_INSPECT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-
-pub(crate) fn inspect_custom_inspect_enabled() -> bool {
-    INSPECT_CUSTOM_INSPECT.with(|c| c.get())
-}
-
-pub(crate) struct InspectCustomInspectGuard(bool);
-
-impl InspectCustomInspectGuard {
-    pub(crate) fn new(enabled: bool) -> Self {
-        let prev = INSPECT_CUSTOM_INSPECT.with(|c| c.replace(enabled));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectCustomInspectGuard {
-    fn drop(&mut self) {
-        INSPECT_CUSTOM_INSPECT.with(|c| c.set(self.0));
-    }
-}
-
-thread_local! {
-    static INSPECT_GETTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static INSPECT_SORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static INSPECT_COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
-}
-
-fn inspect_getters_enabled() -> bool {
-    INSPECT_GETTERS.with(|c| c.get())
-}
-
-fn inspect_sorted_enabled() -> bool {
-    INSPECT_SORTED.with(|c| c.get())
-}
-
-fn inspect_compact_enabled() -> bool {
-    INSPECT_COMPACT.with(|c| c.get())
-}
-
-fn deep_equal_skip_prototype_format_enabled() -> bool {
-    DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT.with(|c| c.get())
-}
-
-struct DeepEqualSkipPrototypeFormatGuard(bool);
-
-impl DeepEqualSkipPrototypeFormatGuard {
-    fn new(enabled: bool) -> Self {
-        let prev = DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT.with(|c| c.replace(enabled));
-        Self(prev)
-    }
-}
-
-impl Drop for DeepEqualSkipPrototypeFormatGuard {
-    fn drop(&mut self) {
-        DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT.with(|c| c.set(self.0));
-    }
-}
-
-pub(crate) struct InspectGettersGuard(bool);
-
-impl InspectGettersGuard {
-    pub(crate) fn new(enabled: bool) -> Self {
-        let prev = INSPECT_GETTERS.with(|c| c.replace(enabled));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectGettersGuard {
-    fn drop(&mut self) {
-        INSPECT_GETTERS.with(|c| c.set(self.0));
-    }
-}
-
-pub(crate) struct InspectSortedGuard(bool);
-
-impl InspectSortedGuard {
-    pub(crate) fn new(enabled: bool) -> Self {
-        let prev = INSPECT_SORTED.with(|c| c.replace(enabled));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectSortedGuard {
-    fn drop(&mut self) {
-        INSPECT_SORTED.with(|c| c.set(self.0));
-    }
-}
-
-pub(crate) struct InspectCompactGuard(bool);
-
-impl InspectCompactGuard {
-    pub(crate) fn new(enabled: bool) -> Self {
-        let prev = INSPECT_COMPACT.with(|c| c.replace(enabled));
-        Self(prev)
-    }
-}
-
-impl Drop for InspectCompactGuard {
-    fn drop(&mut self) {
-        INSPECT_COMPACT.with(|c| c.set(self.0));
-    }
 }
 
 /// #2089: a Date's `util.inspect` rendering — ISO string (unquoted) or "Invalid Date". DateCell pointer only (gated by callers).
@@ -982,7 +790,7 @@ unsafe fn format_array_value(
     if let Err(back_edge) = circular::enter(ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_depth_limit() || (json && (*ptr).length > 1_000_000) {
+    if depth > inspect_settings().depth || (json && (*ptr).length > 1_000_000) {
         return circular::finish("[Array]".to_string());
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -996,12 +804,12 @@ unsafe fn format_array_value(
         };
         value_repr::ArrayEntry::new(rendered, numeric)
     });
-    if inspect_show_hidden() {
+    if inspect_settings().show_hidden {
         let length = (*value_repr::rooted_array(&arr)).length as usize;
         parts.push(value_repr::hidden_length_entry(length));
     }
     parts.extend(array_extra_entries(&arr, depth));
-    let body = value_repr::array_body(parts, depth, inspect_compact_enabled());
+    let body = value_repr::array_body(parts, depth, inspect_settings().compact);
     circular::finish(body)
 }
 
@@ -1017,7 +825,7 @@ unsafe fn format_object_value(
     // The object's `[util.inspect.custom]` hook replaces its text, before the
     // back-edge check and the depth cap as in Node. It runs with
     // `customInspect` off, so a hook returning `this` does not recurse (#1201).
-    if inspect_custom_inspect_enabled() {
+    if inspect_settings().custom_inspect {
         if let Some(hook) = inspect_custom_hook(&mut obj_ptr) {
             return run_inspect_custom_hook(hook, None, obj_ptr, depth);
         }
@@ -1025,7 +833,7 @@ unsafe fn format_object_value(
     if let Err(back_edge) = circular::enter(obj_ptr as usize) {
         return back_edge;
     }
-    if depth > inspect_depth_limit() {
+    if depth > inspect_settings().depth {
         return circular::finish("[Object]".to_string());
     }
     circular::finish(format_object_as_json(obj_ptr, depth))
@@ -1080,8 +888,8 @@ fn format_proxy_value(value: f64, depth: usize, json: bool) -> String {
         return "<Revoked Proxy>".to_string();
     }
     let mut target = crate::proxy_hooks::proxy_target(value);
-    if !inspect_show_proxy() {
-        if inspect_custom_inspect_enabled() {
+    if !inspect_settings().show_proxy {
+        if inspect_settings().custom_inspect {
             if let Some(mut obj) = plain_object_ptr(target) {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let proxy = scope.root_nanbox_f64(value);
@@ -1245,8 +1053,11 @@ unsafe fn run_inspect_custom_hook(
     obj_ptr: *const crate::object::ObjectHeader,
     depth: usize,
 ) -> String {
-    let _guard = InspectCustomInspectGuard::new(false);
-    let remaining = inspect_depth_limit().saturating_sub(depth) as f64;
+    let _guard = InspectSettingsGuard::new(InspectSettings {
+        custom_inspect: false,
+        ..inspect_settings()
+    });
+    let remaining = inspect_settings().depth.saturating_sub(depth) as f64;
     // The options allocation can collect: the hook, `this` and the object
     // are read back from roots after it.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1263,6 +1074,7 @@ unsafe fn run_inspect_custom_hook(
     let undef_arg = f64::from_bits(crate::value::TAG_UNDEFINED);
     let obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const u8;
     let this_value = this_value.map(|_| this.get_nanbox_f64());
+    let own_settings = InspectSettingsGuard::for_program_code();
     let ret = match hook {
         InspectCustomHook::Own(_) => crate::closure::js_closure_call3(
             crate::value::js_nanbox_get_pointer(closure.unwrap().get_nanbox_f64()) as *const _,
@@ -1301,6 +1113,7 @@ unsafe fn run_inspect_custom_hook(
             }
         }
     };
+    drop(own_settings);
     let ret_jv = crate::value::JSValue::from_bits(ret.to_bits());
     if ret_jv.is_any_string() {
         return jsvalue_string_content(ret).unwrap_or_default();
@@ -1326,7 +1139,7 @@ fn format_weak_wrapper(
         WeakWrapperKind::WeakRef | WeakWrapperKind::FinalizationRegistry => {
             crate::weakref::weak_wrapper_inspect_label(obj_ptr).map(str::to_string)
         }
-        WeakWrapperKind::WeakMap | WeakWrapperKind::WeakSet if !inspect_show_hidden() => {
+        WeakWrapperKind::WeakMap | WeakWrapperKind::WeakSet if !inspect_settings().show_hidden => {
             crate::weakref::weak_wrapper_inspect_label(obj_ptr).map(str::to_string)
         }
         WeakWrapperKind::WeakMap => {
@@ -1381,7 +1194,7 @@ unsafe fn format_null_proto_namespace(
 /// when it is reached.
 unsafe fn namespace_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> Vec<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let show_hidden = inspect_show_hidden();
+    let show_hidden = inspect_settings().show_hidden;
     let addr = || crate::value::js_nanbox_get_pointer(ns.get_nanbox_f64()) as usize;
     let entry = |is_enumerable: bool, key: &str, value: &str| {
         if is_enumerable {
@@ -1419,7 +1232,7 @@ unsafe fn namespace_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> 
         let line = entry(is_enumerable, &format_inspect_property_key(&name), &value);
         named.push((name, line));
     }
-    if inspect_sorted_enabled() {
+    if inspect_settings().sorted {
         crate::cold_sort::sort_by(&mut named, |(left, _), (right, _)| left.cmp(right));
     }
     let mut parts: Vec<String> = named.into_iter().map(|(_, line)| line).collect();
@@ -1444,7 +1257,7 @@ unsafe fn symbol_entries(owner: &crate::gc::RuntimeHandle<'_>, depth: usize) -> 
             crate::value::js_nanbox_get_pointer(sym) as usize
         };
         let is_enumerable = crate::symbol::symbol_property_is_enumerable(addr(), sym());
-        if !is_enumerable && !inspect_show_hidden() {
+        if !is_enumerable && !inspect_settings().show_hidden {
             continue;
         }
         let value = if let Some((get, set)) =
@@ -1493,7 +1306,7 @@ unsafe fn format_object_as_json(
     if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
         return body;
     }
-    if inspect_custom_inspect_enabled() {
+    if inspect_settings().custom_inspect {
         if let Some(body) = format_abort_object(obj_ptr as *mut crate::object::ObjectHeader) {
             return body;
         }
@@ -1535,11 +1348,7 @@ unsafe fn format_object_as_json(
         None
     };
     let has_class_name = class_name.is_some();
-    let class_name_ref = if deep_equal_skip_prototype_format_enabled() {
-        None
-    } else {
-        class_name.as_deref()
-    };
+    let class_name_ref = class_name.as_deref();
     // Node prefixes a null-prototype object with `[Object: null prototype]`
     // (e.g. `Object.create(null)`), since it has no constructor to name.
     // The object's shape (or recorded prototype) says whether it has one.
@@ -1589,7 +1398,7 @@ unsafe fn format_object_as_json(
     //   - non-enumerable + showHidden → print as `[key]: value` (Node-style)
     //   - non-enumerable + !showHidden → skip
     // See #1200.
-    let show_hidden = inspect_show_hidden();
+    let show_hidden = inspect_settings().show_hidden;
     let descriptors_in_use = crate::object::owner_has_property_descriptors(obj_ptr as usize);
 
     // The named keys to print, with their layout position and enumerability.
@@ -1723,7 +1532,7 @@ unsafe fn format_object_as_json(
         string_parts.push((key_str, rendered));
     }
 
-    if inspect_sorted_enabled() {
+    if inspect_settings().sorted {
         crate::cold_sort::sort_by(&mut string_parts, |(left, _), (right, _)| left.cmp(right));
     }
 
@@ -1784,7 +1593,7 @@ fn layout_object_parts(
     };
     // Node's `util.inspect` switches to multi-line layout when the single-line
     // rendering would exceed `breakLength` (default 80). The threshold is
-    // measured against the body alone — we approximate with 72 here because
+    // measured against the body alone — we approximate with 8 less because
     // outer callers (arrays, nested objects) may prepend indentation that
     // pushes the final width past 80. Empty / short bodies stay on one line
     // so `console.dir({ foo: 1 })` keeps printing `{ foo: 1 }`. Refs #1201.
@@ -1795,7 +1604,8 @@ fn layout_object_parts(
     // indent prefix, producing a left-aligned inner body inside an indented
     // outer body.
     let any_child_multiline = parts.iter().any(|p| p.contains('\n'));
-    if inspect_compact_enabled() && !any_child_multiline && single_line.len() <= 72 {
+    let settings = inspect_settings();
+    if settings.compact && !any_child_multiline && single_line.len() <= settings.break_length - 8 {
         return single_line;
     }
     let indent = "  ";
@@ -1941,7 +1751,7 @@ unsafe fn array_extra_entries(
 /// The named keys [`array_extra_entries`] prints, with their enumerability.
 /// Non-enumerable ones appear only under `showHidden`.
 unsafe fn array_extra_names(arr: *const crate::array::ArrayHeader) -> Vec<(String, bool)> {
-    let show_hidden = inspect_show_hidden();
+    let show_hidden = inspect_settings().show_hidden;
     let mut named = Vec::new();
     let all = crate::array::named_props::array_named_property_names(arr, false);
     if !all.is_empty() {
@@ -1974,9 +1784,11 @@ fn format_accessor_property(
         (false, false) => return "undefined".to_string(),
     };
 
-    if inspect_getters_enabled() && has_getter {
+    if inspect_settings().getters && has_getter {
         if acc.get & crate::value::POINTER_MASK != 0 {
+            let own_settings = InspectSettingsGuard::for_program_code();
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
+            drop(own_settings);
             // Node prints an object result after the label, a primitive inside it.
             let is_object = value.is_pointer()
                 && !value.is_any_string()
@@ -2189,9 +2001,6 @@ mod inspect_property_key_tests;
 
 #[cfg(test)]
 mod internal_key_hiding_tests;
-
-mod deep_equal;
-pub use deep_equal::*;
 
 /// Print an array in the format [element1, element2, ...]
 #[unsafe(no_mangle)]

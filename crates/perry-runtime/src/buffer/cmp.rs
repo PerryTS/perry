@@ -308,10 +308,7 @@ fn sso_needle_bytes(needle: f64, encoding: i32) -> Option<Vec<u8>> {
         return None;
     }
     let owned = unsafe { crate::string::OwnedStringBytes::copy_from_header(str_ptr) };
-    Some(super::from::buffer_string_bytes_for_encoding(
-        owned.as_bytes(),
-        encoding,
-    ))
+    Some(super::from::string_bytes_in_encoding(owned.as_bytes(), encoding).into_owned())
 }
 
 fn buffer_search_needle_with_encoding(
@@ -353,8 +350,8 @@ fn buffer_search_needle_with_encoding(
                 let len = (*str_ptr).byte_len as usize;
                 let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
                 let bytes = std::slice::from_raw_parts(data_ptr, len);
-                let decoded = super::from::buffer_string_bytes_for_encoding(bytes, encoding);
-                Some(decoded)
+                let decoded = super::from::string_bytes_in_encoding(bytes, encoding);
+                Some(decoded.into_owned())
             };
         }
     }
@@ -422,7 +419,7 @@ pub(crate) fn buffer_index_of_in(
                 let len = (*str_ptr).byte_len as usize;
                 let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
                 let bytes = std::slice::from_raw_parts(data_ptr, len);
-                let decoded = super::from::buffer_string_bytes_for_encoding(bytes, encoding);
+                let decoded = super::from::string_bytes_in_encoding(bytes, encoding);
                 return buffer_search(buf, &decoded, start, end, encoding, true, true);
             }
         }

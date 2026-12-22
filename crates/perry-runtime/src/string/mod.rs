@@ -132,7 +132,7 @@ mod pad;
 mod provenance;
 pub(crate) mod short_pair;
 use provenance::combine_string_flags;
-pub(crate) use provenance::{header_proves_utf8, raw_string_metadata};
+pub(crate) use provenance::{header_proves_utf8, is_utf8, raw_string_metadata};
 pub(crate) mod literal_replace;
 #[cfg(test)]
 mod provenance_tests;
@@ -407,6 +407,18 @@ pub fn asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
     (kind != 0).then(|| {
         let asym_type = (flags & KEY_OBJECT_TYPE_MASK) >> KEY_OBJECT_TYPE_SHIFT;
         (kind as u8, asym_type as u8)
+    })
+}
+
+/// What an asymmetric `KeyObject` prints as in an error message. Its string holds
+/// the key itself, which no message may contain.
+pub fn key_object_inspected(value: f64) -> Option<&'static str> {
+    asymmetric_key_meta(value).map(|(kind, _)| {
+        if kind == 1 {
+            "PublicKeyObject [KeyObject] {}"
+        } else {
+            "PrivateKeyObject [KeyObject] {}"
+        }
     })
 }
 

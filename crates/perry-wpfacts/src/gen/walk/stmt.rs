@@ -90,10 +90,21 @@ impl<'a> Gen<'a> {
                     _ => None,
                 };
                 let sabotage = self.alias_write_sabotage;
-                let aliases = narrow::guard_aliases(ss, i, &|v| {
-                    sabotage || scope.is_some_and(|ls| ls.contains(&v))
-                });
+                // Rule R-DIFF-CLIP: and of `x` for a `let v = d - x` there.
+                let run_sabotage = self.diff_clip_sabotage == narrow::DiffSab::Run;
+                let own = |v| sabotage || scope.is_some_and(|ls| ls.contains(&v));
+                let (aliases, diffs) = narrow::guard_aliases(ss, i, &own, run_sabotage);
                 self.guard_aliases = aliases;
+                self.guard_diffs.clear();
+                for (v, d, x, j) in diffs {
+                    let webs = match &ss[j] {
+                        Stmt::Let { init: Some(e), .. } => {
+                            self.webs_read_in(cur.module, e).into_iter().collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    self.guard_diffs.push((v, d, x, webs));
+                }
                 // Rule EXIT-ARM: the arm that does not leave has run by
                 // now; a local it may write holds the test's value or one
                 // of its writes (`exit_arm_begin`).
@@ -112,6 +123,7 @@ impl<'a> Gen<'a> {
                 self.exit_arm_written.clear();
                 self.exit_arm_cells = None;
                 self.guard_aliases.clear();
+                self.guard_diffs.clear();
                 // Rule R-DEAD-REGION (B): a list is entered only at its start
                 // (labels jump to enclosing statements; switch cases and the
                 // try, catch and finally blocks are lists of their own), so
@@ -475,7 +487,16 @@ impl<'a> Gen<'a> {
                 };
                 if let Some((o, list)) = keys_src {
                     if let perry_hir::Expr::LocalGet(obj) = o.as_ref() {
-                        self.for_in_keys_of.insert((fx.module, *id), (*obj, list));
+                        let site = crate::r#gen::webs::Site::expr(o);
+                        let web = self.web_of_use(fx.module, site, *obj);
+                        self.for_in_keys_of.insert(
+                            (fx.module, *id),
+                            crate::r#gen::for_in::KeysOf {
+                                obj: *obj,
+                                web,
+                                list,
+                            },
+                        );
                         if let Some(g) = generic {
                             self.keys_generic.insert((fx.module, *id), g);
                         }

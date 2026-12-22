@@ -14,23 +14,22 @@ pub(crate) fn arm_crypto_create_sign_verify_legacy(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let property = if let Expr::PropertyGet { property, .. } = callee {
         property.as_str()
     } else {
         unreachable!()
     };
-    let alg_box = lower_expr(ctx, &args[0])?;
+    let alg_box = match args.first() {
+        Some(algorithm) => lower_expr(ctx, algorithm)?,
+        None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    };
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
     let fname = if property == "createSign" || property == "Sign" {
         "js_crypto_create_sign"
     } else {
         "js_crypto_create_verify"
     };
-    Ok(blk.call(DOUBLE, fname, &[(I64, &alg_handle)]))
+    Ok(blk.call(DOUBLE, fname, &[(DOUBLE, &alg_box)]))
 }
 
 /// `crypto.createECDH(curve)` — Node-compatible ECDH handle.

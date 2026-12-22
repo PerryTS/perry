@@ -1723,6 +1723,11 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
     Ok(output)
 }
 
+unsafe fn output_encoding(value: Option<f64>) -> Option<EncodingTag> {
+    super::ecdh::ecdh_output_encoding(value.unwrap_or_else(nanbox_undefined))
+        .unwrap_or_else(|error| error.throw())
+}
+
 unsafe fn cipher_step(
     state_ptr: &mut CipherState,
     this_root: &perry_runtime::gc::RuntimeHandle<'_>,
@@ -1785,7 +1790,6 @@ unsafe fn cipher_step(
         // bookkeeping that streaming CBC would need.
         "update" => {
             // Finalized-state rejection handled in the pre-lock guard above.
-            state.updated = true;
             // #3381 — Node's string overload: `update(data, inputEncoding,
             // outputEncoding)`. `inputEncoding` (args[1]) decodes a string
             // `data`; `outputEncoding` (args[2]) makes `update`/`final` return
@@ -1793,24 +1797,9 @@ unsafe fn cipher_step(
             // emits it at `.final()`, so `update` returns an empty value of the
             // matching shape (empty string when an output encoding is given,
             // else an empty Buffer) — `update(x) + final()` stays correct.
-            let out_tag = encoding_tag_from_arg(args.get(2).copied());
-            if args.is_empty() {
-                return match out_tag {
-                    Some(tag) => encode_bytes_with_tag(&[], tag),
-                    None => {
-                        let buf = alloc_buffer_from_slice(&[]);
-                        nanbox_pointer_f64(buf as usize)
-                    }
-                };
-            }
-            // `inputEncoding` applies to a string only, as in Node.
-            let bytes = match js_string_bytes(args[0].to_bits()) {
-                Some(text) => {
-                    let tag = encoding_tag_from_arg(args.get(1).copied());
-                    decode_string_bytes_with_tag(&text, tag.unwrap_or(EncodingTag(0)))
-                }
-                None => bytes_from_ptr(arg_ptr(args[0])),
-            };
+            let bytes = super::hash_handles::update_bytes(args);
+            let out_tag = output_encoding(args.get(2).copied());
+            state.updated = true;
             let Some(output) = update_output(state, &bytes) else {
                 drop(bytes);
                 throw_plain_error(UPDATE_REJECTED_MESSAGE)
@@ -1850,7 +1839,7 @@ unsafe fn cipher_step(
             // #3381 — `final(outputEncoding)`: when an output encoding string
             // is passed, return an encoded JS string (e.g. hex/utf8) instead of
             // a Buffer. With no arg the Buffer-returning shape is preserved.
-            match encoding_tag_from_arg(args.first().copied()) {
+            match output_encoding(args.first().copied()) {
                 Some(tag) => encode_bytes_with_tag(&output, tag),
                 None => {
                     let buf = alloc_buffer_from_slice(&output);
@@ -1879,27 +1868,21 @@ unsafe fn cipher_step(
         // chained `d.setAuthTag(t).update(x).final()` case.
         "setAuthTag" => {
             // After-final rejection handled in the pre-lock guard above.
-            if args.is_empty() {
-                return nanbox_undefined();
-            }
             if state.encrypt || !state.kind.is_aead() {
                 return nanbox_undefined();
             }
-            let ptr = arg_ptr(args[0]);
-            let tag = bytes_from_ptr(ptr);
-            state.auth_tag = Some(tag);
+            let tag = args.first().copied().unwrap_or_else(nanbox_undefined);
+            check_bytes_argument(tag, "buffer");
+            state.auth_tag = Some(argument_bytes(tag));
             this_root.get_nanbox_f64()
         }
         // `.setAAD(buf)` — bind additional authenticated data for GCM.
         "setAAD" => {
             // After-update / after-final rejection handled in the pre-lock
             // guard above.
-            if args.is_empty() {
-                state.aad.clear();
-            } else {
-                let ptr = arg_ptr(args[0]);
-                state.aad = bytes_from_ptr(ptr);
-            }
+            let aad = args.first().copied().unwrap_or_else(nanbox_undefined);
+            check_bytes_argument(aad, "aadbuf");
+            state.aad = argument_bytes(aad);
             this_root.get_nanbox_f64()
         }
         // `.setAutoPadding([autoPadding])` — Node defaults to PKCS#7

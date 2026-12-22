@@ -266,6 +266,9 @@ pub(crate) unsafe fn options_field_value(
 pub(crate) unsafe fn options_string_field(options_value: f64, field: &[u8]) -> Option<String> {
     let val = options_field_value(options_value, field)?;
     let val_bits = val.bits();
+    if crate::string::asymmetric_key_meta(f64::from_bits(val_bits)).is_some() {
+        return None;
+    }
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     if let Some((ptr, len)) =
         crate::string::str_bytes_from_jsvalue(f64::from_bits(val_bits), &mut scratch)

@@ -96,11 +96,19 @@ fn buffer_write_encoding_tag(encoding: f64) -> i32 {
     crate::buffer::js_encoding_tag_from_value(encoding)
 }
 
+/// The text of a rejected encoding.
+pub(crate) fn encoding_name(value: f64) -> String {
+    if let Some(text) = crate::string::key_object_inspected(value) {
+        return text.to_string();
+    }
+    crate::fs::validate::read_js_string_pub(value)
+}
+
 /// Throw `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>` with
 /// the offending encoding name spelled out, matching node's message. `value`
 /// is the rejected encoding argument (a string).
 fn throw_unknown_encoding(value: f64) -> ! {
-    let name = crate::fs::validate::read_js_string_pub(value);
+    let name = encoding_name(value);
     let message = format!("Unknown encoding: {name}");
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_UNKNOWN_ENCODING");
 }
@@ -1260,11 +1268,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let value = args
                 .first()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            let enc = if args.len() >= 4 {
-                crate::buffer::js_encoding_tag_from_value(args.at(3))
-            } else {
-                0
-            };
             // A plain Uint8Array is a typed array: %TypedArray%.prototype.fill
             // (reached through the typed-array hook, so a binary without typed
             // arrays does not link it), not Buffer.prototype.fill.
@@ -1282,11 +1285,30 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     return f64::from_bits(JSValue::pointer(result as *mut u8).bits());
                 }
             }
+            // `fill(string, [offset[, end]], encoding)`: the encoding takes the
+            // place of the arguments left out before it.
+            let is_string = |i: usize| args.get(i).is_some_and(is_buffer_dispatch_string);
+            let encoding = if is_string(0) {
+                [1, 2, 3].into_iter().find(|&i| is_string(i))
+            } else {
+                None
+            };
+            let enc = encoding.map_or(0, |i| {
+                let name = args.at(i);
+                if crate::buffer::js_buffer_is_encoding(name) == 0
+                    && crate::value::js_is_truthy(name) != 0
+                {
+                    throw_unknown_encoding(name);
+                }
+                crate::buffer::js_encoding_tag_from_value(name)
+            });
             // Node skips coercion for an explicitly empty range. With no
             // offset the binding still converts even on a zero-length buffer.
             let supplied = |i: usize| {
-                args.get(i)
-                    .is_some_and(|v| !JSValue::from_bits(v.to_bits()).is_undefined())
+                encoding != Some(i)
+                    && args
+                        .get(i)
+                        .is_some_and(|v| !JSValue::from_bits(v.to_bits()).is_undefined())
             };
             let (start, end) = if supplied(1) {
                 let start = arg_i32(1);

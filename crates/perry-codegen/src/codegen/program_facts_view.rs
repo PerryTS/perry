@@ -538,6 +538,9 @@ pub struct ElisionFacts {
     /// Primitive keys that cannot intercept a typed-array store.
     pub quiet_ta_store_keys: std::collections::BTreeSet<u32>,
     pub numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    /// Rule R-TA-KEY-MISS (wpfacts `ModuleBindings::ta_key_miss`): element
+    /// reads whose key may be `undefined` and then misses, running no code.
+    pub ta_key_miss: std::collections::BTreeSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
     /// has, with bit 0x80 when it may also be `null` or `undefined`
@@ -758,6 +761,11 @@ pub struct ElisionFacts {
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
     pub native_member_calls: std::collections::BTreeSet<u32>,
+    /// The `X.call(..)` / `X.apply(..)` sites of `native_member_calls` whose
+    /// intrinsic is `Function.prototype`'s own `call` / `apply` (wpfacts
+    /// `function_member_calls_of`), not another builtin's member of that
+    /// name (`Reflect.apply`).
+    pub function_member_calls: std::collections::BTreeSet<u32>,
     /// HASOWN6: the source offsets (the `call` read's) of this module's
     /// `X.call(a0, a1, ..)` calls whose receiver is proven to be exactly the
     /// realm's `Object.prototype.hasOwnProperty` and whose `call` is the
@@ -874,6 +882,7 @@ impl ElisionFacts {
             && self.new_classes.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
+            && self.function_member_calls.is_empty()
             && self.has_own_calls.is_empty()
             && self.has_own_methods.is_empty()
             && self.pure_reads.is_empty()

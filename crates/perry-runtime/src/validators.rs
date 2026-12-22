@@ -137,9 +137,15 @@ pub fn throw_invalid_arg_value(name: &str, reason: &str, received: &str) -> ! {
     throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE")
 }
 
+/// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
+/// string that holds its key, and is an object to one.
+fn is_string(value: f64) -> bool {
+    jv(value).is_any_string() && crate::string::asymmetric_key_meta(value).is_none()
+}
+
 /// node `validateString(value, name)`.
 pub fn validate_string(value: f64, name: &str) {
-    if !jv(value).is_any_string() {
+    if !is_string(value) {
         throw_invalid_arg_type(name, "of type string", value);
     }
 }
@@ -244,18 +250,11 @@ pub fn validate_object(value: f64, name: &str) {
 /// True when `value` is a `Buffer`, `TypedArray`, or `DataView` — the
 /// acceptance set of node's `validateBuffer` / `isArrayBufferView`.
 pub fn is_buffer_like(value: f64) -> bool {
-    let bits = value.to_bits() as i64;
-    if crate::buffer::js_buffer_is_buffer(bits) == 1 {
-        return true;
-    }
     let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw < 0x1000 {
-        return false;
+    if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
+        return !crate::buffer::is_any_array_buffer(raw);
     }
-    if crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some() {
-        return true;
-    }
-    crate::buffer::is_registered_buffer(raw) && crate::buffer::is_data_view(raw)
+    raw >= 0x1000 && crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
 }
 
 /// Validate a value that may be a string OR a `Buffer`/`TypedArray`/
@@ -307,7 +306,7 @@ pub unsafe extern "C" fn js_runtime_validate_string_arg(
     name_ptr: *const u8,
     name_len: u32,
 ) {
-    if jv(value).is_any_string() {
+    if is_string(value) {
         return;
     }
     let name = read_arg_name(name_ptr, name_len, "value");

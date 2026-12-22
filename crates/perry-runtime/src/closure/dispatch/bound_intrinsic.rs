@@ -231,10 +231,22 @@ pub(crate) unsafe fn packed_apply_values<const N: usize>(
     value: f64,
     out: &mut [f64; N],
 ) -> Option<usize> {
-    let value = JSValue::from_bits(value.to_bits());
-    if value.is_undefined() || value.is_null() {
+    let bits = value.to_bits();
+    if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {
         return Some(0);
     }
+    let values = packed_apply_slice(value, N)?;
+    // GC_STORE_AUDIT(STACK): caller stack, copied without a safepoint.
+    out[..values.len()].copy_from_slice(values);
+    Some(values.len())
+}
+
+/// The elements of `value` read in place when it is a packed ordinary Array
+/// of at most `max` elements with no hole (its Gets run no code): valid
+/// until the next collection.
+#[inline(always)]
+pub(crate) unsafe fn packed_apply_slice<'a>(value: f64, max: usize) -> Option<&'a [f64]> {
+    let value = JSValue::from_bits(value.to_bits());
     if !value.is_pointer() {
         return None;
     }
@@ -246,19 +258,16 @@ pub(crate) unsafe fn packed_apply_values<const N: usize>(
         return None;
     }
     let count = (*array).length as usize;
-    if count > out.len() {
+    if count > max {
         return None;
     }
     let elements = crate::array::array_elements_ptr(array) as *const u64;
-    for (i, slot) in out.iter_mut().enumerate().take(count) {
-        let bits = *elements.add(i);
-        if bits == crate::value::TAG_HOLE {
+    for i in 0..count {
+        if *elements.add(i) == crate::value::TAG_HOLE {
             return None;
         }
-        // GC_STORE_AUDIT(STACK): caller stack, copied without a safepoint.
-        *slot = f64::from_bits(bits);
     }
-    Some(count)
+    Some(std::slice::from_raw_parts(elements.cast::<f64>(), count))
 }
 
 #[cfg(test)]

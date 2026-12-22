@@ -37,14 +37,24 @@ fn validate_update_data(args: &[f64]) -> f64 {
     data
 }
 
-/// node `validateEncoding`, which `hash.update`/`hmac.update` run on string
+/// The input encoding of string data. As in Node's `update`, anything but the
+/// name of an encoding is UTF-8.
+unsafe fn update_encoding(encoding: f64) -> super::util::EncodingTag {
+    super::util::string_from_jsvalue(encoding.to_bits())
+        .and_then(|name| super::util::encoding_tag_from_name(&name.to_ascii_lowercase()))
+        .unwrap_or(super::util::EncodingTag(0))
+}
+
+/// node `validateEncoding`, which every crypto `update` runs on string
 /// data before touching the state: hex of odd length is rejected (the stream
 /// `write`/`end` path does not run it; there the hex decode just stops early).
 pub(super) unsafe fn validate_update_encoding(data: f64, encoding: f64) {
-    if !JSValue::from_bits(data.to_bits()).is_any_string() || is_undefined(encoding) {
+    if !JSValue::from_bits(data.to_bits()).is_any_string() {
         return;
     }
-    let encoding = arg_string(&[encoding], 0);
+    let Some(encoding) = super::util::string_from_jsvalue(encoding.to_bits()) else {
+        return;
+    };
     if !encoding.eq_ignore_ascii_case("hex") {
         return;
     }
@@ -189,7 +199,6 @@ pub(super) unsafe fn new_hash_state_or_throw(
         "shake128" | "shake-128" => HashState::Shake128(Shake128::default()),
         "shake256" | "shake-256" => HashState::Shake256(Shake256::default()),
         "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
-        "md5" | "rsa-md5" => HashState::Md5(Md5::new()),
         "ripemd160" | "ripemd-160" | "rmd160" | "rsa-ripemd160" => {
             HashState::Ripemd160(ripemd::Ripemd160::new())
         }
@@ -207,8 +216,8 @@ fn throw_plain_error(message: &str) -> ! {
     perry_runtime::exception::throw_core(perry_runtime::error::CoreError::error(msg))
 }
 
-/// Validate and decode the `(data, inputEncoding?)` arguments of
-/// `hash.update` / `hmac.update`. Shared with the chain path (#11516).
+/// Validate and decode the `(data, inputEncoding?)` arguments of a crypto
+/// `update`. Shared with the chain path (#11516).
 /// The consumer must not allocate in the JS heap, call JS, or reach a
 /// safepoint. Only strings have an input encoding; byte views use their
 /// visible span directly, just as Node's native update does.
@@ -218,15 +227,26 @@ pub(super) unsafe fn with_hash_update_bytes<R>(
 ) -> R {
     let data = validate_update_data(args);
     if JSValue::from_bits(data.to_bits()).is_any_string() {
-        let encoding = arg_string(args, 1);
-        let bytes = decode_hash_update_value(data, &encoding);
-        consume(&bytes)
+        let tag = update_encoding(args.get(1).copied().unwrap_or(UNDEFINED));
+        perry_runtime::string::with_string_value_bytes(data, |text| {
+            consume(&perry_runtime::buffer::string_bytes_in_encoding(
+                text, tag.0,
+            ))
+        })
+        .expect("a string has bytes")
     } else {
         perry_runtime::buffer::bytes::no_gc(|scope| {
             let bytes = perry_runtime::buffer::bytes::bytes(data, scope).unwrap_or(&[]);
             consume(bytes)
         })
     }
+}
+
+/// [`with_hash_update_bytes`] as owned bytes, after `validateEncoding`.
+pub(super) unsafe fn update_bytes(args: &[f64]) -> Vec<u8> {
+    let arg = |i: usize| args.get(i).copied().unwrap_or(UNDEFINED);
+    validate_update_encoding(arg(0), arg(1));
+    with_hash_update_bytes(args, <[u8]>::to_vec)
 }
 
 /// `hash.digest(outputEncoding?)` on a taken state. Shared with the chain
@@ -270,7 +290,7 @@ pub(super) unsafe fn new_hmac_state_or_throw(alg_ptr: i64, key_ptr: i64) -> Hmac
     match new_hmac_state(alg_ptr, key_ptr) {
         Some(state) => state,
         None => {
-            let alg_bytes = bytes_from_ptr(alg_ptr);
+            let alg_bytes = super::util::name_argument(alg_ptr, "hmac");
             let alg = String::from_utf8_lossy(&alg_bytes);
             perry_runtime::fs::validate::throw_type_error_with_code(
                 &format!("Invalid digest: {alg}"),

@@ -33,6 +33,7 @@ Exit: 0 when the run matches its snapshots, 1 on divergence, 2 on harness error
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import os
 import platform as host
@@ -43,6 +44,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
@@ -269,15 +271,61 @@ def abnormal(code: int) -> bool:
     return code == 124 or code > 128
 
 
+# The process count to assume when nothing on the host can report the real one.
+FALLBACK_PROCESS_COUNT = 1000
+# Acquired once and never released: the first worker without `ps` says so.
+PS_NOTICE = threading.Lock()
+
+
+def count_without_ps() -> tuple[int, str]:
+    """What RLIMIT_NPROC counts for this user, and its source, without starting a program."""
+    uid = os.getuid()
+    count, source = 0, ""
+    if sys.platform == "darwin":
+        source = "libproc"
+        try:
+            lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+        except OSError:
+            pass
+        else:
+            ruid_only = 5  # PROC_RUID_ONLY in <sys/proc_info.h>
+            # A null buffer asks for the size, which leaves room for new processes.
+            pids = ctypes.create_string_buffer(max(1, lib.proc_listpids(ruid_only, uid, None, 0)))
+            count = lib.proc_listpids(ruid_only, uid, pids, len(pids)) // ctypes.sizeof(ctypes.c_int)
+    elif sys.platform.startswith("linux"):
+        source = "/proc"
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                status = (proc / "status").read_text(encoding="utf-8", errors="replace")
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # It exited during the walk.
+            except PermissionError:
+                count = 0  # A partial count would set the cap below what already runs.
+                break
+            # The limit counts threads by real UID, the first of the four.
+            if int(re.search(r"^Uid:\s+(\d+)", status, re.M).group(1)) == uid:
+                count += int(re.search(r"^Threads:\s+(\d+)", status, re.M).group(1))
+    if count > 0:
+        return count, source
+    return FALLBACK_PROCESS_COUNT, f"a fixed count of {FALLBACK_PROCESS_COUNT}"
+
+
 def process_budget(jobs: int = 1) -> list[str]:
     """A per-test fork cap at the user's current process count + 50 per worker."""
     if WINDOWS:
         return []
     fmt = ["-L", "-o", "lwp="] if sys.platform.startswith("linux") else ["-o", "pid="]
-    listed = subprocess.run(["ps", "-u", str(os.getuid()), *fmt], capture_output=True, text=True)
-    count = len([line for line in listed.stdout.splitlines() if line.strip()])
-    if listed.returncode != 0 or count <= 0:
-        raise HarnessError("cannot measure the current user process count")
+    try:
+        listed = subprocess.run(["ps", "-u", str(os.getuid()), *fmt], capture_output=True, text=True)
+    except (PermissionError, FileNotFoundError) as exc:
+        # A macOS sandbox never starts `ps`, because it is setuid.
+        count, source = count_without_ps()
+        if PS_NOTICE.acquire(blocking=False):
+            print(f"parity: cannot run ps ({exc.strerror}); the fork cap uses {source}", file=sys.stderr)
+    else:
+        count = len([line for line in listed.stdout.splitlines() if line.strip()])
+        if listed.returncode != 0 or count <= 0:
+            raise HarnessError("cannot measure the current user process count")
     # bash, not sh: dash (Ubuntu's /bin/sh) has no `ulimit -u`.
     # The count includes every concurrent case, so headroom scales with workers.
     return ["bash", "-c", f'ulimit -u {count + 50 * max(1, jobs)} || '

@@ -524,7 +524,7 @@ pub fn node_message(error: &rustls::Error) -> String {
             expected,
             presented,
         }) => altname_reason(expected, presented),
-        _ => None,
+        _ => crate::tls::node_cause(error).map(|(_, text)| text.to_string()),
     };
     let text = text.unwrap_or_else(|| error.to_string());
     format!("{}: {text}", node_code(error))
@@ -622,7 +622,9 @@ pub fn node_failure(failure: &str) -> (&str, String) {
 
 /// Node's cause code alone, for `err.code`.
 pub fn node_code(error: &rustls::Error) -> &'static str {
-    crate::tls::node_cause_code(error).unwrap_or_else(|| turnloop_tls::node_error_code(error))
+    crate::tls::node_cause(error)
+        .map(|(code, _)| code)
+        .unwrap_or_else(|| turnloop_tls::node_error_code(error))
 }
 
 /// Construct a pure client codec for an independently owned phase-C transport.

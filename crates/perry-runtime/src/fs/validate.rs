@@ -23,10 +23,10 @@ use crate::closure::ClosureHeader;
 pub(crate) fn is_path_like(value: f64) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_any_string() {
-        return true;
+        return crate::string::asymmetric_key_meta(value).is_none();
     }
     if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return true;
+        return !crate::buffer::is_key_cell(crate::value::addr_class::object_ref_addr(value));
     }
     if jv.is_pointer() {
         let obj = jv.as_pointer::<crate::object::ObjectHeader>();
@@ -111,10 +111,10 @@ pub(crate) unsafe fn validate_file_url_path_object(obj: *const crate::object::Ob
 fn validate_path_like_value(_arg_name: &str, value: f64) -> bool {
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_any_string() {
-        return true;
+        return crate::string::asymmetric_key_meta(value).is_none();
     }
     if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
-        return true;
+        return !crate::buffer::is_key_cell(crate::value::addr_class::object_ref_addr(value));
     }
     if !jv.is_pointer() {
         return false;

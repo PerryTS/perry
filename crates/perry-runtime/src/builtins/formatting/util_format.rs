@@ -201,7 +201,12 @@ unsafe fn object_has_a_user_to_string(val: f64) -> bool {
         return false;
     }
     let closure = addr as *const crate::closure::ClosureHeader;
-    (*closure).code() != crate::object::object_prototype_to_string_thunk as *const u8
+    if (*closure).code() == crate::object::object_prototype_to_string_thunk as *const u8 {
+        return false;
+    }
+    // A primitive wrapper finds its own built-in, such as `String.prototype.toString`.
+    !(crate::object::builtin_proto::is_builtin_method(method)
+        && super::boxed_primitives::boxed_primitive_payload(receiver.get_nanbox_f64()).is_some())
 }
 
 fn inspect_format_arg(val: f64) -> String {
@@ -214,10 +219,16 @@ fn inspect_format_arg(val: f64) -> String {
     }
 }
 
-/// A `console.table` cell: `value` inspected at depth 0, or one level past the
-/// cap when `collapse`, where only its inspect hook or its name shows.
+/// A `console.table` cell: `value` inspected with Node's options for one, at
+/// depth 0, or one level past the cap when `collapse`, where only its inspect
+/// hook or its name shows.
 pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
-    let _depth_guard = InspectDepthLimitGuard::new(0);
+    let _settings = InspectSettingsGuard::new(InspectSettings {
+        depth: 0,
+        max_array_length: Some(3),
+        break_length: InspectSettings::ONE_LINE,
+        ..InspectSettings::DEFAULT
+    });
     if collapse {
         let _run = super::circular::InspectRun::begin(value);
         format_jsvalue(value, 1)
@@ -344,11 +355,18 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
             let jv = JSValue::from_bits(val.to_bits());
             match spec {
                 b's' => {
-                    if util_format_s_inspects(val) {
+                    if jv.is_bigint() {
+                        out.push_str(&format_bigint_literal(val));
+                    } else if jv.is_number() {
+                        out.push_str(&format_util_number(jv.as_number()));
+                    } else if util_format_s_inspects(val) {
                         // Node: `inspect(value, { …opts, depth: 0,
                         // colors: false, compact: 3 })` — note depth 0, so a
                         // nested object collapses to `[Object]` (#9463).
-                        let _depth_guard = InspectDepthLimitGuard::new(0);
+                        let _settings = InspectSettingsGuard::new(InspectSettings {
+                            depth: 0,
+                            ..inspect_settings()
+                        });
                         out.push_str(&format_jsvalue(val, 0));
                     } else {
                         out.push_str(&jsvalue_as_owned_string(val));
@@ -420,9 +438,12 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
                 b'o' => {
                     // Node's `%o` overlays util.inspect options with
                     // showHidden/showProxy and depth: 4.
-                    let _depth_guard = InspectDepthLimitGuard::new(4);
-                    let _hidden_guard = InspectShowHiddenGuard::new(true);
-                    let _proxy_guard = InspectShowProxyGuard::new(true);
+                    let _settings = InspectSettingsGuard::new(InspectSettings {
+                        depth: 4,
+                        show_hidden: true,
+                        show_proxy: true,
+                        ..inspect_settings()
+                    });
                     out.push_str(&inspect_format_arg(val));
                 }
                 b'O' => {
@@ -487,13 +508,16 @@ pub extern "C" fn js_util_format_with_options(
         .unwrap_or(false);
     let compact = unsafe { crate::builtins::console::decode_dir_bool_option(options, "compact") }
         .unwrap_or(true);
-    let _depth_guard = InspectDepthLimitGuard::new(max_depth);
-    let _hidden_guard = InspectShowHiddenGuard::new(show_hidden);
-    let _proxy_guard = InspectShowProxyGuard::new(show_proxy);
-    let _custom_guard = InspectCustomInspectGuard::new(custom_inspect);
-    let _getters_guard = InspectGettersGuard::new(getters);
-    let _sorted_guard = InspectSortedGuard::new(sorted);
-    let _compact_guard = InspectCompactGuard::new(compact);
+    let _settings = InspectSettingsGuard::new(InspectSettings {
+        depth: max_depth,
+        show_hidden,
+        show_proxy,
+        custom_inspect,
+        getters,
+        sorted,
+        compact,
+        ..InspectSettings::DEFAULT
+    });
     js_util_format(arr_ptr)
 }
 
@@ -513,13 +537,16 @@ pub extern "C" fn js_util_inspect(value: f64, options: f64) -> f64 {
     let getters = inspect_bool_option(options, default_options, "getters").unwrap_or(false);
     let sorted = inspect_bool_option(options, default_options, "sorted").unwrap_or(false);
     let compact = inspect_bool_option(options, default_options, "compact").unwrap_or(true);
-    let _depth_guard = InspectDepthLimitGuard::new(max_depth);
-    let _hidden_guard = InspectShowHiddenGuard::new(show_hidden);
-    let _proxy_guard = InspectShowProxyGuard::new(show_proxy);
-    let _custom_guard = InspectCustomInspectGuard::new(custom_inspect);
-    let _getters_guard = InspectGettersGuard::new(getters);
-    let _sorted_guard = InspectSortedGuard::new(sorted);
-    let _compact_guard = InspectCompactGuard::new(compact);
+    let _settings = InspectSettingsGuard::new(InspectSettings {
+        depth: max_depth,
+        show_hidden,
+        show_proxy,
+        custom_inspect,
+        getters,
+        sorted,
+        compact,
+        ..InspectSettings::DEFAULT
+    });
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     let out = if jv.is_any_string() {
         let s = jsvalue_string_content(value).unwrap_or_default();

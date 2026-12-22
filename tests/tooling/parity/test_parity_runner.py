@@ -6,6 +6,7 @@ End-to-end cases run against a temporary repository with stand-in `node` and
 produced by the real compile/run/compare path, not by a mocked judge.
 """
 
+import io
 import json
 import re
 import shlex
@@ -14,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -831,8 +833,8 @@ class CompileBudget(unittest.TestCase):
         self.assertEqual(parity.compile_budget('import net from "node:net";', auto=False), toolchain)
 
 
-@unittest.skipIf(os.name == "nt" or not Path("/bin/dash").exists(), "needs a POSIX host with dash")
 class ProcessBudget(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt" or not Path("/bin/dash").exists(), "needs a POSIX host with dash")
     def test_fork_cap_applies_when_sh_is_dash(self):
         # Ubuntu's /bin/sh is dash, whose ulimit has no -u.
         with tempfile.TemporaryDirectory() as td:
@@ -842,6 +844,88 @@ class ProcessBudget(unittest.TestCase):
                 prefix = parity.process_budget()
                 done = subprocess.run([*prefix, "true"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def budget_without_ps(self, error, **kwargs):
+        real_run, stderr = subprocess.run, io.StringIO()
+
+        def run(cmd, *args, **kw):
+            if cmd[0] == "ps":
+                raise error
+            return real_run(cmd, *args, **kw)
+
+        with mock.patch.object(parity.subprocess, "run", run), \
+                mock.patch.object(parity, "PS_NOTICE", threading.Lock()), \
+                mock.patch("sys.stderr", stderr):
+            prefixes = [parity.process_budget(**kwargs) for _ in range(2)]
+        return prefixes[0], stderr.getvalue()
+
+    @unittest.skipUnless(sys.platform == "darwin" or sys.platform.startswith("linux"),
+                         "no process count without ps")
+    def test_without_ps_the_cap_uses_the_measured_count(self):
+        for error in (PermissionError(1, "Operation not permitted", "ps"),
+                      FileNotFoundError(2, "No such file or directory", "ps")):
+            prefix, notice = self.budget_without_ps(error)
+            self.assertRegex(notice, r"\Aparity: cannot run ps \(.*\); the fork cap uses (libproc|/proc)\n\Z")
+            if os.getuid() == 0:
+                continue  # Linux exempts root from RLIMIT_NPROC, so nothing would stop the bomb.
+            # A fork bomb whose children all stay alive; `run` reaps them.
+            bomb = ("import os, time\nn = 0\ntry:\n"
+                    "    for n in range(2000):\n"
+                    "        if os.fork() == 0:\n            time.sleep(60)\n            os._exit(0)\n"
+                    "except BlockingIOError:\n    print('stopped at', n, flush=True)\n")
+            with tempfile.TemporaryDirectory() as td:
+                out = Path(td) / "out"
+                parity.run([*prefix, sys.executable, "-c", bomb], 30, td, dict(os.environ), out)
+                self.assertRegex(out.read_text(encoding="utf-8"), r"\Astopped at \d+\n\Z")
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_without_any_count_the_cap_is_fixed(self):
+        with mock.patch.object(parity.sys, "platform", "freebsd14"):
+            prefix, notice = self.budget_without_ps(PermissionError(1, "Operation not permitted", "ps"),
+                                                    jobs=4)
+        self.assertIn(f"ulimit -u {parity.FALLBACK_PROCESS_COUNT + 200} ", prefix[2])
+        self.assertIn("a fixed count of", notice)
+
+    def budget_with_proc(self, *statuses):
+        """The budget and notice when /proc lists one process per status text."""
+        with tempfile.TemporaryDirectory() as td:
+            procs = [Path(td) / str(pid) for pid in range(len(statuses))]
+            for proc, status in zip(procs, statuses):
+                write(proc / "status", status)
+            with mock.patch.object(parity.sys, "platform", "linux"), \
+                    mock.patch.object(parity.Path, "glob", return_value=procs):
+                return self.budget_without_ps(FileNotFoundError(2, "No such file or directory", "ps"))
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_proc_counts_threads_by_real_uid(self):
+        uid, other = os.getuid(), os.getuid() + 1
+        prefix, notice = self.budget_with_proc(f"Uid:\t{uid}\t{other}\t{other}\t{other}\nThreads:\t3\n",
+                                               f"Uid:\t{other}\t{uid}\t{uid}\t{uid}\nThreads:\t5\n")
+        self.assertIn(f"ulimit -u {3 + 50} ", prefix[2])
+        self.assertIn("uses /proc", notice)
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_a_source_that_cannot_be_read_falls_back_to_the_fixed_cap(self):
+        fixed = f"ulimit -u {parity.FALLBACK_PROCESS_COUNT + 50} "
+        own = f"Uid:\t{os.getuid()}\t0\t0\t0\nThreads:\t3\n"
+        with mock.patch.object(parity.Path, "read_text", side_effect=[own, PermissionError(13, "denied")] * 2):
+            prefix, notice = self.budget_with_proc(own, own)
+        self.assertIn(fixed, prefix[2])
+        self.assertIn("a fixed count of", notice)
+        with mock.patch.object(parity.sys, "platform", "darwin"), \
+                mock.patch.object(parity.ctypes, "CDLL", side_effect=OSError("image not found")):
+            prefix, notice = self.budget_without_ps(PermissionError(1, "Operation not permitted", "ps"))
+        self.assertIn(fixed, prefix[2])
+        self.assertIn("a fixed count of", notice)
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_any_other_ps_failure_stops_the_run(self):
+        with self.assertRaises(BlockingIOError):
+            self.budget_without_ps(BlockingIOError(35, "Resource temporarily unavailable"))
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="ps: Operation not permitted")
+        with mock.patch.object(parity.subprocess, "run", return_value=failed), \
+                self.assertRaises(parity.HarnessError):
+            parity.process_budget()
 
 
 class ReviewFixes(Repo):

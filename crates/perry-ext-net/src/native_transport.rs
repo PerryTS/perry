@@ -717,16 +717,19 @@ pub fn set_identity_check(owner: f64, callback: f64, host: &str, accepted: bool)
     let callback = scope.root_nanbox(callback);
     let state = scope.root_nanbox(socket::state(owner));
     p::record_set(state.get(), "checkServerIdentity", callback.get());
-    p::record_set(
-        state.get(),
-        "identityHost",
-        crate::payload_events::string(host),
-    );
+    set_identity_host(state.get(), host);
     p::record_set(
         state.get(),
         "identityAccepted",
         f64::from_bits(JsValue::from_bool(accepted).bits()),
     );
+}
+/// The host `checkServerIdentity` is asked about when it is not `servername`.
+pub(crate) fn set_identity_host(state: f64, host: &str) {
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(state);
+    let host = scope.root_nanbox(crate::payload_events::string(host));
+    p::record_set(state.get(), "identityHost", host.get());
 }
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(crate::payload_tls::installed)

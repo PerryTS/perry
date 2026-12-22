@@ -89,6 +89,29 @@ chains all parse). ALPN defaults to `http/1.1` only — programs that want
 HTTP/2 should reach for `node:http2`'s `createSecureServer` (which always
 advertises `[h2, http/1.1]`).
 
+### Server certificates a client accepts
+
+`tls.connect` and `https.request` / `https.get` accept and refuse a server's
+certificate as Node does, and a refusal has Node's `err.code`:
+
+- `ca` replaces the default roots, which are the operating system's. A falsy
+  `ca` (`undefined`, `null`, `""`, `0`) keeps them; `[]` trusts nothing.
+- The chain must end in a self-signed certificate that is trusted. An
+  intermediate alone in `ca` is not enough.
+- Every issuer must be a CA whose key usage, when present, allows signing. A
+  server's own certificate may be a CA too.
+- A certificate that cannot be read, or with an extension that cannot, makes no
+  chain.
+- The host is compared with the DNS names of the certificate, or with its Common
+  Name when it lists none. One `*` may stand for part of the first label, when at
+  least two labels follow it. A `checkServerIdentity` function replaces this
+  comparison, and is called only for a trusted chain.
+- With `rejectUnauthorized: false` the connection opens and
+  `socket.authorizationError` holds the code.
+- TLS options of an `https.Agent` win over the same options of the request.
+
+Not supported: certificates with a P-521 or Ed448 key are never authorized.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test

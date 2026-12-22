@@ -151,8 +151,7 @@ pub(crate) use to_string_primitive::{
     to_primitive_levels_check_marks, to_primitive_levels_unwind_to,
 };
 pub(crate) use to_string_radix::coerce_validate_radix;
-pub use to_string_radix::js_jsvalue_to_string_radix;
-pub(crate) use to_string_radix::reject_nullish_receiver;
+pub use to_string_radix::{js_jsvalue_to_string_radix, js_value_to_string_method_arg};
 
 // ----- Equality, comparison, SameValueZero, dynamic string equality -----
 pub use equality::{

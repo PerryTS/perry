@@ -21,7 +21,7 @@ mod local_mutation;
 mod named_len;
 pub(in crate::stmt) mod nopoll_clone;
 pub(in crate::stmt) use nopoll_clone::note_private_clone;
-pub(crate) use nopoll_clone::NopollPrivate;
+pub(crate) use nopoll_clone::{successors as block_successors, NopollPrivate};
 mod object_array_write;
 mod overflow_exit;
 mod packed_numeric;

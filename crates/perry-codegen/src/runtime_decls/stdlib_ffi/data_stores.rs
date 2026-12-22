@@ -94,8 +94,8 @@ pub(crate) fn declare_data_stores(module: &mut LlModule) {
         &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     // crypto.createSign(alg) / createVerify(alg) -> SignHandle (NaN-boxed).
-    module.declare_function("js_crypto_create_sign", DOUBLE, &[I64]);
-    module.declare_function("js_crypto_create_verify", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_create_sign", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_verify", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_hkdf_sha256", I64, &[I64, I64, I64, DOUBLE]);
     // crypto.hkdfSync(digest, ikm, salt, info, keylen) -> ArrayBuffer.
     module.declare_function("js_crypto_hkdf_sync", I64, &[I64, I64, I64, I64, DOUBLE]);
