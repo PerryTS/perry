@@ -1,7 +1,6 @@
 //! `rejectUnauthorized: false`: the handshake accepts any chain, and the
 //! verifier a rejecting client would run decides `socket.authorized` after it.
 
-use super::certificate_cause::{chain_cause_code, unknown_issuer_code};
 use super::signature_algorithms;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -37,15 +36,15 @@ fn checkable_key(leaf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         .then_some((algorithm, key))
 }
 
-fn verify_possession(
+/// Whether the peer signed the handshake with the leaf's key; `None` when this
+/// build cannot check signatures made with it.
+pub(super) fn proves_possession(
     message: &[u8],
     leaf: &CertificateDer<'_>,
     signed: &DigitallySignedStruct,
-) -> Result<HandshakeSignatureValid, rustls::Error> {
-    let Some((algorithm, key)) = checkable_key(leaf) else {
-        return Ok(HandshakeSignatureValid::assertion());
-    };
-    signature_algorithms()
+) -> Option<bool> {
+    let (algorithm, key) = checkable_key(leaf)?;
+    let proven = signature_algorithms()
         .mapping
         .iter()
         .filter(|(scheme, _)| *scheme == signed.scheme)
@@ -55,11 +54,21 @@ fn verify_possession(
                 && candidate
                     .verify_signature(&key, message, signed.signature())
                     .is_ok()
-        })
-        .then(HandshakeSignatureValid::assertion)
-        .ok_or(rustls::Error::InvalidCertificate(
+        });
+    Some(proven)
+}
+
+fn verify_possession(
+    message: &[u8],
+    leaf: &CertificateDer<'_>,
+    signed: &DigitallySignedStruct,
+) -> Result<HandshakeSignatureValid, rustls::Error> {
+    if proves_possession(message, leaf, signed) == Some(false) {
+        return Err(rustls::Error::InvalidCertificate(
             rustls::CertificateError::BadSignature,
-        ))
+        ));
+    }
+    Ok(HandshakeSignatureValid::assertion())
 }
 
 impl ServerCertVerifier for AcceptAnyChain {
@@ -100,16 +109,16 @@ impl ServerCertVerifier for AcceptAnyChain {
 }
 
 /// What a rejecting client's `verifier` says of the accepted `chain`; `Err` is
-/// Node's `authorizationError`. No verifier means the options leave no usable
-/// root to trust.
+/// Node's `authorizationError`.
 pub(super) fn verdict(
     verifier: Option<&dyn ServerCertVerifier>,
     chain: &[Vec<u8>],
     server_name: &ServerName<'_>,
     now: UnixTime,
 ) -> Result<(), &'static str> {
+    const UNVERIFIED: Result<(), &str> = Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
     let (Some(verifier), Some((leaf, rest))) = (verifier, chain.split_first()) else {
-        return Err(unknown_issuer_code(chain));
+        return UNVERIFIED;
     };
     let intermediates: Vec<_> = rest
         .iter()
@@ -118,13 +127,7 @@ pub(super) fn verdict(
     let leaf = CertificateDer::from(leaf.as_slice());
     match verifier.verify_server_cert(&leaf, &intermediates, server_name, &[], now) {
         Ok(_) if checkable_key(&leaf).is_some() => Ok(()),
-        Ok(_) => Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"),
-        Err(error) => Err(match crate::turnloop_tls::node_code(&error) {
-            code @ ("CERT_HAS_EXPIRED"
-            | "CERT_NOT_YET_VALID"
-            | "CERT_REVOKED"
-            | "ERR_TLS_CERT_ALTNAME_INVALID") => code,
-            _ => chain_cause_code(&error).unwrap_or_else(|| unknown_issuer_code(chain)),
-        }),
+        Ok(_) => UNVERIFIED,
+        Err(error) => Err(crate::turnloop_tls::node_code(&error)),
     }
 }
