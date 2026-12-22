@@ -2,9 +2,10 @@
 
 `perry/tools` marks class methods as tools an external agent can call with
 typed parameters: App Intents on Apple platforms and MCP on every platform.
-The manifests, the runtime dispatch table and the `--mcp-server` mode are
-implemented; the Swift App Intent codegen is not yet available
-([#3888](https://github.com/PerryTS/perry/issues/3888)).
+The manifests, the runtime dispatch table, the `--mcp-server` mode and the
+Swift App Intents source are implemented. An Apple build does not yet compile
+that source into its app on its own, and no tool maps to an Apple
+Intelligence schema ([#3888](https://github.com/PerryTS/perry/issues/3888)).
 
 ```typescript,no-test
 import { tool, param } from "perry/tools";
@@ -193,3 +194,37 @@ per tool with its id, result type, description and a parameter table. Titles,
 descriptions and table cells are written on one line (line breaks become
 spaces), and a description starting with `#` is escaped, so each tool stays
 one section.
+
+## App Intents
+
+`--intents-format swift` writes one Swift source with an `AppIntent` per tool
+(iOS 16, macOS 13). Add it to the app target that links the program, for
+example an Xcode project linking `--output-type staticlib`:
+
+```sh
+perry compile app.ts --output-type staticlib -o libapp.a \
+  --emit-intents Intents.swift --intents-format swift
+```
+
+- `GitTools.runGit` becomes `GitToolsRunGitIntent`. A class or method name
+  that is not ASCII, or two tools with the same intent name, fail the build.
+- The intent's `title` and `description` come from the tool's `apple` object
+  when present and from the top level otherwise; the intent title falls back
+  to the method name.
+- Parameters of type `string`, `number`, `integer` and `boolean` become
+  `String`, `Double`, `Int` and `Bool` parameters, optional when the tool's
+  parameter is not required; any other parameter type fails the build.
+- A `string`, `number`, `integer` or `boolean` result is returned with the
+  same Swift type, a `void` result returns nothing, and any other result is
+  returned as its JSON text. An error the tool throws is thrown as
+  `PerryToolError`, whose `message` is the error's text.
+- `perform()` runs on the main actor and calls `perry_intent_dispatch`, so the
+  program must run on the main thread, as it does in a Perry app. The host
+  calls `perry_module_init` before the first intent runs.
+- A tool's `phrases` become an `AppShortcutsProvider`. Apple requires the
+  app's name in each phrase and accepts only entity or enum parameters there,
+  so a phrase is kept only when its one interpolation is
+  `\(.applicationName)`. More than ten tools with phrases fail the build.
+- `category` and `domain` are not used. Apple Intelligence schemas
+  (`@AppIntent(schema:)`) require schema-specific entity types that a tool's
+  parameters do not provide.

@@ -1165,6 +1165,8 @@ pub(super) fn run_post_collect_preflight(
                 serde_json::to_string_pretty(&schema)? + "\n"
             }
             IntentsFormat::Markdown => tools_markdown(tools),
+            IntentsFormat::Swift => perry_codegen_swiftui::emit_app_intents(tools)
+                .map_err(|e| anyhow::anyhow!("--intents-format swift: {e}"))?,
         };
         std::fs::write(path, text)
             .map_err(|e| anyhow::anyhow!("--emit-intents: cannot write {}: {e}", path.display()))?;

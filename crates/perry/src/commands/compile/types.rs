@@ -23,6 +23,8 @@ pub enum IntentsFormat {
     Markdown,
     /// An MCP `tools/list` result with a JSON Schema per tool.
     Mcp,
+    /// A Swift App Intents source calling `perry_intent_dispatch`.
+    Swift,
 }
 
 /// JavaScript host compatibility surface exposed to compiled code.
