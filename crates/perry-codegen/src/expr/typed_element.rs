@@ -3198,7 +3198,7 @@ pub(crate) fn try_lower_read_iom(
         } else {
             kind
         };
-        let lane = emit_int_lane(ctx.block(), &ptr, lane_kind, I64);
+        let lane = emit_int_lane(ctx.block(), &ptr, lane_kind, I64, LaneMem::Plain);
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;
