@@ -119,6 +119,9 @@ mod fn_metadata;
 pub(crate) mod fn_metadata_owner;
 mod retained_source;
 pub(crate) use fn_metadata_owner::function_registries_census;
+mod deep_equal;
+pub use deep_equal::js_util_is_deep_strict_equal;
+pub(crate) use deep_equal::{deep_equal, Mode as DeepEqualMode};
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
@@ -181,8 +184,7 @@ pub use fn_metadata_owner::js_register_function_metadata;
 pub use formatting::{
     js_array_print, js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new,
     js_boxed_string_new, js_boxed_symbol_new, js_util_format, js_util_format_with_options,
-    js_util_inspect, js_util_is_deep_strict_equal, js_util_is_deep_strict_equal_skip_prototype,
-    js_util_strip_vt_control_characters,
+    js_util_inspect, js_util_strip_vt_control_characters,
 };
 
 #[cfg(test)]

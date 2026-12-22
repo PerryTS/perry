@@ -273,11 +273,10 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
         if !JSValue::from_bits(properties.to_bits()).is_undefined()
             && crate::value::js_is_truthy(is_array) == 0
         {
-            let message = format!(
-                "The \"properties\" argument must be an instance of Array. Received {}",
-                crate::fs::validate::describe_received(properties)
+            crate::fs::validate::throw_received_type_error(
+                "The \"properties\" argument must be an instance of Array. Received ",
+                properties,
             );
-            crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
         }
         let jsval = JSValue::from_bits(value.to_bits());
         if !jsval.is_pointer() {

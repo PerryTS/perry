@@ -12,7 +12,8 @@
 //! - a **length guard** `i < a.length` that is true for the code being
 //!   walked (`gen/narrow.rs`: a `for` test, an `if`, a `while`, `&&`, `?:`,
 //!   an early exit), with `i` not written since it was tested
-//!   (`Narrow::written`), and
+//!   (`Narrow::written`) and read in the web the test read (rule WEB: a
+//!   def of another web marks no narrowing, `in_bounds_holds`), and
 //! - a key that is at most `i`: `i` itself, `i - c` (`c >= 0`), or `j`,
 //!   `j + c`, `j - c` for a local `j` **derived below** `i`: declared in the
 //!   guarded code as `let j = i - c0` (`c0 >= 0`, or `let j = i`), whose
@@ -400,17 +401,46 @@ impl<'a> Gen<'a> {
             || self.narrow_consts.contains(&(mi, id))
     }
 
+    /// Rule WEB: the web of the read of a local that key `e` makes: `x`,
+    /// `x++`, `x + c`.
+    fn in_bounds_web(&mut self, mi: u32, e: &Expr) -> Option<u32> {
+        let e = match e {
+            Expr::Binary { left, .. } => left.as_ref(),
+            _ => e,
+        };
+        match e {
+            Expr::LocalGet(x) | Expr::Update { id: x, .. } => {
+                self.web_of_use(mi, super::webs::Site::expr(e), *x)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether narrowing `n` of `i` holds of `i` as a read of web `web`
+    /// yields it: it is of that web, and no def of the web came since. A
+    /// def of another web leaves it unwritten (`Gen::narrowed_write_web`)
+    /// and a read of that def's value is no read of the tested one. The
+    /// negative control `boundweb` takes any web.
+    fn in_bounds_holds(&self, n: &super::narrow::Narrow, web: Option<u32>) -> bool {
+        n.unwritten() && (self.bound_web_sabotage || n.web_of() == web)
+    }
+
     /// The index in `Gen::narrow` of a live narrowing of `i` (of this
-    /// function) that is not written, and whose test (when `array` is
-    /// given) is `i < array.length`.
-    fn in_bounds_guard(&self, mi: u32, i: u32, array: Option<u32>) -> Option<usize> {
+    /// function) as read in web `web`, that is not written, and whose test
+    /// (when `array` is given) is `i < array.length`.
+    fn in_bounds_guard(
+        &self,
+        mi: u32,
+        (i, web): (u32, Option<u32>),
+        array: Option<u32>,
+    ) -> Option<usize> {
         let f = self.m.cur_fn;
         self.narrow.iter().enumerate().rev().find_map(|(k, n)| {
             let (nmi, nid, nf) = n.key();
             (nmi == mi
                 && nid == i
                 && nf == f
-                && n.unwritten()
+                && self.in_bounds_holds(n, web)
                 && array.is_none_or(|a| n.below_length_of() == Some(a)))
             .then_some(k)
         })
@@ -419,6 +449,7 @@ impl<'a> Gen<'a> {
     /// After `let j = init` is walked: `j` is derived below a guarded
     /// counter `i` when `init` is `i` or `i - c0` (module docs).
     pub(crate) fn in_bounds_let(&mut self, fx: &Fx, j: u32, init: Option<&Expr>) {
+        let web = init.and_then(|e| self.in_bounds_web(fx.module, e));
         let Some(body) = &self.in_bounds.body else {
             return;
         };
@@ -445,7 +476,7 @@ impl<'a> Gen<'a> {
         if !self.in_bounds_own(mi, j) || !self.in_bounds_own(mi, i) {
             return;
         }
-        let Some(narrow) = self.in_bounds_guard(mi, i, None) else {
+        let Some(narrow) = self.in_bounds_guard(mi, (i, web), None) else {
             return;
         };
         self.in_bounds.derived.push(Derived {
@@ -458,8 +489,9 @@ impl<'a> Gen<'a> {
         });
     }
 
-    /// The counter `i` with `key <= i` now, by the text (module docs).
-    fn in_bounds_key(&self, mi: u32, key: &Expr) -> Option<u32> {
+    /// The counter `i` with `key <= i` now, by the text (module docs), and
+    /// the web `i` is read in; `web` is that of the key's own read.
+    fn in_bounds_key(&self, mi: u32, key: &Expr, web: Option<u32>) -> Option<(u32, Option<u32>)> {
         let f = self.m.cur_fn;
         // `x + c`: the local and the constant added to it.
         let (x, c) = match key {
@@ -484,8 +516,9 @@ impl<'a> Gen<'a> {
                     .is_some_and(|n| n.key() == (mi, d.i, f) && n.unwritten())
         });
         match derived {
-            Some(d) => (c <= d.c0).then_some(d.i),
-            None => (c <= 0).then_some(x),
+            // `j` was derived from `i` as its narrowing's web holds it.
+            Some(d) => (c <= d.c0).then(|| (d.i, self.narrow[d.narrow].web_of())),
+            None => (c <= 0).then_some((x, web)),
         }
     }
 
@@ -565,7 +598,8 @@ impl<'a> Gen<'a> {
     /// `a` holds at the call; `i` is a non-negative integer below it, an
     /// index of a code unit (ECMA-262 22.1.3.3: no NaN). The alias `b` is
     /// admitted for Strings only: an Array's length may move after `b`.
-    pub(crate) fn code_unit_read(&self, fx: &Fx, object: &Expr, key: &Expr) -> bool {
+    pub(crate) fn code_unit_read(&mut self, fx: &Fx, object: &Expr, key: &Expr) -> bool {
+        let web = self.in_bounds_web(fx.module, key);
         let Some(body) = &self.in_bounds.body else {
             return false;
         };
@@ -582,10 +616,10 @@ impl<'a> Gen<'a> {
                 op: UpdateOp::Increment,
                 prefix: false,
                 ..
-            } => Some(*id),
-            _ => self.in_bounds_key(mi, key),
+            } => Some((*id, web)),
+            _ => self.in_bounds_key(mi, key, web),
         };
-        let Some(i) = i else {
+        let Some((i, web)) = i else {
             return false;
         };
         if !body.stable.contains(a)
@@ -598,7 +632,7 @@ impl<'a> Gen<'a> {
         let f = self.m.cur_fn;
         self.narrow.iter().rev().any(|n| {
             n.key() == (mi, i, f)
-                && n.unwritten()
+                && self.in_bounds_holds(n, web)
                 && (n.below_length_of() == Some(*a)
                     || n.below_local_of()
                         .is_some_and(|b| body.length_of.get(&b) == Some(a)))
@@ -608,7 +642,8 @@ impl<'a> Gen<'a> {
     /// Whether the store `a[key] = v` being walked is in bounds by the
     /// text: `key <= i < a.length` held at a guard of the walked code, and
     /// `a` and `i` hold the values it tested (module docs).
-    fn in_bounds_store(&self, fx: &Fx, object: &Expr, key: &Expr) -> bool {
+    fn in_bounds_store(&mut self, fx: &Fx, object: &Expr, key: &Expr) -> bool {
+        let web = self.in_bounds_web(fx.module, key);
         let Some(body) = &self.in_bounds.body else {
             return false;
         };
@@ -619,14 +654,14 @@ impl<'a> Gen<'a> {
             return false;
         };
         let mi = fx.module;
-        let Some(i) = self.in_bounds_key(mi, key) else {
+        let Some((i, web)) = self.in_bounds_key(mi, key, web) else {
             return false;
         };
         body.stable.contains(a)
             && body.numeric.contains(&i)
             && self.in_bounds_own(mi, *a)
             && self.in_bounds_own(mi, i)
-            && self.in_bounds_guard(mi, i, Some(*a)).is_some()
+            && self.in_bounds_guard(mi, (i, web), Some(*a)).is_some()
     }
 }
 

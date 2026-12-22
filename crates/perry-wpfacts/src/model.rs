@@ -3193,9 +3193,10 @@ pub struct Model {
     /// Rule R2: the inspect depth limit a console call with default options
     /// may run under (0: the default, 2). The runtime's limit holds for the
     /// dynamic extent of the call that set it (`InspectSettingsGuard`), so
-    /// a console call run by a hook or getter inside `console.dir(x, opts)`
-    /// or `%o` formats under that limit: the join of the raised limits
-    /// whose touches may run program code (`Model::raise_inspect_limit`).
+    /// a console call run by a getter inside `console.dir(x, opts)` or `%o`
+    /// formats under that limit: the join of the raised limits whose touches
+    /// may run program code (`Model::raise_inspect_limit`). An inspect hook
+    /// starts from the default limit, which every request covers.
     pub inspect_raised: u8,
     /// Every console request (node, reason, shown, region, own floor),
     /// re-issued when `inspect_raised` rises (`Model::console_inspect`).

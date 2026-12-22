@@ -13,3 +13,6 @@ t([{a:"l1\nl2",b:"x".repeat(200)}]);
 t([{a:Object.assign([1,2,3,4],{k:1})}]);
 for(const p of [null,"a",5,{},undefined,false,()=>1,new Set(["a"]),[],["a"]]) {console.log(typeof p); t([{a:1}],p);t(5,p);}
 t([{a:[[1,2],[3]]}]);t([{a:[undefined,null,"s",{b:1}]}]);t([{a:new ArrayBuffer(4)}]);
+class Lone {}
+Object.defineProperty(Lone, "name", { value: "\ud800L" });
+try { console.table([{ a: 1 }], new Lone() as any); } catch (e: any) { console.log(JSON.stringify(e.message)); }

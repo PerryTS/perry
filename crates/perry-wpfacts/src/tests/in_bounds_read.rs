@@ -124,6 +124,10 @@ fn an_unproven_read_keeps_undefined() {
             "for (let i = 1; i < xs.length; i++) { let j = i - 1; j -= 4; s += sink(xs[j]); }",
         ),
         (
+            "a counter written again in an argument",
+            "for (let i = 0; i < xs.length; i++) { const at = i; sink(i = 900 + at); s += sink(xs[i]); sink(i = at); }",
+        ),
+        (
             "a key that may be a fraction",
             "for (let i = 0.5; i < xs.length; i++) { s += sink(xs[i]); }",
         ),
@@ -320,4 +324,58 @@ fn without_intervals_nothing_is_kept() {
     };
     let d = crate::compute(&[("t.ts".to_string(), &hir)], &cfg).dump_text();
     assert_eq!(reads(&d).0, 0, "{d}");
+}
+
+/// Rule WEB: `k` is below the length where the guard tested it, and a write
+/// inside a call's argument then stores a new value (another web: the guard's
+/// narrowing stays unwritten). A read under the new value may be past the end.
+const OTHER_WEB: [(&str, &str); 4] = [
+    (
+        "written again",
+        "let k = n & 7; if (k < xs.length) { sink(k); sink(k = (n & 7) + 5000); s += sink(xs[k]); }",
+    ),
+    (
+        "derived from the new value",
+        "let k = n & 7; if (k < xs.length) { sink(k); sink(k = (n & 7) + 5000);\n\
+           let j = k; while (j >= 0) { s += sink(xs[j]); j--; } }",
+    ),
+    (
+        "written in the test, then again",
+        "let k = n & 3; if (sink(k) + sink(k = n & 7) >= 0 && k < xs.length) {\n\
+           sink(k); sink(k = (n & 7) + 5000); s += sink(xs[k]); }",
+    ),
+    (
+        "written again before a second loop",
+        "let k = 0; while (k < xs.length) { sink(k); sink(k = k + 5000); s += sink(xs[k]); }",
+    ),
+];
+
+#[test]
+fn a_guard_of_another_web_bounds_no_key() {
+    let kept = |sabotage| -> Vec<&str> {
+        OTHER_WEB
+            .iter()
+            .filter(|(_, body)| {
+                let d = dump_with(&program(body), sabotage);
+                reads(&d).0 > 0 || sink_is_int(&d)
+            })
+            .map(|&(name, _)| name)
+            .collect()
+    };
+    assert_eq!(kept(None), Vec::<&str>::new());
+    // The later values of the other two bodies are no index by their interval.
+    assert_eq!(
+        kept(Some("boundweb")),
+        ["written again", "derived from the new value"]
+    );
+}
+
+#[test]
+fn a_guard_of_the_reads_own_web_bounds_the_key() {
+    let d = dump(&program(
+        "let k = n & 7; if (k < xs.length) { s += sink(xs[k]); sink(k = (n & 7) + 5000); }\n\
+         let m = n & 3; if (m < xs.length) {\n\
+           let j = m; while (j >= 0) { s += sink(xs[j]); j--; } sink(m = (n & 7) + 5000); }",
+    ));
+    assert_eq!(reads(&d), (2, 0, 0), "{d}");
 }

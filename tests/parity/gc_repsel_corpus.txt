@@ -1049,3 +1049,4 @@ test_gap_gc_inspect_hook_containers
 # --- #17625: a table cell or a compared member runs code that moves its container
 test_gap_gc_table_user_code
 test_gap_gc_collections_user_code
+test_gap_gc_walk_user_code

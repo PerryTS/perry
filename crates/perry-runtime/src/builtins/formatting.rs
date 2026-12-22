@@ -14,7 +14,6 @@ use super::*;
 
 mod array_buffer;
 mod boxed_primitives;
-mod collection_equality;
 mod errors;
 #[cfg(test)]
 pub(crate) use boxed_primitives::test_boxed_primitive_allocation_count;
@@ -35,14 +34,11 @@ pub(crate) use array_layout::format_view;
 mod circular;
 pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
-mod identity_equality;
-mod prototype_equality;
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
 };
 mod strip_vt;
-mod typed_array_equality;
 mod url_search_params;
 pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
@@ -1352,11 +1348,7 @@ unsafe fn format_object_as_json(
         None
     };
     let has_class_name = class_name.is_some();
-    let class_name_ref = if inspect_settings().deep_equal_skip_prototype {
-        None
-    } else {
-        class_name.as_deref()
-    };
+    let class_name_ref = class_name.as_deref();
     // Node prefixes a null-prototype object with `[Object: null prototype]`
     // (e.g. `Object.create(null)`), since it has no constructor to name.
     // The object's shape (or recorded prototype) says whether it has one.
@@ -2007,9 +1999,6 @@ mod inspect_property_key_tests;
 
 #[cfg(test)]
 mod internal_key_hiding_tests;
-
-mod deep_equal;
-pub use deep_equal::*;
 
 /// Print an array in the format [element1, element2, ...]
 #[unsafe(no_mangle)]

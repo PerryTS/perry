@@ -17,7 +17,6 @@ pub(crate) struct InspectSettings {
     /// `None`: no `maxArrayLength` was asked for.
     pub(crate) max_array_length: Option<usize>,
     pub(crate) break_length: usize,
-    pub(crate) deep_equal_skip_prototype: bool,
 }
 
 impl InspectSettings {
@@ -31,7 +30,6 @@ impl InspectSettings {
         compact: true,
         max_array_length: None,
         break_length: super::array_layout::BREAK_LENGTH,
-        deep_equal_skip_prototype: false,
     };
 }
 
