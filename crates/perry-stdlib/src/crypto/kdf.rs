@@ -122,26 +122,42 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
     let digest = pbkdf2_digest_name(alg_ptr);
     let iterations = iterations as u32;
     let keylen = keylen as usize;
+    submit_with_callback(
+        callback_bits,
+        move || pbkdf2_derive(&password, &salt, iterations, keylen, &digest),
+        |delivery, callback| unsafe {
+            deliver_kdf_callback(delivery, callback, "PBKDF2REQUEST");
+        },
+    );
+    f64::from_bits(JSValue::undefined().bits())
+}
+
+/// Runs `work` on the pool, then `deliver` with `callback` on this thread, in
+/// the async context of this call.
+pub(super) fn submit_with_callback<T: Send + 'static>(
+    callback: f64,
+    work: impl FnOnce() -> T + Send + 'static,
+    deliver: impl FnOnce(perry_runtime::turnloop_pool::Delivery<T>, f64) + 'static,
+) {
     // Park both the callback and its GC-owned submission snapshot in the
     // job roots; owner-thread delivery receives their rewritten values.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let callback = scope.root_nanbox_f64(callback_bits);
+    let callback = scope.root_nanbox_f64(callback);
     let snapshot = perry_runtime::async_hook_slots::async_local_storage_static_snapshot_value();
     perry_runtime::turnloop_pool::submit_or_run_inline_rooted(
         vec![callback.get_nanbox_f64().to_bits(), snapshot.to_bits()],
-        move || pbkdf2_derive(&password, &salt, iterations, keylen, &digest),
+        work,
         move |delivery, roots| {
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let callback = scope.root_nanbox_f64(f64::from_bits(roots[0]));
             let snapshot = perry_runtime::value::js_nanbox_get_pointer(f64::from_bits(roots[1]))
                 as *const perry_runtime::closure::ClosureHeader;
             perry_runtime::async_hook_slots::run_with_context_snapshot(snapshot, || {
-                deliver_kdf_callback(delivery, callback.get_nanbox_f64(), "PBKDF2REQUEST");
+                deliver(delivery, callback.get_nanbox_f64());
                 f64::from_bits(JSValue::undefined().bits())
             });
         },
     );
-    f64::from_bits(JSValue::undefined().bits())
 }
 
 /// Settle one pool-derived key: allocate its Buffer on this thread and hand it
