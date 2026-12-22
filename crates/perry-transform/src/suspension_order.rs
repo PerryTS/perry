@@ -8,6 +8,10 @@
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{Expr, Stmt};
 
+/// The parts of a callee, a receiver and an assignment target.
+mod references;
+pub(crate) use references::scan_module;
+
 /// The operands whose values an expression consumes, in evaluation order.
 /// Callees, receivers and assignment targets are references, not values.
 fn operands(expr: &mut Expr) -> Vec<&mut Expr> {
@@ -54,6 +58,13 @@ pub(crate) fn spill_before_suspension(
     suspends: fn(&Expr) -> bool,
     hoist: fn(&mut Expr, &mut LocalId, &mut Vec<Stmt>),
 ) {
+    references::Hoist {
+        next_id,
+        hoisted,
+        suspends,
+        full: hoist,
+    }
+    .settle(expr);
     let mut operands = operands(expr);
     let Some(last) = operands.iter().rposition(|operand| suspends(operand)) else {
         return;

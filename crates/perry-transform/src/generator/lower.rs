@@ -515,6 +515,7 @@ pub fn transform_generator_function_with_extra_captures(
     // async-iterator protocol (await each delegated `next()`); see the `yield*`
     // arms in `linearize.rs`.
     super::linearize::set_linearize_async_generator(is_async_generator);
+    super::linearize::set_linearize_plain_async(func.was_plain_async);
     super::linearize::reset_delegation_routes();
     linearize_body(
         &func.body,
@@ -723,7 +724,7 @@ pub fn transform_generator_function_with_extra_captures(
     // completes the generator and rejects — i.e. `try {} catch {}` in an
     // `async function*` never caught anything.
     let has_state_based_catch = catches.iter().any(|r| r.catch_entry_state.is_some());
-    let has_inlineable_finally = finallys.iter().any(|r| !r.has_yields);
+    let has_inlineable_finally = finallys.iter().any(|r| !r.linearized);
     let wrap_dispatch = has_state_based_catch || has_inlineable_finally || has_yielding_finally;
     let dispatch_body = if wrap_dispatch {
         let disp_err_id = alloc_local(next_local_id);

@@ -400,3 +400,47 @@ fn header_builder_locals_outlive_the_yield() {
         "the generator frame must hold the seed: {out:?}"
     );
 }
+
+/// A finally whose error an enclosing `try` handles becomes states, where a
+/// throw is routed like any other; the outermost one stays inlined. Closing a
+/// `for...of` never throws into a plain async function's handler.
+#[test]
+fn a_finally_with_an_enclosing_handler_is_linearized() {
+    let guarded = |body, forof_completion| Stmt::Try {
+        byte_offset: 0,
+        body,
+        catch: None,
+        finally: Some(vec![Stmt::Expr(Expr::Integer(1))]),
+        forof_completion,
+    };
+    let linearized = |plain_async, forof| {
+        super::linearize::set_linearize_plain_async(plain_async);
+        let suspend = Stmt::Expr(Expr::Yield {
+            byte_offset: 0,
+            value: None,
+            delegate: false,
+        });
+        let inner = guarded(vec![suspend], forof);
+        let (mut states, mut current) = (Vec::new(), Vec::new());
+        let (mut state_num, mut next_id) = (0, 100);
+        let (mut catches, mut finallys) = (Vec::new(), Vec::new());
+        linearize_body(
+            &[guarded(vec![inner], None)],
+            &mut states,
+            &mut current,
+            &mut state_num,
+            90,
+            &mut next_id,
+            91,
+            &mut catches,
+            &mut finallys,
+        );
+        super::linearize::set_linearize_plain_async(false);
+        finallys.iter().map(|f| f.linearized).collect::<Vec<_>>()
+    };
+    // Innermost first.
+    assert_eq!(linearized(false, None), [true, false]);
+    assert_eq!(linearized(false, Some(7)), [true, false]);
+    assert_eq!(linearized(true, None), [true, false]);
+    assert_eq!(linearized(true, Some(7)), [false, false]);
+}

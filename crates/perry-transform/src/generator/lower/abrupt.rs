@@ -288,7 +288,7 @@ pub(crate) fn build_abrupt_routing(
             )
         } else {
             let route = &finallys[*idx];
-            let a = vec![
+            let mut a = vec![
                 Stmt::Expr(Expr::LocalSet(
                     pending_type_id,
                     Box::new(Expr::Number(pending_kind)),
@@ -302,6 +302,13 @@ pub(crate) fn build_abrupt_routing(
                     Box::new(Expr::Number(route.finally_entry_state.unwrap() as f64)),
                 )),
             ];
+            // The loop-close finally reads which completion left the loop.
+            if let (true, Some(completion)) = (pending_kind == 2.0, route.forof_completion) {
+                a.push(Stmt::Expr(Expr::LocalSet(
+                    completion,
+                    Box::new(Expr::Number(1.0)),
+                )));
+            }
             (
                 finally_abrupt_condition(route, state_id, inclusive_lower),
                 a,
@@ -411,8 +418,8 @@ pub(crate) fn build_dispatch_catch_handler(
 /// (`state > protected_start && state <= post_finally`). A `return X` inside
 /// a finally is rewritten to `return {value: X, done: true}` so it supersedes
 /// the abrupt completion value; a `throw` inside a finally is left intact and
-/// propagates out of the closure. Finallys that themselves yield/await
-/// (`has_yields`) can't be inlined synchronously and are skipped.
+/// propagates out of the closure, so a finally with an enclosing handler is not
+/// among them: it is `linearized`, like one that itself yields or awaits.
 pub(crate) fn build_finally_run_stmts(
     finallys: &[FinallyRoute],
     state_id: LocalId,
@@ -443,7 +450,7 @@ pub(crate) fn build_finally_run_stmts_inner_to(
     hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
-    for route in finallys.iter().filter(|r| !r.has_yields && r.seq < seq) {
+    for route in finallys.iter().filter(|r| !r.linearized && r.seq < seq) {
         let mut body = route.body.clone();
         rewrite_hoisted_lets_in_stmts(&mut body, hoisted_ids);
         rewrite_catch_returns_to_iter_result(&mut body);
