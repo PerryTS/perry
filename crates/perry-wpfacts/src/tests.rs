@@ -229,6 +229,7 @@ mod global_sentinel;
 mod globesc1;
 mod gopd_key;
 mod guards1;
+mod ta_key_miss;
 mod guards3;
 mod hard_keeps_chain;
 mod held_lengths;

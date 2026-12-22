@@ -20,6 +20,7 @@ mod site;
 mod store;
 mod template;
 pub(crate) use absence::chain_absent;
+pub(crate) use absence::ta_key_miss;
 use absence::{
     absent_key, array_absent, beside_prims, builtin_protos_unwritten, builtin_protos_unwritten_for,
     class_absent, instance_absent, json_chain_array, json_own_or_absent, json_relink_closed,
