@@ -6,9 +6,9 @@ use super::state::{
 };
 use super::writable::acquire_writer;
 use super::{
-    acquire_reader, box_promise, idalloc, js_writable_stream_close, maybe_pull, reject_type_error,
-    stream_id, stream_value, transform_close, AcquireError, ReadableState, WritableState,
-    TAG_UNDEFINED,
+    acquire_reader, box_promise, idalloc, js_writable_stream_close, maybe_pull,
+    rejected_type_error, stream_id, stream_value, transform_close, AcquireError, ReadableState,
+    WritableState, TAG_UNDEFINED,
 };
 use perry_runtime::{
     js_nanbox_get_pointer, js_object_get_field_by_name, js_promise_new, js_promise_reject,
@@ -863,74 +863,84 @@ pub unsafe extern "C" fn js_readable_stream_pipe_to(
     let prevent_cancel = pipe_option_truthy(options.get_nanbox_f64(), b"preventCancel");
     let prevent_close = pipe_option_truthy(options.get_nanbox_f64(), b"preventClose");
     let signal = scope.root_nanbox_f64(pipe_option_value(options.get_nanbox_f64(), b"signal"));
-    let signal = signal.get_nanbox_f64();
-    let r_id = readable.id();
     let w_id = stream_id(writable_handle);
-    let promise = js_promise_new();
 
-    if signal.to_bits() != TAG_UNDEFINED && pipe_signal_ptr(signal).is_none() {
-        reject_type_error(
-            promise,
-            "The options.signal property must be an AbortSignal",
-        );
-        return promise;
+    if signal.get_nanbox_f64().to_bits() != TAG_UNDEFINED
+        && pipe_signal_ptr(signal.get_nanbox_f64()).is_none()
+    {
+        return rejected_type_error("The options.signal property must be an AbortSignal");
     }
 
-    let locks = match acquire_pipe_locks(r_id, w_id) {
+    let locks = match acquire_pipe_locks(readable.id(), w_id) {
         Ok(locks) => locks,
-        Err(message) => {
-            reject_type_error(promise, message);
-            return promise;
-        }
+        Err(message) => return rejected_type_error(message),
     };
-
-    let mut state = PipeState {
-        locks,
+    // From here every allocation (the promise, the abort listener, its event
+    // name, the listener's registration) can move the readable, its reader,
+    // the signal, the promise and the listener: each is read back from its
+    // root. (The writer is a band id.)
+    let reader = super::state::Held::new(&scope, locks.reader_id);
+    #[cfg(test)]
+    super::pipe_gc::collect_at(super::pipe_gc::Point::PromiseBirth);
+    let promise = scope.root_raw_mut_ptr(js_promise_new());
+    let state = |abort_listener: f64| PipeState {
+        locks: PipeLockIds {
+            reader_id: reader.id(),
+            writer_id: locks.writer_id,
+        },
         prevent_close,
         prevent_abort,
         prevent_cancel,
-        signal,
-        abort_listener: f64::from_bits(TAG_UNDEFINED),
+        signal: signal.get_nanbox_f64(),
+        abort_listener,
     };
-
-    if let Some(signal_ptr) = pipe_signal_ptr(signal) {
-        let listener = pipe_closure(
-            perry_runtime::fn_info!(readable_stream_pipe_to_aborted, 0; with_declared(0)),
-            r_id,
-            w_id,
-            promise,
-            state,
-        );
-        state.abort_listener = f64::from_bits(JSValue::pointer(listener as *const u8).bits());
-        perry_runtime::closure::js_closure_set_capture_ptr(
-            listener,
-            9,
-            state.abort_listener.to_bits() as i64,
-        );
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let mut listener = None;
+    if pipe_signal_ptr(signal.get_nanbox_f64()).is_some() {
         let abort = js_string_from_bytes(b"abort".as_ptr(), 5);
-        let abort_value = f64::from_bits(JSValue::string_ptr(abort).bits());
-        perry_runtime::event_target_hook_slots::js_abort_signal_add_listener(
-            signal_ptr,
-            abort_value,
-            state.abort_listener,
-        );
-        if perry_runtime::event_target_hook_slots::js_abort_signal_is_aborted(signal_ptr) != 0 {
+        let abort = scope.root_nanbox_u64(JSValue::string_ptr(abort).bits());
+        let closure = scope.root_raw_mut_ptr(pipe_closure(
+            perry_runtime::fn_info!(readable_stream_pipe_to_aborted, 0; with_declared(0)),
+            readable.id(),
+            w_id,
+            promise.get_raw_mut_ptr(),
+            state(undefined),
+        ));
+        let closure_ptr = closure.get_raw_mut_ptr::<ClosureHeader>();
+        let abort_listener = JSValue::pointer(closure_ptr as *const u8).bits();
+        perry_runtime::closure::js_closure_set_capture_ptr(closure_ptr, 9, abort_listener as i64);
+        if let Some(signal_ptr) = pipe_signal_ptr(signal.get_nanbox_f64()) {
+            perry_runtime::event_target_hook_slots::js_abort_signal_add_listener(
+                signal_ptr,
+                abort.get_nanbox_f64(),
+                f64::from_bits(abort_listener),
+            );
+        }
+        if pipe_signal_ptr(signal.get_nanbox_f64()).is_some_and(|signal_ptr| {
+            perry_runtime::event_target_hook_slots::js_abort_signal_is_aborted(signal_ptr) != 0
+        }) {
             // The abort and the cancel run JS: the returned promise is rooted.
-            let promise = scope.root_raw_mut_ptr(promise);
-            readable_stream_pipe_to_aborted(listener, perry_runtime::closure::JsThis::UNDEFINED);
+            readable_stream_pipe_to_aborted(
+                closure.get_raw_mut_ptr::<ClosureHeader>(),
+                perry_runtime::closure::JsThis::UNDEFINED,
+            );
             return promise.get_raw_mut_ptr();
         }
+        listener = Some(closure);
     }
+    let state = state(listener.map_or(undefined, |closure| {
+        f64::from_bits(JSValue::pointer(closure.get_raw_mut_ptr::<u8>()).bits())
+    }));
 
     // Shutdown waits for pending writes (a promise job even for an empty
     // stream). A ready sink's write or size algorithm can run JS immediately.
-    let held = scope.root_raw_mut_ptr(promise);
+    let r_id = readable.id();
     if rs_rec(RsRef(r_id)).is_some_and(|s| !s.chunks_empty()) {
-        pipe_step(r_id, w_id, promise, state);
+        pipe_step(r_id, w_id, promise.get_raw_mut_ptr(), state);
     } else {
-        schedule_pipe_step(r_id, w_id, promise, state);
+        schedule_pipe_step(r_id, w_id, promise.get_raw_mut_ptr(), state);
     }
-    held.get_raw_mut_ptr()
+    promise.get_raw_mut_ptr()
 }
 
 unsafe fn pipe_signal_ptr(signal: f64) -> Option<*mut ObjectHeader> {

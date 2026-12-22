@@ -429,7 +429,8 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 # Test-only runtime layout definitions (DESIGN 3.2 item 10): these tests
 # link the runtime without a compiled program.
-perry-runtime = { workspace = true, features = ["test-layout-descriptors", "declaration-guard"] }
+# gc-test-hooks: the streams collection points poison the from-space they retire.
+perry-runtime = { workspace = true, features = ["test-layout-descriptors", "declaration-guard", "gc-test-hooks"] }
 # Property tests for the container FFI bridge (gated behind `container` feature
 # at the test-file level via `#[cfg(feature = "container")]`).
 proptest = "1"

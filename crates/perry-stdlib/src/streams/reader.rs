@@ -8,9 +8,9 @@ use super::{
     js_readable_stream_cancel_inner, js_readable_stream_get_reader, js_stream_unwrap_handle,
     js_string_from_bytes, js_value_is_promise, maybe_pull, provider_js_ffi_root_get_nanbox,
     provider_js_ffi_root_push_nanbox, provider_js_ffi_root_scope_enter,
-    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rs_rec, state, stream_id,
-    stream_value, transform, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo, ObjectHeader,
-    Promise, ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
+    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rejected_type_error, rs_rec,
+    state, stream_id, stream_value, transform, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo,
+    ObjectHeader, Promise, ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
 };
 
 pub(super) extern "C" fn readable_from_chunk_fulfilled(
@@ -371,17 +371,19 @@ pub unsafe extern "C" fn js_reader_closed(reader_handle: f64) -> *mut Promise {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_reader_cancel(reader_handle: f64, reason: f64) -> *mut Promise {
     let reader_id = stream_id(reader_handle);
-    let stream_id = match reader_rec(ReaderRef(reader_id)).as_deref() {
-        Some(r) if r.locked => r.stream_handle,
-        Some(_) => {
-            let p = js_promise_new();
-            reject_type_error(p, "Reader is no longer locked to a stream");
-            return p;
-        }
+    // The reader's record ends with this statement: both answers below
+    // allocate, and no record is held across an allocation.
+    let locked_stream = reader_rec(ReaderRef(reader_id))
+        .as_deref()
+        .map(|r| r.locked.then_some(r.stream_handle));
+    let stream_id = match locked_stream {
+        Some(Some(stream_id)) => stream_id,
+        Some(None) => return rejected_type_error("Reader is no longer locked to a stream"),
         None => {
-            let p = js_promise_new();
-            js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));
-            return p;
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let p = scope.root_raw_mut_ptr(js_promise_new());
+            js_promise_resolve(p.get_raw_mut_ptr(), f64::from_bits(TAG_UNDEFINED));
+            return p.get_raw_mut_ptr();
         }
     };
     js_readable_stream_cancel_inner(stream_value(stream_id), reason, true)

@@ -293,22 +293,20 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
 unsafe fn transform_write_inner<const PIPE: bool>(writable_id: usize, chunk: f64) -> *mut Promise {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let chunk_root = scope.root_nanbox_f64(chunk);
+    // A refusal is read under the registry lock and answered after it is
+    // released: the answer allocates, and the root scan takes the same lock.
+    let refused = match ws_rec(WsRef(writable_id)).as_deref() {
+        Some(s) if s.state == WritableState::Writable => None,
+        Some(s) if s.state == WritableState::Errored => Some(Some(s.error_value)),
+        _ => Some(None),
+    };
+    match refused {
+        Some(Some(error)) => return js_promise_rejected(f64::from_bits(error)),
+        Some(None) => return rejected_type_error("Stream is closed or closing"),
+        None => {}
+    }
     let promise = js_promise_new();
     let chunk = chunk_root.get_nanbox_f64();
-    {
-        match ws_rec(WsRef(writable_id)).as_deref() {
-            Some(s) if s.state == WritableState::Writable => {}
-            Some(s) if s.state == WritableState::Errored => {
-                js_promise_reject(promise, f64::from_bits(s.error_value));
-                return promise;
-            }
-            _ => {
-                let err = make_error_with_message("Stream is closed or closing");
-                js_promise_reject(promise, f64::from_bits(err));
-                return promise;
-            }
-        }
-    }
     let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
     // The coercion and every allocation below can move the promise and the
     // readable: both are read back from roots.
@@ -319,10 +317,12 @@ unsafe fn transform_write_inner<const PIPE: bool>(writable_id: usize, chunk: f64
             .err()
             .map(|bits| scope.root_nanbox_u64(bits));
         with_ts(t_id, |t| t.native = Some(native));
-        let promise = promise_root.get_raw_mut_ptr::<Promise>();
         let Some(error) = error else {
-            js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
-            return promise;
+            js_promise_resolve(
+                promise_root.get_raw_mut_ptr(),
+                f64::from_bits(TAG_UNDEFINED),
+            );
+            return promise_root.get_raw_mut_ptr();
         };
         if readable_id != 0 {
             js_readable_stream_controller_error(
@@ -330,9 +330,8 @@ unsafe fn transform_write_inner<const PIPE: bool>(writable_id: usize, chunk: f64
                 f64::from_bits(error.get_nanbox_u64()),
             );
         }
-        let promise = promise_root.get_raw_mut_ptr::<Promise>();
-        js_promise_reject(promise, f64::from_bits(error.get_nanbox_u64()));
-        return promise;
+        js_promise_reject(promise_root.get_raw_mut_ptr(), error.get_nanbox_f64());
+        return promise_root.get_raw_mut_ptr();
     }
     // A pipe already runs in the forwarding job. With demand it can
     // transform now, otherwise the pull queues its continuation. The
@@ -624,12 +623,18 @@ pub(super) unsafe fn transform_abort_pending_writes(writable_id: usize, reason: 
     let Some(readable_id) = readable_id else {
         return;
     };
-    let jobs = with_rs(RsRef(readable_id), |s| s.take_deferred_jobs())
-        .unwrap_or(f64::from_bits(TAG_UNDEFINED));
-    for k in 0..objects::array_len(jobs) {
-        let job = closure_of_value(objects::array_get(jobs, k));
+    // Each settle can run JS: the reason and the detached batch are rooted,
+    // and each job is read after the settle before it.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    let jobs = scope.root_nanbox_f64(
+        with_rs(RsRef(readable_id), |s| s.take_deferred_jobs())
+            .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
+    );
+    for k in 0..objects::array_len(jobs.get_nanbox_f64()) {
+        let job = closure_of_value(objects::array_get(jobs.get_nanbox_f64(), k));
         let promise = perry_runtime::closure::closure_capture_ref(job, 3) as *mut Promise;
-        js_promise_reject(promise, reason);
+        js_promise_reject(promise, reason.get_nanbox_f64());
         transform_write_job_done(writable_id);
     }
 }
