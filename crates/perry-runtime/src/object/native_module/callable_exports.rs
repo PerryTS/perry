@@ -1173,6 +1173,8 @@ fn util_inspect_styles() -> f64 {
         "module" => string("underline"); }
 
         let value = native_object_value(obj);
+        // Node's style and color tables are `Object.create(null)`-shaped.
+        crate::object::js_object_set_prototype_of(value, f64::from_bits(crate::value::TAG_NULL));
         slot.set(value.to_bits());
         value
     })
@@ -1185,7 +1187,7 @@ fn util_inspect_colors() -> f64 {
             return f64::from_bits(bits);
         }
         crate::realm_decl! { "node:sys.inspect.colors", provider = ansi_colors; }
-        let obj = js_object_alloc(0, 0);
+        let obj = crate::object::js_object_alloc_null_proto_ordinary(0);
         for style in crate::util_style_text::INSPECT_COLOR_STYLES {
             native_set_field(obj, style.name, native_color_tuple(style.open, style.close));
         }
