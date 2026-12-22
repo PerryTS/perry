@@ -49,6 +49,11 @@ pub(crate) fn lower_let(
             }
         }
     }
+    // R-INT-OR-MISS: a binding whose every write is an integer-or-miss node
+    // keeps the pair beside its own slot.
+    if crate::expr::int_or_miss::lower_let(ctx, id, name, init, ty, mutable)? {
+        return Ok(());
+    }
     // DYNP E13: a for-in desugar's keys binding; its begin call then takes a
     // bound slot, read by the desugar's `let __n = __keys.length`.
     if let Some(perry_hir::Expr::ForInKeys(recv)) = init {
