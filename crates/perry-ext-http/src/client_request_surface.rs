@@ -129,6 +129,12 @@ extern "C" fn client_once_wrapper(
                 if event == "readable" && listeners.is_empty() {
                     response.read.readable_listening = false;
                 }
+                // The root scanner traces `once_targets`: a stale entry keeps
+                // the fired listener alive with the response.
+                response
+                    .read
+                    .once_targets
+                    .retain(|(entry, _)| *entry != wrapper);
                 true
             })
         })
