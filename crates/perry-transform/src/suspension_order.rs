@@ -6,27 +6,86 @@
 //! temps ahead of it.
 
 use perry_hir::types::{LocalId, Type};
-use perry_hir::{Expr, Stmt};
+use perry_hir::{ArrayElement, CallArg, Expr, Stmt};
+
+/// One operand: a value, or a spread whose iteration is part of evaluating it.
+struct Operand<'a> {
+    expr: &'a mut Expr,
+    spread: bool,
+}
+
+fn values<'a>(exprs: impl IntoIterator<Item = &'a mut Expr>) -> Vec<Operand<'a>> {
+    exprs
+        .into_iter()
+        .map(|expr| Operand {
+            expr,
+            spread: false,
+        })
+        .collect()
+}
 
 /// The operands whose values an expression consumes, in evaluation order.
 /// Callees, receivers and assignment targets are references, not values.
-fn operands(expr: &mut Expr) -> Vec<&mut Expr> {
+fn operands(expr: &mut Expr) -> Vec<Operand<'_>> {
     match expr {
         Expr::Call { args, .. }
         | Expr::RegionCall { args, .. }
         | Expr::New { args, .. }
-        | Expr::NewDynamic { args, .. } => args.iter_mut().collect(),
-        Expr::Array(items, _) => items.iter_mut().collect(),
-        Expr::Object(props) => props.iter_mut().map(|(_, value)| value).collect(),
+        | Expr::NewDynamic { args, .. }
+        | Expr::NativeMethodCall { args, .. }
+        | Expr::StaticMethodCall { args, .. }
+        | Expr::SuperMethodCall { args, .. }
+        | Expr::ObjectSuperMethodCall { args, .. }
+        | Expr::SuperCall(args, _)
+        | Expr::Array(args, _)
+        | Expr::DateNew(args)
+        | Expr::DateUtc(args)
+        | Expr::MathMin(args)
+        | Expr::MathMax(args)
+        | Expr::MathHypot(args)
+        | Expr::PathJoin(args) => values(args),
+        Expr::CallSpread { args, .. }
+        | Expr::NewDynamicSpread { args, .. }
+        | Expr::SuperMethodCallSpread { args, .. }
+        | Expr::SuperCallSpread(args) => args
+            .iter_mut()
+            .map(|arg| {
+                let spread = matches!(arg, CallArg::Spread(_));
+                let (CallArg::Expr(expr) | CallArg::Spread(expr)) = arg;
+                Operand { expr, spread }
+            })
+            .collect(),
+        Expr::ArraySpread(items) => items
+            .iter_mut()
+            .filter_map(|item| {
+                let spread = matches!(item, ArrayElement::Spread(_));
+                match item {
+                    ArrayElement::Expr(expr) | ArrayElement::Spread(expr) => {
+                        Some(Operand { expr, spread })
+                    }
+                    ArrayElement::Hole => None,
+                }
+            })
+            .collect(),
+        Expr::ObjectAssign { target, sources } => {
+            values(std::iter::once(target.as_mut()).chain(sources))
+        }
+        Expr::Object(props) => values(props.iter_mut().map(|(_, value)| value)),
         Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
-            vec![left.as_mut(), right.as_mut()]
+            values([left.as_mut(), right.as_mut()])
         }
         _ => Vec::new(),
     }
 }
 
-/// Evaluating it later gives the same value and is not observable.
+/// Evaluating it later gives the same value and is not observable. A literal
+/// of such values stays too: a native call may need its written form.
 fn is_fixed(expr: &Expr) -> bool {
+    match expr {
+        Expr::Object(props) => return props.iter().all(|(_, value)| is_fixed(value)),
+        Expr::Array(items, _) => return items.iter().all(is_fixed),
+        _ => {}
+    }
     matches!(
         expr,
         Expr::Undefined
@@ -55,16 +114,20 @@ pub(crate) fn spill_before_suspension(
     hoist: fn(&mut Expr, &mut LocalId, &mut Vec<Stmt>),
 ) {
     let mut operands = operands(expr);
-    let Some(last) = operands.iter().rposition(|operand| suspends(operand)) else {
+    let Some(last) = operands.iter().rposition(|operand| suspends(operand.expr)) else {
         return;
     };
-    for operand in &mut operands[..last] {
+    for Operand { expr, spread } in &mut operands[..last] {
         let first_temp = *next_id;
-        hoist(operand, next_id, hoisted);
+        hoist(expr, next_id, hoisted);
         // A temp of the hoist itself is already written once, in order.
-        let settled = matches!(operand, Expr::LocalGet(id) if *id >= first_temp);
-        if settled || is_fixed(operand) {
+        let settled = matches!(expr, Expr::LocalGet(id) if *id >= first_temp);
+        if is_fixed(expr) || (settled && !*spread) {
             continue;
+        }
+        let mut value = std::mem::replace(*expr, Expr::Undefined);
+        if *spread {
+            value = Expr::ArraySpread(vec![ArrayElement::Spread(value)]);
         }
         let id = *next_id;
         *next_id += 1;
@@ -75,8 +138,9 @@ pub(crate) fn spill_before_suspension(
             name: format!("__operand_{id}"),
             ty: Type::Any,
             mutable: false,
-            init: Some(std::mem::replace(*operand, Expr::LocalGet(id))),
+            init: Some(value),
         });
+        **expr = Expr::LocalGet(id);
     }
 }
 
@@ -152,6 +216,102 @@ mod tests {
             ),
             "{items:?}"
         );
+    }
+
+    /// A spread is iterated where it stands, so its values are copied.
+    #[test]
+    fn a_spread_before_the_suspension_is_iterated_first() {
+        let awaited = Expr::Await(Box::new(Expr::Integer(1)), 0);
+        let mut spread_call = Expr::CallSpread {
+            callee: Box::new(Expr::FuncRef(1)),
+            args: vec![
+                CallArg::Spread(Expr::LocalGet(3)),
+                CallArg::Expr(call(2)),
+                CallArg::Expr(awaited),
+            ],
+            type_args: Vec::new(),
+            byte_offset: 0,
+            byte_end: 0,
+            callee_text: None,
+        };
+        let (mut next_id, mut hoisted) = (100, Vec::new());
+        hoist(&mut spread_call, &mut next_id, &mut hoisted);
+        let [Stmt::Let {
+            id: 100,
+            init: Some(Expr::ArraySpread(copy)),
+            ..
+        }, Stmt::Let {
+            id: 101,
+            init: Some(Expr::Call { .. }),
+            ..
+        }] = hoisted.as_slice()
+        else {
+            panic!("{hoisted:?}");
+        };
+        assert!(matches!(
+            copy.as_slice(),
+            [ArrayElement::Spread(Expr::LocalGet(3))]
+        ));
+        let Expr::CallSpread { args, .. } = &spread_call else {
+            unreachable!()
+        };
+        assert!(
+            matches!(
+                args.as_slice(),
+                [
+                    CallArg::Spread(Expr::LocalGet(100)),
+                    CallArg::Expr(Expr::LocalGet(101)),
+                    CallArg::Expr(Expr::Await(..)),
+                ]
+            ),
+            "{args:?}"
+        );
+    }
+
+    /// `Math.max(a(), await 1)` and other calls the runtime implements.
+    #[test]
+    fn a_native_calls_operands_move_and_fixed_literals_stay() {
+        let mut native = Expr::MathMax(vec![
+            Expr::Object(vec![("k".to_string(), Expr::Integer(1))]),
+            call(1),
+            Expr::Await(Box::new(Expr::Integer(1)), 0),
+        ]);
+        let (mut next_id, mut hoisted) = (100, Vec::new());
+        hoist(&mut native, &mut next_id, &mut hoisted);
+        assert_eq!(hoisted.len(), 1, "{hoisted:?}");
+        let Expr::MathMax(args) = &native else {
+            unreachable!()
+        };
+        assert!(
+            matches!(
+                args.as_slice(),
+                [Expr::Object(_), Expr::LocalGet(100), Expr::Await(..)]
+            ),
+            "{args:?}"
+        );
+    }
+
+    /// `super.m(a(), await 1)`: the home object, key and receiver stay.
+    #[test]
+    fn a_super_calls_arguments_move() {
+        let mut call_super = Expr::ObjectSuperMethodCall {
+            home: Box::new(Expr::LocalGet(1)),
+            key: Box::new(Expr::String("m".to_string())),
+            receiver: Box::new(Expr::This),
+            args: vec![call(1), Expr::Await(Box::new(Expr::Integer(1)), 0)],
+            byte_offset: 0,
+        };
+        let (mut next_id, mut hoisted) = (100, Vec::new());
+        hoist(&mut call_super, &mut next_id, &mut hoisted);
+        assert_eq!(hoisted.len(), 1, "{hoisted:?}");
+        let Expr::ObjectSuperMethodCall { home, args, .. } = &call_super else {
+            unreachable!()
+        };
+        assert!(matches!(home.as_ref(), Expr::LocalGet(1)));
+        assert!(matches!(
+            args.as_slice(),
+            [Expr::LocalGet(100), Expr::Await(..)]
+        ));
     }
 
     #[test]
