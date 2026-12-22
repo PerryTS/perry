@@ -1499,6 +1499,15 @@ jobs:
             exit 1
           fi
           for dir in $dirs; do
+            if [ -f "$dir/perry_stdlib.lib" ]; then
+              # The vendored OpenSSL is compiled by OpenSSL's own MSVC
+              # Configure target, which hardcodes `/Zi` and has no switch to
+              # turn it off; the CodeView records (about 37 MB) point at a PDB
+              # that is not shipped. Drop them with the std bitcode before the
+              # sidecar is computed: it is keyed to the archive's exact bytes,
+              # and perry ignores a sidecar of other bytes.
+              python scripts/strip-archive-members.py --strip-debug "$dir/perry_stdlib.lib"
+            fi
             echo "::group::sidecars $dir"
             time ./scripts/gc_call_effects/sidecars.sh "$dir"
             echo "::endgroup::"
