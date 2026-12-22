@@ -1433,6 +1433,8 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
                 ("prototype", Mem::Proto),
                 ("from", Mem::Fn),
                 ("concat", Mem::Fn),
+                ("zip", Mem::Fn),
+                ("zipKeyed", Mem::Fn),
             ]),
         ),
         // `console` is one native namespace object (native_module.rs
