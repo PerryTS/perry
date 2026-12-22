@@ -196,7 +196,8 @@ fn param_point(source: &str, offset: u32, name: &str) -> Option<usize> {
 /// a body `{` follows it. Function expressions never get here: they lower to
 /// closures, which carry no whole-program signature. The scan balances
 /// brackets and skips quoted strings; a template literal, a `/` (a regex,
-/// comment or division) or a generic `<T>` gives up rather than guess.
+/// comment or division) or a `<` (JSX, whose text may hold a bare `)`, a
+/// comparison, or a generic) gives up rather than guess.
 fn return_point(source: &str, offset: u32) -> Option<usize> {
     let start = (offset as usize).checked_sub(1)?;
     let rest = source.get(start..)?.strip_prefix("function")?;
@@ -224,7 +225,7 @@ fn return_point(source: &str, offset: u32) -> Option<usize> {
         }
         match b {
             b'\'' | b'"' => quote = Some(b),
-            b'`' | b'/' => return None,
+            b'`' | b'/' | b'<' => return None,
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => {
                 depth = depth.checked_sub(1)?;
@@ -438,7 +439,8 @@ mod tests {
     fn the_return_type_follows_a_parameter_list_of_any_shape() {
         let src = "function f(a = g(1), { b } = { b: [2] }, s = \"x)\") { }\n\
                    function h(t = `)`) { }\nfunction k(d = 1 / 2) { }\n\
-                   function m<T>(x: T) { }\nfunction n(y): number { }";
+                   function m<T>(x: T) { }\nfunction n(y): number { }\n\
+                   function j(v = <b>a){c}</b>) { }";
         let row = |context: &str, name: &str| {
             signature_row(src, &[(context, name, None)], Some("number"))
         };
@@ -448,13 +450,15 @@ mod tests {
             row("(d =", "d"),
             row("(x:", "x"),
             row("(y)", "y"),
+            row("(v =", "v"),
         ];
         assert_eq!(
             annotate(src, &entries).as_deref(),
             Some(
                 "function f(a = g(1), { b } = { b: [2] }, s = \"x)\"): number { }\n\
                  function h(t = `)`) { }\nfunction k(d = 1 / 2) { }\n\
-                 function m<T>(x: T) { }\nfunction n(y): number { }"
+                 function m<T>(x: T) { }\nfunction n(y): number { }\n\
+                 function j(v = <b>a){c}</b>) { }"
             )
         );
     }
