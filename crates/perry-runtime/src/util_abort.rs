@@ -75,19 +75,18 @@ fn abort_event(signal: f64) -> f64 {
     js_nanbox_pointer(event as i64)
 }
 
-fn promise_from_capture(closure: *const ClosureHeader, index: u32) -> *mut crate::promise::Promise {
-    let bits = js_closure_get_capture_ptr(closure, index) as u64;
-    js_nanbox_get_pointer(f64::from_bits(bits)) as *mut crate::promise::Promise
-}
-
 extern "C" fn aborted_resolve_listener(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let promise = promise_from_capture(closure, 0);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise =
+        scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
     let signal = f64::from_bits(js_closure_get_capture_ptr(closure, 1) as u64);
+    let event = abort_event(signal);
+    let promise = js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut crate::promise::Promise;
     if !promise.is_null() {
-        crate::promise::js_promise_schedule_resolve(promise, abort_event(signal));
+        crate::promise::js_promise_resolve(promise, event);
     }
     undefined()
 }
