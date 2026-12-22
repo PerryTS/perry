@@ -4631,6 +4631,10 @@ pub struct Model {
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
     pub assign_pairs_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignkey`): a copy's Set of
+    /// a key the model does not name on a builtin object makes no property
+    /// write record (rule ASSIGN-KEY off: `Model::note_copied_key`).
+    pub assign_key_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
