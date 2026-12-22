@@ -359,6 +359,89 @@ npm() { printf '%s\n' "$*" >> "$CALLS"; }
             self.assertIn('publish ./platform.tgz', calls)
             self.assertNotIn('publish ./wrapper.tgz', calls)
 
+    def test_intel_llvm_kegs_are_cached_whole_and_relinked(self):
+        action = yaml.safe_load((ROOT / '.github/actions/setup-llvm23/action.yml').read_text())
+        steps = {s['name'].removesuffix(' (macOS x86_64)'): s for s in action['runs']['steps']}
+        names = list(steps)
+        versions, relink, pack = (steps[n]['run'] for n in (
+            'LLVM 23 keg versions', 'Relink LLVM 23 kegs', 'Pack LLVM 23 kegs'))
+        # The save follows the install and the pack, before anything else can fail.
+        first = names.index('LLVM 23 (macOS, brew)')
+        self.assertEqual(names[first + 1:first + 3], ['Pack LLVM 23 kegs', 'Save LLVM 23 kegs'])
+        self.assertEqual(steps['Save LLVM 23 kegs']['if'],
+                         "steps.llvm-kegs-pack.outcome == 'success'")
+        guard = steps['Pack LLVM 23 kegs']['if']
+        self.assertIn("&& github.ref == 'refs/heads/main'", guard)
+        self.assertIn('&& contains(fromJSON(\'["schedule", "push", "workflow_dispatch"]\'), '
+                      'github.event_name)', guard)
+        self.assertNotIn('restore-keys', steps['Restore LLVM 23 kegs']['with'])
+        # Like brew: unlink acts on the keg opt/ names, and link refuses while
+        # another version is linked.
+        brew = r'''#!/bin/bash
+name="${!#}"
+case "$1" in
+  --prefix) echo "$PREFIX" ;;
+  --cellar) echo "$PREFIX/Cellar" ;;
+  update) ;;
+  deps) echo zstd ;;
+  info) [[ $3 == llvm@23 && $# == 3 ]] && { echo '{"formulae":[{"name":"llvm"}]}'; exit; }
+    echo '{"formulae":[{"name":"llvm","versions":{"stable":"23.1.8"},"revision":0},
+      {"name":"zstd","versions":{"stable":"1.6.0"},"revision":'"$REVISION"'}]}' ;;
+  unlink) [[ $(readlink "$PREFIX/opt/$name") == "../Cellar/$(cat "$PREFIX/linked/$name")" ]] \
+    && rm "$PREFIX/linked/$name"; exit 0 ;;
+  link) [[ ! -e $PREFIX/linked/$name ]] || { echo "already linked: $name" >&2; exit 1; }
+    [[ $name != llvm ]] || { echo 'llvm is keg-only' >&2; exit 1; }
+    readlink "$PREFIX/opt/$name" | sed 's,^../Cellar/,,' > "$PREFIX/linked/$name" ;;
+  *) echo "unexpected brew $*" >&2; exit 99 ;;
+esac
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'bin').mkdir()
+            for tool, source in (('brew', brew), ('sw_vers', '#!/bin/bash\necho 26.2\n'),
+                                 ('shasum', '#!/bin/bash\nexec python3 -c "import hashlib, sys; '
+                                  'print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"\n')):
+                (root / 'bin' / tool).write_text(source)
+                (root / 'bin' / tool).chmod(0o755)
+            env = {'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': tmp,
+                   'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'X64', 'GITHUB_OUTPUT': str(root / 'out')}
+
+            def run(source, prefix, **extra):
+                return shell(source, cwd=root, env={**env, 'PREFIX': str(root / prefix), **extra})
+
+            def outputs(revision):
+                (root / 'out').write_text('')
+                result = run(versions, 'old', REVISION=revision)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return dict(line.split('=', 1) for line in (root / 'out').read_text().splitlines())
+
+            out = outputs('1')
+            self.assertEqual(out['kegs'].split(), ['llvm/23.1.8', 'zstd/1.6.0_1'])
+            self.assertRegex(out['key'], r'^llvm23-kegs-macOS-X64-26-[0-9a-f]{16}$')
+            self.assertNotEqual(out['key'], outputs('2')['key'])
+
+            tar = root / 'llvm23-kegs.tar'
+            for keg in out['kegs'].split():
+                self.assertNotEqual(run(pack, 'old', KEGS=out['kegs']).returncode, 0)
+                self.assertFalse(tar.exists(), 'an incomplete install must not be packed')
+                (root / 'old/Cellar' / keg).mkdir(parents=True)
+                (root / 'old/Cellar' / keg / 'INSTALL_RECEIPT.json').write_text('{}')
+            result = run(pack, 'old', KEGS=out['kegs'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            new = root / 'new'
+            for directory in ('opt', 'linked', 'Cellar/zstd/1.5.0'):
+                (new / directory).mkdir(parents=True)
+            (new / 'opt/zstd').symlink_to('../Cellar/zstd/1.5.0')
+            (new / 'linked/zstd').write_text('zstd/1.5.0\n')
+            result = run(relink, 'new', KEGS=out['kegs'], FORMULA=out['formula'])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for keg in out['kegs'].split():
+                linked = new / 'opt' / keg.split('/')[0]
+                self.assertEqual(linked.resolve(), (new / 'Cellar' / keg).resolve())
+                self.assertTrue((linked / 'INSTALL_RECEIPT.json').is_file())
+            self.assertEqual((new / 'linked/zstd').read_text().strip(), 'zstd/1.6.0_1')
+
     def test_apt_install_still_gates_after_update_failure(self):
         workflows = [JOBS, yaml.safe_load((ROOT / '.github/workflows/test.yml').read_text())['jobs']]
         sources = [s['run'] for jobs in workflows for job in jobs.values()
