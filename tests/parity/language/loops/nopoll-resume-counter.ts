@@ -46,7 +46,7 @@ function counted(n: number): number {
 // become an integer: the ordinary loop then takes its indexed region.
 const v = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8]);
 
-function region(n: number, k: number): number {
+function region(v: Float64Array, n: number, k: number): number {
   let h = 0.5;
   for (let i = 0; i < n; i++) {
     const t = v[i];
@@ -56,7 +56,7 @@ function region(n: number, k: number): number {
   return h;
 }
 
-function regionFromTwo(n: number, k: number): number {
+function regionFromTwo(v: Float64Array, n: number, k: number): number {
   let h = 0.5;
   for (let i = 2; i < n; i++) {
     if (v[i] < 4) h = (h ^ v[i]) | 0;
@@ -79,5 +79,5 @@ console.log("fromFive", fromFive(seven));
 console.log("carried", carried(six));
 console.log("counted", counted(six));
 console.log("literal", flip(2), carried(6));
-console.log("region", region(eight, five), regionFromTwo(eight, five));
+console.log("region", region(v, eight, five), regionFromTwo(v, eight, five));
 console.log("negativeZeroStart", negativeZeroStart(one));
