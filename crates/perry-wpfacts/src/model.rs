@@ -3192,7 +3192,7 @@ pub struct Model {
     pub implicit_done: crate::pts::FxHashMap<(Tok, Protocol), NodeId>,
     /// Rule R2: the inspect depth limit a console call with default options
     /// may run under (0: the default, 2). The runtime's limit holds for the
-    /// dynamic extent of the call that set it (`InspectDepthLimitGuard`), so
+    /// dynamic extent of the call that set it (`InspectSettingsGuard`), so
     /// a console call run by a hook or getter inside `console.dir(x, opts)`
     /// or `%o` formats under that limit: the join of the raised limits
     /// whose touches may run program code (`Model::raise_inspect_limit`).

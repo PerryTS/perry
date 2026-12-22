@@ -8,7 +8,8 @@
 //! parent for `format_jsvalue` and the circular-reference bookkeeping via
 //! `super::`.
 
-use super::{format_jsvalue, inspect_compact_enabled, inspect_depth_limit};
+use super::value_repr::more_items_label;
+use super::{format_jsvalue, inspect_settings};
 use crate::string::StringHeader;
 use crate::value::JSValue;
 
@@ -32,8 +33,10 @@ fn wrap(label: &str, count: usize, parts: &[String]) -> String {
         return format!("{}(0) {{}}", label);
     }
     let inner = parts.join(", ");
-    let use_multiline =
-        !inspect_compact_enabled() || count > 6 || inner.len() + label.len() + 8 > 76;
+    let settings = inspect_settings();
+    let fits = settings.break_length == usize::MAX
+        || (count <= 6 && inner.len() + label.len() + 8 <= settings.break_length - 4);
+    let use_multiline = !settings.compact || !fits;
     if !use_multiline {
         format!("{}({}) {{ {} }}", label, count, inner)
     } else {
@@ -54,7 +57,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
     if map.is_null() {
         return "Map(0) {}".to_string();
     }
-    if depth > inspect_depth_limit() {
+    if depth > inspect_settings().depth {
         return "[Map]".to_string();
     }
     let size = (*map).size as usize;
@@ -83,9 +86,10 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
             })
         })
     };
-    let mut parts: Vec<String> = Vec::with_capacity(size);
+    let shown = size.min(inspect_settings().max_array_length.unwrap_or(size));
+    let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
-    while parts.len() < size
+    while parts.len() < shown
         && let Some((key, value)) = entry_at(i)
     {
         i += 1;
@@ -98,6 +102,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         let value = format_member(value.get_nanbox_f64(), depth);
         parts.push(format!("{key} => {value}"));
     }
+    parts.extend(more_items_label(size - shown));
     wrap("Map", size, &parts)
 }
 
@@ -109,7 +114,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
     if set.is_null() {
         return "Set(0) {}".to_string();
     }
-    if depth > inspect_depth_limit() {
+    if depth > inspect_settings().depth {
         return "[Set]".to_string();
     }
     let size = (*set).size as usize;
@@ -126,9 +131,10 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
             (i < crate::set::set_used_entries(set) as usize).then(|| *(*set).elements.add(i))
         })
     };
-    let mut parts: Vec<String> = Vec::with_capacity(size);
+    let shown = size.min(inspect_settings().max_array_length.unwrap_or(size));
+    let mut parts: Vec<String> = Vec::with_capacity(shown);
     let mut i = 0;
-    while parts.len() < size
+    while parts.len() < shown
         && let Some(value) = value_at(i)
     {
         i += 1;
@@ -137,6 +143,7 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         }
         parts.push(format_member(value, depth));
     }
+    parts.extend(more_items_label(size - shown));
     wrap("Set", size, &parts)
 }
 

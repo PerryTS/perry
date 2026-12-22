@@ -270,7 +270,7 @@ impl Model {
 
     /// A touch under raised limit `limit` may run program code (a hook, a
     /// getter): a console call that code makes formats under `limit`
-    /// (`InspectDepthLimitGuard` holds for the dynamic extent). Every
+    /// (`InspectSettingsGuard` holds for the dynamic extent). Every
     /// ambient console request is re-issued under it (monotone).
     pub(super) fn raise_inspect_limit(&mut self, limit: u8) {
         let limit = limit.min(INSPECT_HARD_CAP);
