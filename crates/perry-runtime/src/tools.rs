@@ -57,8 +57,6 @@ pub extern "C" fn js_perry_tool_register(
     is_static: f64,
     mcp: f64,
 ) -> f64 {
-    static ARMED: std::sync::Once = std::sync::Once::new();
-    ARMED.call_once(mcp::arm_if_requested);
     let params = text(params);
     let tool = Tool {
         id: text(id),
@@ -257,7 +255,7 @@ pub unsafe extern "C" fn perry_intent_free(json: *mut c_char) {
 }
 
 #[path = "tools_mcp.rs"]
-mod mcp;
+pub mod mcp;
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

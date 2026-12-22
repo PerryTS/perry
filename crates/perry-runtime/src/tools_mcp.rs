@@ -1,10 +1,13 @@
 //! `./app --mcp-server`: once the program's event loop drains, the binary
 //! answers MCP JSON-RPC on stdin/stdout, one message per line, until stdin
-//! closes. The program's own stdout writes go to stderr from the first tool
-//! registration on, so they cannot corrupt the protocol stream.
+//! closes, and keeps running the event loop between messages. The program's
+//! own stdout writes go to stderr from before its first module initializes,
+//! so they cannot corrupt the protocol stream.
 
+use std::collections::VecDeque;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
@@ -15,19 +18,31 @@ static SERVING: AtomicBool = AtomicBool::new(false);
 #[cfg(unix)]
 static PROTOCOL_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
-/// Called by the first tool registration.
-pub(super) fn arm_if_requested() {
-    if !std::env::args().skip(1).any(|arg| arg == "--mcp-server") {
+/// Lines the stdin reader thread hands to the main thread; `None` is EOF.
+static INBOX: Mutex<VecDeque<Option<String>>> = Mutex::new(VecDeque::new());
+
+/// The feature install of a program with `@tool` methods: runs at the end of
+/// `js_gc_init`, before any module initializes.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_mcp_server() {
+    if !std::env::args_os().skip(1).any(|arg| arg == "--mcp-server") {
         return;
     }
-    #[cfg(unix)]
-    unsafe {
-        let fd = libc::dup(libc::STDOUT_FILENO);
-        if fd >= 0 && libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) >= 0 {
-            PROTOCOL_FD.store(fd, Ordering::Relaxed);
-        }
+    #[cfg(not(unix))]
+    {
+        eprintln!("--mcp-server is supported only on macOS and Linux");
+        std::process::exit(2);
     }
-    crate::os_hook_slots::install_loop_drained(serve);
+    #[cfg(unix)]
+    {
+        unsafe {
+            let fd = libc::fcntl(libc::STDOUT_FILENO, libc::F_DUPFD_CLOEXEC, 0);
+            if fd >= 0 && libc::dup2(libc::STDERR_FILENO, libc::STDOUT_FILENO) >= 0 {
+                PROTOCOL_FD.store(fd, Ordering::Relaxed);
+            }
+        }
+        crate::os_hook_slots::install_loop_drained(serve);
+    }
 }
 
 fn protocol_out() -> Box<dyn Write> {
@@ -43,22 +58,44 @@ fn protocol_out() -> Box<dyn Write> {
     Box::new(std::io::stdout())
 }
 
-/// Serves until stdin closes; a drain inside a tool call does not re-enter.
+fn read_stdin() {
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        INBOX.lock().unwrap().push_back(Some(line));
+        crate::event_pump::js_notify_main_thread();
+    }
+    INBOX.lock().unwrap().push_back(None);
+    crate::event_pump::js_notify_main_thread();
+}
+
+/// Serves until stdin closes, running the event loop between messages; a
+/// drain inside a tool call does not re-enter.
 fn serve() {
     if SERVING.swap(true, Ordering::AcqRel) {
         return;
     }
     let mut out = protocol_out();
-    for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(reply) = reply(&line) {
-            if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
-                break;
+    std::thread::spawn(read_stdin);
+    loop {
+        crate::promise::microtasks::js_promise_run_microtasks_await_loop();
+        unsafe { super::js_run_stdlib_pump() };
+        crate::timer::js_await_loop_tick_timers();
+        loop {
+            let next = INBOX.lock().unwrap().pop_front();
+            match next {
+                None => break,
+                Some(None) => return,
+                Some(Some(line)) if line.trim().is_empty() => {}
+                Some(Some(line)) => {
+                    if let Some(reply) = reply(&line) {
+                        if writeln!(out, "{reply}").and_then(|()| out.flush()).is_err() {
+                            return;
+                        }
+                    }
+                }
             }
         }
+        crate::event_pump::js_wait_for_event();
     }
 }
 
@@ -71,13 +108,23 @@ pub(super) fn reply(line: &str) -> Option<String> {
             return Some(json!({ "jsonrpc": "2.0", "id": null, "error": error }).to_string());
         }
     };
+    let invalid = || {
+        let error = json!({ "code": -32600, "message": "invalid request" });
+        Some(json!({ "jsonrpc": "2.0", "id": null, "error": error }).to_string())
+    };
+    let Some(method) = request.as_object().and_then(|r| r.get("method")) else {
+        return invalid();
+    };
+    let Some(method) = method.as_str() else {
+        return invalid();
+    };
     let id = request.get("id")?.clone();
     let params = request.get("params").cloned().unwrap_or(Value::Null);
-    let outcome = match request.get("method").and_then(Value::as_str) {
-        Some("initialize") => Ok(initialize(&params)),
-        Some("ping") => Ok(json!({})),
-        Some("tools/list") => Ok(json!({ "tools": super::mcp_entries() })),
-        Some("tools/call") => call(&params),
+    let outcome = match method {
+        "initialize" => Ok(initialize(&params)),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": super::mcp_entries() })),
+        "tools/call" => call(&params),
         _ => Err((-32601, "method not found".to_string())),
     };
     let reply = match outcome {
@@ -95,7 +142,7 @@ fn initialize(params: &Value) -> Value {
         .into_iter()
         .find(|v| Some(*v) == asked)
         .unwrap_or(PROTOCOL_VERSIONS[0]);
-    let name = std::env::args()
+    let name = std::env::args_os()
         .next()
         .and_then(|path| {
             let path = std::path::Path::new(&path);

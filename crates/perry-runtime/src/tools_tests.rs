@@ -179,4 +179,16 @@ fn the_mcp_server_calls_tools_through_the_table() {
         r#"{"error":{"code":-32601,"message":"method not found"},"id":8,"jsonrpc":"2.0"}"#
     );
     assert!(mcp("{oops").unwrap().contains(r#""code":-32700"#));
+    let invalid =
+        r#"{"error":{"code":-32600,"message":"invalid request"},"id":null,"jsonrpc":"2.0"}"#;
+    assert_eq!(mcp("42").unwrap(), invalid);
+    assert_eq!(mcp(r#"{"jsonrpc":"2.0","id":9}"#).unwrap(), invalid);
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","id":9,"method":3}"#).unwrap(),
+        invalid
+    );
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#),
+        None
+    );
 }

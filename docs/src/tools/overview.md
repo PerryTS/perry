@@ -96,10 +96,12 @@ A program with `@tool` methods is an MCP server over stdio when launched with
 - The program runs as usual first: its top-level code, then its event loop.
   It reads `--mcp-server` in `process.argv` like any other argument and may
   skip work it does not need as a server.
-- From the first `@tool` class definition on, the program's own writes to
-  stdout go to stderr; stdout carries only the protocol.
+- Before any module initializes, the program's own writes to stdout are sent
+  to stderr; stdout carries only the protocol.
 - Once the event loop drains, the binary answers newline-delimited JSON-RPC
-  on stdin until stdin closes, then exits as usual.
+  on stdin until stdin closes, then exits as usual. The event loop keeps
+  running between messages, so timers and callbacks a tool schedules run
+  during the session.
 - `initialize` answers with the client's protocol version when it is
   `2025-06-18`, `2025-03-26` or `2024-11-05`, else with `2025-06-18`, and
   declares the `tools` capability. `ping` answers `{}`.
@@ -108,10 +110,10 @@ A program with `@tool` methods is an MCP server over stdio when launched with
 - `tools/call` runs the tool through the dispatch table. A string result is
   the text content as is, any other result is its JSON, and an error is the
   text content with `isError: true`. An unknown tool name is the JSON-RPC
-  error `-32602`.
+  error `-32602`, a message that is not a request object `-32600`.
 
-Output written to stdout before the first `@tool` class is defined still goes
-to stdout. Standard output is redirected on macOS and Linux only.
+`--mcp-server` is available on macOS and Linux; elsewhere the program prints
+an error and exits with status 2.
 
 ## The manifest
 
