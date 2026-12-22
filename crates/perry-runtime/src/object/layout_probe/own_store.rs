@@ -1345,9 +1345,14 @@ unsafe fn function_own_intrinsic_keyed(
         },
         _ => {
             // Arrows, non-constructors and async bodies have no own
-            // `prototype`.
+            // `prototype`; a generator owns one though it cannot construct,
+            // also as a method (ECMA-262 15.5.4, 15.6.4) (#17242).
+            let flags = (*info).flags;
+            if flags & crate::closure::FN_GENERATOR != 0 && flags & crate::closure::FN_ARROW == 0 {
+                return constructing_own_prototype(c);
+            }
             let header = crate::gc::header_from_trusted_user_ptr(c.cast());
-            if (*info).flags & (crate::closure::FN_ARROW | crate::closure::FN_NON_CONSTRUCTOR) != 0
+            if flags & (crate::closure::FN_ARROW | crate::closure::FN_NON_CONSTRUCTOR) != 0
                 || (*header)._reserved & crate::gc::GC_CLOSURE_NON_CONSTRUCTABLE != 0
             {
                 return None;

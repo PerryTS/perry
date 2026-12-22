@@ -187,7 +187,10 @@ pub(in crate::server) unsafe extern "C" fn listening(
     _: *const RawClosureHeader,
     this: JsThis,
 ) -> f64 {
-    perry_ext_ws::attached_server_listening(object_handle(this.as_f64()));
+    let scope = TransientRootScope::enter();
+    let this = scope.root_nanbox(this.as_f64());
+    super::limits::start_checking(this.get());
+    perry_ext_ws::attached_server_listening(object_handle(this.get()));
     undefined()
 }
 

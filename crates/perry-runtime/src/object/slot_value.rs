@@ -68,6 +68,10 @@ impl<const N: usize, K: ArgumentKey> ArgumentProperty<N, K> {
             std::marker::PhantomData,
         )
     }
+    /// The property as its caller read it.
+    pub(crate) fn already_read(value: f64) -> Self {
+        Self(value, std::marker::PhantomData)
+    }
 }
 impl<const N: usize, K> SlotValue for ArgumentProperty<N, K> {
     fn bits(self) -> f64 {

@@ -97,6 +97,12 @@ pub extern "C" fn js_perry_event_uncaught(error: f64) -> f64 {
 /// retire on the ordinary return path.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_event_get(owner: f64, key: f64) -> f64 {
+    js_perry_event_get_or(owner, key, undefined())
+}
+
+/// [`js_perry_event_get`] with the primitive a throwing getter reads as.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_perry_event_get_or(owner: f64, key: f64, thrown: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
     let key = scope.root_nanbox_f64(key);
@@ -104,7 +110,10 @@ pub extern "C" fn js_perry_event_get(owner: f64, key: f64) -> f64 {
         crate::value::js_dyn_index_get(owner.get_nanbox_f64(), key.get_nanbox_f64())
     }) {
         Ok(value) => value,
-        Err(error) => event_exception(error),
+        Err(error) => {
+            event_exception(error);
+            thrown
+        }
     }
 }
 

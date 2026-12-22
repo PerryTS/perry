@@ -180,15 +180,22 @@ pub(super) fn listen_plan(
 /// closes at all (still open after 2 s) and simply omits the `Keep-Alive`
 /// header. See `ServerResponse::apply_default_connection_headers_for`.
 pub(crate) fn idle_close_ms(server: &HttpServer) -> u64 {
-    if !(server.keep_alive_timeout > 0.0) {
+    idle_close(server.keep_alive_timeout, server.keep_alive_timeout_buffer)
+}
+
+/// [`idle_close_ms`] of the two values. As in node's `resOnFinish`, a timeout
+/// that is not a finite number is none and such a buffer is the default one;
+/// a timer has no interval under 1 ms, so a fraction still closes.
+pub(crate) fn idle_close(timeout: f64, buffer: f64) -> u64 {
+    if !(timeout > 0.0 && timeout.is_finite()) {
         return 0;
     }
-    let buffer = if server.keep_alive_timeout_buffer > 0.0 {
-        server.keep_alive_timeout_buffer
+    let buffer = if buffer >= 0.0 && buffer.is_finite() {
+        buffer
     } else {
-        0.0
+        1_000.0
     };
-    (server.keep_alive_timeout + buffer).max(0.0) as u64
+    ((timeout + buffer) as u64).max(1)
 }
 
 #[cfg(test)]

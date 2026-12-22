@@ -42,12 +42,16 @@ pub(crate) use deferred_events::{
     queue_listen_error_parts, register_listen_callback, withdraw_listen_callbacks,
 };
 use deferred_events::{drain_deferred_close_for, drain_deferred_listen_for};
+pub(crate) mod limits;
 mod turnloop_listen;
 use turnloop_listen::try_listen_on_turnloop;
 pub(crate) use turnloop_listen::{
-    emit_connection, idle_close_ms, note_turnloop_request_aborted, queue_turnloop_upgrade,
-    turnloop_connection_closed,
+    emit_connection, idle_close, idle_close_ms, note_turnloop_request_aborted,
+    queue_turnloop_upgrade, turnloop_connection_closed,
 };
+
+/// Node's default `connectionsCheckingInterval`.
+const CONNECTIONS_CHECKING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Backing struct for an `http.Server` JS-side handle.
 pub struct HttpServer {
@@ -128,6 +132,9 @@ pub struct HttpServer {
     /// so we track just the flag the `_http_server` introspection key
     /// exposes.
     pub connections_checking_interval_destroyed: bool,
+    /// The longest a receiving connection waits before its limits are read
+    /// again: an assignment has no other way to reach it.
+    pub connections_checking_interval: std::time::Duration,
     /// #5011 — mirrors Node's `server.unref()` / `server.ref()`. When
     /// `unref()`ed, a listening server no longer keeps the event loop
     /// alive, so the process can exit even while it's still bound. Starts
@@ -219,6 +226,7 @@ impl HttpServer {
             keep_alive: false,
             keep_alive_initial_delay: 0.0,
             connections_checking_interval_destroyed: false,
+            connections_checking_interval: CONNECTIONS_CHECKING_INTERVAL,
             refed: true,
             is_bun_server: false,
             bun_error_handler: 0,
