@@ -44,6 +44,7 @@ const HEAD: &str = "function hit(...a: any[]): any { return 1; }\nconst xs: any[
 /// inactive without the rule.
 const HOLES: &[(&str, &str)] = &[
     ("forEach", "xs.forEach(...[(x: any) => { hit(x); }]);"),
+    ("find", "console.log(xs.find(...[(x: any) => hit(x) > 5]));"),
     (
         "findIndex",
         "console.log(xs.findIndex(...[(x: any) => hit(x) > 5]));",
@@ -151,7 +152,6 @@ const COVERED: &[(&str, &str)] = &[
         "every",
         "console.log(xs.every(...[(x: any) => hit(x) > 5]));",
     ),
-    ("find", "console.log(xs.find(...[(x: any) => hit(x) > 5]));"),
     (
         "sort",
         "console.log(xs.sort(...[(a: any, b: any) => hit(a) - b]).length);",

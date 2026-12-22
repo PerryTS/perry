@@ -190,6 +190,7 @@ mod field_array_push;
 mod field_test_narrowing;
 mod field_truthy_filter;
 mod fill_births;
+mod find_absent;
 mod finreg1;
 mod first_store_order;
 mod fn_birth;
