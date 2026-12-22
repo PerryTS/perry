@@ -45,7 +45,13 @@ fn lookup(src: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
 }
 
 /// `px` = `new Proxy(t, { h })`, then `op`.
-pub(super) fn site_with(t: &str, h: &str, op: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
+pub(super) fn site_with(
+    t: &str,
+    h: &str,
+    op: &str,
+    proven: bool,
+    cfg: FactsConfig,
+) -> Result<(), String> {
     let src = format!(
         "{PRE}const px: any = new Proxy({t}, {{ {h} }});\n{op}\nconsole.log(payload.n); // LOOKUP_N\n"
     );
