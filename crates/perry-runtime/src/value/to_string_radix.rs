@@ -215,6 +215,21 @@ fn next_double(x: f64) -> f64 {
     f64::from_bits(next)
 }
 
+/// `receiver.method` on `null` or `undefined` throws the member read's
+/// TypeError. A method entry that codegen calls without reading the method
+/// from its receiver asks here first.
+#[inline]
+pub(crate) fn reject_nullish_receiver(receiver: f64, method: &'static str) {
+    let receiver = JSValue::from_bits(receiver.to_bits());
+    if receiver.is_undefined() || receiver.is_null() {
+        crate::error::js_throw_type_error_property_access(
+            receiver.is_null() as u32,
+            method.as_ptr(),
+            method.len(),
+        );
+    }
+}
+
 /// Convert a NaN-boxed f64 value to a string with the given radix argument.
 /// `radix_value` is the *raw* NaN-boxed radix argument (number/string/bool/
 /// undefined); it is ToNumber/ToInteger-coerced and validated to `2..=36`
@@ -226,6 +241,7 @@ pub extern "C" fn js_jsvalue_to_string_radix(
     radix_value: f64,
 ) -> *mut crate::string::StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
+    reject_nullish_receiver(value, "toString");
 
     // A Temporal value's `toString` takes an *options object*, not a radix —
     // the codegen routes any single-arg `.toString(x)` here. Dispatch back to
@@ -327,6 +343,16 @@ fn number_to_radix_string(n: f64, radix: i32) -> *mut crate::string::StringHeade
 #[cfg(test)]
 mod radix_tostring_tests {
     use super::*;
+
+    #[test]
+    fn a_nullish_receiver_throws() {
+        for tag in [crate::value::TAG_UNDEFINED, crate::value::TAG_NULL] {
+            let receiver = f64::from_bits(tag);
+            let thrown =
+                crate::exception::catch_js_throw(|| js_jsvalue_to_string_radix(receiver, 16.0));
+            assert!(thrown.is_err(), "receiver {tag:#x} gave a string");
+        }
+    }
 
     #[test]
     fn integer_radix_formatting() {

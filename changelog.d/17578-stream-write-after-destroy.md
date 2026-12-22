@@ -1,0 +1,1 @@
+`writable.write()` after `destroy()` no longer reaches `_write` and no longer drops its callback: the callback receives `ERR_STREAM_DESTROYED` ("Cannot call write after a stream was destroyed") on the next tick and `write()` returns `false`, as in Node. This covers every classic writable, including Transform, PassThrough and the native `Hash`/`Hmac` streams.

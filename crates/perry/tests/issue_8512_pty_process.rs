@@ -23,6 +23,7 @@ term.onData((chunk: string) => { text += chunk; });
 term.onExit((event: { exitCode: number }) => {
   if (!text.includes("native_ok")) throw new Error("PTY output missing: " + text);
   if (event.exitCode !== 0) throw new Error("unexpected exit code");
+  if (Object.keys(event).join() !== "exitCode") throw new Error("bun-pty exit payload: " + JSON.stringify(event));
   console.log("PTY_OK");
 });
 term.resize(100, 40);

@@ -127,6 +127,27 @@ pub(in crate::builtins) fn bobj_method(
             }
             ret_tok(m, call, t);
         }
+        ("Collection", Some(n @ ("getOrInsert" | "getOrInsertComputed")))
+            if matches!(kind, "Map" | "WeakMap") =>
+        {
+            use crate::builtins::object_statics::arg_or_undef;
+            let key = arg_or_undef(m, call, 0);
+            let key = maybe_absent(m, &c, key);
+            m.identity(key, IdentityRoute::Collection);
+            let arg = arg_or_undef(m, call, 1);
+            let value = if n == "getOrInsertComputed" {
+                cb_call(m, call, arg, ThisArg::Undef, vec![key], ArgList::Complete)
+            } else {
+                maybe_absent(m, &c, arg)
+            };
+            // Only the result of the callback enters the map on a miss.
+            // A hit can return any existing value, including undefined.
+            m.edge(key, elems);
+            m.edge(value, elems);
+            m.map_set(t, &[key, value], false);
+            let vals = m.map_vals(t);
+            m.edge(vals, c.ret);
+        }
         ("Collection", Some("get")) => {
             if let Some(&k) = c.arg(0) {
                 m.identity(k, IdentityRoute::Collection);

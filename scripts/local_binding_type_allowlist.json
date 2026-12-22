@@ -282,6 +282,14 @@
       "reason": "The annotation selects a checked element emitter. B4 admission validates the live receiver and the generic boxed property fallback handles every miss."
     },
     {
+      "path": "crates/perry-codegen/src/lower_call/atomics_inline.rs",
+      "function": "declared_kind",
+      "access": "local_type_hint",
+      "count": 1,
+      "classification": "runtime-validated",
+      "reason": "The declaration only selects the element width of the inline Atomics arm. The arm runs behind the receiver's header test (an integer typed array of that kind, or a fixed-length view of it), the index, bounds, operand and alignment tests; every miss calls the runtime entry, which validates the receiver itself."
+    },
+    {
       "path": "crates/perry-codegen/src/lower_call/dataview_intrinsic.rs",
       "function": "declared_data_view",
       "access": "local_type_hint",
@@ -485,7 +493,7 @@
       "path": "crates/perry-codegen/src/stmt/indexed_owner_loop.rs",
       "function": "indexes_declared_typed",
       "access": "local_type_hint",
-      "count": 1,
+      "count": 2,
       "classification": "runtime-validated",
       "reason": "The declaration only orders the tiers: it tries the indexed region before the packed-Array tiers. It licenses no load; the region's admission guards test the live receiver's header (owner or fixed-length view of the kind over a plain owner) and every miss runs the original loop."
     },

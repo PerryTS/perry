@@ -311,11 +311,29 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
 /// the value `x` holds: the let copied it (ECMA-262 14.3.1.2), and nothing
 /// between writes either (a let of a local read, a test without a write,
 /// a branch that always leaves and so never reaches here). So what the
-/// test implies of `v` it implies of `x` (a closure that writes `x` keeps
-/// `x` out of the narrowing, `scope_locals`). The inliner binds a
+/// test implies of `v` it implies of `x`.
+///
+/// "Nothing between writes either" is of the text of the run only where
+/// no other code can write the binding. A test may call (a function, a
+/// getter, a `valueOf`/`toString`, a Proxy trap) or suspend (`await`,
+/// `yield`), and the code that runs then may write `v` through a closure
+/// (9.1.1.1.5 SetMutableBinding): the test then reads the written value,
+/// which `x` never held. So a pair is taken only for a `v` no code but the
+/// run's own text can write: a `const` (its initialization is its one
+/// write, 14.3.1.2 / 9.1.1.1.4; a read before it throws), or a binding
+/// `own` holds of (the body's narrowing scope, `scope_locals`: no closure
+/// writes it and no hoisted box holds it). `x` is under the same condition
+/// where the fact is applied (`Gen::narrow_guard_facts`: outside the scope
+/// it is a cell, and no cell is narrowed through a copy). Each pair of a
+/// chain (`let v = x; let w = v`) is judged alone. A `var` declarator
+/// stores into the binding that exists (14.3.2.1: `var v = x; var v = y`
+/// leaves `v` holding `y`'s value; `var v = x; var x = z` rewrites `x`),
+/// so a pair is not taken when a statement of the run nearer the guard
+/// declares its `v` or its `x` again. The inliner binds a
 /// parameter so: `validateString(path)` becomes `let value = path; if
 /// (typeof value !== "string") throw ..`.
-pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
+/// `PERRY_FACTS_SABOTAGE=aliaswrite` takes every pair (`own` always true).
+pub(crate) fn guard_aliases(ss: &[Stmt], i: usize, own: &dyn Fn(u32) -> bool) -> Vec<(u32, u32)> {
     let writes = |c: &Expr| {
         expr_has(c, &mut |x| {
             written_local(x).is_some() || matches!(x, Expr::Closure { .. })
@@ -328,13 +346,21 @@ pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
     if writes(condition) {
         return out;
     }
+    // The locals the statements already seen (nearer the guard) declare.
+    let mut later: Vec<u32> = Vec::new();
     for st in ss[..i].iter().rev() {
         match st {
             Stmt::Let {
                 id,
+                mutable,
                 init: Some(Expr::LocalGet(x)),
                 ..
-            } => out.push((*id, *x)),
+            } => {
+                if (!*mutable || own(*id)) && !later.contains(id) && !later.contains(x) {
+                    out.push((*id, *x))
+                }
+                later.push(*id);
+            }
             Stmt::If {
                 condition,
                 then_branch,

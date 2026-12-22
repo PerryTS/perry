@@ -222,16 +222,53 @@ impl Model {
         n
     }
 
+    /// A [[Set]] of `a` on an instance of `tm` may make no own data
+    /// property: ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor climbs the
+    /// chain while the key is absent (step 1.b), and a property it finds
+    /// there decides the store: an accessor's setter runs, or the store
+    /// fails without one (steps 5-7), and a non-writable data property makes
+    /// it fail (step 2.a). Either way the receiver gains no own `a`, and a
+    /// later [[Get]] (10.1.8.1) answers from the chain. Such a property is
+    /// an accessor a class body of the chain declares (`Tmpl::accessor_keys`),
+    /// a computed member that may name `a`, or a key a definition put on
+    /// one of the chain's prototypes while solving (`proto_defined_key`).
     pub(super) fn chain_accessor_key(&self, tm: TmplId, a: Atom) -> bool {
         let mut cur = Some(tm);
         while let Some(c) = cur {
             let t = &self.tmpls[c as usize];
-            if t.accessor_keys.contains(&a) || t.has_computed_members {
+            if t.accessor_keys.contains(&a)
+                || t.has_computed_members
+                || self.proto_defined_key(c, a)
+            {
                 return true;
             }
             cur = t.parent;
         }
         false
+    }
+
+    /// The prototype of class `c` holds `a` (or any key: `STAR_KEY`) as a
+    /// key a definition made: `Model::accessor_keys` of the prototype, which
+    /// `Object.defineProperty` / `defineProperties` and an accessor install
+    /// fill for an accessor and for a data descriptor alike (its attributes
+    /// may make it non-writable). `note_proto_key_defined` re-runs the
+    /// lookups an own key answered before the definition was seen. Read by
+    /// `class_holds` and `virt_own`; `surely_own_data` asks the whole chain
+    /// (`chain_takes_set`).
+    fn proto_defined_key(&self, c: TmplId, a: Atom) -> bool {
+        if self.protodef_sabotage {
+            return false;
+        }
+        self.tok_index
+            .get(&TokKind::Proto(c))
+            .and_then(|p| self.accessor_keys.get(p))
+            .is_some_and(|ks| {
+                self.accessor_key_in(ks, a)
+                    || self
+                        .atom_index
+                        .get(crate::STAR_KEY)
+                        .is_some_and(|s| ks.contains(s))
+            })
     }
 
     /// `t` gains own key `a` (`None`: any key): for each published class

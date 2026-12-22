@@ -572,6 +572,20 @@ pub enum PromiseState {
 /// Closure pointer type for promise handlers (closures, not raw function pointers)
 pub type ClosurePtr = *const crate::closure::ClosureHeader;
 
+/// Claim an internal promise's producer completion if it is still available.
+/// A previous producer can still own the slot across a writer lock change.
+///
+/// # Safety
+/// Both pointers must be live. The closure must accept the settlement value
+/// and a fulfillment flag and be safe to run during settlement.
+pub unsafe fn try_attach_step_completion(promise: *mut Promise, completion: ClosurePtr) -> bool {
+    if (*promise).state != PromiseState::Pending || (*promise).reason.to_bits() != 0 {
+        return false;
+    }
+    step_completion::attach_step_completion(promise, completion);
+    true
+}
+
 /// A Promise represents an eventual completion (or failure) of an async operation
 #[repr(C)]
 pub struct Promise {

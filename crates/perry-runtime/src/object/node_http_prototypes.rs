@@ -1500,19 +1500,16 @@ pub unsafe extern "C" fn js_node_http_response_clear_send_date(response: f64) {
     response_set::<sr::HI_ATOM_SEND_DATE>(response, b"sendDate", Bool(false));
 }
 
-/// Copy the live server's property after the response constructor returns.
+/// Give a constructed response the `maxRequestsPerSocket` read from its server.
 /// # Safety
 /// Both arguments are live values on the same agent.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_node_http_response_copy_request_limit(server: f64, response: f64) {
+pub unsafe extern "C" fn js_node_http_response_copy_request_limit(limit: f64, response: f64) {
     use crate::object::{runtime_layouts::SERVER_RESPONSE as sr, slot_value::ArgumentProperty};
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let response = scope.root_nanbox_f64(response);
-    let limit = ArgumentProperty::<0, sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>::read(&scope, server);
     response_set::<sr::HI_ATOM_U_MAX_REQUESTS_PER_SOCKET>(
-        response.get_nanbox_f64(),
+        response,
         b"_maxRequestsPerSocket",
-        Or::A(limit),
+        Or::A(ArgumentProperty::already_read(limit)),
     );
 }
 

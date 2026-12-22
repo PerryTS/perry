@@ -785,6 +785,7 @@ pub const CORE_MODULES: &[&str] = &[
     "perry/i18n",
     "perry/native",
     "perry/system",
+    "perry/tools",
     "punycode",
     "querystring",
     "sys",

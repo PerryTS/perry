@@ -2143,7 +2143,7 @@ pub struct Model {
     /// default, DECISIONS 217): a `proto_checked` site never stores under
     /// `"__proto__"`; the program checks it.
     pub computed_proto_writes: bool,
-    /// `FactsConfig::json_positions`: `JSON.parse` results are position
+    /// `!FactsConfig::no_json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,
     /// `FactsConfig::node_addons`: a computed `require` may load a `.node`
@@ -2214,6 +2214,13 @@ pub struct Model {
     /// `__proto__` and a unit's stores included, and over HARD and escapes
     /// (`seal_setter_sabotage`): the seal kept although a setter exists.
     pub seal_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protodef`): no object of the
+    /// prototype chain takes a store (`chain_takes_set`), and a key a
+    /// definition put on a program prototype while solving does not count
+    /// as a key of the chain (`proto_defined_key`), so a store on an
+    /// instance is taken to make an own data property (the claim before
+    /// the 10.1.9.2 chain check).
+    pub protodef_sabotage: bool,
     /// Rule R-SEAL-NAME (TASEAL1): the typed array templates a named store
     /// wrote under a kept name (`Model::seal_name`). Their owner entry says
     /// so (`IndexedOwner::named`): an inherited setter of that name may run.
@@ -2521,6 +2528,10 @@ pub struct Model {
     /// token, the last step) -> the class's object and array tokens.
     /// Compiler-internal: nothing of it reaches the binary.
     pub json_class: FxHashMap<(Tok, JsonStep), (Tok, Tok)>,
+    /// Rule R-JSON-NAME-TEXT (`json_names`): the property names the program
+    /// text names. Set once, before generation: the same set whatever the
+    /// order of the solve.
+    pub json_names: crate::pts::FxHashSet<Box<str>>,
     /// A parse's result pair (object, array) -> the one inner pair of that
     /// parse birth (`Model::json_inner`, FRESHSITE R2).
     pub json_inner_of: FxHashMap<(Tok, Tok), (Tok, Tok)>,
@@ -2716,6 +2727,9 @@ pub struct Model {
     pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
+    /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
+    /// a string product past the prefix limit keeps no head, as before the rule.
+    pub pfx_head_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
@@ -2945,6 +2959,22 @@ pub struct Model {
     pub named_delete_sabotage: bool,
     /// Negative control: omit the stores of a path copy.
     pub path_copy_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
+    /// subject's own for-in key reads through the whole chain again.
+    pub forin_own_get_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
+    /// the elements of an Array source under any key of the target.
+    pub assign_index_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinmeet`): the for-in path
+    /// gate never sees the store's receiver meet a holder of the path.
+    pub forin_meet_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonwildparent`): the
+    /// wildcard children of every JSON object of a parse are one class.
+    pub json_wild_parent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonnametext`): a JSON
+    /// object's field under a name the program text does not name holds no
+    /// child of the parse.
+    pub json_name_text_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
@@ -3116,6 +3146,11 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeqsym`): rule
+    /// R-PRIM-EQ-SYM never finds a Symbol equal to a well-known Symbol
+    /// literal (`prim_equal`), so an arm such a compare opens is declared
+    /// dead.
+    pub prim_eq_sym_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
     /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
     /// its total `switch` unmatched is said never to return `undefined`.
@@ -3368,6 +3403,9 @@ pub struct Model {
     /// that link alone.
     pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
     pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
+    /// R-FORIN-OWN-GET: (subject, own enumerable key) -> the enumerable
+    /// read of that key on the subject (`Model::forin_copy_named`).
+    pub forin_copy_own_get: FxHashMap<(Tok, Atom), NodeId>,
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
@@ -4520,6 +4558,10 @@ pub struct Model {
     /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
     /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
     pub px_iter_self_sabotage: bool,
+    /// Negative control `px_native_this` (rule PXNT-ARRAY): an
+    /// `Array.prototype` method on a Proxy `this` it reached through a
+    /// receiver node (`Cons::NativeThis`) is the escape again.
+    pub px_native_this_sabotage: bool,
     /// Negative control `px_key_num` (rule PX-KEY-NUM): a Number-keyed
     /// access passes a Proxy trap any String or Symbol again
     /// (`Model::proxy_key_arg`).
@@ -5223,8 +5265,20 @@ pub const NO_NODE: NodeId = u32::MAX;
 pub enum JsonStep {
     Root,
     Named(Atom),
-    Any,
+    /// The children under a key no read names, by their parent.
+    Any(JsonParent),
     Elem,
+}
+
+/// R-JSON-WILD-PARENT: the parent of a wildcard child class, by the last
+/// step of the parent's own path: a name the program reads, the root of
+/// the parse, or anything else (a parent that is itself a wildcard child
+/// or an array element).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JsonParent {
+    Named(Atom),
+    Root,
+    Other,
 }
 
 /// A JSON position class: the root object token of its parse, the last

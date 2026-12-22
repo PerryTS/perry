@@ -312,6 +312,17 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
     if let Some(val) = closure_get_own_dynamic_prop(ptr, prop) {
         return val;
     }
+    // A generator function owns `prototype` (ECMA-262 27.3.4.3), made on
+    // first read: answer it before any inherited walk, which would reach
+    // `%GeneratorFunction.prototype%.prototype` (#17242).
+    if prop == "prototype"
+        && unsafe { super::props::closure_has_generator_body(ptr as *const ClosureHeader) }
+        && (on_base || !closure_is_key_deleted(ptr, "prototype"))
+    {
+        // Making it can collect and move the function: nothing reads `ptr` after.
+        return crate::object::generator_function_prototype_of(ptr)
+            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
+    }
     // #11175: resolve these inherited values from the actual prototype,
     // including explicit null/custom chains. Do this before the legacy walk
     // so an inherited getter returning undefined is not invoked twice.

@@ -20,7 +20,7 @@ fn objs(pf: &ProgramFacts, key: &str) -> (bool, usize) {
     (k.top, k.objs.len())
 }
 
-fn src(head: &str) -> String {
+pub(super) fn src(head: &str) -> String {
     format!(
         r#"
 const holder: any = {{ hit: null, keep: null, a: null, b: null }};
@@ -31,18 +31,18 @@ console.log(holder.hit, holder.keep, holder.a, holder.b);
     )
 }
 
-fn hit_of(pf: &ProgramFacts) -> (bool, usize) {
+pub(super) fn hit_of(pf: &ProgramFacts) -> (bool, usize) {
     objs(pf, "hit")
 }
 
 /// The arm that stores into `holder.hit` never runs in the solve.
-fn never(head: &str) {
+pub(super) fn never(head: &str) {
     let (top, n) = hit_of(&facts(&src(head)));
     assert!(!top && n == 0, "the arm ran: top {top} objs {n}\n{head}");
 }
 
 /// The arm that stores into `holder.hit` runs in the solve.
-fn runs(head: &str) {
+pub(super) fn runs(head: &str) {
     let (top, n) = hit_of(&facts(&src(head)));
     assert!(top || n > 0, "the arm did not run\n{head}");
 }

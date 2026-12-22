@@ -119,6 +119,41 @@
 //! `Object.getPrototypeOf(x)` there is not `Function.prototype`.
 //! `PERRY_FACTS_TYPEOF_CALL=0` turns it off.
 //!
+//! Rule AND-JOIN: `a && b` false and `a || b` true tell that one of the
+//! two operands had that outcome (ECMA-262 13.13: `a && b` is falsy only
+//! when `a` is, or `a` is truthy and `b` is falsy). A local both operands
+//! narrow by presence then holds a value that passes the left operand's
+//! filters or the right one's: one narrowing whose node takes both filtered
+//! sets (`Presence::Either`, `join_sides`). A falsy local is a filter here
+//! (7.1.2 ToBoolean: no object is falsy, `Presence::Falsy`), so `x && x.f
+//! === true` false leaves `x` its falsy values and the values whose read of
+//! `f` may be anything but `true` (rule G1's `NOT_TRUE`). A local only one
+//! operand speaks of is told nothing.
+//! `PERRY_FACTS_SABOTAGE=andjoin` takes the right operand's side alone
+//! and `g1true` reads a failed `=== true` as a falsy read (the negative
+//! controls).
+//!
+//! Rule R-ELEM-GUARD: the element read `p[c]` of a rest parameter `p` at
+//! an array index literal `c` is a subject of every presence rule above,
+//! as a local is, while the array is the body's own. ECMA-262 10.2.11
+//! FunctionDeclarationInstantiation makes the rest array fresh for the call
+//! (step 27, 15.1 IteratorBindingInitialization of a rest element): until
+//! the body hands it on, no other code holds it, so only the body's own
+//! text can write its elements. A read is *clean* when no use of `p` can
+//! have run before it (`clean_stmts`): a use is every mention of `p` but
+//! the element reads at an index literal and `p.length` (a call argument,
+//! a store, a method call on it, an assignment of `p`, a closure naming
+//! it), and a body with a closure that names `p` has no clean read. The
+//! test's reads and the guarded read being clean, the element was written
+//! by nobody between them: code they run outside the body (a getter of
+//! `p[c].f`) holds no reference to `p`, and the read itself runs none (an
+//! index below the length is an own data property; above it the chain has
+//! no index key, the runtime refuses one on a built-in prototype). The
+//! guarded read takes the narrowing's node (`Gen::elem_read`); a read
+//! after a use reads the element as before.
+//! `PERRY_FACTS_SABOTAGE=elemguard` takes every element read
+//! for a clean one (the negative control).
+//!
 //! The bound is a literal, a local, or a local's `length` (an Array's
 //! carries its length interval, `solve::arr_len`).
 //!
@@ -1239,6 +1274,8 @@ pub(crate) struct Scope {
         Option<super::in_bounds::BodyLocals>,
         Vec<super::in_bounds::Derived>,
     ),
+    /// Rule R-ELEM-GUARD: the body's clean element reads (`Gen::elem_clean`).
+    elem_clean: Vec<usize>,
 }
 
 impl<'a> Gen<'a> {
@@ -1354,6 +1391,7 @@ impl<'a> Gen<'a> {
         // the way a read sees only what the calls pass (`register_fn` gives
         // a parameter the body writes its own argument node), as after
         // `narrow_assigned`'s statement write.
+        let elem_clean = self.elem_enter(mi, params, body);
         let mut entry = 0;
         for p in params {
             let Some(&a) = self.entry_args.get(&(mi, p.id)) else {
@@ -1377,6 +1415,7 @@ impl<'a> Gen<'a> {
             entry,
             saved_caps,
             in_bounds,
+            elem_clean,
         }
     }
 
@@ -1398,6 +1437,9 @@ impl<'a> Gen<'a> {
     pub(crate) fn narrow_exit_body(&mut self, s: Scope) {
         self.narrow_pop(s.entry);
         self.in_bounds_exit_body(s.in_bounds);
+        for a in &s.elem_clean {
+            self.elem_clean.remove(a);
+        }
         for &id in &s.own {
             self.narrow_consts.remove(&(s.mi, id));
         }
@@ -1405,6 +1447,307 @@ impl<'a> Gen<'a> {
         self.narrow_cells = s.saved_cells;
         self.mapped_params = s.saved_mapped;
         self.trip_caps = s.saved_caps;
+    }
+}
+
+/// Rule R-ELEM-GUARD: the first narrowing id of an element (`Gen::elem_ids`
+/// counts down from it), below the ids of `this` and the global object.
+const ELEM_LOCAL_TOP: u32 = u32::MAX - 3;
+
+/// Rule R-ELEM-GUARD: `e` as the read `p[c]` of a local `p` at an array
+/// index literal `c` (ECMA-262 6.1.7: an integer below 2^32 - 1): `(p, c)`.
+fn rest_elem(e: &Expr) -> Option<(u32, u32)> {
+    let Expr::IndexGet { object, index, .. } = e else {
+        return None;
+    };
+    match (object.as_ref(), index.as_ref()) {
+        (Expr::LocalGet(p), Expr::Integer(c)) => u32::try_from(*c)
+            .ok()
+            .filter(|c| *c < u32::MAX)
+            .map(|c| (*p, c)),
+        _ => None,
+    }
+}
+
+/// Rule R-ELEM-GUARD: a read of the rest array `p` that hands the array to
+/// no code and writes nothing: an element read at an array index literal
+/// (`rest_elem`) or its `length`. Both are own data properties of an Array
+/// while the index is below the length; above it the read walks the
+/// prototype chain, which holds no index key (the runtime refuses an index
+/// key on a built-in prototype), so no getter runs with the array as its
+/// receiver.
+fn rest_plain_read(e: &Expr, p: u32) -> bool {
+    match e {
+        Expr::IndexGet { .. } => rest_elem(e).is_some_and(|(a, _)| a == p),
+        Expr::PropertyGet {
+            object, property, ..
+        } => property == "length" && matches!(object.as_ref(), Expr::LocalGet(a) if *a == p),
+        _ => false,
+    }
+}
+
+/// How often `e` names local `p` (`perry_hir::analysis`, the HIR's own
+/// list of the expressions that carry a local: reads, writes, the Array
+/// operations on a local, closure bodies), and how many of those are plain
+/// reads (`rest_plain_read`) outside every closure.
+fn rest_names(e: &Expr, p: u32) -> (usize, usize) {
+    let mut refs = Vec::new();
+    perry_hir::analysis::collect_local_refs_expr(e, &mut refs, &mut Default::default());
+    let named = refs.iter().filter(|r| **r == p).count();
+    let mut plain = 0;
+    let _ = expr_has(e, &mut |x| {
+        plain += rest_plain_read(x, p) as usize;
+        false
+    });
+    (named, plain)
+}
+
+/// Rule R-ELEM-GUARD: `e` uses the rest array `p`: it names `p` anywhere
+/// but in a plain read (a call argument, a store into it, a method call
+/// on it, a closure that names it, a write of the binding: every form
+/// the HIR has, known or not).
+fn rest_use(e: &Expr, p: u32) -> bool {
+    let (named, plain) = rest_names(e, p);
+    named != plain || expr_has(e, &mut |x| writes(x, p))
+}
+
+fn rest_use_stmt(s: &Stmt, p: u32) -> bool {
+    let mut refs = Vec::new();
+    perry_hir::analysis::collect_local_refs_stmt(s, &mut refs, &mut Default::default());
+    let named = refs.iter().filter(|r| **r == p).count();
+    let mut plain = 0;
+    let mut written = false;
+    perry_hir::walker::stmt_any_expr(s, &mut |e| {
+        let _ = expr_has(e, &mut |x| {
+            plain += rest_plain_read(x, p) as usize;
+            written |= writes(x, p);
+            false
+        });
+        false
+    });
+    named != plain || written
+}
+
+/// The element reads of `p` in `e` (`rest_elem`), by address.
+fn rest_reads(e: &Expr, p: u32, out: &mut Vec<usize>) {
+    let _ = expr_has(e, &mut |x| {
+        if rest_elem(x).is_some_and(|(a, _)| a == p) {
+            out.push(x as *const Expr as usize);
+        }
+        false
+    });
+}
+
+/// Rule R-ELEM-GUARD: the element reads of the rest array `p` in `ss` that
+/// run before any use of `p` (`rest_use`), into `clean`. `used`: a use may
+/// have run. A statement without a use adds its reads while none has run.
+/// One with a use is followed only through the forms whose order of
+/// evaluation is the order of their parts: an expression statement, a
+/// `let`, `return` and `throw`, and an `if` (its test, then one branch:
+/// 14.6.2); a loop with a use in it (a later run follows the use), a `try`,
+/// a `switch` and every other statement end the clean reads.
+fn clean_stmts(ss: &[Stmt], p: u32, used: &mut bool, clean: &mut Vec<usize>) {
+    for s in ss {
+        if *used {
+            return;
+        }
+        if !rest_use_stmt(s, p) {
+            perry_hir::walker::stmt_any_expr(s, &mut |e| {
+                rest_reads(e, p, clean);
+                false
+            });
+            continue;
+        }
+        match s {
+            Stmt::Expr(e)
+            | Stmt::Throw(e)
+            | Stmt::Let { init: Some(e), .. }
+            | Stmt::Return(Some(e), _) => clean_expr(e, p, used, clean),
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                clean_expr(condition, p, used, clean);
+                let at_test = *used;
+                clean_stmts(then_branch, p, used, clean);
+                let after_then = std::mem::replace(used, at_test);
+                if let Some(eb) = else_branch {
+                    clean_stmts(eb, p, used, clean);
+                }
+                *used |= after_then;
+            }
+            _ => *used = true,
+        }
+    }
+}
+
+/// `clean_stmts` for an expression with a use of `p` in it: followed only
+/// through `?:` (its test, then one arm: 13.14), `&&`/`||`/`??` (left, then
+/// maybe right: 13.13), `!` and an assignment to a local (its value, then
+/// the write: 13.15.2). In any other expression the use ends the clean
+/// reads at once (its parts are not ordered here).
+fn clean_expr(e: &Expr, p: u32, used: &mut bool, clean: &mut Vec<usize>) {
+    if *used {
+        return;
+    }
+    if !rest_use(e, p) {
+        rest_reads(e, p, clean);
+        return;
+    }
+    match e {
+        Expr::Conditional {
+            condition,
+            then_expr,
+            else_expr,
+            ..
+        } => {
+            clean_expr(condition, p, used, clean);
+            let at_test = *used;
+            clean_expr(then_expr, p, used, clean);
+            let after_then = std::mem::replace(used, at_test);
+            clean_expr(else_expr, p, used, clean);
+            *used |= after_then;
+        }
+        Expr::Logical { left, right, .. } => {
+            clean_expr(left, p, used, clean);
+            let at_left = *used;
+            clean_expr(right, p, used, clean);
+            *used |= at_left;
+        }
+        Expr::Unary {
+            op: perry_hir::UnaryOp::Not,
+            operand,
+        } => clean_expr(operand, p, used, clean),
+        Expr::LocalSet(id, value) => {
+            clean_expr(value, p, used, clean);
+            *used |= *id == p;
+        }
+        _ => *used = true,
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Rule R-ELEM-GUARD, entering a body: the clean element reads of each
+    /// rest parameter no closure of the body names (a nested function may
+    /// run before its place in the text: a declaration is hoisted). What
+    /// it added to `Gen::elem_clean`.
+    fn elem_enter(&mut self, mi: u32, params: &[perry_hir::Param], body: &[Stmt]) -> Vec<usize> {
+        let mut added = Vec::new();
+        if !self.guard_presence {
+            return added;
+        }
+        for p in params.iter().filter(|p| p.is_rest) {
+            let id = p.id;
+            let in_closure = |e: &Expr| {
+                expr_has(e, &mut |x| {
+                    matches!(x, Expr::Closure { .. }) && rest_names(x, id).0 != 0
+                })
+            };
+            if body
+                .iter()
+                .any(|s| perry_hir::walker::stmt_any_expr(s, &mut |e| in_closure(e)))
+            {
+                continue;
+            }
+            self.elem_nodes.retain(|k, _| !(k.0 == mi && k.1 == id));
+            if self.elem_guard_sabotage {
+                // The negative control: every element read is clean.
+                for s in body {
+                    perry_hir::walker::stmt_any_expr(s, &mut |e| {
+                        rest_reads(e, id, &mut added);
+                        false
+                    });
+                }
+                continue;
+            }
+            clean_stmts(body, id, &mut false, &mut added);
+        }
+        self.elem_clean.extend(added.iter().copied());
+        added
+    }
+
+    /// Rule R-ELEM-GUARD: the element `(module, p, c)` narrowing id `id`
+    /// names.
+    fn elem_of(&self, id: u32) -> Option<(u32, u32, u32)> {
+        if self.elem_ids.is_empty() || id > ELEM_LOCAL_TOP {
+            return None;
+        }
+        self.elem_ids
+            .iter()
+            .find(|(_, v)| **v == id)
+            .map(|(k, _)| *k)
+    }
+
+    fn bound_reads_elem(&self, b: &Bound) -> bool {
+        if self.elem_ids.is_empty() {
+            return false;
+        }
+        self.elem_ids.values().any(|id| b.reads(*id))
+    }
+
+    /// Rule R-ELEM-GUARD: `cond` with each clean element read `p[c]` of a
+    /// rest array written as a read of the element's narrowing id, so the
+    /// one rule of every guard reads it as a local's test. An element with
+    /// a read in `cond` that is not clean keeps all its reads. `None`:
+    /// `cond` has no such read.
+    fn elem_named(&mut self, mi: u32, cond: &Expr) -> Option<Expr> {
+        if self.elem_clean.is_empty() {
+            return None;
+        }
+        let mut reads: Vec<((u32, u32), bool)> = Vec::new();
+        let _ = expr_has(cond, &mut |x| {
+            if let Some(k) = rest_elem(x) {
+                reads.push((k, self.elem_clean.contains(&(x as *const Expr as usize))));
+            }
+            false
+        });
+        let keys: Vec<(u32, u32)> = reads
+            .iter()
+            .filter(|(k, _)| reads.iter().all(|(o, clean)| o != k || *clean))
+            .map(|(k, _)| *k)
+            .collect();
+        if keys.is_empty() {
+            return None;
+        }
+        for &(p, c) in &keys {
+            let next = ELEM_LOCAL_TOP - self.elem_ids.len() as u32;
+            self.elem_ids.entry((mi, p, c)).or_insert(next);
+        }
+        fn name(e: &mut Expr, of: &dyn Fn(&Expr) -> Option<u32>) {
+            if let Some(id) = of(e) {
+                *e = Expr::LocalGet(id);
+                return;
+            }
+            perry_hir::walker::walk_expr_children_mut(e, &mut |c| name(c, of));
+        }
+        let mut named = cond.clone();
+        let ids = &self.elem_ids;
+        name(&mut named, &|e| {
+            let (p, c) = rest_elem(e)?;
+            keys.contains(&(p, c))
+                .then(|| ids.get(&(mi, p, c)).copied())
+                .flatten()
+        });
+        Some(named)
+    }
+
+    /// Rule R-ELEM-GUARD: the value of the read `e` (node `n`): where `e`
+    /// is a clean element read of a rest array and a guard of that element
+    /// is live, the guard's node.
+    pub(crate) fn elem_read(&mut self, fx: &Fx, e: &Expr, n: NodeId) -> NodeId {
+        if self.elem_clean.is_empty() || !self.elem_clean.contains(&(e as *const Expr as usize)) {
+            return n;
+        }
+        let Some((p, c)) = rest_elem(e) else {
+            return n;
+        };
+        let key = (fx.module, p, c);
+        self.elem_nodes.insert(key, n);
+        match self.elem_ids.get(&key).copied() {
+            Some(id) => self.narrowed_read(fx.module, id, None).unwrap_or(n),
+            None => n,
+        }
     }
 }
 
@@ -1663,6 +2006,65 @@ impl Bound {
 /// A predicate function: one `return <expr>` over its plain parameters.
 pub(crate) type Predicate<'e> = (&'e [perry_hir::Param], &'e Expr);
 
+/// How `implied_w` reads a condition: the switches and negative controls
+/// of its rules.
+#[derive(Clone, Copy)]
+pub(crate) struct Ctl {
+    /// Rule ARG-WRITE on (off: `PERRY_FACTS_SABOTAGE=assertw`).
+    arg_writes: bool,
+    /// `PERRY_FACTS_SABOTAGE=andjoin`: rule AND-JOIN takes the right
+    /// operand's side alone.
+    join_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=g1true`: a failed `x.f === true` read as a
+    /// falsy `x.f`.
+    g1_falsy: bool,
+}
+
+impl Ctl {
+    fn plain() -> Ctl {
+        Ctl {
+            arg_writes: true,
+            join_sabotage: false,
+            g1_falsy: false,
+        }
+    }
+}
+
+/// Rule AND-JOIN: what `a && b` false (`a || b` true) implies of each local
+/// both operands speak of. `l`: what `a` false (true) implies; `r`: what `b`
+/// false (true) implies. The condition has that outcome only when one of
+/// the two operands has it (ECMA-262 13.13), so a local holds a value that
+/// passes every filter of `l` or every filter of `r`: `Presence::Either`.
+/// A local only one side speaks of is told nothing (the other side leaves
+/// it every value), and a clip is not joined.
+fn join_sides(l: Vec<Implied>, r: Vec<Implied>, out: &mut Vec<Implied>) {
+    let of = |v: &[Implied], id: u32| -> Vec<Presence> {
+        v.iter()
+            .filter_map(|f| match f {
+                Implied::Present(i, p) if *i == id => Some(p.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut done: Vec<u32> = Vec::new();
+    for f in &l {
+        let Implied::Present(id, _) = f else {
+            continue;
+        };
+        if done.contains(id) || matches!(*id, THIS_LOCAL | GLOBAL_LOCAL) {
+            continue;
+        }
+        done.push(*id);
+        let (a, b) = (of(&l, *id), of(&r, *id));
+        if !b.is_empty() {
+            out.push(Implied::Present(
+                *id,
+                Presence::Either(std::rc::Rc::new((a, b))),
+            ));
+        }
+    }
+}
+
 /// What a guard's outcome implies of one local.
 #[derive(Clone, Debug)]
 pub(crate) enum Implied {
@@ -1719,6 +2121,14 @@ pub(crate) enum Presence {
     /// (`Cons::ArrayRecordEntry`): only a value the runtime may take the
     /// array arm for.
     ArrayRecord,
+    /// A falsy local (ECMA-262 7.1.2 ToBoolean): only the primitives that
+    /// have a falsy value, no object (`Cons::TypeIs` of `guard::FALSY`'s
+    /// kinds). It is one side of a join (`Either`); alone it narrows
+    /// nothing (`Gen::narrow_facts_apply`).
+    Falsy,
+    /// Rule AND-JOIN (`join_sides`): a value that passes every filter of
+    /// the first list or every filter of the second.
+    Either(std::rc::Rc<(Vec<Presence>, Vec<Presence>)>),
 }
 
 /// What `arrayRecordNeedsIterator(t)` decided `needs` tells of `t`: rule
@@ -1810,7 +2220,7 @@ fn implied<'p>(
     depth: u8,
     out: &mut Vec<Implied>,
 ) {
-    implied_w(c, positive, subst, pred, depth, true, out)
+    implied_w(c, positive, subst, pred, depth, Ctl::plain(), out)
 }
 
 /// `implied`; `arg_writes` off is the negative control of rule ARG-WRITE
@@ -1822,7 +2232,7 @@ fn implied_w<'p>(
     subst: &dyn Fn(u32) -> Option<Bound>,
     pred: &dyn Fn(u32) -> Option<Predicate<'p>>,
     depth: u8,
-    arg_writes: bool,
+    ctl: Ctl,
     out: &mut Vec<Implied>,
 ) {
     use crate::model::range::{CLIP_GE, CLIP_GT, CLIP_LE, CLIP_LT};
@@ -1835,9 +2245,9 @@ fn implied_w<'p>(
             ..
         } if positive => {
             let mut l = Vec::new();
-            implied_w(left, true, subst, pred, depth, arg_writes, &mut l);
+            implied_w(left, true, subst, pred, depth, ctl, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied_w(right, true, subst, pred, depth, arg_writes, out);
+            implied_w(right, true, subst, pred, depth, ctl, out);
         }
         Expr::Logical {
             op: LogicalOp::Or,
@@ -1846,14 +2256,39 @@ fn implied_w<'p>(
             ..
         } if !positive => {
             let mut l = Vec::new();
-            implied_w(left, false, subst, pred, depth, arg_writes, &mut l);
+            implied_w(left, false, subst, pred, depth, ctl, &mut l);
             out.extend(l.into_iter().filter(|f| holds_past(f, right)));
-            implied_w(right, false, subst, pred, depth, arg_writes, out);
+            implied_w(right, false, subst, pred, depth, ctl, out);
+        }
+        // Rule AND-JOIN: `a && b` false, `a || b` true (the arms above take
+        // the other outcomes): one operand had that outcome (13.13). The
+        // left one's facts are of the values the test saw when the right
+        // one did not run; the right one's are of the values it saw.
+        Expr::Logical {
+            op: LogicalOp::And | LogicalOp::Or,
+            left,
+            right,
+            ..
+        } => {
+            let (mut l, mut r) = (Vec::new(), Vec::new());
+            implied_w(left, positive, subst, pred, depth, ctl, &mut l);
+            implied_w(right, positive, subst, pred, depth, ctl, &mut r);
+            match ctl.join_sabotage {
+                // The negative control: the right operand's side alone.
+                true => out.extend(r),
+                false => join_sides(l, r, out),
+            }
         }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,
-        } => implied_w(operand, !positive, subst, pred, depth, arg_writes, out),
+        } => implied_w(operand, !positive, subst, pred, depth, ctl, out),
+        // A falsy local: one side of rule AND-JOIN.
+        Expr::LocalGet(_) if !positive => {
+            if let Some(Bound::Local(id)) = bound_of(c, subst) {
+                out.push(Implied::Present(id, Presence::Falsy));
+            }
+        }
         // A predicate's result is its body's: what the body implies of its
         // parameters, it implies of the arguments that are locals.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } if depth < 2 => {
@@ -1874,19 +2309,11 @@ fn implied_w<'p>(
                     .and_then(|i| actual[i].clone())
             };
             let mut found = Vec::new();
-            implied_w(
-                body,
-                positive,
-                &inner,
-                pred,
-                depth + 1,
-                arg_writes,
-                &mut found,
-            );
+            implied_w(body, positive, &inner, pred, depth + 1, ctl, &mut found);
             // Only a fact of a parameter that the call binds to a local.
             // Rule ARG-WRITE: and of a local that still holds the value
             // the call saw.
-            if arg_writes {
+            if ctl.arg_writes {
                 found.retain(|f| holds_past_args(f, args));
             }
             out.extend(found);
@@ -1967,6 +2394,10 @@ fn implied_w<'p>(
                 (false, false) => guard::NOT_FALSE,
                 (true, true) => guard::IS_TRUE,
                 (false, true) => guard::NOT_TRUE,
+            };
+            let test = match ctl.g1_falsy && test == guard::NOT_TRUE {
+                true => guard::FALSY,
+                false => test,
             };
             if let Some(id) = host_of(object, subst, depth) {
                 out.push(Implied::Present(
@@ -2527,13 +2958,21 @@ impl<'a> Gen<'a> {
                 .find(|f| f.id == fid)
                 .and_then(predicate_of)
         };
+        let ctl = Ctl {
+            arg_writes: !self.arg_write_sabotage,
+            join_sabotage: self.and_join_sabotage,
+            g1_falsy: self.g1_sabotage,
+        };
+        // Rule R-ELEM-GUARD: the test with its guarded element reads named
+        // as locals.
+        let named = self.elem_named(fx.module, cond);
         implied_w(
-            cond,
+            named.as_ref().unwrap_or(cond),
             positive,
             &|l| Some(Bound::Local(l)),
             &pred,
             0,
-            !self.arg_write_sabotage,
+            ctl,
             &mut facts,
         );
         // Rule RP2 / RP2-false through the record's mode local: `use == b`
@@ -2598,6 +3037,14 @@ impl<'a> Gen<'a> {
         let unit_mode = self.m.unit_mode;
         facts.retain(|x| match x {
             Implied::Clip(id, ..) | Implied::Present(id, _) if Some(*id) == skip => false,
+            // A falsy local alone is not narrowed: it is a side of rule
+            // AND-JOIN only.
+            Implied::Present(_, Presence::Falsy) => false,
+            // Rule R-ELEM-GUARD: an element is narrowed by presence only,
+            // and is no bound of a clip (it has no local node).
+            Implied::Clip(id, _, b) if self.elem_of(*id).is_some() || self.bound_reads_elem(b) => {
+                false
+            }
             Implied::Clip(..) => self.guard_ranges && local_scope,
             Implied::Present(GLOBAL_LOCAL, _) => self.guard_presence && !unit_mode,
             Implied::Present(..) => self.guard_presence && local_scope,
@@ -2628,7 +3075,10 @@ impl<'a> Gen<'a> {
             // Rule R-CELL-GUARD: a cell of this body, narrowed by a test
             // `x OP literal` alone (`Gen::cell_guard`), or (rule
             // R-SUM-GUARD) `x ± e OP literal`.
+            // Rule R-ELEM-GUARD: an element of a rest array (`elem_named`).
+            let elem = self.elem_of(id);
             let cell = id != GLOBAL_LOCAL
+                && elem.is_none()
                 && !self
                     .narrow_scope
                     .as_ref()
@@ -2685,6 +3135,11 @@ impl<'a> Gen<'a> {
             let web = webs.get(&id).copied().flatten();
             let src = match self.narrowed_read(mi, id, web) {
                 Some(n) => n,
+                // The test's own read of the element (`elem_read`).
+                None if elem.is_some() => match elem.and_then(|k| self.elem_nodes.get(&k)) {
+                    Some(&n) => n,
+                    None => continue,
+                },
                 None if id == THIS_LOCAL => fx.this,
                 None if id == GLOBAL_LOCAL => {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
@@ -2712,166 +3167,7 @@ impl<'a> Gen<'a> {
                     self.m.edge(src, start);
                     self.range_rule(op, src, Some(b), start);
                 }
-                // The local's values but the ones the guard excludes: a
-                // filter of the program text, so a summary replays it.
-                Implied::Present(_, Presence::NotNullish) => {
-                    self.m.cons(src, Cons::NotNullish { dst: start })
-                }
-                Implied::Present(_, Presence::NotUndefined) => {
-                    self.m.cons(src, Cons::NotUndefined { dst: start })
-                }
-                Implied::Present(_, Presence::NotNull) => {
-                    self.m.cons(src, Cons::NotNull { dst: start })
-                }
-                Implied::Present(_, Presence::RecordProtocol) => {
-                    self.m.cons(src, Cons::RecordEntry { dst: start })
-                }
-                Implied::Present(_, Presence::ArrayRecord) => {
-                    self.m.cons(src, Cons::ArrayRecordEntry { dst: start })
-                }
-                Implied::Present(_, Presence::TypeIs(mask)) => {
-                    self.m.cons(src, Cons::TypeIs { mask, dst: start })
-                }
-                // Rule TYPEOF-OBJECT: the objects, and the primitives of
-                // the mask (`null` under "object").
-                // Rule TYPEOF-CALL: of the objects, those without [[Call]]
-                // ("object", `null` in the mask) or with it ("function").
-                Implied::Present(_, Presence::ObjectOr(mask)) => {
-                    if typeof_call_on() {
-                        let function = mask & crate::model::prim::NULL == 0;
-                        self.m.cons(
-                            src,
-                            Cons::TypeofObject {
-                                function,
-                                dst: start,
-                            },
-                        );
-                    } else {
-                        self.m.cons(src, Cons::Objects { dst: start });
-                    }
-                    if mask != 0 {
-                        self.m.cons(src, Cons::TypeIs { mask, dst: start });
-                    }
-                }
-                Implied::Present(_, Presence::NotBuffer(shared)) => {
-                    self.m.cons(src, Cons::NotBuffer { shared, dst: start });
-                    // The global's value (`globalThis.ArrayBuffer`, the
-                    // read the right-hand side makes): any value but the
-                    // intrinsic constructor lets every value through.
-                    let name = match shared {
-                        true => "SharedArrayBuffer",
-                        false => "ArrayBuffer",
-                    };
-                    let global = self.expr(fx, &Expr::GlobalGet(0));
-                    let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom(name));
-                    self.m.cons(
-                        global,
-                        Cons::Load {
-                            key,
-                            dst: ctor,
-                            region: self.region(),
-                        },
-                    );
-                    let test = match shared {
-                        true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
-                        false => crate::model::guard::NOT_BUFFER_CTOR,
-                    };
-                    self.m.cons(
-                        ctor,
-                        Cons::Guard {
-                            test,
-                            from: src,
-                            dst: start,
-                        },
-                    );
-                }
-                Implied::Present(_, Presence::NotObjectProto) => {
-                    self.m.cons(src, Cons::NotObjectProto { dst: start });
-                    // The global's value (`globalThis.Object`, the read the
-                    // right-hand side makes): any value but the intrinsic
-                    // constructor lets every value through.
-                    let global = self.expr(fx, &Expr::GlobalGet(0));
-                    let ctor = self.tmp("object-ctor");
-                    let key = Key::Named(self.m.atom("Object"));
-                    self.m.cons(
-                        global,
-                        Cons::Load {
-                            key,
-                            dst: ctor,
-                            region: self.region(),
-                        },
-                    );
-                    self.m.cons(
-                        ctor,
-                        Cons::Guard {
-                            test: crate::model::guard::NOT_OBJECT_CTOR,
-                            from: src,
-                            dst: start,
-                        },
-                    );
-                }
-                Implied::Present(_, Presence::NotInstance(ns)) => {
-                    // The global's value (`globalThis.Error`, the read the
-                    // right-hand side makes): any value but the intrinsic
-                    // constructor lets every value through. `hook`: what
-                    // `GetMethod(Error, @@hasInstance)` may find (13.10.2
-                    // step 2); a program-installed one lets every value
-                    // through as well (`Model::not_instance_drops`).
-                    let global = self.expr(fx, &Expr::GlobalGet(0));
-                    let ctor = self.tmp("instanceof-ctor");
-                    let key = Key::Named(self.m.atom(&format!("{ns:?}")));
-                    self.m.cons(
-                        global,
-                        Cons::Load {
-                            key,
-                            dst: ctor,
-                            region: self.region(),
-                        },
-                    );
-                    let hook = self.tmp("instanceof-hook");
-                    let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
-                    self.m.cons(
-                        ctor,
-                        Cons::Load {
-                            key: hk,
-                            dst: hook,
-                            region: self.region(),
-                        },
-                    );
-                    self.m.cons(
-                        src,
-                        Cons::NotInstance {
-                            ns,
-                            hook,
-                            dst: start,
-                        },
-                    );
-                    let test = match ns {
-                        BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
-                        BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
-                        _ => crate::model::guard::NOT_ERROR_CTOR,
-                    };
-                    self.m.cons(
-                        ctor,
-                        Cons::Guard {
-                            test,
-                            from: src,
-                            dst: start,
-                        },
-                    );
-                }
-                Implied::Present(_, Presence::FieldTruthy(property, test)) => {
-                    let key = Key::Named(self.m.atom(&property));
-                    self.m.cons(
-                        src,
-                        Cons::FieldTruthy {
-                            key,
-                            test,
-                            dst: start,
-                        },
-                    )
-                }
+                Implied::Present(_, presence) => self.presence_cons(fx, src, presence, start),
             }
             let end = self.tmp("guard-end");
             self.zs_carrier(end);
@@ -2892,7 +3188,7 @@ impl<'a> Gen<'a> {
                 Some(c) => self.m.edge(c, end),
                 None => self.end_relay_of(end),
             }
-            if self.m.named_lengths {
+            if self.m.named_lengths && elem.is_none() {
                 let local = self.local(mi, id);
                 self.named_reads(local, &[start, end]);
             }
@@ -2917,6 +3213,166 @@ impl<'a> Gen<'a> {
             pushed += 1;
         }
         pushed
+    }
+
+    /// The filter of `presence` from `src` into `dst`: the local's values
+    /// but the ones the guard excludes. A filter of the program text, so a
+    /// summary replays it.
+    fn presence_cons(&mut self, fx: &Fx, src: NodeId, presence: Presence, dst: NodeId) {
+        match presence {
+            // The local's values but the ones the guard excludes: a
+            // filter of the program text, so a summary replays it.
+            Presence::NotNullish => self.m.cons(src, Cons::NotNullish { dst }),
+            Presence::NotUndefined => self.m.cons(src, Cons::NotUndefined { dst }),
+            Presence::NotNull => self.m.cons(src, Cons::NotNull { dst }),
+            Presence::RecordProtocol => self.m.cons(src, Cons::RecordEntry { dst }),
+            Presence::ArrayRecord => self.m.cons(src, Cons::ArrayRecordEntry { dst }),
+            Presence::TypeIs(mask) => self.m.cons(src, Cons::TypeIs { mask, dst }),
+            // Rule TYPEOF-OBJECT: the objects, and the primitives of
+            // the mask (`null` under "object").
+            // Rule TYPEOF-CALL: of the objects, those without [[Call]]
+            // ("object", `null` in the mask) or with it ("function").
+            Presence::ObjectOr(mask) => {
+                if typeof_call_on() {
+                    let function = mask & crate::model::prim::NULL == 0;
+                    self.m.cons(src, Cons::TypeofObject { function, dst });
+                } else {
+                    self.m.cons(src, Cons::Objects { dst });
+                }
+                if mask != 0 {
+                    self.m.cons(src, Cons::TypeIs { mask, dst });
+                }
+            }
+            Presence::NotBuffer(shared) => {
+                self.m.cons(src, Cons::NotBuffer { shared, dst });
+                // The global's value (`globalThis.ArrayBuffer`, the
+                // read the right-hand side makes): any value but the
+                // intrinsic constructor lets every value through.
+                let name = match shared {
+                    true => "SharedArrayBuffer",
+                    false => "ArrayBuffer",
+                };
+                let global = self.expr(fx, &Expr::GlobalGet(0));
+                let ctor = self.tmp("instanceof-ctor");
+                let key = Key::Named(self.m.atom(name));
+                self.m.cons(
+                    global,
+                    Cons::Load {
+                        key,
+                        dst: ctor,
+                        region: self.region(),
+                    },
+                );
+                let test = match shared {
+                    true => crate::model::guard::NOT_SHARED_BUFFER_CTOR,
+                    false => crate::model::guard::NOT_BUFFER_CTOR,
+                };
+                self.m.cons(
+                    ctor,
+                    Cons::Guard {
+                        test,
+                        from: src,
+                        dst,
+                    },
+                );
+            }
+            Presence::NotObjectProto => {
+                self.m.cons(src, Cons::NotObjectProto { dst });
+                // The global's value (`globalThis.Object`, the read the
+                // right-hand side makes): any value but the intrinsic
+                // constructor lets every value through.
+                let global = self.expr(fx, &Expr::GlobalGet(0));
+                let ctor = self.tmp("object-ctor");
+                let key = Key::Named(self.m.atom("Object"));
+                self.m.cons(
+                    global,
+                    Cons::Load {
+                        key,
+                        dst: ctor,
+                        region: self.region(),
+                    },
+                );
+                self.m.cons(
+                    ctor,
+                    Cons::Guard {
+                        test: crate::model::guard::NOT_OBJECT_CTOR,
+                        from: src,
+                        dst,
+                    },
+                );
+            }
+            Presence::NotInstance(ns) => {
+                // The global's value (`globalThis.Error`, the read the
+                // right-hand side makes): any value but the intrinsic
+                // constructor lets every value through. `hook`: what
+                // `GetMethod(Error, @@hasInstance)` may find (13.10.2
+                // step 2); a program-installed one lets every value
+                // through as well (`Model::not_instance_drops`).
+                let global = self.expr(fx, &Expr::GlobalGet(0));
+                let ctor = self.tmp("instanceof-ctor");
+                let key = Key::Named(self.m.atom(&format!("{ns:?}")));
+                self.m.cons(
+                    global,
+                    Cons::Load {
+                        key,
+                        dst: ctor,
+                        region: self.region(),
+                    },
+                );
+                let hook = self.tmp("instanceof-hook");
+                let hk = Key::Named(self.m.atom(crate::model::WK_HAS_INSTANCE));
+                self.m.cons(
+                    ctor,
+                    Cons::Load {
+                        key: hk,
+                        dst: hook,
+                        region: self.region(),
+                    },
+                );
+                self.m.cons(src, Cons::NotInstance { ns, hook, dst });
+                let test = match ns {
+                    BuiltinNs::Array => crate::model::guard::NOT_ARRAY_CTOR,
+                    BuiltinNs::Date => crate::model::guard::NOT_DATE_CTOR,
+                    _ => crate::model::guard::NOT_ERROR_CTOR,
+                };
+                self.m.cons(
+                    ctor,
+                    Cons::Guard {
+                        test,
+                        from: src,
+                        dst,
+                    },
+                );
+            }
+            Presence::FieldTruthy(property, test) => {
+                let key = Key::Named(self.m.atom(&property));
+                self.m.cons(src, Cons::FieldTruthy { key, test, dst })
+            }
+
+            Presence::Falsy => {
+                let mask = crate::model::guard::prims(crate::model::guard::FALSY);
+                self.m.cons(src, Cons::TypeIs { mask, dst })
+            }
+            // Rule AND-JOIN: each side's filters in a row (a value passes
+            // the side when it passes each), both sides into `dst`.
+            Presence::Either(sides) => {
+                for side in [&sides.0, &sides.1] {
+                    let mut cur = src;
+                    for (i, p) in side.iter().enumerate() {
+                        let to = match i + 1 == side.len() {
+                            true => dst,
+                            false => {
+                                let t = self.tmp("guard-side");
+                                self.zs_carrier(t);
+                                t
+                            }
+                        };
+                        self.presence_cons(fx, cur, p.clone(), to);
+                        cur = to;
+                    }
+                }
+            }
+        }
     }
 
     /// Rule G3 for clause `i` of `switch (disc)`, `disc` a property read:

@@ -713,8 +713,8 @@ impl Tower<'_, '_> {
                 let a_end = ctx.block().label.clone();
                 ctx.block().br(&join_l);
                 ctx.current_block = val_idx;
-                let b = ctx.block().call(
-                    DOUBLE,
+                let b = crate::lower_call::call_naming_callee(
+                    ctx,
                     "js_method_call_value_apply",
                     &[(DOUBLE, value), (DOUBLE, recv_box), (I64, vector)],
                 );

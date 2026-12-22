@@ -123,6 +123,39 @@ impl Model {
             let v = self.forin_copy_link_read(s, t, c);
             return self.enum_key_any(o, v, site);
         }
+        // R-FORIN-OWN-GET: `a` is an own enumerable key of the subject
+        // itself (link `t == s`). The loop yields a key only while the
+        // subject has it (ECMA-262 14.7.5.9 EnumerateObjectProperties), and
+        // [[Get]] finds an own property before it looks at the prototype
+        // (10.1.8.1 OrdinaryGet step 1-3). So the value copied under `a` is
+        // the enumerable read of `a` on `s` (its own field, its accessor,
+        // what the program wrote on its chain: `enum_read_key`), never a
+        // built-in member of the same name further up (`constructor`,
+        // `toString`). `enum_read_key` is the ordinary read again once a
+        // delete may have taken a key (`enum_kept`).
+        if s == t && c.key.enumerable && self.forin_own_subject(t) && !self.forin_own_get_sabotage {
+            let v = match self.forin_copy_own_get.get(&(s, a)) {
+                Some(&v) => v,
+                None => {
+                    let v = self.node_l("forin-copy-own-get");
+                    self.forin_copy_own_get.insert((s, a), v);
+                    self.enum_read_key(c.idx, s, Key::Named(a), v);
+                    v
+                }
+            };
+            if self.enum_named_stores.insert((o, v, site, a)) {
+                self.cons(
+                    o,
+                    Cons::Store {
+                        key: Key::Named(a),
+                        src: v,
+                        site,
+                        region: self.thrown,
+                    },
+                );
+            }
+            return;
+        }
         let v = match self.forin_copy_get.get(&(s, a)) {
             Some(&v) => v,
             None => {
@@ -144,6 +177,16 @@ impl Model {
                 region: self.thrown,
             },
         );
+    }
+
+    /// R-FORIN-OWN-GET: a subject whose own fields describe its own keys
+    /// (the subjects the enumerable read of `idx_load_from` covers).
+    fn forin_own_subject(&self, t: Tok) -> bool {
+        t != TOP
+            && (self.enum_free(t)
+                || self.enum_obj(t)
+                || builtins::enum_free_instance(self, t)
+                || builtins::enum_free_buffer(self, t))
     }
 
     /// FORIN-SAMEKEY: the read `S[k]` (`Cons::IdxLoad`) of link `t` alone,

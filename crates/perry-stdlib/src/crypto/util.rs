@@ -1,4 +1,7 @@
-use super::ec_sign::{parse_ec_public_key_pem, parse_ec_signing_key_pem};
+use super::ec_sign::{
+    parse_ec_public_key_pem, parse_ec_signing_key_pem, EcPublicKey, EcSigningKey,
+};
+use super::ecdh_curve::EcdhCurve;
 pub(super) use crate::common::handle::{get_handle_mut, register_handle, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
@@ -15,13 +18,8 @@ pub(super) use ecb::cipher::{
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
 pub(super) use num_bigint::BigUint as RsaBigUint;
-pub(super) use p256::ecdh::diffie_hellman as p256_diffie_hellman;
 pub(super) use p256::ecdsa::SigningKey as P256EcdsaSigningKey;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
-pub(super) use p256::pkcs8::{
-    EncodePrivateKey as P256EncodePrivateKey, EncodePublicKey as P256EncodePublicKey,
-};
-pub(super) use p256::{PublicKey as P256PublicKey, SecretKey as P256SecretKey};
 pub(super) use perry_base64::Engine as _;
 pub(super) use perry_runtime::{
     js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name,
@@ -642,26 +640,19 @@ pub(super) unsafe fn throw_unknown_encoding(name: &str) -> ! {
     perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(msg))
 }
 
-/// Decode `str_bytes` (a JS string's UTF-8 bytes) into raw bytes per `tag`,
-/// reusing the runtime's Node-lenient hex/base64 decoders and latin1/utf16le
-/// transforms.
+/// Decode `str_bytes` (a JS string's stored bytes) into raw bytes per `tag`, as
+/// Node's `Buffer.from(string, encoding)`: hex and base64 are lenient, latin1
+/// and ascii keep the low byte of each UTF-16 code unit, and a lone surrogate
+/// is U+FFFD in UTF-8.
 pub(super) fn decode_string_bytes_with_tag(str_bytes: &[u8], tag: EncodingTag) -> Vec<u8> {
+    let units = || perry_runtime::punycode::decode_wtf8_to_utf16_units(str_bytes);
     match tag.0 {
         1 => perry_runtime::buffer::decode_hex(str_bytes),
         2 | 3 => perry_runtime::buffer::decode_base64(str_bytes),
-        4 | 5 => {
-            // latin1 / ascii input: low byte of each code point.
-            let decoded = String::from_utf8_lossy(str_bytes);
-            decoded.chars().map(|ch| (ch as u32 & 0xFF) as u8).collect()
-        }
-        6 => {
-            // utf16le / ucs2 input.
-            let decoded = String::from_utf8_lossy(str_bytes);
-            let mut out = Vec::with_capacity(decoded.len() * 2);
-            for unit in decoded.encode_utf16() {
-                out.extend_from_slice(&unit.to_le_bytes());
-            }
-            out
+        4 | 5 => units().iter().map(|&unit| unit as u8).collect(),
+        6 => units().iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+        _ if std::str::from_utf8(str_bytes).is_err() => {
+            String::from_utf16_lossy(&units()).into_bytes()
         }
         _ => str_bytes.to_vec(),
     }
@@ -692,19 +683,14 @@ pub(super) unsafe fn encoding_tag_from_arg(arg: Option<f64>) -> Option<EncodingT
     }
 }
 
-/// Extract the UTF-8 bytes of a string argument (NaN-boxed STRING_TAG or SSO
-/// short string), falling back to `bytes_from_ptr` for a Buffer/StringHeader
-/// pointer. Used by `cipher.update(str, inputEncoding, ...)` (#3381).
-pub(super) unsafe fn string_bytes_from_arg(arg: f64) -> Vec<u8> {
-    if let Some(s) = string_from_jsvalue(arg.to_bits()) {
-        return s.into_bytes();
-    }
-    let ptr = (arg.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-    bytes_from_ptr(ptr)
-}
-
 pub(super) fn js_bool(b: bool) -> f64 {
     f64::from_bits(JSValue::bool(b).bits())
+}
+
+pub(super) fn js_is_function(value: f64) -> bool {
+    let js = JSValue::from_bits(value.to_bits());
+    js.is_pointer()
+        && perry_runtime::closure::is_closure_ptr((js.bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
 }
 
 pub(super) fn js_truthy(v: f64) -> bool {
@@ -772,12 +758,18 @@ pub(super) fn classify_public_key_surrogate(pem: &str) -> Option<u8> {
 }
 
 pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
+    String::from_utf8(js_string_bytes(bits)?).ok()
+}
+
+/// The stored bytes of a string value: UTF-8, except that a lone surrogate
+/// keeps its own three bytes. `None` for any other value.
+pub(super) unsafe fn js_string_bytes(bits: u64) -> Option<Vec<u8>> {
     let top16 = (bits >> 48) as u16;
     if top16 == 0x7FF9 {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
         let n = v.short_string_to_buf(&mut buf);
-        return std::str::from_utf8(&buf[..n]).ok().map(str::to_string);
+        return Some(buf[..n].to_vec());
     }
     if top16 != 0x7FFF {
         return None;
@@ -788,13 +780,11 @@ pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
     }
     let len = (*raw).byte_len as usize;
     let data = (raw as *const u8).add(std::mem::size_of::<StringHeader>());
-    std::str::from_utf8(std::slice::from_raw_parts(data, len))
-        .ok()
-        .map(str::to_string)
+    Some(std::slice::from_raw_parts(data, len).to_vec())
 }
 
 /// `obj[name]`, `undefined` when `obj_bits` is not an object.
-unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
+pub(super) unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
     if (obj_bits >> 48) as u16 != 0x7FFD {
         return JSValue::undefined();
     }
@@ -854,7 +844,9 @@ pub(super) unsafe fn jwk_uint_field(obj_bits: u64, name: &[u8]) -> Option<RsaBig
     b64u_decode_uint(&object_field_string(obj_bits, name)?)
 }
 
-pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
+pub(crate) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
+    #[cfg(test)]
+    let passed = obj as usize;
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let key = scope.root_raw_mut_ptr(js_string_from_bytes(name.as_ptr(), name.len() as u32));
@@ -867,9 +859,13 @@ pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8]
         key.get_raw_mut_ptr(),
         val.get_nanbox_f64(),
     );
+    #[cfg(test)]
+    jwk_rooting_tests::after_member_write(passed, || {
+        obj.get_raw_mut_ptr::<ObjectHeader>() as usize
+    });
 }
 
-pub(super) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
+pub(crate) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let value = scope.root_nanbox_f64(value);
@@ -885,15 +881,26 @@ pub(super) fn nanbox_pointer(ptr: *mut ObjectHeader) -> f64 {
     f64::from_bits(JSValue::pointer(ptr as *const u8).bits())
 }
 
-pub(crate) unsafe fn rsa_public_jwk_object(public_key: &RsaPublicKey) -> Option<*mut ObjectHeader> {
-    let obj = js_object_alloc(0, 3);
+/// A new object with `fields` as its string members, in order. Every member
+/// allocates and an allocation can move the object, so it stays rooted until
+/// it is returned (#17157).
+pub(crate) unsafe fn string_fields_object(fields: &[(&[u8], &str)]) -> Option<*mut ObjectHeader> {
+    let obj = js_object_alloc(0, fields.len() as u32);
     if obj.is_null() {
         return None;
     }
-    set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(public_key)));
-    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(public_key)));
-    Some(obj)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(obj);
+    for (name, value) in fields {
+        set_object_string_field(obj.get_raw_mut_ptr(), name, value);
+    }
+    Some(obj.get_raw_mut_ptr())
+}
+
+pub(crate) unsafe fn rsa_public_jwk_object(public_key: &RsaPublicKey) -> Option<*mut ObjectHeader> {
+    let n = b64u_uint(&rsa_n(public_key));
+    let e = b64u_uint(&rsa_e(public_key));
+    string_fields_object(&[(b"kty", "RSA"), (b"n", &n), (b"e", &e)])
 }
 
 /// The private members of an RSA JWK, as `RsaBigUint` so they encode without
@@ -939,61 +946,52 @@ pub(crate) unsafe fn rsa_private_jwk_object(
     private_key: &RsaPrivateKey,
 ) -> Option<*mut ObjectHeader> {
     let parts = rsa_private_jwk_parts(private_key)?;
-    let obj = js_object_alloc(0, 9);
-    if obj.is_null() {
-        return None;
-    }
-    set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(private_key)));
-    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(private_key)));
-    set_object_string_field(obj, b"d", &b64u_uint(&parts.d));
-    set_object_string_field(obj, b"p", &b64u_uint(&parts.p));
-    set_object_string_field(obj, b"q", &b64u_uint(&parts.q));
-    set_object_string_field(obj, b"dp", &b64u_uint(&parts.dp));
-    set_object_string_field(obj, b"dq", &b64u_uint(&parts.dq));
-    set_object_string_field(obj, b"qi", &b64u_uint(&parts.qi));
-    Some(obj)
+    let n = b64u_uint(&rsa_n(private_key));
+    let e = b64u_uint(&rsa_e(private_key));
+    let d = b64u_uint(&parts.d);
+    let p = b64u_uint(&parts.p);
+    let q = b64u_uint(&parts.q);
+    let dp = b64u_uint(&parts.dp);
+    let dq = b64u_uint(&parts.dq);
+    let qi = b64u_uint(&parts.qi);
+    string_fields_object(&[
+        (b"kty", "RSA"),
+        (b"n", &n),
+        (b"e", &e),
+        (b"d", &d),
+        (b"p", &p),
+        (b"q", &q),
+        (b"dp", &dp),
+        (b"dq", &dq),
+        (b"qi", &qi),
+    ])
 }
 
-pub(crate) unsafe fn ec_p256_public_jwk_object(
-    public_key: &P256PublicKey,
-) -> Option<*mut ObjectHeader> {
-    let point = public_key.to_sec1_point(false);
-    let bytes = point.as_bytes();
-    if bytes.len() != 65 || bytes[0] != 0x04 {
-        return None;
-    }
-    let obj = js_object_alloc(0, 4);
-    if obj.is_null() {
-        return None;
-    }
-    set_object_string_field(obj, b"kty", "EC");
-    set_object_string_field(
-        obj,
-        b"x",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes[1..33]),
-    );
-    set_object_string_field(
-        obj,
-        b"y",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes[33..65]),
-    );
-    set_object_string_field(obj, b"crv", "P-256");
-    Some(obj)
+pub(crate) unsafe fn ec_public_jwk_object(key: &EcPublicKey) -> Option<*mut ObjectHeader> {
+    ec_jwk_object(key, None)
 }
 
-pub(crate) unsafe fn ec_p256_private_jwk_object(
-    private_key: &P256SecretKey,
+pub(crate) unsafe fn ec_private_jwk_object(key: &EcSigningKey) -> Option<*mut ObjectHeader> {
+    ec_jwk_object(&key.public_key(), Some(&key.scalar()))
+}
+
+/// node's EC JWK member order: `kty`, `x`, `y`, `crv`, then `d` for a private
+/// key.
+unsafe fn ec_jwk_object(
+    public_key: &EcPublicKey,
+    secret: Option<&[u8]>,
 ) -> Option<*mut ObjectHeader> {
-    let public = private_key.public_key();
-    let obj = ec_p256_public_jwk_object(&public)?;
-    let d = private_key.to_bytes();
-    set_object_string_field(
-        obj,
-        b"d",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(d.as_slice()),
-    );
-    Some(obj)
+    let (crv, point) = public_key.crv_and_point();
+    let (x, y) = point.get(1..)?.split_at(point.len() / 2);
+    let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let (x, y) = (b64u(x), b64u(y));
+    let d = secret.map(b64u);
+    let public: [(&[u8], &str); 4] = [(b"kty", "EC"), (b"x", &x), (b"y", &y), (b"crv", crv)];
+    let mut fields = public.to_vec();
+    if let Some(d) = &d {
+        fields.push((b"d", d));
+    }
+    string_fields_object(&fields)
 }
 
 pub(super) unsafe fn jwk_rsa_private_to_pem(jwk_bits: u64) -> Option<String> {
@@ -1024,45 +1022,38 @@ pub(super) unsafe fn jwk_rsa_public_to_pem(jwk_bits: u64) -> Option<String> {
     rsa_public_key_to_pem(&key)
 }
 
-pub(super) unsafe fn jwk_ec_private_to_pem(jwk_bits: u64) -> Option<String> {
-    let kty = object_field_string(jwk_bits, b"kty")?;
-    let crv = object_field_string(jwk_bits, b"crv")?;
-    if kty != "EC" || crv != "P-256" {
+/// The curve of an EC JWK, `None` for any other key type or curve.
+unsafe fn jwk_ec_curve(jwk_bits: u64) -> Option<EcdhCurve> {
+    if object_field_string(jwk_bits, b"kty")? != "EC" {
         return None;
     }
+    EcdhCurve::from_nist_name(&object_field_string(jwk_bits, b"crv")?)
+}
+
+pub(super) unsafe fn jwk_ec_private_to_pem(jwk_bits: u64) -> Option<String> {
+    let curve = jwk_ec_curve(jwk_bits)?;
     let d = object_field_string(jwk_bits, b"d")?;
-    let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(d.as_bytes())
-        .ok()?;
-    let key = P256SecretKey::from_slice(&bytes).ok()?;
-    key.to_pkcs8_pem(Default::default())
-        .ok()
-        .map(|pem| pem.to_string())
+    let bytes = Zeroizing::new(
+        perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(d.as_bytes())
+            .ok()?,
+    );
+    EcSigningKey::from_scalar(curve, &bytes)?.to_private_key_pem()
 }
 
 pub(super) unsafe fn jwk_ec_public_to_pem(jwk_bits: u64) -> Option<String> {
-    let kty = object_field_string(jwk_bits, b"kty")?;
-    let crv = object_field_string(jwk_bits, b"crv")?;
-    if kty != "EC" || crv != "P-256" {
-        return None;
+    let curve = jwk_ec_curve(jwk_bits)?;
+    let mut sec1 = vec![0x04];
+    for name in [&b"x"[..], b"y"] {
+        let coordinate = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(object_field_string(jwk_bits, name)?.as_bytes())
+            .ok()?;
+        if coordinate.len() != curve.width() {
+            return None;
+        }
+        sec1.extend_from_slice(&coordinate);
     }
-    let x = object_field_string(jwk_bits, b"x")?;
-    let y = object_field_string(jwk_bits, b"y")?;
-    let x_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(x.as_bytes())
-        .ok()?;
-    let y_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(y.as_bytes())
-        .ok()?;
-    if x_bytes.len() != 32 || y_bytes.len() != 32 {
-        return None;
-    }
-    let mut sec1 = Vec::with_capacity(65);
-    sec1.push(0x04);
-    sec1.extend_from_slice(&x_bytes);
-    sec1.extend_from_slice(&y_bytes);
-    let public = P256PublicKey::from_sec1_bytes(&sec1).ok()?;
-    public.to_public_key_pem(Default::default()).ok()
+    EcPublicKey::from_point(curve, &sec1)?.to_public_key_pem()
 }
 
 /// Owned UTF-8 text of secret bytes; invalid UTF-8 is cleared before it drops.
@@ -1191,11 +1182,7 @@ pub(super) unsafe fn crypto_key_input_to_public_pem(value_bits: u64) -> Option<S
                         .and_then(|k| rsa_public_key_to_pem(&RsaPublicKey::from(&k)));
                 }
                 if let Some(private_pem) = jwk_ec_private_to_pem(key_bits) {
-                    if let Some(v) = parse_p256_verifying_key_pem(&private_pem) {
-                        return P256PublicKey::from(&v)
-                            .to_public_key_pem(Default::default())
-                            .ok();
-                    }
+                    return parse_ec_public_key_pem(&private_pem)?.to_public_key_pem();
                 }
             }
             return jwk_rsa_public_to_pem(key_bits)
@@ -1211,11 +1198,7 @@ pub(super) unsafe fn crypto_key_input_to_public_pem(value_bits: u64) -> Option<S
                     .and_then(|k| rsa_public_key_to_pem(&RsaPublicKey::from(&k)));
             }
             if let Some(private_pem) = jwk_ec_private_to_pem(value_bits) {
-                if let Some(v) = parse_p256_verifying_key_pem(&private_pem) {
-                    return P256PublicKey::from(&v)
-                        .to_public_key_pem(Default::default())
-                        .ok();
-                }
+                return parse_ec_public_key_pem(&private_pem)?.to_public_key_pem();
             }
         }
         return jwk_rsa_public_to_pem(value_bits)
@@ -1442,11 +1425,37 @@ pub(super) fn rsa_public_unpad_pkcs1_type1(
     Some(em[idx + 1..].to_vec())
 }
 
-pub(super) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {
-    let mut arr = perry_runtime::js_array_alloc(items.len() as u32);
+pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(perry_runtime::js_array_alloc(items.len() as u32));
     for item in items {
         let s = js_string_from_bytes(item.as_ptr(), item.len() as u32);
-        arr = perry_runtime::js_array_push(arr, JSValue::string_ptr(s));
+        let grown = perry_runtime::js_array_push(arr.get_raw_mut_ptr(), JSValue::string_ptr(s));
+        arr.set_raw_mut_ptr(grown);
     }
-    arr
+    arr.get_raw_mut_ptr()
+}
+
+#[cfg(test)]
+#[path = "jwk_rooting_tests.rs"]
+pub(crate) mod jwk_rooting_tests;
+
+#[cfg(test)]
+mod string_decoding_tests {
+    use super::*;
+
+    #[test]
+    fn strings_decode_by_utf16_code_unit() {
+        // U+E9, U+20AC, U+1F600 (D83D DE00) and a lone D83D as stored.
+        let text = ["\u{e9}\u{20ac}\u{1f600}".as_bytes(), &[0xed, 0xa0, 0xbd]].concat();
+        let decode = |tag| decode_string_bytes_with_tag(&text, EncodingTag(tag));
+        for one_byte in [4, 5] {
+            assert_eq!(decode(one_byte), [0xe9, 0xac, 0x3d, 0x00, 0x3d]);
+        }
+        assert_eq!(
+            decode(6),
+            [0xe9, 0, 0xac, 0x20, 0x3d, 0xd8, 0x00, 0xde, 0x3d, 0xd8]
+        );
+        assert_eq!(decode(0), "\u{e9}\u{20ac}\u{1f600}\u{fffd}".as_bytes());
+    }
 }

@@ -336,6 +336,8 @@ const CHILD_PROCESS_NAMESPACE_KEYS: &[&[u8]] = &[
 const NODE_PTY_DEFAULT_KEYS: &[&[u8]] = &[b"spawn"];
 
 const NODE_PTY_NAMESPACE_KEYS: &[&[u8]] = &[b"default", b"spawn"];
+// bun-pty is ESM-only upstream: no `default` export.
+const BUN_PTY_NAMESPACE_KEYS: &[&[u8]] = &[b"spawn"];
 
 const CLUSTER_NAMESPACE_KEYS: &[&[u8]] = &[
     b"SCHED_NONE",
@@ -1531,6 +1533,7 @@ pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&
         "child_process.default" => Some(CHILD_PROCESS_DEFAULT_KEYS),
         "node-pty" => Some(NODE_PTY_NAMESPACE_KEYS),
         "node-pty.default" => Some(NODE_PTY_DEFAULT_KEYS),
+        "bun-pty" => Some(BUN_PTY_NAMESPACE_KEYS),
         "cluster" => Some(CLUSTER_NAMESPACE_KEYS),
         "cluster.default" => Some(CLUSTER_DEFAULT_KEYS),
         "stream" => Some(STREAM_NAMESPACE_KEYS),

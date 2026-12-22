@@ -118,29 +118,7 @@ mod force_link_http_server {
         pub fn js_node_http_im_set_timeout();
         // https server.
         pub fn js_node_https_create_server();
-        pub fn js_node_https_server_listen();
-        pub fn js_node_https_server_close();
-        pub fn js_node_https_server_close_all_connections();
-        pub fn js_node_https_server_close_idle_connections();
-        pub fn js_node_https_server_on();
-        pub fn js_node_https_server_address_json();
-        pub fn js_node_https_server_headers_timeout();
-        pub fn js_node_https_server_set_headers_timeout();
-        pub fn js_node_https_server_keep_alive_timeout();
-        pub fn js_node_https_server_set_keep_alive_timeout();
-        pub fn js_node_https_server_keep_alive_timeout_buffer();
-        pub fn js_node_https_server_set_keep_alive_timeout_buffer();
-        pub fn js_node_https_server_request_timeout();
-        pub fn js_node_https_server_set_request_timeout();
-        pub fn js_node_https_server_idle_timeout();
-        pub fn js_node_https_server_set_idle_timeout();
-        pub fn js_node_https_server_max_headers_count();
-        pub fn js_node_https_server_set_max_headers_count();
-        pub fn js_node_https_server_max_requests_per_socket();
-        pub fn js_node_https_server_set_max_requests_per_socket();
-        pub fn js_node_https_server_set_timeout_method();
-        pub fn js_node_https_server_ref();
-        pub fn js_node_https_server_unref();
+        pub fn js_node_https_server_new();
         // http2 secure server.
         pub fn js_node_http2_create_secure_server();
         pub fn js_node_http2_server_listen();
@@ -249,29 +227,7 @@ static FORCE_LINK_HTTP_SERVER: &[unsafe extern "C" fn()] = {
         js_node_http_im_destroyed,
         js_node_http_im_set_timeout,
         js_node_https_create_server,
-        js_node_https_server_listen,
-        js_node_https_server_close,
-        js_node_https_server_close_all_connections,
-        js_node_https_server_close_idle_connections,
-        js_node_https_server_on,
-        js_node_https_server_address_json,
-        js_node_https_server_headers_timeout,
-        js_node_https_server_set_headers_timeout,
-        js_node_https_server_keep_alive_timeout,
-        js_node_https_server_set_keep_alive_timeout,
-        js_node_https_server_keep_alive_timeout_buffer,
-        js_node_https_server_set_keep_alive_timeout_buffer,
-        js_node_https_server_request_timeout,
-        js_node_https_server_set_request_timeout,
-        js_node_https_server_idle_timeout,
-        js_node_https_server_set_idle_timeout,
-        js_node_https_server_max_headers_count,
-        js_node_https_server_set_max_headers_count,
-        js_node_https_server_max_requests_per_socket,
-        js_node_https_server_set_max_requests_per_socket,
-        js_node_https_server_set_timeout_method,
-        js_node_https_server_ref,
-        js_node_https_server_unref,
+        js_node_https_server_new,
         js_node_http2_create_secure_server,
         js_node_http2_server_listen,
         js_node_http2_server_close,

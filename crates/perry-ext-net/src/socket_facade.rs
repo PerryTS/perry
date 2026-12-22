@@ -12,26 +12,11 @@ fn tls_field(handle: i64, key: &str) -> f64 {
     crate::payload_transport::own_get(state.get(), key)
 }
 
-/// An HTTPS request with `rejectUnauthorized: false` whose
-/// `checkServerIdentity` returned the truthy `refusal`: the handshake reports
-/// the socket unauthorized with it instead of running the callback again.
-pub fn record_identity_refusal(handle: i64, refusal: f64) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let refusal = scope.root_nanbox(refusal);
-    let owner = scope.root_nanbox(owner(handle));
-    if crate::payload_transport::socket_link(owner.get()).is_err() {
-        return;
-    }
-    let state = crate::payload_socket::state(owner.get());
-    crate::payload_transport::record_set(state, "identityRefusal", refusal.get());
-}
-
 /// TLS compatibility facts are ordinary Socket JS state, never an id record.
 /// Non-null byte pointers must be readable for their paired length.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
     handle: i64,
-    authorized: i32,
     servername_ptr: *const u8,
     servername_len: usize,
     peer_certificate_cn_ptr: *const u8,
@@ -55,16 +40,21 @@ pub unsafe extern "C" fn js_ext_net_set_tls_metadata(
                 )))
             }
         };
-        for (key, value) in [
-            ("encrypted", true),
-            ("authorized", authorized != 0),
-            ("sessionReused", session_reused != 0),
-        ] {
+        for (key, value) in [("encrypted", true), ("sessionReused", session_reused != 0)] {
             crate::payload_transport::own_set(
                 state.get(),
                 key,
                 f64::from_bits(JsValue::from_bool(value).bits()),
             );
+        }
+        // The handshake decides; a reused connection keeps its verdict.
+        if !crate::native_transport::tls_installed(owner.get()) {
+            for (key, value) in [
+                ("authorized", JsValue::FALSE),
+                ("authorizationError", JsValue::NULL),
+            ] {
+                crate::payload_transport::own_set(state.get(), key, f64::from_bits(value.bits()));
+            }
         }
         crate::payload_transport::own_set(
             state.get(),

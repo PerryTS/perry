@@ -486,6 +486,7 @@ pub mod stdlib_stubs;
 pub mod stub_diag;
 pub mod thread;
 pub mod tls;
+pub mod tools;
 /// TTY support (#347 Phase 3): tty.isatty, process.std{in,out,err}.isTTY,
 /// process.stdout.columns/.rows, SIGWINCH 'resize' event handler. Lives
 /// in runtime (not stdlib) because it's a thin libc wrapper with no

@@ -2497,6 +2497,45 @@ impl Model {
         self.add_s(dst, &[], prim::STR, set);
     }
 
+    /// Rule R-PFX-COMMON-HEAD, ECMA-262 13.15.3 step 1.d (the result of `+`
+    /// with a String operand is the string-concatenation of both ToStrings,
+    /// so it starts with the left one) and 6.1.4 (a String is its code unit
+    /// sequence): the byte length of the longest text every entry of a left
+    /// operand starts with. A prefix or PREFIX-AND-FREE entry starts with
+    /// its `p`, a constant with its whole text; an entry of no known start
+    /// (an infix) makes the head empty. The left entries of the sum decide
+    /// it, nothing else: a set that only grows cuts it shorter, never
+    /// longer, so loops end. A key that starts with the head is never a key
+    /// that starts otherwise (7.1.19 ToPropertyKey, 7.2.9 SameValue).
+    fn common_head(&self, left: &[Atom]) -> usize {
+        if self.pfx_head_sabotage {
+            return 0;
+        }
+        let start = |a: Atom| match self.atom_prefix(a) {
+            Some(p) => p,
+            None if self.atom_is_mark(a) => "",
+            None => self.atoms[a as usize].as_str(),
+        };
+        let Some((&first, rest)) = left.split_first() else {
+            return 0;
+        };
+        let first = start(first);
+        let mut n = first.len();
+        for &a in rest {
+            if n == 0 {
+                break;
+            }
+            // Whole characters only: the head is a text of its own.
+            n = first[..n]
+                .char_indices()
+                .zip(start(a).chars())
+                .take_while(|((_, x), y)| x == y)
+                .last()
+                .map_or(0, |((i, x), _)| i + x.len_utf8());
+        }
+        n
+    }
+
     fn plus_strs_m3(&mut self, l: NodeId, r: NodeId) -> (StrSet, bool) {
         let (ln, rn) = (&self.nodes[l as usize], &self.nodes[r as usize]);
         let (lp, lt, ls) = (ln.prim, !ln.pts.is_empty(), ln.strs);
@@ -2565,13 +2604,17 @@ impl Model {
         es.sort_unstable();
         es.dedup();
         let alone = es.len() == 1;
+        // Rule R-PFX-COMMON-HEAD: the head of `left`, read at the first
+        // entry that needs it.
+        let mut head: Option<usize> = None;
         let mut out: Vec<Atom> = Vec::new();
         for a in left.iter().copied() {
             // Rule PREFIX-AND-FREE: `p X s + r` starts with `p`, followed by
             // `X s` and ToString(r): with each part of r known, `p X (s t)`
             // (an empty `s` or one (E, s)), `p (X s) t` or `p (X s Y) s2`
             // per part as in rule M8 (past `PLUS_PREFIXES_K` products see
-            // below); with r unknown the prefix `p`.
+            // below and rule R-PFX-COMMON-HEAD); with r unknown the prefix
+            // `p`.
             if let Some((p, e, s)) = self
                 .atom_pfx_excl(a)
                 .map(|(p, e, s)| (self.txt_in(a, p), e, self.txt_in(a, s)))
@@ -2583,9 +2626,23 @@ impl Model {
                 };
                 gated |= rgated;
                 // Past `PLUS_PREFIXES_K` products: with no suffix one
-                // `p (X R)`, R free of `e_r`; with a suffix the prefix is
-                // dropped, the exclusion entries of rule M8 alone.
+                // `p (X R)`, R free of `e_r`; with a suffix rule
+                // R-PFX-COMMON-HEAD: `p` is cut to the head `h` every left
+                // entry starts with (`common_head`), and the entry is
+                // `h X' s2` per (E, s2) of rule M8, X' free of what E
+                // excludes and the rest of `p` lacks (`p x s` is
+                // `h (p' x) s`). The same entry count as M8's alone, which
+                // it is when the left entries share no head.
                 let keep = left.len().saturating_mul(ps.len()) <= PLUS_PREFIXES_K;
+                let h = match (keep, head) {
+                    (true, _) => 0,
+                    (false, Some(h)) => h,
+                    (false, None) => {
+                        let h = self.common_head(&left);
+                        head = Some(h);
+                        h
+                    }
+                };
                 if !keep && self.txt(s).is_empty() {
                     let k = pfx_excl_key(self.txt(p), e & e_r, "");
                     out.push(self.atom(&k));
@@ -2604,6 +2661,8 @@ impl Model {
                     };
                     let k = if keep {
                         Some(pfx_excl_key(ptext, e2, s2))
+                    } else if h != 0 {
+                        Some(pfx_excl_key(&ptext[..h], e2 & !ascii_mask(&ptext[h..]), s2))
                     } else {
                         excl_key(e2 & !ascii_mask(ptext), s2)
                     };

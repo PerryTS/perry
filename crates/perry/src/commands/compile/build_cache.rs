@@ -20,6 +20,22 @@ const BUILD_CACHE_MANIFEST_VERSION: u32 = 3;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn emit_intents_is_never_served_from_the_build_cache() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct TestCli {
+            #[command(flatten)]
+            args: super::CompileArgs,
+        }
+        let root = std::path::Path::new(".");
+        let args = TestCli::parse_from(["perry", "app.ts", "--emit-intents", "i.json"]).args;
+        assert_eq!(
+            super::eligibility(&args, root),
+            Err("emit-intents".to_string())
+        );
+    }
+
     use super::{
         absolute_identity, current_env, current_perry_fingerprint, file_fingerprint,
         file_fingerprint_from_str, BuildCacheManifest, BuildCacheProbe,
@@ -627,6 +643,14 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     }
     if args.bundle_extensions.is_some() {
         return Err("bundle-extensions".to_string());
+    }
+    // The manifest is written during collection, which a hit skips.
+    if args.emit_intents.is_some() {
+        return Err("emit-intents".to_string());
+    }
+    // The annotations come from codegen, which a hit skips.
+    if args.emit_types.is_some() {
+        return Err("emit-types".to_string());
     }
     // Asset modules are generated from directory contents before collection.
     // Keep the build-level cache conservative until its manifest fingerprints

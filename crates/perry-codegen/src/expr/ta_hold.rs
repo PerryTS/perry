@@ -906,6 +906,8 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     if serving.is_empty() || call.is_some() || ctx.block().is_terminated() {
         return false;
     }
+    let compute_block = ctx.current_block;
+    let compute_start = ctx.block().insts().len();
     for hold in &serving {
         ctx.block().emit_raw("; ta.hold.entry");
         emit_compute(ctx.block(), hold);
@@ -922,6 +924,8 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
         first_block: ctx.func.num_blocks(),
         blocks: Vec::new(),
         holds: serving.clone(),
+        compute: (ctx.current_block == compute_block)
+            .then(|| (compute_block, compute_start..ctx.block().insts().len())),
     };
     ctx.ta_hold_regions.push(region);
     #[cfg(test)]
@@ -1000,6 +1004,77 @@ pub(crate) struct Region {
     first_block: usize,
     blocks: Vec<String>,
     holds: Vec<TaHold>,
+    /// Where the entry computation and the marker were emitted, while they
+    /// may still move ([`sink_entry`]).
+    compute: Option<(usize, std::ops::Range<usize>)>,
+}
+
+/// `PERRY_TA_HOLD_SINK=0` computes every hold where its loop statement starts.
+fn sink_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_TA_HOLD_SINK").ok().as_deref(),
+        Some("0") | Some("off") | Some("false")
+    )
+}
+
+/// The open region's loop runs from here on only: the caller lowered a copy
+/// of it that reads no hold (an indexed-owner region, which admits its
+/// receivers itself) and is about to lower the ordinary loop, in the current,
+/// empty block, as that copy's miss path. Move the entry computation here, so
+/// the copy does not pay for it. Nothing moves when the ordinary loop is not
+/// the whole region (a loop around it holds the entry), or when anything
+/// emitted since the entry reads a slot of a hold.
+///
+/// What moves reads the binding's home and the cell's header; the copy has
+/// written neither (its entry tests only read), so the values are the same.
+/// The region then starts at the marker's new place; every block made since
+/// the first entry stays under the region proof.
+pub(crate) fn sink_entry(ctx: &mut FnCtx<'_>) {
+    if !sink_enabled()
+        || ctx.func.reg_counter().ta_hold_depth() != 1
+        || !ctx.block().insts().is_empty()
+    {
+        return;
+    }
+    let to = ctx.current_block;
+    let Some(region) = ctx.ta_hold_regions.last_mut() else {
+        return;
+    };
+    let Some((from, range)) = region.compute.take() else {
+        return;
+    };
+    let slots: Vec<String> = region
+        .holds
+        .iter()
+        .flat_map(|h| [h.len_slot.clone(), h.data_slot.clone()])
+        .collect();
+    let first = region.first_block;
+    // A store to a slot (the refresh after an entry poll) is dead once the
+    // computation runs after it.
+    let reads_slot = |inst: &crate::inst::LlInst| {
+        if matches!(inst, crate::inst::LlInst::Store { ptr, .. } if slots.contains(ptr)) {
+            return false;
+        }
+        let mut text = String::new();
+        inst.render_into(&mut text);
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || "%._$".contains(c)))
+            .any(|word| slots.iter().any(|s| s == word))
+    };
+    let blocks = ctx.func.blocks();
+    let used = blocks[from].insts()[range.end..].iter().any(reads_slot)
+        || blocks[first..]
+            .iter()
+            .any(|b| b.insts().iter().any(reads_slot));
+    if used || to < first || range.is_empty() {
+        return;
+    }
+    let label = ctx.block_label(to);
+    if let Some(region) = ctx.ta_hold_regions.last_mut() {
+        region.entry = label;
+    }
+    let source = ctx.func.block_mut(from).expect("the entry block exists");
+    let moved: Vec<_> = source.insts_mut().drain(range).collect();
+    ctx.block().insts_mut().extend(moved);
 }
 
 /// Run the region proof (`prove_region`) on every live region of the

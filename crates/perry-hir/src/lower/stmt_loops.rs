@@ -1993,14 +1993,14 @@ pub(crate) fn lower_stmt_for_in(
     // Push a block scope so the loop key and internal temporaries don't leak.
     let for_scope_mark = ctx.push_block_scope();
 
-    // Resolve the head target (defines fresh decl bindings so the body
-    // lowered below can reference them).
-    let head_binding = predefine_for_head(ctx, &for_in_stmt.left, Type::String)?;
-
     // Lower the object expression once, spilling it into a temp so each
     // iteration can re-check that the current key still exists on the
     // receiver (for-in deletion semantics — see `guard_for_in_body`).
     let obj_expr = lower_expr(ctx, &for_in_stmt.right)?;
+
+    // Resolve the head target (defines fresh decl bindings so the body
+    // lowered below can reference them).
+    let head_binding = predefine_for_head(ctx, &for_in_stmt.left, Type::String)?;
     let obj_id = ctx.fresh_local();
     module.init.push(Stmt::Let {
         lexical: false,

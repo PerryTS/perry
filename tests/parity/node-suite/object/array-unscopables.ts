@@ -1,0 +1,13 @@
+const proto = Array.prototype;
+const symbol = Symbol.unscopables;
+const d = Object.getOwnPropertyDescriptor(proto, symbol)!;
+console.log("attrs", d.writable, d.enumerable, d.configurable);
+const names = d.value;
+console.log("identity", names === proto[symbol], names === [][symbol]);
+console.log("null prototype", Object.getPrototypeOf(names) === null);
+console.log("keys", Object.keys(names).join());
+console.log("all true", Object.keys(names).every(k => names[k] === true));
+names.at = false;
+console.log("write", proto[symbol].at);
+delete names.fill;
+console.log("delete", Object.hasOwn(names, "fill"));

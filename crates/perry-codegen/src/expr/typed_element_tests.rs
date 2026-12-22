@@ -485,6 +485,9 @@ mod ta_hold;
 #[path = "u8_miss_arm_tests.rs"]
 mod u8_miss_arm;
 
+#[path = "int_or_miss_tests.rs"]
+mod int_or_miss;
+
 #[path = "ta_store_lane_tests.rs"]
 mod ta_store_lane;
 

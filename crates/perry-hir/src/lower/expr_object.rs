@@ -1137,6 +1137,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         }
 
         let iife_func_id = ctx.fresh_func();
+        ctx.next_scope_runs_in_place = true;
         let scope_mark = ctx.enter_scope();
         let param_id = ctx.define_local("__perry_obj_iife".to_string(), Type::Any);
         let param = Param {

@@ -1019,7 +1019,8 @@ pub(crate) fn normalize_native_module_alias(module_name: &str) -> &str {
         "util/types" => "util.types",
         // #6563: `@lydell/node-pty` is an API-identical fork of node-pty
         // (opencode's import); both names resolve to the one runtime pty.
-        "@lydell/node-pty" | "bun-pty" => "node-pty",
+        // `bun-pty` keeps its own name: its exit payload differs.
+        "@lydell/node-pty" => "node-pty",
         _ => module_name,
     }
 }
@@ -1191,6 +1192,13 @@ unsafe fn installed_property_by_name(
     // `readline.promises` is the `readline/promises` submodule namespace.
     if module_name == "readline" && property_name == "promises" {
         return crate::node_submodules::commonjs_value("readline_promises");
+    }
+    // `timers.promises` is the `timers/promises` object. A named read of it
+    // (`import { promises } from "node:timers"`, and the `import * as`
+    // namespace that re-exports it) installs only the `timers/promises`
+    // registry, never the `timers` constant getter, so resolve it here.
+    if module_name == "timers" && property_name == "promises" {
+        return crate::node_submodules::commonjs_value("timers_promises");
     }
     if module_name == "dns" && property_name == "promises" {
         crate::dns::dns_promises_init_servers_from_callback_if_unset();
