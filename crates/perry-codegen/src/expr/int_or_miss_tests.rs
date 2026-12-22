@@ -6,7 +6,7 @@ use super::{body, function, param};
 use crate::codegen::{ElisionFacts, ProgramFactsView};
 use crate::compile_module;
 use perry_hir::types::Type;
-use perry_hir::{BinaryOp, CompareOp, Expr, Module, ModuleInitKind, Stmt, UpdateOp};
+use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Module, ModuleInitKind, Stmt, UpdateOp};
 
 const A: u32 = 1;
 const B: u32 = 2;
@@ -212,4 +212,139 @@ fn a_for_head_binding_named_outside_its_loop_is_refused() {
     let f = compile(counter_loop(true));
     assert_eq!(count(&f, "load i1,"), 0, "{f}");
     assert_eq!(labels(&f, "tael.iom."), 0, "{f}");
+}
+
+fn store(site: usize, object: u32, index: i64, value: Expr) -> Stmt {
+    Stmt::Expr(Expr::IndexSet {
+        object: Box::new(Expr::LocalGet(object)),
+        index: Box::new(Expr::Integer(index)),
+        value: Box::new(value),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: SITES[site],
+    })
+}
+
+fn a_plus_b() -> Expr {
+    binary(
+        BinaryOp::Add,
+        read(0, A, Expr::Integer(0)),
+        read(1, B, Expr::Integer(1)),
+    )
+}
+
+fn or_zero(e: Expr) -> Stmt {
+    Stmt::Return(Some(binary(BinaryOp::BitOr, e, Expr::Integer(0))), 0)
+}
+
+/// `(a[0] + b[1]) | 0`: one `i64` add, the two bits ORed and folded once
+/// over the whole sum, and no Number in between.
+#[test]
+fn toint32_of_a_sum_of_reads_is_an_integer_add() {
+    let f = compile(vec![or_zero(a_plus_b())]);
+    assert_eq!(labels(&f, "tael.iom.slow"), 2, "{f}");
+    let sum = f
+        .lines()
+        .find_map(|l| l.split_once(" = trunc i64 ")?.1.strip_suffix(" to i32"))
+        .expect("the sum is truncated");
+    assert_eq!(count(&f, &format!("{sum} = add i64 ")), 1, "{f}");
+    assert_eq!(count(&f, " fadd "), 0, "{f}");
+    assert_eq!(count(&f, "toint32."), 0, "{f}");
+    assert_eq!(count(&f, " or i1 "), 1, "one bit for the whole sum:\n{f}");
+    assert_eq!(count(&f, ", i32 0, i32 "), 1, "one fold:\n{f}");
+}
+
+/// The same sum stored into an integer element.
+#[test]
+fn a_sum_of_reads_stored_into_an_integer_element_is_an_integer_add() {
+    let sum = binary(
+        BinaryOp::Sub,
+        a_plus_b(),
+        binary(
+            BinaryOp::Mul,
+            read(0, A, Expr::Integer(2)),
+            Expr::Integer(1 << 20),
+        ),
+    );
+    let f = compile(vec![store(2, A, 3, sum)]);
+    assert_eq!(count(&f, " fadd "), 0, "{f}");
+    assert_eq!(count(&f, " fsub "), 0, "{f}");
+    assert_eq!(count(&f, "llvm.fabs.f64"), 0, "{f}");
+    assert_eq!(labels(&f, "tael.iom.slow"), 3, "{f}");
+}
+
+/// Past 2^53 the Number sum is rounded, and an operand that may be a string
+/// or a BigInt runs ToNumeric: neither is an integer add.
+#[test]
+fn a_wide_sum_and_an_unproven_operand_keep_their_lowering() {
+    let mut wide = read(0, A, Expr::Integer(0));
+    for _ in 0..2 {
+        wide = binary(BinaryOp::Mul, wide, Expr::Integer(1 << 20));
+    }
+    let f = compile(vec![or_zero(binary(
+        BinaryOp::Add,
+        wide,
+        read(1, B, Expr::Integer(1)),
+    ))]);
+    assert_eq!(labels(&f, "tael.iom.slow"), 0, "{f}");
+    let f = compile(vec![or_zero(binary(
+        BinaryOp::Add,
+        read(0, A, Expr::Integer(0)),
+        Expr::String("5".to_string()),
+    ))]);
+    assert_eq!(labels(&f, "tael.iom.slow"), 0, "{f}");
+}
+
+/// `const c = b[0]; "5" << c`: a string is no node, but `<<` over the pair
+/// local `c` is an int32 whatever the other operand is. This module cannot
+/// compute it, so it leaves it to the operator's own lowering, as the root
+/// of a value and as an operand of a sum: taking the root and asking that
+/// lowering for it would never end. The same for `i[c] | 0` over a receiver
+/// of no proven kind, whose pair local stands in the key only.
+#[test]
+fn a_bitwise_node_over_an_operand_that_is_none_keeps_its_own_lowering() {
+    let shl = || {
+        binary(
+            BinaryOp::Shl,
+            Expr::String("5".to_string()),
+            Expr::LocalGet(5),
+        )
+    };
+    let with = |result: Expr| {
+        compile(vec![
+            declare(5, "c", true, read(1, B, Expr::Integer(0))),
+            // A key is no lane position (R-U8-ARITH), so `c` takes a pair.
+            Stmt::Expr(read(0, A, Expr::LocalGet(5))),
+            Stmt::Return(Some(result), 0),
+        ])
+    };
+    let root = with(shl());
+    assert!(labels(&root, "tael.iom.slow") >= 1, "{root}");
+    let sum = with(binary(
+        BinaryOp::BitOr,
+        binary(BinaryOp::Add, shl(), read(3, B, Expr::Integer(1))),
+        Expr::Integer(0),
+    ));
+    assert!(labels(&sum, "tael.iom.slow") >= 2, "{sum}");
+    assert_eq!(count(&sum, " fadd "), 0, "{sum}");
+    let unproven = Expr::IndexGet {
+        element_offset: 99,
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(I)),
+        index: Box::new(Expr::LocalGet(5)),
+    };
+    let or0 = binary(BinaryOp::BitOr, unproven, Expr::Integer(0));
+    let keyed = with(or0.clone());
+    assert!(labels(&keyed, "tael.iom.slow") >= 1, "{keyed}");
+    // `(i[c] | 0) || 12` has no leaf of this module and is no R-EXACT-SUM
+    // form: a selection over its operands.
+    let or12 = Expr::Logical {
+        op: LogicalOp::Or,
+        left: Box::new(or0),
+        right: Box::new(Expr::Integer(12)),
+        byte_offset: 0,
+    };
+    let selected = with(binary(BinaryOp::Add, or12, Expr::LocalGet(5)));
+    assert!(labels(&selected, "tael.iom.slow") >= 1, "{selected}");
 }
