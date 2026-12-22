@@ -574,6 +574,7 @@ pub fn compute_with(
 }
 
 mod cjs_fresh_key;
+mod json_names;
 #[path = "lib/program_facts.rs"]
 mod program_facts;
 use program_facts::{
@@ -619,6 +620,7 @@ fn generate<'a>(
     );
     g.m.cjs_compiled =
         cjs_fresh_key::compiled_names(sorted, cfg.sabotage.as_deref() == Some("cjsfreshkey"));
+    g.m.json_names = json_names::text_names(sorted);
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
     match hold {
@@ -810,6 +812,7 @@ fn generate<'a>(
     g.m.assign_index_sabotage = cfg.sabotage.as_deref() == Some("assignindex");
     g.m.forin_meet_sabotage = cfg.sabotage.as_deref() == Some("forinmeet");
     g.m.json_wild_parent_sabotage = cfg.sabotage.as_deref() == Some("jsonwildparent");
+    g.m.json_name_text_sabotage = cfg.sabotage.as_deref() == Some("jsonnametext");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");

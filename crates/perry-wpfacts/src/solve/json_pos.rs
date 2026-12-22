@@ -4,23 +4,28 @@
 //! aliases one. A JSON token stands for the objects at one POSITION CLASS
 //! of the tree of one parse site. Each class has an object token and an
 //! array token (`JsonPos::obj`, `JsonPos::arr`); a step is a name the
-//! program reads (`P.k`), the wildcard under any other key (`P.*`, an
-//! object's `field_any`) or the element class of an array (`A[]`, its
-//! `field_any`). The wildcard class also names its parent's last step
-//! (`JsonParent`): `nodes.*` and `extras.*` are two classes.
+//! program text names (`P.k`, rule R-JSON-NAME-TEXT, `crate::json_names`),
+//! the wildcard under any other key (`P.*`, an object's `field_any`) or the
+//! element class of an array (`A[]`, its `field_any`). The wildcard class
+//! also names its parent's last step (`JsonParent`): `nodes.*` and
+//! `extras.*` are two classes.
 //!
 //! The children live in the parent's field nodes and are born when the
 //! node is made (`field_r`, `field_any`), so every reader of the node sees
 //! them. A JSON object's named fields read `named_any` (the values stored
 //! under a key no store named), never its wildcard children: two named
 //! children are distinct objects, while an unknown key reads all of them.
+//! The field of a name the text does not name holds the wildcard class
+//! itself: the object under that key is one of the unnamed children, and
+//! a reader of the unnamed keys holds the same token for it.
 //! Symbol and internal keys birth no child: a JSON object has no own
 //! property under them.
 //!
 //! FOLD: a class is keyed by its parse root and the LAST step of its path
 //! (`Model::json_class`): every object whose path ends in the same step
 //! shares the class's tokens, a merge of copies, never a dropped flow. The
-//! set is finite: steps are the atoms the program names plus `*` and `[]`.
+//! set is finite: steps are the names the program text names plus `*` and
+//! `[]`, whatever names the solver asks for.
 //! (Keyed by the last TWO steps, the three.js skin solve ran out of memory:
 //! BATCHB27 m18.) Fields stay per class: a store into `j.a.x` is not read
 //! from `j.b.x`, while `j.a.c` and `j.b.c` are one class.
@@ -103,6 +108,21 @@ impl Model {
         self.add_tok(n, a);
         // Positions are on only without a reviver (25.5.1 ParseJSON).
         self.add_prim(n, prim::JSON);
+    }
+
+    /// The step to the children of `t` no name of their own holds: the
+    /// wildcard class of an object position, keyed by the last step of `t`
+    /// (R-JSON-WILD-PARENT), or the element class of an array position.
+    pub(crate) fn json_any_step(&self, t: Tok) -> JsonStep {
+        match self.is_json_obj_pos(t) {
+            true => JsonStep::Any(match self.json_pos[&t].step {
+                _ if self.json_wild_parent_sabotage => JsonParent::Other,
+                JsonStep::Named(a) => JsonParent::Named(a),
+                JsonStep::Root => JsonParent::Root,
+                JsonStep::Any(_) | JsonStep::Elem => JsonParent::Other,
+            }),
+            false => JsonStep::Elem,
+        }
     }
 
     fn json_birth(&mut self, key: (Tok, JsonStep)) -> (Tok, Tok) {
