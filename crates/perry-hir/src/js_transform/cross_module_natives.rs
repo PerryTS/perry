@@ -25,7 +25,7 @@ pub fn fix_cross_module_native_instances(
     exported_instances: &BTreeMap<(String, String), ExportedNativeInstance>,
     exported_func_return_instances: &BTreeMap<(String, String), ExportedNativeInstance>,
 ) {
-    // Build a map from local variable names to native instance info
+    // Imported bindings by local name; locals are tracked by id below
     let mut local_native_instances: HashMap<String, (String, String)> = HashMap::new();
     // Build a map from imported function local names to native return info
     let mut func_return_instances: HashMap<String, (String, String)> = HashMap::new();
@@ -243,7 +243,7 @@ pub fn scan_for_native_func_returns(
     local_id_native_instances: &mut HashMap<crate::types::LocalId, (String, String)>,
 ) {
     match stmt {
-        Stmt::Let { id, name, init, .. } => {
+        Stmt::Let { id, init, .. } => {
             if let Some(init_expr) = init {
                 // Unwrap Await if present
                 let call_expr = match init_expr {
@@ -257,10 +257,11 @@ pub fn scan_for_native_func_returns(
                         Expr::FuncRef(_) => None, // local funcs already handled by lower.rs
                         _ => None,
                     };
+                    // The binding is keyed by its id only: the name map holds
+                    // imported bindings, which an `ExternFuncRef` names, and a
+                    // local of the same spelling is another binding (#17231).
                     if let Some(fname) = func_name {
                         if let Some((module, class)) = func_return_instances.get(fname) {
-                            local_native_instances
-                                .insert(name.clone(), (module.clone(), class.clone()));
                             local_id_native_instances.insert(*id, (module.clone(), class.clone()));
                         }
                     }
@@ -405,20 +406,15 @@ pub fn scan_for_ident_init_propagation(
 ) -> bool {
     let mut changed = false;
     match stmt {
-        Stmt::Let { id, name, init, .. } => {
+        Stmt::Let { id, init, .. } => {
             if let Some(init_expr) = init {
                 if let Some((module, class)) = lookup_native_from_init_ident(
                     init_expr,
                     local_native_instances,
                     local_id_native_instances,
                 ) {
+                    // By id only, as in `scan_for_native_func_returns`.
                     let info = (module, class);
-                    if local_native_instances
-                        .insert(name.clone(), info.clone())
-                        .is_none()
-                    {
-                        changed = true;
-                    }
                     if local_id_native_instances.insert(*id, info).is_none() {
                         changed = true;
                     }

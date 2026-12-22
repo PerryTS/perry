@@ -14,6 +14,12 @@ fn native_calls_named(module: &Module, method: &str) -> usize {
         .count()
 }
 
+fn native_calls_named_in(stmts: &[Stmt], method: &str) -> usize {
+    format!("{stmts:?}")
+        .matches(&format!("method: {method:?}"))
+        .count()
+}
+
 fn pool() -> (String, String) {
     ("mysql2/promise".to_string(), "Pool".to_string())
 }
@@ -68,8 +74,42 @@ fn a_native_return_in_a_closure_under_an_unlisted_variant_is_tracked() {
             );
         }
     }
-    assert!(by_name.contains_key("direct"), "{by_name:?}");
-    assert!(by_name.contains_key("p"), "{by_name:?}");
+    // Both locals are tracked by binding id; neither name is an imported one.
+    assert_eq!(by_id.len(), 2, "{by_id:?}");
+    assert!(by_name.is_empty(), "{by_name:?}");
+}
+
+#[test]
+fn a_local_of_an_imported_name_keeps_the_two_bindings_apart() {
+    // #17231: `helper` inside `f` is a local holding a pool; the imported
+    // `helper` is no native instance. Only the local's call is native.
+    let mut module = lower_src(
+        r#"import { makePool, helper } from "./db";
+        function f() { const helper = makePool(); return helper.query("local"); }
+        helper.query("imported");"#,
+    );
+    for import in &mut module.imports {
+        import.resolved_path = Some("/db.ts".to_string());
+    }
+    let info = crate::js_transform::ExportedNativeInstance {
+        native_module: pool().0,
+        native_class: pool().1,
+    };
+    let returns =
+        std::collections::BTreeMap::from([(("/db.ts".to_string(), "makePool".to_string()), info)]);
+    super::fix_cross_module_native_instances(&mut module, &Default::default(), &returns);
+    assert_eq!(
+        native_calls_named(&module, "query"),
+        1,
+        "{:#?}",
+        module.functions
+    );
+    assert_eq!(
+        native_calls_named_in(&module.init, "query"),
+        0,
+        "{:#?}",
+        module.init
+    );
 }
 
 #[test]
