@@ -344,7 +344,7 @@ pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
 pub(crate) unsafe fn typed_array_from_source(val: f64) -> TypedArraySource {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(val);
-    if is_plain_object_source(val) {
+    if crate::proxy_hooks::proxy_is_proxy(val) != 0 || is_plain_object_source(val) {
         return typed_array_plain_object_source(rooted.get_nanbox_f64());
     }
     TypedArraySource::Values(materialized_source_values(rooted.get_nanbox_f64()))

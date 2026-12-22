@@ -21,3 +21,11 @@ for (const C of [Uint8Array, Int16Array, Sub, Custom] as any[]) {
 }
 const direct: any = { length: 2, 0: 1, 1: 2 };
 console.log(Uint8Array.from(direct, (x: number, i) => { if (i === 0) direct[1] = 9; return x; }).join(","));
+for (const C of [Uint8Array, Int16Array, Custom] as any[]) {
+  const target: any = { length: 2, 0: 1, 1: 2 };
+  const traps: string[] = [];
+  const seen = { get(t: any, k: any) { traps.push(String(k)); return t[k]; } };
+  console.log(from.call(C, new Proxy(target, seen), (x: number, i: number) => { if (i === 0) target[1] = 9; return x; }).join(","), traps.join());
+  const list = [1, 2];
+  console.log(from.call(C, new Proxy(list, {}), (x: number, i: number) => { if (i === 0) list[1] = 9; return x; }).join(","));
+}
