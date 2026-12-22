@@ -41,8 +41,30 @@ pub(crate) enum EcPublicKey {
     K256(k256::PublicKey),
 }
 
+/// Whether `pem` is a SEC1 key that names no curve: every curve of its width
+/// would accept the scalar.
+pub(super) fn is_sec1_without_curve(pem: &str) -> bool {
+    use p256::pkcs8::der::{asn1::OctetStringRef, pem::decode_vec, Decode, Reader, SliceReader};
+    let Ok(("EC PRIVATE KEY", der)) = decode_vec(pem.as_bytes()) else {
+        return false;
+    };
+    let der = Zeroizing::new(der);
+    // ECPrivateKey ::= SEQUENCE { version, privateKey, [0] parameters, [1] publicKey }
+    let next_tag = SliceReader::new(&der).and_then(|mut reader| {
+        reader.sequence(|fields| {
+            u8::decode(fields)?;
+            <&OctetStringRef>::decode(fields)?;
+            fields.read_slice(fields.remaining_len()).map(<[u8]>::first)
+        })
+    });
+    next_tag.is_ok_and(|tag| tag != Some(&0xa0))
+}
+
 /// A private EC key in PKCS#8 or SEC1 PEM form.
 pub(crate) fn parse_ec_signing_key_pem(pem: &str) -> Option<EcSigningKey> {
+    if is_sec1_without_curve(pem) {
+        return None;
+    }
     if let Ok(k) =
         p256::SecretKey::from_pkcs8_pem(pem).or_else(|_| p256::SecretKey::from_sec1_pem(pem))
     {

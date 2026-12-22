@@ -2,7 +2,7 @@ use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
 use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
-pub(super) use crate::common::handle::{get_handle_mut, register_handle, Handle};
+pub(super) use crate::common::handle::{get_handle_mut, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
     cipher::{
@@ -1034,6 +1034,9 @@ unsafe fn jwk_rsa_public_to_pem(jwk: &Jwk) -> Option<String> {
     rsa_public_key_to_pem(&key)
 }
 
+const NO_PRIVATE_MATERIAL: &str = "JWK does not contain private key material";
+const INVALID_EC_JWK: &str = "Invalid JWK EC key";
+
 fn throw_invalid_jwk(message: &str) -> ! {
     perry_runtime::fs::validate::throw_type_error_with_code(message, "ERR_CRYPTO_INVALID_JWK")
 }
@@ -1046,34 +1049,66 @@ unsafe fn jwk_ec_curve(jwk: &Jwk) -> EcdhCurve {
     match curve {
         Some(Some(curve)) => curve,
         Some(None) => throw_invalid_curve(),
-        None => throw_invalid_jwk("Invalid JWK EC key"),
+        None => throw_invalid_jwk(INVALID_EC_JWK),
     }
 }
 
-unsafe fn jwk_ec_private_to_pem(jwk: &Jwk) -> Option<String> {
+/// The key of an EC JWK. A malformed one throws node's
+/// `ERR_CRYPTO_INVALID_JWK`; a `d` must match the point, also for a public key.
+unsafe fn jwk_ec_pem(jwk: &Jwk, private: bool) -> Zeroizing<String> {
     let curve = jwk_ec_curve(jwk);
-    let [d] = jwk.read([b"d"]);
-    let bytes = Zeroizing::new(
-        perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(d.text()?.as_bytes())
-            .ok()?,
-    );
-    EcSigningKey::from_scalar(curve, &bytes)?.to_private_key_pem()
+    let members = jwk.read([b"x", b"y", b"d"]);
+    let pem = {
+        let [x, y, d] = &members;
+        let (x, y, d) = (x.text(), y.text(), d.secret());
+        let [x, y, d] = [&x, &y, &d].map(|member| member.as_ref().map(|text| text.as_str()));
+        ec_jwk_pem(curve, x, y, d, private)
+    };
+    // The throw skips destructors, so no key bytes are owned here.
+    pem.unwrap_or_else(|message| throw_invalid_jwk(message))
 }
 
-unsafe fn jwk_ec_public_to_pem(jwk: &Jwk) -> Option<String> {
-    let curve = jwk_ec_curve(jwk);
-    let mut sec1 = vec![0x04];
-    for coordinate in jwk.read([b"x", b"y"]) {
-        let coordinate = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(coordinate.text()?.as_bytes())
-            .ok()?;
-        if coordinate.len() != curve.width() {
-            return None;
+/// The PEM of the EC members, or the message of node's error.
+fn ec_jwk_pem(
+    curve: EcdhCurve,
+    x: Option<&str>,
+    y: Option<&str>,
+    d: Option<&str>,
+    private: bool,
+) -> Result<Zeroizing<String>, &'static str> {
+    // Node reads each member as an integer, whatever zeros lead it.
+    let integer = |text: &str| -> Option<Zeroizing<Vec<u8>>> {
+        let bytes = Zeroizing::new(perry_runtime::buffer::decode_base64(text.as_bytes()));
+        let start = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+        let digits = &bytes[start..];
+        let mut padded = Zeroizing::new(vec![0; curve.width().checked_sub(digits.len())?]);
+        padded.reserve_exact(digits.len());
+        padded.extend_from_slice(digits);
+        Some(padded)
+    };
+    let point = |x: &str, y: &str| {
+        let point = [&[0x04], integer(x)?.as_slice(), integer(y)?.as_slice()].concat();
+        EcPublicKey::from_point(curve, &point)
+    };
+    let public = x.zip(y).and_then(|(x, y)| point(x, y));
+    let public = public.ok_or(INVALID_EC_JWK)?;
+    let secret = match d {
+        None if private => return Err(NO_PRIVATE_MATERIAL),
+        None => None,
+        Some(d) => {
+            let key = integer(d).and_then(|d| EcSigningKey::from_scalar(curve, &d));
+            let key = key.ok_or(INVALID_EC_JWK)?;
+            if key.public_key().crv_and_point() != public.crv_and_point() {
+                return Err(INVALID_EC_JWK);
+            }
+            Some(key)
         }
-        sec1.extend_from_slice(&coordinate);
-    }
-    EcPublicKey::from_point(curve, &sec1)?.to_public_key_pem()
+    };
+    let pem = match secret.filter(|_| private) {
+        Some(key) => key.to_private_key_pem(),
+        None => public.to_public_key_pem(),
+    };
+    pem.map(Zeroizing::new).ok_or(INVALID_EC_JWK)
 }
 
 /// Owned UTF-8 text of secret bytes; invalid UTF-8 is cleared before it drops.
@@ -1131,7 +1166,7 @@ fn okp_surrogate(
     };
     let x = bytes(x)?;
     let secret = match d {
-        None if private => return Err("JWK does not contain private key material"),
+        None if private => return Err(NO_PRIVATE_MATERIAL),
         None => None,
         Some(d) => {
             let d = bytes(d)?;
@@ -1175,11 +1210,12 @@ unsafe fn jwk_pem(jwk: f64, private: bool) -> Option<Zeroizing<String>> {
     if is("OKP") {
         return jwk_okp_surrogate(&jwk, private);
     }
-    let (pem, message) = match (is("EC"), is("RSA"), private) {
-        (true, _, true) => (jwk_ec_private_to_pem(&jwk), "Invalid JWK EC key"),
-        (true, _, false) => (jwk_ec_public_to_pem(&jwk), "Invalid JWK EC key"),
-        (_, true, true) => (jwk_rsa_private_to_pem(&jwk), "Invalid JWK RSA key"),
-        (_, true, false) => (jwk_rsa_public_to_pem(&jwk), "Invalid JWK RSA key"),
+    if is("EC") {
+        return Some(jwk_ec_pem(&jwk, private));
+    }
+    let (pem, message) = match (is("RSA"), private) {
+        (true, true) => (jwk_rsa_private_to_pem(&jwk), "Invalid JWK RSA key"),
+        (true, false) => (jwk_rsa_public_to_pem(&jwk), "Invalid JWK RSA key"),
         _ => {
             let kty = kty.text()?;
             throw_invalid_jwk(&format!("{} is not a supported JWK key type", *kty))

@@ -522,7 +522,8 @@ pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(
     // private key, or that carry a PEM `-----BEGIN ... PRIVATE KEY-----` header
     // (covers encrypted / DER-in-PEM forms the surrogate parsers may not cover);
     // reject everything else.
-    if asym_type.is_none() && !pem.contains("PRIVATE KEY") {
+    let unusable = !pem.contains("PRIVATE KEY") || is_sec1_without_curve(&pem);
+    if asym_type.is_none() && unusable {
         // The text may be a secret of another kind.
         drop(pem);
         throw_key_refusal(UNSUPPORTED_KEY);

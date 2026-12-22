@@ -435,3 +435,30 @@ fn a_weakmap_self_cycle_does_not_keep_its_key_id() {
         );
     });
 }
+
+/// A key exchange object holds a private key, so it must not outlive its last
+/// reference.
+#[cfg(feature = "crypto")]
+#[test]
+fn an_unreachable_key_exchange_object_is_dropped() {
+    on_mutator(|| {
+        let string = |text: &str| {
+            let text = perry_runtime::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+            f64::from_bits(perry_runtime::JSValue::string_ptr(text).bits())
+        };
+        let objects = unsafe {
+            [
+                crate::crypto::js_crypto_create_ecdh(string("prime256v1")),
+                crate::crypto::js_crypto_get_diffie_hellman(string("modp5")),
+            ]
+        };
+        let ids = objects.map(|object| perry_runtime::js_nanbox_get_pointer(object));
+        for id in ids {
+            assert!(handle_exists(id));
+        }
+        collect();
+        for id in ids {
+            assert!(!handle_exists(id), "the private key outlived its object");
+        }
+    });
+}
