@@ -1647,25 +1647,18 @@ fn cp_reactor_pump_inner() {
                 }
             }
             CpEvent::IpcClosed { handle } => {
-                // #1933: child disconnected / exited — flip connected/channel
-                // and emit `disconnect` once. The channel's close is one of
-                // the ChildProcess's closes.
-                cp_count_close(handle);
+                // Disconnect first, as Node does: the last counted close
+                // drops the registry entry that leads to the ChildProcess.
                 if let Some(cp_bits) = cp_lookup_cp_bits(handle) {
-                    let cp = f64::from_bits(cp_bits);
-                    if cp_get_field(cp, b"connected").to_bits() == TAG_TRUE_F64.to_bits() {
-                        cp_set_field(cp, b"connected", TAG_FALSE_F64);
-                        cp_set_field(cp, b"channel", TAG_NULL_F64);
-                        if let Some(map) = cp_live_lock().as_mut() {
-                            if let Some(lc) = map.get_mut(&handle) {
-                                lc.ipc_send = None;
-                            }
-                        }
-                        cp_loop_turn(|| {
-                            cp_emit(cp, "disconnect", &[]);
-                        });
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    let cp = scope.root_nanbox_u64(cp_bits);
+                    let connected = cp_get_field(cp.get_nanbox_f64(), b"connected");
+                    if connected.to_bits() == TAG_TRUE_F64.to_bits() {
+                        super::emitter::cp_begin_disconnect(cp.get_nanbox_f64());
                     }
                 }
+                cp_count_close(handle);
+                crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
             }
             CpEvent::Timeout { handle, signal } => {
                 // Mark an exec child as timed-out so its callback carries the

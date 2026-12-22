@@ -602,26 +602,32 @@ pub(crate) fn cp_channel_closed_error() -> f64 {
     crate::value::js_nanbox_pointer(err as i64)
 }
 
-/// `child.disconnect()` — close the IPC channel (#1933). Flips `connected` to
-/// `false`, `channel` to `null`, and emits a `disconnect` event.
+/// `child.disconnect()` (#1933).
 pub(crate) extern "C" fn cp_method_disconnect(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    let this = cp_this(_this, closure);
-    if let Some(handle) = cp_handle_of(this) {
+    cp_begin_disconnect(cp_this(_this, closure));
+    cp_undefined()
+}
+
+/// Node's `target._disconnect`: close this end of the IPC channel and emit
+/// `'disconnect'` on the next tick.
+pub(super) fn cp_begin_disconnect(child: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let child = scope.root_nanbox_f64(child);
+    if let Some(handle) = cp_handle_of(child.get_nanbox_f64()) {
         reactor::cp_ipc_disconnect(handle);
     }
-    cp_set_field(this, b"connected", TAG_FALSE_F64);
-    cp_set_field(this, b"channel", TAG_NULL_F64);
+    cp_set_field(child.get_nanbox_f64(), b"connected", TAG_FALSE_F64);
+    cp_set_field(child.get_nanbox_f64(), b"channel", TAG_NULL_F64);
 
     let deferred = js_closure_alloc(
         crate::fn_info!(cp_disconnect_emit_thunk, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_ptr(deferred, 0, this.to_bits() as i64);
+    js_closure_set_capture_ptr(deferred, 0, child.get_nanbox_u64() as i64);
     crate::builtins::js_queue_next_tick(deferred as i64);
-    cp_undefined()
 }
 
 extern "C" fn cp_disconnect_emit_thunk(
