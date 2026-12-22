@@ -37,6 +37,13 @@ fn a_check_carries_the_words_of_its_message() {
         ("const { a } = obj?.x;", "a|(intermediate value)"),
         ("const { a } = (obj as any)!;", "a|obj"),
         ("const { a } = n || r;", "a|(n || r)"),
+        ("const { '': a } = obj;", "\x02|obj"),
+        ("const { '': a = 1 } = obj;", "\x02"),
+        (
+            "const { 'a\\0\\x01\\x02b': c } = obj;",
+            "a\x020\x021\x022b|obj",
+        ),
+        ("const { a } = obj['\\0'];", "a|obj.\x020"),
         ("const {} = obj.x;", "|obj.x"),
         ("const { ...a } = obj;", "|obj"),
         ("const { [k]: a } = obj;", "|obj"),

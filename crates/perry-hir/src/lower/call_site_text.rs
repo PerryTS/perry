@@ -185,9 +185,10 @@ fn print(e: &ast::Expr) -> Option<String> {
 
 /// The left operand of `b`. The parser makes one node of a left-nested chain of
 /// an operator, whatever its parentheses: `(a || b) || c` is `(a || b || c)`.
+/// Equalities, comparisons and `**` (precedence 6, 7 and 11) stay nested.
 fn chain(b: &ast::BinExpr) -> String {
     match super::unwrap_transparent(&b.left) {
-        ast::Expr::Bin(left) if left.op == b.op && b.op != ast::BinaryOp::Exp => {
+        ast::Expr::Bin(left) if left.op == b.op && !matches!(b.op.precedence(), 6 | 7 | 11) => {
             format!("{} {} {}", chain(left), left.op.as_str(), find(&left.right))
         }
         left => find(left),

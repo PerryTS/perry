@@ -14,12 +14,36 @@
 //! - `<property>\x01<source>`, either part possibly empty. An empty source is a
 //!   function argument, which has no expression; V8 prints its value.
 //! - `<property>` alone for the read wording; empty when no property is known.
+//!
+//! `\x02` escapes the NUL that ends the string, the separator and itself, and
+//! alone it is the property `''`.
 
 use swc_ecma_ast as ast;
 
 use crate::lower::call_site_text::render_pattern_source;
 
 const SEPARATOR: char = '\x01';
+const ESCAPE: char = '\x02';
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\0' => out.extend([ESCAPE, '0']),
+            SEPARATOR => out.extend([ESCAPE, '1']),
+            ESCAPE => out.extend([ESCAPE, '2']),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_property(key: &str) -> String {
+    if key.is_empty() {
+        return ESCAPE.to_string();
+    }
+    escape(key)
+}
 
 /// What V8 calls the value an object pattern takes apart.
 pub(crate) enum PatternSource {
@@ -76,16 +100,22 @@ impl PatternSource {
         let Some((key, read)) = read else {
             let rest = matches!(pattern.props.first(), Some(ast::ObjectPatProp::Rest(_)));
             return match self {
-                PatternSource::Named(of) => format!("{SEPARATOR}{of}"),
+                PatternSource::Named(of) => format!("{SEPARATOR}{}", escape(of)),
                 PatternSource::Property { key, of } if !rest => {
-                    format!("{}{SEPARATOR}{of}", key.as_deref().unwrap_or(""))
+                    let key = key.as_deref().map(escape_property).unwrap_or_default();
+                    format!("{key}{SEPARATOR}{}", escape(of))
                 }
                 _ => String::new(),
             };
         };
+        let key = escape_property(&key);
         match (read, self) {
-            (FirstRead::PatternDefault(source), _) => format!("{key}{SEPARATOR}{source}"),
-            (FirstRead::Tied, PatternSource::Named(of)) => format!("{key}{SEPARATOR}{of}"),
+            (FirstRead::PatternDefault(source), _) => {
+                format!("{key}{SEPARATOR}{}", escape(&source))
+            }
+            (FirstRead::Tied, PatternSource::Named(of)) => {
+                format!("{key}{SEPARATOR}{}", escape(of))
+            }
             _ => key,
         }
     }

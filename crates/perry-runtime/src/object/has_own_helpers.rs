@@ -118,7 +118,22 @@ pub extern "C" fn js_require_object_coercible_at(value: f64, text: *const std::f
 fn throw_nullish_pattern_source(null: bool, text: &std::ffi::CStr) -> ! {
     let message = nullish_pattern_source_message(null, &text.to_string_lossy());
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    drop(message); // the throw skips it
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
+}
+
+/// Undoes `escape` of `perry_hir::destructuring::source_text`.
+fn unescape(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\x02' {
+            out.push(c);
+        } else if let Some(code) = chars.next() {
+            out.push(char::from(code as u8 - b'0'));
+        }
+    }
+    out
 }
 
 fn nullish_pattern_source_message(null: bool, text: &str) -> String {
@@ -128,17 +143,18 @@ fn nullish_pattern_source_message(null: bool, text: &str) -> String {
         return if text.is_empty() {
             read
         } else {
-            format!("{read} (reading '{text}')")
+            format!("{read} (reading '{}')", unescape(text))
         };
     };
     let source = match (source, null) {
         ("", true) => "object null",
         ("", false) => "undefined",
-        _ => source,
+        _ => &unescape(source),
     };
     if property.is_empty() {
         format!("Cannot destructure '{source}' as it is {value}.")
     } else {
+        let property = unescape(property);
         format!("Cannot destructure property '{property}' of '{source}' as it is {value}.")
     }
 }
@@ -276,5 +292,17 @@ mod nullish_pattern_source_tests {
             "Cannot read properties of null (reading 'n')"
         );
         assert_eq!(message(false, ""), "Cannot read properties of undefined");
+        assert_eq!(
+            message(true, "\x02\x01null"),
+            "Cannot destructure property '' of 'null' as it is null."
+        );
+        assert_eq!(
+            message(true, "\x02"),
+            "Cannot read properties of null (reading '')"
+        );
+        assert_eq!(
+            message(true, "a\x020\x021\x022b\x01o"),
+            "Cannot destructure property 'a\0\x01\x02b' of 'o' as it is null."
+        );
     }
 }
