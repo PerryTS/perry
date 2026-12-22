@@ -563,7 +563,8 @@ silently regressing to zero.
 with at least one proven binding is written to `DIR` at its project-relative
 path, with an annotation inserted on the declaration of every local Perry
 proved: `number` for canonical integer slots, `string` for canonical string
-slots, and `number[]` for `Ptr<NumArray>` locals. A function whose
+slots whose initializer and every later write are runtime strings (not
+`o.toString()` on a receiver that may define its own `toString`), and `number[]` for `Ptr<NumArray>` locals. A function whose
 whole-program signature Perry proves (its typed `$sig` body is its only body)
 also gets `number` (or `number[]` for an Array whose elements are all Numbers)
 on each proven parameter written as a plain name, and on its return type after
@@ -576,10 +577,10 @@ modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
 
 ```console
 $ perry compile label.js -o label --emit-types typed
---emit-types: 3 annotation(s) in 1 file(s) under typed
+--emit-types: 4 annotation(s) in 1 file(s) under typed
 $ cat typed/label.ts
-function label(k) {
-  const s: string = "item";
+function label(k: number): number {
+  const s = "item";
   let parts: string = "";
   for (let j: number = 0; j < k; j++) parts += s;
   return parts.length;
@@ -592,18 +593,26 @@ binding without a proof, one two analyses disagree on, one whose integer
 proof rests on a typed-array read coerced with ToInt32 (it may hold
 `undefined`), a local of a function
 that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
-head, a later declarator of a list, and an already-annotated binding are left
-as written. A `Ptr<Shape>` local gets its class name when the class is
+head, a later declarator of a list, an already-annotated binding, and a `const`
+whose initializer starts with a literal (TypeScript gives it the literal type,
+which a computed key such as `obj[K]` needs) are left as written. A `Ptr<Shape>` local gets its class name when the class is
 declared once, at the start of a line, in the same module, has no type
 parameters, and its name appears nowhere else in the module but after `new` or
 `instanceof` (so no type parameter, alias or local can shadow it), or the object type of its record literal (`{ x: number; s: any; }`,
 `number` only for fields whose every store is proven numeric) when the source
 literal spells out every key itself; a `{}` filled in by later stores keeps no
 annotation. CommonJS
-modules Perry wraps are skipped. The compile fails, writing nothing, when a
+modules Perry wraps are skipped. The build behind `--emit-types` inlines no call,
+since an inlined call no longer reaches its callee: a signature proven
+without that call would contradict the source, such as `x: number[]` on a
+function also called with a string. The inliner's other passes still run. The compile fails, writing nothing, when a
 destination would replace any input source or resolves outside `DIR` through a
 symlink. The annotations are bounded by the proof rate
 `--opt-report` measures, so most bindings in dynamic code stay unannotated.
+`scripts/emit_types_accuracy.py` measures the annotations against real code:
+it erases the types of `.ts` files with Node, compiles the result, and compares
+each emitted annotation with the one the author wrote; with `--tsc`, it also
+counts the type errors an annotation adds to the file.
 
 ## Output Optimization
 

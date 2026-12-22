@@ -140,12 +140,15 @@ pub fn inline_functions(
         extra_class_fields,
         extra_anon_classes,
         &mut next_class_id,
+        true,
     );
 }
 
 /// Inline using the collection driver's program-wide class identity allocator.
 /// Copied shape definitions are local implementations with fresh ownership;
 /// references to those closed shapes resolve by name in the destination module.
+/// `inline_calls: false` inlines no call but still runs the passes the program
+/// needs (captured-class factory specialization among them).
 pub fn inline_functions_with_class_ids(
     module: &mut Module,
     extra_methods: &HashMap<(String, String), MethodCandidate>,
@@ -153,6 +156,7 @@ pub fn inline_functions_with_class_ids(
     extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
     next_class_id: &mut u32,
+    inline_calls: bool,
 ) {
     cross_module::localize_cross_module_functions(module, extra_functions);
     let first_fresh_id = find_max_local_id_in_module(module).saturating_add(1);
@@ -166,6 +170,7 @@ pub fn inline_functions_with_class_ids(
         extra_anon_classes,
         next_class_id,
         &mut positions,
+        inline_calls,
     );
     positions.settle(module);
     span_remaps.finish(&mut module.local_source_spans);
@@ -312,6 +317,7 @@ fn inline_functions_inner(
     extra_anon_classes: &HashMap<String, &Class>,
     next_class_id: &mut u32,
     positions: &mut ForeignPositions,
+    inline_calls: bool,
 ) {
     // ── Cross-module anon-class propagation ──
     // Anon-shape classes (`__AnonShape_<hash>`) are content-addressed by
@@ -670,6 +676,10 @@ fn inline_functions_inner(
                 );
             }
         }
+    }
+    if !inline_calls {
+        func_candidates.clear();
+        method_candidates.clear();
     }
 
     // Compute a MODULE-WIDE max LocalId used as the starting point for all
@@ -1290,6 +1300,7 @@ mod tests {
             &HashMap::new(),
             &extra_anon_classes,
             &mut next_class_id,
+            true,
         );
 
         let class_names: Vec<&str> = module.classes.iter().map(|c| c.name.as_str()).collect();
@@ -1312,6 +1323,7 @@ mod tests {
             &HashMap::new(),
             &extra_anon_classes,
             &mut next_class_id,
+            true,
         );
         assert_eq!(
             second.classes.iter().map(|c| c.id).collect::<Vec<_>>(),

@@ -1298,7 +1298,7 @@ pub(crate) fn lower_let(
         ctx.i32_counter_slots.insert(id, i32_slot.clone());
         ctx.local_slot_reps.insert(id, rep);
         ctx.local_types.insert(id, refined_ty.clone());
-        crate::expr::note_canonical_local(ctx, id, name, rep);
+        crate::expr::note_canonical_local(ctx, id, name, rep, true);
         if let Some(init_expr) = init {
             let i32_slots = ctx.i32_counter_slots.clone();
             let flat_ca = ctx.flat_const_arrays.clone();
@@ -1371,7 +1371,11 @@ pub(crate) fn lower_let(
     }
     if canonical_str {
         ctx.local_slot_reps.insert(id, crate::expr::SlotRep::Str);
-        crate::expr::note_canonical_local(ctx, id, name, crate::expr::SlotRep::Str);
+        // The selection rests on the static type; the report's `string` needs
+        // the value itself (a user `toString` returns anything).
+        let proven =
+            init.is_some_and(|e| crate::type_analysis::string_value_is_runtime_guaranteed(ctx, e));
+        crate::expr::note_canonical_local(ctx, id, name, crate::expr::SlotRep::Str, proven);
         // Fall through: storage, init lowering, aliasing demotes, and GC
         // binding are exactly the plain path's.
     }

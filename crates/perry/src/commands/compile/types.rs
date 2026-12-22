@@ -1601,6 +1601,10 @@ pub struct CompilationContext {
     /// Gates CJS-wrap source mapping capture for debug symbols and text opt
     /// reports, so the default build never records `cjs_wrap_debug_sources`.
     pub debug_symbols: bool,
+    /// Off under `--emit-types`: an inlined call no longer reaches its
+    /// callee, so the facts the annotations come from would miss its
+    /// arguments. The inliner's other passes still run.
+    pub inline_functions: bool,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1914,6 +1918,7 @@ impl CompilationContext {
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
+            inline_functions: true,
             source_prep_workers: None,
         }
     }
