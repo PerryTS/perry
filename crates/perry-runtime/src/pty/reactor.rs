@@ -561,12 +561,13 @@ fn pty_reactor_pump_inner() {
             let chunk = crate::child_process::cp_box_string(&String::from_utf8_lossy(&item.tail));
             super::pty_emit(ipty.get_nanbox_f64(), "data", &[chunk]);
         }
-        // node-pty's exit payload: `{ exitCode: number, signal?: number }` —
-        // signal is the numeric signo for a signal death, undefined otherwise.
+        // node-pty's unix binding reports `signal: 0` for a normal exit; its
+        // Windows terminal never passes a signal.
         let exit_code = item.code.unwrap_or(0) as f64;
         let signal_val = match item.signal {
             Some(s) => s as f64,
-            None => cp_undefined(),
+            None if cfg!(windows) => cp_undefined(),
+            None => 0.0,
         };
         let payload = unsafe {
             crate::value::js_nanbox_pointer(make_two_field_object(

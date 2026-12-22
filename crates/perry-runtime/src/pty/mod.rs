@@ -19,7 +19,8 @@
 //!
 //! `onData` delivers *strings* (UTF-8, with split-sequence carry-over), and
 //! `onExit` fires `{ exitCode, signal }` — `signal` is the numeric signo for
-//! a signal death, `undefined` otherwise — matching node-pty's unix binding.
+//! a signal death and `0` otherwise on unix, always `undefined` on Windows,
+//! matching node-pty's two bindings.
 //!
 //! Windows uses ConPTY with independent input/output workers. All three
 //! import names (`node-pty`, `@lydell/node-pty`, `bun-pty`) share this facade.
@@ -582,9 +583,9 @@ mod platform_impl {
             );
             let (code, signal) = EXIT_SINK.lock().unwrap().expect("onExit fired");
             assert_eq!(code, 0.0, "clean exit code");
-            assert!(
-                JSValue::from_bits(signal.to_bits()).is_undefined(),
-                "no signal on clean exit"
+            assert_eq!(
+                signal, 0.0,
+                "node-pty's unix binding reports signal 0 on clean exit"
             );
         }
 

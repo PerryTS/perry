@@ -299,7 +299,8 @@ triggers consumers' non-pty fallback paths.
 
 `onData` delivers UTF-8 strings (multi-byte sequences split across reads are
 reassembled); `onExit` fires `{ exitCode, signal }` with the numeric signal
-for a signal death and `undefined` otherwise; `kill()` defaults to `SIGHUP`
+for a signal death and `0` otherwise (`undefined` on Windows, as in
+node-pty's Windows terminal); `kill()` defaults to `SIGHUP`
 like node-pty. `TERM` in the child comes from `name`.
 
 ```typescript,no-test
