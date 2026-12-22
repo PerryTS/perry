@@ -8,7 +8,8 @@
 use super::statics::{get_iterator_method, is_js_object};
 use super::{
     alloc_helper, call, field, get, get_iterator_direct, get_iterator_flattenable, helper_step,
-    is_nullish, set_field, type_error, undefined, F_ARG, F_ITERATED, F_NEXT, F_STATE, OP_ZIP,
+    helper_step_done, is_nullish, set_field, type_error, undefined, F_ARG, F_ITERATED, F_NEXT,
+    F_STATE, OP_ZIP,
 };
 use crate::array::ArrayHeader;
 use crate::closure::{ClosureHeader, JsThis};
@@ -350,9 +351,9 @@ pub(super) unsafe fn zip_step(helper: f64) -> Option<f64> {
                         }
                         for k in 1..count {
                             let other = crate::array::js_array_get_f64(list(), k);
-                            match catch_thrown(|| helper_step(other)) {
-                                Ok(None) => crate::array::js_array_set_f64(list(), k, null()),
-                                Ok(Some(_)) => fail_strict(iters.get_nanbox_f64()),
+                            match catch_thrown(|| helper_step_done(other)) {
+                                Ok(true) => crate::array::js_array_set_f64(list(), k, null()),
+                                Ok(false) => fail_strict(iters.get_nanbox_f64()),
                                 Err(caught) => {
                                     crate::array::js_array_set_f64(list(), k, null());
                                     close_and_rethrow(iters.get_nanbox_f64(), None, caught)

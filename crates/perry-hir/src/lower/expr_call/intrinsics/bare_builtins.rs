@@ -134,7 +134,7 @@ pub(crate) fn try_bare_regexp_call(
 
 /// #2874: `Iterator.from(x)` (the runtime's `js_iterator_from`, the same entry
 /// as the `Iterator.from` function object) and the other `Iterator` statics. Only
-/// fires when `Iterator` is the global (not a local/func/import).
+/// fires when `Iterator` is the global (not a local, function, class or import).
 pub(crate) fn try_iterator_from(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
@@ -167,10 +167,7 @@ pub(crate) fn try_iterator_from(
     let ast::Expr::Ident(obj_ident) = obj else {
         return Ok(None);
     };
-    if obj_ident.sym.as_ref() != "Iterator"
-        || ctx.lookup_local("Iterator").is_some()
-        || ctx.lookup_func("Iterator").is_some()
-    {
+    if obj_ident.sym.as_ref() != "Iterator" || ctx.shadows_unqualified_global("Iterator") {
         return Ok(None);
     }
     if prop_name != "from" {

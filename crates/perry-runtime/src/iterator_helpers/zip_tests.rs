@@ -176,3 +176,61 @@ fn zip_keyed_defines_a_proto_key() {
         assert_eq!(super::get(record, b"__proto__"), 1.0);
     }
 }
+
+/// Once the first iterator is done, the strict tail probe is IteratorStep: it
+/// reads `done` only, so a `value` getter does not run, and the length mismatch
+/// closes the tail.
+#[test]
+fn zip_strict_tail_probe_never_reads_value() {
+    use std::cell::Cell;
+    thread_local! {
+        static RETURNS: Cell<u32> = const { Cell::new(0) };
+        static READS: Cell<u32> = const { Cell::new(0) };
+        static RESULT: Cell<f64> = const { Cell::new(0.0) };
+    }
+    extern "C" fn next_result(_: *const crate::closure::ClosureHeader, _: JsThis) -> f64 {
+        RESULT.get()
+    }
+    extern "C" fn read_value(_: *const crate::closure::ClosureHeader, _: JsThis) -> f64 {
+        READS.set(READS.get() + 1);
+        undefined()
+    }
+    extern "C" fn close(_: *const crate::closure::ClosureHeader, _: JsThis) -> f64 {
+        RETURNS.set(RETURNS.get() + 1);
+        undefined()
+    }
+    unsafe fn function(info: *const crate::closure::JsFunctionInfo) -> f64 {
+        js_nanbox_pointer(crate::closure::js_closure_alloc(info, 0) as i64)
+    }
+    init();
+    unsafe {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let getter = object(&[("get", function(crate::fn_info!(read_value, 0)))]);
+        let result = object(&[("done", f64::from_bits(crate::value::TAG_FALSE))]);
+        crate::proxy::js_reflect_define_property(result, string("value"), getter);
+        let result = scope.root_nanbox_f64(result);
+        RESULT.set(result.get_nanbox_f64());
+        let tail = object(&[
+            ("next", function(crate::fn_info!(next_result, 0))),
+            ("return", function(crate::fn_info!(close, 0))),
+        ]);
+        let tail = scope.root_nanbox_f64(tail);
+        let empty = scope.root_nanbox_f64(array_of(&[]));
+        let strict = || object(&[("mode", string("strict"))]);
+        let zipped = zip(
+            array_of(&[empty.get_nanbox_f64(), tail.get_nanbox_f64()]),
+            strict(),
+        );
+        let keyed = zip_keyed_thunk(
+            std::ptr::null(),
+            JsThis::from_f64(undefined()),
+            object(&[("a", empty.get_nanbox_f64()), ("b", tail.get_nanbox_f64())]),
+            strict(),
+        );
+        for (closed, it) in [(1, zipped), (2, keyed)] {
+            let caught = crate::exception::catch_js_throw(|| next(it)).unwrap_err();
+            assert_eq!(error_name(caught), "TypeError");
+            assert_eq!((READS.get(), RETURNS.get()), (0, closed));
+        }
+    }
+}

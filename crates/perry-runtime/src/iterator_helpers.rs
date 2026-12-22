@@ -191,16 +191,19 @@ fn truthy(value: f64) -> bool {
 /// could not read as a property (a perry-native iterator) is resolved the way
 /// every other record resolves it.
 unsafe fn step_value(iter: f64, next: f64) -> Option<f64> {
+    let mut value = f64::from_bits(crate::value::TAG_UNDEFINED);
+    (!step_done(iter, next, &mut value)).then_some(value)
+}
+
+/// The step behind [`step_value`]. A null `out` makes it IteratorStep: the
+/// result's `value` is not read.
+unsafe fn step_done(iter: f64, next: f64, out: *mut f64) -> bool {
     let next = if JSValue::from_bits(next.to_bits()).is_undefined() {
         crate::array::js_iterator_next_method(iter)
     } else {
         next
     };
-    let mut value = f64::from_bits(crate::value::TAG_UNDEFINED);
-    if crate::array::js_iterator_step(iter, next, &mut value) != 0 {
-        return None;
-    }
-    Some(value)
+    crate::array::js_iterator_step(iter, next, out) != 0
 }
 
 /// Allocate a helper. `iterated` and `arg` are rooted across the birth.
@@ -337,6 +340,17 @@ pub(crate) unsafe fn helper_step(iterated: f64) -> Option<f64> {
             crate::exception::rethrow_caught(error.caught())
         }
     }
+}
+
+/// IteratorStep on a record or helper: whether it is done, without reading a
+/// foreign result's `value`.
+unsafe fn helper_step_done(iterated: f64) -> bool {
+    let op = field(iterated, F_OP) as i32;
+    if op == OP_IDENTITY || op == OP_WRAP {
+        let (iter, next) = (field(iterated, F_ITERATED), field(iterated, F_NEXT));
+        return step_done(iter, next, std::ptr::null_mut());
+    }
+    helper_step(iterated).is_none()
 }
 
 /// One step of a non-identity helper. `close` is set while an abrupt
