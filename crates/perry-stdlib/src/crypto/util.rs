@@ -855,6 +855,8 @@ pub(super) unsafe fn jwk_uint_field(obj_bits: u64, name: &[u8]) -> Option<RsaBig
 }
 
 pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
+    #[cfg(test)]
+    let passed = obj as usize;
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let key = scope.root_raw_mut_ptr(js_string_from_bytes(name.as_ptr(), name.len() as u32));
@@ -867,6 +869,10 @@ pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8]
         key.get_raw_mut_ptr(),
         val.get_nanbox_f64(),
     );
+    #[cfg(test)]
+    jwk_rooting_tests::after_member_write(passed, || {
+        obj.get_raw_mut_ptr::<ObjectHeader>() as usize
+    });
 }
 
 pub(super) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
@@ -1378,3 +1384,7 @@ pub(super) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::
     }
     arr
 }
+
+#[cfg(test)]
+#[path = "jwk_rooting_tests.rs"]
+mod jwk_rooting_tests;
