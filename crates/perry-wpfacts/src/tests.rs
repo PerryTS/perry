@@ -356,6 +356,7 @@ mod own_values_proto;
 mod ownabs1;
 mod parent_value;
 mod path_copy;
+mod pfx_head;
 mod plus_string;
 mod predicate_operands;
 mod prim_absent_member;
