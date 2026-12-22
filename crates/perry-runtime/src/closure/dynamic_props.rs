@@ -319,9 +319,9 @@ pub(crate) fn closure_get_dynamic_prop_keyed(
         && unsafe { super::props::closure_has_generator_body(ptr as *const ClosureHeader) }
         && (on_base || !closure_is_key_deleted(ptr, "prototype"))
     {
-        if let Some(own) = crate::object::generator_function_prototype_of(ptr) {
-            return own;
-        }
+        // Making it can collect and move the function: nothing reads `ptr` after.
+        return crate::object::generator_function_prototype_of(ptr)
+            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
     }
     // #11175: resolve these inherited values from the actual prototype,
     // including explicit null/custom chains. Do this before the legacy walk

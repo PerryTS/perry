@@ -1,1 +1,5 @@
-A generator or async generator method whose function object cannot construct and holds an own-property store (computed-key, symbol-keyed and static generator methods among them) reads its own `prototype` again, inheriting from `%GeneratorPrototype%` / `%AsyncGeneratorPrototype%`, instead of `%GeneratorFunction.prototype%.prototype` itself: the layout probe no longer skips a generator's own `prototype` because the body is a non-constructor, and the complete read answers a generator's own prototype before a recorded [[Prototype]] link. `Object.getPrototypeOf(m.prototype)` and `Object.getPrototypeOf(m()) === m.prototype` match Node (#17242).
+A generator or async generator method written with a computed or symbol key, or
+as a static method, has its own `prototype` again, inheriting from
+`%GeneratorPrototype%` or `%AsyncGeneratorPrototype%`. Reading it used to give
+that shared object itself, so `Object.getPrototypeOf(m.prototype)` and
+`Object.getPrototypeOf(m()) === m.prototype` differed from Node (#17242).
