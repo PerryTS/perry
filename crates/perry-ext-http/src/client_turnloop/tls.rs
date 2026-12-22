@@ -76,6 +76,10 @@ pub(super) fn identity(options: &TlsOptions) -> u64 {
         if canonical.reject_unauthorized == Some(true) {
             canonical.reject_unauthorized = None;
         }
+        // The verifier only knows whether there is a callback, whose address
+        // changes when the collector moves it.
+        canonical.check_server_identity_callback =
+            i64::from(canonical.check_server_identity_callback != 0);
         canonical.hash(&mut hasher);
         environment.accepts_invalid_certificates().hash(&mut hasher);
         environment.ca_pems().hash(&mut hasher);
@@ -158,6 +162,22 @@ mod tests {
             ..TlsOptions::default()
         };
         assert_ne!(identity(&a), identity(&custom));
+    }
+
+    #[test]
+    fn a_moved_identity_callback_keeps_its_config() {
+        let with = |callback, from_agent| {
+            identity(&TlsOptions {
+                check_server_identity_callback: callback,
+                check_server_identity_from_agent: from_agent,
+                ..TlsOptions::default()
+            })
+        };
+        assert_eq!(with(0x1000, true), with(0x2000, true));
+        // A connection its own request's callback accepted is not one the
+        // Agent's callback, or no callback, accepted.
+        assert_ne!(with(0x1000, true), with(0x1000, false));
+        assert_ne!(with(0x1000, false), with(0, false));
     }
 
     #[test]

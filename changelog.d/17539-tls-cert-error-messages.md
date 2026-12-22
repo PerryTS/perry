@@ -28,7 +28,8 @@
   verified and before the request leaves; on `tls.connect` too, `authorized`
   stays `false` until it accepts. An `https.Agent` whose callback refused a
   server asks it again for the next connection, and a request with its own
-  callback never takes a pooled connection.
+  callback never takes a pooled connection. A garbage collection that moves the
+  callback no longer costs its Agent the pooled connection and the TLS session.
 - **A pooled HTTPS connection keeps its `authorized`** when a second request
   with `rejectUnauthorized: false` reuses it.
 - **`rejectUnauthorized: false` still requires the server to hold its
