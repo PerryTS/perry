@@ -25,6 +25,11 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("dropRequest"), returned(2), field(returned(2), socket)], throws = host);
+        calls(field(returned(3), writeContinue), this = returned(3), args = [], throws = host);
+        calls(field(returned(3), writeHead), this = returned(3), args = [prim(num)], throws = host);
+        calls(field(returned(3), end), this = returned(3), args = [], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
@@ -63,6 +68,11 @@ perry_ffi::realm_decl! {
                 rejectNonStandardBodyWrites: field(result, rejectNonStandardBodyWrites)})], throws = host);
         calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("dropRequest"), returned(2), field(returned(2), socket)], throws = host);
+        calls(field(returned(3), writeContinue), this = returned(3), args = [], throws = host);
+        calls(field(returned(3), writeHead), this = returned(3), args = [prim(num)], throws = host);
+        calls(field(returned(3), end), this = returned(3), args = [], throws = host);
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,

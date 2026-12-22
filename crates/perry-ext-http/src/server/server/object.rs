@@ -275,3 +275,19 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64, secure: bool) {
         unsafe { js_server_install_async_dispose(proto.get(), true) };
     }
 }
+
+/// `server.emit(...args)` from the pump: whether a listener took the event. A
+/// throwing listener did, and its throw is an uncaught exception.
+pub(crate) fn emit(server: f64, args: &[f64]) -> bool {
+    unsafe extern "C" {
+        fn js_is_truthy(value: f64) -> i32;
+    }
+    let emitted = unsafe {
+        crate::server::bun_server::call_catching(|| perry_ffi::runtime_call(server, b"emit", args))
+    };
+    if let Some(error) = emitted.thrown {
+        perry_ext_net::native_transport::uncaught(error);
+        return true;
+    }
+    unsafe { js_is_truthy(emitted.value) != 0 }
+}

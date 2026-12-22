@@ -7,6 +7,7 @@
 use super::request::IncomingMessage;
 pub(crate) use super::types::PTR_MASK;
 use super::types::TAG_UNDEFINED;
+use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::{native_payload as payload, native_stream, JsValue, TransientRootScope};
 static VTABLE: native_stream::PayloadVTable =
     native_stream::payload_vtable::<IncomingMessage>(None);
@@ -346,7 +347,7 @@ fn truthy(v: f64) -> bool {
 /// (`parserOnBody` then `parserOnMessageComplete`): `push(body)` when there
 /// is one, `complete = true`, `push(null)`. A body still arriving is pushed
 /// by its connection instead ([`push_body`]).
-pub(crate) fn deliver_body(handle: i64) {
+pub(crate) fn deliver_body(handle: i64, connection: Option<&RootedSocket>) {
     // Once per request (`data_emitted` latches the delivery).
     let latched = latch(handle, DELIVERED);
     if latched == Some(false) {
@@ -364,11 +365,12 @@ pub(crate) fn deliver_body(handle: i64) {
     if open {
         let roots = TransientRootScope::enter();
         let owner = roots.root_nanbox(value(handle));
-        let socket = roots.root_nanbox(unsafe { perry_ffi::runtime_get(owner.get(), b"socket") });
-        super::turnloop_serve::flush_body_of(socket.get(), owner.get());
+        if let Some(id) = connection {
+            super::turnloop_serve::flush_body_of(id, owner.get());
+        }
         return;
     }
-    push_body(handle, &body, true);
+    push_body(handle, &body, true, connection);
 }
 /// Whether the request `handle` may receive pushed body bytes: it was
 /// dispatched and [`deliver_body`] ran.
@@ -379,8 +381,14 @@ pub(crate) fn takes_body(handle: i64) -> bool {
 /// `push(bytes)` when there are any, then on `end` `complete = true` and
 /// `push(null)`. Returns whether the stream wants more (its buffer is below
 /// the high-water mark once the microtasks the push queued have run), which
-/// is node's `readStop` decision.
-pub(crate) fn push_body(handle: i64, bytes: &[u8], end: bool) -> bool {
+/// is node's `readStop` decision. A throwing listener stops the parser of
+/// `connection`, which the program cannot replace as it can `req.socket`.
+pub(crate) fn push_body(
+    handle: i64,
+    bytes: &[u8],
+    end: bool,
+    connection: Option<&RootedSocket>,
+) -> bool {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
     if !bytes.is_empty() {
@@ -388,7 +396,20 @@ pub(crate) fn push_body(handle: i64, bytes: &[u8], end: bool) -> bool {
         let chunk = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(buf as usize as *mut u8).bits(),
         ));
-        unsafe { perry_ffi::runtime_call(owner.get(), b"push", &[chunk.get()]) };
+        let pushed = unsafe {
+            super::bun_server::call_catching(|| {
+                perry_ffi::runtime_call(owner.get(), b"push", &[chunk.get()])
+            })
+        };
+        if let Some(error) = pushed.thrown {
+            let error = roots.root_nanbox(error);
+            if let Some(id) = connection {
+                super::turnloop_serve::callback_threw(id, super::turnloop_serve::BODY_THREW);
+            }
+            perry_ext_net::native_transport::uncaught(error.get());
+            unsafe { super::types::js_promise_run_microtasks() };
+            return true;
+        }
         // node's parser reaches JS once per callback (`kOnBody`, then
         // `kOnMessageComplete`), and each callback ends with the tick and
         // microtask drain: what the handler scheduled (`resume_` -> `read(0)`
