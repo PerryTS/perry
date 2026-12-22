@@ -817,7 +817,15 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ("punycode.ucs2", &["decode", "encode"]),
     (
         "querystring",
-        &["escape", "parse", "stringify", "unescape", "unescapeBuffer"],
+        &[
+            "decode",
+            "encode",
+            "escape",
+            "parse",
+            "stringify",
+            "unescape",
+            "unescapeBuffer",
+        ],
     ),
     (
         "readline",
