@@ -3,9 +3,9 @@
 `perry/tools` marks class methods as tools an external agent can call with
 typed parameters: App Intents on Apple platforms and MCP on every platform.
 The manifests, the runtime dispatch table, the `--mcp-server` mode and the
-Swift App Intents source are implemented. An Apple build does not yet compile
-that source into its app on its own, and no tool maps to an Apple
-Intelligence schema ([#3888](https://github.com/PerryTS/perry/issues/3888)).
+Swift App Intents are implemented, and a macOS or iOS app built from the
+program carries its intents. No tool maps to an Apple Intelligence schema yet
+([#3888](https://github.com/PerryTS/perry/issues/3888)).
 
 ```typescript,no-test
 import { tool, param } from "perry/tools";
@@ -197,9 +197,18 @@ one section.
 
 ## App Intents
 
-`--intents-format swift` writes one Swift source with an `AppIntent` per tool
-(iOS 16, macOS 13). Add it to the app target that links the program, for
-example an Xcode project linking `--output-type staticlib`:
+A program with tools built as an app bundle, a `perry/ui` app on macOS or any
+`--target ios` / `--target ios-simulator` build, compiles its intents into the
+app: `swiftc` builds them into the executable and `appintentsmetadataprocessor`
+writes the `Metadata.appintents` the system reads to list them into the
+bundle's resources, before the bundle is signed. Both come from Xcode. A tool
+the rules below reject, which fails `--emit-intents`, leaves the app without
+intents and prints a warning.
+
+`--intents-format swift` writes the same Swift source, one `AppIntent` per
+tool (iOS 16, macOS 13), for an app Perry does not bundle. Add it to the app
+target that links the program, for example an Xcode project linking
+`--output-type staticlib`:
 
 ```sh
 perry compile app.ts --output-type staticlib -o libapp.a \

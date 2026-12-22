@@ -175,6 +175,11 @@ pub(crate) fn build_and_run_link(
     for obj_path in obj_paths {
         cmd.arg(obj_path);
     }
+    if let Some(platform) = super::super::app_intents_build::platform(target) {
+        cmd.args(super::super::app_intents_build::link_inputs(
+            ctx, &platform,
+        )?);
+    }
     cmd.args(super::link_pad_args());
 
     // HarmonyOS: pick up native C objects that build.rs scripts emitted

@@ -156,6 +156,9 @@ pub(super) fn bundle_for_macos(
     super::native_addon_sidecar::stage_native_addon_sidecar(ctx, &layout.executable, target)?;
 
     super::post_link::emit_sandbox_sidecar(ctx, &layout.executable, format);
+    if let Some(platform) = super::app_intents_build::platform(target) {
+        super::app_intents_build::extract_metadata(ctx, &platform, &layout.executable, &resources)?;
+    }
 
     // Local development needs no signing identity or provisioning profile.
     // Seal the external plist and copied resources after the bundle is complete.
