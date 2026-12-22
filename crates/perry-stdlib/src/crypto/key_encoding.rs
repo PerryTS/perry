@@ -189,27 +189,30 @@ pub(super) fn key_pem(
     })
 }
 
-/// The key in `der`, given as `format: "der"`, as PEM text or a surrogate.
-/// `private` is whether a private key is asked for. Bytes that are no such key
-/// throw.
-pub(super) unsafe fn der_input_pem(
-    der: Zeroizing<Vec<u8>>,
+/// The PEM labels to try for a `format: "der"` key of the given `type`.
+/// `private` is whether a private key is asked for. An unknown type throws.
+pub(super) unsafe fn der_labels(
     type_value: f64,
-    passphrase: Option<Zeroizing<Vec<u8>>>,
     private: bool,
     arg: KeyArg,
-) -> Option<Zeroizing<String>> {
-    let labels: &[&str] = match string_from_jsvalue(type_value.to_bits()).as_deref() {
+) -> &'static [&'static str] {
+    match string_from_jsvalue(type_value.to_bits()).as_deref() {
         Some("pkcs8") => &[PRIVATE_KEY_LABEL],
         Some("spki") if !private => &["PUBLIC KEY"],
         Some("pkcs1") if !private => &["RSA PUBLIC KEY", "RSA PRIVATE KEY"],
         // OpenSSL reads either traditional form under either name.
         Some("pkcs1" | "sec1") => &["RSA PRIVATE KEY", "EC PRIVATE KEY", PRIVATE_KEY_LABEL],
-        _ => {
-            drop((der, passphrase));
-            throw_invalid(&format!("{}.type", arg.name), type_value)
-        }
-    };
+        _ => throw_invalid(&format!("{}.type", arg.name), type_value),
+    }
+}
+
+/// The key in `der` as PEM text or a surrogate. Bytes that are no key of the
+/// [`der_labels`] throw.
+pub(super) unsafe fn der_input_pem(
+    der: Zeroizing<Vec<u8>>,
+    labels: &[&str],
+    passphrase: Option<Zeroizing<Vec<u8>>>,
+) -> Option<Zeroizing<String>> {
     let encrypted = labels[0] == PRIVATE_KEY_LABEL
         && rsa::pkcs8::EncryptedPrivateKeyInfoRef::try_from(der.as_slice()).is_ok();
     let pem = if encrypted {

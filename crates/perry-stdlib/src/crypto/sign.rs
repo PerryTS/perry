@@ -366,13 +366,10 @@ unsafe fn rsa_arguments(
 ) -> (Zeroizing<String>, Zeroizing<Vec<u8>>) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let buffer = scope.root_nanbox_f64(buffer);
-    let pem = key_input_pem(key, arg, private);
-    let buffer = buffer.get_nanbox_f64();
-    if !is_byte_source(buffer) {
-        drop(pem);
-        throw_not_bytes(buffer, "buffer");
-    }
-    (pem, Zeroizing::new(argument_bytes(buffer)))
+    let pem = key_input_pem_after(key, arg, private, || {
+        check_bytes_argument(buffer.get_nanbox_f64(), "buffer");
+    });
+    (pem, Zeroizing::new(argument_bytes(buffer.get_nanbox_f64())))
 }
 
 unsafe fn rsa_public_arguments(

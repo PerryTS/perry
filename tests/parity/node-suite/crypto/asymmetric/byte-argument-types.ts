@@ -62,6 +62,24 @@ for (const [name, run] of Object.entries(rsaFunctions) as [string, any][]) {
     if (key !== publicKey) attempt(label + " bytes", () => run(key, data));
   }
 }
+// So it is for every form of key: DER, encrypted and JWK.
+const right = { cipher: "aes-256-cbc", passphrase: "right" } as const;
+const encrypted = rsa.privateKey.export({ type: "pkcs8", format: "pem", ...right });
+const encryptedDer = rsa.privateKey.export({ type: "pkcs8", format: "der", ...right });
+const forms: Record<string, unknown> = {
+  spki: { key: data, format: "der", type: "spki" },
+  pkcs8: { key: data, format: "der", type: "pkcs8" },
+  "unknown type": { key: data, format: "der", type: "nope" },
+  "no passphrase": encrypted,
+  "wrong passphrase": { key: encrypted, passphrase: "wrong" },
+  "number passphrase": { key: encrypted, passphrase: 1 },
+  "der without passphrase": { key: encryptedDer, format: "der", type: "pkcs8" },
+  jwk: { key: { kty: "RSA" }, format: "jwk" },
+  "jwk number": { key: 1, format: "jwk" },
+};
+for (const [name, run] of Object.entries(rsaFunctions) as [string, any][]) {
+  for (const [form, key] of Object.entries(forms)) attempt(name + " " + form, () => run(key, 1));
+}
 // An encoding that is a string is a name, whatever it holds; any other value is utf8.
 for (const encoding of ["a\ud800b", "\ud800", "", 5, {}, null] as any[]) {
   attempt("createSecretKey encoding " + JSON.stringify(encoding), () => {

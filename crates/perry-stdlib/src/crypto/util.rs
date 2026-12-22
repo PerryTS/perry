@@ -1,6 +1,6 @@
 use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
 use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
-use super::key_encoding::{der_input_pem, throw_invalid};
+use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
 pub(super) use crate::common::handle::{get_handle_mut, register_handle, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
@@ -1293,12 +1293,25 @@ unsafe fn check_key_object(value: f64, private: bool) {
 /// that holds them, or a JWK, in `key`. A value that is no key throws, with
 /// nothing of it left in memory; a throw skips destructors, so a caller that
 /// owns bytes traps it.
-pub(super) unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
+unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
+    key_input_pem_after(value, arg, private, || ())
+}
+
+/// [`key_input_pem`] that runs `check` once the types of the key and its options
+/// are checked, and before any of the key is copied or parsed. `check` can throw
+/// but not allocate otherwise.
+pub(super) unsafe fn key_input_pem_after(
+    value: f64,
+    arg: KeyArg,
+    private: bool,
+    check: impl FnOnce(),
+) -> Zeroizing<String> {
     check_key_object(value, private);
-    let pem = if let Some(text) = bytes_from_value_bits(value.to_bits()) {
-        open_pem(text, None)
+    let pem = if is_byte_source(value) {
+        check();
+        open_pem(argument_bytes(value), None)
     } else {
-        key_options_pem(value, arg, private)
+        key_options_pem(value, arg, private, check)
     };
     match pem {
         Ok(Some(pem)) => pem,
@@ -1311,6 +1324,7 @@ unsafe fn key_options_pem(
     value: f64,
     arg: KeyArg,
     private: bool,
+    check: impl FnOnce(),
 ) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
     if !JSValue::from_bits(value.to_bits()).is_pointer() {
         arg.refuse("", value);
@@ -1332,6 +1346,7 @@ unsafe fn key_options_pem(
     if is_jwk {
         let key = key.get_nanbox_f64();
         perry_runtime::validators::validate_object(key, &format!("{}.key", arg.name));
+        check();
         return Ok(jwk_pem(key, private));
     }
     let key_type = read(b"type");
@@ -1344,17 +1359,12 @@ unsafe fn key_options_pem(
     if !JSValue::from_bits(passphrase.to_bits()).is_undefined() && !is_byte_source(passphrase) {
         throw_invalid(&format!("{}.passphrase", arg.name), passphrase);
     }
+    let der_labels = is_der.then(|| der_labels(key_type.get_nanbox_f64(), private, arg));
+    check();
     let bytes = argument_bytes(key);
     let passphrase = bytes_from_value_bits(passphrase.to_bits()).map(Zeroizing::new);
-    if is_der {
-        let der = Zeroizing::new(bytes);
-        return Ok(der_input_pem(
-            der,
-            key_type.get_nanbox_f64(),
-            passphrase,
-            private,
-            arg,
-        ));
+    if let Some(labels) = der_labels {
+        return Ok(der_input_pem(Zeroizing::new(bytes), labels, passphrase));
     }
     open_pem(bytes, passphrase)
 }
