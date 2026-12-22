@@ -33,7 +33,7 @@ pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_ecdh(curve: f64) -> f64 {
+pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
     perry_runtime::validators::validate_string(curve, "curve");
     let name = string_from_jsvalue(curve.to_bits()).unwrap_or_default();
     let curve = EcdhCurve::from_ecdh_name(&name).unwrap_or_else(|| throw_invalid_curve());
@@ -106,7 +106,7 @@ pub unsafe extern "C" fn js_crypto_get_diffie_hellman(_group_val: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_ecdh_convert_key(
+pub unsafe extern "C-unwind" fn js_crypto_ecdh_convert_key(
     key_val: f64,
     curve_val: f64,
     input_encoding_val: f64,
@@ -121,29 +121,59 @@ pub unsafe extern "C" fn js_crypto_ecdh_convert_key(
         output_encoding_val,
         format_val,
     ];
-    convert_key(&args).unwrap_or_else(|error| error.throw())
+    convert_key(&args)
+        .and_then(|result| result.into_value())
+        .unwrap_or_else(|error| error.throw())
 }
 
-unsafe fn convert_key(args: &[f64]) -> Result<f64, EcdhError> {
+unsafe fn convert_key(args: &[f64]) -> Result<EcdhResult, EcdhError> {
     let key = ecdh_key_arg(args, 0, 2)?;
     let format = ecdh_format_arg(args, 4)?;
-    // OpenSSL's empty-key conversion returns the empty string even when no
-    // output encoding was supplied. Keep direct and saved calls identical.
+    // Node converts an empty key to the empty string before it looks at the
+    // curve name or the output encoding.
     if key.is_empty() {
-        return Ok(string_value(b""));
+        return Ok(EcdhResult::Value(string_value(b"")));
     }
     let name = string_from_jsvalue(args[1].to_bits()).unwrap_or_default();
     let curve = EcdhCurve::from_ecdh_name(&name).ok_or(EcdhError::Curve)?;
     let point = curve.parse_point(&key).ok_or(EcdhError::Point)?;
-    ecdh_key_output(&format.encode(&point), args, 3)
+    Ok(EcdhResult::bytes(format.encode(&point), args, 3))
+}
+
+/// What an ECDH operation returns.
+enum EcdhResult {
+    Value(f64),
+    /// Key bytes and the output encoding argument, which is read once the
+    /// handle's lock is released: its string conversion can run program code.
+    Bytes(Zeroizing<Vec<u8>>, f64),
+}
+
+impl EcdhResult {
+    fn bytes(bytes: Vec<u8>, args: &[f64], encoding: usize) -> Self {
+        Self::Bytes(Zeroizing::new(bytes), ecdh_arg(args, encoding))
+    }
+
+    unsafe fn into_value(self) -> Result<f64, EcdhError> {
+        match self {
+            Self::Value(value) => Ok(value),
+            Self::Bytes(bytes, encoding) => {
+                let encoding = ecdh_output_encoding(encoding)?;
+                Ok(signature_output(&bytes, encoding))
+            }
+        }
+    }
 }
 
 /// What an ECDH operation throws. Returned to the entry point, so that no lock
 /// is held and no key bytes are live when it throws.
 enum EcdhError {
     Curve,
-    Format(String),
-    Encoding(String),
+    /// The rejected point format.
+    Format(f64),
+    /// The rejected encoding.
+    Encoding(f64),
+    /// What the program's own string conversion threw.
+    Thrown(perry_runtime::exception::Caught),
     /// The `key` argument is neither a string nor bytes.
     KeyType(f64),
     PrivateKey,
@@ -164,11 +194,15 @@ impl EcdhError {
         };
         match self {
             Self::Curve => throw_invalid_curve(),
-            Self::Format(name) => throw_type_error_with_code(
-                &format!("Invalid ECDH format: {name}"),
+            Self::Format(value) => throw_type_error_with_code(
+                &format!("Invalid ECDH format: {}", format_argument(value)),
                 "ERR_CRYPTO_ECDH_INVALID_FORMAT",
             ),
-            Self::Encoding(name) => throw_unknown_encoding(&name),
+            Self::Encoding(value) => throw_type_error_with_code(
+                &format!("Unknown encoding: {}", format_argument(value)),
+                "ERR_UNKNOWN_ENCODING",
+            ),
+            Self::Thrown(error) => perry_runtime::exception::rethrow_caught(error),
             Self::KeyType(value) => perry_runtime::validators::throw_invalid_arg_type(
                 "key",
                 "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
@@ -192,28 +226,82 @@ impl EcdhError {
     }
 }
 
-/// A non-empty string argument.
-unsafe fn ecdh_text_arg(args: &[f64], idx: usize) -> Option<String> {
-    string_from_jsvalue(args.get(idx)?.to_bits()).filter(|text| !text.is_empty())
+/// `value` in the words of Node's `util.format("%s", value)`.
+unsafe fn format_argument(value: f64) -> String {
+    let text = if JSValue::from_bits(value.to_bits()).is_any_string() {
+        value
+    } else {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value);
+        let template = scope.root_nanbox_f64(string_value(b"%s"));
+        let values = perry_runtime::js_array_alloc(2);
+        let values = perry_runtime::js_array_push_f64(values, template.get_nanbox_f64());
+        let values = perry_runtime::js_array_push_f64(values, value.get_nanbox_f64());
+        perry_runtime::builtins::js_util_format(values)
+    };
+    let text = js_string_bytes(text.to_bits()).unwrap_or_default();
+    String::from_utf8_lossy(&decode_string_bytes_with_tag(&text, EncodingTag(0))).into_owned()
 }
 
-/// The encoding argument at `idx`; `None` stands for bytes.
-unsafe fn ecdh_encoding_arg(args: &[f64], idx: usize) -> Result<Option<EncodingTag>, EcdhError> {
-    match ecdh_text_arg(args, idx) {
-        None => Ok(None),
-        Some(name) if name == "buffer" => Ok(None),
-        Some(name) => encoding_tag_from_name(&name.to_ascii_lowercase())
-            .map(Some)
-            .ok_or(EcdhError::Encoding(name)),
+fn ecdh_arg(args: &[f64], idx: usize) -> f64 {
+    args.get(idx).copied().unwrap_or_else(nanbox_undefined)
+}
+
+/// The encoding of returned bytes; `None` stands for a Buffer. As in Node's
+/// `encode`, a falsy value and "buffer" are none, and any other value is
+/// converted to a string.
+unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingTag>, EcdhError> {
+    if perry_runtime::value::js_is_truthy(value) == 0 {
+        return Ok(None);
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let name = if JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_any_string() {
+        let name = string_from_jsvalue(value.get_nanbox_f64().to_bits());
+        if name.as_deref() == Some("buffer") {
+            return Ok(None);
+        }
+        name
+    } else {
+        let text = perry_runtime::exception::catch_thrown(|| {
+            perry_runtime::builtins::reject_symbol_to_string(value.get_nanbox_f64());
+            nanbox_str(perry_runtime::value::js_jsvalue_to_string(
+                value.get_nanbox_f64(),
+            ))
+        })
+        .map_err(EcdhError::Thrown)?;
+        string_from_jsvalue(text.to_bits())
+    };
+    name.and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
+        .map(Some)
+        .ok_or(EcdhError::Encoding(value.get_nanbox_f64()))
+}
+
+/// The encoding of a string key. As in Node's `Buffer.from`, anything but a
+/// non-empty string is UTF-8.
+unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
+    let Some(name) = js_string_bytes(value.to_bits()) else {
+        return Ok(EncodingTag(0));
+    };
+    if name.is_empty() || name == b"buffer" {
+        return Ok(EncodingTag(0));
+    }
+    std::str::from_utf8(&name)
+        .ok()
+        .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
+        .ok_or(EcdhError::Encoding(value))
 }
 
 unsafe fn ecdh_format_arg(args: &[f64], idx: usize) -> Result<PointFormat, EcdhError> {
-    match ecdh_text_arg(args, idx).as_deref() {
-        None | Some("uncompressed") => Ok(PointFormat::Uncompressed),
+    let value = ecdh_arg(args, idx);
+    if perry_runtime::value::js_is_truthy(value) == 0 {
+        return Ok(PointFormat::Uncompressed);
+    }
+    match string_from_jsvalue(value.to_bits()).as_deref() {
+        Some("uncompressed") => Ok(PointFormat::Uncompressed),
         Some("compressed") => Ok(PointFormat::Compressed),
         Some("hybrid") => Ok(PointFormat::Hybrid),
-        Some(name) => Err(EcdhError::Format(name.to_string())),
+        _ => Err(EcdhError::Format(value)),
     }
 }
 
@@ -223,21 +311,14 @@ unsafe fn ecdh_key_arg(
     idx: usize,
     encoding: usize,
 ) -> Result<Zeroizing<Vec<u8>>, EcdhError> {
-    let value = args.get(idx).copied().unwrap_or_else(nanbox_undefined);
-    if let Some(text) = string_from_jsvalue(value.to_bits()).map(Zeroizing::new) {
-        let tag = ecdh_encoding_arg(args, encoding)?.unwrap_or(EncodingTag(0));
-        return Ok(Zeroizing::new(decode_string_bytes_with_tag(
-            text.as_bytes(),
-            tag,
-        )));
+    let value = ecdh_arg(args, idx);
+    if let Some(text) = js_string_bytes(value.to_bits()).map(Zeroizing::new) {
+        let tag = ecdh_input_encoding(ecdh_arg(args, encoding))?;
+        return Ok(Zeroizing::new(decode_string_bytes_with_tag(&text, tag)));
     }
     super::mac::buffer_source_bytes(value)
         .map(Zeroizing::new)
         .ok_or(EcdhError::KeyType(value))
-}
-
-unsafe fn ecdh_key_output(bytes: &[u8], args: &[f64], encoding: usize) -> Result<f64, EcdhError> {
-    Ok(signature_output(bytes, ecdh_encoding_arg(args, encoding)?))
 }
 
 /// `bytes` as a string in `encoding`, or as a Buffer without one.
@@ -355,11 +436,13 @@ pub unsafe fn dispatch_sign_property(handle: i64, property: &str) -> f64 {
 }
 
 pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
-    ecdh_call(handle, method, args).unwrap_or_else(|error| error.throw())
+    ecdh_call(handle, method, args)
+        .and_then(|result| result.into_value())
+        .unwrap_or_else(|error| error.throw())
 }
 
-unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<f64, EcdhError> {
-    let undefined = nanbox_undefined();
+unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<EcdhResult, EcdhError> {
+    let undefined = EcdhResult::Value(nanbox_undefined());
     let Some(h) = get_handle_mut::<EcdhHandle>(handle) else {
         return Ok(undefined);
     };
@@ -380,7 +463,7 @@ unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<f64, Ecdh
                 .public
                 .as_deref()
                 .ok_or(EcdhError::Failed("Failed to get ECDH public key"))?;
-            ecdh_key_output(&format.encode(point), args, 0)
+            Ok(EcdhResult::bytes(format.encode(point), args, 0))
         }
         "getPrivateKey" | "dhGetPrivateKey" => {
             let key = keys
@@ -389,19 +472,23 @@ unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<f64, Ecdh
                 .ok_or(EcdhError::Failed("Failed to get ECDH private key"))?;
             // Node returns the scalar without leading zero bytes.
             let start = key.iter().position(|&b| b != 0).unwrap_or(key.len());
-            ecdh_key_output(&key[start..], args, 0)
+            Ok(EcdhResult::bytes(key[start..].to_vec(), args, 0))
         }
         "setPrivateKey" => {
             let bytes = ecdh_key_arg(args, 0, 1)?;
             let key = curve.checked_scalar(&bytes).ok_or(EcdhError::PrivateKey)?;
             set_private(&mut keys, key);
-            Ok(perry_runtime::value::js_nanbox_pointer(handle))
+            Ok(EcdhResult::Value(perry_runtime::value::js_nanbox_pointer(
+                handle,
+            )))
         }
         // "deprecated" is the bound-method alias for setPublicKey (#1368).
         "setPublicKey" | "deprecated" => {
             let bytes = ecdh_key_arg(args, 0, 1)?;
             keys.public = Some(curve.parse_point(&bytes).ok_or(EcdhError::Point)?);
-            Ok(perry_runtime::value::js_nanbox_pointer(handle))
+            Ok(EcdhResult::Value(perry_runtime::value::js_nanbox_pointer(
+                handle,
+            )))
         }
         "computeSecret" | "dhComputeSecret" => {
             let bytes = ecdh_key_arg(args, 0, 1)?;
@@ -417,7 +504,7 @@ unsafe fn ecdh_call(handle: i64, method: &str, args: &[f64]) -> Result<f64, Ecdh
                 .as_deref()
                 .and_then(|private| curve.shared_secret(private, &peer))
                 .ok_or(EcdhError::Failed("Failed to compute ECDH key"))?;
-            ecdh_key_output(&secret, args, 2)
+            Ok(EcdhResult::Bytes(secret, ecdh_arg(args, 2)))
         }
         _ => Ok(undefined),
     }
@@ -630,10 +717,10 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
             // Node applies `signatureEncoding` only to string signatures.
             // Buffer inputs keep their bytes and ignore even an invalid third
             // argument. A string with no encoding defaults to UTF-8.
-            let sig_bytes = if let Some(signature) = string_from_jsvalue(args[1].to_bits()) {
+            let sig_bytes = if let Some(signature) = js_string_bytes(args[1].to_bits()) {
                 let encoding =
                     encoding_tag_from_arg(args.get(2).copied()).unwrap_or(EncodingTag(0));
-                decode_string_bytes_with_tag(signature.as_bytes(), encoding)
+                decode_string_bytes_with_tag(&signature, encoding)
             } else {
                 bytes_from_ptr(arg_ptr(args[1]))
             };

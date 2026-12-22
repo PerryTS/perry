@@ -501,7 +501,7 @@ unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKe
 /// crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1", ...pem }) ->
 /// { publicKey, privateKey }.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ec_p256(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_ec_p256(
     options_bits: f64,
 ) -> *mut ObjectHeader {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -578,7 +578,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_x25519(
 /// An ML-KEM / ML-DSA key is PEM text (SPKI / seed-only PKCS#8), tagged as a
 /// KeyObject.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_named(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_named(
     alg_ptr: i64,
     options_bits: f64,
 ) -> *mut ObjectHeader {

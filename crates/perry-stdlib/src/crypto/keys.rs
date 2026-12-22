@@ -26,21 +26,25 @@ pub unsafe extern "C" fn js_crypto_create_secret_key(
     encoding_ptr: i64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     let raw = bytes_from_ptr(key_ptr);
-    let bytes = if encoding_ptr >= 0x1000 {
+    // `encoding` applies to a string key only, as in Node.
+    let byte_view = perry_runtime::buffer::is_registered_buffer(key_ptr as usize)
+        || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(key_ptr as usize)
+            .is_some();
+    let bytes = if byte_view {
+        raw
+    } else if encoding_ptr >= 0x1000 {
         // The `encoding` arg is passed as a raw StringHeader pointer (i64),
         // not NaN-boxed, by the codegen call site. Read its name directly.
         let name = String::from_utf8(bytes_from_ptr(encoding_ptr))
             .unwrap_or_default()
             .to_ascii_lowercase();
+        // An empty/`undefined` encoding means utf8 (Node's default).
         match encoding_tag_from_name(&name) {
             Some(tag) => decode_string_bytes_with_tag(&raw, tag),
-            // Unknown encoding name → Node throws ERR_UNKNOWN_ENCODING.
             None => throw_unknown_encoding(&name),
         }
     } else {
-        // No encoding arg: the input is a Buffer (already bytes) or a utf8
-        // string literal — pass the raw bytes through unchanged.
-        raw
+        decode_string_bytes_with_tag(&raw, EncodingTag(0))
     };
     crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
@@ -146,7 +150,7 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
     alg_ptr: i64,
     options_bits: f64,
     callback_bits: f64,

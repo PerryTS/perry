@@ -640,26 +640,19 @@ pub(super) unsafe fn throw_unknown_encoding(name: &str) -> ! {
     perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(msg))
 }
 
-/// Decode `str_bytes` (a JS string's UTF-8 bytes) into raw bytes per `tag`,
-/// reusing the runtime's Node-lenient hex/base64 decoders and latin1/utf16le
-/// transforms.
+/// Decode `str_bytes` (a JS string's stored bytes) into raw bytes per `tag`, as
+/// Node's `Buffer.from(string, encoding)`: hex and base64 are lenient, latin1
+/// and ascii keep the low byte of each UTF-16 code unit, and a lone surrogate
+/// is U+FFFD in UTF-8.
 pub(super) fn decode_string_bytes_with_tag(str_bytes: &[u8], tag: EncodingTag) -> Vec<u8> {
+    let units = || perry_runtime::punycode::decode_wtf8_to_utf16_units(str_bytes);
     match tag.0 {
         1 => perry_runtime::buffer::decode_hex(str_bytes),
         2 | 3 => perry_runtime::buffer::decode_base64(str_bytes),
-        4 | 5 => {
-            // latin1 / ascii input: low byte of each code point.
-            let decoded = String::from_utf8_lossy(str_bytes);
-            decoded.chars().map(|ch| (ch as u32 & 0xFF) as u8).collect()
-        }
-        6 => {
-            // utf16le / ucs2 input.
-            let decoded = String::from_utf8_lossy(str_bytes);
-            let mut out = Vec::with_capacity(decoded.len() * 2);
-            for unit in decoded.encode_utf16() {
-                out.extend_from_slice(&unit.to_le_bytes());
-            }
-            out
+        4 | 5 => units().iter().map(|&unit| unit as u8).collect(),
+        6 => units().iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+        _ if std::str::from_utf8(str_bytes).is_err() => {
+            String::from_utf16_lossy(&units()).into_bytes()
         }
         _ => str_bytes.to_vec(),
     }
@@ -688,17 +681,6 @@ pub(super) unsafe fn encoding_tag_from_arg(arg: Option<f64>) -> Option<EncodingT
         Some(tag) => Some(tag),
         None => throw_unknown_encoding(&s),
     }
-}
-
-/// Extract the UTF-8 bytes of a string argument (NaN-boxed STRING_TAG or SSO
-/// short string), falling back to `bytes_from_ptr` for a Buffer/StringHeader
-/// pointer. Used by `cipher.update(str, inputEncoding, ...)` (#3381).
-pub(super) unsafe fn string_bytes_from_arg(arg: f64) -> Vec<u8> {
-    if let Some(s) = string_from_jsvalue(arg.to_bits()) {
-        return s.into_bytes();
-    }
-    let ptr = (arg.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-    bytes_from_ptr(ptr)
 }
 
 pub(super) fn js_bool(b: bool) -> f64 {
@@ -776,12 +758,18 @@ pub(super) fn classify_public_key_surrogate(pem: &str) -> Option<u8> {
 }
 
 pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
+    String::from_utf8(js_string_bytes(bits)?).ok()
+}
+
+/// The stored bytes of a string value: UTF-8, except that a lone surrogate
+/// keeps its own three bytes. `None` for any other value.
+pub(super) unsafe fn js_string_bytes(bits: u64) -> Option<Vec<u8>> {
     let top16 = (bits >> 48) as u16;
     if top16 == 0x7FF9 {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
         let n = v.short_string_to_buf(&mut buf);
-        return std::str::from_utf8(&buf[..n]).ok().map(str::to_string);
+        return Some(buf[..n].to_vec());
     }
     if top16 != 0x7FFF {
         return None;
@@ -792,9 +780,7 @@ pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
     }
     let len = (*raw).byte_len as usize;
     let data = (raw as *const u8).add(std::mem::size_of::<StringHeader>());
-    std::str::from_utf8(std::slice::from_raw_parts(data, len))
-        .ok()
-        .map(str::to_string)
+    Some(std::slice::from_raw_parts(data, len).to_vec())
 }
 
 /// `obj[name]`, `undefined` when `obj_bits` is not an object.
@@ -1381,3 +1367,23 @@ pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::
 #[cfg(test)]
 #[path = "jwk_rooting_tests.rs"]
 pub(crate) mod jwk_rooting_tests;
+
+#[cfg(test)]
+mod string_decoding_tests {
+    use super::*;
+
+    #[test]
+    fn strings_decode_by_utf16_code_unit() {
+        // U+E9, U+20AC, U+1F600 (D83D DE00) and a lone D83D as stored.
+        let text = ["\u{e9}\u{20ac}\u{1f600}".as_bytes(), &[0xed, 0xa0, 0xbd]].concat();
+        let decode = |tag| decode_string_bytes_with_tag(&text, EncodingTag(tag));
+        for one_byte in [4, 5] {
+            assert_eq!(decode(one_byte), [0xe9, 0xac, 0x3d, 0x00, 0x3d]);
+        }
+        assert_eq!(
+            decode(6),
+            [0xe9, 0, 0xac, 0x20, 0x3d, 0xd8, 0x00, 0xde, 0x3d, 0xd8]
+        );
+        assert_eq!(decode(0), "\u{e9}\u{20ac}\u{1f600}\u{fffd}".as_bytes());
+    }
+}
