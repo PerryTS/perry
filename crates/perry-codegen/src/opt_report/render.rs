@@ -599,6 +599,8 @@ mod tests {
             site: None,
             alloc_context: None,
             alloc_ordinal: None,
+            specialized: false,
+            signature: None,
         }
     }
 
@@ -624,6 +626,8 @@ mod tests {
             site: None,
             alloc_context: None,
             alloc_ordinal: None,
+            specialized: false,
+            signature: None,
         }
     }
 
@@ -973,6 +977,8 @@ mod r0_bucket_tests {
             site: None,
             alloc_context: Some(context.into()),
             alloc_ordinal: Some(ordinal),
+            specialized: false,
+            signature: None,
         }
     }
 

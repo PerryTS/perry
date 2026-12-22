@@ -88,6 +88,7 @@ pub(super) fn create(
     // otherwise enable debug locations or symbols.
     ctx.debug_symbols = args.debug_symbols
         || opt_report_format == Some(OptReportFormat::Text)
+        || args.emit_types.is_some()
         || perry_codegen::fallback_diag::enabled();
 
     ctx.expression_defines = super::super::defines::load(&project_root, &args.define)?;

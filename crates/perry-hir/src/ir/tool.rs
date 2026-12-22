@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 pub struct ToolDecl {
     /// Source byte offset of the method: a method lowered twice is one tool.
     pub byte_offset: u32,
+    pub is_static: bool,
     pub class: String,
     pub method: String,
     pub config: Map<String, Value>,
@@ -234,6 +235,7 @@ mod tests {
         let obj = |v: Value| v.as_object().unwrap().clone();
         ToolDecl {
             byte_offset: 0,
+            is_static: false,
             class: "GitTools".into(),
             method: "runGit".into(),
             config: obj(json!({

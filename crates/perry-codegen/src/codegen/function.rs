@@ -1253,6 +1253,9 @@ pub(super) fn compile_function(
             .return_shape_class(f.id)
             .is_some(),
     );
+    // A typed function's `$sig` body is its only body; any other spec entry
+    // is a clone beside the generic body.
+    crate::opt_report::mark_specialized(spec_entry.is_some_and(|p| p.signature.is_none()));
     // Lets the whole-program interval proof shows hold only int32 values.
     let facts_int32_lets = super::facts_int32_locals::lets(
         &cross_module.wpfacts,
@@ -1401,22 +1404,7 @@ pub(super) fn compile_function(
     if let Some(plan) = spec_entry {
         // `--opt-report` (#6952): the spec-ABI win, recorded at the same site
         // as the PERRY_REPSEL_DEBUG line so the two cannot diverge.
-        if crate::opt_report::enabled() {
-            crate::opt_report::select(
-                crate::opt_report::Position::Param,
-                "(parameters + return)",
-                None,
-                crate::opt_report::Analysis::SpecAbi,
-                &plan
-                    .reps
-                    .iter()
-                    .map(|r| r.label().to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
-                0,
-                Some(format!("specialized entry for {}", f.name)),
-            );
-        }
+        crate::opt_report::select_spec_entry(f, plan);
         if std::env::var("PERRY_REPSEL_DEBUG").as_deref() == Ok("1") {
             eprintln!(
                 "repsel: spec entry '{}' tuple=[{}] [{}]",

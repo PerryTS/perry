@@ -1353,6 +1353,7 @@ pub fn lower_module_full_with_browser_context(
     for item in &ast_module.body {
         let init_start = module.init.len();
         let classes_before = module.classes.len();
+        let tools_before = ctx.tools.len();
         match item {
             ast::ModuleItem::Stmt(stmt) => {
                 lower_stmt(&mut ctx, &mut module, stmt)?;
@@ -1385,6 +1386,13 @@ pub fn lower_module_full_with_browser_context(
                     .or_insert(init_start);
             }
         }
+        let defined = if defines_function {
+            &[][..]
+        } else {
+            &module.classes[classes_before..]
+        };
+        let registrations = super::tool_registrations(&ctx.tools[tools_before..], defined)?;
+        module.init.extend(registrations);
         // Flush any pending functions created during expression lowering
         // (e.g., inline methods in object literals)
         for func in ctx.pending_functions.drain(..) {

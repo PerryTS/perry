@@ -894,6 +894,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/tools", "tool", false, None),
     method("perry/tools", "param", false, None),
     method("perry/tools", "appIntent", false, None),
+    method("perry/tools", "dispatch", false, None),
     // --- fetch — well-known alias for perry-ext-fetch. Same surface
     //     as node-fetch (the more common alias above). ---
     method("fetch", "default", false, None),

@@ -157,7 +157,9 @@ pub use decorators::{installs_reflect_metadata, prepend_reflect_metadata_install
 mod template;
 pub(crate) use template::*;
 mod tool_decl;
-pub(crate) use tool_decl::{is_tools_annotation, lower_tool_decl, pre_register_tools_import};
+pub(crate) use tool_decl::{
+    is_tools_annotation, lower_tool_decl, pre_register_tools_import, tool_registrations,
+};
 mod widget_decl;
 pub(crate) use widget_decl::*;
 

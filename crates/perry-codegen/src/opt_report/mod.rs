@@ -40,9 +40,11 @@
 //! stable JSON schema continues to expose the existing `byte_offset` field.
 
 mod callbacks;
+mod emit_types;
 mod render;
 
 pub(crate) use callbacks::scan_module;
+pub use emit_types::{annotate_sources, AnnotatedModule, TsSignature};
 pub use render::{render_json, render_text};
 
 use std::cell::RefCell;
@@ -492,6 +494,16 @@ pub struct Entry {
     /// with no map iteration, so a function lowered twice (a boxed entry plus
     /// a typed clone) produces the same ordinals and still de-duplicates.
     pub alloc_ordinal: Option<u32>,
+    /// Recorded while lowering a specialized-ABI clone, whose locals may be
+    /// proven only under its typed parameters. [`push`] sets it from the
+    /// scope; after [`take_entries`] it is `true` only when no other lowering
+    /// recorded the same entry. Not part of the JSON schema.
+    #[serde(skip)]
+    pub specialized: bool,
+    /// For a typed function's specialized-ABI row: the TypeScript types its
+    /// whole-program signature proves. Not part of the JSON schema.
+    #[serde(skip)]
+    pub signature: Option<TsSignature>,
 }
 
 impl Entry {
@@ -610,6 +622,8 @@ struct Scope {
     /// same accounting to statically-resolved instance methods. Module-init
     /// regions still leave it `false`.
     return_shape_producer: bool,
+    /// This region is a specialized-ABI clone body ([`mark_specialized`]).
+    specialized: bool,
 }
 
 thread_local! {
@@ -633,6 +647,19 @@ impl Drop for ScopeGuard {
         let previous = self.previous.take();
         SCOPE.with(|s| *s.borrow_mut() = previous);
     }
+}
+
+/// Mark the region opened last as a specialized-ABI clone body when
+/// `specialized`: its entries carry [`Entry::specialized`].
+pub(crate) fn mark_specialized(specialized: bool) {
+    if !specialized || !enabled() {
+        return;
+    }
+    SCOPE.with(|s| {
+        if let Some(sc) = s.borrow_mut().as_mut() {
+            sc.specialized = true;
+        }
+    });
 }
 
 /// Bracket a lowering region, inheriting the module name from the ambient
@@ -674,6 +701,7 @@ pub(crate) fn enter_function_region(function: &str, return_shape_producer: bool)
         invoked_per_element: None,
         local_source_spans: current_local_source_spans(),
         return_shape_producer,
+        specialized: false,
     };
     let previous = SCOPE.with(|s| s.borrow_mut().replace(scope));
     ScopeGuard {
@@ -699,6 +727,7 @@ pub(crate) fn enter_method_region(function: &str, return_shape_producer: bool) -
         invoked_per_element: None,
         local_source_spans: current_local_source_spans(),
         return_shape_producer,
+        specialized: false,
     };
     let previous = SCOPE.with(|s| s.borrow_mut().replace(scope));
     ScopeGuard {
@@ -791,6 +820,7 @@ pub(crate) fn enter(module: &str, function: &str, region: RegionKind) -> ScopeGu
         invoked_per_element: None,
         local_source_spans: current_local_source_spans(),
         return_shape_producer: false,
+        specialized: false,
     };
     let previous = SCOPE.with(|s| s.borrow_mut().replace(scope));
     ScopeGuard {
@@ -824,6 +854,7 @@ pub(crate) fn enter_closure(
         invoked_per_element: per_element_role(Some(func_id)),
         local_source_spans: current_local_source_spans(),
         return_shape_producer,
+        specialized: false,
     };
     let previous = SCOPE.with(|s| s.borrow_mut().replace(scope));
     ScopeGuard {
@@ -908,10 +939,11 @@ fn sink() -> &'static Mutex<Vec<Entry>> {
 
 /// Push a fully-formed entry. Prefer [`deny`] / [`select`], which fill the
 /// module/function from the active scope.
-pub(crate) fn push(entry: Entry) {
+pub(crate) fn push(mut entry: Entry) {
     if !enabled() {
         return;
     }
+    entry.specialized = SCOPE.with(|s| s.borrow().as_ref().is_some_and(|sc| sc.specialized));
     if let Ok(mut v) = sink().lock() {
         v.push(entry);
     }
@@ -997,6 +1029,8 @@ fn deny_in_scope(d: Denial<'_>, alloc_context: Option<String>, alloc_ordinal: Op
         site: None,
         alloc_context,
         alloc_ordinal,
+        specialized: false,
+        signature: None,
     });
 }
 
@@ -1029,6 +1063,8 @@ pub(crate) fn deny_named(function: &str, region: RegionKind, d: Denial<'_>) {
         site: None,
         alloc_context: None,
         alloc_ordinal: None,
+        specialized: false,
+        signature: None,
     });
 }
 
@@ -1049,6 +1085,7 @@ pub(crate) fn enter_module(module: &perry_hir::Module) -> ScopeGuard {
         invoked_per_element: None,
         local_source_spans: Arc::new(module.local_source_spans.clone()),
         return_shape_producer: false,
+        specialized: false,
     };
     let previous = SCOPE.with(|s| s.borrow_mut().replace(scope));
     ScopeGuard {
@@ -1068,6 +1105,41 @@ pub(crate) fn select(
     rep: &str,
     loop_depth: u32,
     detail: Option<String>,
+) {
+    select_with_signature(
+        position, name, local_id, analysis, rep, loop_depth, detail, None,
+    );
+}
+
+/// The specialized-ABI win for `f`, with the signature's TypeScript types when
+/// `plan` is the typed function's only body.
+pub(crate) fn select_spec_entry(f: &perry_hir::Function, plan: &crate::codegen::SpecFnPlan) {
+    if !enabled() {
+        return;
+    }
+    let reps: Vec<String> = plan.reps.iter().map(|r| r.label()).collect();
+    select_with_signature(
+        Position::Param,
+        "(parameters + return)",
+        None,
+        Analysis::SpecAbi,
+        &reps.join(","),
+        0,
+        Some(format!("specialized entry for {}", f.name)),
+        TsSignature::of(f, plan),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_with_signature(
+    position: Position,
+    name: &str,
+    local_id: Option<u32>,
+    analysis: Analysis,
+    rep: &str,
+    loop_depth: u32,
+    detail: Option<String>,
+    signature: Option<TsSignature>,
 ) {
     if !enabled() {
         return;
@@ -1107,6 +1179,8 @@ pub(crate) fn select(
         site: None,
         alloc_context: None,
         alloc_ordinal: None,
+        specialized: false,
+        signature,
     });
 }
 
@@ -1145,6 +1219,8 @@ pub(crate) fn select_explicit(
         site: None,
         alloc_context: None,
         alloc_ordinal: None,
+        specialized: false,
+        signature: None,
     });
 }
 
@@ -1216,6 +1292,8 @@ pub(crate) fn consume(
         site: Some(site.to_string()),
         alloc_context: None,
         alloc_ordinal: None,
+        specialized: false,
+        signature: None,
     });
 }
 
@@ -1266,6 +1344,8 @@ pub(crate) fn unconsumed(u: Unconsumed<'_>) {
         site: None,
         alloc_context: None,
         alloc_ordinal: None,
+        specialized: false,
+        signature: None,
     });
 }
 
@@ -1290,13 +1370,30 @@ pub fn masked_by_dedup() -> usize {
 /// Drain every recorded entry, de-duplicated and ranked. Called once by the
 /// CLI after module codegen finishes.
 pub fn take_entries() -> Vec<Entry> {
-    let mut entries = match sink().lock() {
+    let entries = match sink().lock() {
         Ok(mut v) => std::mem::take(&mut *v),
         Err(_) => Vec::new(),
     };
     let before = entries.len();
-    let mut seen = std::collections::HashSet::new();
-    entries.retain(|e| seen.insert(e.dedup_key()));
+    let mut first: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
+    let mut kept: Vec<Entry> = Vec::with_capacity(before);
+    for e in entries {
+        match first.entry(e.dedup_key()) {
+            // Same name, different binding (a shadowing local): the dropped
+            // entry's lowering says nothing about the kept binding.
+            std::collections::hash_map::Entry::Occupied(at) => {
+                let kept = &mut kept[*at.get()];
+                if kept.local_id == e.local_id {
+                    kept.specialized &= e.specialized;
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(kept.len());
+                kept.push(e);
+            }
+        }
+    }
+    let mut entries = kept;
     MASKED_BY_DEDUP.store(before - entries.len(), std::sync::atomic::Ordering::Relaxed);
     entries.sort_by(|a, b| a.rank().cmp(&b.rank()));
     entries
@@ -1328,6 +1425,8 @@ mod tests {
             site: None,
             alloc_context: None,
             alloc_ordinal: None,
+            specialized: false,
+            signature: None,
         }
     }
 

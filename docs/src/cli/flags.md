@@ -486,6 +486,7 @@ the generating asset module where applicable.
 | `--disable-buffer-fast-path` | Disable native Buffer/Uint8Array load/store lowering for A/B diagnosis. |
 | `--explain-lowering` | Emit a type-lowering evidence report; implies native-region verification. |
 | `--opt-report[=json]` | Report which values Perry could **not** statically type, why, and whether you can fix it. Text by default; `--opt-report=json` emits a stable schema for tooling. Also settable via `PERRY_OPT_REPORT=1` |
+| `--emit-types <DIR>` | Experimental: write each module's source into `DIR` with the types Perry proved inserted as TypeScript annotations. See below. |
 | `--statepoint-report[=json]` | Report native-stack GC root pressure: calls with live roots, audited non-collecting calls omitted, relocations, plain-map fallbacks, and live-root widths. Research-only; reports the mandatory native statepoint backend (the plain stack-map and explicit-bridge modes it also named are gone) |
 
 The `--trace`/`--focus` pair localizes "compiled to the wrong thing" bugs:
@@ -555,6 +556,43 @@ names through lowering but drops source positions, so there is no `file:line`
 yet. `--opt-report=json` carries the same data under `schema_version: 1`;
 diffing two builds' JSON is a cheap CI check against a representation
 silently regressing to zero.
+
+### `--emit-types` — write the proven types back out (experimental)
+
+`--emit-types <DIR>` is the positive half of the same analysis. Each module
+with at least one proven binding is written to `DIR` at its project-relative
+path, with an annotation inserted on the declaration of every local Perry
+proved: `number` for canonical integer slots, `string` for canonical string
+slots, and `number[]` for `Ptr<NumArray>` locals. A function whose
+whole-program signature Perry proves (its typed `$sig` body is its only body)
+also gets `number` on each proven parameter written as a plain name, and on its
+return type when its last parameter is one and the body follows the `)`. `.js`/`.mjs`/`.cjs`/`.jsx`
+modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
+
+```console
+$ perry compile label.js -o label --emit-types typed
+--emit-types: 3 annotation(s) in 1 file(s) under typed
+$ cat typed/label.ts
+function label(k) {
+  const s: string = "item";
+  let parts: string = "";
+  for (let j: number = 0; j < k; j++) parts += s;
+  return parts.length;
+}
+console.log(label(3));
+```
+
+A binding is annotated only when the proof covers it unconditionally: a
+binding without a proof, one two analyses disagree on, one whose integer
+proof rests on a typed-array read coerced with ToInt32 (it may hold
+`undefined`), a local of a function
+that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
+head, a later declarator of a list, and an already-annotated binding are left
+as written. Object shapes (`Ptr<Shape>`) are not emitted yet, and CommonJS
+modules Perry wraps are skipped. The compile fails, writing nothing, when a
+destination would replace any input source or resolves outside `DIR` through a
+symlink. The annotations are bounded by the proof rate
+`--opt-report` measures, so most bindings in dynamic code stay unannotated.
 
 ## Output Optimization
 
