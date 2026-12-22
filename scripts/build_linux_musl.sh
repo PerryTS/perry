@@ -167,8 +167,10 @@ CARGO_PROFILE_PROD_LTO=false \
 
 # GC effects sidecars (<archive>.gc-effects) over the final runtime bytes.
 # The analyzer runs on the glibc host, so it links the host's LLVM 23, not the
-# musl-built tree the target binaries use.
-LLVM_SYS_231_PREFIX="${PERRY_HOST_LLVM_PREFIX:?musl image names no host LLVM}" \
+# musl-built tree the target binaries use. It is a build without --target, so
+# release_flags' RUSTFLAGS would reach it, and a crt-static glibc host cannot
+# build proc-macros.
+env -u RUSTFLAGS LLVM_SYS_231_PREFIX="${PERRY_HOST_LLVM_PREFIX:?musl image names no host LLVM}" \
   bash scripts/gc_call_effects/sidecars.sh "$target_dir/$target/prod"
 
 # A dynamically linked binary can run on the glibc build host and still fail

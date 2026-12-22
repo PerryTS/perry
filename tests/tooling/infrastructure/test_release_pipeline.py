@@ -97,6 +97,48 @@ where.exe() { :; }
                     'PATH': tmp + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
+    def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
+        # A crt-static glibc host cannot build the analyzer's proc-macros.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = 'x86_64-unknown-linux-musl'
+            script = (ROOT / 'scripts/build_linux_musl.sh').read_text().replace('/opt/perry-musl', tmp)
+            tools = {
+                'uname': 'echo x86_64',
+                'getconf': 'echo glibc 2.31',
+                'rustup': ':',
+                'rustc': f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo {tmp}',
+                'mbx': 'echo "target=$RUSTFLAGS" >> "$FLAGS_LOG"',
+                'cargo': 'echo "host=${RUSTFLAGS-unset}" >> "$FLAGS_LOG"',
+                'file': ':',
+                'readelf': ':',
+                'llvm-config': 'echo 23.1.8',
+            }
+            outputs = [f'bin/{tool}' for tool in tools]
+            outputs += ['lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld', f'out/{target}/prod/perry']
+            for name in outputs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('#!/bin/bash\n' + tools.get(path.name, ':') + '\n')
+                path.chmod(0o755)
+            for library in ('libstdc++.a', 'liblldWasm.a', 'liblldCommon.a'):
+                (root / 'lib' / library).write_text('archive')
+            log = root / 'flags'
+            result = shell(script.replace('${1:?', '${TARGET:?'), env={
+                'PATH': f'{tmp}/bin{os.pathsep}{os.environ["PATH"]}', 'CARGO_HOME': tmp,
+                'CARGO_TARGET_DIR': f'{tmp}/out', 'LLVM_SYS_231_PREFIX': tmp,
+                'PERRY_HOST_LLVM_PREFIX': tmp, 'PERRY_LLD_DIR': tmp, 'PERRY_RELEASE_WASI': '1',
+                'PERRY_MUSL_CXX': 'clang++', 'PERRY_MUSL_CXXFLAGS': '-nostdinc++',
+                'TARGET': target, 'FLAGS_LOG': str(log),
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = log.read_text().splitlines()
+            targets = [line for line in lines if line.startswith('target=')]
+            self.assertTrue(targets)
+            for line in targets:
+                self.assertIn('+crt-static', line)
+            self.assertEqual([line for line in lines if line.startswith('host=')], ['host=unset'])
+
     def test_manifest_version_is_separate_from_download_tag(self):
         source = step('preflight', 'Resolve run mode')
         cases = [
