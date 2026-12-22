@@ -64,9 +64,7 @@ impl CounterRangeFacts for crate::expr::FnCtx<'_> {
     }
 
     fn is_closure_writable(&self, id: u32) -> bool {
-        self.boxed_vars.contains(&id)
-            || self.prealloc_boxes.contains(&id)
-            || self.closure_captures.contains_key(&id)
+        crate::expr::loop_carried::shared(self, id)
     }
 }
 
