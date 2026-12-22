@@ -220,13 +220,23 @@ impl Copy<'_> {
                 LLVMPositionBuilderBefore(self.builder, insert);
                 let p = LLVMBuildPhi(self.builder, i64t, c"verify.copy".as_ptr());
                 let n = LLVMBuildPhi(self.builder, i64t, c"verify.copy.len".as_ptr());
+                // A predecessor with several edges here (a `switch` the
+                // optimizer made) has one entry per edge, all of one value:
+                // its copy is made once and shared by those entries.
+                let mut made: Vec<(LLVMBasicBlockRef, LLVMValueRef, LLVMValueRef)> = Vec::new();
                 for i in 0..LLVMCountIncoming(pointer) {
                     let incoming = LLVMGetIncomingValue(pointer, i);
                     let mut predecessor = LLVMGetIncomingBlock(pointer, i);
+                    if let Some(&(_, mut ip, mut il)) = made.iter().find(|m| m.0 == predecessor) {
+                        LLVMAddIncoming(p, &mut ip, &mut predecessor, 1);
+                        LLVMAddIncoming(n, &mut il, &mut predecessor, 1);
+                        continue;
+                    }
                     let end = LLVMGetBasicBlockTerminator(predecessor);
                     let (mut ip, mut il) = self.operand(incoming, end, depth + 1)?;
                     LLVMAddIncoming(p, &mut ip, &mut predecessor, 1);
                     LLVMAddIncoming(n, &mut il, &mut predecessor, 1);
+                    made.push((predecessor, ip, il));
                 }
                 return Ok((p, n));
             }
@@ -391,5 +401,41 @@ mod tests {
                 assert!(n > an, "final copy identity must grow the static payload");
             }
         }
+    }
+
+    /// A `switch` with two cases into the join: two entries of one
+    /// predecessor, which the LLVM verifier wants equal.
+    #[test]
+    fn a_predecessor_with_two_edges_gets_one_copy() {
+        super::super::global_init(&[]);
+        let context = Context::create();
+        let (a, an) = literal(0);
+        let (b, bn) = literal(1000);
+        let ir = format!(
+            r#"{a}{b}
+            declare void @perry_verify_facts_entry(i64, i64)
+            define void @choose(i32 %k) {{
+            start: switch i32 %k, label %b [ i32 1, label %join
+                                             i32 2, label %join ]
+            b: br label %join
+            join:
+              %ptr = phi i64 [ptrtoint (ptr @site__verify_0 to i64), %start], [ptrtoint (ptr @site__verify_0 to i64), %start], [ptrtoint (ptr @site__verify_1000 to i64), %b]
+              %len = phi i64 [{an}, %start], [{an}, %start], [{bn}, %b]
+              call void @perry_verify_facts_entry(i64 %ptr, i64 %len)
+              ret void
+            }}
+        "#
+        );
+        let module = context
+            .create_module_from_ir(MemoryBuffer::create_from_memory_range_copy(
+                ir.as_bytes(),
+                "two edges",
+            ))
+            .unwrap();
+        Inventory::capture(&module)
+            .unwrap()
+            .finish(&module)
+            .unwrap();
+        module.verify().unwrap();
     }
 }
