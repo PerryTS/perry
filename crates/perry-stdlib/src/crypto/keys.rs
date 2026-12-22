@@ -13,39 +13,34 @@ use super::*;
 ///   - `instanceof KeyObject` is not required for HS* algorithms (jose
 ///     accepts Uint8Array directly per `getSignVerifyKey`).
 ///
-/// `key_ptr` may point at a Buffer (already bytes) or a StringHeader
-/// (utf8 string literal). The `encoding` arg honors Node/Buffer string
-/// decoding semantics (#2954): `hex`/`base64`/`base64url` are lenient (hex
-/// stops at the first invalid/incomplete pair, base64 ignores noise),
-/// `latin1`/`ascii`/`utf16le`/`ucs2` affect the bytes, and an unknown
-/// encoding name throws `TypeError [ERR_UNKNOWN_ENCODING]` — mirroring
-/// `Buffer.from(string, encoding)`.
+/// `key` is a string or bytes; any other value throws. `encoding` honors
+/// Node/Buffer string decoding semantics (#2954): `hex`/`base64`/`base64url`
+/// are lenient (hex stops at the first invalid/incomplete pair, base64 ignores
+/// noise), `latin1`/`ascii`/`utf16le`/`ucs2` affect the bytes, and an unknown
+/// name throws `TypeError [ERR_UNKNOWN_ENCODING]` — mirroring
+/// `Buffer.from(string, encoding)`. It applies to a string key only, and a
+/// value that is no string, or an empty one, means utf8.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_secret_key(
-    key_ptr: i64,
-    encoding_ptr: i64,
+pub unsafe extern "C-unwind" fn js_crypto_create_secret_key(
+    key: f64,
+    encoding: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let raw = bytes_from_ptr(key_ptr);
-    // `encoding` applies to a string key only, as in Node.
-    let byte_view = perry_runtime::buffer::is_registered_buffer(key_ptr as usize)
-        || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(key_ptr as usize)
-            .is_some();
-    let bytes = if byte_view {
-        raw
-    } else if encoding_ptr >= 0x1000 {
-        // The `encoding` arg is passed as a raw StringHeader pointer (i64),
-        // not NaN-boxed, by the codegen call site. Read its name directly.
-        let name = String::from_utf8(bytes_from_ptr(encoding_ptr))
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        // An empty/`undefined` encoding means utf8 (Node's default).
-        match encoding_tag_from_name(&name) {
-            Some(tag) => decode_string_bytes_with_tag(&raw, tag),
-            None => throw_unknown_encoding(&name),
-        }
+    if !is_byte_source(key) {
+        perry_runtime::validators::throw_invalid_arg_type(
+            "key",
+            "an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+            key,
+        );
+    }
+    let bytes = if JSValue::from_bits(key.to_bits()).is_any_string() {
+        // Resolved before the key is copied: an unknown name throws.
+        let named = name_bytes(encoding).is_some_and(|name| !name.is_empty());
+        let tag = encoding_tag_from_arg(named.then_some(encoding)).unwrap_or(EncodingTag(0));
+        decode_string_bytes_with_tag(&Zeroizing::new(argument_bytes(key)), tag)
     } else {
-        decode_string_bytes_with_tag(&raw, EncodingTag(0))
+        argument_bytes(key)
     };
+    let bytes = Zeroizing::new(bytes);
     crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(

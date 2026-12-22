@@ -1211,7 +1211,11 @@ unsafe fn parse_text_decoder_stream_label(label: f64) {
     {
         return;
     }
-    let label_text = js_string_value_to_string(label, true).unwrap_or_default();
+    let label_text = if perry_runtime::string::asymmetric_key_meta(label).is_some() {
+        "[object KeyObject]".to_string()
+    } else {
+        js_string_value_to_string(label, true).unwrap_or_default()
+    };
     let message = format!("The \"{label_text}\" encoding is not supported");
     throw_range_error_with_code(&message, "ERR_ENCODING_NOT_SUPPORTED");
 }

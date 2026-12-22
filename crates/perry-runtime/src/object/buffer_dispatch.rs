@@ -96,11 +96,19 @@ fn buffer_write_encoding_tag(encoding: f64) -> i32 {
     crate::buffer::js_encoding_tag_from_value(encoding)
 }
 
+/// The text of a rejected encoding.
+pub(crate) fn encoding_name(value: f64) -> String {
+    if let Some(text) = crate::string::key_object_inspected(value) {
+        return text.to_string();
+    }
+    crate::fs::validate::read_js_string_pub(value)
+}
+
 /// Throw `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>` with
 /// the offending encoding name spelled out, matching node's message. `value`
 /// is the rejected encoding argument (a string).
 fn throw_unknown_encoding(value: f64) -> ! {
-    let name = crate::fs::validate::read_js_string_pub(value);
+    let name = encoding_name(value);
     let message = format!("Unknown encoding: {name}");
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_UNKNOWN_ENCODING");
 }

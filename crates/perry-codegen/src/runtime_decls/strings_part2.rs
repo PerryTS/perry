@@ -625,26 +625,26 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, I64, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, I64, DOUBLE]);
+    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function(
         "js_crypto_sign_async",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_rsa_sha256",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_async",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_public_encrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_private_decrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_private_encrypt", I64, &[I64, I64]);
-    module.declare_function("js_crypto_public_decrypt", I64, &[I64, I64]);
+    module.declare_function("js_crypto_public_encrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_private_decrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_create_public_key", I64, &[I64]);
     module.declare_function("js_crypto_create_private_key_value", I64, &[DOUBLE]);
     module.declare_function("js_crypto_create_public_key_value", I64, &[DOUBLE]);
@@ -698,7 +698,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     );
     // `crypto.createSecretKey(key, encoding?)` — returns Uint8Array-marked
     // BufferHeader of the key bytes (jose accepts Uint8Array for HS*).
-    module.declare_function("js_crypto_create_secret_key", I64, &[I64, I64]);
+    module.declare_function("js_crypto_create_secret_key", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_generate_key_sync", I64, &[I64, DOUBLE]);
     module.declare_function(
         "js_crypto_generate_key_async",
@@ -776,8 +776,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_certificate_verify_spkac", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_public_key", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_certificate_export_challenge", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_crypto_create_sign", DOUBLE, &[I64]);
-    module.declare_function("js_crypto_create_verify", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_create_sign", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_crypto_create_verify", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_create_ecdh", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_crypto_create_diffie_hellman",

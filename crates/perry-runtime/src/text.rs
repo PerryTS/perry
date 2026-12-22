@@ -347,7 +347,9 @@ pub extern "C" fn js_text_decoder_new(label: f64, fatal: f64, ignore_bom: f64) -
     if label_jsval.is_undefined() {
         return register_decoder(DecoderEncoding::Utf8, "utf-8", fatal, ignore_bom);
     }
-    let label_str = {
+    let label_str = if crate::string::asymmetric_key_meta(label).is_some() {
+        "[object KeyObject]".to_string()
+    } else {
         let ptr = crate::value::js_jsvalue_to_string(label) as *const StringHeader;
         text_string_header_to_string(ptr)
     };
