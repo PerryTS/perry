@@ -150,6 +150,9 @@ fn every_var_declarator_binds_the_one_function_binding() {
         ("x", "function f(a) { let s = 0; s = s + (x ?? 0); for (let k = 0; k < a.length; k++) { var x = a[k]; } return s + (x ?? 0); }"),
         ("c", "function f(xs) { let s = 0; for (let r = 0; r < 2; r++) { s = s + (c ?? 0); for (var { a, b: [c] } of xs) {} } return s + c; }"),
         ("y", "function f(z) { const g = () => y; if (z) { var [x, ...y] = z; } return g(); }"),
+        ("p", "function f(c, o) { var p = 1; if (c) { var { p } = o; } return p; }"),
+        ("p", "function f(c, o) { if (c) { var { p = 2 } = o; } var p = 1; return p; }"),
+        ("p", "function f(o) { for (var { p } = o, i = 0; i < 1; i++) {} return p; }"),
         ("k", "function f() { const fs = []; for (let r = 0; r < 3; r++) { fs.push(() => k); for (var k = r; k < r + 1; k++) {} } return fs; }"),
         ("w", "function f(i) { switch (i) { case 1: { var w = 1; break; } default: var w = 2; } return w; }"),
         ("t", "function f() { try { var t = 1; } catch (e) { var t = 2; } finally { var t = 3; } return t; }"),
@@ -228,6 +231,62 @@ fn a_top_level_var_in_a_nested_loop_head_is_one_binding() {
     );
     assert_eq!(let_ids(&module.init, "j").len(), 1, "{:#?}", module.init);
     assert_eq!(let_ids(&module.init, "v").len(), 1, "{:#?}", module.init);
+}
+
+/// A nested `var` that runs before the top-level declarator of its name writes
+/// the same binding.
+#[test]
+fn a_nested_top_level_var_before_its_declarator_is_one_binding() {
+    let module = lower("{ var { a } = { a: 1 }; var b = 2; } var a, b; a + b;");
+    for name in ["a", "b"] {
+        assert_eq!(let_ids(&module.init, name).len(), 1, "{:#?}", module.init);
+    }
+}
+
+/// A `var` leaf of a loop-head pattern is an ordinary writable binding.
+#[test]
+fn a_var_leaf_of_a_loop_head_pattern_is_mutable() {
+    let module =
+        lower("function f(m) { for (var [k, { v }] of m) {} k = 1; v = 2; return k + v; }");
+    let body = format!("{:?}", function_body(&module, "f").body);
+    assert!(
+        !body.contains("js_throw_type_error_const_assignment"),
+        "{body}"
+    );
+}
+
+/// A `var` that names a parameter assigns it: the parameter is the only
+/// definition of the binding.
+#[test]
+fn a_var_that_names_a_parameter_is_an_assignment() {
+    for source in [
+        "function f(p = 1) { var p = 2; return p; }",
+        "function f(p) { for (var p = 0; p < 3; p++) {} return p; }",
+        "function f(p, o) { if (o) { var { p } = o; } return p; }",
+        "function f(p, m) { for (var [p] of m) {} return p; }",
+        "function f(p) { const g = () => p; if (g()) { var p = 2; } return g(); }",
+    ] {
+        let module = lower(source);
+        let f = function_body(&module, "f");
+        assert_eq!(let_ids(&f.body, "p").len(), 0, "{source}: {:#?}", f.body);
+        let cells = entry_cells(&module, "f");
+        assert!(!cells.contains(&f.params[0].id), "{source}: {cells:?}");
+        let text = format!("{:?}", f.body);
+        assert!(
+            text.contains(&format!("LocalSet({}", f.params[0].id)),
+            "{source}: {text}"
+        );
+    }
+}
+
+/// A closure's write to its function's binding declares nothing in the
+/// closure, though the module has a pending `var` of the same name.
+#[test]
+fn a_write_to_an_outer_function_binding_does_not_redeclare_it() {
+    let module =
+        lower("function f() { let y = 1; const g = () => { y = 9; }; g(); return y; } var y = 2;");
+    let body = format!("{:?}", function_body(&module, "f").body);
+    assert_eq!(body.matches("name: \"y\"").count(), 1, "{body}");
 }
 
 /// The ids `PreallocateBoxes` gives a cell at the entry of function `name`.

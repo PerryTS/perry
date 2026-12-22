@@ -56,6 +56,11 @@ impl WriteCensus {
         id >= self.limit || self.writes.contains_key(&id)
     }
 
+    /// True when the census shows at most one write of `id` in the module.
+    pub(crate) fn written_at_most_once(&self, id: LocalId) -> bool {
+        id < self.limit && self.writes.get(&id).is_none_or(|n| *n <= 1)
+    }
+
     /// An argument that may be substituted for its parameter: nothing the
     /// callee's body or a later argument does can change what it reads. A
     /// literal, or a read of a local that nothing in the module writes. A

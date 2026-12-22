@@ -19,7 +19,7 @@
 //!
 //! This pass runs after the inliner. For each statement list it:
 //!
-//! 1. removes `if (x === undefined) x = …` guards whose binding was
+//! 1. removes `if (x === undefined) x = …` guards whose binding was already
 //!    initialized with a literal that is never `undefined` and is written
 //!    nowhere else — the inliner's default-parameter expansion after a
 //!    supplied argument;
@@ -166,7 +166,7 @@ fn process_stmts(stmts: &mut Vec<Stmt>, census: &Census, next_local_id: &mut Loc
         for_each_expr_in_stmt_mut(s, &mut |e| process_closure_bodies(e, census, next_local_id));
     }
 
-    remove_dead_default_guards(stmts);
+    remove_dead_default_guards(stmts, &census.writes);
 
     let mut i = 0;
     while i < stmts.len() {
@@ -489,41 +489,56 @@ fn rewrite_calls(
     });
 }
 
-/// Drop `if (x === undefined) x = …;` when `x` was declared in this list with
-/// a literal initializer that is never `undefined` and is not written anywhere
-/// else in the list (including the guard's own nested lists).
-fn remove_dead_default_guards(stmts: &mut Vec<Stmt>) {
-    let mut literal_inits: Vec<LocalId> = Vec::new();
-    for s in stmts.iter() {
-        if let Stmt::Let {
+/// Drop `if (x === undefined) x = …;` when an earlier statement of this list
+/// declares `x` with a literal initializer that is never `undefined`, and
+/// nothing else writes it: no assignment anywhere in the module, and no second
+/// declaration in the list. A `var` has one binding whatever number of
+/// declarators name it, so a parameter's default guard may come before a
+/// literal `var` declarator of the same name.
+fn remove_dead_default_guards(stmts: &mut Vec<Stmt>, census: &WriteCensus) {
+    let literal_let = |s: &Stmt| match s {
+        Stmt::Let {
             id,
             init: Some(init),
             ..
-        } = s
-        {
-            if init_is_never_undefined(init) {
-                literal_inits.push(*id);
-            }
-        }
-    }
-    if literal_inits.is_empty() {
+        } if init_is_never_undefined(init) => Some(*id),
+        _ => None,
+    };
+    if !stmts.iter().any(|s| literal_let(s).is_some()) {
         return;
     }
-    // Count writes per binding across the whole list.
+    // Count assignments and declarations per binding across the whole list.
     let mut writes: HashMap<LocalId, usize> = HashMap::new();
+    let mut lets: HashMap<LocalId, usize> = HashMap::new();
     for s in stmts.iter() {
         count_writes_in_stmt(s, &mut writes);
+        count_lets_in_stmt(s, &mut lets);
     }
-    let mut i = 0;
-    while i < stmts.len() {
-        let guarded = guarded_default_binding(&stmts[i]);
-        match guarded {
-            Some(id)
-                if literal_inits.contains(&id) && writes.get(&id).copied().unwrap_or(0) == 1 =>
-            {
-                stmts.remove(i);
-            }
-            _ => i += 1,
+    let mut initialized: Vec<LocalId> = Vec::new();
+    stmts.retain(|s| {
+        initialized.extend(literal_let(s));
+        !guarded_default_binding(s).is_some_and(|id| {
+            initialized.contains(&id)
+                && writes.get(&id) == Some(&1)
+                && lets.get(&id) == Some(&1)
+                && census.written_at_most_once(id)
+        })
+    });
+}
+
+fn count_lets_in_stmt(stmt: &Stmt, lets: &mut HashMap<LocalId, usize>) {
+    if let Stmt::Let { id, .. } = stmt {
+        *lets.entry(*id).or_default() += 1;
+    }
+    if let Stmt::For {
+        init: Some(init), ..
+    } = stmt
+    {
+        count_lets_in_stmt(init, lets);
+    }
+    for inner in nested_stmt_lists_ref(stmt) {
+        for s in inner {
+            count_lets_in_stmt(s, lets);
         }
     }
 }
@@ -1206,6 +1221,35 @@ mod tests {
         let mut next = 100;
         reduce(&mut stmts, &mut next);
         assert_eq!(format!("{stmts:?}"), format!("{before:?}"));
+    }
+
+    /// `function f(n = 7) { …; var n = 3; }`: the declarator comes after the
+    /// guard, so the parameter may still be `undefined` there.
+    #[test]
+    fn a_guard_before_the_literal_declarator_stays() {
+        let declarator = |init| Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: F,
+            name: "n".into(),
+            ty: Type::Any,
+            mutable: true,
+            init: Some(init),
+        };
+        let lists = [
+            vec![guard(F, Expr::Integer(7)), declarator(Expr::Integer(3))],
+            vec![
+                declarator(Expr::Integer(3)),
+                declarator(Expr::Undefined),
+                guard(F, Expr::Integer(7)),
+            ],
+        ];
+        for mut stmts in lists {
+            let before = stmts.clone();
+            let mut next = 100;
+            reduce(&mut stmts, &mut next);
+            assert_eq!(format!("{stmts:?}"), format!("{before:?}"));
+        }
     }
 
     #[test]

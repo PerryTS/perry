@@ -587,6 +587,45 @@ pub(crate) fn lower_array_pattern_binding_guarded(
     )
 }
 
+/// The binding a leaf `name` of a declaration pattern writes. Every leaf form
+/// (`name`, `key: name`, the shorthand `{ name }` and `{ name = default }`)
+/// resolves here, so all of them name the same binding.
+fn pattern_leaf_binding(
+    ctx: &mut LoweringContext,
+    name: &str,
+    span: swc_common::Span,
+    ty: &Type,
+    is_var_decl: bool,
+) -> LocalId {
+    // A closure earlier in the scope captured this declaration's box
+    // (`pre_register_forward_captured_lets`): the leaf writes that box.
+    if let Some(id) = ctx.take_forward_decl(span.lo.0) {
+        if let Some((_, _, existing)) = ctx.locals.iter_mut().rev().find(|(_, lid, _)| *lid == id) {
+            *existing = ty.clone();
+        }
+        return id;
+    }
+    // The module's forward-declaration pass made the slot, and a function body
+    // lowered before this declaration already refers to it.
+    if ctx.scope_depth == 0
+        && ctx.inside_block_scope == 0
+        && ctx.pre_registered_module_vars.remove(name)
+    {
+        ctx.pre_registered_module_var_decls.remove(name);
+        let id = ctx.lookup_local(name).unwrap();
+        if let Some(existing) = ctx.locals.lookup_type_mut(name) {
+            *existing = ty.clone();
+        }
+        return id;
+    }
+    if is_var_decl {
+        ctx.var_declarator_target(name, ty.clone())
+    } else {
+        // A lexical leaf shadows an outer `var` of the name, never aliases it.
+        ctx.define_local(name.to_string(), ty.clone())
+    }
+}
+
 pub(crate) fn lower_pattern_binding_into(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
@@ -617,66 +656,7 @@ pub(crate) fn lower_pattern_binding_into(
                 .as_ref()
                 .map(|ann| extract_ts_type(&ann.type_ann))
                 .unwrap_or(Type::Any);
-            // Reuse a forward-pre-registered (boxed) local when an earlier
-            // closure captured this destructured binding before its declaration
-            // (the function-body Phase 1.6 pass, span-keyed). Without this the
-            // closure's box and this binding's slot diverge.
-            let id = match ctx.take_forward_decl(ident.id.span.lo.0) {
-                Some(pre_id) => {
-                    if let Some((_, _, ety)) = ctx
-                        .locals
-                        .iter_mut()
-                        .rev()
-                        .find(|(_, lid, _)| *lid == pre_id)
-                    {
-                        *ety = ty.clone();
-                    }
-                    pre_id
-                }
-                None if ctx.scope_depth == 0
-                    && ctx.inside_block_scope == 0
-                    && ctx.pre_registered_module_vars.remove(&name) =>
-                {
-                    // #5358: reuse the slot pre-registered by the module-level
-                    // forward-declaration pass for a destructured leaf
-                    // (`const { src, t } = require(...)` at the bottom of a
-                    // file). An earlier class/function body already resolved
-                    // `src`/`t` to this id; allocating a fresh one here would
-                    // strand that reference on an undefined slot.
-                    ctx.pre_registered_module_var_decls.remove(&name);
-                    let id = ctx.lookup_local(&name).unwrap();
-                    if let Some(existing_ty) = ctx.locals.lookup_type_mut(&name) {
-                        *existing_ty = ty.clone();
-                    }
-                    id
-                }
-                None if is_var_decl => {
-                    // Reuse a pre-hoisted (boxed) FUNCTION-scoped `var` slot
-                    // for a destructured leaf. The esbuild semver shape
-                    //   const consumer = ((nCO, nSq) => {
-                    //     class _T8 { parse() { … QSq[dSq.COMPARATOR] … } }
-                    //     nSq.exports = _T8;
-                    //     var { safeRe: QSq, t: dSq } = bV6();   // ← declared AFTER
-                    //   });
-                    // hoists `dSq`/`QSq` (predefined + boxed at function entry by
-                    // `predefine_var_bindings_in_function_body` /
-                    // `pre_register_forward_captured_lets`). The class method
-                    // captures the boxed slot. Without reusing that id here the
-                    // destructuring leaf allocated a FRESH local, so the `=bV6()`
-                    // assignment landed in a different slot than the box the
-                    // method captured — the method then read the never-written
-                    // box (undefined) and threw `Cannot read properties of
-                    // undefined`. Mirror the `Pat::Ident` var-decl reuse in
-                    // `destructuring/var_decl.rs`: only a `var`-hoisted binding of
-                    // this exact name qualifies, so a shadowing `let`/`const` or
-                    // catch param (never in `var_hoisted_ids`) still gets a fresh
-                    // binding.
-                    ctx.var_declarator_target(&name, ty.clone())
-                }
-                // `let`/`const` destructuring leaf: always a fresh lexical
-                // binding so it shadows (never aliases) an outer hoisted `var`.
-                None => ctx.define_local(name.clone(), ty.clone()),
-            };
+            let id = pattern_leaf_binding(ctx, &name, ident.id.span, &ty, is_var_decl);
             ctx.record_local_source_span(id, ident.id.span);
             if !mutable {
                 ctx.mark_local_immutable(id);
@@ -918,47 +898,8 @@ pub(crate) fn lower_pattern_binding_into(
                             .as_ref()
                             .map(|ann| extract_ts_type(&ann.type_ann))
                             .unwrap_or(Type::Any);
-                        // Reuse a forward-pre-registered (boxed) local when an
-                        // earlier closure forward-captured this `{ key }`
-                        // shorthand binding (Phase 1.6, span-keyed) — e.g. the
-                        // Next.js tracer's `_export(exports, { SpanKind: () =>
-                        // SpanKind })` getter referencing the later `const {
-                        // SpanKind } = api`.
-                        let id = match ctx.take_forward_decl(assign.key.span.lo.0) {
-                            Some(pre_id) => {
-                                if let Some((_, _, ety)) = ctx
-                                    .locals
-                                    .iter_mut()
-                                    .rev()
-                                    .find(|(_, lid, _)| *lid == pre_id)
-                                {
-                                    *ety = ty.clone();
-                                }
-                                pre_id
-                            }
-                            None if ctx.scope_depth == 0
-                                && ctx.inside_block_scope == 0
-                                && ctx.pre_registered_module_vars.remove(&name) =>
-                            {
-                                // #5358: reuse the module-level slot pre-
-                                // registered for a `{ key }` shorthand leaf of a
-                                // bottom-of-file destructuring require (`const {
-                                // src, t } = require('./re.js')` — the canonical
-                                // cyclic-dep CJS shape used by semver's
-                                // classes/comparator.js). An earlier class/
-                                // function body already resolved `src`/`t` to
-                                // this id; allocating a fresh one here would
-                                // strand that read on an undefined slot and the
-                                // destructure's write would land elsewhere.
-                                ctx.pre_registered_module_var_decls.remove(&name);
-                                let id = ctx.lookup_local(&name).unwrap();
-                                if let Some(existing_ty) = ctx.locals.lookup_type_mut(&name) {
-                                    *existing_ty = ty.clone();
-                                }
-                                id
-                            }
-                            None => ctx.define_local(name.clone(), ty.clone()),
-                        };
+                        let id =
+                            pattern_leaf_binding(ctx, &name, assign.key.span, &ty, is_var_decl);
                         ctx.record_local_source_span(id, assign.key.span);
 
                         let init_value = if let Some(default_expr) = &assign.value {

@@ -473,10 +473,15 @@ fn push_unique_name(names: &mut Vec<String>, name: String) {
     }
 }
 
+/// A name in `pre_registered_module_var_decls` is the module's pending `var`
+/// only where the name resolves to it: an inner function's or block's binding
+/// of the same name is another one, and must not be declared a second time.
 fn should_predeclare_implicit_assignment_name(ctx: &LoweringContext, name: &str) -> bool {
     ctx.lookup_class(name).is_none()
         && ctx.lookup_func(name).is_none()
-        && (ctx.lookup_local(name).is_none() || ctx.pre_registered_module_var_decls.contains(name))
+        && ctx.lookup_local(name).is_none_or(|id| {
+            ctx.pre_registered_module_var_decls.contains(name) && ctx.module_level_ids.contains(&id)
+        })
 }
 
 /// A destructuring leaf follows the bare-identifier rule below: only a

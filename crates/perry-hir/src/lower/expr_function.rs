@@ -454,7 +454,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
     // TAG_UNDEFINED, and the body never sees the default. Mirror the
     // identical desugar on `lower_fn_decl` / constructor / class method
     // bodies (lower_decl.rs:406 / :2156 / :2465).
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);
@@ -1458,7 +1458,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     }
 
     // Refs #486: same default-param desugar as lower_arrow above.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     // Record the param-prologue length for generator function expressions
     // (`async function*([x] = d){}`) so the generator transform runs param
     // binding synchronously at call time (spec FunctionDeclarationInstantiation

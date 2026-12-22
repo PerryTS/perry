@@ -376,6 +376,9 @@ fn emit_for_of_pattern_protocol(
                 var_ids.len()
             )
         })?;
+    // The leaves of a `var` head are the function's bindings, which any other
+    // statement may write.
+    let mutable = ids.iter().any(|(_, id)| ctx.var_hoisted_ids.contains(id));
     for (lo, (_, id)) in spans.iter().zip(ids) {
         ctx.lexical_forward_decls.insert(*lo, *id);
     }
@@ -385,7 +388,7 @@ fn emit_for_of_pattern_protocol(
             let plan =
                 crate::destructuring::plan_for_unproven_source(ctx, source, out, arr_pat.span.lo.0);
             crate::destructuring::lower_array_pattern_binding_guarded(
-                ctx, arr_pat, plan, false, false, out,
+                ctx, arr_pat, plan, mutable, false, out,
             )
         }
         _ => crate::destructuring::lower_pattern_binding_into(
@@ -393,7 +396,7 @@ fn emit_for_of_pattern_protocol(
             pat,
             source,
             source_name,
-            false,
+            mutable,
             false,
             out,
         ),
