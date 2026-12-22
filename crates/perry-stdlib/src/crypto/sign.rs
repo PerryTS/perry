@@ -62,15 +62,15 @@ pub unsafe extern "C" fn js_crypto_hmac_sha256_bytes(
 /// suites and many real packages.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_sign_rsa_sha256(
-    alg_ptr: i64,
+    algorithm: f64,
     data_ptr: i64,
     key_val: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    sign_one_shot(alg_ptr, data_ptr, key_val).unwrap_or_else(|refusal| refusal.throw())
+    sign_one_shot(algorithm, data_ptr, key_val).unwrap_or_else(|refusal| refusal.throw())
 }
 
-/// The digest names OpenSSL resolves, in lower case: node's `getHashes()` and the
-/// legacy ones it does not list. Perry implements only some of them.
+/// The digest names OpenSSL resolves, in lower case: node's `getHashes()`, the
+/// legacy ones it does not list and their OIDs. Perry implements only some.
 const OPENSSL_DIGEST_NAMES: &str = "\
     rsa-md5 rsa-ripemd160 rsa-sha1 rsa-sha1-2 rsa-sha224 rsa-sha256 rsa-sha3-224 rsa-sha3-256 \
     rsa-sha3-384 rsa-sha3-512 rsa-sha384 rsa-sha512 rsa-sha512/224 rsa-sha512/256 rsa-sm3 \
@@ -85,7 +85,27 @@ const OPENSSL_DIGEST_NAMES: &str = "\
     sha3-384 sha3-512 sha384 sha384withrsaencryption sha512 sha512-224 \
     sha512-224withrsaencryption sha512-256 sha512-256withrsaencryption sha512withrsaencryption \
     shake-128 shake-256 shake128 shake256 sm3 sm3withrsaencryption ssl3-md5 ssl3-sha1 md4 mdc2 \
-    whirlpool dss1";
+    whirlpool dss1 \
+    2.16.840.1.101.3.4.2.1 2.16.840.1.101.3.4.2.2 2.16.840.1.101.3.4.2.3 2.16.840.1.101.3.4.2.4 \
+    2.16.840.1.101.3.4.2.5 2.16.840.1.101.3.4.2.6 2.16.840.1.101.3.4.2.7 2.16.840.1.101.3.4.2.8 \
+    2.16.840.1.101.3.4.2.9 2.16.840.1.101.3.4.2.10 2.16.840.1.101.3.4.2.11 \
+    2.16.840.1.101.3.4.2.12 2.16.840.1.101.3.4.3.13 2.16.840.1.101.3.4.3.14 \
+    2.16.840.1.101.3.4.3.15 2.16.840.1.101.3.4.3.16 1.2.840.113549.1.1.5 1.2.840.113549.1.1.11 \
+    1.2.840.113549.1.1.12 1.2.840.113549.1.1.13 1.2.840.113549.1.1.14 1.2.840.113549.1.1.15 \
+    1.2.840.113549.1.1.16 1.2.840.113549.2.4 1.2.840.113549.2.5 1.3.14.3.2.26 1.3.36.3.2.1 \
+    1.3.36.3.3.1.2 1.2.156.10197.1.401 1.2.156.10197.1.504 1.3.6.1.4.1.1722.12.2.1.16 \
+    1.3.6.1.4.1.1722.12.2.2.8 1.0.10118.3.0.55 2.5.8.3.101";
+
+/// The `algorithm` of a one-shot `sign` / `verify`: `None` for `null` and
+/// `undefined`; any other value that is not a string throws, as in node.
+unsafe fn one_shot_algorithm(algorithm: f64) -> Option<Vec<u8>> {
+    let value = JSValue::from_bits(algorithm.to_bits());
+    if value.is_undefined() || value.is_null() {
+        return None;
+    }
+    perry_runtime::validators::validate_string(algorithm, "algorithm");
+    js_string_bytes(algorithm.to_bits())
+}
 
 /// node's refusal of a digest named with an Ed25519 key, which signs the
 /// message itself: a digest OpenSSL knows fails as `invalid digest`, any other
@@ -97,14 +117,12 @@ struct DigestRefusal {
 }
 
 impl DigestRefusal {
-    /// `None` when no algorithm was given: `alg_ptr` is the unboxed `null` or
-    /// `undefined`, never a string.
-    unsafe fn for_ed25519(alg_ptr: i64) -> Option<Self> {
-        if (alg_ptr as usize) < 0x1000 {
-            return None;
-        }
-        let name = bytes_from_ptr(alg_ptr);
-        let lower = name.to_ascii_lowercase();
+    /// `None` when no algorithm was given. OpenSSL reads a name up to its
+    /// first NUL.
+    fn for_ed25519(algorithm: Option<&[u8]>) -> Option<Self> {
+        let name = algorithm?;
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let lower = name[..end].to_ascii_lowercase();
         let known = OPENSSL_DIGEST_NAMES
             .split(' ')
             .any(|known| known.as_bytes() == lower);
@@ -118,7 +136,7 @@ impl DigestRefusal {
             Self {
                 type_error: true,
                 code: "ERR_CRYPTO_INVALID_DIGEST",
-                message: format!("Invalid digest: {}", String::from_utf8_lossy(&name)),
+                message: format!("Invalid digest: {}", String::from_utf8_lossy(name)),
             }
         })
     }
@@ -148,10 +166,11 @@ impl DigestRefusal {
 }
 
 unsafe fn sign_one_shot(
-    alg_ptr: i64,
+    algorithm: f64,
     data_ptr: i64,
     key_val: f64,
 ) -> Result<*mut perry_runtime::buffer::BufferHeader, DigestRefusal> {
+    let alg = one_shot_algorithm(algorithm);
     let data = bytes_from_ptr(data_ptr);
     let key_bits = key_val.to_bits();
     let pem = match crypto_key_input_to_private_pem(key_bits) {
@@ -160,7 +179,7 @@ unsafe fn sign_one_shot(
     };
     if let Some(signing_key) = parse_ed25519_private_surrogate(&pem) {
         use ed25519_dalek::Signer as _;
-        if let Some(refusal) = DigestRefusal::for_ed25519(alg_ptr) {
+        if let Some(refusal) = DigestRefusal::for_ed25519(alg.as_deref()) {
             return Err(refusal);
         }
         let signature = signing_key.sign(&data);
@@ -177,8 +196,7 @@ unsafe fn sign_one_shot(
         };
         return Ok(alloc_buffer_from_slice(&signature.unwrap_or_default()));
     }
-    let alg = bytes_from_ptr(alg_ptr);
-    let alg = match normalize_sign_algorithm(&alg) {
+    let alg = match normalize_sign_algorithm(&alg.unwrap_or_default()) {
         Some(alg) => alg,
         None => return Ok(alloc_buffer_from_slice(&[])),
     };
@@ -222,13 +240,13 @@ unsafe fn ml_dsa_context(key_bits: u64) -> Vec<u8> {
 /// call runs before the callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_sign_async(
-    alg_ptr: i64,
+    algorithm: f64,
     data_ptr: i64,
     key_val: f64,
     callback_bits: f64,
 ) -> f64 {
     let undefined = f64::from_bits(JSValue::undefined().bits());
-    let (err, value) = match sign_one_shot(alg_ptr, data_ptr, key_val) {
+    let (err, value) = match sign_one_shot(algorithm, data_ptr, key_val) {
         Ok(buf) if buf.is_null() => (f64::from_bits(JSValue::null().bits()), undefined),
         Ok(buf) => (
             f64::from_bits(JSValue::null().bits()),
@@ -243,20 +261,21 @@ pub unsafe extern "C" fn js_crypto_sign_async(
 /// crypto.verify("RSA-SHA256", data, publicOrPrivateKeyPem, signature) -> boolean.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_verify_rsa_sha256(
-    alg_ptr: i64,
+    algorithm: f64,
     data_ptr: i64,
     key_val: f64,
     sig_ptr: i64,
 ) -> f64 {
-    verify_one_shot(alg_ptr, data_ptr, key_val, sig_ptr).unwrap_or_else(|refusal| refusal.throw())
+    verify_one_shot(algorithm, data_ptr, key_val, sig_ptr).unwrap_or_else(|refusal| refusal.throw())
 }
 
 unsafe fn verify_one_shot(
-    alg_ptr: i64,
+    algorithm: f64,
     data_ptr: i64,
     key_val: f64,
     sig_ptr: i64,
 ) -> Result<f64, DigestRefusal> {
+    let alg = one_shot_algorithm(algorithm);
     let data = bytes_from_ptr(data_ptr);
     let key_bits = key_val.to_bits();
     let sig_bytes = bytes_from_ptr(sig_ptr);
@@ -266,7 +285,7 @@ unsafe fn verify_one_shot(
     };
     if let Some(verifying_key) = parse_ed25519_public_surrogate(&pem) {
         use ed25519_dalek::Verifier as _;
-        if let Some(refusal) = DigestRefusal::for_ed25519(alg_ptr) {
+        if let Some(refusal) = DigestRefusal::for_ed25519(alg.as_deref()) {
             return Err(refusal);
         }
         let signature = match ed25519_dalek::Signature::try_from(sig_bytes.as_slice()) {
@@ -282,8 +301,7 @@ unsafe fn verify_one_shot(
                 && pq_verify(algorithm, &public_der, &data, &context, &sig_bytes),
         ));
     }
-    let alg = bytes_from_ptr(alg_ptr);
-    let alg = match normalize_sign_algorithm(&alg) {
+    let alg = match normalize_sign_algorithm(&alg.unwrap_or_default()) {
         Some(alg) => alg,
         None => return Ok(js_bool(false)),
     };
@@ -324,13 +342,13 @@ unsafe fn verify_one_shot(
 /// delivered on a later turn like `crypto.sign`'s.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_verify_async(
-    alg_ptr: i64,
+    algorithm: f64,
     data_ptr: i64,
     key_val: f64,
     sig_ptr: i64,
     callback_bits: f64,
 ) -> f64 {
-    let (err, ok) = match verify_one_shot(alg_ptr, data_ptr, key_val, sig_ptr) {
+    let (err, ok) = match verify_one_shot(algorithm, data_ptr, key_val, sig_ptr) {
         Ok(ok) => (f64::from_bits(JSValue::null().bits()), ok),
         Err(refusal) => (
             refusal.callback_error(),
