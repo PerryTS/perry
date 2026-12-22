@@ -456,13 +456,11 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     if !matches!(pat, ast::Pat::Ident(_)) {
                         let mut leaves = Vec::new();
                         collect_for_of_pattern_leaves(ctx, pat, &mut leaves);
-                        let mut idx = 0usize;
-                        emit_for_of_pattern_binding(
+                        crate::lower::emit_catch_pattern_binding(
                             ctx,
                             pat,
                             Expr::LocalGet(param_id),
                             &leaves,
-                            &mut idx,
                             &mut binding_stmts,
                         )?;
                     }

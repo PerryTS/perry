@@ -154,6 +154,7 @@ impl LoweringContext {
             lowering_call_callee: false,
             unresolved_ident_as_global: false,
             global_intrinsic_new_once: false,
+            used_assignment_source: None,
             with_env_stack: Vec::new(),
             dynamic_eval_scopes: Vec::new(),
             lowering_arrow_body: false,

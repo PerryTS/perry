@@ -130,7 +130,7 @@ fn lower_constructor_in_scope(
                     &p.pat
                 };
                 if is_destructuring_pattern(inner_pat) {
-                    destructuring_params.push((param_id, inner_pat.clone()));
+                    destructuring_params.push((param_id, p.pat.clone()));
                 }
             }
             ast::ParamOrTsParamProp::TsParamProp(ts_prop) => {
@@ -592,7 +592,7 @@ fn lower_class_method_in_scope(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // #677: synthesize `arguments` if the method body — or any parameter
@@ -1023,7 +1023,7 @@ fn lower_setter_method_in_scope(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
 

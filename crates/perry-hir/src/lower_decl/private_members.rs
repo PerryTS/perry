@@ -136,7 +136,7 @@ fn lower_private_method_in_scope(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
@@ -363,7 +363,7 @@ fn lower_private_setter_in_scope(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
 

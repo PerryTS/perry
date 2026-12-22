@@ -12,6 +12,7 @@
 //! - [`assignment_stmt`] — `[a, b] = expr;` lowered as a statement.
 //! - [`pattern_binding`] — recursive binding-pattern walker
 //!   (`let { a, b } = expr`).
+//! - [`source_text`] — what the TypeError of a nullish source calls it.
 //! - [`var_decl`] — full variable-declaration lowering, including the
 //!   destructuring case.
 
@@ -29,6 +30,7 @@ pub(crate) use array_fast::{plan_for_unproven_source, spread_free_array_literal}
 mod assignment_stmt;
 mod helpers;
 mod pattern_binding;
+mod source_text;
 pub(crate) mod var_decl;
 mod var_decl_sources;
 
@@ -40,6 +42,7 @@ pub(crate) use pattern_binding::{
     is_strictly_undefined, lower_array_pattern_binding_guarded, lower_pattern_binding,
     lower_pattern_binding_into,
 };
+pub(crate) use source_text::{AssignmentSource, PatternSource};
 pub(crate) use var_decl::for_init_decl_type;
 pub(crate) use var_decl::lower_var_decl_with_destructuring;
 pub(crate) use var_decl::native_instance_for_new;

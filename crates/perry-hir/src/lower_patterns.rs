@@ -420,6 +420,13 @@ pub(crate) fn generate_param_destructuring_stmts(
     pat: &ast::Pat,
     param_id: LocalId,
 ) -> Result<Vec<Stmt>> {
+    let (pat, source_name) = match pat {
+        ast::Pat::Assign(assign) => (
+            assign.left.as_ref(),
+            crate::destructuring::PatternSource::argument_or_default(),
+        ),
+        _ => (pat, crate::destructuring::PatternSource::argument()),
+    };
     match pat {
         ast::Pat::Array(_) | ast::Pat::Object(_) => {
             // Function parameters are mutable bindings (like `let`), so the
@@ -431,6 +438,7 @@ pub(crate) fn generate_param_destructuring_stmts(
                 ctx,
                 pat,
                 Expr::LocalGet(param_id),
+                &source_name,
                 true,
                 // Function params are lexical bindings, not `var` declarations.
                 false,
@@ -441,6 +449,7 @@ pub(crate) fn generate_param_destructuring_stmts(
                 ctx,
                 &rest.arg,
                 Expr::LocalGet(param_id),
+                &source_name,
                 true,
                 false,
             )

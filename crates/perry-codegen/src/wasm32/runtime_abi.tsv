@@ -3768,6 +3768,7 @@ js_request_subclass_init	f64	f64,f64,f64
 js_request_text	ptr	f64
 js_require_json_disk	f64	f64
 js_require_object_coercible	f64	f64
+js_require_object_coercible_at	f64	f64,ptr
 js_require_path_module	f64	f64
 js_require_resolve_node_modules	f64	f64,f64
 js_response_array_buffer	ptr	f64

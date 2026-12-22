@@ -271,10 +271,42 @@ pub(crate) fn emit_for_of_pattern_binding(
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
 ) -> Result<()> {
+    emit_named_pattern_binding(ctx, pat, source, ".for", var_ids, var_idx, out)
+}
+
+/// The same for a `catch` parameter.
+pub(crate) fn emit_catch_pattern_binding(
+    ctx: &mut LoweringContext,
+    pat: &ast::Pat,
+    source: Expr,
+    var_ids: &[(String, LocalId)],
+    out: &mut Vec<Stmt>,
+) -> Result<()> {
+    emit_named_pattern_binding(ctx, pat, source, ".catch", var_ids, &mut 0, out)
+}
+
+/// `source_name` is V8's name for the variable that holds the source.
+fn emit_named_pattern_binding(
+    ctx: &mut LoweringContext,
+    pat: &ast::Pat,
+    source: Expr,
+    source_name: &str,
+    var_ids: &[(String, LocalId)],
+    var_idx: &mut usize,
+    out: &mut Vec<Stmt>,
+) -> Result<()> {
     if matches!(pat, ast::Pat::Array(_) | ast::Pat::Object(_)) && for_of_pattern_protocol_on() {
-        return emit_for_of_pattern_protocol(ctx, pat, source, var_ids, var_idx, out);
+        let source_name = PatternSource::Named(source_name.to_string());
+        return emit_for_of_pattern_protocol(ctx, pat, source, &source_name, var_ids, var_idx, out);
     }
     emit_for_of_pattern_binding_indexed(ctx, pat, source, var_ids, var_idx, out)
+}
+
+/// What a `for (let { a } = o; ..)` declarator's pattern takes apart.
+pub(crate) fn for_init_source(decl: &ast::VarDeclarator) -> PatternSource {
+    decl.init
+        .as_deref()
+        .map_or(PatternSource::Unnamed, PatternSource::of)
 }
 
 /// `PERRY_FOR_OF_PATTERN_PROTOCOL=0` (also `off` / `false`) is main's for-of
@@ -328,6 +360,7 @@ fn emit_for_of_pattern_protocol(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     source: Expr,
+    source_name: &PatternSource,
     var_ids: &[(String, LocalId)],
     var_idx: &mut usize,
     out: &mut Vec<Stmt>,
@@ -355,7 +388,15 @@ fn emit_for_of_pattern_protocol(
                 ctx, arr_pat, plan, false, false, out,
             )
         }
-        _ => crate::destructuring::lower_pattern_binding_into(ctx, pat, source, false, false, out),
+        _ => crate::destructuring::lower_pattern_binding_into(
+            ctx,
+            pat,
+            source,
+            source_name,
+            false,
+            false,
+            out,
+        ),
     };
     // A leaf the binder did not reach (an error) must not leak its id into a
     // later declaration at the same span.
@@ -1531,7 +1572,12 @@ fn lower_stmt_inner(
                                             anyhow!("Destructuring requires an initializer")
                                         })?;
                                     let stmts = crate::destructuring::lower_pattern_binding(
-                                        ctx, &decl.name, init_expr, true, true,
+                                        ctx,
+                                        &decl.name,
+                                        init_expr,
+                                        &for_init_source(decl),
+                                        true,
+                                        true,
                                     )?;
                                     for stmt in &stmts {
                                         if let Stmt::Let { id, .. } = stmt {
@@ -1601,7 +1647,12 @@ fn lower_stmt_inner(
                                             anyhow!("Destructuring requires an initializer")
                                         })?;
                                     let stmts = crate::destructuring::lower_pattern_binding(
-                                        ctx, &decl.name, init_expr, true, false,
+                                        ctx,
+                                        &decl.name,
+                                        init_expr,
+                                        &for_init_source(decl),
+                                        true,
+                                        false,
                                     )?;
                                     for stmt in &stmts {
                                         crate::lower_decl::collect_let_decls_in_stmt(
@@ -1655,7 +1706,12 @@ fn lower_stmt_inner(
                                             anyhow!("Destructuring requires an initializer")
                                         })?;
                                     let stmts = crate::destructuring::lower_pattern_binding(
-                                        ctx, &decl.name, init_expr, true, false,
+                                        ctx,
+                                        &decl.name,
+                                        init_expr,
+                                        &for_init_source(decl),
+                                        true,
+                                        false,
                                     )?;
                                     module.init.extend(stmts);
                                     None
@@ -1746,13 +1802,11 @@ fn lower_stmt_inner(
                     if !matches!(pat, ast::Pat::Ident(_)) {
                         let mut leaves = Vec::new();
                         collect_for_of_pattern_leaves(ctx, pat, &mut leaves);
-                        let mut idx = 0usize;
-                        emit_for_of_pattern_binding(
+                        emit_catch_pattern_binding(
                             ctx,
                             pat,
                             Expr::LocalGet(param_id),
                             &leaves,
-                            &mut idx,
                             &mut binding_stmts,
                         )?;
                     }

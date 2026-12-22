@@ -124,7 +124,7 @@ pub(super) fn lower_nested_fn_decl(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // #677: synthesize `arguments` for nested function decls whose body or a
