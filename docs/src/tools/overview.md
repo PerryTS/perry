@@ -2,8 +2,8 @@
 
 `perry/tools` marks class methods as tools an external agent can call with
 typed parameters: App Intents on Apple platforms and MCP on every platform.
-Only the manifests are implemented today; the Swift App Intent codegen, the
-runtime dispatch, and the `--mcp-server` mode are not yet available
+The manifests and the runtime dispatch table are implemented; the Swift App
+Intent codegen and the `--mcp-server` mode are not yet available
 ([#3888](https://github.com/PerryTS/perry/issues/3888)).
 
 ```typescript,no-test
@@ -36,6 +36,42 @@ only argument. `@tool` cannot set the keys the manifest generates (`id`,
 `class`, `method`, `parameters`, `result`). Tool parameters must be plain
 identifiers. A namespace import (`import * as tools from "perry/tools"`,
 `@tools.tool(...)`) works as well.
+
+## Calling a tool
+
+Each `@tool` method registers with the program's dispatch table when its
+class is defined, the moment a decorator would run. The class must be declared
+at module level; a `@tool` on a class inside a function fails the build. The
+tool's id is `<Class>.<method>`, as in the manifest.
+
+`dispatch(id, argsJson)` from `perry/tools` calls a tool with a JSON object of
+named arguments and returns a promise of its result:
+
+```typescript,no-test
+import { dispatch } from "perry/tools";
+
+const out = await dispatch("GitTools.runGit", '{"command":"status"}');
+```
+
+- An instance tool runs on a new instance, constructed with no arguments, for
+  every call; a static tool runs on its class.
+- Each parameter takes the argument of the same name; a missing one is
+  `undefined`. Values are not checked against the parameter types.
+- The promise rejects with the error the method throws or rejects with, an
+  `Error` for an unknown id or for arguments that are not a JSON object, and a
+  `SyntaxError` for malformed JSON.
+
+Hosts call the same table through C:
+
+```c
+char *perry_intent_dispatch(const char *id, const char *args_json);
+void perry_intent_free(char *json);
+```
+
+`perry_intent_dispatch` runs on the thread that runs the program, drives the
+event loop until an async result settles, and returns `{"result": <JSON>}` or
+`{"error": "<String(error)>"}`; a result JSON cannot represent (`undefined`)
+is `null`. Free the string with `perry_intent_free`.
 
 ## The manifest
 

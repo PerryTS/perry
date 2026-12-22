@@ -214,6 +214,7 @@ pub(crate) fn lower_tool_decl(
     };
     ctx.tools.push(ToolDecl {
         byte_offset,
+        is_static: method.is_static,
         class,
         method: name.to_string(),
         config,
@@ -221,6 +222,47 @@ pub(crate) fn lower_tool_decl(
         result,
     });
     Ok(())
+}
+
+/// The statements registering `tools` with the runtime dispatch table, run
+/// right after the module-level statement that defined their classes, as a
+/// decorator would run.
+pub(crate) fn tool_registrations(
+    tools: &[ToolDecl],
+    defined: &[crate::ir::Class],
+) -> Result<Vec<crate::ir::Stmt>> {
+    use crate::ir::{Expr, Stmt};
+    tools
+        .iter()
+        .map(|tool| {
+            if !defined.iter().any(|c| c.name == tool.class) {
+                bail!(
+                    "`@tool` on `{}.{}`: the class must be declared at module level",
+                    tool.class,
+                    tool.method
+                );
+            }
+            let params: Vec<&str> = tool.parameters.iter().map(|p| p.name.as_str()).collect();
+            Ok(Stmt::Expr(Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::ExternFuncRef {
+                    name: "js_perry_tool_register".to_string(),
+                    param_types: Vec::new(),
+                    return_type: Type::Any,
+                }),
+                args: vec![
+                    Expr::String(format!("{}.{}", tool.class, tool.method)),
+                    Expr::ClassRef(tool.class.clone()),
+                    Expr::String(tool.method.clone()),
+                    Expr::String(params.join(",")),
+                    Expr::Bool(tool.is_static),
+                ],
+                type_args: Vec::new(),
+                byte_offset: tool.byte_offset,
+                callee_text: None,
+            }))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -385,5 +427,44 @@ class C { @tool({}) run(a: string | null, b: string) {} }
         let params = &module.tools[0].parameters;
         assert_eq!((params[0].ty, params[0].nullable), ("string", true));
         assert_eq!((params[1].ty, params[1].nullable), ("string", false));
+    }
+
+    #[test]
+    fn each_tool_registers_right_after_its_class() {
+        let module = lower_src(
+            r#"
+import { tool } from "perry/tools";
+const before = 1;
+class C { @tool({}) run(a: string, b: number) {} @tool({}) static make() {} }
+const after = 2;
+"#,
+        );
+        let calls: Vec<String> = module
+            .init
+            .iter()
+            .filter_map(|stmt| match stmt {
+                crate::ir::Stmt::Expr(crate::ir::Expr::Call { callee, args, .. })
+                    if matches!(callee.as_ref(), crate::ir::Expr::ExternFuncRef { name, .. }
+                        if name == "js_perry_tool_register") =>
+                {
+                    Some(format!("{args:?}"))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                r#"[String("C.run"), ClassRef("C"), String("run"), String("a,b"), Bool(false)]"#,
+                r#"[String("C.make"), ClassRef("C"), String("make"), String(""), Bool(true)]"#,
+            ]
+        );
+        let err = lowering_error(
+            r#"
+import { tool } from "perry/tools";
+function f() { class C { @tool({}) run() {} } return C; }
+"#,
+        );
+        assert!(err.contains("must be declared at module level"), "{err}");
     }
 }

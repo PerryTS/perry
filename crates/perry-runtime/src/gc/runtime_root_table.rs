@@ -272,6 +272,7 @@ const S7A: &[MutableRootScannerEntry] = &[];
 const S7B: &[MutableRootScannerEntry] = &[
     entry!(crate::geisterhand_registry::scan_geisterhand_roots_mut),
     entry!(crate::ui_text_registry::scan_ui_text_registry_roots_mut),
+    entry!(crate::tools::scan_tool_roots_mut),
     // perry/tui hook + state slot pools — they store raw NaN-boxed
     // value bits but the GC has no other way to know which slots hold
     // heap pointers (arrays/objects/strings stashed via setState /
