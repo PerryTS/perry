@@ -1,5 +1,6 @@
-//! Every object `webcrypto` holds across an allocation, checked by moving the
-//! heap at each allocation it makes.
+//! What `webcrypto` holds across an allocation, checked by moving the heap at
+//! each string of `new_string` and each new CryptoKey. Its other allocations
+//! (objects, arrays, promises) do not collect here.
 use super::*;
 use std::cell::Cell;
 
@@ -43,7 +44,7 @@ fn with_moving_collections(check: impl FnOnce() + Send + 'static) {
     .unwrap();
 }
 
-/// Runs `call` with a collection after each allocation.
+/// Runs `call` with a collection at each call of [`collect_after`].
 fn armed<R>(call: impl FnOnce() -> R) -> R {
     ARMED.set(true);
     let result = call();
