@@ -107,7 +107,7 @@ pub(crate) use namespace_prototype::{
     native_module_namespace_prototype_bits,
 };
 use vtable_impls::vt_get_own_field;
-pub(crate) use vtable_impls::vt_own_keys_array;
+use vtable_impls::vt_own_keys_array;
 pub(crate) use web_locks::{worker_threads_locks_value, WebLocksState};
 
 crate::perry_thread_local! {
@@ -151,6 +151,9 @@ crate::perry_thread_local! {
     /// subsequent property reads instead of throwing read-only.
     static NATIVE_NAMESPACE_PROP_OVERRIDES: RefCell<HashMap<String, u64>> =
         RefCell::new(HashMap::new());
+    /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in creation order, the
+    /// order `Object.keys` lists a namespace's added properties in.
+    static NATIVE_NAMESPACE_OVERRIDE_ORDER: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// EventEmitter-compatible listeners for the two built-in global Agent
     /// objects. They live here (rather than in ext-http) because the namespace
     /// objects and their prototype methods are runtime-owned GC objects.
@@ -189,9 +192,18 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
             }
         });
     }
-    NATIVE_NAMESPACE_PROP_OVERRIDES.with(|m| {
-        m.borrow_mut().insert(key, value.to_bits());
-    });
+    let previous = NATIVE_NAMESPACE_PROP_OVERRIDES
+        .with(|m| m.borrow_mut().insert(key.clone(), value.to_bits()));
+    // A store after a delete creates the property again, as the newest key.
+    if matches!(previous, None | Some(DELETED)) {
+        NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| {
+            let mut order = order.borrow_mut();
+            if previous.is_some() {
+                order.retain(|k| *k != key);
+            }
+            order.push(key);
+        });
+    }
     // An override of a `console` member (`console.log = f` through a value,
     // or from interpreted code) replaces a member of the builtin namespace,
     // and no holder write funnel sees this table: report it as a write to
@@ -254,6 +266,46 @@ fn native_namespace_prop_override_bits(module: &str, prop: &str) -> Option<u64> 
             return None;
         }
         m.get(&[module, prop].join("\0")).copied()
+    })
+}
+
+/// Has the program stored `prop` on namespace `module` (and not deleted it)?
+pub(crate) fn native_namespace_prop_stored(module: &str, prop: &str) -> bool {
+    native_namespace_prop_override_bits(module, prop).is_some_and(|bits| bits != DELETED)
+}
+
+/// Is `prop` an enumerable own property of `obj`, the namespace of `module`?
+/// Does not allocate on the GC heap.
+pub(crate) unsafe fn native_namespace_own_enumerable(
+    obj: *const ObjectHeader,
+    module: &str,
+    prop: &str,
+) -> bool {
+    native_module_has_enumerable_key(module, prop)
+        || native_namespace_prop_stored(module, prop)
+            && super::get_property_attrs(obj as usize, prop).is_none_or(|a| a.enumerable())
+}
+
+/// Is `prop` an own property of namespace `module`: a member its tables
+/// describe, or one the program stored?
+pub(crate) fn native_namespace_has_own(module: &str, prop: &str) -> bool {
+    native_module_vtable().is_some_and(|vt| (vt.has_enumerable_key)(module, prop))
+        || native_namespace_prop_stored(module, prop)
+}
+
+/// The properties a program stored on namespace `module` that are not among
+/// its `members` and were not deleted, in creation order.
+pub(crate) fn native_namespace_added_props(module: &str, members: &[&[u8]]) -> Vec<String> {
+    let prefix = [module, ""].join("\0");
+    NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| {
+        order
+            .borrow()
+            .iter()
+            .filter_map(|key| key.strip_prefix(prefix.as_str()))
+            .filter(|prop| !members.contains(&prop.as_bytes()))
+            .filter(|prop| native_namespace_prop_override_bits(module, prop) != Some(DELETED))
+            .map(str::to_owned)
+            .collect()
     })
 }
 
@@ -411,6 +463,7 @@ pub(crate) fn forget_image_run_values() -> usize {
             m.clear();
         });
     }
+    NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| order.borrow_mut().clear());
     NATIVE_CALLABLE_EXPORTS.with(|m| {
         let mut m = m.borrow_mut();
         forgotten += m.len();
@@ -837,7 +890,7 @@ unsafe fn nm_bind_method_ops(obj_value: f64, name_ptr: *const u8, name_len: usiz
 unsafe fn nm_own_keys_array_opt(
     obj: *const super::ObjectHeader,
 ) -> Option<*mut crate::array::ArrayHeader> {
-    vt_own_keys_array(obj)
+    vtable_impls::own_keys_array(obj, false)
 }
 
 /// Make the native-module vtable reachable. Must be called by every code
@@ -1781,7 +1834,7 @@ pub(crate) unsafe fn get_module_name_from_namespace(namespace_obj: f64) -> Strin
 /// # Safety
 /// `src` must point to a live `ObjectHeader`.
 pub(crate) unsafe fn copy_native_module_exports(
-    mut src: *const ObjectHeader,
+    src: *const ObjectHeader,
     mut set: impl FnMut(*const crate::StringHeader, f64),
 ) -> bool {
     if (*src).class_id != NATIVE_MODULE_CLASS_ID {
@@ -1790,44 +1843,31 @@ pub(crate) unsafe fn copy_native_module_exports(
     let Some(module_name) = read_native_module_name(src) else {
         return false;
     };
-    let Some(keys) = native_module_enumerable_keys(&module_name) else {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let src_h = scope.root_raw_const_ptr(src);
+    let Some(keys) = vtable_impls::own_keys_array(src, false) else {
         return false;
     };
-    let include_permission = matches!(
-        module_name.as_str(),
-        "process" | "process.namespace" | "process.default"
-    ) && crate::process::process_permission_enabled();
-
-    for key_bytes in keys
-        .iter()
-        .copied()
-        .chain(include_permission.then_some(b"permission" as &[u8]))
-    {
-        if native_namespace_member_absent(
-            &module_name,
-            std::str::from_utf8(key_bytes).unwrap_or(""),
-        ) {
+    let keys_h = scope.root_raw_const_ptr(keys);
+    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    for i in 0..count {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let key = keys_h.with_const_ptr(|keys| crate::array::js_array_get(keys, i));
+        let key_h = scope.root_string_ptr(key.as_string_ptr());
+        // `set` can run a setter that deleted or hid this key since the listing.
+        let copied = key_h.with_const_ptr(|key| {
+            super::has_own_helpers::str_from_string_header(key).is_some_and(|name| {
+                src_h.with_const_ptr(|src| native_namespace_own_enumerable(src, &module_name, name))
+            })
+        });
+        if !copied {
             continue;
         }
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let src_h = scope.root_raw_const_ptr(src);
-        let key_ptr =
-            crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32);
-        let key_h = scope.root_string_ptr(key_ptr);
-        let value = js_object_get_field_by_name(
-            src_h.get_raw_const_ptr::<ObjectHeader>(),
-            key_h.get_raw_const_ptr::<crate::StringHeader>(),
-        );
+        let value = src_h.with_const_ptr(|src| {
+            key_h.with_const_ptr(|key| js_object_get_field_by_name(src, key))
+        });
         let value_h = scope.root_nanbox_f64(f64::from_bits(value.bits()));
-        set(
-            key_h.get_raw_const_ptr::<crate::StringHeader>(),
-            value_h.get_nanbox_f64(),
-        );
-        // The allocations above (key string, resolved-export closure, the `set`
-        // store) can trigger a minor GC that evacuates `src`. `src_h` tracked
-        // the move; write the refreshed pointer back before its scope drops so
-        // the next iteration re-roots the live location, not a stale one.
-        src = src_h.get_raw_const_ptr::<ObjectHeader>();
+        key_h.with_const_ptr(|key| set(key, value_h.get_nanbox_f64()));
     }
     true
 }

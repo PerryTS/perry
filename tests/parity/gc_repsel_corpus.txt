@@ -1037,5 +1037,8 @@ test_gap_gc_scalar_ctor_arg_rooting
 # the grown head while collections move it (R-APPEND-GROW).
 test_gap_gc_index_append_grow
 
-# --- #17148: %TypedArray%.of on a custom constructor holds its values and target
+# --- #17148: %TypedArray%.of on a custom constructor holds its values
 test_gap_gc_typed_array_of_custom_ctor
+
+# --- #17145: inspecting a native namespace runs its values' hooks and getters
+test_gap_gc_namespace_inspect_hook

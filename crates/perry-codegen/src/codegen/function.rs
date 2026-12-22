@@ -1460,6 +1460,8 @@ pub(super) fn compile_function(
         super::facts_number_locals::facts_number_cells(
             &cross_module.wpfacts,
             boxed_vars.iter().copied(),
+            &f.body,
+            &cross_module.defaulted_params,
             module_globals,
             &cross_module.scope_map,
         )

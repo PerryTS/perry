@@ -1357,6 +1357,8 @@ pub(super) fn compile_closure(
                 .iter()
                 .chain(closure_captures.keys())
                 .copied(),
+            body,
+            &cross_module.defaulted_params,
             module_globals,
             &cross_module.scope_map,
         )

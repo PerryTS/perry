@@ -39,7 +39,9 @@
 //!   closure nested in one declares, names or captures: those bodies reach
 //!   cells through resumable state (`resume_locals`) that does not know the
 //!   word. The set is computed over the whole module up front;
-//! - a compiler-private async control cell (its own i32/i1 cell kind).
+//! - a compiler-private async control cell (its own i32/i1 cell kind);
+//! - a defaulted parameter: its facts describe the value after the default,
+//!   and the word cannot hold the `undefined` the default is tested against.
 //!
 //! **Collector.** The word is in the 0x7FFE band: never traced, rewritten or
 //! remembered (`layout_pointer_bearing_bits`). It is seeded at the scope
@@ -86,6 +88,7 @@ pub(crate) fn admit(
     facts: &crate::codegen::ElisionFacts,
     generator_funcs: &HashSet<u32>,
     step_closures: &HashSet<u32>,
+    defaulted_params: &HashSet<u32>,
     private_controls: &dyn Fn(u32) -> bool,
 ) -> HashMap<u32, String> {
     if !enabled() || map.is_empty() {
@@ -99,6 +102,7 @@ pub(crate) fn admit(
         .filter(|id| {
             map.slot(*id).is_some_and(|s| !s.tdz)
                 && !facts.const_numbers.contains_key(id)
+                && !defaulted_params.contains(id)
                 && !private_controls(*id)
         })
         .collect();

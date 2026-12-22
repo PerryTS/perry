@@ -1949,7 +1949,19 @@ pub(crate) unsafe fn nm_get_own_descriptor(
     use super::NmMember;
     let module_name = read_native_module_name(obj)?;
     let key_name = key_name?;
-    let member = nm_member(&module_name, key_name)?;
+    let Some(member) = nm_member(&module_name, key_name) else {
+        if !super::native_module::native_namespace_prop_stored(&module_name, key_name) {
+            return None;
+        }
+        let attrs = super::get_property_attrs(obj as usize, key_name)
+            .unwrap_or(PropertyAttrs::new(true, true, true));
+        return Some(build_data_descriptor(
+            f64::from_bits(js_object_get_field_by_name(obj, key_str).bits()),
+            attrs.writable(),
+            attrs.enumerable(),
+            attrs.configurable(),
+        ));
+    };
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     Some(match member {
         NmMember::FsAccessor => {

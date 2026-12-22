@@ -279,3 +279,32 @@ fn a_lease_defers_reissue_of_a_collected_request_id() {
         assert!(pool.finish_retirement_reusable(identity));
     });
 }
+
+#[test]
+fn a_fired_once_listener_leaves_no_once_target() {
+    on_mutator(|| {
+        let req = request(true);
+        let res = response(req);
+        let scope = RuntimeHandleScope::new();
+        let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(noop_listener, 0), 0);
+        let listener = scope.root_nanbox_u64(perry_ffi::JsValue::from_object_ptr(listener).bits());
+        let event = perry_ffi::alloc_string("aborted");
+        let listener = (listener.get_nanbox_u64() & PTR_MASK) as i64;
+        unsafe { crate::js_http_once(res, event.as_raw(), listener) };
+        let wrapper = perry_ffi::with_handle::<IncomingMessageHandle, _, _>(res, |m| {
+            assert_eq!(m.read.once_targets.len(), 1);
+            m.listeners["aborted"][0]
+        })
+        .unwrap();
+        let this = client_incoming_read::this_value(res);
+        unsafe { perry_ffi::JsClosure::from_raw(wrapper as *const RawClosureHeader).call0(this) };
+        let left = perry_ffi::with_handle::<IncomingMessageHandle, _, _>(res, |m| {
+            (m.listeners["aborted"].len(), m.read.once_targets.len())
+        });
+        assert_eq!(
+            left,
+            Some((0, 0)),
+            "the fired wrapper and its target are gone"
+        );
+    });
+}

@@ -1,0 +1,1 @@
+A captured parameter with a numeric default (`function f(n = 42) { return () => n; }`) keeps its default when the call passes nothing or `undefined`; it read `undefined`, or `0` where every value was an int32. Async functions, methods, constructors and generators are covered too (part of #15254).

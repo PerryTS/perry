@@ -196,6 +196,42 @@ fn the_map_follows_the_group_statements() {
     assert_eq!(map.members(10), &[10, 12]);
 }
 
+/// R-INT-CELL: the int word cannot hold the `undefined` a parameter's default
+/// is tested against, so a defaulted parameter keeps its NaN-boxed slot.
+#[test]
+fn a_defaulted_parameter_is_no_int_cell() {
+    let param = |id, default| perry_hir::Param {
+        byte_offset: 0,
+        id,
+        name: format!("p{id}"),
+        ty: Type::Number,
+        default,
+        decorators: Vec::new(),
+        is_rest: false,
+        arguments_object: None,
+    };
+    let mut module = module_with(vec![
+        let_num(10, 0.0),
+        Stmt::Return(Some(mutating_closure(100, &[10, 1, 2])), 0),
+    ]);
+    module.functions[0].params = vec![param(1, None), param(2, Some(Expr::Integer(5)))];
+    group_scope_boxes(&mut module);
+    let boxed = crate::codegen::boxed_locals::collect_module_boxed_vars(&module);
+    let map = ScopeMap::build(&module, &boxed, &Default::default());
+    let mut facts = crate::codegen::ElisionFacts::default();
+    facts.int32_inputs.extend([1, 2, 10]);
+    let none = Default::default();
+    let admitted = |defaulted: &std::collections::HashSet<u32>| {
+        let cells =
+            super::int_cell::admit(&module, &map, &facts, &none, &none, defaulted, &|_| false);
+        let mut ids: Vec<u32> = cells.into_keys().collect();
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(admitted(&none), vec![1, 2, 10], "all three are candidates");
+    assert_eq!(admitted(&super::defaulted_params(&module)), vec![1, 10]);
+}
+
 /// `switch (2) { case 1: <case1>; case 2: return typeof v7 }` — the
 /// #4926 / #11771 shape: case 2 is in `v7`'s scope, but entering at case 2
 /// skips case 1's `let`, so the home never ran there.
