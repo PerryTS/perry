@@ -276,7 +276,7 @@ pub(crate) fn emit_site_key(ctx: &mut FnCtx<'_>, property: &str) -> (String, Str
 /// Pushes each call's (result, end label); every call block branches to
 /// `merge_l`.
 #[allow(clippy::too_many_arguments)]
-fn emit_function_value_call(
+pub(crate) fn emit_function_value_call(
     ctx: &mut FnCtx<'_>,
     value_bits: &str,
     recv_box: &str,

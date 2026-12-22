@@ -1275,6 +1275,7 @@ mod native_module_sync;
 
 mod class_expr_subclass_captures;
 mod nullish_over_optional_chain;
+mod optional_call_guard;
 mod subclass_ctor_inherited_method;
 mod ui_widget_add_child;
 

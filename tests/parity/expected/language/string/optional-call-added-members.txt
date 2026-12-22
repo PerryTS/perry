@@ -1,0 +1,77 @@
+gt string1 1
+1
+gtT string1 2
+2
+gtK string1 3
+3
+gtS string1 3
+4
+gtKS string1 3
+5
+gtL string1 4
+6
+gu undefined 4
+7
+guT undefined 4
+8
+guK undefined 4
+9
+nul undefined 4
+nulK undefined 4
+nulT undefined 4
+five THREW TypeError 5
+fiveK THREW TypeError 6
+fiveT THREW TypeError 7
+fiveS THREW TypeError 7
+add abc1 8
+addK abc1 9
+addT abc1 10
+addL abc1 11
+len THREW TypeError 12
+lenT THREW TypeError 13
+idx THREW TypeError 14
+idxmiss undefined 14
+del undefined 14
+delT undefined 14
+spread undefined 14
+spreadT undefined 14
+spreadK undefined 14
+chain undefined 14
+chain2 undefined 14
+chain3 undefined 14
+chain4 3 14
+up ABC 14
+upT ABC 14
+upL ABC 14
+upK ABC 14
+split a 14
+splitS b 14
+paren undefined 14
+nested undefined 14
+calls undefined 14
+callsT ABC 14
+hop true 14
+tpl undefined 14
+map undefined 14
+push undefined 14
+forEach undefined 14
+get undefined 14
+then undefined 14
+filter undefined 14
+join undefined 14
+map. undefined 14
+push. undefined 14
+forEach. undefined 14
+get. undefined 14
+filter. undefined 14
+join. undefined 14
+has. undefined 14
+reduce. undefined 14
+test. undefined 14
+sort. undefined 14
+call. undefined 14
+trimq true 14
+envmiss undefined 14
+mapT undefined 14
+pushT undefined 14
+mapQ undefined 14

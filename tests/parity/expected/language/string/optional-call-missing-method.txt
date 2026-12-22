@@ -1,0 +1,18 @@
+lit undefined 0
+typed undefined 0
+any undefined 0
+anyq undefined 0
+typedq undefined 0
+toJSON undefined 0
+then undefined 0
+symlit undefined 0
+symtyped undefined 0
+iter object 0
+upper ABC 0
+plain THREW s.nope is not a function 1
+key undefined 1
+keytyped undefined 1
+num undefined 1
+bool undefined 1
+big undefined 1
+sym undefined 1
