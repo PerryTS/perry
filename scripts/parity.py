@@ -282,20 +282,29 @@ def count_without_ps() -> tuple[int, str]:
     uid = os.getuid()
     count, source = 0, ""
     if sys.platform == "darwin":
-        lib = ctypes.CDLL("/usr/lib/libproc.dylib")
-        ruid_only = 5  # PROC_RUID_ONLY in <sys/proc_info.h>
-        # A null buffer asks for the size, which leaves room for new processes.
-        pids = ctypes.create_string_buffer(max(1, lib.proc_listpids(ruid_only, uid, None, 0)))
-        count = lib.proc_listpids(ruid_only, uid, pids, len(pids)) // ctypes.sizeof(ctypes.c_int)
         source = "libproc"
+        try:
+            lib = ctypes.CDLL("/usr/lib/libproc.dylib")
+        except OSError:
+            pass
+        else:
+            ruid_only = 5  # PROC_RUID_ONLY in <sys/proc_info.h>
+            # A null buffer asks for the size, which leaves room for new processes.
+            pids = ctypes.create_string_buffer(max(1, lib.proc_listpids(ruid_only, uid, None, 0)))
+            count = lib.proc_listpids(ruid_only, uid, pids, len(pids)) // ctypes.sizeof(ctypes.c_int)
     elif sys.platform.startswith("linux"):
         source = "/proc"
         for proc in Path("/proc").glob("[0-9]*"):
             try:
-                if proc.stat().st_uid == uid:
-                    count += len(os.listdir(proc / "task"))
+                status = (proc / "status").read_text(encoding="utf-8", errors="replace")
             except (FileNotFoundError, ProcessLookupError):
-                pass  # It exited during the walk.
+                continue  # It exited during the walk.
+            except PermissionError:
+                count = 0  # A partial count would set the cap below what already runs.
+                break
+            # The limit counts threads by real UID, the first of the four.
+            if int(re.search(r"^Uid:\s+(\d+)", status, re.M).group(1)) == uid:
+                count += int(re.search(r"^Threads:\s+(\d+)", status, re.M).group(1))
     if count > 0:
         return count, source
     return FALLBACK_PROCESS_COUNT, f"a fixed count of {FALLBACK_PROCESS_COUNT}"

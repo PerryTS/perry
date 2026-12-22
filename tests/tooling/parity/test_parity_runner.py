@@ -833,8 +833,8 @@ class CompileBudget(unittest.TestCase):
         self.assertEqual(parity.compile_budget('import net from "node:net";', auto=False), toolchain)
 
 
-@unittest.skipIf(os.name == "nt" or not Path("/bin/dash").exists(), "needs a POSIX host with dash")
 class ProcessBudget(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt" or not Path("/bin/dash").exists(), "needs a POSIX host with dash")
     def test_fork_cap_applies_when_sh_is_dash(self):
         # Ubuntu's /bin/sh is dash, whose ulimit has no -u.
         with tempfile.TemporaryDirectory() as td:
@@ -866,6 +866,8 @@ class ProcessBudget(unittest.TestCase):
                       FileNotFoundError(2, "No such file or directory", "ps")):
             prefix, notice = self.budget_without_ps(error)
             self.assertRegex(notice, r"\Aparity: cannot run ps \(.*\); the fork cap uses (libproc|/proc)\n\Z")
+            if os.getuid() == 0:
+                continue  # Linux exempts root from RLIMIT_NPROC, so nothing would stop the bomb.
             # A fork bomb whose children all stay alive; `run` reaps them.
             bomb = ("import os, time\nn = 0\ntry:\n"
                     "    for n in range(2000):\n"
@@ -874,9 +876,7 @@ class ProcessBudget(unittest.TestCase):
             with tempfile.TemporaryDirectory() as td:
                 out = Path(td) / "out"
                 parity.run([*prefix, sys.executable, "-c", bomb], 30, td, dict(os.environ), out)
-                # Root is exempt from RLIMIT_NPROC on Linux.
-                if os.getuid() != 0:
-                    self.assertRegex(out.read_text(encoding="utf-8"), r"\Astopped at \d+\n\Z")
+                self.assertRegex(out.read_text(encoding="utf-8"), r"\Astopped at \d+\n\Z")
 
     @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
     def test_without_any_count_the_cap_is_fixed(self):
@@ -884,6 +884,38 @@ class ProcessBudget(unittest.TestCase):
             prefix, notice = self.budget_without_ps(PermissionError(1, "Operation not permitted", "ps"),
                                                     jobs=4)
         self.assertIn(f"ulimit -u {parity.FALLBACK_PROCESS_COUNT + 200} ", prefix[2])
+        self.assertIn("a fixed count of", notice)
+
+    def budget_with_proc(self, *statuses):
+        """The budget and notice when /proc lists one process per status text."""
+        with tempfile.TemporaryDirectory() as td:
+            procs = [Path(td) / str(pid) for pid in range(len(statuses))]
+            for proc, status in zip(procs, statuses):
+                write(proc / "status", status)
+            with mock.patch.object(parity.sys, "platform", "linux"), \
+                    mock.patch.object(parity.Path, "glob", return_value=procs):
+                return self.budget_without_ps(FileNotFoundError(2, "No such file or directory", "ps"))
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_proc_counts_threads_by_real_uid(self):
+        uid, other = os.getuid(), os.getuid() + 1
+        prefix, notice = self.budget_with_proc(f"Uid:\t{uid}\t{other}\t{other}\t{other}\nThreads:\t3\n",
+                                               f"Uid:\t{other}\t{uid}\t{uid}\t{uid}\nThreads:\t5\n")
+        self.assertIn(f"ulimit -u {3 + 50} ", prefix[2])
+        self.assertIn("uses /proc", notice)
+
+    @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
+    def test_a_source_that_cannot_be_read_falls_back_to_the_fixed_cap(self):
+        fixed = f"ulimit -u {parity.FALLBACK_PROCESS_COUNT + 50} "
+        own = f"Uid:\t{os.getuid()}\t0\t0\t0\nThreads:\t3\n"
+        with mock.patch.object(parity.Path, "read_text", side_effect=[own, PermissionError(13, "denied")] * 2):
+            prefix, notice = self.budget_with_proc(own, own)
+        self.assertIn(fixed, prefix[2])
+        self.assertIn("a fixed count of", notice)
+        with mock.patch.object(parity.sys, "platform", "darwin"), \
+                mock.patch.object(parity.ctypes, "CDLL", side_effect=OSError("image not found")):
+            prefix, notice = self.budget_without_ps(PermissionError(1, "Operation not permitted", "ps"))
+        self.assertIn(fixed, prefix[2])
         self.assertIn("a fixed count of", notice)
 
     @unittest.skipIf(os.name == "nt", "no RLIMIT_NPROC on Windows")
