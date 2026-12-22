@@ -1282,6 +1282,20 @@ fn copy_block<'a>(ir: &'a str, prefix: &str) -> &'a str {
     &body[..body.find("\n\n").unwrap_or(body.len())]
 }
 
+/// The copy that starts at `label`, with the blocks converting a value to an
+/// int32 splits it into (x86-64; Apple arm64 converts in one instruction).
+fn with_conversions(ir: &str, label: &str) -> String {
+    let start = ir.find(&format!("\n{label}")).expect("the copy") + 1;
+    let mut lines = ir[start..].lines();
+    let first = lines.next().expect("its label");
+    let rest =
+        lines.take_while(|l| l.starts_with("toint32.") || l.is_empty() || l.starts_with(' '));
+    std::iter::once(first)
+        .chain(rest)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// R-SAB-VIEW: a declared receiver may be a view over a SharedArrayBuffer.
 /// The loop has a second copy for it: the same instructions with every lane
 /// `unordered`, while the copy for private storage keeps plain lanes.
@@ -1296,7 +1310,7 @@ fn shared_storage_runs_its_own_copy_with_unordered_lanes() {
     ] {
         let ir = ir(kind, rmw());
         let fast = copy_block(&ir, "indexed.owner.fast.");
-        let shared = copy_block(&ir, "indexed.owner.shared.");
+        let shared = with_conversions(&ir, "indexed.owner.shared.");
         assert!(!fast.contains("atomic"), "{kind}: plain copy:\n{fast}");
         assert!(fast.contains(&format!("load {ty}, ptr")), "{kind}:\n{fast}");
         for access in [
