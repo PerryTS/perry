@@ -662,6 +662,10 @@ pub struct Gen<'a> {
     /// predicate call narrows a local its own argument list wrote (rule
     /// ARG-WRITE, `narrow::holds_past_args`).
     pub arg_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=aliaswrite`): rule
+    /// ALIAS-GUARD carries a fact over from a copy other code can write
+    /// (`narrow::guard_aliases`).
+    pub alias_write_sabotage: bool,
     /// The loops and `switch`es (`jumps`) and `try` statements (`tries`)
     /// the walk is inside: where an unlabeled `break`/`continue` lands, and
     /// whether a `throw` or a `finally` stays inside a narrowing's code.
@@ -1209,6 +1213,7 @@ impl<'a> Gen<'a> {
             narrow_else_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
+            alias_write_sabotage: false,
             jumps: 0,
             total_switch: None,
             tries: 0,
