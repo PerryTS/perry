@@ -61,7 +61,7 @@ pub use module::{
 pub use source_text::SourceText;
 
 // ---- tool.rs ----
-pub use tool::{tool_json_type, tools_manifest, ToolDecl, ToolParam};
+pub use tool::{tool_json_type, tools_manifest, ToolDecl, ToolParam, TOOL_GENERATED_KEYS};
 
 // ---- widget.rs ----
 pub use widget::{

@@ -6,7 +6,7 @@ Only the manifest is implemented today; the Swift App Intent codegen, the
 runtime dispatch, and the `--mcp-server` mode are not yet available
 ([#3888](https://github.com/PerryTS/perry/issues/3888)).
 
-```typescript
+```typescript,no-test
 import { tool, param } from "perry/tools";
 
 class GitTools {
@@ -30,8 +30,12 @@ class GitTools {
 `@tool`, `@param` and `appIntent` (an alias of `tool`) are compile-time
 annotations: Perry reads them while compiling and they never run, so the
 class behaves as if they were absent. Their arguments must be object literals
-of literal values (strings, numbers, booleans, `null`, arrays, objects, and
-`+` concatenations of strings). Tool parameters must be plain identifiers.
+of literal values (strings, numbers including negative ones, booleans,
+`null`, arrays, objects, and `+` concatenations of strings), passed as the
+only argument. `@tool` cannot set the keys the manifest generates (`id`,
+`class`, `method`, `parameters`, `result`). Tool parameters must be plain
+identifiers. A namespace import (`import * as tools from "perry/tools"`,
+`@tools.tool(...)`) works as well.
 
 ## The manifest
 
@@ -62,7 +66,7 @@ of literal values (strings, numbers, booleans, `null`, arrays, objects, and
 }
 ```
 
-- Every field of the `@tool` literal is copied verbatim, so platform
+- Every other field of the `@tool` literal is copied verbatim, so platform
   overrides such as `apple` and `mcp` travel with the entry.
 - `type` comes from the TypeScript annotation: `string`, `number`,
   `integer`, `boolean`, `array`, `object`, `void`, or `any` for anything

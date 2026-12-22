@@ -8,6 +8,8 @@ use serde_json::{json, Map, Value};
 /// author wrote (`title`, `description`, `phrases`, `apple`, `mcp`, ...).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolDecl {
+    /// Source byte offset of the method: a method lowered twice is one tool.
+    pub byte_offset: u32,
     pub class: String,
     pub method: String,
     pub config: Map<String, Value>,
@@ -32,9 +34,8 @@ impl ToolDecl {
             .parameters
             .iter()
             .map(|p| {
-                let mut param = Map::new();
+                let mut param = p.config.clone();
                 param.insert("name".into(), p.name.clone().into());
-                param.extend(p.config.clone());
                 param.insert("type".into(), p.ty.into());
                 param.insert("required".into(), p.required.into());
                 Value::Object(param)
@@ -51,6 +52,9 @@ impl ToolDecl {
         Value::Object(entry)
     }
 }
+
+/// Keys the manifest generates for every tool; a `@tool` literal cannot set them.
+pub const TOOL_GENERATED_KEYS: [&str; 5] = ["id", "class", "method", "parameters", "result"];
 
 /// The `--emit-intents` manifest for every tool of a program.
 pub fn tools_manifest<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Value {
