@@ -12,7 +12,12 @@ function show(name: string, value?: any): void {
 }
 const list = (...items: any[]): any[] => items;
 class Pair {
-  constructor(public a: any, public b: any) {}
+  a: any;
+  b: any;
+  constructor(a: any, b: any) {
+    this.a = a;
+    this.b = b;
+  }
 }
 
 async function awaits(): Promise<void> {
