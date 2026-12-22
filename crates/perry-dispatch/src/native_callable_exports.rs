@@ -1253,6 +1253,7 @@ pub fn canonical_native_callable_property<'a>(
         ("querystring", "decode") => "parse",
         ("querystring", "encode") => "stringify",
         ("cluster", "setupMaster") => "setupPrimary",
+        ("util", "debug") => "debuglog",
         _ => property_name,
     }
 }
