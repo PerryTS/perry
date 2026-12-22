@@ -135,11 +135,19 @@ fn biguint_from_candidate_bytes(bytes: &[u8]) -> Option<RsaBigUint> {
     Some(RsaBigUint::from_bytes_be(bytes))
 }
 
+#[cfg(any(target_os = "wasi", test))]
 fn is_even_biguint(value: &RsaBigUint) -> bool {
     value.to_bytes_be().last().copied().unwrap_or(0) & 1 == 0
 }
 
 fn is_prime_biguint(n: &RsaBigUint) -> bool {
+    super::dh_math::is_prime(&n.to_bytes_be())
+}
+
+/// Miller-Rabin for the platform without OpenSSL. The bases are random: a
+/// composite can be built to pass any fixed ones.
+#[cfg(any(target_os = "wasi", test))]
+pub(super) fn is_probable_prime(n: &RsaBigUint) -> bool {
     let two = RsaBigUint::from(2u32);
     if n < &two {
         return false;
@@ -163,11 +171,11 @@ fn is_prime_biguint(n: &RsaBigUint) -> bool {
         rounds += 1;
     }
 
-    for a in [2u32, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37] {
-        let base = RsaBigUint::from(a);
-        if base >= n_minus_one {
-            continue;
-        }
+    let mut random = vec![0u8; n.to_bytes_be().len() + 8];
+    for _ in 0..64 {
+        rand::rng().fill_bytes(&mut random);
+        // From 2 to n - 2.
+        let base = RsaBigUint::from_bytes_be(&random) % (n - 3u32) + &two;
         let mut x = base.modpow(&d, n);
         if x == one || x == n_minus_one {
             continue;
@@ -229,7 +237,7 @@ fn adjust_congruence(
     (bit_length(&adjusted) <= bits).then_some(adjusted)
 }
 
-fn generate_prime_biguint(
+pub(super) fn generate_prime_biguint(
     bits: usize,
     safe: bool,
     add: Option<u128>,
@@ -255,4 +263,24 @@ fn generate_prime_biguint(
         return Some(candidate);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fallback_primality_test_agrees_with_the_backend() {
+        for n in 0u32..5_000 {
+            let n = RsaBigUint::from(n);
+            assert_eq!(is_probable_prime(&n), is_prime_biguint(&n), "{n}");
+        }
+        // A composite that passes for the twelve smallest prime bases.
+        let composite = RsaBigUint::from(318_665_857_834_031_151_167_461u128);
+        assert!(!is_probable_prime(&composite));
+        assert!(!is_prime_biguint(&composite));
+        assert!(is_probable_prime(
+            &((RsaBigUint::from(1u32) << 521usize) - 1u32)
+        ));
+    }
 }
