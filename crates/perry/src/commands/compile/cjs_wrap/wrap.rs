@@ -1271,8 +1271,10 @@ fn wrap_form(
     // methods come back `undefined`. This is the `module.exports = Class`
     // + `extends` shape used by rate-limiter-flexible and most older
     // npm-published CJS classes.
+    // A taken top-level `return` can skip the export, which a module-scope
+    // binding would still surface.
     let default_export_identifier = extract_single_module_exports_assignment(source)
-        .filter(|name| export_class_names.contains(name));
+        .filter(|name| export_class_names.contains(name) && !top_level_return);
 
     // Issue #4933 — flat-emit a `module.exports = <Class>` module that we
     // could NOT hoist. The hoist refuses any class whose body references a
@@ -1411,6 +1413,7 @@ fn wrap_form(
         .iter()
         .filter(|n| named_exports.contains(n) && !named_reexport_names.contains(n))
         .filter(|n| export_key_is_own_binding(source, n) && !identifier_is_reassigned(source, n))
+        .filter(|_| !top_level_return)
         .collect();
     let direct_class_exports = direct_class_names
         .iter()
@@ -2022,9 +2025,13 @@ const _cjs = __cjs_module.exports;
     } else {
         // A top-level `return` leaves only the body, as from Node's module
         // wrapper: the factory still publishes `module.exports`. The arrow
-        // keeps the factory's `this` and `arguments`.
+        // keeps the factory's `this` and `arguments`, and takes the wrapper
+        // bindings as parameters, so a body `var module;` keeps their value.
         let (body_open, body_close) = if top_level_return {
-            ("(() => {", "\n})();")
+            (
+                "((module, exports, require) => {",
+                "\n})(module, exports, require);",
+            )
         } else {
             ("", "")
         };

@@ -1035,8 +1035,12 @@ fn a_top_level_return_leaves_only_the_body() {
     // The factory still publishes `module.exports` after the body returns.
     let src = "exports.a = 1;\nif (exports.a) { return; }\nexports.b = 2;\n";
     let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
-    let body = wrapped.find("(() => {exports.a = 1;").expect(&wrapped);
-    let close = wrapped[body..].find("\n})();").expect(&wrapped);
+    let body = wrapped
+        .find("((module, exports, require) => {exports.a = 1;")
+        .expect(&wrapped);
+    let close = wrapped[body..]
+        .find("\n})(module, exports, require);")
+        .expect(&wrapped);
     assert!(
         wrapped[body + close..].contains("return __cjs_module.exports;"),
         "{wrapped}"
