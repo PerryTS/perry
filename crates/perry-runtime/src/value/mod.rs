@@ -152,6 +152,7 @@ pub(crate) use to_string_primitive::{
 };
 pub(crate) use to_string_radix::coerce_validate_radix;
 pub use to_string_radix::js_jsvalue_to_string_radix;
+pub(crate) use to_string_radix::reject_nullish_receiver;
 
 // ----- Equality, comparison, SameValueZero, dynamic string equality -----
 pub use equality::{
