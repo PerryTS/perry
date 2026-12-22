@@ -1,0 +1,2 @@
+- `node:crypto`: a key, passphrase, signature, `data`, `setAAD`, `setAuthTag`, `options.context` or ciphertext of the wrong type (`{ key: 1.1 }`) throws Node's error instead of ending the process with a segmentation fault, and text that is no key makes `sign` and `verify` throw instead of returning an empty signature or `false`.
+- Key options and JWK members survive a getter that runs a garbage collection.
