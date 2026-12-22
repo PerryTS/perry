@@ -352,7 +352,9 @@ desktop/server defaults remain unchanged.
 
 Platform hosts call `js_gc_memory_pressure(level)`:
 
-- warning (`1`) requests a prompt minor;
+- warning (`1`) requests a prompt minor, which runs only when the nursery
+  holds at least one arena block (otherwise the arena trigger re-arms and the
+  old-generation arms pace the growth);
 - critical (`2+`) requests a full collection so old-gen garbage and idle arena
   blocks can be reclaimed;
 - if collection is unsafe, the request is made sticky and drains at the next
