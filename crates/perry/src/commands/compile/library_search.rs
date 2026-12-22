@@ -1371,11 +1371,11 @@ pub(super) fn collect_library_candidates_from(
                 candidates.push(source_target);
 
                 // npm installs place `perry` in `bin/` and the compressed
-                // archives in the sibling `lib/`. The target=None host path
-                // probes that layout, and the explicit `--target linux` path must too, or it loses
-                // every bundled archive (#9953).
-                #[cfg(target_os = "linux")]
-                if is_native_linux_target(target) {
+                // archives in the sibling `lib/`. An explicit host target
+                // (`--target linux`) must probe that layout like target=None,
+                // or it loses every bundled archive (#9953). On Windows
+                // target=None has a triple and comes here too (#14960).
+                if triple == super::target_packages::HOST_TRIPLE {
                     push_executable_relative_host_candidates(&mut candidates, exe, name);
                 }
 
@@ -1885,6 +1885,9 @@ mod archive_platform_tests;
 
 #[cfg(test)]
 mod target_package_candidate_tests;
+
+#[cfg(test)]
+mod host_target_npm_tests;
 
 #[cfg(test)]
 mod native_lib_artifact_tests;
