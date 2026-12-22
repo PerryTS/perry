@@ -2682,6 +2682,10 @@ pub struct Model {
     /// sentinel visits the sentinel's own token, as before the rule
     /// (`Model::global_holder`).
     pub globget_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nsinherit`, verify-facts must
+    /// stop): a builtin constructor counts a key its parent constructor or
+    /// its chain holds as its own, as before `builtins::namespace_inherits`.
+    pub nsinherit_sabotage: bool,
     /// `PERRY_FACTS_SABOTAGE=lateaccessor`: R-LATE-SLOTS keeps the late keys
     /// of a literal an accessor is defined on (negative control).
     pub late_accessor_sabotage: bool,
