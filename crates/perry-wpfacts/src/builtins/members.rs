@@ -23,6 +23,8 @@ pub(super) enum Mem {
     Fn,
     /// A data property or accessor whose value is a primitive of these kinds.
     Prim(u16),
+    /// A shared null-prototype record with declared primitive data fields.
+    NullRecord(&'static str),
     /// The family's constructor (`constructor`).
     Ctor,
     /// `__proto__`: the prototype object itself.
@@ -132,7 +134,10 @@ const ARRAY: &[(&str, Mem)] = &[
     ("values", Mem::Fn),
     ("with", Mem::Fn),
     (super::WK_ITERATOR, Mem::Fn),
-    ("@@__perry_wk_unscopables", Mem::Prim(prim::UNDEF)),
+    (
+        "@@__perry_wk_unscopables",
+        Mem::NullRecord("Array.prototype[\"@@unscopables\"]"),
+    ),
 ];
 
 const STRING: &[(&str, Mem)] = &[
@@ -235,6 +240,8 @@ const COLLECTION: &[(&str, Mem)] = &[
     ("entries", Mem::Fn),
     ("forEach", Mem::Fn),
     ("get", Mem::Fn),
+    ("getOrInsert", Mem::Fn),
+    ("getOrInsertComputed", Mem::Fn),
     ("has", Mem::Fn),
     ("intersection", Mem::Fn),
     ("isDisjointFrom", Mem::Fn),
@@ -434,6 +441,8 @@ const MAP_KEYS: &[&str] = &[
     "entries",
     "forEach",
     "get",
+    "getOrInsert",
+    "getOrInsertComputed",
     "has",
     "keys",
     "set",
@@ -467,6 +476,8 @@ const WEAKMAP_KEYS: &[&str] = &[
     "constructor",
     "delete",
     "get",
+    "getOrInsert",
+    "getOrInsertComputed",
     "has",
     "set",
     "@@__perry_wk_toStringTag",

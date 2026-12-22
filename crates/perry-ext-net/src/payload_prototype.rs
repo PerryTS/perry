@@ -42,55 +42,6 @@ unsafe extern "C" {
     fn js_node_stream_method_prepend_once_listener(owner: i64, event: f64, callback: f64) -> f64;
 }
 
-/// A `net.Server.prototype` member reached by an object that aliases a native
-/// server (`http.Server.call(this, …)` with the prototype chained to
-/// `http.Server.prototype`). That object is no Server payload instance; the
-/// server it stands for is named by the alias on its own native-state word,
-/// so the member runs on that server by name (`js_native_alias_call_method`).
-/// `None` for every receiver without an alias: the member's body decides.
-fn aliased_server_call(this: JsThis, name: &str, args: &[f64]) -> Option<f64> {
-    unsafe extern "C" {
-        fn js_native_alias_call_method(
-            receiver: f64,
-            name_ptr: *const u8,
-            name_len: usize,
-            args_ptr: *const f64,
-            args_len: usize,
-            out: *mut f64,
-        ) -> i32;
-    }
-    let mut out = 0.0;
-    // SAFETY: the name and argument slice are live for the call; `out` is a local.
-    (unsafe {
-        js_native_alias_call_method(
-            this.as_f64(),
-            name.as_ptr(),
-            name.len(),
-            args.as_ptr(),
-            args.len(),
-            &mut out,
-        )
-    } != 0)
-        .then_some(out)
-}
-
-/// [`aliased_server_call`] for a getter: the aliased server's property.
-fn aliased_server_get(this: JsThis, name: &str) -> Option<f64> {
-    unsafe extern "C" {
-        fn js_native_alias_get_property(
-            receiver: f64,
-            name_ptr: *const u8,
-            name_len: usize,
-            out: *mut f64,
-        ) -> i32;
-    }
-    let mut out = 0.0;
-    // SAFETY: the name is live for the call; `out` is a local.
-    (unsafe { js_native_alias_get_property(this.as_f64(), name.as_ptr(), name.len(), &mut out) }
-        != 0)
-        .then_some(out)
-}
-
 macro_rules! method0 {
     ($name:ident, $body:expr_2021) => {
         // `$body` is an unsafe fn in some expansions and a safe closure in others.
@@ -152,48 +103,23 @@ unsafe extern "C" fn listen(_: *const RawClosureHeader, this: JsThis, rest: f64)
     let args: Vec<_> = (0..unsafe { perry_ffi::js_array_length(array) })
         .map(|index| f64::from_bits(unsafe { perry_ffi::js_array_get(array, index) }.bits()))
         .collect();
-    if let Some(value) = aliased_server_call(this, "listen", &args) {
-        return value;
-    }
     super::payload_server::listen(this.as_f64(), &args)
 }
 // The server methods are plain functions: the realm reader resolves each
 // declared body by name, and sees no function a macro arm generates.
-fn optional_arg(a: &f64) -> &[f64] {
-    if JsValue::from_bits(a.to_bits()).is_undefined() {
-        &[]
-    } else {
-        std::slice::from_ref(a)
-    }
-}
 unsafe extern "C" fn close_server(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
-    if let Some(value) = aliased_server_call(this, "close", optional_arg(&a)) {
-        return value;
-    }
     super::payload_server::close(this.as_f64(), a)
 }
 unsafe extern "C" fn server_address(_: *const RawClosureHeader, this: JsThis) -> f64 {
-    if let Some(value) = aliased_server_call(this, "address", &[]) {
-        return value;
-    }
     super::payload_server::address(this.as_f64())
 }
 unsafe extern "C" fn connections(_: *const RawClosureHeader, this: JsThis, a: f64) -> f64 {
-    if let Some(value) = aliased_server_call(this, "getConnections", optional_arg(&a)) {
-        return value;
-    }
     super::payload_server::get_connections(this.as_f64(), a)
 }
 unsafe extern "C" fn server_reference(_: *const RawClosureHeader, this: JsThis) -> f64 {
-    if let Some(value) = aliased_server_call(this, "ref", &[]) {
-        return value;
-    }
     super::payload_server::set_ref(this.as_f64(), true)
 }
 unsafe extern "C" fn server_unreference(_: *const RawClosureHeader, this: JsThis) -> f64 {
-    if let Some(value) = aliased_server_call(this, "unref", &[]) {
-        return value;
-    }
     super::payload_server::set_ref(this.as_f64(), false)
 }
 method3!(keep_alive, |owner, _, _, _| {
@@ -274,8 +200,7 @@ socket_getters!(
 );
 method0!(is_paused, |owner| socket::get(owner, "isPaused"));
 unsafe extern "C" fn listening(_: *const RawClosureHeader, this: JsThis) -> f64 {
-    aliased_server_get(this, "listening")
-        .unwrap_or_else(|| super::payload_server::get(this.as_f64(), "listening"))
+    super::payload_server::get(this.as_f64(), "listening")
 }
 
 method0!(tls_encrypted, |owner| p::record_get(
@@ -661,12 +586,6 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
             "listen",
             perry_ffi::fn_info!(#[realm("node:net.Server.prototype.listen", effects = {
                 calls(field(this, once), this = this, args = [str("listening"), last_arg], if_callable = 1);
-                // HTTPSSERVER: an object from https.Server.call(this) forwards to a hidden
-                // server, which runs the callback with itself as `this`. Goes with that alias.
-                bind(last_arg);
-                when(local(0), callable, {
-                    calls(local(0), this = fresh(node:https.Server.prototype), args = [], throws = host);
-                });
                 reads(field(arg(0), path), field(arg(0), host), field(arg(0), port),
                     field(arg(0), backlog), field(arg(0), exclusive),
                     field(arg(0), ipv6Only), field(arg(0), reusePort));
@@ -715,9 +634,7 @@ pub(crate) unsafe extern "C" fn install_server(raw: *mut c_void) {
                     calls(native("node:events.EventEmitter.prototype.once"), this = this,
                         args = [str("close"), local(0)]);
                     // The not-running wrapper forwards an error to the callback.
-                    calls(local(0), this = this, args = [fresh(Error.prototype, fields = {code: prim(str)})], throws = host);
-                    // HTTPSSERVER: the hidden server of an https.Server.call(this) object, see `listen`.
-                    calls(local(0), this = fresh(node:https.Server.prototype), args = [], throws = host);
+                    calls(local(0), this = prim(undefined), args = [fresh(Error.prototype, fields = {code: prim(str)})], throws = host);
                 });
                 // A driver failure reports socket::error's own data fields.
                 calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {

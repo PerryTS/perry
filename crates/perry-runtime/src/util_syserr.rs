@@ -446,6 +446,95 @@ pub extern "C" fn js_util_get_system_error_message(value: f64) -> f64 {
     create_string_f64(&system_error_message(value))
 }
 
+/// libuv's `UV_ERRNO_MAP` entry order (`uv-errno.h` / `uv.h`).
+const UV_ERRNO_MAP_ORDER: &[&str] = &[
+    "E2BIG",
+    "EACCES",
+    "EADDRINUSE",
+    "EADDRNOTAVAIL",
+    "EAFNOSUPPORT",
+    "EAGAIN",
+    "EAI_ADDRFAMILY",
+    "EAI_AGAIN",
+    "EAI_BADFLAGS",
+    "EAI_BADHINTS",
+    "EAI_CANCELED",
+    "EAI_FAIL",
+    "EAI_FAMILY",
+    "EAI_MEMORY",
+    "EAI_NODATA",
+    "EAI_NONAME",
+    "EAI_OVERFLOW",
+    "EAI_PROTOCOL",
+    "EAI_SERVICE",
+    "EAI_SOCKTYPE",
+    "EALREADY",
+    "EBADF",
+    "EBUSY",
+    "ECANCELED",
+    "ECHARSET",
+    "ECONNABORTED",
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "EDESTADDRREQ",
+    "EEXIST",
+    "EFAULT",
+    "EFBIG",
+    "EHOSTUNREACH",
+    "EINTR",
+    "EINVAL",
+    "EIO",
+    "EISCONN",
+    "EISDIR",
+    "ELOOP",
+    "EMFILE",
+    "EMSGSIZE",
+    "ENAMETOOLONG",
+    "ENETDOWN",
+    "ENETUNREACH",
+    "ENFILE",
+    "ENOBUFS",
+    "ENODEV",
+    "ENOENT",
+    "ENOMEM",
+    "ENONET",
+    "ENOPROTOOPT",
+    "ENOSPC",
+    "ENOSYS",
+    "ENOTCONN",
+    "ENOTDIR",
+    "ENOTEMPTY",
+    "ENOTSOCK",
+    "ENOTSUP",
+    "EOVERFLOW",
+    "EPERM",
+    "EPIPE",
+    "EPROTO",
+    "EPROTONOSUPPORT",
+    "EPROTOTYPE",
+    "ERANGE",
+    "EROFS",
+    "ESHUTDOWN",
+    "ESPIPE",
+    "ESRCH",
+    "ETIMEDOUT",
+    "ETXTBSY",
+    "EXDEV",
+    "UNKNOWN",
+    "EOF",
+    "ENXIO",
+    "EMLINK",
+    "EHOSTDOWN",
+    "EREMOTEIO",
+    "ENOTTY",
+    "EFTYPE",
+    "EILSEQ",
+    "ESOCKTNOSUPPORT",
+    "ENODATA",
+    "EUNATCH",
+    "ENOEXEC",
+];
+
 /// `util.getSystemErrorMap()` → `Map<number, [name, message]>` over every
 /// mapped code (key = libuv negative code).
 #[unsafe(no_mangle)]
@@ -458,6 +547,13 @@ pub extern "C" fn js_util_get_system_error_map() -> f64 {
     for (k, name, msg) in uv_internal() {
         entries.push((*k as i64, name, msg));
     }
+    // Node inserts in `UV_ERRNO_MAP` order, whatever the host's errno values.
+    entries.sort_by_key(|(_, name, _)| {
+        UV_ERRNO_MAP_ORDER
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or(usize::MAX)
+    });
 
     let map = crate::map::js_map_alloc(entries.len() as u32 + 8);
     for (code, name, msg) in entries {

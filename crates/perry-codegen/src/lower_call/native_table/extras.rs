@@ -333,4 +333,13 @@ pub(super) const EXTRAS_ROWS: &[NativeModSig] = &[
         args: &[NA_JSV, NA_JSV, NA_JSV],
         ret: NR_F64,
     },
+    NativeModSig {
+        module: "bun-pty",
+        has_receiver: false,
+        method: "spawn",
+        class_filter: None,
+        runtime: "js_bun_pty_spawn",
+        args: &[NA_JSV, NA_JSV, NA_JSV],
+        ret: NR_F64,
+    },
 ];

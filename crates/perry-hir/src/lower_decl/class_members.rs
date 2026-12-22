@@ -502,6 +502,7 @@ pub fn lower_class_method_with_name(
     // Lower decorators from the method's function. They run when the class is
     // defined, not with the body, so they resolve names as the class's own
     // definition does.
+    crate::lower::lower_tool_decl(ctx, method, &name)?;
     let decorators = lower_decorators(ctx, &method.function.decorators);
     with_pending_forward_class_bindings_hidden(ctx, |ctx| {
         lower_class_method_in_scope(ctx, method, name, decorators)
@@ -547,7 +548,15 @@ fn lower_class_method_in_scope(
     // method body can't reach by name.
     let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
     let mut default_param_pats: Vec<ast::Pat> = Vec::new();
-    for param in &method.function.params {
+    // Decorators resolve names where the class is defined, before any
+    // parameter binding can shadow them.
+    let param_decorators: Vec<_> = method
+        .function
+        .params
+        .iter()
+        .map(|param| lower_decorators(ctx, &param.decorators))
+        .collect();
+    for (param, decorators) in method.function.params.iter().zip(param_decorators) {
         let param_name = get_pat_name(&param.pat)?;
         // TypeScript's `this: T` is a TYPE-only marker (SWC emits it as a
         // regular `Param { pat: Ident("this") }`), so skip it — it must not
@@ -570,7 +579,7 @@ fn lower_class_method_in_scope(
             name: param_name,
             ty: param_type,
             default: None,
-            decorators: lower_decorators(ctx, &param.decorators),
+            decorators,
             is_rest,
             arguments_object: None,
         });

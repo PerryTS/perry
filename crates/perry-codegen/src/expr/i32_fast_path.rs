@@ -908,6 +908,11 @@ fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<
         .or_else(|| data_view_read_operand_bits(ctx, op, e))
         .or_else(|| conditional_operand_bits(ctx, op, e))
         .or_else(|| lane_local_operand_bits(ctx, op, e))
+        .or_else(|| {
+            is_toint32_operand_op(op)
+                .then(|| super::int_or_miss::local_toint32_bits(ctx, e))
+                .flatten()
+        })
         .or_else(|| int_slot_operand_bits(ctx, e))
 }
 
@@ -1089,6 +1094,12 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
             if let Some(v) = super::int64_local::load_low32(ctx, *id) {
                 return Ok(v);
             }
+        }
+    }
+    // R-INT-OR-MISS: a local with a pair under a ToInt32 operator.
+    if is_toint32_operand_op(op) {
+        if let Some(v) = super::int_or_miss::lower_local_toint32(ctx, e)? {
+            return Ok(v);
         }
     }
     // R-TOINT32-LOCAL: a lane local under a ToInt32 operator is its lane.

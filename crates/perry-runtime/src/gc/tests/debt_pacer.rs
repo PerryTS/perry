@@ -492,12 +492,11 @@ fn direct_malloc_minor_also_rebaselines_the_whole_arena_trigger() {
 /// and then lost.
 ///
 /// Same fixture as `direct_malloc_minor_also_rebaselines_the_whole_arena_trigger`,
-/// opposite expectations at both ends — the trigger is left exactly where it
-/// was armed before the collection, and 2 MB of old-generation growth is then
-/// enough to fire a whole-arena minor on the nursery that collection just
-/// emptied. That second half is shape (b) in miniature and is the reason the
-/// first half matters: a stale threshold is only a defect because something
-/// crosses it.
+/// opposite expectation at the first end: the trigger is left exactly where it
+/// was armed before the collection. The second half is shape (b) in miniature:
+/// 2 MB of old-generation growth crosses the stale threshold over the nursery
+/// that collection just emptied, and the base arm's young gate (#9839) declines
+/// the minor that crossing used to fire.
 #[test]
 fn direct_malloc_minor_arena_rebaseline_kill_switch_restores_the_stale_threshold() {
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
@@ -566,13 +565,22 @@ fn direct_malloc_minor_arena_rebaseline_kill_switch_restores_the_stale_threshold
         stale_trigger
     );
     reset_old_reclaim_pressure();
-    gc_check_trigger();
     assert!(
-        gc_collection_count() > collections_before_growth,
-        "shape (b): with the threshold left stale, old-generation growth fires \
-         a WHOLE-ARENA minor on a nursery the previous collection emptied — \
-         this is the collection #9840 removes, and the assertion that fails \
-         when the fix is present"
+        crate::arena::copying_from_space_in_use_bytes() < crate::arena::BLOCK_SIZE,
+        "premise: the previous collection emptied the nursery"
+    );
+    gc_check_trigger();
+    // #9839: the crossing is old-generation growth over a quiet nursery, so
+    // the base arm declines it and re-arms above the total even with the
+    // finisher's re-baseline switched off.
+    assert_eq!(
+        gc_collection_count(),
+        collections_before_growth,
+        "shape (b): a whole-arena minor on an emptied nursery must not run"
+    );
+    assert!(
+        GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.get()) > crate::arena::arena_total_bytes(),
+        "the declined crossing must re-arm the trigger above the arena total"
     );
     drop(filler);
 }

@@ -849,6 +849,7 @@ mod tests {
     /// object the next thread allocated there.
     #[test]
     fn plain_thread_exit_drops_its_queued_one_shots() {
+        perry_runtime::feature_hooks::js_runtime_install_compiled();
         PLAIN_THREAD_CALLBACKS.store(0, std::sync::atomic::Ordering::SeqCst);
         std::thread::spawn(|| queue_plain_thread_one_shot(false))
             .join()

@@ -331,6 +331,7 @@ fn detect_optional_feature_usage_with_capabilities(
                     "perf_hooks" | "crypto" | "worker_threads" | "undici" | "bun" | "perry/thread"
                 )
         });
+    ctx.declares_tools |= !hir_module.tools.is_empty();
     ctx.uses_navigator |= global_object::may_escape(hir_module)
         || ["navigator", "Navigator"]
             .iter()

@@ -112,7 +112,7 @@ unsafe fn alloc_transform_stream_with_strategies(
     );
     {
         if let Some(s) = rs_rec(RsRef(readable.id())).as_deref_mut() {
-            s.started = true;
+            s.started = native.is_some();
             s.high_water_mark = if r_hwm.is_nan() { 0.0 } else { r_hwm.max(0.0) };
         }
     }
@@ -156,6 +156,21 @@ unsafe fn alloc_transform_stream_with_strategies(
             controller_expando: Vec::new(),
         },
     );
+
+    // A transform adopts its shared startup promise before the first
+    // pipe pull can release backpressure.
+    if !with_ts(TsRef(id), |s| s.native.is_some()).unwrap_or(false) {
+        let start = perry_runtime::promise::js_promise_resolved(f64::from_bits(TAG_UNDEFINED));
+        let adopted = scope.root_raw_mut_ptr(
+            perry_runtime::promise::async_step::js_async_fn_result(box_promise(start)),
+        );
+        let pull = js_closure_alloc(
+            perry_runtime::fn_info!(transform_pipe_started, 1; with_declared(1)),
+            1,
+        );
+        capture_stream(pull, 0, readable.id());
+        js_promise_then(adopted.get_raw_mut_ptr(), pull, std::ptr::null());
+    }
 
     // #1644: TransformStream `start(controller)` fires synchronously at
     // construction. The controller is the readable-side handle (same value the
@@ -244,12 +259,42 @@ fn transform_parts(
     }
 }
 
+extern "C" fn transform_pipe_started(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _value: f64,
+) -> f64 {
+    let readable = captured_stream(closure, 0);
+    if with_rs(RsRef(readable), |s| {
+        s.started = true;
+        s.read_request_count() > 0
+    })
+    .unwrap_or(false)
+    {
+        unsafe {
+            transform_release_writes(readable);
+        }
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+pub(super) unsafe fn pipe_transform_write(writable_id: usize, chunk: f64) -> *mut Promise {
+    transform_write_inner::<true>(writable_id, chunk)
+}
+
 /// Replacement `writer.write` for the writable side of a TransformStream
 /// — invokes the user transform with (chunk, transformController) where
 /// the transformController is the readable-side stream handle (so
 /// `controller.enqueue(...)` reuses the readable controller path).
 pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Promise {
+    transform_write_inner::<false>(writable_id, chunk)
+}
+
+unsafe fn transform_write_inner<const PIPE: bool>(writable_id: usize, chunk: f64) -> *mut Promise {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let chunk_root = scope.root_nanbox_f64(chunk);
     let promise = js_promise_new();
+    let chunk = chunk_root.get_nanbox_f64();
     {
         match ws_rec(WsRef(writable_id)).as_deref() {
             Some(s) if s.state == WritableState::Writable => {}
@@ -267,7 +312,6 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
     let (transform_cb, readable_id, native) = transform_parts(writable_id, |t| t.transform_cb);
     // The coercion and every allocation below can move the promise and the
     // readable: both are read back from roots.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let promise_root = scope.root_raw_mut_ptr(promise);
     let held = state::Held::new(&scope, readable_id);
     if let Some((t_id, mut native)) = native {
@@ -275,7 +319,7 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
             .err()
             .map(|bits| scope.root_nanbox_u64(bits));
         with_ts(t_id, |t| t.native = Some(native));
-        let promise = promise_root.get_raw_mut_ptr();
+        let promise = promise_root.get_raw_mut_ptr::<Promise>();
         let Some(error) = error else {
             js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
             return promise;
@@ -286,26 +330,25 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
                 f64::from_bits(error.get_nanbox_u64()),
             );
         }
-        let promise = promise_root.get_raw_mut_ptr();
+        let promise = promise_root.get_raw_mut_ptr::<Promise>();
         js_promise_reject(promise, f64::from_bits(error.get_nanbox_u64()));
         return promise;
     }
-    // Spec/Node tick parity: the transformer's `transform()` runs as a promise
-    // JOB (TransformStreamDefaultSinkWriteAlgorithm chains PerformTransform),
-    // never synchronously inside `writer.write()`. Running it inline made the
-    // transform side of a piped tee one tick per chunk — faster than Node's
-    // cadence (teepipe2.js) — which let a tee sibling's reader outrun the
-    // pipeline (Next.js cold-start head reorder). Queue the invocation; the
-    // write promise resolves in the job, after the transform enqueues.
+    // A pipe already runs in the forwarding job. With demand it can
+    // transform now, otherwise the pull queues its continuation. The
+    // PerformTransform reaction precedes the pipe's write reaction.
     let cb_root = scope.root_raw_mut_ptr(transform_cb as *mut u8);
-    let chunk_root = scope.root_nanbox_f64(chunk);
     let writable = state::Held::new(&scope, writable_id);
     let job = perry_runtime::closure::js_closure_alloc(
-        perry_runtime::fn_info!(transform_write_job, 0; with_declared(0)),
+        if PIPE {
+            perry_runtime::fn_info!(transform_write_job2, 0; with_declared(0))
+        } else {
+            perry_runtime::fn_info!(transform_write_job, 0; with_declared(0))
+        },
         5,
     );
     let (readable_id, writable_id) = (held.id(), writable.id());
-    let promise = promise_root.get_raw_mut_ptr();
+    let promise = promise_root.get_raw_mut_ptr::<Promise>();
     perry_runtime::closure::closure_set_capture_ref(job, 0, cb_root.get_raw_mut_ptr::<u8>() as i64);
     super::capture_stream(job, 1, readable_id);
     perry_runtime::closure::js_closure_set_capture_ptr(
@@ -320,16 +363,23 @@ pub(super) unsafe fn transform_write(writable_id: usize, chunk: f64) -> *mut Pro
     with_ws(WsRef(writable_id), |s| s.transform_pending_writes += 1);
     if transform_initial_backpressure(readable_id) {
         with_rs(RsRef(readable_id), |s| s.defer_job(job));
+    } else if PIPE {
+        transform_write_job2(job, perry_runtime::closure::JsThis::UNDEFINED);
     } else {
         perry_runtime::builtins::js_queue_microtask(job as i64);
     }
-    promise
+    if PIPE {
+        js_promise_then(
+            promise_root.get_raw_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    } else {
+        promise_root.get_raw_mut_ptr()
+    }
 }
 
-/// First hop: the sink write algorithm job. Node's write path costs two jobs
-/// before the transformer runs (sink write algorithm → PerformTransform);
-/// teepipe2.js shows the transform output landing one tick later than a
-/// single-job deferral produces. Re-queue once, then run the transform.
+/// A direct writer queues the sink algorithm before PerformTransform.
 extern "C" fn transform_write_job(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,

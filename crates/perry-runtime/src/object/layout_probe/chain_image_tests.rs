@@ -467,6 +467,8 @@ fn filled_map_and_set_prototypes_have_their_spec_descriptors() {
             ("keys", false, "keys"),
             ("set", false, "set"),
             ("values", false, "values"),
+            ("getOrInsert", false, "getOrInsert"),
+            ("getOrInsertComputed", false, "getOrInsertComputed"),
             ("iterator", true, "entries"),
             ("toStringTag", true, "Map"),
         ];
