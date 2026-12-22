@@ -69,6 +69,10 @@ pub const OBJECT_META_SEALED_FAMILY_MASK: u64 = 0x3F;
 /// the verified-prefix-bound bits an Array-subclass instance uses, which a
 /// sealed intrinsic never is.
 pub const OBJECT_META_IMAGE_KEYS_SHIFT: u32 = 16;
+/// DEC 250: on a sealed intrinsic (bit 3), bit `32 + p` says that the image
+/// member at key position `p` is one its realm row declares
+/// `member = replaceable` (`crypto.subtle`). Set with the lock, from the row.
+pub const OBJECT_META_REPLACEABLE_SHIFT: u32 = 32;
 /// Mask of the image key count (plus one) after the shift.
 pub const OBJECT_META_IMAGE_KEYS_MASK: u64 = 0xFFFF;
 //
@@ -87,6 +91,8 @@ pub const OBJECT_META_IMAGE_KEYS_MASK: u64 = 0xFFFF;
 //              family instead (#11915; never both) and bits 16..31 its
 //              image key count + 1 (DEC 250; 0 = not yet recorded)
 //   bits 32..63 exact semantic ShapeId            (#8690)
+//              — on a sealed intrinsic (bit 3), the positions of its
+//              replaceable image members (DEC 250)
 //
 // `PACKED_NUMERIC_META_MASK` clears only bits 1, 2 and 8..63, so bits 0 and
 // 3..7 survive a packed-proof retirement. The two `flags = 0` stores in

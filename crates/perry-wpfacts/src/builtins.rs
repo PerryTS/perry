@@ -107,6 +107,8 @@ pub(crate) use effects::{host_construct_birth, run_host_construct};
 pub(crate) use effects::{internal_atom, DeclaredArm};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
+#[cfg(test)]
+pub(crate) use intrinsic::locked_chain::lock_key;
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
     locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,

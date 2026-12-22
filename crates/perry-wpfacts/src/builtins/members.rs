@@ -1026,6 +1026,22 @@ pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
     static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
 }
 
+/// Does the row of the method or getter that the realm gives prototype `holder` under
+/// `name` declare it `member = replaceable`
+/// (`Intl.DurationFormat.prototype.format`, `crypto.subtle`)? The runtime does not lock such a
+/// member (DEC 250): no read of it is final.
+pub(super) fn replaceable(holder: &str, name: &str) -> bool {
+    realm_entry(holder)
+        .and_then(|e| e.own.iter().find(|o| o.key == name))
+        .is_some_and(|o| match o.value {
+            RealmOwnValue::Reference(member)
+            | RealmOwnValue::Accessor {
+                get: Some(member), ..
+            } => realm_entry(member).is_some_and(|e| e.facts.contains("\"replaceable\":true")),
+            _ => false,
+        })
+}
+
 /// Perry's own realm declaration `name` (perry_realm_table::REALM).
 pub(crate) fn static_realm_entry(name: &str) -> Option<&'static RealmEntry> {
     let realm = crate::native_effects::realm();

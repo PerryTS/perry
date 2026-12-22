@@ -83,7 +83,7 @@ pub(crate) mod host_regexp_intrinsics;
 pub(crate) mod host_string_intrinsics;
 pub(crate) use function_intrinsic::ensure_function_intrinsics;
 mod object_intrinsic;
-pub(super) mod phase_rows;
+pub(crate) mod phase_rows;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
 mod proto_methods;
