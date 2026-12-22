@@ -164,6 +164,10 @@ pub struct LlFunction {
     /// proofs. Let LLVM optimize its counted loops for execution rather than
     /// applying the default application-size policy to the containing body.
     pub has_indexed_owner_region: bool,
+    /// The miss paths of the indexed-owner regions: the block each is entered
+    /// through, and the blocks made while it was lowered
+    /// (`expr::stack_guard`).
+    pub region_miss_paths: Vec<(usize, std::ops::Range<usize>)>,
     /// The private resumption ABI denotes a protocol continuation. Optimize
     /// its dispatch/loops for execution, while honoring explicit minsize.
     pub private_resume_entry: bool,
@@ -417,6 +421,7 @@ impl LlFunction {
             inline_hint: false,
             hot_loop_callee: false,
             has_indexed_owner_region: false,
+            region_miss_paths: Vec::new(),
             private_resume_entry: false,
             alloc_hot: false,
             personality: None,

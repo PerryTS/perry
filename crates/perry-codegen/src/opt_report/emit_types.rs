@@ -46,6 +46,9 @@ pub struct TsSignature {
     /// Per parameter: source offset (1-based), name, proven type.
     pub params: Vec<(u32, String, Option<&'static str>)>,
     pub ret: Option<&'static str>,
+    /// Source offset (1-based) of the function itself, which anchors the
+    /// return type of a function with no parameters.
+    pub fn_offset: u32,
 }
 
 impl TsSignature {
@@ -57,9 +60,15 @@ impl TsSignature {
         if plan.record.is_some() || sig.params.len() != f.params.len() {
             return None;
         }
+        use crate::codegen::FactsElemRep;
         let ts = |rep: &FactsRep| match rep {
             FactsRep::I32 | FactsRep::F64 | FactsRep::I64 => Some("number"),
-            FactsRep::Boxed | FactsRep::Arr(_) => None,
+            // Every Array the value may hold keeps Number elements.
+            FactsRep::Arr(arr) => match arr.elem {
+                FactsElemRep::F64 | FactsElemRep::I32 => Some("number[]"),
+                FactsElemRep::Boxed => None,
+            },
+            FactsRep::Boxed => None,
         };
         Some(TsSignature {
             params: f
@@ -69,6 +78,7 @@ impl TsSignature {
                 .map(|(p, rep)| (p.byte_offset, p.name.clone(), ts(rep)))
                 .collect(),
             ret: ts(&sig.ret),
+            fn_offset: f.byte_offset,
         })
     }
 }
@@ -128,10 +138,12 @@ fn annotate_module(module: &str, source: &str, entries: &[&Entry]) -> Option<Ann
                 inserts.push((at, ty));
             }
         }
-        if let (Some((offset, name, _)), Some(ty)) = (sig.params.last(), sig.ret) {
-            if let Some(at) = return_point(source, *offset, name) {
-                inserts.push((at, ty));
-            }
+        let ret_at = match sig.params.last() {
+            Some((offset, name, _)) => return_point(source, *offset, name),
+            None => empty_params_return_point(source, sig.fn_offset),
+        };
+        if let (Some(at), Some(ty)) = (ret_at, sig.ret) {
+            inserts.push((at, ty));
         }
     }
     if inserts.is_empty() {
@@ -193,6 +205,22 @@ fn return_point(source: &str, offset: u32, name: &str) -> Option<usize> {
         return None;
     }
     Some(close + 1)
+}
+
+/// Byte index just past the `()` of `function name()` (name optional) at
+/// 1-based `offset`, when a function body `{` follows it.
+fn empty_params_return_point(source: &str, offset: u32) -> Option<usize> {
+    let start = (offset as usize).checked_sub(1)?;
+    let rest = source.get(start..)?.strip_prefix("function")?;
+    let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    if rest.starts_with(is_ident) {
+        return None;
+    }
+    let rest = rest.trim_start().trim_start_matches(is_ident).trim_start();
+    let rest = rest.strip_prefix('(')?.trim_start().strip_prefix(')')?;
+    rest.trim_start()
+        .starts_with('{')
+        .then(|| source.len() - rest.len())
 }
 
 /// Byte index just past the declared identifier, when `offset` (1-based, as in
@@ -313,6 +341,7 @@ mod tests {
                 })
                 .collect(),
             ret,
+            fn_offset: 0,
         });
         row
     }
@@ -337,6 +366,27 @@ mod tests {
             Some(
                 "function f(a: number, b: number = 2) { return a + b; }\n\
                  function g(x: number, y): number { return x; }"
+            )
+        );
+    }
+
+    #[test]
+    fn a_function_without_parameters_gets_its_return_type() {
+        let src = "function f() { return 1; }\nconst g = function () { return [1]; };\n\
+                   function* h() { }\nfunction functionLike() { }";
+        let mut f = signature_row(src, &[], Some("number"));
+        f.signature.as_mut().unwrap().fn_offset = 1;
+        let mut g = signature_row(src, &[], Some("number[]"));
+        g.signature.as_mut().unwrap().fn_offset = src.find("function (").unwrap() as u32 + 1;
+        let mut h = signature_row(src, &[], Some("number"));
+        h.signature.as_mut().unwrap().fn_offset = src.find("function*").unwrap() as u32 + 1;
+        let mut like = signature_row(src, &[], Some("number"));
+        like.signature.as_mut().unwrap().fn_offset = src.find("functionLike").unwrap() as u32 + 1;
+        assert_eq!(
+            annotate(src, &[f, g, h, like]).as_deref(),
+            Some(
+                "function f(): number { return 1; }\nconst g = function (): number[] { return [1]; };\n\
+                 function* h() { }\nfunction functionLike() { }"
             )
         );
     }

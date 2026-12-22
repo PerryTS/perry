@@ -76,6 +76,7 @@ fn register_calc() {
         js_string("add"),
         js_string("a,b"),
         f64::from_bits(TAG_TRUE),
+        js_string(r#"{"name":"Calc-add","inputSchema":{"type":"object"}}"#),
     );
     js_perry_tool_register(
         js_string("Calc.later"),
@@ -83,6 +84,7 @@ fn register_calc() {
         js_string("later"),
         js_string("n"),
         f64::from_bits(TAG_TRUE),
+        js_string(r#"{"name":"Calc-later"}"#),
     );
     js_perry_tool_register(
         js_string("Calc.probe"),
@@ -90,6 +92,7 @@ fn register_calc() {
         js_string("probe"),
         js_string("toString,constructor,valueOf,__proto__"),
         f64::from_bits(TAG_TRUE),
+        js_string(""),
     );
 }
 
@@ -122,5 +125,70 @@ fn arguments_come_only_from_own_properties() {
     assert_eq!(
         dispatch("Calc.probe", r#"{"valueOf":1,"__proto__":2}"#),
         r#"{"result":2}"#
+    );
+}
+
+fn mcp(line: &str) -> Option<String> {
+    super::mcp::reply(line)
+}
+
+#[test]
+fn the_mcp_server_initializes_and_lists_named_tools() {
+    register_calc();
+    let init = mcp(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#).unwrap();
+    assert!(init.contains(r#""protocolVersion":"2025-03-26""#), "{init}");
+    assert!(init.contains(r#""capabilities":{"tools":{}}"#), "{init}");
+    let newest = mcp(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#).unwrap();
+    assert!(
+        newest.contains(r#""protocolVersion":"2025-06-18""#),
+        "{newest}"
+    );
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+        None
+    );
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","id":"l","method":"tools/list"}"#).unwrap(),
+        r#"{"id":"l","jsonrpc":"2.0","result":{"tools":[{"inputSchema":{"type":"object"},"name":"Calc-add"},{"name":"Calc-later"}]}}"#
+    );
+}
+
+#[test]
+fn the_mcp_server_calls_tools_through_the_table() {
+    register_calc();
+    let call = |params: &str| {
+        mcp(&format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{params}}}"#
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        call(r#"{"name":"Calc-later","arguments":{"n":4}}"#),
+        r#"{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"40","type":"text"}],"isError":false}}"#
+    );
+    assert_eq!(
+        call(r#"{"name":"Calc-add","arguments":[1]}"#),
+        r#"{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"Error: tool arguments must be a JSON object","type":"text"}],"isError":true}}"#
+    );
+    assert_eq!(
+        call(r#"{"name":"Calc-probe"}"#),
+        r#"{"error":{"code":-32602,"message":"unknown tool `Calc-probe`"},"id":7,"jsonrpc":"2.0"}"#
+    );
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","id":8,"method":"resources/list"}"#).unwrap(),
+        r#"{"error":{"code":-32601,"message":"method not found"},"id":8,"jsonrpc":"2.0"}"#
+    );
+    assert!(mcp("{oops").unwrap().contains(r#""code":-32700"#));
+    let invalid =
+        r#"{"error":{"code":-32600,"message":"invalid request"},"id":null,"jsonrpc":"2.0"}"#;
+    assert_eq!(mcp("42").unwrap(), invalid);
+    assert_eq!(mcp(r#"{"jsonrpc":"2.0","id":9}"#).unwrap(), invalid);
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","id":9,"method":3}"#).unwrap(),
+        invalid
+    );
+    assert_eq!(
+        mcp(r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#),
+        None
     );
 }

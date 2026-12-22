@@ -395,6 +395,39 @@ pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Resu
     arith_to_number(ctx, e, k, &raw)
 }
 
+/// `PERRY_NAN_BRANCH=0` selects the NaN instead of branching to it.
+fn nan_branch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_NAN_BRANCH").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// `is_num ? v : nan`, as a branch weighed towards the Number. An
+/// `undefined` operand is an out-of-bounds read: rare, and a select would put
+/// the tag test (two register-file crossings and a compare) between every
+/// value and its use, also where the value leads to the next load. The empty
+/// `asm` keeps LLVM from folding the branch back into that select. A
+/// call-free loop copy, which LLVM may vectorize, keeps the select.
+pub(crate) fn number_or_nan(ctx: &mut FnCtx<'_>, is_num: &str, v: &str, nan: &str) -> String {
+    if !nan_branch() || ctx.nopoll_clone_depth > 0 || ctx.leaf_checked_copy_depth > 0 {
+        return ctx.block().select(crate::types::I1, is_num, DOUBLE, v, nan);
+    }
+    let undef = ctx.new_cold_block("facts_num.undef");
+    let done = ctx.new_block("facts_num.number");
+    let (undef_l, done_l) = (ctx.block_label(undef), ctx.block_label(done));
+    let here = ctx.block().label.clone();
+    ctx.block().cond_br(is_num, &done_l, &undef_l);
+    ctx.current_block = undef;
+    ctx.block().asm_sideeffect_barrier();
+    ctx.block().br(&done_l);
+    ctx.current_block = done;
+    ctx.block().phi(DOUBLE, &[(v, &here), (nan, &undef_l)])
+}
+
 /// The root `left op right` of a tree with a Number-or-undefined leaf.
 fn lower_nan_tree_root(
     ctx: &mut FnCtx<'_>,
@@ -411,9 +444,7 @@ fn lower_nan_tree_root(
     }
     let is_num = crate::stmt::emit_js_value_is_number(ctx, &v);
     let nan = crate::nanbox::double_literal(f64::from_bits(0x7FF8_0000_0000_0000));
-    Ok(ctx
-        .block()
-        .select(crate::types::I1, &is_num, DOUBLE, &v, &nan))
+    Ok(number_or_nan(ctx, &is_num, &v, &nan))
 }
 
 /// `ToNumber` of the operand `e` classified `k` (`operand`), whose lowered
@@ -451,9 +482,7 @@ pub(crate) fn arith_to_number(
         witness(ctx, raw, Num::NumberOrUndefined, "arith operand")?;
         let is_num = crate::stmt::emit_js_value_is_number(ctx, raw);
         let nan = crate::nanbox::double_literal(f64::from_bits(0x7FF8_0000_0000_0000));
-        return Ok(ctx
-            .block()
-            .select(crate::types::I1, &is_num, DOUBLE, raw, &nan));
+        return Ok(number_or_nan(ctx, &is_num, raw, &nan));
     }
     Ok(emit_prim_to_number(ctx, raw))
 }
