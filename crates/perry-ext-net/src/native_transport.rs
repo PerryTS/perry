@@ -688,7 +688,9 @@ pub fn install_server_tls(
 pub struct ClientTlsMetadata {
     pub servername: String,
     pub verify: bool,
-    pub ca: Option<Vec<Vec<u8>>>,
+    /// When `verify` is off, the verifier a rejecting request would run: it
+    /// decides `socket.authorized`. `None` trusts no peer.
+    pub audit: Option<std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier>>,
     pub certificate_pem: Vec<u8>,
 }
 
@@ -704,7 +706,7 @@ pub fn install_client_tls(
         server_name,
         metadata.servername,
         metadata.verify,
-        crate::TlsClientConfigData::for_cached_config(metadata.ca, metadata.certificate_pem),
+        crate::TlsClientConfigData::for_cached_config(metadata.audit, metadata.certificate_pem),
     )
 }
 pub fn tls_installed(owner: f64) -> bool {

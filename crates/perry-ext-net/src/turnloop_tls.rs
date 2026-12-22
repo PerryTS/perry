@@ -135,6 +135,8 @@ enum Session {
 /// One TLS connection's state, driven by the host.
 pub struct TlsSession {
     session: Session,
+    /// The name a client verifies its peer against; a server has none.
+    server_name: Option<rustls::pki_types::ServerName<'static>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -163,21 +165,25 @@ impl TlsSession {
         config: Arc<rustls::ClientConfig>,
         server_name: rustls::pki_types::ServerName<'static>,
     ) -> Result<Self, String> {
-        let conn = rustls::client::UnbufferedClientConnection::new(config, server_name)
+        let conn = rustls::client::UnbufferedClientConnection::new(config, server_name.clone())
             .map_err(|e| node_message(&e))?;
-        Ok(Self::with(Session::Client(Box::new(conn))))
+        Ok(Self::with(
+            Session::Client(Box::new(conn)),
+            Some(server_name),
+        ))
     }
 
     /// A server session for an accepted `https` / `tls` connection.
     pub fn server(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
         let conn = rustls::server::UnbufferedServerConnection::new(config)
             .map_err(|e| node_message(&e))?;
-        Ok(Self::with(Session::Server(Box::new(conn))))
+        Ok(Self::with(Session::Server(Box::new(conn)), None))
     }
 
-    fn with(session: Session) -> Self {
+    fn with(session: Session, server_name: Option<rustls::pki_types::ServerName<'static>>) -> Self {
         Self {
             session,
+            server_name,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -212,6 +218,12 @@ impl TlsSession {
             Session::Server(s) => s.certificates(),
         }?;
         Some(chain.iter().map(|c| c.as_ref().to_vec()).collect())
+    }
+
+    /// The name a client session verifies its peer against, which an HTTPS
+    /// request keeps when it sends no SNI.
+    pub fn server_name(&self) -> Option<&rustls::pki_types::ServerName<'static>> {
+        self.server_name.as_ref()
     }
 
     pub fn is_client(&self) -> bool {
@@ -560,7 +572,8 @@ fn altname_reason(
         )),
         rustls::pki_types::ServerName::DnsName(host) if has_dns => Some(format!(
             "Host: {}. is not in the cert's altnames: {}",
-            host.as_ref(),
+            // Node drops a fully qualified name's own dot before adding one.
+            host.as_ref().trim_end_matches('.'),
             altnames.join(", ")
         )),
         _ => None,

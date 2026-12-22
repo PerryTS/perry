@@ -175,6 +175,7 @@ pub(crate) fn install_client(
 ) -> Result<(), String> {
     let client_config = crate::tls::build_client_config(verify, Some(&config))?;
     let server_name = crate::turnloop_tls::server_name(&servername)?;
+    let config = if verify { config } else { config.with_audit() };
     install_client_config(
         owner,
         client_config,
@@ -535,11 +536,13 @@ fn drive(owner: f64) {
             }
             let facts = if progress.handshake_done && !layer.secure_emitted {
                 layer.secure_emitted = true;
-                Some(layer.session.handshake_facts(
+                let facts = layer.session.handshake_facts(
                     &layer.servername,
                     layer.verify,
                     Some(&layer.config),
-                ))
+                );
+                layer.config.drop_audit();
+                Some(facts)
             } else {
                 None
             };

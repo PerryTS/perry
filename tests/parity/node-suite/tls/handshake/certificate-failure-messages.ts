@@ -11,10 +11,13 @@ const read = (name: string) => readFileSync(new URL(name, fixture), "utf8");
 const key = read("localhost-key.pem");
 const ca = read("cause-ca.pem");
 const leaf = read("cause-leaf.pem");
+const selfSigned = read("localhost-cert.pem");
 const cases: [string, string, object, boolean][] = [
-  ["self-signed CA leaf", read("localhost-cert.pem"), {}, false],
+  ["self-signed CA leaf", selfSigned, {}, false],
   ["expired", read("cause-leaf-expired.pem"), { ca }, true],
   ["host mismatch", leaf, { ca, servername: "example.com" }, true],
+  ["host mismatch, fully qualified", leaf, { ca, servername: "example.com." }, true],
+  ["host mismatch, leaf in ca", selfSigned, { ca: selfSigned, servername: "example.com" }, true],
   ["trusted", leaf, { ca }, true],
 ];
 

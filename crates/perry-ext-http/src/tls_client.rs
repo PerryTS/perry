@@ -36,6 +36,8 @@
 //!   trusted self-signed CA when that exact certificate is the endpoint leaf,
 //!   matching OpenSSL's behavior without disabling verification globally.
 
+use rustls::client::danger::ServerCertVerifier;
+
 static INTERNAL_HTTPS_SERVERS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<u16, InternalHttpsServer>>,
 > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
@@ -184,26 +186,40 @@ impl TlsOptions {
     /// public roots with hostname verification — plus the Node Common-Name
     /// fallback for certificates that carry no Subject Alternative Name.
     pub(crate) fn client_config(&self) -> Result<rustls::ClientConfig, String> {
+        let verifier: std::sync::Arc<dyn ServerCertVerifier> = if self.accept_invalid_certs() {
+            std::sync::Arc::new(perry_ext_net::AcceptAnyChain)
+        } else {
+            std::sync::Arc::new(self.node_verifier()?)
+        };
+        build_node_tls_config(verifier, self.client_pfx.first())
+    }
+
+    /// The verifier a rejecting request with these options runs.
+    fn node_verifier(&self) -> Result<NodeCaVerifier, String> {
         let environment = perry_ffi::node_tls_client_environment();
         let has_explicit_ca = !self.ca_pems.is_empty();
-        let accept_invalid_certs = self.accept_invalid_certs();
-        // An unverified chain needs no roots; reqwest ignored unparseable CA
-        // material in that case too, so it is not read at all.
-        let ca_pems: &[Vec<u8>] = if accept_invalid_certs && self.client_pfx.is_empty() {
-            &[]
-        } else if has_explicit_ca {
-            self.ca_pems.as_slice()
-        } else {
-            environment.ca_pems()
-        };
-        build_node_tls_config(
-            ca_pems,
+        build_node_verifier(
+            if has_explicit_ca {
+                self.ca_pems.as_slice()
+            } else {
+                environment.ca_pems()
+            },
             !has_explicit_ca,
             self.servername.clone().filter(|name| !name.is_empty()),
             self.check_server_identity_callback != 0,
-            accept_invalid_certs,
-            self.client_pfx.first(),
         )
+    }
+
+    /// For a request that accepts any chain, the verifier that decides
+    /// `socket.authorized`. Node ignores unusable CA material, so `None` here
+    /// means no root is trusted.
+    pub(crate) fn audit(&self) -> Option<std::sync::Arc<dyn ServerCertVerifier>> {
+        if !self.accept_invalid_certs() {
+            return None;
+        }
+        self.node_verifier()
+            .ok()
+            .map(|verifier| std::sync::Arc::new(verifier) as _)
     }
 }
 
@@ -215,9 +231,6 @@ struct NodeCaVerifier {
     skip_hostname: bool,
 }
 
-#[derive(Debug)]
-struct AcceptInvalidCertificates;
-
 fn webpki_certificate_error(error: &rustls::Error) -> Option<&rustls_webpki::Error> {
     let rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other)) = error else {
         return None;
@@ -225,56 +238,7 @@ fn webpki_certificate_error(error: &rustls::Error) -> Option<&rustls_webpki::Err
     other.0.downcast_ref::<rustls_webpki::Error>()
 }
 
-impl rustls::client::danger::ServerCertVerifier for AcceptInvalidCertificates {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        vec![
-            rustls::SignatureScheme::RSA_PKCS1_SHA1,
-            rustls::SignatureScheme::ECDSA_SHA1_Legacy,
-            rustls::SignatureScheme::RSA_PKCS1_SHA256,
-            rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
-            rustls::SignatureScheme::RSA_PKCS1_SHA384,
-            rustls::SignatureScheme::ECDSA_NISTP384_SHA384,
-            rustls::SignatureScheme::RSA_PKCS1_SHA512,
-            rustls::SignatureScheme::ECDSA_NISTP521_SHA512,
-            rustls::SignatureScheme::RSA_PSS_SHA256,
-            rustls::SignatureScheme::RSA_PSS_SHA384,
-            rustls::SignatureScheme::RSA_PSS_SHA512,
-            rustls::SignatureScheme::ED25519,
-            rustls::SignatureScheme::ED448,
-        ]
-    }
-}
-
-impl rustls::client::danger::ServerCertVerifier for NodeCaVerifier {
+impl ServerCertVerifier for NodeCaVerifier {
     fn verify_server_cert(
         &self,
         end_entity: &rustls::pki_types::CertificateDer<'_>,
@@ -327,6 +291,17 @@ impl rustls::client::danger::ServerCertVerifier for NodeCaVerifier {
                     );
                 if hostname_valid && (chain_was_valid || exact_ca_leaf || legacy_direct_chain) {
                     Ok(rustls::client::danger::ServerCertVerified::assertion())
+                } else if exact_ca_leaf || legacy_direct_chain {
+                    // The chain is trusted, so what is left to report is the name.
+                    Err(rustls::server::ParsedCertificate::try_from(end_entity)
+                        .and_then(|leaf| {
+                            rustls::client::verify_server_name(&leaf, verification_name)
+                        })
+                        .err()
+                        .filter(|_| exact_ca_leaf)
+                        .unwrap_or(rustls::Error::InvalidCertificate(
+                            rustls::CertificateError::NotValidForName,
+                        )))
                 } else {
                     Err(perry_ext_net::classify_certificate_error(
                         error,
@@ -477,14 +452,12 @@ fn legacy_direct_certificate_is_valid(
         .is_ok()
 }
 
-fn build_node_tls_config(
+fn build_node_verifier(
     ca_pems: &[Vec<u8>],
     include_default_roots: bool,
     expected_server_name: Option<String>,
     skip_hostname: bool,
-    accept_invalid_certs: bool,
-    client_pfx: Option<&(Vec<u8>, String)>,
-) -> Result<rustls::ClientConfig, String> {
+) -> Result<NodeCaVerifier, String> {
     let mut roots = rustls::RootCertStore::empty();
     if include_default_roots {
         roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -502,25 +475,25 @@ fn build_node_tls_config(
     if !ca_pems.is_empty() && exact_trust.is_empty() {
         return Err("https: CA option contained no certificates".to_string());
     }
+    let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
+        std::sync::Arc::new(roots),
+        std::sync::Arc::new(rustls::crypto::ring::default_provider()),
+    )
+    .build()
+    .map_err(|error| format!("https: invalid CA verifier: {error}"))?;
+    Ok(NodeCaVerifier {
+        inner,
+        exact_trust,
+        expected_server_name,
+        skip_hostname,
+    })
+}
 
+fn build_node_tls_config(
+    verifier: std::sync::Arc<dyn ServerCertVerifier>,
+    client_pfx: Option<&(Vec<u8>, String)>,
+) -> Result<rustls::ClientConfig, String> {
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let verifier: std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier> =
-        if accept_invalid_certs {
-            std::sync::Arc::new(AcceptInvalidCertificates)
-        } else {
-            let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
-                std::sync::Arc::new(roots),
-                provider.clone(),
-            )
-            .build()
-            .map_err(|error| format!("https: invalid CA verifier: {error}"))?;
-            std::sync::Arc::new(NodeCaVerifier {
-                inner,
-                exact_trust,
-                expected_server_name,
-                skip_hostname,
-            })
-        };
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|error| format!("https: build TLS config: {error}"))
@@ -1214,9 +1187,7 @@ mod tests {
     #[test]
     fn builds_node_ca_config_for_explicit_endpoint_certificate() {
         let certificate = fixture(include_str!("../tests/fixtures/rsa_cert.crt.b64"));
-        assert!(
-            build_node_tls_config(&[certificate.clone()], false, None, false, false, None,).is_ok()
-        );
+        assert!(build_node_verifier(&[certificate.clone()], false, None, false).is_ok());
         let certificate_der = rustls_pemfile::certs(&mut std::io::Cursor::new(&certificate))
             .next()
             .expect("fixture contains a certificate")

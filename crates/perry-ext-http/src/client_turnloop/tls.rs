@@ -27,6 +27,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::ServerName;
 
 use crate::tls_client::TlsOptions;
@@ -39,8 +40,15 @@ pub(crate) struct TlsPlan {
     pub(super) metadata: perry_ext_net::native_transport::ClientTlsMetadata,
 }
 
-fn configs() -> &'static Mutex<HashMap<u64, Arc<rustls::ClientConfig>>> {
-    static CONFIGS: OnceLock<Mutex<HashMap<u64, Arc<rustls::ClientConfig>>>> = OnceLock::new();
+/// A config and, when it accepts any chain, the verifier that decides
+/// `socket.authorized`. Both depend on the same options.
+type Config = (
+    Arc<rustls::ClientConfig>,
+    Option<Arc<dyn ServerCertVerifier>>,
+);
+
+fn configs() -> &'static Mutex<HashMap<u64, Config>> {
+    static CONFIGS: OnceLock<Mutex<HashMap<u64, Config>>> = OnceLock::new();
     CONFIGS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -77,15 +85,15 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
         .unwrap_or_else(|e| e.into_inner())
         .get(&key)
         .cloned();
-    let config = match cached {
-        Some(config) => config,
+    let (config, audit) = match cached {
+        Some(cached) => cached,
         None => {
             let mut built = options.client_config()?;
             // `servername: ''` is Node's way of sending no SNI at all.
             if options.servername.as_deref() == Some("") {
                 built.enable_sni = false;
             }
-            let built = Arc::new(built);
+            let built = (Arc::new(built), options.audit());
             configs()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -103,12 +111,6 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
         .unwrap_or(url_host);
     let server_name = ServerName::try_from(name.to_string())
         .map_err(|_| format!("ERR_TLS_CERT_ALTNAME_INVALID: invalid servername {name:?}"))?;
-    let environment = perry_ffi::node_tls_client_environment();
-    let ca = if !options.ca_pems.is_empty() {
-        Some(options.ca_pems.clone())
-    } else {
-        (!environment.ca_pems().is_empty()).then(|| environment.ca_pems().to_vec())
-    };
     Ok(TlsPlan {
         config,
         server_name,
@@ -118,7 +120,7 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
                 .clone()
                 .unwrap_or_else(|| name.to_string()),
             verify: !options.accept_invalid_certs(),
-            ca,
+            audit,
             certificate_pem: options.client_certificate_pem()?,
         },
     })

@@ -21,16 +21,8 @@ fn verifier(
 ) -> NodeConfiguredCaVerifier {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(CertificateDer::from(root.to_vec())).unwrap();
-    let roots = Arc::new(roots);
-    let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
-        roots.clone(),
-        Arc::new(rustls::crypto::ring::default_provider()),
-    )
-    .build()
-    .unwrap();
     NodeConfiguredCaVerifier {
-        inner,
-        roots,
+        roots: Arc::new(roots),
         configured,
         custom_identity,
     }
@@ -124,6 +116,14 @@ fn handshake(config: Arc<rustls::ClientConfig>, leaf: &[u8], host: &str) -> (boo
         rustls_pemfile::private_key(&mut key).unwrap().unwrap(),
     )
     .unwrap();
+    run_handshake(config, server, host)
+}
+
+fn run_handshake(
+    config: Arc<rustls::ClientConfig>,
+    server: rustls::ServerConfig,
+    host: &str,
+) -> (bool, Option<String>) {
     let mut server = crate::turnloop_tls::TlsSession::server(Arc::new(server)).unwrap();
     let mut client = crate::turnloop_tls::TlsSession::client(
         config,
@@ -153,7 +153,7 @@ fn factory(root: &[u8], data: Option<&TlsClientConfigData>) -> Arc<rustls::Clien
     if !root.is_empty() {
         roots.add(CertificateDer::from(root.to_vec())).unwrap();
     }
-    finish_verified_client_config(roots, data).unwrap()
+    finish_verified_client_config(Arc::new(roots), data).unwrap()
 }
 
 #[test]
@@ -281,74 +281,218 @@ fn fixture_chain(names: &[&str]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+fn roots_of(names: &[&str]) -> rustls::RootCertStore {
+    let mut roots = rustls::RootCertStore::empty();
+    for der in fixture_chain(names) {
+        roots.add(CertificateDer::from(der)).unwrap();
+    }
+    roots
+}
+
+fn verdict(
+    trusted: &[&str],
+    chain: &[Vec<u8>],
+    host: &str,
+    custom_identity: bool,
+) -> Result<(), &'static str> {
+    let verifier = NodeConfiguredCaVerifier {
+        roots: Arc::new(roots_of(trusted)),
+        configured: fixture_chain(trusted),
+        custom_identity,
+    };
+    permissive::verdict(
+        Some(&verifier),
+        chain,
+        &ServerName::try_from(host.to_string()).unwrap(),
+        UnixTime::now(),
+    )
+}
+
 // Node 26.12.1's `authorizationError` for the same chains (the parity case
 // handshake/authorization-error-causes.ts compares the socket end to end).
 #[test]
-fn unverified_chain_verdict_names_openssl_cause() {
-    let mut roots = rustls::RootCertStore::empty();
-    roots
-        .add(CertificateDer::from(
-            fixture_chain(&["cause-ca.pem"]).remove(0),
-        ))
-        .unwrap();
-    let untrusted = rustls::RootCertStore::empty();
-    let now = UnixTime::now();
+fn permissive_verdict_names_openssl_cause() {
+    let _serial = crate::test_serial();
+    let ca = "cause-ca.pem";
     let leaf = "cause-leaf.pem";
-    let by_intermediate = ["cause-leaf-by-intermediate.pem", "cause-intermediate.pem"];
-    for (store, names, expected) in [
+    let self_signed = "cause-self-signed-leaf.pem";
+    let by_intermediate = "cause-leaf-by-intermediate.pem";
+    let intermediate = "cause-intermediate.pem";
+    let unrelated = "localhost-cert.pem";
+    let depth_zero = Err("DEPTH_ZERO_SELF_SIGNED_CERT");
+    let leaf_only = Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+    let in_chain = Err("SELF_SIGNED_CERT_IN_CHAIN");
+    let no_root = Err("UNABLE_TO_GET_ISSUER_CERT_LOCALLY");
+    for (trusted, chain, expected) in [
+        (&[][..], &[unrelated][..], depth_zero),
+        (&[], &[self_signed], depth_zero),
+        (&[], &[self_signed, ca], depth_zero),
+        (&[], &[leaf], leaf_only),
+        (&[], &[leaf, unrelated], leaf_only),
+        (&[], &[leaf, ca], in_chain),
+        (&[], &[leaf, ca, unrelated], in_chain),
+        (&[], &[by_intermediate, intermediate], no_root),
+        (&[], &[by_intermediate, intermediate, ca], in_chain),
+        (&[], &[by_intermediate, ca, intermediate], in_chain),
+        (&[ca], &["cause-leaf-expired.pem"], Err("CERT_HAS_EXPIRED")),
+        (&[ca], &[leaf], Ok(())),
+        (&[ca], &[by_intermediate, intermediate], Ok(())),
+        // The leaf itself is listed in `ca`.
+        (&[unrelated], &[unrelated], Ok(())),
+        (&[self_signed], &[self_signed], Ok(())),
+        (&[leaf], &[leaf], leaf_only),
         (
-            &untrusted,
-            &["localhost-cert.pem"][..],
-            Err("DEPTH_ZERO_SELF_SIGNED_CERT"),
+            &["cause-leaf-expired.pem"],
+            &["cause-leaf-expired.pem"],
+            Err("CERT_HAS_EXPIRED"),
         ),
-        (
-            &untrusted,
-            &["cause-self-signed-leaf.pem"],
-            Err("DEPTH_ZERO_SELF_SIGNED_CERT"),
-        ),
-        (&untrusted, &[leaf], Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE")),
-        (
-            &untrusted,
-            &[leaf, "cause-ca.pem"],
-            Err("SELF_SIGNED_CERT_IN_CHAIN"),
-        ),
-        (
-            &untrusted,
-            &by_intermediate,
-            Err("UNABLE_TO_GET_ISSUER_CERT_LOCALLY"),
-        ),
-        (&roots, &["cause-leaf-expired.pem"], Err("CERT_HAS_EXPIRED")),
-        (&roots, &[leaf], Ok(())),
-        (&roots, &by_intermediate, Ok(())),
+        (&[], &[], leaf_only),
     ] {
-        let chain = fixture_chain(names);
         assert_eq!(
-            certificate_cause::unverified_chain_verdict(store, &chain, None, now),
+            verdict(trusted, &fixture_chain(chain), "localhost", false),
             expected,
-            "{names:?}"
+            "{chain:?} trusting {trusted:?}"
+        );
+    }
+    for (trusted, chain, custom_identity, expected) in [
+        (ca, leaf, false, Err("ERR_TLS_CERT_ALTNAME_INVALID")),
+        (
+            unrelated,
+            unrelated,
+            false,
+            Err("ERR_TLS_CERT_ALTNAME_INVALID"),
+        ),
+        // A `checkServerIdentity` callback owns the name, never the chain.
+        (ca, leaf, true, Ok(())),
+        (unrelated, leaf, true, leaf_only),
+        // A chain failure wins over a name failure.
+        (unrelated, leaf, false, leaf_only),
+    ] {
+        assert_eq!(
+            verdict(
+                &[trusted],
+                &fixture_chain(&[chain]),
+                "example.com",
+                custom_identity
+            ),
+            expected,
+            "{chain} trusting {trusted}, callback {custom_identity}"
         );
     }
     assert_eq!(
-        certificate_cause::unverified_chain_verdict(&roots, &[], None, now),
-        Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
+        permissive::verdict(
+            None,
+            &fixture_chain(&[leaf]),
+            &ServerName::try_from("localhost").unwrap(),
+            UnixTime::now(),
+        ),
+        leaf_only,
+        "no usable root"
     );
-    let chain = fixture_chain(&[leaf]);
-    for (host, expected) in [
-        ("localhost", Ok(())),
-        ("127.0.0.1", Ok(())),
-        ("example.com", Err("ERR_TLS_CERT_ALTNAME_INVALID")),
+}
+
+/// Presents `leaf` but signs the handshake with an unrelated key.
+#[derive(Debug)]
+struct ReplayedCertificate(Arc<rustls::sign::CertifiedKey>);
+
+impl rustls::server::ResolvesServerCert for ReplayedCertificate {
+    fn resolve(
+        &self,
+        _hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(self.0.clone())
+    }
+}
+
+// Node also ends this handshake with `rejectUnauthorized: false`: OpenSSL
+// checks the signature whatever the verify mode.
+#[test]
+fn a_permissive_client_refuses_a_peer_without_the_leaf_key() {
+    let _serial = crate::test_serial();
+    let provider = rustls::crypto::ring::default_provider();
+    let own = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/parity/node-suite/tls/fixtures/localhost-key.pem"
+    ));
+    let own = rustls_pemfile::private_key(&mut own.as_slice())
+        .unwrap()
+        .unwrap();
+    let other = rustls::pki_types::PrivateKeyDer::Pkcs8(
+        include_bytes!("test_data/unrelated-rsa-key.der")
+            .as_slice()
+            .into(),
+    );
+    for (key, version, proven) in [
+        (own.clone_key(), &rustls::version::TLS12, true),
+        (own, &rustls::version::TLS13, true),
+        (other.clone_key(), &rustls::version::TLS12, false),
+        (other, &rustls::version::TLS13, false),
     ] {
-        let name = ServerName::try_from(host).unwrap();
+        let signing = provider.key_provider.load_private_key(key).unwrap();
+        let chain = fixture_chain(&["cause-leaf.pem"])
+            .into_iter()
+            .map(CertificateDer::from)
+            .collect();
+        let server = rustls::ServerConfig::builder_with_provider(provider.clone().into())
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_cert_resolver(Arc::new(ReplayedCertificate(Arc::new(
+                rustls::sign::CertifiedKey::new(chain, signing),
+            ))));
+        let (completed, failure) = run_handshake(
+            build_client_config(false, None).unwrap(),
+            server,
+            "localhost",
+        );
         assert_eq!(
-            certificate_cause::unverified_chain_verdict(&roots, &chain, Some(&name), now),
-            expected,
-            "{host}"
+            (completed, failure.is_none()),
+            (proven, proven),
+            "{failure:?}"
         );
     }
-    let name = ServerName::try_from("example.com").unwrap();
-    assert_eq!(
-        certificate_cause::unverified_chain_verdict(&untrusted, &chain, Some(&name), now),
-        Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"),
-        "a chain failure wins over a name failure"
-    );
+}
+
+#[test]
+fn a_leaf_key_this_build_cannot_check_is_never_authorized() {
+    let _serial = crate::test_serial();
+    let p521 = include_bytes!("test_data/p521-self-signed.der").to_vec();
+    #[derive(Debug)]
+    struct Trusting;
+    impl ServerCertVerifier for Trusting {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            unreachable!()
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            unreachable!()
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            Vec::new()
+        }
+    }
+    let name = ServerName::try_from("localhost").unwrap();
+    let judge =
+        |leaf: Vec<u8>| permissive::verdict(Some(&Trusting), &[leaf], &name, UnixTime::now());
+    assert_eq!(judge(p521), Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"));
+    assert_eq!(judge(self_signed_leaf()), Ok(()));
 }

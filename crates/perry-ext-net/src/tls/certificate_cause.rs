@@ -53,57 +53,36 @@ pub(crate) fn node_cause_code(error: &rustls::Error) -> Option<&'static str> {
     }
 }
 
-/// Node's `authorizationError` for the chain a `rejectUnauthorized: false`
-/// client accepted unchecked. Like Node, the chain is verified after the
-/// handshake, then `server_name` unless a `checkServerIdentity` callback
-/// owns that decision; a chain failure wins over a name failure.
-pub(super) fn unverified_chain_verdict(
-    roots: &rustls::RootCertStore,
-    chain: &[Vec<u8>],
-    server_name: Option<&rustls::pki_types::ServerName<'_>>,
-    now: rustls::pki_types::UnixTime,
-) -> Result<(), &'static str> {
-    use rustls::pki_types::CertificateDer;
-    let Some(leaf) = chain.first() else {
-        return Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
-    };
-    let leaf_der = CertificateDer::from(leaf.as_slice());
-    let parsed = rustls::server::ParsedCertificate::try_from(&leaf_der)
-        .map_err(|error| crate::turnloop_tls::node_code(&error))?;
-    let intermediates: Vec<_> = chain[1..]
-        .iter()
-        .map(|der| CertificateDer::from(der.as_slice()))
-        .collect();
-    let provider = rustls::crypto::ring::default_provider();
-    rustls::client::verify_server_cert_signed_by_trust_anchor(
-        &parsed,
-        roots,
-        &intermediates,
-        now,
-        provider.signature_verification_algorithms.all,
-    )
-    .map_err(|error| match error {
-        rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer) => {
-            unknown_issuer_code(chain)
-        }
-        error => crate::turnloop_tls::node_code(&classify(error, leaf)),
-    })?;
-    match server_name {
-        Some(name) => rustls::client::verify_server_name(&parsed, name)
-            .map_err(|error| crate::turnloop_tls::node_code(&error)),
-        None => Ok(()),
-    }
-}
-
 /// OpenSSL's cause for a chain that reaches no trusted root, which webpki
-/// reports as one `UnknownIssuer`: it depends on what the peer presented.
-pub(crate) fn unknown_issuer_code(chain: &[Vec<u8>]) -> &'static str {
-    let self_signed = |der: &Vec<u8>| verified_self_signature(der).unwrap_or(false);
-    match chain {
-        [leaf] if self_signed(leaf) => "DEPTH_ZERO_SELF_SIGNED_CERT",
-        [] | [_] => "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-        [.., last] if self_signed(last) => "SELF_SIGNED_CERT_IN_CHAIN",
-        _ => "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+/// reports as one `UnknownIssuer`. Like OpenSSL, it follows issuer names from
+/// the leaf, so the order of the presented certificates and any unrelated one
+/// among them do not matter.
+pub(super) fn unknown_issuer_code(chain: &[Vec<u8>]) -> &'static str {
+    let presented: Vec<_> = chain
+        .iter()
+        .filter_map(|der| x509_cert::Certificate::from_der(der).ok())
+        .collect();
+    let mut last = presented.first();
+    let mut depth = 0;
+    while let Some(certificate) = last.map(x509_cert::Certificate::tbs_certificate) {
+        if certificate.issuer() == certificate.subject() {
+            return if depth == 0 {
+                "DEPTH_ZERO_SELF_SIGNED_CERT"
+            } else {
+                "SELF_SIGNED_CERT_IN_CHAIN"
+            };
+        }
+        // Certificates that name each other as issuer would never end the walk.
+        last = presented
+            .iter()
+            .find(|issuer| issuer.tbs_certificate().subject() == certificate.issuer())
+            .filter(|_| depth < presented.len());
+        depth += usize::from(last.is_some());
+    }
+    if depth == 0 {
+        "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
+    } else {
+        "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
     }
 }
 
