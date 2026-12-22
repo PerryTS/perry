@@ -1000,6 +1000,18 @@ pub(crate) fn lower_let(
     // then store. Same for stack-local lets.
     if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
         ctx.local_types.insert(id, refined_ty.clone());
+        // A function binding initialized at link time already holds its
+        // function, or whatever a cycle partner made the module assign since.
+        if let Some(perry_hir::Expr::FuncRef(func)) = init {
+            if ctx
+                .strings
+                .link_function_bindings
+                .get(&id)
+                .is_some_and(|(linked, _, _)| linked == func)
+            {
+                return Ok(());
+            }
+        }
         if let Some(init_expr) = init {
             let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
             let g_ref = format!("@{}", global_name);
