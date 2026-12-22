@@ -272,7 +272,8 @@ pub(super) fn reads_lane(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 | Expr::RegionOut { .. }
                 | Expr::Uint8ArrayGet { .. }
                 | Expr::BufferIndexGet { .. }
-        ) || crate::lower_call::atomics_inline::region_load(ctx, e).is_some();
+        ) || crate::lower_call::atomics_inline::region_load(ctx, e).is_some()
+            || crate::lower_call::dataview_intrinsic::view_access(e).is_some();
     });
     found
 }
@@ -289,7 +290,7 @@ pub(super) fn disjoint_storage(
     for (id, s) in storage.iter() {
         let wide = ctx.block().zext(I32, &s.len, I64);
         let shift = match s.kind {
-            0 | 1 | 8 | STRING_KIND => 0,
+            0 | 1 | 8 | STRING_KIND | DATA_VIEW_KIND => 0,
             2 | 3 | 11 => 1,
             4..=6 => 2,
             _ => 3,
