@@ -1,0 +1,2 @@
+- `node:crypto`: ECDH, Diffie-Hellman and `X509Certificate` objects are freed, with their private keys, when nothing refers to them.
+- An EC JWK whose `d`, `x` and `y` are not one key throws `ERR_CRYPTO_INVALID_JWK`, and a SEC1 key that names no curve is refused.
