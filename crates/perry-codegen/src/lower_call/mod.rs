@@ -1010,13 +1010,6 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
         }
     }
 
-    // #3656: `p.call(thisArg, …)` / `p.apply(thisArg, argsArray)` on a Proxy
-    // routes through the proxy's `[[Call]]` (apply trap) rather than reading
-    // `.call`/`.apply` off the forwarded target.
-    if let Some(v) = crate::expr::proxy_reflect::try_lower_proxy_fn_call_apply(ctx, callee, args)? {
-        return Ok(v);
-    }
-
     // #5196: `proxy.method(args)` (e.g. `proxyArray.map(fn)`) — the fused
     // member-call form. Route through `js_native_call_method` so `this` binds
     // to the proxy and array methods iterate it through its `get` trap.

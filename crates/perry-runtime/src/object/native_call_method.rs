@@ -53,6 +53,7 @@ pub(super) use crate::typedarray_hook_slots::dispatch_typed_array_method;
 use bare_receiver::{
     canonicalize_bare_gc_receiver, dispatch_unvouched_bare_as_number, is_unvouched_bare_word,
 };
+pub(crate) use common_methods::apply_argument_list;
 use disposal::{
     js_using_check_disposable, try_disposable_stack_method_dispatch, try_symbol_dispose_dispatch,
 };
@@ -69,6 +70,7 @@ pub(crate) use object_proto::{
     js_object_is_prototype_of_value, js_object_prototype_to_locale_string, named_method_cell,
 };
 pub(crate) use proto_dispatch::try_dispatch_instance_method_value;
+pub(crate) use proto_dispatch::{fn_proto_receiver_not_callable, throw_fn_proto_not_callable_on};
 pub(crate) use typed_array::typed_array_method_tower;
 
 /// The receiver predicate of a class instance's fast method call

@@ -1177,6 +1177,9 @@ fn elision_for(
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         out.native_member_calls =
             perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
+        // The `.call` / `.apply` sites among them that read `Function.prototype`'s.
+        out.function_member_calls =
+            perry_wpfacts::function_member_calls_of(pf, module, namespace_pairs_on());
         // HASOWN6: the `.call` sites proven to call `hasOwnProperty`.
         out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
         // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.

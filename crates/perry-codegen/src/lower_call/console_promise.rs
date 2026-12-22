@@ -1342,8 +1342,34 @@ pub fn try_lower_native_method_str_dispatch(
             // ConstFn lane names this method's body (compile-time facts; the
             // emitted shape compare is the proof).
             let lanes = crate::codegen::static_constfn::static_method_lanes(ctx, object, property);
+            // `f.call(..)` / `f.apply(..)` the facts prove read the realm's
+            // own member: no lookup, the intrinsic's semantics on `f`.
+            if let Some(r) =
+                crate::expr::method_site::try_lower_proven_function_member_call(ctx, callee, args)?
+            {
+                return Ok(Some(r));
+            }
+            // `f.call(..)` / `f.apply(..)` whose arguments cannot observe the
+            // member read: one fused runtime call reads it and calls it.
+            if crate::expr::method_site::is_function_member_key(property)
+                && !crate::expr::method_site::args_may_observe_lookup(ctx, args)
+                && !crate::expr::method_site::apply_forwards_arguments(ctx, property, args)
+                && crate::expr::method_site::method_site_enabled(ctx, property, args.len())
+            {
+                return crate::expr::method_site::lower_fused_function_member_call(
+                    ctx,
+                    object,
+                    property,
+                    args,
+                    call_byte_offset,
+                )
+                .map(Some);
+            }
             // #11910: arguments that can run code see the method read first.
-            if crate::expr::method_site::args_may_observe_lookup(ctx, args)
+            // `call`/`apply` whose arguments can run code read their member
+            // before them and call the value read.
+            if (crate::expr::method_site::args_may_observe_lookup(ctx, args)
+                || crate::expr::method_site::is_function_member_key(property))
                 && crate::expr::method_site::method_site_enabled(ctx, property, args.len())
             {
                 // Taken by the split call before it lowers anything.

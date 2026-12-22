@@ -537,7 +537,7 @@ pub(crate) unsafe fn dispatch_function_proto_method(
 /// receiver re-read after it: the generic walk runs `length` / index getters
 /// and Proxy traps, which can collect, so the two are held in handles across
 /// that walk only. A real Array or an `arguments` object runs no user code.
-unsafe fn apply_argument_list(
+pub(crate) unsafe fn apply_argument_list(
     callee: f64,
     receiver: f64,
     args_arr_val: f64,

@@ -167,7 +167,7 @@ pub(crate) unsafe fn enter_compiled_body(
 /// unchanged (an object, `undefined`, `null`, or any value for a strict
 /// body), and no `this` capture `rebind_explicit_this` would clone.
 #[inline(always)]
-unsafe fn receiver_passes_unchanged(
+pub(crate) unsafe fn receiver_passes_unchanged(
     recv: f64,
     closure: *const crate::closure::ClosureHeader,
     info: &crate::closure::JsFunctionInfo,

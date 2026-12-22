@@ -147,6 +147,11 @@ pub(crate) fn namespace_callee(
             return no("a store on the namespace may reach the member");
         }
     }
+    // The member may be inherited (`TypeError.apply`): a constructor of the
+    // chain that holds the key first answers the read (10.1.8.1).
+    if a.is_some_and(|a| !crate::builtins::ns_chain_unstored(m, ns, a)) {
+        return no("a store on the namespace's chain may reach the member");
+    }
     for (&(t, k), _) in m.native_writes.iter() {
         if t == TOP || !crate::builtins::global_object(m, t) {
             continue;
