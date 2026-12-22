@@ -734,7 +734,9 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
                 0
             };
             let snap_frame = crate::expr::snap_env_site::enter_let(ctx, *id, init.as_ref());
+            crate::expr::int_twin::enter_let(ctx, *id, init.as_ref());
             let lowered = lower_let(ctx, *id, name, init.as_ref(), ty, *mutable);
+            crate::expr::int_twin::exit_let(ctx, *id);
             ctx.snap_lowering = snap_frame;
             ctx.pushed_array_birth = 0;
             lowered?;

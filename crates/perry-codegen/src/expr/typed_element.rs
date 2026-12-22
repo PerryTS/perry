@@ -1523,6 +1523,12 @@ fn emit_read(
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let value = super::ta_element_read::emit_element(ctx.block(), LaneMem::Plain, &ptr, kind);
+        if !is_float_kind(kind) {
+            if let Some(slot) = super::int_twin::wanted(ctx) {
+                let word = emit_int_lane(ctx.block(), &ptr, kind, I32, LaneMem::Plain);
+                ctx.block().store(I32, &word, &slot);
+            }
+        }
         incoming.push((value, ctx.block().label.clone()));
         ctx.block().br(&done_l);
     } else {

@@ -31,7 +31,7 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, Expr, Stmt};
 
 use super::FnCtx;
-use crate::types::{DOUBLE, I1};
+use crate::types::DOUBLE;
 
 /// The locals of `body` that are a direct operand of `+ - * /` (closure
 /// bodies excluded: they are other functions) and never assigned.
@@ -99,7 +99,7 @@ pub(crate) fn materialize(ctx: &mut FnCtx<'_>, id: u32) -> Result<()> {
     )?;
     let is_num = crate::stmt::emit_js_value_is_number(ctx, &value);
     let nan = crate::nanbox::double_literal(f64::from_bits(0x7FF8_0000_0000_0000));
-    let number = ctx.block().select(I1, &is_num, DOUBLE, &value, &nan);
+    let number = super::facts_number::number_or_nan(ctx, &is_num, &value, &nan);
     let slot = match ctx.number_shadows.get(&id) {
         Some(slot) => slot.clone(),
         None => {
