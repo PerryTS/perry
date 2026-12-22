@@ -6406,14 +6406,16 @@ dependencies = [
 
 [[package]]
 name = "printpdf"
-version = "0.12.14"
+version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "658f7c0506ba72778073f482ae3d98b14678d34c083757dd72c72e6b01f2050f"
+checksum = "7b16dbac5d7798d9d93bba435424bf058181d69d5998386d968e49b4a42c9c0e"
 dependencies = [
  "allsorts-azul",
  "base64 0.23.1",
+ "encoding_rs",
  "flate2",
  "getrandom 0.4.4",
+ "glyph-names",
  "lopdf",
  "serde",
  "serde_derive",
