@@ -13,11 +13,25 @@ af	MMM	MMMM–MMM
 af	MMMEd	dE d MMM – E d MMMM
 af	MMMd	dd–d MMMMd MMM – d MMM
 af	Md	dd/M – d/MM
+af	available/Bhm	hh:mm B
+af	available/Bhms	hh:mm:ss B
 af	available/Ehm	E hh:mm a
 af	available/Ehms	E hh:mm:ss a
 af	dateFormat/full	EEEE dd MMMM y
 af	dateFormat/long	dd MMMM y
 af	dateFormat/medium	dd MMM y
+af	dayPeriod/abbreviated/afternoon1	die middag
+af	dayPeriod/abbreviated/evening1	die aand
+af	dayPeriod/abbreviated/morning1	die oggend
+af	dayPeriod/abbreviated/night1	die nag
+af	dayPeriod/narrow/afternoon1	in die middag
+af	dayPeriod/narrow/evening1	in die aand
+af	dayPeriod/narrow/morning1	die oggend
+af	dayPeriod/narrow/night1	in die nag
+af	dayPeriod/wide/afternoon1	die middag
+af	dayPeriod/wide/evening1	die aand
+af	dayPeriod/wide/morning1	die oggend
+af	dayPeriod/wide/night1	die nag
 af	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
 af	generic/Gy	Gy G – y Gyy–y G
 af	generic/GyMEd	dE d-M-y – E d-M-y GGGGGGE d-M-y GGGGG – E d-M-y GGGGGME d-M-y – E d-M-y GGGGGy
@@ -107,12 +121,30 @@ am	MEd	dE d/M – E d/MME፣ d/M – E፣ d/M
 am	MMM	MMMM–MMM
 am	MMMEd	dE d – E d፣ MMMMMMM d, E – MMM d, E
 am	Md	dd–d/MMd/M – d/M
+am	available/Bh	B h
+am	available/Bhm	B h:mm
+am	available/Bhms	B h:mm:ss
 am	available/Ehm	E a h:mm
 am	available/Ehms	E a h:mm:ss
 am	dateFormat/full	EEEE d MMMM y
 am	dateFormat/long	d MMMM y
 am	dateFormat/medium	d MMM y
 am	dateFormat/short	dd/MM/y
+am	dayPeriod/abbreviated/afternoon1	ከሰዓት
+am	dayPeriod/abbreviated/evening1	በምሽት
+am	dayPeriod/abbreviated/morning1	ጥዋት
+am	dayPeriod/abbreviated/night1	በሌሊት
+am	dayPeriod/abbreviated/noon	ቀትር
+am	dayPeriod/narrow/afternoon1	ከሰዓት
+am	dayPeriod/narrow/evening1	በምሽት
+am	dayPeriod/narrow/morning1	ጥዋት
+am	dayPeriod/narrow/night1	በሌሊት
+am	dayPeriod/narrow/noon	ቀ
+am	dayPeriod/wide/afternoon1	ከሰዓት
+am	dayPeriod/wide/evening1	በምሽት
+am	dayPeriod/wide/morning1	ጥዋት
+am	dayPeriod/wide/night1	በሌሊት
+am	dayPeriod/wide/noon	ቀትር
 am	fallback	{0} – {1}
 am	generic/Bh	Bh B – h Bhh–h B
 am	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
@@ -158,6 +190,27 @@ ar	dateFormat/full	EEEE، d MMMM y
 ar	dateFormat/long	d MMMM y
 ar	dateFormat/medium	dd‏/MM‏/y
 ar	dateFormat/short	d‏/M‏/y
+ar	dayPeriod/abbreviated/afternoon1	ظهرًا
+ar	dayPeriod/abbreviated/afternoon2	بعد الظهر
+ar	dayPeriod/abbreviated/evening1	مساءً
+ar	dayPeriod/abbreviated/morning1	فجرًا
+ar	dayPeriod/abbreviated/morning2	ص
+ar	dayPeriod/abbreviated/night1	في المساء
+ar	dayPeriod/abbreviated/night2	ليلاً
+ar	dayPeriod/narrow/afternoon1	ظهرًا
+ar	dayPeriod/narrow/afternoon2	بعد الظهر
+ar	dayPeriod/narrow/evening1	مساءً
+ar	dayPeriod/narrow/morning1	فجرًا
+ar	dayPeriod/narrow/morning2	صباحًا
+ar	dayPeriod/narrow/night1	منتصف الليل
+ar	dayPeriod/narrow/night2	ليلاً
+ar	dayPeriod/wide/afternoon1	ظهرًا
+ar	dayPeriod/wide/afternoon2	بعد الظهر
+ar	dayPeriod/wide/evening1	مساءً
+ar	dayPeriod/wide/morning1	في الصباح
+ar	dayPeriod/wide/morning2	صباحًا
+ar	dayPeriod/wide/night1	في المساء
+ar	dayPeriod/wide/night2	ليلاً
 ar	fallback	{0} – {1}
 ar	generic/Gy	Gy G – y Gyy–y G
 ar	generic/GyMEd	dE, dd-MM-y – E, dd-MM-y GGGGGE, dd-MM-y GGGG – E, dd-MM-y GGGGME, dd-MM-y – E, dd-MM-y GGGGyE, dd-MM-y – E,dd-MM-y GGGG
@@ -182,6 +235,8 @@ ar	yMMMEd	dE، d – E، d MMM، yME، d MMM – E، d MMM، yyE، d MMM y 
 ar	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
 ar	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
 ar	yMd	dd‏/M‏/y – d‏/M‏/yMy
+ar-LY	dayPeriod/abbreviated/night2	ل
+ar-SA	dayPeriod/abbreviated/night2	ل
 as	Bh	Bh B – h Bhh – h B
 as	Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
 as	Gy	GG y – G yyG y – y
@@ -195,6 +250,9 @@ as	MEd	dE, dd-MM – E, dd-MMM
 as	MMMEd	dE, d MMM – E, d MMMM
 as	MMMd	dd – d MMMMd MMM – d MMM
 as	Md	ddd-MM – dd-MMM
+as	available/Bh	B h
+as	available/Bhm	B h:mm
+as	available/Bhms	B h:mm:ss
 as	available/Ehm	E a h:mm
 as	available/Ehms	E a h:mm:ss
 as	dateFormat/full	EEEE, d MMMM, y
@@ -313,12 +371,36 @@ az	MEd	ddd.MM, E – dd.MM, EM
 az	MMMEd	dd MMM, E – d MMM, EM
 az	MMMd	dd–d MMMMd MMM – d MMM
 az	Md	ddd.MM – dd.MMM
+az	available/Bh	B h
+az	available/Bhm	B h:mm
+az	available/Bhms	B h:mm:ss
 az	available/Ehm	E h:mm a
 az	available/Ehms	E h:mm:ss a
 az	dateFormat/full	d MMMM y, EEEE
 az	dateFormat/long	d MMMM y
 az	dateFormat/medium	d MMM y
 az	dateFormat/short	dd.MM.yy
+az	dayPeriod/abbreviated/afternoon1	gündüz
+az	dayPeriod/abbreviated/evening1	axşamüstü
+az	dayPeriod/abbreviated/morning1	sübh
+az	dayPeriod/abbreviated/morning2	səhər
+az	dayPeriod/abbreviated/night1	axşam
+az	dayPeriod/abbreviated/night2	gecə
+az	dayPeriod/abbreviated/noon	günorta
+az	dayPeriod/narrow/afternoon1	gündüz
+az	dayPeriod/narrow/evening1	axşamüstü
+az	dayPeriod/narrow/morning1	sübh
+az	dayPeriod/narrow/morning2	səhər
+az	dayPeriod/narrow/night1	axşam
+az	dayPeriod/narrow/night2	gecə
+az	dayPeriod/narrow/noon	g
+az	dayPeriod/wide/afternoon1	gündüz
+az	dayPeriod/wide/evening1	axşamüstü
+az	dayPeriod/wide/morning1	sübh
+az	dayPeriod/wide/morning2	səhər
+az	dayPeriod/wide/night1	axşam
+az	dayPeriod/wide/night2	gecə
+az	dayPeriod/wide/noon	günorta
 az	generic/Bh	BB h – B hhB h – h
 az	generic/Bhm	BB h:mm – B h:mmhB h:mm – h:mmm
 az	generic/GyM	GGGGGG MM/y– GGGGG MM/yMGGGGG MM/y – MM/yy
@@ -351,6 +433,27 @@ az-Cyrl	dateFormat/full	d MMMM y, EEEE
 az-Cyrl	dateFormat/long	d MMMM y
 az-Cyrl	dateFormat/medium	d MMM y
 az-Cyrl	dateFormat/short	dd.MM.yy
+az-Cyrl	dayPeriod/abbreviated/afternoon1	ҝүндүз
+az-Cyrl	dayPeriod/abbreviated/evening1	ахшамүстү
+az-Cyrl	dayPeriod/abbreviated/morning1	сүбһ
+az-Cyrl	dayPeriod/abbreviated/morning2	сәһәр
+az-Cyrl	dayPeriod/abbreviated/night1	ахшам
+az-Cyrl	dayPeriod/abbreviated/night2	ҝеҹә
+az-Cyrl	dayPeriod/abbreviated/noon	ҝүнорта
+az-Cyrl	dayPeriod/narrow/afternoon1	ҝүндүз
+az-Cyrl	dayPeriod/narrow/evening1	ахшамүстү
+az-Cyrl	dayPeriod/narrow/morning1	сүбһ
+az-Cyrl	dayPeriod/narrow/morning2	сәһәр
+az-Cyrl	dayPeriod/narrow/night1	ахшам
+az-Cyrl	dayPeriod/narrow/night2	ҝеҹә
+az-Cyrl	dayPeriod/narrow/noon	ҝ
+az-Cyrl	dayPeriod/wide/afternoon1	ҝүндүз
+az-Cyrl	dayPeriod/wide/evening1	ахшамүстү
+az-Cyrl	dayPeriod/wide/morning1	сүбһ
+az-Cyrl	dayPeriod/wide/morning2	сәһәр
+az-Cyrl	dayPeriod/wide/night1	ахшам
+az-Cyrl	dayPeriod/wide/night2	ҝеҹә
+az-Cyrl	dayPeriod/wide/noon	ҝүнорта
 az-Cyrl	generic/MMMEd	dMMM d, E – MMM d, EM
 az-Cyrl	generic/MMMd	dMMM d–dMMMM d – MMM d
 az-Cyrl	generic/yM	MGGGGG MM/y – MM/yy
@@ -527,6 +630,9 @@ bg	MMMMEd	dE, d MMMM – E, d MMMMM
 bg	MMMMd	dd – d MMMMMd MMMM – d MMMM
 bg	MMMd	dd.MM – d.MMM
 bg	Md	dd.MM – d.MMM
+bg	available/Bh	h 'ч'. B
+bg	available/Bhm	h:mm 'ч'. B
+bg	available/Bhms	h:mm:ss 'ч'. B
 bg	available/EHm	E, HH:mm 'ч'.
 bg	available/EHms	E, HH:mm:ss 'ч'.
 bg	available/Ehm	E, h:mm 'ч'. a
@@ -536,6 +642,21 @@ bg	dateFormat/full	EEEE, d MMMM y 'г'.
 bg	dateFormat/long	d MMMM y 'г'.
 bg	dateFormat/medium	d.MM.y 'г'.
 bg	dateFormat/short	d.MM.yy 'г'.
+bg	dayPeriod/abbreviated/afternoon1	следобед
+bg	dayPeriod/abbreviated/evening1	вечерта
+bg	dayPeriod/abbreviated/morning1	сутринта
+bg	dayPeriod/abbreviated/morning2	на обяд
+bg	dayPeriod/abbreviated/night1	през нощта
+bg	dayPeriod/narrow/afternoon1	следобед
+bg	dayPeriod/narrow/evening1	вечерта
+bg	dayPeriod/narrow/morning1	сутринта
+bg	dayPeriod/narrow/morning2	на обяд
+bg	dayPeriod/narrow/night1	през нощта
+bg	dayPeriod/wide/afternoon1	следобед
+bg	dayPeriod/wide/evening1	вечерта
+bg	dayPeriod/wide/morning1	сутринта
+bg	dayPeriod/wide/morning2	на обяд
+bg	dayPeriod/wide/night1	през нощта
 bg	fallback	{0} – {1}
 bg	generic/GyM	GM.y GGGGG – M.y GGGGGMM.y – M.y GGGGGy
 bg	generic/GyMEd	dE, d.M.y – E, d.M.y GGGGGGE, d.M.y GGGGG – E, d.M.y GGGGGME, d.M.y – E, d.M.y GGGGGy
@@ -601,6 +722,24 @@ blo	d	dd – d
 blo	dateFormat/full	EEEE, MMMM d/y
 blo	dateFormat/medium	MMM d/y
 blo	dateFormat/short	M/d/y
+blo	dayPeriod/abbreviated/afternoon1	gɩshilikɔnɔ
+blo	dayPeriod/abbreviated/afternoon2	gɩteŋshile
+blo	dayPeriod/abbreviated/evening1	gɩjibɔŋɔ
+blo	dayPeriod/abbreviated/morning1	asʊbaa
+blo	dayPeriod/abbreviated/morning2	gajaka
+blo	dayPeriod/abbreviated/night1	gajanɩ
+blo	dayPeriod/narrow/afternoon1	gshk
+blo	dayPeriod/narrow/afternoon2	gtsh
+blo	dayPeriod/narrow/evening1	gjb
+blo	dayPeriod/narrow/morning1	asb
+blo	dayPeriod/narrow/morning2	gjk
+blo	dayPeriod/narrow/night1	gjn
+blo	dayPeriod/wide/afternoon1	gɩshilikɔnɔ
+blo	dayPeriod/wide/afternoon2	gɩteŋshile
+blo	dayPeriod/wide/evening1	gɩjibɔŋɔ
+blo	dayPeriod/wide/morning1	asʊbaa
+blo	dayPeriod/wide/morning2	gajaka
+blo	dayPeriod/wide/night1	gajanɩ
 blo	fallback	{0} halɩ {1}
 blo	generic/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
 blo	generic/GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
@@ -658,6 +797,24 @@ bn	dateFormat/full	EEEE, d MMMM, y
 bn	dateFormat/long	d MMMM, y
 bn	dateFormat/medium	d MMM, y
 bn	dateFormat/short	d/M/yy
+bn	dayPeriod/abbreviated/afternoon1	দুপুর
+bn	dayPeriod/abbreviated/afternoon2	বিকাল
+bn	dayPeriod/abbreviated/evening1	সন্ধ্যা
+bn	dayPeriod/abbreviated/morning1	ভোর
+bn	dayPeriod/abbreviated/morning2	সকাল
+bn	dayPeriod/abbreviated/night1	রাত্রি
+bn	dayPeriod/narrow/afternoon1	দুপুর
+bn	dayPeriod/narrow/afternoon2	বিকাল
+bn	dayPeriod/narrow/evening1	সন্ধ্যা
+bn	dayPeriod/narrow/morning1	ভোর
+bn	dayPeriod/narrow/morning2	সকাল
+bn	dayPeriod/narrow/night1	রাত্রি
+bn	dayPeriod/wide/afternoon1	দুপুরবেলায়
+bn	dayPeriod/wide/afternoon2	বিকাল
+bn	dayPeriod/wide/evening1	সন্ধ্যাবেলায়
+bn	dayPeriod/wide/morning1	ভোরবেলায়
+bn	dayPeriod/wide/morning2	সকালবেলায়
+bn	dayPeriod/wide/night1	রাত্রিবেলায়
 bn	fallback	{0} – {1}
 bn	generic/GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
 bn	generic/GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
@@ -677,6 +834,7 @@ bn	yMMMEd	dE, d MMM – E, d MMM, yMyE, d MMM, y – E, d MMM, y
 bn	yMMMM	MMMMM–MMMM yyMMMM y – MMMM y
 bn	yMMMd	dd–d MMM, yMd MMM – d MMM, yyd MMM, y – d MMM, y
 bn	yMd	dd/M/y – d/M/yMy
+bn-IN	dayPeriod/wide/night1	রাত্রি
 bo	dateFormat/full	y MMMMའི་ཚེས་d, EEEE
 bo	dateFormat/long	སྤྱི་ལོ་y MMMMའི་ཚེས་d
 bo	dateFormat/medium	y ལོའི་MMMཚེས་d
@@ -746,6 +904,9 @@ brx	MMM	MMMM – MMM
 brx	MMMEd	dd MMM, E – d MMM, EM
 brx	MMMd	dd–d MMMMd MMM – d MMM
 brx	Md	dd/M – d/MM
+brx	available/Bh	B नि h
+brx	available/Bhm	B नि h:mm
+brx	available/Bhms	B नि h:mm:ss
 brx	available/Ehm	a h:mm, E
 brx	available/Ehms	a h:mm:ss, E
 brx	dateFormat/full	d MMMM y, EEEE
@@ -818,6 +979,21 @@ bs	dateFormat/full	EEEE, d. MMMM y.
 bs	dateFormat/long	d. MMMM y.
 bs	dateFormat/medium	d. MMM y.
 bs	dateFormat/short	d. M. y.
+bs	dayPeriod/abbreviated/afternoon1	poslijepodne
+bs	dayPeriod/abbreviated/evening1	navečer
+bs	dayPeriod/abbreviated/morning1	ujutro
+bs	dayPeriod/abbreviated/night1	po noći
+bs	dayPeriod/abbreviated/noon	podne
+bs	dayPeriod/narrow/afternoon1	poslijepodne
+bs	dayPeriod/narrow/evening1	navečer
+bs	dayPeriod/narrow/morning1	ujutro
+bs	dayPeriod/narrow/night1	po noći
+bs	dayPeriod/narrow/noon	podne
+bs	dayPeriod/wide/afternoon1	poslijepodne
+bs	dayPeriod/wide/evening1	navečer
+bs	dayPeriod/wide/morning1	ujutro
+bs	dayPeriod/wide/night1	po noći
+bs	dayPeriod/wide/noon	podne
 bs	generic/Gy	GG y – G yyG y–y
 bs	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
 bs	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -868,6 +1044,21 @@ bs-Cyrl	dateFormat/full	EEEE, dd. MMMM y.
 bs-Cyrl	dateFormat/long	dd. MMMM y.
 bs-Cyrl	dateFormat/medium	dd.MM.y.
 bs-Cyrl	dateFormat/short	d.M.yy.
+bs-Cyrl	dayPeriod/abbreviated/afternoon1	у подне
+bs-Cyrl	dayPeriod/abbreviated/evening1	увече
+bs-Cyrl	dayPeriod/abbreviated/morning1	ујутру
+bs-Cyrl	dayPeriod/abbreviated/night1	ноћу
+bs-Cyrl	dayPeriod/abbreviated/noon	подне
+bs-Cyrl	dayPeriod/narrow/afternoon1	у подне
+bs-Cyrl	dayPeriod/narrow/evening1	увече
+bs-Cyrl	dayPeriod/narrow/morning1	ујутру
+bs-Cyrl	dayPeriod/narrow/night1	ноћу
+bs-Cyrl	dayPeriod/narrow/noon	подне
+bs-Cyrl	dayPeriod/wide/afternoon1	у подне
+bs-Cyrl	dayPeriod/wide/evening1	увече
+bs-Cyrl	dayPeriod/wide/morning1	ујутру
+bs-Cyrl	dayPeriod/wide/night1	ноћу
+bs-Cyrl	dayPeriod/wide/noon	подне
 bs-Cyrl	generic/y	yy–y G
 bs-Cyrl	generic/yM	MMM.–MM. y. GyMM.y. – MM.y. G
 bs-Cyrl	generic/yMEd	dE, d.M.y. – E, d.M.y. GMy
@@ -926,6 +1117,24 @@ ca	dateFormat/full	EEEE, d MMMM 'del' y
 ca	dateFormat/long	d MMMM 'del' y
 ca	dateFormat/medium	d MMM y
 ca	dateFormat/short	d/M/yy
+ca	dayPeriod/abbreviated/afternoon1	migdia
+ca	dayPeriod/abbreviated/afternoon2	tarda
+ca	dayPeriod/abbreviated/evening1	vespre
+ca	dayPeriod/abbreviated/morning1	matinada
+ca	dayPeriod/abbreviated/morning2	matí
+ca	dayPeriod/abbreviated/night1	nit
+ca	dayPeriod/narrow/afternoon1	migdia
+ca	dayPeriod/narrow/afternoon2	tarda
+ca	dayPeriod/narrow/evening1	vespre
+ca	dayPeriod/narrow/morning1	matinada
+ca	dayPeriod/narrow/morning2	matí
+ca	dayPeriod/narrow/night1	nit
+ca	dayPeriod/wide/afternoon1	migdia
+ca	dayPeriod/wide/afternoon2	tarda
+ca	dayPeriod/wide/evening1	vespre
+ca	dayPeriod/wide/morning1	matinada
+ca	dayPeriod/wide/morning2	matí
+ca	dayPeriod/wide/night1	nit
 ca	generic/Gy	Gy G – y Gyy – y G
 ca	generic/GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
 ca	generic/GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM, y – E, d MMM, y Gy
@@ -969,6 +1178,24 @@ ccp	dateFormat/full	EEEE, d MMMM, y
 ccp	dateFormat/long	d MMMM, y
 ccp	dateFormat/medium	d MMM, y
 ccp	dateFormat/short	d/M/yy
+ccp	dayPeriod/abbreviated/afternoon1	𑄘𑄨𑄝𑄪𑄎𑄳𑄠
+ccp	dayPeriod/abbreviated/afternoon2	𑄝𑄬𑄣𑄳𑄠𑄬
+ccp	dayPeriod/abbreviated/evening1	𑄥𑄎𑄧𑄚𑄳𑄠
+ccp	dayPeriod/abbreviated/morning1	𑄛𑄧𑄖𑄳𑄠𑄃𑄟𑄧𑄣𑄳𑄠𑄬
+ccp	dayPeriod/abbreviated/morning2	𑄝𑄬𑄚𑄳𑄠𑄬
+ccp	dayPeriod/abbreviated/night1	𑄢𑄬𑄖𑄴
+ccp	dayPeriod/narrow/afternoon1	𑄘𑄨𑄝𑄪𑄎𑄳𑄠
+ccp	dayPeriod/narrow/afternoon2	𑄝𑄬𑄣𑄳𑄠𑄬
+ccp	dayPeriod/narrow/evening1	𑄥𑄎𑄧𑄚𑄳𑄠
+ccp	dayPeriod/narrow/morning1	𑄛𑄧𑄖𑄳𑄠𑄃𑄟𑄧𑄣𑄳𑄠𑄬
+ccp	dayPeriod/narrow/morning2	𑄝𑄬𑄚𑄳𑄠𑄬
+ccp	dayPeriod/narrow/night1	𑄢𑄬𑄖𑄴
+ccp	dayPeriod/wide/afternoon1	𑄘𑄨𑄝𑄪𑄎𑄳𑄠
+ccp	dayPeriod/wide/afternoon2	𑄝𑄬𑄣𑄳𑄠𑄬
+ccp	dayPeriod/wide/evening1	𑄥𑄎𑄧𑄚𑄳𑄠
+ccp	dayPeriod/wide/morning1	𑄛𑄧𑄖𑄳𑄠𑄃𑄟𑄧𑄣𑄳𑄠𑄬
+ccp	dayPeriod/wide/morning2	𑄝𑄬𑄚𑄳𑄠𑄬
+ccp	dayPeriod/wide/night1	𑄢𑄬𑄖𑄴
 ccp	fallback	{0} – {1}
 ccp	generic/y	yy–y G
 ccp	generic/yM	MM/y – M/y Gy
@@ -1072,6 +1299,15 @@ chr	dateFormat/full	EEEE, MMMM d, y
 chr	dateFormat/long	MMMM d, y
 chr	dateFormat/medium	MMM d, y
 chr	dateFormat/short	M/d/yy
+chr	dayPeriod/abbreviated/afternoon1	ᏒᎯᏱᎢᏗᏢ
+chr	dayPeriod/abbreviated/morning1	ᏌᎾᎴ
+chr	dayPeriod/abbreviated/noon	ᎢᎦ
+chr	dayPeriod/narrow/afternoon1	ᏒᎯᏱᎢᏗᏢ
+chr	dayPeriod/narrow/morning1	ᏌᎾᎴ
+chr	dayPeriod/narrow/noon	Ꭲ
+chr	dayPeriod/wide/afternoon1	ᏒᎯᏱᎢᏗᏢ
+chr	dayPeriod/wide/morning1	ᏌᎾᎴ
+chr	dayPeriod/wide/noon	ᎢᎦ
 chr	fallback	{0} – {1}
 chr	generic/Gy	Gy G – y Gyy – y G
 chr	generic/GyMEd	dE, M/d/y – E, M/d/y GGGGGGMy
@@ -1144,6 +1380,24 @@ cs	dateFormat/full	EEEE d. MMMM y
 cs	dateFormat/long	d. MMMM y
 cs	dateFormat/medium	d. M. y
 cs	dateFormat/short	dd.MM.yy
+cs	dayPeriod/abbreviated/afternoon1	odp.
+cs	dayPeriod/abbreviated/evening1	več.
+cs	dayPeriod/abbreviated/morning1	r.
+cs	dayPeriod/abbreviated/morning2	dop.
+cs	dayPeriod/abbreviated/night1	v n.
+cs	dayPeriod/abbreviated/noon	pol.
+cs	dayPeriod/narrow/afternoon1	o.
+cs	dayPeriod/narrow/evening1	v.
+cs	dayPeriod/narrow/morning1	r.
+cs	dayPeriod/narrow/morning2	d.
+cs	dayPeriod/narrow/night1	n.
+cs	dayPeriod/narrow/noon	pol.
+cs	dayPeriod/wide/afternoon1	odpoledne
+cs	dayPeriod/wide/evening1	večer
+cs	dayPeriod/wide/morning1	ráno
+cs	dayPeriod/wide/morning2	dopoledne
+cs	dayPeriod/wide/night1	v noci
+cs	dayPeriod/wide/noon	poledne
 cs	generic/MMM	MMMM–MMM
 cs	generic/y	yy–y G
 cs	generic/yM	MM/y – M/y Gy
@@ -1181,6 +1435,9 @@ cv	MMM	MMMM – MMM
 cv	MMMEd	dMMM, d, E – MMM, d, EM
 cv	MMMd	dMMM, d–dMMMM, d – MMM, d
 cv	Md	dMM.dd – MM.ddM
+cv	available/Bh	B h
+cv	available/Bhm	B h:mm
+cv	available/Bhms	B h:mm:ss
 cv	available/EHm	E, HH:mm
 cv	available/EHms	E, HH:mm:ss
 cv	available/Ehm	E, a h:mm
@@ -1250,6 +1507,18 @@ cy	dateFormat/full	EEEE, d MMMM y
 cy	dateFormat/long	d MMMM y
 cy	dateFormat/medium	d MMM y
 cy	dateFormat/short	dd/MM/yy
+cy	dayPeriod/abbreviated/afternoon1	y prynhawn
+cy	dayPeriod/abbreviated/evening1	yr hwyr
+cy	dayPeriod/abbreviated/morning1	y bore
+cy	dayPeriod/abbreviated/noon	canol dydd
+cy	dayPeriod/narrow/afternoon1	yn y prynhawn
+cy	dayPeriod/narrow/evening1	min nos
+cy	dayPeriod/narrow/morning1	yn y bore
+cy	dayPeriod/narrow/noon	canol dydd
+cy	dayPeriod/wide/afternoon1	y prynhawn
+cy	dayPeriod/wide/evening1	yr hwyr
+cy	dayPeriod/wide/morning1	y bore
+cy	dayPeriod/wide/noon	canol dydd
 cy	generic/M	MM – M
 cy	generic/MMM	MMMM – MMM
 cy	generic/d	dd – d
@@ -1294,6 +1563,8 @@ da	MMM	MMMM–MMM
 da	MMMEd	dE d.–E d. MMMME d. MMM–E d. MMM
 da	MMMd	dd.–d. MMMMd. MMM–d. MMM
 da	Md	ddd.MM–dd.MMM
+da	available/Bhm	h.mm B
+da	available/Bhms	h.mm.ss B
 da	available/EHm	E HH.mm
 da	available/EHms	E HH.mm.ss
 da	available/Ehm	E h.mm a
@@ -1303,6 +1574,21 @@ da	dateFormat/full	EEEE 'den' d. MMMM y
 da	dateFormat/long	d. MMMM y
 da	dateFormat/medium	d. MMM y
 da	dateFormat/short	dd.MM.y
+da	dayPeriod/abbreviated/afternoon1	om eftermiddagen
+da	dayPeriod/abbreviated/evening1	om aftenen
+da	dayPeriod/abbreviated/morning1	om morgenen
+da	dayPeriod/abbreviated/morning2	om formiddagen
+da	dayPeriod/abbreviated/night1	om natten
+da	dayPeriod/narrow/afternoon1	om eftermiddagen
+da	dayPeriod/narrow/evening1	om aftenen
+da	dayPeriod/narrow/morning1	om morgenen
+da	dayPeriod/narrow/morning2	om formiddagen
+da	dayPeriod/narrow/night1	om natten
+da	dayPeriod/wide/afternoon1	om eftermiddagen
+da	dayPeriod/wide/evening1	om aftenen
+da	dayPeriod/wide/morning1	om morgenen
+da	dayPeriod/wide/morning2	om formiddagen
+da	dayPeriod/wide/night1	om natten
 da	fallback	{0}-{1}
 da	generic/Gy	Gy G–y Gyy–y G
 da	generic/GyMEd	dE 'den' dd.MM.y–E 'den' dd.MM.y GGGGGGE 'den' dd.MM.y GGGGG–E 'den' dd.MM.y GGGGGME 'den' dd.MM.y–E 'den' dd.MM.y GGGGGy
@@ -1354,6 +1640,7 @@ de	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 de	MMMM	MLLLL–LLLL
 de	MMMd	dd.–d. MMMMd. MMM – d. MMM
 de	Md	ddd.–dd.MM.Mdd.MM. – dd.MM.
+de	available/Bh	h 'Uhr' B
 de	available/EHm	E, HH:mm
 de	available/EHms	E, HH:mm:ss
 de	available/Ehm	E h:mm a
@@ -1363,6 +1650,24 @@ de	dateFormat/full	EEEE, d. MMMM y
 de	dateFormat/long	d. MMMM y
 de	dateFormat/medium	dd.MM.y
 de	dateFormat/short	dd.MM.yy
+de	dayPeriod/abbreviated/afternoon1	mittags
+de	dayPeriod/abbreviated/afternoon2	nachm.
+de	dayPeriod/abbreviated/evening1	abends
+de	dayPeriod/abbreviated/morning1	morgens
+de	dayPeriod/abbreviated/morning2	vorm.
+de	dayPeriod/abbreviated/night1	nachts
+de	dayPeriod/narrow/afternoon1	mittags
+de	dayPeriod/narrow/afternoon2	nachm.
+de	dayPeriod/narrow/evening1	abends
+de	dayPeriod/narrow/morning1	morgens
+de	dayPeriod/narrow/morning2	vorm.
+de	dayPeriod/narrow/night1	nachts
+de	dayPeriod/wide/afternoon1	mittags
+de	dayPeriod/wide/afternoon2	nachmittags
+de	dayPeriod/wide/evening1	abends
+de	dayPeriod/wide/morning1	morgens
+de	dayPeriod/wide/morning2	vormittags
+de	dayPeriod/wide/night1	nachts
 de	generic/Bh	Bh B – h Bhh–h B
 de	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
 de	generic/Gy	GG y – G yyG y–y
@@ -1488,6 +1793,7 @@ dsb	MMM	MLLL – LLL
 dsb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 dsb	MMMd	dd. – d. MMMMd. MMM – d. MMM
 dsb	Md	dd.M. – d.M.M
+dsb	available/Bh	'zeg'. h B
 dsb	available/EHm	E, 'zeg'. H:mm
 dsb	available/EHms	E, HH:mm:ss
 dsb	available/Ehm	E, h:mm a
@@ -1568,6 +1874,9 @@ ee	MMM	MMMM–MMM
 ee	MMMEd	dE, MMM d 'lia' – E, MMM d 'lia'M
 ee	MMMd	dMMM d 'lia' – d 'lia'MMMM d 'lia' – MMM d 'lia'
 ee	Md	dM/d – M/dM
+ee	available/Bh	'ga' h 'le' B 'me'
+ee	available/Bhm	'ga' h 'aɖabaƒoƒo' mm 'le' B 'me'
+ee	available/Bhms	h:mm:ss 'le' B 'me'
 ee	available/EHm	E 'ga' HH:mm
 ee	available/EHms	E 'ga' HH:mm:ss
 ee	available/Ehm	E a 'ga' h:mm
@@ -1576,6 +1885,24 @@ ee	dateFormat/full	EEEE, MMMM d 'lia' y
 ee	dateFormat/long	MMMM d 'lia' y
 ee	dateFormat/medium	MMM d 'lia', y
 ee	dateFormat/short	M/d/yy
+ee	dayPeriod/abbreviated/afternoon1	ŋdɔ
+ee	dayPeriod/abbreviated/afternoon2	ɣetrɔ
+ee	dayPeriod/abbreviated/evening1	fiẽ
+ee	dayPeriod/abbreviated/morning1	fɔŋli
+ee	dayPeriod/abbreviated/morning2	ŋdi
+ee	dayPeriod/abbreviated/night1	zã
+ee	dayPeriod/narrow/afternoon1	ŋdɔ
+ee	dayPeriod/narrow/afternoon2	ɣetrɔ
+ee	dayPeriod/narrow/evening1	fiẽ
+ee	dayPeriod/narrow/morning1	fɔŋli
+ee	dayPeriod/narrow/morning2	ŋdi
+ee	dayPeriod/narrow/night1	zã
+ee	dayPeriod/wide/afternoon1	ŋdɔ
+ee	dayPeriod/wide/afternoon2	ɣetrɔ
+ee	dayPeriod/wide/evening1	fiẽ
+ee	dayPeriod/wide/morning1	fɔŋli
+ee	dayPeriod/wide/morning2	ŋdi
+ee	dayPeriod/wide/night1	zã
 ee	generic/glue/full	{1} {0}
 ee	generic/glue/long	{1} {0}
 ee	generic/glue/medium	{1} {0}
@@ -1623,6 +1950,18 @@ el	dateFormat/full	EEEE d MMMM y
 el	dateFormat/long	d MMMM y
 el	dateFormat/medium	d MMM y
 el	dateFormat/short	d/M/yy
+el	dayPeriod/abbreviated/afternoon1	μεσημ.
+el	dayPeriod/abbreviated/evening1	απόγ.
+el	dayPeriod/abbreviated/morning1	πρωί
+el	dayPeriod/abbreviated/night1	βράδυ
+el	dayPeriod/narrow/afternoon1	μεσημ.
+el	dayPeriod/narrow/evening1	απόγ.
+el	dayPeriod/narrow/morning1	πρωί
+el	dayPeriod/narrow/night1	βράδυ
+el	dayPeriod/wide/afternoon1	το μεσημέρι
+el	dayPeriod/wide/evening1	το απόγευμα
+el	dayPeriod/wide/morning1	το πρωί
+el	dayPeriod/wide/night1	το βράδυ
 el	fallback	{0} - {1}
 el	generic/GyM	GMM-y GGGGG – MM-y GGGGGMMM-y – MM-y GGGGGy
 el	generic/GyMEd	dE dd-MM-y – E dd-MM-y GGGGGGE dd-MM-y GGGGG – E dd-MM-y GGGGGME dd-MM-y – E dd-MM-y GGGGGy
@@ -1680,6 +2019,21 @@ en	dateFormat/full	EEEE, MMMM d, y
 en	dateFormat/long	MMMM d, y
 en	dateFormat/medium	MMM d, y
 en	dateFormat/short	M/d/yy
+en	dayPeriod/abbreviated/afternoon1	in the afternoon
+en	dayPeriod/abbreviated/evening1	in the evening
+en	dayPeriod/abbreviated/morning1	in the morning
+en	dayPeriod/abbreviated/night1	at night
+en	dayPeriod/abbreviated/noon	noon
+en	dayPeriod/narrow/afternoon1	in the afternoon
+en	dayPeriod/narrow/evening1	in the evening
+en	dayPeriod/narrow/morning1	in the morning
+en	dayPeriod/narrow/night1	at night
+en	dayPeriod/narrow/noon	n
+en	dayPeriod/wide/afternoon1	in the afternoon
+en	dayPeriod/wide/evening1	in the evening
+en	dayPeriod/wide/morning1	in the morning
+en	dayPeriod/wide/night1	at night
+en	dayPeriod/wide/noon	noon
 en	generic/y	yy – y G
 en	generic/yM	MM/y – M/y Gy
 en	generic/yMEd	dE, M/d/y – E, M/d/y GMy
@@ -1783,6 +2137,9 @@ en-AU	GyMEd	dE, d/M/y – E, d/M/y GGE, d/M/y G – E, d/M/y GME, d
 en-AU	GyMMMEEEEd	dEEEE d MMM – EEEE d MMM y GGEEEE d MMM y G – EEEE d MMM y GMEEEE d MMM – EEEE d MMM y GyEEEE d MMM y – EEEE d MMM y G
 en-AU	GyMd	dd/M/y – d/M/y GGd/M/y G – d/M/y GMd/M/y – d/M/y Gy
 en-AU	dateFormat/short	d/M/yy
+en-AU	dayPeriod/abbreviated/noon	midday
+en-AU	dayPeriod/narrow/noon	midday
+en-AU	dayPeriod/wide/noon	midday
 en-AU	generic/GyMEd	dE dd/MM/y – E dd/MM/y GGGGGGE dd/MM/y GGGGG – E dd/MM/y GGGGGME dd/MM/y – E dd/MM/y GGGGGy
 en-AU	generic/GyMMMEd	dE d MMM – E d MMM y GGE d MMM y G – E d MMM y GME d MMM – E d MMM y GyE d MMM y – E d MMM y G
 en-AU	generic/MEd	dE, d/M – E, d/MM
@@ -1830,6 +2187,10 @@ en-CA	MMMd	dMMM d–dMMMM d–MMM d
 en-CA	Md	dM/d–M/dd-alt-variantd/M – d/MMM/d–M/dM-alt-variantd/M – d/M
 en-CA	d	dd–d
 en-CA	dateFormat/short	y-MM-dd
+en-CA	dayPeriod/narrow/afternoon1	aft
+en-CA	dayPeriod/narrow/evening1	eve
+en-CA	dayPeriod/narrow/morning1	mor
+en-CA	dayPeriod/narrow/night1	night
 en-CA	fallback	{0}–{1}
 en-CA	generic/GyM	GM/y GGGGG–M/y GGGGGMM/y–M/y GGGGGy
 en-CA	generic/GyMEd	dE, M/d/y–E, M/d/y GGGGGGE, M/d/y GGGGG–E, M/d/y GGGGGME, M/d/y–E, M/d/y GGGGGy
@@ -1916,6 +2277,8 @@ en-HK	yMd	dd/M/y – d/M/yMy
 en-ID	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
 en-ID	Hm	HHH.mm–HH.mmm
 en-ID	Hmv	HHH.mm–HH.mm vm
+en-ID	available/Bhm	h.mm B
+en-ID	available/Bhms	h.mm.ss B
 en-ID	available/EHm	E HH.mm
 en-ID	available/EHms	E HH.mm.ss
 en-ID	available/Ehm	E h.mm a
@@ -2141,6 +2504,21 @@ es	dateFormat/full	EEEE, d 'de' MMMM 'de' y
 es	dateFormat/long	d 'de' MMMM 'de' y
 es	dateFormat/medium	d MMM y
 es	dateFormat/short	d/M/yy
+es	dayPeriod/abbreviated/evening1	de la tarde
+es	dayPeriod/abbreviated/morning1	de la madrugada
+es	dayPeriod/abbreviated/morning2	de la mañana
+es	dayPeriod/abbreviated/night1	de la noche
+es	dayPeriod/abbreviated/noon	del mediodía
+es	dayPeriod/narrow/evening1	de la tarde
+es	dayPeriod/narrow/morning1	de la madrugada
+es	dayPeriod/narrow/morning2	de la mañana
+es	dayPeriod/narrow/night1	de la noche
+es	dayPeriod/narrow/noon	del mediodía
+es	dayPeriod/wide/evening1	de la tarde
+es	dayPeriod/wide/morning1	de la madrugada
+es	dayPeriod/wide/morning2	de la mañana
+es	dayPeriod/wide/night1	de la noche
+es	dayPeriod/wide/noon	del mediodía
 es	generic/Gy	Gy G – y Gyy – y G
 es	generic/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
 es	generic/GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
@@ -2213,6 +2591,21 @@ es-AR	MEd	dE dd/MM – E dd/MMM
 es-AR	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
 es-AR	MMMd	ddd – dd 'de' MMMd 'de' MMM 'al' d 'de' MMM
 es-AR	Md	ddd/MM – dd/MMM
+es-AR	dayPeriod/abbreviated/evening1	tarde
+es-AR	dayPeriod/abbreviated/morning1	madrugada
+es-AR	dayPeriod/abbreviated/morning2	mañana
+es-AR	dayPeriod/abbreviated/night1	noche
+es-AR	dayPeriod/abbreviated/noon	mediodía
+es-AR	dayPeriod/narrow/evening1	tarde
+es-AR	dayPeriod/narrow/morning1	madrugada
+es-AR	dayPeriod/narrow/morning2	mañana
+es-AR	dayPeriod/narrow/night1	noche
+es-AR	dayPeriod/narrow/noon	mediodía
+es-AR	dayPeriod/wide/evening1	tarde
+es-AR	dayPeriod/wide/morning1	madrugada
+es-AR	dayPeriod/wide/morning2	mañana
+es-AR	dayPeriod/wide/night1	noche
+es-AR	dayPeriod/wide/noon	mediodía
 es-AR	fallback	{0} a el {1}
 es-AR	generic/MEd	dE, d/M–E, d/MM
 es-AR	generic/Md	dd/M–d/MM
@@ -2264,6 +2657,9 @@ es-CO	Md	dd/MM 'a' d/MMMd/MM 'al' d/MM
 es-CO	d	dd 'a' d
 es-CO	dateFormat/medium	d/MM/y
 es-CO	dateFormat/short	d/MM/yy
+es-CO	dayPeriod/abbreviated/noon	m.
+es-CO	dayPeriod/narrow/noon	m.
+es-CO	dayPeriod/wide/noon	m.
 es-CO	fallback	{0} al {1}
 es-CO	generic/MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
 es-CO	generic/MMMd	dd 'a' d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
@@ -2290,6 +2686,11 @@ es-CO	yMMMEd	dE d 'al' E d 'de' MMM 'de' yME d 'de' MMM 'al' E d 'de' MMM 'de
 es-CO	yMMMM	MMMMM 'a' MMMM 'de' yyMMMM 'de' y 'a' MMMM 'de' y
 es-CO	yMMMd	dd 'a' d 'de' MMM 'de' yMd 'de' MMM 'al' d 'de' MMM 'de' yyd 'de' MMM 'de' y 'al' d 'de' MMM 'de' y
 es-CO	yMd	dd/MM/y 'a' d/MM/yMd/MM/y 'al' d/MM/yy
+es-DO	dayPeriod/narrow/evening1	tarde
+es-DO	dayPeriod/narrow/morning1	día
+es-DO	dayPeriod/narrow/morning2	mañana
+es-DO	dayPeriod/narrow/night1	noche
+es-DO	dayPeriod/narrow/noon	mediodía
 es-GT	MEd	dE d/MM – E d/MMM
 es-GT	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
 es-GT	MMMd	dd – d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
@@ -2348,6 +2749,9 @@ es-PA	MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
 es-PA	MMMd	dd – d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
 es-PA	dateFormat/medium	MM/dd/y
 es-PA	dateFormat/short	MM/dd/yy
+es-PA	dayPeriod/abbreviated/noon	mediodía
+es-PA	dayPeriod/narrow/noon	mediodía
+es-PA	dayPeriod/wide/noon	mediodía
 es-PA	generic/MMMEd	dE d 'al' E d 'de' MMMME d 'de' MMM 'al' E d 'de' MMM
 es-PA	generic/MMMd	dd–d 'de' MMMMd 'de' MMM 'al' d 'de' MMM
 es-PA	generic/fallback	{0} a el {1}
@@ -2413,6 +2817,21 @@ et	dateFormat/full	EEEE, d. MMMM y
 et	dateFormat/long	d. MMMM y
 et	dateFormat/medium	d. MMM y
 et	dateFormat/short	dd.MM.yy
+et	dayPeriod/abbreviated/afternoon1	pärastlõunal
+et	dayPeriod/abbreviated/evening1	õhtul
+et	dayPeriod/abbreviated/morning1	hommikul
+et	dayPeriod/abbreviated/night1	öösel
+et	dayPeriod/abbreviated/noon	keskpäeval
+et	dayPeriod/narrow/afternoon1	pärastlõunal
+et	dayPeriod/narrow/evening1	õhtul
+et	dayPeriod/narrow/morning1	hommikul
+et	dayPeriod/narrow/night1	öösel
+et	dayPeriod/narrow/noon	keskpäeval
+et	dayPeriod/wide/afternoon1	pärastlõunal
+et	dayPeriod/wide/evening1	õhtul
+et	dayPeriod/wide/morning1	hommikul
+et	dayPeriod/wide/night1	öösel
+et	dayPeriod/wide/noon	keskpäeval
 et	generic/GyMMM	GMMM y G – MMM y GMMMM–MMM y GyMMM y G – MMM y
 et	generic/GyMMMEd	dE, d. MMM y G – E, d. MMMGE, d. MMM y G – E, d. MMM y GME, d. MMM y G – E, d. MMMyE, d. MMM y G – E, d. MMM y
 et	generic/GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM y G – d. MMMyd. MMM y G – d. MMM y
@@ -2447,6 +2866,9 @@ eu	MMM	MMMM–MMM
 eu	MMMEd	dMMM d('a'), E – MMM d('a'), EM
 eu	MMMd	dMMM d–dMMMM d('a') – MMM d('a')
 eu	Md	dM/d – M/dM
+eu	available/Bh	B h
+eu	available/Bhm	B h:mm
+eu	available/Bhms	B h:mm:ss
 eu	available/Ehm	E h:mm a
 eu	available/Ehms	E h:mm:ss a
 eu	buddhist/GyM	GGGGGG y-MM – GGGGG y-MMMGGGGG y-MM – y-MMy
@@ -2459,6 +2881,24 @@ eu	dateFormat/full	y('e')'ko' MMMM'ren' d('a'), EEEE
 eu	dateFormat/long	y('e')'ko' MMMM'ren' d('a')
 eu	dateFormat/medium	y('e')'ko' MMM d('a')
 eu	dateFormat/short	yy/M/d
+eu	dayPeriod/abbreviated/afternoon1	eguerd.
+eu	dayPeriod/abbreviated/afternoon2	arrats.
+eu	dayPeriod/abbreviated/evening1	iluntz.
+eu	dayPeriod/abbreviated/morning1	goizald.
+eu	dayPeriod/abbreviated/morning2	goizeko
+eu	dayPeriod/abbreviated/night1	gaueko
+eu	dayPeriod/narrow/afternoon1	eguerd.
+eu	dayPeriod/narrow/afternoon2	arrats.
+eu	dayPeriod/narrow/evening1	iluntz.
+eu	dayPeriod/narrow/morning1	goizald.
+eu	dayPeriod/narrow/morning2	goizeko
+eu	dayPeriod/narrow/night1	gaueko
+eu	dayPeriod/wide/afternoon1	eguerdiko
+eu	dayPeriod/wide/afternoon2	arratsaldeko
+eu	dayPeriod/wide/evening1	iluntzeko
+eu	dayPeriod/wide/morning1	goizaldeko
+eu	dayPeriod/wide/morning2	goizeko
+eu	dayPeriod/wide/night1	gaueko
 eu	ethiopic/GyM	GGGGGG y-MM – GGGGG y-MMMGGGGG y-MM – y-MMy
 eu	ethiopic/GyMEd	dGGGGG y-MM-dd, E – y-MM-dd, EGGGGGG y-MM-dd, E – GGGGG y-MM-dd, EMGGGGG y-MM-dd, E – y-MM-dd, Ey
 eu	ethiopic/GyMd	dGGGGG y-MM-dd – y-MM-ddGGGGGG y-MM-dd – GGGGG y-MM-ddMGGGGG y-MM-dd – y-MM-ddy
@@ -2548,6 +2988,24 @@ fa	dateFormat/full	EEEE d MMMM y
 fa	dateFormat/long	d MMMM y
 fa	dateFormat/medium	d MMM y
 fa	dateFormat/short	y/M/d
+fa	dayPeriod/abbreviated/afternoon1	ظهر
+fa	dayPeriod/abbreviated/afternoon2	عصر
+fa	dayPeriod/abbreviated/morning1	بامداد
+fa	dayPeriod/abbreviated/morning2	صبح
+fa	dayPeriod/abbreviated/night1	شب
+fa	dayPeriod/abbreviated/night2	نیمه‌شب
+fa	dayPeriod/narrow/afternoon1	ظهر
+fa	dayPeriod/narrow/afternoon2	عصر
+fa	dayPeriod/narrow/morning1	بامداد
+fa	dayPeriod/narrow/morning2	صبح
+fa	dayPeriod/narrow/night1	شب
+fa	dayPeriod/narrow/night2	نیمه‌شب
+fa	dayPeriod/wide/afternoon1	بعدازظهر
+fa	dayPeriod/wide/afternoon2	عصر
+fa	dayPeriod/wide/morning1	بامداد
+fa	dayPeriod/wide/morning2	صبح
+fa	dayPeriod/wide/night1	شب
+fa	dayPeriod/wide/night2	نیمه‌شب
 fa	fallback	{0} تا {1}
 fa	generic/Hmv	HH:mm تا H:mm (v)m
 fa	generic/Hv	HH تا H (v)
@@ -2587,6 +3045,10 @@ fa	yMMMd	dd تا d MMM yMd LLL تا d MMM yyd MMM y تا d MMM y
 fa	yMd	dy/M/d تا y/M/dMy
 fa-AF	available/EHm	E HH:mm
 fa-AF	available/EHms	E HH:mm:ss
+fa-AF	dayPeriod/abbreviated/afternoon2	بعدازچاشت
+fa-AF	dayPeriod/narrow/afternoon2	بعدازچاشت
+fa-AF	dayPeriod/wide/afternoon1	ظهر
+fa-AF	dayPeriod/wide/afternoon2	بعدازچاشت
 ff	dateFormat/full	EEEE d MMMM y
 ff	dateFormat/long	d MMMM y
 ff	dateFormat/medium	d MMM, y
@@ -2660,6 +3122,8 @@ fi	MMMMEd	dE d. – E d. MMMMME d. MMMM – E d. MMMM
 fi	MMMMd	dd.–d. MMMMMd. MMMM – d. MMMM
 fi	MMMd	dd.–d. MMMMMd. MMMM – d. MMMM
 fi	Md	dd.–d.M.Md.M.–d.M.
+fi	available/Bhm	h.mm B
+fi	available/Bhms	h.mm.ss B
 fi	available/EHm	E H.mm
 fi	available/EHms	E H.mm.ss
 fi	available/Ehm	E h.mm a
@@ -2669,6 +3133,24 @@ fi	dateFormat/full	cccc d. MMMM y
 fi	dateFormat/long	d. MMMM y
 fi	dateFormat/medium	d.M.y
 fi	dateFormat/short	d.M.y
+fi	dayPeriod/abbreviated/afternoon1	iltap.
+fi	dayPeriod/abbreviated/evening1	illalla
+fi	dayPeriod/abbreviated/morning1	aamulla
+fi	dayPeriod/abbreviated/morning2	aamup.
+fi	dayPeriod/abbreviated/night1	yöllä
+fi	dayPeriod/abbreviated/noon	keskip.
+fi	dayPeriod/narrow/afternoon1	ip.
+fi	dayPeriod/narrow/evening1	illalla
+fi	dayPeriod/narrow/morning1	aamulla
+fi	dayPeriod/narrow/morning2	ap.
+fi	dayPeriod/narrow/night1	yöllä
+fi	dayPeriod/narrow/noon	kp.
+fi	dayPeriod/wide/afternoon1	iltapäivällä
+fi	dayPeriod/wide/evening1	illalla
+fi	dayPeriod/wide/morning1	aamulla
+fi	dayPeriod/wide/morning2	aamupäivällä
+fi	dayPeriod/wide/night1	yöllä
+fi	dayPeriod/wide/noon	keskipäivällä
 fi	fallback	{0}–{1}
 fi	generic/GyMMMEd	dE d.M. – E d.M.y GGE d.M.y – E d.M.y GME d.M. – E d.M.y GyE d.M.y – E d.M.y G
 fi	generic/GyMMMd	dd.–d.M.y GGd.M.y G – d.M.y GMd.M.–d.M.y Gyd.M.y – d.M.y G
@@ -2712,6 +3194,24 @@ fil	dateFormat/full	EEEE, MMMM d, y
 fil	dateFormat/long	MMMM d, y
 fil	dateFormat/medium	MMM d, y
 fil	dateFormat/short	M/d/yy
+fil	dayPeriod/abbreviated/afternoon1	ng hapon
+fil	dayPeriod/abbreviated/evening1	ng gabi
+fil	dayPeriod/abbreviated/morning1	ng umaga
+fil	dayPeriod/abbreviated/morning2	madaling-araw
+fil	dayPeriod/abbreviated/night1	ng gabi
+fil	dayPeriod/abbreviated/noon	tanghaling-tapat
+fil	dayPeriod/narrow/afternoon1	ng hapon
+fil	dayPeriod/narrow/evening1	ng gabi
+fil	dayPeriod/narrow/morning1	ng umaga
+fil	dayPeriod/narrow/morning2	madaling-araw
+fil	dayPeriod/narrow/night1	ng gabi
+fil	dayPeriod/narrow/noon	tanghaling-tapat
+fil	dayPeriod/wide/afternoon1	ng hapon
+fil	dayPeriod/wide/evening1	ng gabi
+fil	dayPeriod/wide/morning1	ng umaga
+fil	dayPeriod/wide/morning2	madaling-araw
+fil	dayPeriod/wide/night1	ng gabi
+fil	dayPeriod/wide/noon	tanghaling-tapat
 fil	generic/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
 fil	generic/GyMEd	dE, M/d/y – E, M/d/y GGGGGGE, M/d/y GGGGG – E, M/d/y GGGGGME, M/d/y – E, M/d/y GGGGGy
 fil	generic/GyMd	dM/d/y – M/d/y GGGGGGM/d/y GGGGG – M/d/y GGGGGMM/d/y – M/d/y GGGGGy
@@ -2817,6 +3317,21 @@ fr	dateFormat/full	EEEE d MMMM y
 fr	dateFormat/long	d MMMM y
 fr	dateFormat/medium	d MMM y
 fr	dateFormat/short	dd/MM/y
+fr	dayPeriod/abbreviated/afternoon1	après-midi
+fr	dayPeriod/abbreviated/evening1	soir
+fr	dayPeriod/abbreviated/morning1	matin
+fr	dayPeriod/abbreviated/night1	matin
+fr	dayPeriod/abbreviated/noon	midi
+fr	dayPeriod/narrow/afternoon1	ap.m.
+fr	dayPeriod/narrow/evening1	soir
+fr	dayPeriod/narrow/morning1	mat.
+fr	dayPeriod/narrow/night1	matin
+fr	dayPeriod/narrow/noon	midi
+fr	dayPeriod/wide/afternoon1	de l’après-midi
+fr	dayPeriod/wide/evening1	du soir
+fr	dayPeriod/wide/morning1	du matin
+fr	dayPeriod/wide/night1	du matin
+fr	dayPeriod/wide/noon	midi
 fr	generic/GyM	GM/y G 'à' M/y GMM–M/y GyM/y 'à' M/y G
 fr	generic/GyMEd	dE d 'à' E d/M/y GGE d/M/y G 'à' E d/M/y GME d/M 'à' E d/M/y GyE d/M/y 'à' E d/M/y G
 fr	generic/GyMMM	GMMM y G 'à' MMM y GMMMM 'à' MMM y GyMMM y 'à' MMM y G
@@ -2870,12 +3385,21 @@ fr-CA	MMM	MMMM – MMM
 fr-CA	MMMEd	dE d MMM – E d MMMM
 fr-CA	MMMd	dd – d MMMMd MMM – d MMM
 fr-CA	Md	dMM-dd – MM-ddM
+fr-CA	available/Bh	h 'h' B
+fr-CA	available/Bhm	h 'h' mm B
+fr-CA	available/Bhms	h 'h' mm 'min' ss 's' B
 fr-CA	available/EHm	E HH 'h' mm
 fr-CA	available/EHms	E HH 'h' mm 'min' ss 's'
 fr-CA	available/Ehm	E h 'h' mm a
 fr-CA	available/Ehms	E h 'h' mm 'min' ss 's' a
 fr-CA	d	dd – d
 fr-CA	dateFormat/short	y-MM-dd
+fr-CA	dayPeriod/abbreviated/evening1	du soir
+fr-CA	dayPeriod/abbreviated/morning1	du mat.
+fr-CA	dayPeriod/abbreviated/night1	du mat.
+fr-CA	dayPeriod/narrow/afternoon1	après-midi
+fr-CA	dayPeriod/narrow/evening1	du soir
+fr-CA	dayPeriod/narrow/night1	mat.
 fr-CA	generic/GyM	Gy-MM GGGGG – y-MM GGGGGMy-MM – y-MM GGGGGy
 fr-CA	generic/GyMEd	dE y-MM-dd – E y-MM-dd GGGGGGE y-MM-dd GGGGG – E y-MM-dd GGGGGMyE y-MM-dd – E y-MM-dd GGGGG
 fr-CA	generic/GyMMM	GMMM y G – MMM y GMMMM y – MMM y Gy
@@ -2911,6 +3435,14 @@ fr-CH	MEd	dE, dd.MM – E, dd.MMM
 fr-CH	Md	ddd.MM – dd.MMM
 fr-CH	dateFormat/full	EEEE, d MMMM y
 fr-CH	dateFormat/short	dd.MM.yy
+fr-CH	dayPeriod/abbreviated/afternoon1	de l’ap.m.
+fr-CH	dayPeriod/abbreviated/evening1	du soir
+fr-CH	dayPeriod/abbreviated/morning1	du mat.
+fr-CH	dayPeriod/abbreviated/night1	du mat.
+fr-CH	dayPeriod/narrow/afternoon1	de l’ap.m.
+fr-CH	dayPeriod/narrow/evening1	du soir
+fr-CH	dayPeriod/narrow/morning1	du mat.
+fr-CH	dayPeriod/narrow/night1	du mat.
 fr-CH	generic/M	MM–M
 fr-CH	generic/MMMEd	dE, d 'au' E, d MMMME, d MMM 'au' E, d MMM
 fr-CH	generic/MMMd	dd–d MMMMd MMM 'au' d MMM
@@ -2934,8 +3466,13 @@ fr-CM	h	ah – hh
 fr-CM	hm	ah:mm – h:mmhm
 fr-CM	hmv	ah:mm – h:mm vhm
 fr-CM	hv	ah – h vh
+fr-HT	dayPeriod/wide/night1	de la nuit
 fr-ML	generic/glue/short	{1} {0}
 fr-ML	glue/short	{1}, {0}
+fr-RE	dayPeriod/abbreviated/afternoon1	ap.m.
+fr-RE	dayPeriod/abbreviated/morning1	mat.
+fr-SN	dayPeriod/abbreviated/afternoon1	ap.m.
+fr-SN	dayPeriod/abbreviated/morning1	mat.
 fur	M	MM–M
 fur	MEd	dE dd/MM – E dd/MMM
 fur	MMMEd	dE d – E d 'di' MMMME d 'di' MMM – E d 'di' MMM
@@ -3062,6 +3599,9 @@ gd	MMM	MLLL – LLL
 gd	MMMEd	dE, d MMM – E, d MMMME, d MMM – E, d MMM
 gd	MMMd	dd – d MMMMd MMM – d MMM
 gd	Md	dd/M – d/MM
+gd	available/Bh	hB
+gd	available/Bhm	h:mmB
+gd	available/Bhms	h:mm:ssB
 gd	available/EHm	E, HH:mm
 gd	available/EHms	E, HH:mm:ss
 gd	available/Ehm	E, h:mma
@@ -3116,6 +3656,21 @@ gl	dateFormat/full	EEEE, d 'de' MMMM 'de' y
 gl	dateFormat/long	d 'de' MMMM 'de' y
 gl	dateFormat/medium	d 'de' MMM 'de' y
 gl	dateFormat/short	dd/MM/yy
+gl	dayPeriod/abbreviated/afternoon1	do mediodía
+gl	dayPeriod/abbreviated/evening1	da tarde
+gl	dayPeriod/abbreviated/morning1	da madrugada
+gl	dayPeriod/abbreviated/morning2	da mañá
+gl	dayPeriod/abbreviated/night1	da noite
+gl	dayPeriod/narrow/afternoon1	do mediodía
+gl	dayPeriod/narrow/evening1	da tarde
+gl	dayPeriod/narrow/morning1	da madrugada
+gl	dayPeriod/narrow/morning2	da mañá
+gl	dayPeriod/narrow/night1	da noite
+gl	dayPeriod/wide/afternoon1	do mediodía
+gl	dayPeriod/wide/evening1	da tarde
+gl	dayPeriod/wide/morning1	da madrugada
+gl	dayPeriod/wide/morning2	da mañá
+gl	dayPeriod/wide/night1	da noite
 gl	generic/GyM	GMM/y GGGGG – MM/y GGGGGMM/y – M/y GGGGGy
 gl	generic/GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
 gl	generic/GyMd	dd/M/y– d/M/y GGGGGGd/M/y GGGGG – d/M/y GGGGGMd/M/y – d/M/y GGGGGyd/M/y – d/M/y GGGGG
@@ -3152,6 +3707,21 @@ gsw	dateFormat/full	EEEE, d. MMMM y
 gsw	dateFormat/long	d. MMMM y
 gsw	dateFormat/medium	dd.MM.y
 gsw	dateFormat/short	dd.MM.yy
+gsw	dayPeriod/abbreviated/afternoon1	zmittag
+gsw	dayPeriod/abbreviated/afternoon2	am Namittag
+gsw	dayPeriod/abbreviated/evening1	zaabig
+gsw	dayPeriod/abbreviated/morning1	am Morge
+gsw	dayPeriod/abbreviated/night1	znacht
+gsw	dayPeriod/narrow/afternoon1	zmittag
+gsw	dayPeriod/narrow/afternoon2	am Namittag
+gsw	dayPeriod/narrow/evening1	zaabig
+gsw	dayPeriod/narrow/morning1	am Morge
+gsw	dayPeriod/narrow/night1	znacht
+gsw	dayPeriod/wide/afternoon1	zmittag
+gsw	dayPeriod/wide/afternoon2	am Namittag
+gsw	dayPeriod/wide/evening1	zaabig
+gsw	dayPeriod/wide/morning1	am Morge
+gsw	dayPeriod/wide/night1	znacht
 gsw	generic/y	yy–y
 gsw	generic/yM	MMM.y – MM.yy
 gsw	generic/yMEd	dE, dd.MM.y – E, dd.MM.yMy
@@ -3188,6 +3758,18 @@ gu	dateFormat/full	EEEE, d MMMM, y
 gu	dateFormat/long	d MMMM, y
 gu	dateFormat/medium	d MMM, y
 gu	dateFormat/short	d/M/yy
+gu	dayPeriod/abbreviated/afternoon1	બપોરે
+gu	dayPeriod/abbreviated/evening1	સાંજે
+gu	dayPeriod/abbreviated/morning1	સવારે
+gu	dayPeriod/abbreviated/night1	રાત્રે
+gu	dayPeriod/narrow/afternoon1	બપોરે
+gu	dayPeriod/narrow/evening1	સાંજે
+gu	dayPeriod/narrow/morning1	સવારે
+gu	dayPeriod/narrow/night1	રાત્રે
+gu	dayPeriod/wide/afternoon1	બપોરે
+gu	dayPeriod/wide/evening1	સાંજે
+gu	dayPeriod/wide/morning1	સવારે
+gu	dayPeriod/wide/night1	રાત્રે
 gu	fallback	{0} – {1}
 gu	generic/Bh	Bh B – h Bhh–h B
 gu	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
@@ -3277,6 +3859,24 @@ he	dateFormat/full	EEEE, d בMMMM y
 he	dateFormat/long	d בMMMM y
 he	dateFormat/medium	d בMMM y
 he	dateFormat/short	d.M.y
+he	dayPeriod/abbreviated/afternoon1	צהריים
+he	dayPeriod/abbreviated/afternoon2	אחר הצהריים
+he	dayPeriod/abbreviated/evening1	ערב
+he	dayPeriod/abbreviated/morning1	בוקר
+he	dayPeriod/abbreviated/night1	לילה
+he	dayPeriod/abbreviated/night2	לפנות בוקר
+he	dayPeriod/narrow/afternoon1	בצהריים
+he	dayPeriod/narrow/afternoon2	אחה״צ
+he	dayPeriod/narrow/evening1	בערב
+he	dayPeriod/narrow/morning1	בבוקר
+he	dayPeriod/narrow/night1	בלילה
+he	dayPeriod/narrow/night2	לפנות בוקר
+he	dayPeriod/wide/afternoon1	בצהריים
+he	dayPeriod/wide/afternoon2	אחר הצהריים
+he	dayPeriod/wide/evening1	בערב
+he	dayPeriod/wide/morning1	בבוקר
+he	dayPeriod/wide/night1	בלילה
+he	dayPeriod/wide/night2	לפנות בוקר
 he	fallback	{0} – {1}
 he	generic/Gy	Gy G – y GyG y–y
 he	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
@@ -3331,6 +3931,9 @@ hi	MMM	MMMM–MMM
 hi	MMMEd	dE, d MMM – E, d MMMM
 hi	MMMd	dd – d MMMMd MMM – d MMM
 hi	Md	dd/M – d/MM
+hi	available/Bh	B h
+hi	available/Bhm	B h:mm
+hi	available/Bhms	B h:mm:ss
 hi	buddhist/Gy	GG y – G yyy – y G
 hi	buddhist/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
 hi	buddhist/GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
@@ -3342,6 +3945,18 @@ hi	dateFormat/full	EEEE, d MMMM y
 hi	dateFormat/long	d MMMM y
 hi	dateFormat/medium	d MMM y
 hi	dateFormat/short	d/M/yy
+hi	dayPeriod/abbreviated/afternoon1	दोपहर
+hi	dayPeriod/abbreviated/evening1	शाम
+hi	dayPeriod/abbreviated/morning1	सुबह
+hi	dayPeriod/abbreviated/night1	रात
+hi	dayPeriod/narrow/afternoon1	दोपहर
+hi	dayPeriod/narrow/evening1	शाम
+hi	dayPeriod/narrow/morning1	सुबह
+hi	dayPeriod/narrow/night1	रात
+hi	dayPeriod/wide/afternoon1	दोपहर
+hi	dayPeriod/wide/evening1	शाम
+hi	dayPeriod/wide/morning1	सुबह
+hi	dayPeriod/wide/night1	रात
 hi	fallback	{0} – {1}
 hi	generic/MMMd	dd–d MMMMd MMM – d MMM
 hi	generic/y	yy–y G
@@ -3376,6 +3991,19 @@ hi-Latn	Hv	HHH – HH v
 hi-Latn	dateFormat/long	d MMMM, y
 hi-Latn	dateFormat/medium	dd MMM, y
 hi-Latn	dateFormat/short	dd/MM/y
+hi-Latn	dayPeriod/abbreviated/afternoon1	dopahar
+hi-Latn	dayPeriod/abbreviated/evening1	shaam
+hi-Latn	dayPeriod/abbreviated/morning1	subah
+hi-Latn	dayPeriod/abbreviated/night1	raat
+hi-Latn	dayPeriod/narrow/afternoon1	dopahar
+hi-Latn	dayPeriod/narrow/evening1	shaam
+hi-Latn	dayPeriod/narrow/morning1	subah
+hi-Latn	dayPeriod/narrow/night1	raat
+hi-Latn	dayPeriod/wide/afternoon1	dopahar
+hi-Latn	dayPeriod/wide/evening1	shaam
+hi-Latn	dayPeriod/wide/morning1	subah
+hi-Latn	dayPeriod/wide/night1	raat
+hi-Latn	dayPeriod/wide/noon	Madhyanh
 hi-Latn	generic/GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
 hi-Latn	generic/GyMMMEd	dE, d MMM – E, d MMM y GGE, d MMM y G – E, d MMM y GME, d MMM – E, d MMM y GyE, d MMM y – E, d MMM y G
 hi-Latn	generic/MEd	dE, d/M – E, d/MM
@@ -3417,6 +4045,21 @@ hr	dateFormat/full	EEEE, d. MMMM y.
 hr	dateFormat/long	d. MMMM y.
 hr	dateFormat/medium	d. MMM y.
 hr	dateFormat/short	dd. MM. y.
+hr	dayPeriod/abbreviated/afternoon1	popodne
+hr	dayPeriod/abbreviated/evening1	navečer
+hr	dayPeriod/abbreviated/morning1	ujutro
+hr	dayPeriod/abbreviated/night1	noću
+hr	dayPeriod/abbreviated/noon	podne
+hr	dayPeriod/narrow/afternoon1	popodne
+hr	dayPeriod/narrow/evening1	navečer
+hr	dayPeriod/narrow/morning1	ujutro
+hr	dayPeriod/narrow/night1	noću
+hr	dayPeriod/narrow/noon	podne
+hr	dayPeriod/wide/afternoon1	poslije podne
+hr	dayPeriod/wide/evening1	navečer
+hr	dayPeriod/wide/morning1	ujutro
+hr	dayPeriod/wide/night1	noću
+hr	dayPeriod/wide/noon	podne
 hr	generic/GyM	GM. y. GGGGG – M. y. GGGGGMM. y. – M. y. GGGGGy
 hr	generic/GyMEd	dE, d. M. y. – E, d. M. y. GGGGGGE, d. M. y. GGGGG – E, d. M. y. GGGGGME, d. M. y. – E, d. M. y. GGGGGy
 hr	generic/GyMMM	GMMM y. G – MMM y. GMyMMM y. – MMM y. G
@@ -3469,6 +4112,7 @@ hsb	MMM	MLLL – LLL
 hsb	MMMEd	dE, d. – E, d. MMMME, d. MMM – E, d. MMM
 hsb	MMMd	dd. – d. MMMMd. MMM – d. MMM
 hsb	Md	dd.M. – d.M.M
+hsb	available/Bh	h 'hodź'. B
 hsb	available/EHm	E, H:mm 'hodź'.
 hsb	available/EHms	E, HH:mm:ss
 hsb	available/Ehm	E, h:mm a
@@ -3517,6 +4161,9 @@ hu	MMM	MMMM–MMM
 hu	MMMEd	dMMM d., E – d., EMMMM d., E – MMM d., E
 hu	MMMd	dMMM d–d.MMMM d. – MMM d.
 hu	Md	dM. d–d.MM. d. – M. d.
+hu	available/Bh	B h
+hu	available/Bhm	B h:mm
+hu	available/Bhms	B h:mm:ss
 hu	available/Ehm	E h:mm a
 hu	available/Ehms	E h:mm:ss a
 hu	d	dd–d.
@@ -3524,6 +4171,27 @@ hu	dateFormat/full	y. MMMM d., EEEE
 hu	dateFormat/long	y. MMMM d.
 hu	dateFormat/medium	y. MMM d.
 hu	dateFormat/short	y. MM. dd.
+hu	dayPeriod/abbreviated/afternoon1	du.
+hu	dayPeriod/abbreviated/evening1	este
+hu	dayPeriod/abbreviated/morning1	reggel
+hu	dayPeriod/abbreviated/morning2	de.
+hu	dayPeriod/abbreviated/night1	éjjel
+hu	dayPeriod/abbreviated/night2	hajnal
+hu	dayPeriod/abbreviated/noon	dél
+hu	dayPeriod/narrow/afternoon1	délután
+hu	dayPeriod/narrow/evening1	este
+hu	dayPeriod/narrow/morning1	reggel
+hu	dayPeriod/narrow/morning2	de.
+hu	dayPeriod/narrow/night1	éjjel
+hu	dayPeriod/narrow/night2	hajnal
+hu	dayPeriod/narrow/noon	dél
+hu	dayPeriod/wide/afternoon1	délután
+hu	dayPeriod/wide/evening1	este
+hu	dayPeriod/wide/morning1	reggel
+hu	dayPeriod/wide/morning2	délelőtt
+hu	dayPeriod/wide/night1	éjjel
+hu	dayPeriod/wide/night2	hajnal
+hu	dayPeriod/wide/noon	dél
 hu	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bmh:mm – h:mm B
 hu	generic/MEd	dMM. dd., E – MM. dd., EM
 hu	generic/Md	dMM. dd–dd.MMM. dd. – MM. dd.
@@ -3565,6 +4233,9 @@ hy	MMM	MMMM–MMM
 hy	MMMEd	dE, MMM dd – E, MMM ddM
 hy	MMMd	dMMM dd–ddMMMM dd – MMM dd
 hy	Md	ddd.MM – dd.MMM
+hy	available/Bh	B h-ին
+hy	available/Bhm	B h:mm-ին
+hy	available/Bhms	B h:mm:ss
 hy	available/EHm	E, HH:mm
 hy	available/EHms	E, HH:mm:ss
 hy	available/Ehm	E, h:mm a
@@ -3573,6 +4244,21 @@ hy	dateFormat/full	y թ. MMMM d, EEEE
 hy	dateFormat/long	dd MMMM, y թ.
 hy	dateFormat/medium	dd MMM, y թ.
 hy	dateFormat/short	dd.MM.yy
+hy	dayPeriod/abbreviated/afternoon1	ցերեկը
+hy	dayPeriod/abbreviated/evening1	երեկոյան
+hy	dayPeriod/abbreviated/morning1	առավոտյան
+hy	dayPeriod/abbreviated/night1	գիշերը
+hy	dayPeriod/abbreviated/noon	կեսօր
+hy	dayPeriod/narrow/afternoon1	ցրկ
+hy	dayPeriod/narrow/evening1	երկ
+hy	dayPeriod/narrow/morning1	առվ
+hy	dayPeriod/narrow/night1	գշր
+hy	dayPeriod/narrow/noon	կօ․
+hy	dayPeriod/wide/afternoon1	ցերեկվա
+hy	dayPeriod/wide/evening1	երեկոյան
+hy	dayPeriod/wide/morning1	առավոտյան
+hy	dayPeriod/wide/night1	գիշերվա
+hy	dayPeriod/wide/noon	կեսօրին
 hy	fallback	{0} – {1}
 hy	generic/Bhm	BB h:mm – B h:mmhB h:mm – h:mmm
 hy	generic/Gy	GG y – G yyG y–y
@@ -3683,6 +4369,8 @@ id	MMM	MMMM–MMM
 id	MMMEd	dE, d MMM – E, d MMMM
 id	MMMd	dd–d MMMMd MMM – d MMM
 id	Md	dd/M – d/MM
+id	available/Bhm	h.mm B
+id	available/Bhms	h.mm.ss B
 id	available/EHm	E HH.mm
 id	available/EHms	E HH.mm.ss
 id	available/Ehm	E h.mm a
@@ -3702,6 +4390,21 @@ id	dateFormat/full	EEEE, dd MMMM y
 id	dateFormat/long	d MMMM y
 id	dateFormat/medium	d MMM y
 id	dateFormat/short	dd/MM/yy
+id	dayPeriod/abbreviated/afternoon1	siang
+id	dayPeriod/abbreviated/evening1	sore
+id	dayPeriod/abbreviated/morning1	pagi
+id	dayPeriod/abbreviated/night1	malam
+id	dayPeriod/abbreviated/noon	tengah hari
+id	dayPeriod/narrow/afternoon1	siang
+id	dayPeriod/narrow/evening1	sore
+id	dayPeriod/narrow/morning1	pagi
+id	dayPeriod/narrow/night1	malam
+id	dayPeriod/narrow/noon	tengah hari
+id	dayPeriod/wide/afternoon1	siang
+id	dayPeriod/wide/evening1	sore
+id	dayPeriod/wide/morning1	pagi
+id	dayPeriod/wide/night1	malam
+id	dayPeriod/wide/noon	tengah hari
 id	generic/H	HHH – HH
 id	generic/Hv	HHH – HH v
 id	generic/glue/full	{1}, {0}
@@ -3804,6 +4507,21 @@ is	dateFormat/full	EEEE, d. MMMM y
 is	dateFormat/long	d. MMMM y
 is	dateFormat/medium	d. MMM y
 is	dateFormat/short	d.M.y
+is	dayPeriod/abbreviated/afternoon1	síðdegis
+is	dayPeriod/abbreviated/evening1	að kvöldi
+is	dayPeriod/abbreviated/morning1	að morgni
+is	dayPeriod/abbreviated/night1	að nóttu
+is	dayPeriod/abbreviated/noon	hádegi
+is	dayPeriod/narrow/afternoon1	sd.
+is	dayPeriod/narrow/evening1	kv.
+is	dayPeriod/narrow/morning1	mrg.
+is	dayPeriod/narrow/night1	n.
+is	dayPeriod/narrow/noon	h.
+is	dayPeriod/wide/afternoon1	síðdegis
+is	dayPeriod/wide/evening1	að kvöldi
+is	dayPeriod/wide/morning1	að morgni
+is	dayPeriod/wide/night1	að nóttu
+is	dayPeriod/wide/noon	hádegi
 is	generic/GyM	GMM.y GGGGG – MM.y GGGGGMMM.y – MM.y GGGGGyMM.y – MM.y GGGGG
 is	generic/GyMMMd	dd.–d. MMM y GGd. MMM y G – d. MMM y GMd. MMM – d MMM y Gyd. MMM y – d. MMM y G
 is	generic/MEd	dE, d. – E, d.M.ME, d.M. – E, d.M.
@@ -3851,6 +4569,21 @@ it	dateFormat/full	EEEE d MMMM y
 it	dateFormat/long	d MMMM y
 it	dateFormat/medium	d MMM y
 it	dateFormat/short	dd/MM/yy
+it	dayPeriod/abbreviated/afternoon1	di pomeriggio
+it	dayPeriod/abbreviated/evening1	di sera
+it	dayPeriod/abbreviated/morning1	di mattina
+it	dayPeriod/abbreviated/night1	di notte
+it	dayPeriod/abbreviated/noon	mezzogiorno
+it	dayPeriod/narrow/afternoon1	di pomeriggio
+it	dayPeriod/narrow/evening1	di sera
+it	dayPeriod/narrow/morning1	di mattina
+it	dayPeriod/narrow/night1	di notte
+it	dayPeriod/narrow/noon	mezzogiorno
+it	dayPeriod/wide/afternoon1	del pomeriggio
+it	dayPeriod/wide/evening1	di sera
+it	dayPeriod/wide/morning1	di mattina
+it	dayPeriod/wide/night1	di notte
+it	dayPeriod/wide/noon	mezzogiorno
 it	generic/Gy	GG y – G yyG y–y
 it	generic/GyM	GMM/y G – MM/y GMM/y – M/y GGGGGy
 it	generic/GyMEd	dE, d/M/y – E, d/M/y GGGGGGMyE d/M/y – E d/M/y GGGGG
@@ -3902,6 +4635,9 @@ ja	MMMEd	dM月d日(E)～d日(E)MM月d日(E)～M月d日(E)
 ja	MMMM	MM月～M月
 ja	MMMd	dM月d日～d日MM月d日～M月d日
 ja	Md	dMM/dd～MM/ddM
+ja	available/Bh	BK時
+ja	available/Bhm	BK:mm
+ja	available/Bhms	BK:mm:ss
 ja	available/EHm	H:mm (E)
 ja	available/EHms	H:mm:ss (E)
 ja	available/Ehm	aK:mm (E)
@@ -3911,6 +4647,24 @@ ja	dateFormat/full	y年M月d日EEEE
 ja	dateFormat/long	y年M月d日
 ja	dateFormat/medium	y/MM/dd
 ja	dateFormat/short	y/MM/dd
+ja	dayPeriod/abbreviated/afternoon1	昼
+ja	dayPeriod/abbreviated/evening1	夕方
+ja	dayPeriod/abbreviated/morning1	朝
+ja	dayPeriod/abbreviated/night1	夜
+ja	dayPeriod/abbreviated/night2	夜中
+ja	dayPeriod/abbreviated/noon	正午
+ja	dayPeriod/narrow/afternoon1	昼
+ja	dayPeriod/narrow/evening1	夕方
+ja	dayPeriod/narrow/morning1	朝
+ja	dayPeriod/narrow/night1	夜
+ja	dayPeriod/narrow/night2	夜中
+ja	dayPeriod/narrow/noon	正午
+ja	dayPeriod/wide/afternoon1	昼
+ja	dayPeriod/wide/evening1	夕方
+ja	dayPeriod/wide/morning1	朝
+ja	dayPeriod/wide/night1	夜
+ja	dayPeriod/wide/night2	夜中
+ja	dayPeriod/wide/noon	正午
 ja	fallback	{0}～{1}
 ja	generic/GGGGGyM	GGGGGGy/MM～GGGGGy/MMMGGGGGy/MM～y/MMy
 ja	generic/GGGGGyMEd	dGGGGGy/MM/dd(E)～y/MM/dd(E)GGGGGGy/MM/dd(E)～GGGGGy/MM/dd(E)MGGGGGy/MM/dd(E)～y/MM/dd(E)y
@@ -4014,6 +4768,21 @@ ka	dateFormat/full	EEEE, dd MMMM, y
 ka	dateFormat/long	d MMMM, y
 ka	dateFormat/medium	d MMM. y
 ka	dateFormat/short	dd.MM.yy
+ka	dayPeriod/abbreviated/afternoon1	ნაშუადღ.
+ka	dayPeriod/abbreviated/evening1	საღ.
+ka	dayPeriod/abbreviated/morning1	დილ.
+ka	dayPeriod/abbreviated/night1	ღამ.
+ka	dayPeriod/abbreviated/noon	შუადღ.
+ka	dayPeriod/narrow/afternoon1	ნაშუადღ.
+ka	dayPeriod/narrow/evening1	საღ.
+ka	dayPeriod/narrow/morning1	დილ.
+ka	dayPeriod/narrow/night1	ღამ.
+ka	dayPeriod/narrow/noon	შუადღ.
+ka	dayPeriod/wide/afternoon1	ნაშუადღევს
+ka	dayPeriod/wide/evening1	საღამოს
+ka	dayPeriod/wide/morning1	დილით
+ka	dayPeriod/wide/night1	ღამით
+ka	dayPeriod/wide/noon	შუადღეს
 ka	fallback	{0} – {1}
 ka	generic/Bh	Bh B – h Bhh – h B
 ka	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bmh:mm–h:mm B
@@ -4141,6 +4910,21 @@ kgp	dateFormat/full	EEEE, d 'ne' MMMM, y
 kgp	dateFormat/long	d 'ne' MMMM, y
 kgp	dateFormat/medium	d 'ne' MMM, y
 kgp	dateFormat/short	dd/MM/y
+kgp	dayPeriod/abbreviated/afternoon1	rãkãnh kỹ
+kgp	dayPeriod/abbreviated/evening1	kuty kỹ
+kgp	dayPeriod/abbreviated/morning1	kusãg ki
+kgp	dayPeriod/abbreviated/night1	kurã ge
+kgp	dayPeriod/abbreviated/noon	kurã-kuju
+kgp	dayPeriod/narrow/afternoon1	rãkãnh kỹ
+kgp	dayPeriod/narrow/evening1	kuty kỹ
+kgp	dayPeriod/narrow/morning1	kusãg ki
+kgp	dayPeriod/narrow/night1	kurã ge
+kgp	dayPeriod/narrow/noon	kurã-kuju
+kgp	dayPeriod/wide/afternoon1	rãkãnh kỹ
+kgp	dayPeriod/wide/evening1	kuty kỹ
+kgp	dayPeriod/wide/morning1	kusãg ki
+kgp	dayPeriod/wide/night1	kurã ge
+kgp	dayPeriod/wide/noon	kurã-kuju
 kgp	generic/Hm	HHH:mm–HH:mmm
 kgp	generic/Hmv	HHH:mm–HH:mm vm
 kgp	generic/M	MM–M
@@ -4188,12 +4972,30 @@ kk	MMM	MMMM–MMM
 kk	MMMEd	dd MMM, E – d MMM, EM
 kk	MMMd	dd–d MMMMd MMM – d MMM
 kk	Md	ddd.MM – dd.MMM
+kk	available/Bh	B h
+kk	available/Bhm	B h:mm
+kk	available/Bhms	B h:mm:ss
 kk	available/Ehm	E h:mm a
 kk	available/Ehms	E h:mm:ss a
 kk	dateFormat/full	y 'ж'. d MMMM, EEEE
 kk	dateFormat/long	y 'ж'. d MMMM
 kk	dateFormat/medium	y 'ж'. dd MMM
 kk	dateFormat/short	dd.MM.yy
+kk	dayPeriod/abbreviated/afternoon1	түстен кейінгі
+kk	dayPeriod/abbreviated/evening1	кешкі
+kk	dayPeriod/abbreviated/morning1	таңғы
+kk	dayPeriod/abbreviated/night1	түнгі
+kk	dayPeriod/abbreviated/noon	түскі
+kk	dayPeriod/narrow/afternoon1	түстен кейінгі
+kk	dayPeriod/narrow/evening1	кешкі
+kk	dayPeriod/narrow/morning1	таңғы
+kk	dayPeriod/narrow/night1	түнгі
+kk	dayPeriod/narrow/noon	түскі
+kk	dayPeriod/wide/afternoon1	түстен кейінгі
+kk	dayPeriod/wide/evening1	кешкі
+kk	dayPeriod/wide/morning1	таңғы
+kk	dayPeriod/wide/night1	түнгі
+kk	dayPeriod/wide/noon	түскі
 kk	fallback	{0} - {1}
 kk	generic/Bh	Bh B – h Bhh – h B
 kk	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
@@ -4243,6 +5045,21 @@ kk-Arab	dateFormat/full	y، d- MMMM، EEEE
 kk-Arab	dateFormat/long	y، d- MMMM
 kk-Arab	dateFormat/medium	y، d- MMM
 kk-Arab	dateFormat/short	dd-MM-y
+kk-Arab	dayPeriod/abbreviated/afternoon1	تۇستەن كەيىنگى
+kk-Arab	dayPeriod/abbreviated/evening1	كەش
+kk-Arab	dayPeriod/abbreviated/morning1	تاڭعى
+kk-Arab	dayPeriod/abbreviated/night1	تۇنگى
+kk-Arab	dayPeriod/abbreviated/noon	تۇسكى
+kk-Arab	dayPeriod/narrow/afternoon1	تۇستەن كەيىنگى
+kk-Arab	dayPeriod/narrow/evening1	كەش
+kk-Arab	dayPeriod/narrow/morning1	تاڭعى
+kk-Arab	dayPeriod/narrow/night1	تۇنگى
+kk-Arab	dayPeriod/narrow/noon	تۇسكى
+kk-Arab	dayPeriod/wide/afternoon1	تۇستەن كەيىنگى
+kk-Arab	dayPeriod/wide/evening1	كەشى
+kk-Arab	dayPeriod/wide/morning1	تاڭعى
+kk-Arab	dayPeriod/wide/night1	تۇنگى
+kk-Arab	dayPeriod/wide/noon	تۇسكى
 kk-Arab	generic/Gy	Gy G – y Gyy – y G
 kk-Arab	generic/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
 kk-Arab	generic/GyMEd	dE، M/d/y – E، M/d/y GGGGGGE، M/d/y GGGGG – E، M/d/y GGGGGME، M/d/y – E، M/d/y GGGGGy
@@ -4309,6 +5126,21 @@ km	dateFormat/full	EEEE d MMMM y
 km	dateFormat/long	d MMMM y
 km	dateFormat/medium	d MMM y
 km	dateFormat/short	d/M/yy
+km	dayPeriod/abbreviated/afternoon1	នៅពេលរសៀល
+km	dayPeriod/abbreviated/evening1	នៅពេល​ល្ងាច
+km	dayPeriod/abbreviated/morning1	នៅពេល​ព្រឹក
+km	dayPeriod/abbreviated/night1	នៅពេល​យប់
+km	dayPeriod/abbreviated/noon	ថ្ងៃត្រង់
+km	dayPeriod/narrow/afternoon1	នៅពេលរសៀល
+km	dayPeriod/narrow/evening1	នៅពេល​ល្ងាច
+km	dayPeriod/narrow/morning1	នៅពេល​ព្រឹក
+km	dayPeriod/narrow/night1	នៅពេល​យប់
+km	dayPeriod/narrow/noon	ថ្ងៃត្រង់
+km	dayPeriod/wide/afternoon1	នៅពេលរសៀល
+km	dayPeriod/wide/evening1	នៅពេល​ល្ងាច
+km	dayPeriod/wide/morning1	នៅពេល​ព្រឹក
+km	dayPeriod/wide/night1	នៅពេល​យប់
+km	dayPeriod/wide/noon	ថ្ងៃត្រង់
 km	fallback	{0} - {1}
 km	generic/H	HH–H
 km	generic/Hm	HH:mm–H:mmm
@@ -4357,6 +5189,18 @@ kn	dateFormat/full	EEEE, MMMM d, y
 kn	dateFormat/long	MMMM d, y
 kn	dateFormat/medium	MMM d, y
 kn	dateFormat/short	d/M/yy
+kn	dayPeriod/abbreviated/afternoon1	ಮಧ್ಯಾಹ್ನ
+kn	dayPeriod/abbreviated/evening1	ಸಂಜೆ
+kn	dayPeriod/abbreviated/morning1	ಬೆಳಗ್ಗೆ
+kn	dayPeriod/abbreviated/night1	ರಾತ್ರಿ
+kn	dayPeriod/narrow/afternoon1	ಮಧ್ಯಾಹ್ನ
+kn	dayPeriod/narrow/evening1	ಸಂಜೆ
+kn	dayPeriod/narrow/morning1	ಬೆಳಗ್ಗೆ
+kn	dayPeriod/narrow/night1	ರಾತ್ರಿ
+kn	dayPeriod/wide/afternoon1	ಮಧ್ಯಾಹ್ನ
+kn	dayPeriod/wide/evening1	ಸಂಜೆ
+kn	dayPeriod/wide/morning1	ಬೆಳಗ್ಗೆ
+kn	dayPeriod/wide/night1	ರಾತ್ರಿ
 kn	fallback	{0} – {1}
 kn	generic/Hm	HHH:mm–HH:mmm
 kn	generic/Hmv	HHH:mm–HH:mm vm
@@ -4399,6 +5243,9 @@ ko	MMMEd	dMMM d일 (E)~d일 (E)MMMM d일 (E)~MMM d일 (E)
 ko	MMMM	MLLLL–LLLL
 ko	MMMd	dMMM d일~d일MMMM d일~MMM d일
 ko	Md	dM/d ~ M/dM
+ko	available/Bh	B h시
+ko	available/Bhm	B h:mm
+ko	available/Bhms	B h:mm:ss
 ko	available/EHm	(E) HH:mm
 ko	available/EHms	(E) HH:mm:ss
 ko	available/Ehm	(E) a h:mm
@@ -4408,6 +5255,24 @@ ko	dateFormat/full	y년 MMMM d일 EEEE
 ko	dateFormat/long	y년 MMMM d일
 ko	dateFormat/medium	y. M. d.
 ko	dateFormat/short	yy. M. d.
+ko	dayPeriod/abbreviated/afternoon1	오후
+ko	dayPeriod/abbreviated/evening1	저녁
+ko	dayPeriod/abbreviated/morning1	아침
+ko	dayPeriod/abbreviated/morning2	오전
+ko	dayPeriod/abbreviated/night1	밤
+ko	dayPeriod/abbreviated/noon	정오
+ko	dayPeriod/narrow/afternoon1	오후
+ko	dayPeriod/narrow/evening1	저녁
+ko	dayPeriod/narrow/morning1	아침
+ko	dayPeriod/narrow/morning2	오전
+ko	dayPeriod/narrow/night1	밤
+ko	dayPeriod/narrow/noon	정오
+ko	dayPeriod/wide/afternoon1	오후
+ko	dayPeriod/wide/evening1	저녁
+ko	dayPeriod/wide/morning1	아침
+ko	dayPeriod/wide/morning2	오전
+ko	dayPeriod/wide/night1	밤
+ko	dayPeriod/wide/noon	정오
 ko	fallback	{0} ~ {1}
 ko	generic/Bh	BB h시 ~ B h시hB h시 ~ h시
 ko	generic/Bhm	BB h:mm ~ B h:mmhB h:mm ~ h:mmm
@@ -4462,11 +5327,25 @@ kok	MMM	MMMM – MMM
 kok	MMMEd	dE, d MMM – E, d MMMM
 kok	MMMd	dd – d MMMMd MMM – d MMM
 kok	Md	dd/M – d/MMd-M –d-M
+kok	available/Bhm	B h:mm
+kok	available/Bhms	B h:mm:ss
 kok	d	dd – d
 kok	dateFormat/full	EEEE d MMMM y
 kok	dateFormat/long	d MMMM y
 kok	dateFormat/medium	d-MMM-y
 kok	dateFormat/short	d-M-yy
+kok	dayPeriod/abbreviated/afternoon1	दनपार
+kok	dayPeriod/abbreviated/evening1	सांज
+kok	dayPeriod/abbreviated/morning1	सकाळ
+kok	dayPeriod/abbreviated/night1	रात
+kok	dayPeriod/narrow/afternoon1	दनपार
+kok	dayPeriod/narrow/evening1	सांज
+kok	dayPeriod/narrow/morning1	सकाळ
+kok	dayPeriod/narrow/night1	रात
+kok	dayPeriod/wide/afternoon1	दनपारां
+kok	dayPeriod/wide/evening1	सांजे
+kok	dayPeriod/wide/morning1	सकाळीं
+kok	dayPeriod/wide/night1	राती
 kok	generic/Bh	Bh B – h Bhh – h B
 kok	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
 kok	generic/GyM	GM/y GGGGG – M/y GGGGGMM/y – M/y GGGGGy
@@ -4524,6 +5403,9 @@ kok-Latn	MMM	MMMM – MMM
 kok-Latn	MMMEd	dE, d MMM – E, d MMMM
 kok-Latn	MMMd	dd – d MMMMd MMM – d MMM
 kok-Latn	Md	dd/M – d/MM
+kok-Latn	available/Bh	B h 'vaztam'
+kok-Latn	available/Bhm	B h:mm
+kok-Latn	available/Bhms	B h:mm:ss
 kok-Latn	available/Ehm	E a h:mm
 kok-Latn	available/Ehms	E a h:mm:ss
 kok-Latn	d	dd – d
@@ -4531,6 +5413,18 @@ kok-Latn	dateFormat/full	EEEE, d MMMM, y
 kok-Latn	dateFormat/long	d MMMM, y
 kok-Latn	dateFormat/medium	d MMM, y
 kok-Latn	dateFormat/short	d-M-yy
+kok-Latn	dayPeriod/abbreviated/afternoon1	donpar
+kok-Latn	dayPeriod/abbreviated/evening1	sanj
+kok-Latn	dayPeriod/abbreviated/morning1	sokall
+kok-Latn	dayPeriod/abbreviated/night1	rat
+kok-Latn	dayPeriod/narrow/afternoon1	dp
+kok-Latn	dayPeriod/narrow/evening1	sj
+kok-Latn	dayPeriod/narrow/morning1	sk
+kok-Latn	dayPeriod/narrow/night1	rt
+kok-Latn	dayPeriod/wide/afternoon1	donparam
+kok-Latn	dayPeriod/wide/evening1	sanje
+kok-Latn	dayPeriod/wide/morning1	sokallim
+kok-Latn	dayPeriod/wide/night1	rati
 kok-Latn	generic/Bh	BB h – B h 'vaztam'hh – h B
 kok-Latn	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
 kok-Latn	generic/Gy	Gy G – y Gyy – y G
@@ -4712,6 +5606,9 @@ kxv	MMM	MMMM–MMM
 kxv	MMMEd	dE, d MMM – E, d MMMM
 kxv	MMMd	dd–d MMMMd MMM – d MMM
 kxv	Md	dd/M – d/MM
+kxv	available/Bh	B h
+kxv	available/Bhm	B h:mm
+kxv	available/Bhms	B h:mm:ss
 kxv	available/Ehm	E h:mm a
 kxv	available/Ehms	E h:mm:ss a
 kxv	dateFormat/full	EEEE, d MMMM y
@@ -4747,6 +5644,9 @@ kxv-Deva	MMM	MMMM–MMM
 kxv-Deva	MMMEd	dE, d MMM – E, d MMMM
 kxv-Deva	MMMd	dd–d MMMMd MMM – d MMM
 kxv-Deva	Md	dd/M – d/MM
+kxv-Deva	available/Bh	B h
+kxv-Deva	available/Bhm	B h:mm
+kxv-Deva	available/Bhms	B h:mm:ss
 kxv-Deva	dateFormat/full	EEEE, d MMMM y
 kxv-Deva	dateFormat/long	d MMMM y
 kxv-Deva	dateFormat/medium	d MMM y
@@ -4778,6 +5678,9 @@ kxv-Orya	MMM	MMMM–MMM
 kxv-Orya	MMMEd	dE, d MMM – E, d MMMM
 kxv-Orya	MMMd	dd–d MMMMd MMM – d MMM
 kxv-Orya	Md	dd/M – d/MM
+kxv-Orya	available/Bh	B h
+kxv-Orya	available/Bhm	B h:mm
+kxv-Orya	available/Bhms	B h:mm:ss
 kxv-Orya	dateFormat/full	EEEE, d MMMM y
 kxv-Orya	dateFormat/long	d MMMM y
 kxv-Orya	dateFormat/medium	d MMM y
@@ -4809,6 +5712,9 @@ kxv-Telu	MMM	MMMM–MMM
 kxv-Telu	MMMEd	dE, d MMM – E, d MMMM
 kxv-Telu	MMMd	dd–d MMMMd MMM – d MMM
 kxv-Telu	Md	dd/M – d/MM
+kxv-Telu	available/Bh	B h
+kxv-Telu	available/Bhm	B h:mm
+kxv-Telu	available/Bhms	B h:mm:ss
 kxv-Telu	dateFormat/full	EEEE, d MMMM y
 kxv-Telu	dateFormat/long	d MMMM y
 kxv-Telu	dateFormat/medium	d MMM y
@@ -4843,6 +5749,21 @@ ky	dateFormat/full	y-'ж'., d-MMMM, EEEE
 ky	dateFormat/long	y-'ж'., d-MMMM
 ky	dateFormat/medium	y-'ж'., d-MMM
 ky	dateFormat/short	d/M/yy
+ky	dayPeriod/abbreviated/afternoon1	түштөн кийин
+ky	dayPeriod/abbreviated/evening1	кечинде
+ky	dayPeriod/abbreviated/morning1	эртең менен
+ky	dayPeriod/abbreviated/night1	түн ичинде
+ky	dayPeriod/abbreviated/noon	чак түш
+ky	dayPeriod/narrow/afternoon1	түшт кйн
+ky	dayPeriod/narrow/evening1	кечк
+ky	dayPeriod/narrow/morning1	эртң мн
+ky	dayPeriod/narrow/night1	түн
+ky	dayPeriod/narrow/noon	чт
+ky	dayPeriod/wide/afternoon1	түштөн кийин
+ky	dayPeriod/wide/evening1	кечинде
+ky	dayPeriod/wide/morning1	эртең менен
+ky	dayPeriod/wide/night1	түн ичинде
+ky	dayPeriod/wide/noon	чак түш
 ky	fallback	{0} - {1}
 ky	generic/M	MM–M
 ky	generic/MEd	dE, dd.MM – E, dd.MMM
@@ -4986,6 +5907,21 @@ lo	dateFormat/full	EEEE, d MMMM y
 lo	dateFormat/long	d MMMM y
 lo	dateFormat/medium	d MMM y
 lo	dateFormat/short	d/M/y
+lo	dayPeriod/abbreviated/afternoon1	ຕອນບ່າຍ
+lo	dayPeriod/abbreviated/evening1	ຕອນແລງ
+lo	dayPeriod/abbreviated/morning1	ຕອນເຊົ້າ
+lo	dayPeriod/abbreviated/night1	ກາງຄືນ
+lo	dayPeriod/abbreviated/noon	ຕອນທ່ຽງ
+lo	dayPeriod/narrow/afternoon1	ຕອນທ່ຽງ
+lo	dayPeriod/narrow/evening1	ຕອນແລງ
+lo	dayPeriod/narrow/morning1	ຕອນເຊົ້າ
+lo	dayPeriod/narrow/night1	ກາງຄືນ
+lo	dayPeriod/narrow/noon	ຕອນທ່ຽງ
+lo	dayPeriod/wide/afternoon1	ຕອນບ່າຍ
+lo	dayPeriod/wide/evening1	ຕອນແລງ
+lo	dayPeriod/wide/morning1	ຕອນເຊົ້າ
+lo	dayPeriod/wide/night1	ຕອນກາງຄືນ
+lo	dayPeriod/wide/noon	ຕອນທ່ຽງ
 lo	fallback	{0} – {1}
 lo	generic/GyM	GGGGGG M/y – GGGGG M/yMGGGGG M/y – M/yy
 lo	generic/GyMEd	dE, d/M GGGGG y – E, d/M GGGGG yGMyG y-MM-dd, E – y-MM-dd, E
@@ -5029,6 +5965,21 @@ lt	d	ddd–dd
 lt	dateFormat/full	y 'm'. MMMM d 'd'., EEEE
 lt	dateFormat/long	y 'm'. MMMM d 'd'.
 lt	dateFormat/medium	y-MM-dd
+lt	dayPeriod/abbreviated/afternoon1	popietė
+lt	dayPeriod/abbreviated/evening1	vakaras
+lt	dayPeriod/abbreviated/morning1	rytas
+lt	dayPeriod/abbreviated/night1	naktis
+lt	dayPeriod/abbreviated/noon	perpiet
+lt	dayPeriod/narrow/afternoon1	popietė
+lt	dayPeriod/narrow/evening1	vakaras
+lt	dayPeriod/narrow/morning1	rytas
+lt	dayPeriod/narrow/night1	naktis
+lt	dayPeriod/narrow/noon	perpiet
+lt	dayPeriod/wide/afternoon1	popietė
+lt	dayPeriod/wide/evening1	vakaras
+lt	dayPeriod/wide/morning1	rytas
+lt	dayPeriod/wide/night1	naktis
+lt	dayPeriod/wide/noon	perpiet
 lt	generic/Bh	Bh B – h Bhh–h B
 lt	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
 lt	generic/M	MM–M
@@ -5085,6 +6036,21 @@ lv	dateFormat/full	EEEE, y. 'gada' d. MMMM
 lv	dateFormat/long	y. 'gada' d. MMMM
 lv	dateFormat/medium	y. 'gada' d. MMM
 lv	dateFormat/short	dd.MM.yy
+lv	dayPeriod/abbreviated/afternoon1	pēcpusd.
+lv	dayPeriod/abbreviated/evening1	vakarā
+lv	dayPeriod/abbreviated/morning1	no rīta
+lv	dayPeriod/abbreviated/night1	naktī
+lv	dayPeriod/abbreviated/noon	pusd.
+lv	dayPeriod/narrow/afternoon1	pēcpusd.
+lv	dayPeriod/narrow/evening1	vakarā
+lv	dayPeriod/narrow/morning1	no rīta
+lv	dayPeriod/narrow/night1	naktī
+lv	dayPeriod/narrow/noon	pusd.
+lv	dayPeriod/wide/afternoon1	pēcpusdienā
+lv	dayPeriod/wide/evening1	vakarā
+lv	dayPeriod/wide/morning1	no rīta
+lv	dayPeriod/wide/night1	naktī
+lv	dayPeriod/wide/noon	pusdienlaikā
 lv	generic/Gy	GG y – G yyG y–y
 lv	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
 lv	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -5120,6 +6086,9 @@ lv	yMMMEd	dE, y. 'gada' d. MMM – E, y. 'gada' d. MMMMyE, y. 'gada' d. 
 lv	yMMMM	My. 'gada' MMMM – MMMMyy. 'gada' MMMM – y. 'gada' MMMM
 lv	yMMMd	dy. 'gada' d.–d. MMMMy. 'gada' d. MMM – d. MMMyy. 'gada' d. MMM – y. 'gada' d. MMM
 lv	yMd	ddd.MM.y.–dd.MM.y.My
+mai	available/Bh	B h
+mai	available/Bhm	B h:mm
+mai	available/Bhms	B h:mm:ss
 mai	dateFormat/full	EEEE, d MMMM y
 mai	dateFormat/long	d MMMM y
 mai	dateFormat/medium	d MMM y
@@ -5207,6 +6176,24 @@ mk	dateFormat/full	EEEE, d MMMM y 'г'.
 mk	dateFormat/long	d MMMM y 'г'.
 mk	dateFormat/medium	d MMM y 'г'.
 mk	dateFormat/short	d.M.y 'г'.
+mk	dayPeriod/abbreviated/afternoon1	попладне
+mk	dayPeriod/abbreviated/evening1	навечер
+mk	dayPeriod/abbreviated/morning1	наутро
+mk	dayPeriod/abbreviated/morning2	претпладне
+mk	dayPeriod/abbreviated/night1	ноќе
+mk	dayPeriod/abbreviated/noon	напладне
+mk	dayPeriod/narrow/afternoon1	попл.
+mk	dayPeriod/narrow/evening1	навечер
+mk	dayPeriod/narrow/morning1	наутро
+mk	dayPeriod/narrow/morning2	претпл.
+mk	dayPeriod/narrow/night1	ноќе
+mk	dayPeriod/narrow/noon	напл.
+mk	dayPeriod/wide/afternoon1	попладне
+mk	dayPeriod/wide/evening1	навечер
+mk	dayPeriod/wide/morning1	наутро
+mk	dayPeriod/wide/morning2	претпладне
+mk	dayPeriod/wide/night1	ноќе
+mk	dayPeriod/wide/noon	напладне
 mk	generic/Gy	Gy 'г'. G – y 'г'. Gyy 'г'. – y 'г'. G
 mk	generic/GyM	GM.y 'г'. GGGGG – M.y 'г'. GGGGGMM.y 'г'. – M.y 'г'. GGGGGy
 mk	generic/GyMEd	dE, d.M.y 'г'. – E, d.M.y 'г'. GGGGGGE, d.M.y 'г'. GGGGG – E, d.M.y 'г'. GGGGGME, d.M.y 'г'. – E, d.M.y 'г'. GGGGGy
@@ -5292,8 +6279,35 @@ ml	MMM	MMMM – MMM
 ml	MMMM	MMMMM – MMMM
 ml	MMMd	dMMM d – dMMMM d – MMM d
 ml	Md	dd/M – d/MM
+ml	available/Bh	B h
+ml	available/Bhm	B h:mm
+ml	available/Bhms	B h:mm:ss
 ml	d	dd – d
 ml	dateFormat/short	d/M/yy
+ml	dayPeriod/abbreviated/afternoon1	ഉച്ചയ്ക്ക്
+ml	dayPeriod/abbreviated/afternoon2	ഉച്ചതിരിഞ്ഞ്
+ml	dayPeriod/abbreviated/evening1	വൈകുന്നേരം
+ml	dayPeriod/abbreviated/evening2	സന്ധ്യ
+ml	dayPeriod/abbreviated/morning1	പുലർച്ചെ
+ml	dayPeriod/abbreviated/morning2	രാവിലെ
+ml	dayPeriod/abbreviated/night1	രാത്രി
+ml	dayPeriod/abbreviated/noon	ഉച്ച
+ml	dayPeriod/narrow/afternoon1	ഉച്ചയ്ക്ക്
+ml	dayPeriod/narrow/afternoon2	ഉച്ചതിരിഞ്ഞ്
+ml	dayPeriod/narrow/evening1	വൈകുന്നേരം
+ml	dayPeriod/narrow/evening2	സന്ധ്യ
+ml	dayPeriod/narrow/morning1	പുലർച്ചെ
+ml	dayPeriod/narrow/morning2	രാവിലെ
+ml	dayPeriod/narrow/night1	രാത്രി
+ml	dayPeriod/narrow/noon	ഉച്ച
+ml	dayPeriod/wide/afternoon1	ഉച്ചയ്ക്ക്
+ml	dayPeriod/wide/afternoon2	ഉച്ചതിരിഞ്ഞ്
+ml	dayPeriod/wide/evening1	വൈകുന്നേരം
+ml	dayPeriod/wide/evening2	സന്ധ്യ
+ml	dayPeriod/wide/morning1	പുലർച്ചെ
+ml	dayPeriod/wide/morning2	രാവിലെ
+ml	dayPeriod/wide/night1	രാത്രി
+ml	dayPeriod/wide/noon	ഉച്ച
 ml	fallback	{0} - {1}
 ml	generic/Bh	Bh B – h Bhh–h B
 ml	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
@@ -5336,6 +6350,9 @@ mn	MMM	MMMMMM – MMMMM 'сар'
 mn	MMMEd	dMMMMM/d E – MMMMM/d EM
 mn	MMMd	dMMMMM/d – dMMMMMM/d – MMMMM/d
 mn	Md	dMMMMM/d – MMMMM/dM
+mn	available/Bh	B h 'ц'
+mn	available/Bhm	B h:mm
+mn	available/Bhms	B h:mm:ss
 mn	available/EHm	E. HH:mm
 mn	available/EHms	E. HH:mm:ss
 mn	available/Ehm	E. h:mm a
@@ -5345,6 +6362,21 @@ mn	dateFormat/full	y 'оны' MMMM'ын' d, EEEE 'гараг'
 mn	dateFormat/long	y 'оны' MMMM'ын' d
 mn	dateFormat/medium	y 'оны' MMM'ын' d
 mn	dateFormat/short	y.MM.dd
+mn	dayPeriod/abbreviated/afternoon1	өдөр
+mn	dayPeriod/abbreviated/evening1	орой
+mn	dayPeriod/abbreviated/morning1	өглөө
+mn	dayPeriod/abbreviated/night1	шөнө
+mn	dayPeriod/abbreviated/noon	үд дунд
+mn	dayPeriod/narrow/afternoon1	өдөр
+mn	dayPeriod/narrow/evening1	орой
+mn	dayPeriod/narrow/morning1	өглөө
+mn	dayPeriod/narrow/night1	шөнө
+mn	dayPeriod/narrow/noon	үд дунд
+mn	dayPeriod/wide/afternoon1	өдөр
+mn	dayPeriod/wide/evening1	орой
+mn	dayPeriod/wide/morning1	өглөө
+mn	dayPeriod/wide/night1	шөнө
+mn	dayPeriod/wide/noon	үд дунд
 mn	fallback	{0} – {1}
 mn	generic/GyMMM	GG y MMM – G y MMMMG y MMM–MMMyG y MMM – y MMM
 mn	generic/H	HHH–HH
@@ -5402,11 +6434,32 @@ mr	MMM	MMMM – MMM
 mr	MMMEd	dE, d MMM – E, d MMMM
 mr	MMMd	dd – d MMMMd MMM – d MMM
 mr	Md	dd/M – d/MM
+mr	available/Bh	B h
+mr	available/Bhm	B h:mm
+mr	available/Bhms	B h:mm:ss
 mr	d	dd – d
 mr	dateFormat/full	EEEE, d MMMM, y
 mr	dateFormat/long	d MMMM, y
 mr	dateFormat/medium	d MMM, y
 mr	dateFormat/short	d/M/yy
+mr	dayPeriod/abbreviated/afternoon1	दुपार
+mr	dayPeriod/abbreviated/evening1	संध्याकाळ
+mr	dayPeriod/abbreviated/morning1	पहाट
+mr	dayPeriod/abbreviated/morning2	सकाळ
+mr	dayPeriod/abbreviated/night1	रात्र
+mr	dayPeriod/abbreviated/noon	मध्यान्ह
+mr	dayPeriod/narrow/afternoon1	दु
+mr	dayPeriod/narrow/evening1	सं
+mr	dayPeriod/narrow/morning1	प
+mr	dayPeriod/narrow/morning2	स
+mr	dayPeriod/narrow/night1	रा
+mr	dayPeriod/narrow/noon	दु
+mr	dayPeriod/wide/afternoon1	दुपार
+mr	dayPeriod/wide/evening1	संध्याकाळ
+mr	dayPeriod/wide/morning1	पहाट
+mr	dayPeriod/wide/morning2	सकाळ
+mr	dayPeriod/wide/night1	रात्र
+mr	dayPeriod/wide/noon	मध्यान्ह
 mr	fallback	{0} – {1}
 mr	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
 mr	generic/GyMd	dG y-MM-dd – y-MM-ddGG y-MM-dd – G y-MM-ddMG y-MM-dd – y-MM-ddy
@@ -5458,6 +6511,21 @@ ms	dateFormat/full	EEEE, d MMMM y
 ms	dateFormat/long	d MMMM y
 ms	dateFormat/medium	d MMM y
 ms	dateFormat/short	d/MM/yy
+ms	dayPeriod/abbreviated/afternoon1	tengah hari
+ms	dayPeriod/abbreviated/evening1	petang
+ms	dayPeriod/abbreviated/morning1	pagi
+ms	dayPeriod/abbreviated/morning2	pagi
+ms	dayPeriod/abbreviated/night1	malam
+ms	dayPeriod/narrow/afternoon1	tengah hari
+ms	dayPeriod/narrow/evening1	petang
+ms	dayPeriod/narrow/morning1	pagi
+ms	dayPeriod/narrow/morning2	pagi
+ms	dayPeriod/narrow/night1	malam
+ms	dayPeriod/wide/afternoon1	tengah hari
+ms	dayPeriod/wide/evening1	petang
+ms	dayPeriod/wide/morning1	tengah malam
+ms	dayPeriod/wide/morning2	pagi
+ms	dayPeriod/wide/night1	malam
 ms	generic/GyMEd	dE, d/M/y – E, d/M/y GGGGGGE, d/M/y GGGGG – E, d/M/y GGGGGME, d/M/y – E, d/M/y GGGGGy
 ms	generic/GyMMMEd	dE, d MMM – E, d MMM, y GGE, d MMM, y G – E, d MMM, y GME, d MMM – E, d MMM, y GyE, d MMM, y – E, d MMM, y G
 ms	generic/GyMMMd	dd–d MMM, y GGd MMM, y G – d MMM, y GMd MMM – d MMM, y Gyd MMM, y – d MMM, y G
@@ -5516,6 +6584,8 @@ ms-BN	dateFormat/full	dd MMMM y
 ms-ID	Bhm	Bh.mm B – h.mm Bhh.mm – h.mm Bm
 ms-ID	Hm	HHH.mm–HH.mmm
 ms-ID	Hmv	HHH.mm–HH.mm vm
+ms-ID	available/Bhm	h.mm B
+ms-ID	available/Bhms	h.mm.ss B
 ms-ID	available/EHm	E HH.mm
 ms-ID	available/EHms	E HH.mm.ss
 ms-ID	available/Ehm	E h.mm a
@@ -5588,11 +6658,29 @@ my	MMM	MMMM – MMM
 my	MMMEd	dMMM d E – MMM d EM
 my	MMMd	dMMM d – dMMMM d – MMM d
 my	Md	dd/M – d/MM
+my	available/Bh	B h
+my	available/Bhm	B h:mm
+my	available/Bhms	B h:mm:ss
 my	available/Ehm	E a h:mm
 my	available/Ehms	E a h:mm:ss
 my	d	dd – d
 my	dateFormat/full	y MMMM d EEEE
 my	dateFormat/short	d/M/yy
+my	dayPeriod/abbreviated/afternoon1	နေ့လယ်
+my	dayPeriod/abbreviated/evening1	ညနေ
+my	dayPeriod/abbreviated/morning1	နံနက်
+my	dayPeriod/abbreviated/night1	ည
+my	dayPeriod/abbreviated/noon	မွန်းတည့်
+my	dayPeriod/narrow/afternoon1	နေ့လယ်
+my	dayPeriod/narrow/evening1	ညနေ
+my	dayPeriod/narrow/morning1	နံနက်
+my	dayPeriod/narrow/night1	ည
+my	dayPeriod/narrow/noon	မွန်းတည့်
+my	dayPeriod/wide/afternoon1	နေ့လယ်
+my	dayPeriod/wide/evening1	ညနေ
+my	dayPeriod/wide/morning1	နံနက်
+my	dayPeriod/wide/night1	ည
+my	dayPeriod/wide/noon	မွန်းတည့်
 my	fallback	{0} – {1}
 my	generic/GyM	GGGGGG y/M – GGGGG y/MMG y-MM – y-MMy
 my	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -5642,6 +6730,24 @@ nd	dateFormat/short	dd/MM/y
 ne	Gy	Gy G – y Gyy – y G
 ne	GyM	GM/y G – M/y GMG y-MM – y-MMy
 ne	dateFormat/short	yy/M/d
+ne	dayPeriod/abbreviated/afternoon1	अपरान्ह
+ne	dayPeriod/abbreviated/afternoon2	साँझ
+ne	dayPeriod/abbreviated/evening1	बेलुकी
+ne	dayPeriod/abbreviated/morning1	बिहान
+ne	dayPeriod/abbreviated/night1	रात
+ne	dayPeriod/abbreviated/noon	मध्यान्ह
+ne	dayPeriod/narrow/afternoon1	अपरान्ह
+ne	dayPeriod/narrow/afternoon2	साँझ
+ne	dayPeriod/narrow/evening1	बेलुकी
+ne	dayPeriod/narrow/morning1	बिहान
+ne	dayPeriod/narrow/night1	रात
+ne	dayPeriod/narrow/noon	मध्यान्ह
+ne	dayPeriod/wide/afternoon1	अपरान्ह
+ne	dayPeriod/wide/afternoon2	साँझ
+ne	dayPeriod/wide/evening1	बेलुकी
+ne	dayPeriod/wide/morning1	बिहान
+ne	dayPeriod/wide/night1	रात
+ne	dayPeriod/wide/noon	मध्यान्ह
 ne	fallback	{0} – {1}
 ne	generic/Gy	GG y – G yyG y–y
 ne	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
@@ -5676,6 +6782,18 @@ nl	dateFormat/full	EEEE d MMMM y
 nl	dateFormat/long	d MMMM y
 nl	dateFormat/medium	d MMM y
 nl	dateFormat/short	dd-MM-y
+nl	dayPeriod/abbreviated/afternoon1	’s middags
+nl	dayPeriod/abbreviated/evening1	’s avonds
+nl	dayPeriod/abbreviated/morning1	’s ochtends
+nl	dayPeriod/abbreviated/night1	’s nachts
+nl	dayPeriod/narrow/afternoon1	’s middags
+nl	dayPeriod/narrow/evening1	’s avonds
+nl	dayPeriod/narrow/morning1	’s ochtends
+nl	dayPeriod/narrow/night1	’s nachts
+nl	dayPeriod/wide/afternoon1	’s middags
+nl	dayPeriod/wide/evening1	’s avonds
+nl	dayPeriod/wide/morning1	’s ochtends
+nl	dayPeriod/wide/night1	’s nachts
 nl	ethiopic/glue/full	{1} {0}
 nl	ethiopic/glue/long	{1} {0}
 nl	ethiopic/glue/medium	{1} {0}
@@ -5735,6 +6853,8 @@ nmg	dateFormat/short	d/M/y
 nn	Md	ddd.MM–dd.MMM
 nn	available/EHm	E HH:mm
 nn	available/EHms	E HH:mm:ss
+nn	dayPeriod/wide/morning1	på morgonen
+nn	dayPeriod/wide/night1	på natta
 nn	glue/full	{1} {0}
 nn	glue/long	{1} 'kl'. {0}
 nnh	dateFormat/full	EEEE , 'lyɛ'̌ʼ d 'na' MMMM, y
@@ -5772,6 +6892,21 @@ no	dateFormat/full	EEEE d. MMMM y
 no	dateFormat/long	d. MMMM y
 no	dateFormat/medium	d. MMM y
 no	dateFormat/short	dd.MM.y
+no	dayPeriod/abbreviated/afternoon1	etterm.
+no	dayPeriod/abbreviated/evening1	kveld
+no	dayPeriod/abbreviated/morning1	morg.
+no	dayPeriod/abbreviated/morning2	form.
+no	dayPeriod/abbreviated/night1	natt
+no	dayPeriod/narrow/afternoon1	em.
+no	dayPeriod/narrow/evening1	kv.
+no	dayPeriod/narrow/morning1	mg.
+no	dayPeriod/narrow/morning2	fm.
+no	dayPeriod/narrow/night1	nt.
+no	dayPeriod/wide/afternoon1	på ettermiddagen
+no	dayPeriod/wide/evening1	på kvelden
+no	dayPeriod/wide/morning1	på morgenen
+no	dayPeriod/wide/morning2	på formiddagen
+no	dayPeriod/wide/night1	på natten
 no	ethiopic/h	ah a–h ahh–h a
 no	ethiopic/hv	ah a–h a vhh–h a v
 no	fallback	{0}–{1}
@@ -5957,12 +7092,27 @@ pa	MMM	MMMM–MMM
 pa	MMMEd	dE, d MMM – E, d MMMM
 pa	MMMd	dd–d MMMMd MMM – d MMM
 pa	Md	dd/M – d/MM
+pa	available/Bh	B h
+pa	available/Bhm	B h:mm
+pa	available/Bhms	B h:mm:ss
 pa	buddhist/glue/full	{1}, {0}
 pa	buddhist/glue/long	{1}, {0}
 pa	dateFormat/full	EEEE, d MMMM y
 pa	dateFormat/long	d MMMM y
 pa	dateFormat/medium	d MMM y
 pa	dateFormat/short	d/M/yy
+pa	dayPeriod/abbreviated/afternoon1	ਦੁਪਹਿਰੇ
+pa	dayPeriod/abbreviated/evening1	ਸ਼ਾਮੀਂ
+pa	dayPeriod/abbreviated/morning1	ਸਵੇਰੇ
+pa	dayPeriod/abbreviated/night1	ਰਾਤੀਂ
+pa	dayPeriod/narrow/afternoon1	ਦੁਪਹਿਰੇ
+pa	dayPeriod/narrow/evening1	ਸ਼ਾਮੀਂ
+pa	dayPeriod/narrow/morning1	ਸਵੇਰੇ
+pa	dayPeriod/narrow/night1	ਰਾਤੀਂ
+pa	dayPeriod/wide/afternoon1	ਦੁਪਹਿਰੇ
+pa	dayPeriod/wide/evening1	ਸ਼ਾਮੀਂ
+pa	dayPeriod/wide/morning1	ਸਵੇਰੇ
+pa	dayPeriod/wide/night1	ਰਾਤੀਂ
 pa	fallback	{0} – {1}
 pa	generic/M	MMM–MM
 pa	generic/MMM	MMMM – MMM
@@ -6045,6 +7195,24 @@ pl	dateFormat/full	EEEE, d MMMM y
 pl	dateFormat/long	d MMMM y
 pl	dateFormat/medium	d MMM y
 pl	dateFormat/short	d.MM.y
+pl	dayPeriod/abbreviated/afternoon1	po południu
+pl	dayPeriod/abbreviated/evening1	wieczorem
+pl	dayPeriod/abbreviated/morning1	rano
+pl	dayPeriod/abbreviated/morning2	przed południem
+pl	dayPeriod/abbreviated/night1	w nocy
+pl	dayPeriod/abbreviated/noon	w południe
+pl	dayPeriod/narrow/afternoon1	po poł.
+pl	dayPeriod/narrow/evening1	wiecz.
+pl	dayPeriod/narrow/morning1	rano
+pl	dayPeriod/narrow/morning2	przed poł.
+pl	dayPeriod/narrow/night1	w nocy
+pl	dayPeriod/narrow/noon	w poł.
+pl	dayPeriod/wide/afternoon1	po południu
+pl	dayPeriod/wide/evening1	wieczorem
+pl	dayPeriod/wide/morning1	rano
+pl	dayPeriod/wide/morning2	przed południem
+pl	dayPeriod/wide/night1	w nocy
+pl	dayPeriod/wide/noon	w południe
 pl	generic/GyM	GMM.y GGGGG – MM.y GGGGGMMM.y – MM.y GGGGGy
 pl	generic/GyMEd	dE, dd.MM.y – E, dd.MM.y GGGGGGE, dd.MM.y GGGGG – E, dd.MM.y GGGGGME, dd.MM.y – E, dd.MM.y GGGGGy
 pl	generic/GyMd	ddd.MM.y – dd.MM.y GGGGGGdd.MM.y GGGGG – dd.MM.y GGGGGMdd.MM.y – dd.MM.y GGGGGy
@@ -6120,6 +7288,21 @@ pt	dateFormat/full	EEEE, d 'de' MMMM 'de' y
 pt	dateFormat/long	d 'de' MMMM 'de' y
 pt	dateFormat/medium	d 'de' MMM 'de' y
 pt	dateFormat/short	dd/MM/y
+pt	dayPeriod/abbreviated/afternoon1	da tarde
+pt	dayPeriod/abbreviated/evening1	da noite
+pt	dayPeriod/abbreviated/morning1	da manhã
+pt	dayPeriod/abbreviated/night1	da madrugada
+pt	dayPeriod/abbreviated/noon	meio-dia
+pt	dayPeriod/narrow/afternoon1	da tarde
+pt	dayPeriod/narrow/evening1	da noite
+pt	dayPeriod/narrow/morning1	da manhã
+pt	dayPeriod/narrow/night1	da madrugada
+pt	dayPeriod/narrow/noon	meio-dia
+pt	dayPeriod/wide/afternoon1	da tarde
+pt	dayPeriod/wide/evening1	da noite
+pt	dayPeriod/wide/morning1	da manhã
+pt	dayPeriod/wide/night1	da madrugada
+pt	dayPeriod/wide/noon	meio-dia
 pt	generic/Bh	Bh B – h Bhh–h B
 pt	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bmh:mm–h:mm B
 pt	generic/Gy	GG y – G yyG y–y
@@ -6172,6 +7355,10 @@ pt-PT	MMMd	dd–d 'de' MMMMd 'de' MMM – d 'de' MMM
 pt-PT	d	dd–d
 pt-PT	dateFormat/medium	dd/MM/y
 pt-PT	dateFormat/short	dd/MM/yy
+pt-PT	dayPeriod/narrow/afternoon1	tarde
+pt-PT	dayPeriod/narrow/evening1	noite
+pt-PT	dayPeriod/narrow/morning1	manhã
+pt-PT	dayPeriod/narrow/night1	madrugada
 pt-PT	generic/Gy	Gy G – y Gyy – y G
 pt-PT	generic/GyM	GMM/y GGGGG – MM/y GGGGGMMM/y – MM/y GGGGGy
 pt-PT	generic/GyMEd	dE, d/MM/y – E, d/MM/y GGGGGGE, d/MM/y GGGGG – E, d/MM/y GGGGGME, d/MM/y – E, d/MM/y GGGGGy
@@ -6318,6 +7505,21 @@ ro	dateFormat/full	EEEE, d MMMM y
 ro	dateFormat/long	d MMMM y
 ro	dateFormat/medium	d MMM y
 ro	dateFormat/short	dd.MM.y
+ro	dayPeriod/abbreviated/afternoon1	după-amiaza
+ro	dayPeriod/abbreviated/evening1	seara
+ro	dayPeriod/abbreviated/morning1	dimineața
+ro	dayPeriod/abbreviated/night1	noaptea
+ro	dayPeriod/abbreviated/noon	amiază
+ro	dayPeriod/narrow/afternoon1	după-amiaza
+ro	dayPeriod/narrow/evening1	seara
+ro	dayPeriod/narrow/morning1	dimineața
+ro	dayPeriod/narrow/night1	noaptea
+ro	dayPeriod/narrow/noon	amiază
+ro	dayPeriod/wide/afternoon1	după-amiaza
+ro	dayPeriod/wide/evening1	seara
+ro	dayPeriod/wide/morning1	dimineața
+ro	dayPeriod/wide/night1	noaptea
+ro	dayPeriod/wide/noon	la amiază
 ro	generic/y	yy–y G
 ro	generic/yM	MMM.y – MM.y Gy
 ro	generic/yMEd	dE, dd.MM.y – E, dd.MM.y GMy
@@ -6339,6 +7541,11 @@ ro	yMMMEd	dE, d MMM – E, d MMM yMyE, d MMM y – E, d MMM y
 ro	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
 ro	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
 ro	yMd	ddd.MM.y – dd.MM.yMy
+ro-MD	dayPeriod/narrow/afternoon1	după-amiază
+ro-MD	dayPeriod/narrow/evening1	seară
+ro-MD	dayPeriod/narrow/morning1	dimineață
+ro-MD	dayPeriod/narrow/night1	noapte
+ro-MD	dayPeriod/wide/noon	amiază
 rof	dateFormat/full	EEEE, d MMMM y
 rof	dateFormat/long	d MMMM y
 rof	dateFormat/medium	d MMM y
@@ -6362,6 +7569,9 @@ root	MMM	MLLL–LLL
 root	MMMEd	dMMM d, E – MMM d, EM
 root	MMMd	dMMM d–dMMMM d – MMM d
 root	Md	dMM-dd – MM-ddM
+root	available/Bh	h B
+root	available/Bhm	h:mm B
+root	available/Bhms	h:mm:ss B
 root	available/EHm	E HH:mm
 root	available/EHms	E HH:mm:ss
 root	available/Ehm	E h:mm a
@@ -6371,6 +7581,95 @@ root	dateFormat/full	y MMMM d, EEEE
 root	dateFormat/long	y MMMM d
 root	dateFormat/medium	y MMM d
 root	dateFormat/short	y-MM-dd
+root	dayPeriodRules/af	afternoon112-18evening118-24morning15-12night10-5
+root	dayPeriodRules/am	afternoon112-18evening118-24morning16-12night10-6noon12
+root	dayPeriodRules/ar	afternoon112-13afternoon213-18evening118-24morning13-6morning26-12night10-1night21-3
+root	dayPeriodRules/az	afternoon112-17evening117-19morning14-6morning26-12night119-24night20-4noon12
+root	dayPeriodRules/bg	afternoon114-18evening118-22morning14-11morning211-14night122-4
+root	dayPeriodRules/blo	afternoon112-16afternoon216-20evening120-24morning14-7morning27-12night10-4
+root	dayPeriodRules/bn	afternoon112-16afternoon216-18evening118-20morning14-6morning26-12night120-4
+root	dayPeriodRules/bs	afternoon112-18evening118-21morning14-12night121-4noon12
+root	dayPeriodRules/ca	afternoon112-13afternoon213-19evening119-21morning10-6morning26-12night121-24
+root	dayPeriodRules/ccp	afternoon112-16afternoon216-18evening118-20morning14-6morning26-12night120-4
+root	dayPeriodRules/chr	afternoon112-24morning10-12noon12
+root	dayPeriodRules/cs	afternoon112-18evening118-22morning14-9morning29-12night122-4noon12
+root	dayPeriodRules/cy	afternoon112-18evening118-24morning10-12noon12
+root	dayPeriodRules/da	afternoon112-18evening118-24morning15-10morning210-12night10-5
+root	dayPeriodRules/de	afternoon112-13afternoon213-18evening118-24morning15-10morning210-12night10-5
+root	dayPeriodRules/ee	afternoon112-14afternoon214-18evening118-21morning14-5morning25-12night121-4
+root	dayPeriodRules/el	afternoon112-17evening117-20morning14-12night120-4
+root	dayPeriodRules/en	afternoon112-18evening118-21morning10-12night121-24noon12
+root	dayPeriodRules/es	evening112-20morning10-6morning26-12night120-24noon12
+root	dayPeriodRules/es-CO	evening112-20morning20-12night120-24noon12
+root	dayPeriodRules/et	afternoon112-18evening118-23morning15-12night123-5noon12
+root	dayPeriodRules/eu	afternoon112-14afternoon214-19evening119-21morning10-6morning26-12night121-24
+root	dayPeriodRules/fa	afternoon112-13afternoon213-19morning11-4morning24-12night119-24night20-1
+root	dayPeriodRules/fi	afternoon112-18evening118-23morning15-10morning210-12night123-5noon12
+root	dayPeriodRules/fil	afternoon112-16evening116-18morning10-6morning26-12night118-24noon12
+root	dayPeriodRules/fr	afternoon112-18evening118-24morning14-12night10-4noon12
+root	dayPeriodRules/gl	afternoon112-13evening113-21morning10-6morning26-12night121-24
+root	dayPeriodRules/gsw	afternoon112-14afternoon214-18evening118-24morning15-12night10-5
+root	dayPeriodRules/gu	afternoon112-16evening116-20morning14-12night120-4
+root	dayPeriodRules/he	afternoon112-16afternoon216-18evening118-22morning16-12night122-3night23-6
+root	dayPeriodRules/hi	afternoon112-16evening116-20morning14-12night120-4
+root	dayPeriodRules/hi-Latn	afternoon112-16evening116-20morning14-12night120-4noon12
+root	dayPeriodRules/hr	afternoon112-18evening118-21morning14-12night121-4noon12
+root	dayPeriodRules/hu	afternoon112-18evening118-21morning16-9morning29-12night121-4night24-6noon12
+root	dayPeriodRules/hy	afternoon112-18evening118-24morning16-12night10-6noon12
+root	dayPeriodRules/id	afternoon110-15evening115-18morning10-10night118-24noon12
+root	dayPeriodRules/is	afternoon112-18evening118-24morning16-12night10-6noon12
+root	dayPeriodRules/it	afternoon112-18evening118-24morning16-12night10-6noon12
+root	dayPeriodRules/ja	afternoon112-16evening116-19morning14-12night119-23night223-4noon12
+root	dayPeriodRules/ka	afternoon112-18evening118-21morning15-12night121-5noon12
+root	dayPeriodRules/kgp	afternoon112-19evening119-24morning16-12night10-6noon12
+root	dayPeriodRules/kk	afternoon112-18evening118-21morning16-12night121-6noon12
+root	dayPeriodRules/km	afternoon112-18evening118-21morning10-12night121-24noon12
+root	dayPeriodRules/kn	afternoon112-18evening118-21morning16-12night121-6
+root	dayPeriodRules/ko	afternoon112-18evening118-21morning13-6morning26-12night121-3noon12
+root	dayPeriodRules/kok	afternoon112-16evening116-20morning14-12night120-4
+root	dayPeriodRules/kok-Latn	afternoon112-16evening116-20morning14-12night120-4
+root	dayPeriodRules/ky	afternoon112-18evening118-21morning16-12night121-6noon12
+root	dayPeriodRules/lij	afternoon112-18evening118-22morning16-12night122-6noon12
+root	dayPeriodRules/lo	afternoon112-16evening116-20morning15-12night120-5noon12
+root	dayPeriodRules/lt	afternoon112-18evening118-24morning16-12night10-6noon12
+root	dayPeriodRules/lv	afternoon112-18evening118-23morning16-12night123-6noon12
+root	dayPeriodRules/mk	afternoon112-18evening118-24morning14-10morning210-12night10-4noon12
+root	dayPeriodRules/ml	afternoon112-14afternoon214-15evening115-18evening218-19morning13-6morning26-12night119-3noon12
+root	dayPeriodRules/mn	afternoon112-18evening118-21morning16-12night121-6noon12
+root	dayPeriodRules/mr	afternoon112-16evening116-21morning14-6morning26-12night121-4noon12
+root	dayPeriodRules/ms	afternoon112-14evening114-19morning10-1morning21-12night119-24
+root	dayPeriodRules/my	afternoon112-16evening116-19morning10-12night119-24noon12
+root	dayPeriodRules/nb	afternoon112-18evening118-24morning16-10morning210-12night10-6
+root	dayPeriodRules/ne	afternoon112-16afternoon216-19evening119-22morning14-12night122-4noon12
+root	dayPeriodRules/nl	afternoon112-18evening118-24morning16-12night10-6
+root	dayPeriodRules/nn	afternoon112-18evening118-24morning16-10morning210-12night10-6
+root	dayPeriodRules/no	afternoon112-18evening118-24morning16-10morning210-12night10-6
+root	dayPeriodRules/pa	afternoon112-16evening116-21morning14-12night121-4
+root	dayPeriodRules/pl	afternoon112-18evening118-21morning16-10morning210-12night121-6noon12
+root	dayPeriodRules/pt	afternoon112-19evening119-24morning16-12night10-6noon12
+root	dayPeriodRules/ro	afternoon112-18evening118-22morning15-12night122-5noon12
+root	dayPeriodRules/ru	afternoon112-18evening118-22morning14-12night122-4noon12
+root	dayPeriodRules/scn	afternoon112-18evening118-24morning14-12night10-4noon12
+root	dayPeriodRules/si	afternoon112-14evening114-18morning11-6morning26-12night118-24night20-1noon12
+root	dayPeriodRules/sk	afternoon112-18evening118-22morning14-9morning29-12night122-4noon12
+root	dayPeriodRules/sl	afternoon112-18evening118-22morning16-10morning210-12night122-6noon12
+root	dayPeriodRules/sq	afternoon112-18evening118-24morning14-9morning29-12night10-4noon12
+root	dayPeriodRules/sr	afternoon112-18evening118-21morning16-12night121-6noon12
+root	dayPeriodRules/sv	afternoon112-18evening118-24morning15-10morning210-12night10-5
+root	dayPeriodRules/sw	afternoon112-16evening116-19morning14-7morning27-12night119-4noon12
+root	dayPeriodRules/ta	afternoon112-14afternoon214-16evening116-18evening218-21morning13-5morning25-12night121-3noon12
+root	dayPeriodRules/te	afternoon112-18evening118-21morning16-12night121-6
+root	dayPeriodRules/th	afternoon112-13afternoon213-16evening116-18evening218-21morning16-12night121-6noon12
+root	dayPeriodRules/tr	afternoon112-18afternoon218-19evening119-21morning16-11morning211-12night121-6noon12
+root	dayPeriodRules/uk	afternoon112-18evening118-24morning14-12night10-4noon12
+root	dayPeriodRules/und	am0-12pm12-24
+root	dayPeriodRules/ur	afternoon112-16afternoon216-18evening118-20morning14-12night120-4
+root	dayPeriodRules/uz	afternoon111-18evening118-22morning16-11night122-6noon12
+root	dayPeriodRules/vi	afternoon112-18evening118-21morning14-12night121-4noon12
+root	dayPeriodRules/yrl	afternoon112-19evening119-24morning16-12night10-6noon12
+root	dayPeriodRules/yue	afternoon112-13afternoon213-19evening119-24morning15-8morning28-12night10-5
+root	dayPeriodRules/zh	afternoon112-13afternoon213-19evening119-24morning15-8morning28-12night10-5
+root	dayPeriodRules/zu	afternoon110-13evening113-19morning10-6morning26-10night119-24
 root	fallback	{0} – {1}
 root	generic/absent	-
 root	generic/y	yG y–y
@@ -6418,6 +7717,21 @@ ru	dateFormat/full	EEEE, d MMMM y 'г'.
 ru	dateFormat/long	d MMMM y 'г'.
 ru	dateFormat/medium	d MMM y 'г'.
 ru	dateFormat/short	dd.MM.y
+ru	dayPeriod/abbreviated/afternoon1	дня
+ru	dayPeriod/abbreviated/evening1	вечера
+ru	dayPeriod/abbreviated/morning1	утра
+ru	dayPeriod/abbreviated/night1	ночи
+ru	dayPeriod/abbreviated/noon	полд.
+ru	dayPeriod/narrow/afternoon1	дня
+ru	dayPeriod/narrow/evening1	веч.
+ru	dayPeriod/narrow/morning1	утра
+ru	dayPeriod/narrow/night1	ночи
+ru	dayPeriod/narrow/noon	полд.
+ru	dayPeriod/wide/afternoon1	дня
+ru	dayPeriod/wide/evening1	вечера
+ru	dayPeriod/wide/morning1	утра
+ru	dayPeriod/wide/night1	ночи
+ru	dayPeriod/wide/noon	полдень
 ru	fallback	{0} – {1}
 ru	generic/Bh	Bh B — h Bhh–h B
 ru	generic/Bhm	Bh:mm B — h:mm Bhh:mm — h:mm Bm
@@ -6505,6 +7819,9 @@ rwk	dateFormat/full	EEEE, d MMMM y
 rwk	dateFormat/long	d MMMM y
 rwk	dateFormat/medium	d MMM y
 rwk	dateFormat/short	dd/MM/y
+sa	available/Bh	B h
+sa	available/Bhm	B h:mm
+sa	available/Bhms	B h:mm:ss
 sa	dateFormat/full	EEEE, d MMMM y
 sa	dateFormat/long	d MMMM y
 sa	dateFormat/medium	d MMM y
@@ -6749,10 +8066,34 @@ si	M	MM–M
 si	MEd	dM-d, E – M-d, EM
 si	MMMEd	dMMM-d, E – MMM-d, EMMMM-dd, E – MMM-dd, E
 si	Md	dM-d – M-dM
+si	available/Bh	B h
+si	available/Bhm	B h:mm
+si	available/Bhms	B h:mm:ss
 si	available/EHm	E HH.mm
 si	available/EHms	E HH.mm.ss
 si	available/Ehm	E a h.mm
 si	available/Ehms	E a h.mm.ss
+si	dayPeriod/abbreviated/afternoon1	දවල්
+si	dayPeriod/abbreviated/evening1	හවස
+si	dayPeriod/abbreviated/morning1	පාන්දර
+si	dayPeriod/abbreviated/morning2	උදේ
+si	dayPeriod/abbreviated/night1	රෑ
+si	dayPeriod/abbreviated/night2	මැදියමට පසු
+si	dayPeriod/abbreviated/noon	මධ්‍යාහ්නය
+si	dayPeriod/narrow/afternoon1	ද
+si	dayPeriod/narrow/evening1	හ
+si	dayPeriod/narrow/morning1	පා
+si	dayPeriod/narrow/morning2	උ
+si	dayPeriod/narrow/night1	රෑ
+si	dayPeriod/narrow/night2	මැ
+si	dayPeriod/narrow/noon	ම
+si	dayPeriod/wide/afternoon1	දවල්
+si	dayPeriod/wide/evening1	හවස
+si	dayPeriod/wide/morning1	පාන්දර
+si	dayPeriod/wide/morning2	උදේ
+si	dayPeriod/wide/night1	රෑ
+si	dayPeriod/wide/night2	මැදියමට පසු
+si	dayPeriod/wide/noon	මධ්‍යාහ්නය
 si	fallback	{0} – {1}
 si	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
 si	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -6799,6 +8140,24 @@ sk	dateFormat/full	EEEE d. MMMM y
 sk	dateFormat/long	d. MMMM y
 sk	dateFormat/medium	d. M. y
 sk	dateFormat/short	d. M. y
+sk	dayPeriod/abbreviated/afternoon1	popol.
+sk	dayPeriod/abbreviated/evening1	večer
+sk	dayPeriod/abbreviated/morning1	ráno
+sk	dayPeriod/abbreviated/morning2	dopol.
+sk	dayPeriod/abbreviated/night1	v noci
+sk	dayPeriod/abbreviated/noon	napol.
+sk	dayPeriod/narrow/afternoon1	pop.
+sk	dayPeriod/narrow/evening1	več.
+sk	dayPeriod/narrow/morning1	ráno
+sk	dayPeriod/narrow/morning2	dop.
+sk	dayPeriod/narrow/night1	v n.
+sk	dayPeriod/narrow/noon	nap.
+sk	dayPeriod/wide/afternoon1	popoludní
+sk	dayPeriod/wide/evening1	večer
+sk	dayPeriod/wide/morning1	ráno
+sk	dayPeriod/wide/morning2	dopoludnia
+sk	dayPeriod/wide/night1	v noci
+sk	dayPeriod/wide/noon	napoludnie
 sk	generic/GyMMM	GLLL y G – LLL y GMLLL – LLL y GyLLL y – LLL y G
 sk	generic/Md	dd. M. – d. M.M
 sk	generic/glue/short	{1}, {0}
@@ -6853,6 +8212,24 @@ sl	dateFormat/full	EEEE, d. MMMM y
 sl	dateFormat/long	d. MMMM y
 sl	dateFormat/medium	d. MMM y
 sl	dateFormat/short	d. M. y
+sl	dayPeriod/abbreviated/afternoon1	pop.
+sl	dayPeriod/abbreviated/evening1	zveč.
+sl	dayPeriod/abbreviated/morning1	zjut.
+sl	dayPeriod/abbreviated/morning2	dop.
+sl	dayPeriod/abbreviated/night1	ponoči
+sl	dayPeriod/abbreviated/noon	opold.
+sl	dayPeriod/narrow/afternoon1	p
+sl	dayPeriod/narrow/evening1	zv
+sl	dayPeriod/narrow/morning1	zj
+sl	dayPeriod/narrow/morning2	d
+sl	dayPeriod/narrow/night1	po
+sl	dayPeriod/narrow/noon	12.00
+sl	dayPeriod/wide/afternoon1	popoldan
+sl	dayPeriod/wide/evening1	zvečer
+sl	dayPeriod/wide/morning1	zjutraj
+sl	dayPeriod/wide/morning2	dopoldan
+sl	dayPeriod/wide/night1	ponoči
+sl	dayPeriod/wide/noon	opoldne
 sl	fallback	{0}–{1}
 sl	generic/GyM	GM y GGGGG–M y GGGGGMM y–M y GGGGGy
 sl	generic/GyMEd	dE, d. M y–E, d. M y GGGGGGE, d. M y GGGGG–E, d. M y GGGGGME, d. M y–E, d. M y GGGGGy
@@ -7011,6 +8388,24 @@ sq	dateFormat/full	EEEE, d MMMM y
 sq	dateFormat/long	d MMMM y
 sq	dateFormat/medium	d MMM y
 sq	dateFormat/short	d.M.yy
+sq	dayPeriod/abbreviated/afternoon1	e pasdites
+sq	dayPeriod/abbreviated/evening1	e mbrëmjes
+sq	dayPeriod/abbreviated/morning1	e mëngjesit
+sq	dayPeriod/abbreviated/morning2	e paradites
+sq	dayPeriod/abbreviated/night1	e natës
+sq	dayPeriod/abbreviated/noon	e mesditës
+sq	dayPeriod/narrow/afternoon1	e pasdites
+sq	dayPeriod/narrow/evening1	e mbrëmjes
+sq	dayPeriod/narrow/morning1	e mëngjesit
+sq	dayPeriod/narrow/morning2	e paradites
+sq	dayPeriod/narrow/night1	e natës
+sq	dayPeriod/narrow/noon	e mesditës
+sq	dayPeriod/wide/afternoon1	e pasdites
+sq	dayPeriod/wide/evening1	e mbrëmjes
+sq	dayPeriod/wide/morning1	e mëngjesit
+sq	dayPeriod/wide/morning2	e paradites
+sq	dayPeriod/wide/night1	e natës
+sq	dayPeriod/wide/noon	e mesditës
 sq	generic/GyMMM	GMMM y G – MMM y GMMMM – MMM y GyMMM y – MMM y G
 sq	generic/H	HHH–HH
 sq	generic/Hm	HHH:mm–HH:mmm
@@ -7048,12 +8443,29 @@ sr	MMM	MMMM–MMM
 sr	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
 sr	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
 sr	Md	dd. M. – d. M.M
+sr	available/Bhm	hh:mm B
+sr	available/Bhms	hh:mm:ss B
 sr	available/Ehm	E h:mm a
 sr	available/Ehms	E h:mm:ss a
 sr	dateFormat/full	EEEE, d. MMMM y.
 sr	dateFormat/long	d. MMMM y.
 sr	dateFormat/medium	d. M. y.
 sr	dateFormat/short	d. M. y.
+sr	dayPeriod/abbreviated/afternoon1	по подне
+sr	dayPeriod/abbreviated/evening1	увече
+sr	dayPeriod/abbreviated/morning1	ујутру
+sr	dayPeriod/abbreviated/night1	ноћу
+sr	dayPeriod/abbreviated/noon	подне
+sr	dayPeriod/narrow/afternoon1	по подне
+sr	dayPeriod/narrow/evening1	увече
+sr	dayPeriod/narrow/morning1	ујутру
+sr	dayPeriod/narrow/night1	ноћу
+sr	dayPeriod/narrow/noon	подне
+sr	dayPeriod/wide/afternoon1	по подне
+sr	dayPeriod/wide/evening1	увече
+sr	dayPeriod/wide/morning1	ујутру
+sr	dayPeriod/wide/night1	ноћу
+sr	dayPeriod/wide/noon	подне
 sr	fallback	{0} – {1}
 sr	generic/MEd	dE, d.M – E, d.MM
 sr	generic/MMMd	dd – d. MMMMd. MMM – d. MMM
@@ -7077,7 +8489,26 @@ sr	yMMMEd	dE, dd. – E, dd. MMM y.ME, dd. MMM – E, dd. MMM y.yE, dd. MMM
 sr	yMMMM	MMMMM – MMMM y.yMMMM y. – MMMM y.
 sr	yMMMd	ddd.–dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. – dd. MMM y.
 sr	yMd	dd. M. y. – d. M. y.My
+sr-Cyrl-BA	dayPeriod/narrow/morning1	ујутро
+sr-Cyrl-ME	dayPeriod/abbreviated/afternoon1	по под.
+sr-Cyrl-ME	dayPeriod/abbreviated/evening1	вече
+sr-Cyrl-ME	dayPeriod/abbreviated/morning1	јутро
+sr-Cyrl-ME	dayPeriod/narrow/afternoon1	по под.
+sr-Cyrl-ME	dayPeriod/narrow/evening1	вече
+sr-Cyrl-ME	dayPeriod/narrow/morning1	јутро
+sr-Cyrl-ME	dayPeriod/narrow/night1	ноћ
+sr-Cyrl-ME	dayPeriod/wide/afternoon1	по под.
+sr-Cyrl-ME	dayPeriod/wide/evening1	вече
+sr-Cyrl-ME	dayPeriod/wide/morning1	јутро
 sr-Cyrl-ME	generic/MMMEd	dE, d. MMM – E, d. MMMM
+sr-Cyrl-XK	dayPeriod/abbreviated/afternoon1	по под.
+sr-Cyrl-XK	dayPeriod/abbreviated/morning1	јутро
+sr-Cyrl-XK	dayPeriod/narrow/afternoon1	по под.
+sr-Cyrl-XK	dayPeriod/narrow/evening1	вече
+sr-Cyrl-XK	dayPeriod/narrow/morning1	јутро
+sr-Cyrl-XK	dayPeriod/narrow/night1	ноћ
+sr-Cyrl-XK	dayPeriod/wide/afternoon1	по под.
+sr-Cyrl-XK	dayPeriod/wide/morning1	јутро
 sr-Cyrl-XK	generic/MMMEd	dE, d – E, d. MMMME, d. MMM – E, d. MMM
 sr-Latn	M	MM–M
 sr-Latn	MEd	dE, d. M. – E, d. M.M
@@ -7085,12 +8516,29 @@ sr-Latn	MMM	MMMM–MMM
 sr-Latn	MMMEd	dE, dd. – E, dd. MMMME, dd. MMM – E, dd. MMM
 sr-Latn	MMMd	ddd.–dd. MMMMdd. MMM – dd. MMM
 sr-Latn	Md	dd. M. – d. M.M
+sr-Latn	available/Bhm	hh:mm B
+sr-Latn	available/Bhms	hh:mm:ss B
 sr-Latn	available/Ehm	E h:mm a
 sr-Latn	available/Ehms	E h:mm:ss a
 sr-Latn	dateFormat/full	EEEE, d. MMMM y.
 sr-Latn	dateFormat/long	d. MMMM y.
 sr-Latn	dateFormat/medium	d. M. y.
 sr-Latn	dateFormat/short	d. M. y.
+sr-Latn	dayPeriod/abbreviated/afternoon1	po podne
+sr-Latn	dayPeriod/abbreviated/evening1	uveče
+sr-Latn	dayPeriod/abbreviated/morning1	ujutru
+sr-Latn	dayPeriod/abbreviated/night1	noću
+sr-Latn	dayPeriod/abbreviated/noon	podne
+sr-Latn	dayPeriod/narrow/afternoon1	po podne
+sr-Latn	dayPeriod/narrow/evening1	uveče
+sr-Latn	dayPeriod/narrow/morning1	ujutru
+sr-Latn	dayPeriod/narrow/night1	noću
+sr-Latn	dayPeriod/narrow/noon	podne
+sr-Latn	dayPeriod/wide/afternoon1	po podne
+sr-Latn	dayPeriod/wide/evening1	uveče
+sr-Latn	dayPeriod/wide/morning1	ujutru
+sr-Latn	dayPeriod/wide/night1	noću
+sr-Latn	dayPeriod/wide/noon	podne
 sr-Latn	generic/MEd	dE, d.M – E, d.MM
 sr-Latn	generic/MMMd	dd – d. MMMMd. MMM – d. MMM
 sr-Latn	generic/Md	dd.M – d.MM
@@ -7111,7 +8559,26 @@ sr-Latn	yMMMEd	dE, dd. – E, dd. MMM y.ME, dd. MMM – E, dd. MMM y.
 sr-Latn	yMMMM	MMMMM – MMMM y.yMMMM y. – MMMM y.
 sr-Latn	yMMMd	ddd.–dd. MMM y.Mdd. MMM – dd. MMM y.ydd. MMM y. – dd. MMM y.
 sr-Latn	yMd	dd. M. y. – d. M. y.My
+sr-Latn-BA	dayPeriod/narrow/morning1	ujutro
+sr-Latn-ME	dayPeriod/abbreviated/afternoon1	po pod.
+sr-Latn-ME	dayPeriod/abbreviated/evening1	veče
+sr-Latn-ME	dayPeriod/abbreviated/morning1	jutro
+sr-Latn-ME	dayPeriod/narrow/afternoon1	po pod.
+sr-Latn-ME	dayPeriod/narrow/evening1	veče
+sr-Latn-ME	dayPeriod/narrow/morning1	jutro
+sr-Latn-ME	dayPeriod/narrow/night1	noć
+sr-Latn-ME	dayPeriod/wide/afternoon1	po pod.
+sr-Latn-ME	dayPeriod/wide/evening1	veče
+sr-Latn-ME	dayPeriod/wide/morning1	jutro
 sr-Latn-ME	generic/MMMEd	dE, d. MMM – E, d. MMMM
+sr-Latn-XK	dayPeriod/abbreviated/afternoon1	po pod.
+sr-Latn-XK	dayPeriod/abbreviated/morning1	jutro
+sr-Latn-XK	dayPeriod/narrow/afternoon1	po pod.
+sr-Latn-XK	dayPeriod/narrow/evening1	veče
+sr-Latn-XK	dayPeriod/narrow/morning1	jutro
+sr-Latn-XK	dayPeriod/narrow/night1	noć
+sr-Latn-XK	dayPeriod/wide/afternoon1	po pod.
+sr-Latn-XK	dayPeriod/wide/morning1	jutro
 sr-Latn-XK	generic/MMMEd	dE, d – E, d. MMMME, d. MMM – E, d. MMM
 st	available/Ehm	E h:mm a
 st	available/Ehms	E h:mm:ss a
@@ -7119,6 +8586,8 @@ st	generic/hm	ah:mm a – h:mm ahh:mm–h:mm am
 st	generic/hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
 st	hm	ah:mm a – h:mm ahh:mm–h:mm am
 st	hmv	ah:mm a – h:mm a vhh:mm–h:mm a vm
+su	available/Bhm	h.mm B
+su	available/Bhms	h.mm.ss B
 su	available/EHm	E HH.mm
 su	available/Ehm	E h.mm a
 su	available/Ehms	E h.mm.ss a
@@ -7156,6 +8625,21 @@ sv	buddhist/yMd	dy-MM-d – d GGGGGMy-MM-dd – MM-dd GGGGGyy-MM-dd
 sv	dateFormat/full	EEEE d MMMM y
 sv	dateFormat/long	d MMMM y
 sv	dateFormat/medium	d MMM y
+sv	dayPeriod/abbreviated/afternoon1	på efterm.
+sv	dayPeriod/abbreviated/evening1	på kvällen
+sv	dayPeriod/abbreviated/morning1	på morg.
+sv	dayPeriod/abbreviated/morning2	på förm.
+sv	dayPeriod/abbreviated/night1	på natten
+sv	dayPeriod/narrow/afternoon1	på efterm.
+sv	dayPeriod/narrow/evening1	på kvällen
+sv	dayPeriod/narrow/morning1	på morg.
+sv	dayPeriod/narrow/morning2	på förm.
+sv	dayPeriod/narrow/night1	på natten
+sv	dayPeriod/wide/afternoon1	på eftermiddagen
+sv	dayPeriod/wide/evening1	på kvällen
+sv	dayPeriod/wide/morning1	på morgonen
+sv	dayPeriod/wide/morning2	på förmiddagen
+sv	dayPeriod/wide/night1	på natten
 sv	fallback	{0}–{1}
 sv	generic/Bh	Bh B – h Bhh – h B
 sv	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bm
@@ -7206,6 +8690,8 @@ sv-FI	Hm	HH.mm–H.mmmHH.mm–HH.mm
 sv-FI	Hmv	HHH.mm–HH.mm vm
 sv-FI	MEd	dE d.M–E d.MM
 sv-FI	Md	dd–d.MMd.M–d.M
+sv-FI	available/Bhm	h.mm B
+sv-FI	available/Bhms	h.mm.ss B
 sv-FI	available/EHm	E HH.mm
 sv-FI	available/EHms	E HH.mm.ss
 sv-FI	available/Ehm	E h.mm a
@@ -7240,6 +8726,24 @@ sw	dateFormat/full	EEEE, d MMMM y
 sw	dateFormat/long	d MMMM y
 sw	dateFormat/medium	d MMM y
 sw	dateFormat/short	dd/MM/y
+sw	dayPeriod/abbreviated/afternoon1	mchana
+sw	dayPeriod/abbreviated/evening1	jioni
+sw	dayPeriod/abbreviated/morning1	alfajiri
+sw	dayPeriod/abbreviated/morning2	asubuhi
+sw	dayPeriod/abbreviated/night1	usiku
+sw	dayPeriod/abbreviated/noon	adhuhuri
+sw	dayPeriod/narrow/afternoon1	mchana
+sw	dayPeriod/narrow/evening1	jioni
+sw	dayPeriod/narrow/morning1	alfajiri
+sw	dayPeriod/narrow/morning2	asubuhi
+sw	dayPeriod/narrow/night1	usiku
+sw	dayPeriod/narrow/noon	mchana
+sw	dayPeriod/wide/afternoon1	mchana
+sw	dayPeriod/wide/evening1	jioni
+sw	dayPeriod/wide/morning1	alfajiri
+sw	dayPeriod/wide/morning2	asubuhi
+sw	dayPeriod/wide/night1	usiku
+sw	dayPeriod/wide/noon	saa sita za mchana
 sw	generic/GyMMMEd	dE, MMM d – E, MMM d, y GGE, MMM d, y G – E, MMM d, y GME, MMM d – E, MMM d, y GyE, MMM d, y – E, MMM d, y G
 sw	generic/GyMMMd	dMMM d – d, y GGMMM d, y G – MMM d, y GMMMM d – MMM d, y GyMMM d, y – MMM d, y G
 sw	generic/MMM	MMMM – MMM
@@ -7323,10 +8827,37 @@ ta	MMM	MMMM – MMM
 ta	MMMEd	dE, d MMM – E, d MMMM
 ta	MMMd	dd – d MMMMd MMM – d MMM
 ta	Md	dd/M – d/MM
+ta	available/Bh	B h
+ta	available/Bhm	B h:mm
+ta	available/Bhms	B h:mm:ss
 ta	dateFormat/full	EEEE, d MMMM, y
 ta	dateFormat/long	d MMMM, y
 ta	dateFormat/medium	d MMM, y
 ta	dateFormat/short	d/M/yy
+ta	dayPeriod/abbreviated/afternoon1	மதியம்
+ta	dayPeriod/abbreviated/afternoon2	பிற்பகல்
+ta	dayPeriod/abbreviated/evening1	மாலை
+ta	dayPeriod/abbreviated/evening2	அந்தி மாலை
+ta	dayPeriod/abbreviated/morning1	அதிகாலை
+ta	dayPeriod/abbreviated/morning2	காலை
+ta	dayPeriod/abbreviated/night1	இரவு
+ta	dayPeriod/abbreviated/noon	நண்பகல்
+ta	dayPeriod/narrow/afternoon1	மதி.
+ta	dayPeriod/narrow/afternoon2	பிற்.
+ta	dayPeriod/narrow/evening1	மா.
+ta	dayPeriod/narrow/evening2	அந்தி மா.
+ta	dayPeriod/narrow/morning1	காலை
+ta	dayPeriod/narrow/morning2	கா.
+ta	dayPeriod/narrow/night1	இர.
+ta	dayPeriod/narrow/noon	நண்.
+ta	dayPeriod/wide/afternoon1	மதியம்
+ta	dayPeriod/wide/afternoon2	பிற்பகல்
+ta	dayPeriod/wide/evening1	மாலை
+ta	dayPeriod/wide/evening2	அந்தி மாலை
+ta	dayPeriod/wide/morning1	அதிகாலை
+ta	dayPeriod/wide/morning2	காலை
+ta	dayPeriod/wide/night1	இரவு
+ta	dayPeriod/wide/noon	நண்பகல்
 ta	fallback	{0} – {1}
 ta	generic/H	HHH–HH
 ta	generic/Hm	HHH:mm–HH:mmm
@@ -7380,6 +8911,18 @@ te	dateFormat/full	d, MMMM y, EEEE
 te	dateFormat/long	d MMMM, y
 te	dateFormat/medium	d MMM, y
 te	dateFormat/short	dd-MM-yy
+te	dayPeriod/abbreviated/afternoon1	మధ్యాహ్నం
+te	dayPeriod/abbreviated/evening1	సాయంత్రం
+te	dayPeriod/abbreviated/morning1	ఉదయం
+te	dayPeriod/abbreviated/night1	రాత్రి
+te	dayPeriod/narrow/afternoon1	మధ్యాహ్నం
+te	dayPeriod/narrow/evening1	సాయంత్రం
+te	dayPeriod/narrow/morning1	ఉదయం
+te	dayPeriod/narrow/night1	రాత్రి
+te	dayPeriod/wide/afternoon1	మధ్యాహ్నం
+te	dayPeriod/wide/evening1	సాయంత్రం
+te	dayPeriod/wide/morning1	ఉదయం
+te	dayPeriod/wide/night1	రాత్రి
 te	fallback	{0} – {1}
 te	generic/GyM	GG y-MM – G y-MMMG y-MM – y-MMy
 te	generic/GyMEd	dG y-MM-dd, E – y-MM-dd, EGG y-MM-dd, E – G y-MM-dd, EMG y-MM-dd, E – y-MM-dd, Ey
@@ -7512,6 +9055,27 @@ th	dateFormat/full	EEEEที่ d MMMM G y
 th	dateFormat/long	d MMMM G y
 th	dateFormat/medium	d MMM y
 th	dateFormat/short	d/M/yy
+th	dayPeriod/abbreviated/afternoon1	ในตอนบ่าย
+th	dayPeriod/abbreviated/afternoon2	บ่าย
+th	dayPeriod/abbreviated/evening1	ในตอนเย็น
+th	dayPeriod/abbreviated/evening2	ค่ำ
+th	dayPeriod/abbreviated/morning1	ในตอนเช้า
+th	dayPeriod/abbreviated/night1	กลางคืน
+th	dayPeriod/abbreviated/noon	เที่ยง
+th	dayPeriod/narrow/afternoon1	เที่ยง
+th	dayPeriod/narrow/afternoon2	บ่าย
+th	dayPeriod/narrow/evening1	เย็น
+th	dayPeriod/narrow/evening2	ค่ำ
+th	dayPeriod/narrow/morning1	เช้า
+th	dayPeriod/narrow/night1	กลางคืน
+th	dayPeriod/narrow/noon	เที่ยง
+th	dayPeriod/wide/afternoon1	ในตอนบ่าย
+th	dayPeriod/wide/afternoon2	บ่าย
+th	dayPeriod/wide/evening1	ในตอนเย็น
+th	dayPeriod/wide/evening2	ค่ำ
+th	dayPeriod/wide/morning1	ในตอนเช้า
+th	dayPeriod/wide/night1	กลางคืน
+th	dayPeriod/wide/noon	เที่ยง
 th	fallback	{0} – {1}
 th	generic/GyM	GMM/GGGGG y – MM/GGGGG yMM/y – M/y Gy
 th	generic/GyMEd	dE d/M/y – E d/M/y GGE d/MM/GGGGG y – E d/MM/GGGGG yME d/M/y – E d/M/y Gy
@@ -7713,6 +9277,7 @@ to	yMMMEd	dE d MMM – E d MMM yMyE d MMM y – E d MMM y
 to	yMMMM	MMMMM – MMMM yyMMMM y – MMMM y
 to	yMMMd	dd–d MMM yMd MMM – d MMM yyd MMM y – d MMM y
 to	yMd	dd/M/y – d/M/yMy
+tok	available/Bh	'tenpo' 'ilo' #h B
 tok	dateFormat/full	'sike' #y 'la' MMM 'la' 'suno' #d
 tok	dateFormat/long	'tenpo' 'sike' #y 'la' 'tenpo' MMMM 'la' 'tenpo' 'suno' #d
 tok	dateFormat/medium	'sike' #y 'la' MMM 'la' 'suno' #d
@@ -7730,12 +9295,36 @@ tr	MMM	MMMM–MMM
 tr	MMMEd	dd MMM E – d MMM EM
 tr	MMMd	dd – d MMMMd MMM – d MMM
 tr	Md	dd.M – d.MM
+tr	available/Bh	B h
+tr	available/Bhm	B h:mm
+tr	available/Bhms	B h:mm:ss
 tr	available/Ehm	E a h:mm
 tr	available/Ehms	E a h:mm:ss
 tr	dateFormat/full	d MMMM y EEEE
 tr	dateFormat/long	d MMMM y
 tr	dateFormat/medium	d MMM y
 tr	dateFormat/short	d.MM.y
+tr	dayPeriod/abbreviated/afternoon1	öğleden sonra
+tr	dayPeriod/abbreviated/afternoon2	akşamüstü
+tr	dayPeriod/abbreviated/evening1	akşam
+tr	dayPeriod/abbreviated/morning1	sabah
+tr	dayPeriod/abbreviated/morning2	öğleden önce
+tr	dayPeriod/abbreviated/night1	gece
+tr	dayPeriod/abbreviated/noon	öğle
+tr	dayPeriod/narrow/afternoon1	öğleden sonra
+tr	dayPeriod/narrow/afternoon2	akşamüstü
+tr	dayPeriod/narrow/evening1	akşam
+tr	dayPeriod/narrow/morning1	sabah
+tr	dayPeriod/narrow/morning2	öğleden önce
+tr	dayPeriod/narrow/night1	gece
+tr	dayPeriod/narrow/noon	ö
+tr	dayPeriod/wide/afternoon1	öğleden sonra
+tr	dayPeriod/wide/afternoon2	akşamüstü
+tr	dayPeriod/wide/evening1	akşam
+tr	dayPeriod/wide/morning1	sabah
+tr	dayPeriod/wide/morning2	öğleden önce
+tr	dayPeriod/wide/night1	gece
+tr	dayPeriod/wide/noon	öğle
 tr	generic/GyM	GGGGGG MM.y – GGGGG MM.yMGGGGG MM.y – MM.yy
 tr	generic/GyMEd	dGGGGG dd.MM.y E – dd.MM.y EGGGGGG dd.MM.y E – GGGGG dd.MM.y EMGGGGG dd.MM.y E – dd.MM.y Ey
 tr	generic/GyMMM	GG MMM y G – G MMM yMG MMM – MMM yyG MMM y – MMM y
@@ -7914,6 +9503,21 @@ uk	dateFormat/full	EEEE, d MMMM y 'р'.
 uk	dateFormat/long	d MMMM y 'р'.
 uk	dateFormat/medium	d MMM y 'р'.
 uk	dateFormat/short	dd.MM.yy
+uk	dayPeriod/abbreviated/afternoon1	дня
+uk	dayPeriod/abbreviated/evening1	вечора
+uk	dayPeriod/abbreviated/morning1	ранку
+uk	dayPeriod/abbreviated/night1	ночі
+uk	dayPeriod/abbreviated/noon	дня
+uk	dayPeriod/narrow/afternoon1	дня
+uk	dayPeriod/narrow/evening1	вечора
+uk	dayPeriod/narrow/morning1	ранку
+uk	dayPeriod/narrow/night1	ночі
+uk	dayPeriod/narrow/noon	дня
+uk	dayPeriod/wide/afternoon1	дня
+uk	dayPeriod/wide/evening1	вечора
+uk	dayPeriod/wide/morning1	ранку
+uk	dayPeriod/wide/night1	ночі
+uk	dayPeriod/wide/noon	дня
 uk	fallback	{0} – {1}
 uk	generic/H	HHH–HH
 uk	generic/y	yy–y
@@ -7958,6 +9562,21 @@ ur	dateFormat/full	EEEE، d MMMM، y
 ur	dateFormat/long	d MMMM، y
 ur	dateFormat/medium	d MMM، y
 ur	dateFormat/short	d/M/yy
+ur	dayPeriod/abbreviated/afternoon1	دوپہر
+ur	dayPeriod/abbreviated/afternoon2	سہ پہر
+ur	dayPeriod/abbreviated/evening1	شام
+ur	dayPeriod/abbreviated/morning1	صبح
+ur	dayPeriod/abbreviated/night1	رات
+ur	dayPeriod/narrow/afternoon1	دوپہر
+ur	dayPeriod/narrow/afternoon2	سہ پہر
+ur	dayPeriod/narrow/evening1	شام
+ur	dayPeriod/narrow/morning1	صبح
+ur	dayPeriod/narrow/night1	رات
+ur	dayPeriod/wide/afternoon1	دوپہر میں
+ur	dayPeriod/wide/afternoon2	سہ پہر
+ur	dayPeriod/wide/evening1	شام میں
+ur	dayPeriod/wide/morning1	صبح میں
+ur	dayPeriod/wide/night1	رات میں
 ur	fallback	{0} – {1}
 ur	generic/Bh	Bh B – h Bhh–h B
 ur	generic/y	yy–y G
@@ -7991,6 +9610,9 @@ uz	MMM	MMMM–MMM
 uz	MMMEd	dE, d-MMM – E, d-MMMM
 uz	MMMd	dd – d-MMMMd-MMM – d-MMM
 uz	Md	ddd/MM – dd/MMM
+uz	available/Bh	B h
+uz	available/Bhm	B h:mm
+uz	available/Bhms	B h:mm:ss
 uz	available/EHm	E, HH:mm
 uz	available/EHms	E, HH:mm:ss
 uz	available/Ehm	E, h:mm a
@@ -7999,6 +9621,21 @@ uz	dateFormat/full	EEEE, d-MMMM, y
 uz	dateFormat/long	d-MMMM, y
 uz	dateFormat/medium	d-MMM, y
 uz	dateFormat/short	dd/MM/yy
+uz	dayPeriod/abbreviated/afternoon1	kunduzi
+uz	dayPeriod/abbreviated/evening1	kechqurun
+uz	dayPeriod/abbreviated/morning1	ertalab
+uz	dayPeriod/abbreviated/night1	kechasi
+uz	dayPeriod/abbreviated/noon	tush payti
+uz	dayPeriod/narrow/afternoon1	kunduzi
+uz	dayPeriod/narrow/evening1	kechqurun
+uz	dayPeriod/narrow/morning1	ertalab
+uz	dayPeriod/narrow/night1	kechasi
+uz	dayPeriod/narrow/noon	tush payti
+uz	dayPeriod/wide/afternoon1	kunduzi
+uz	dayPeriod/wide/evening1	kechqurun
+uz	dayPeriod/wide/morning1	ertalab
+uz	dayPeriod/wide/night1	kechasi
+uz	dayPeriod/wide/noon	tush payti
 uz	generic/Bhm	BB h:mm – B h:mmhB h:mm–h:mmmB h:mm – h:mm
 uz	generic/GyM	GM/y (GGGGG) – M/y (GGGGG)MM/y – M/y (GGGGG)y
 uz	generic/GyMEd	dE, d/M/y – E, d/M/y (GGGGG)GE, d/M/y (GGGGG) – E, d/M/y (GGGGG)ME, d/M/y – E, d/M/y (GGGGG)y
@@ -8042,6 +9679,9 @@ uz-Cyrl	MMM	MMMM–MMM
 uz-Cyrl	MMMEd	dE, d MMM – E, d MMMM
 uz-Cyrl	MMMd	dd – d MMMMd MMM – d MMM
 uz-Cyrl	Md	ddd/MM – dd/MMM
+uz-Cyrl	available/Bh	B h
+uz-Cyrl	available/Bhm	B h:mm
+uz-Cyrl	available/Bhms	B h:mm:ss
 uz-Cyrl	available/EHm	E, HH:mm
 uz-Cyrl	available/EHms	E, HH:mm:ss
 uz-Cyrl	available/Ehm	E, h:mm a
@@ -8050,6 +9690,21 @@ uz-Cyrl	dateFormat/full	EEEE, dd MMMM, y
 uz-Cyrl	dateFormat/long	d MMMM, y
 uz-Cyrl	dateFormat/medium	d MMM, y
 uz-Cyrl	dateFormat/short	dd/MM/yy
+uz-Cyrl	dayPeriod/abbreviated/afternoon1	кундузи
+uz-Cyrl	dayPeriod/abbreviated/evening1	кечқурун
+uz-Cyrl	dayPeriod/abbreviated/morning1	эрталаб
+uz-Cyrl	dayPeriod/abbreviated/night1	кечаси
+uz-Cyrl	dayPeriod/abbreviated/noon	туш пайти
+uz-Cyrl	dayPeriod/narrow/afternoon1	кундузи
+uz-Cyrl	dayPeriod/narrow/evening1	кечқурун
+uz-Cyrl	dayPeriod/narrow/morning1	эрталаб
+uz-Cyrl	dayPeriod/narrow/night1	кечаси
+uz-Cyrl	dayPeriod/narrow/noon	туш пайти
+uz-Cyrl	dayPeriod/wide/afternoon1	кундузи
+uz-Cyrl	dayPeriod/wide/evening1	кечқурун
+uz-Cyrl	dayPeriod/wide/morning1	эрталаб
+uz-Cyrl	dayPeriod/wide/night1	кечаси
+uz-Cyrl	dayPeriod/wide/noon	туш пайти
 uz-Cyrl	fallback	{0} – {1}
 uz-Cyrl	generic/Hmv	HHH:mm–HH:mm vm
 uz-Cyrl	generic/Hv	HHH–HH v
@@ -8160,6 +9815,7 @@ vi	MMM	MMMM – MMM
 vi	MMMEd	dE, d MMM – E, d MMMM
 vi	MMMd	dd – d MMMMd MMM – d MMM
 vi	Md	dd/M – d/MM
+vi	available/Bh	h 'giờ' B
 vi	available/EHm	HH:mm E
 vi	available/EHms	HH:mm:ss E
 vi	available/Ehm	h:mm a E
@@ -8175,6 +9831,21 @@ vi	dateFormat/full	EEEE, d MMMM, y
 vi	dateFormat/long	d MMMM, y
 vi	dateFormat/medium	d MMM, y
 vi	dateFormat/short	d/M/yy
+vi	dayPeriod/abbreviated/afternoon1	chiều
+vi	dayPeriod/abbreviated/evening1	tối
+vi	dayPeriod/abbreviated/morning1	sáng
+vi	dayPeriod/abbreviated/night1	đêm
+vi	dayPeriod/abbreviated/noon	TR
+vi	dayPeriod/narrow/afternoon1	chiều
+vi	dayPeriod/narrow/evening1	tối
+vi	dayPeriod/narrow/morning1	sáng
+vi	dayPeriod/narrow/night1	đêm
+vi	dayPeriod/narrow/noon	tr
+vi	dayPeriod/wide/afternoon1	chiều
+vi	dayPeriod/wide/evening1	tối
+vi	dayPeriod/wide/morning1	sáng
+vi	dayPeriod/wide/night1	đêm
+vi	dayPeriod/wide/noon	trưa
 vi	ethiopic/Bh	Bh B – h Bhh – h B
 vi	ethiopic/GyMEd	dE, dd-MM-y – E, dd-MM-y GGGGGGE, dd-MM-y GGGGG – E, dd-MM-y GGGGGME, dd-MM-y – E, dd-MM-y GGGGGy
 vi	ethiopic/GyMd	ddd-MM-y – dd-MM-y GGGGGGdd-MM-y GGGGG – dd-MM-y GGGGGMdd-MM-y – dd-MM-y GGGGGy
@@ -8335,6 +10006,9 @@ xnr	MMM	MMMM–MMM
 xnr	MMMEd	dE, d MMM – E, d MMMM
 xnr	MMMd	dd–d MMMMd MMM – d MMM
 xnr	Md	dd/M – d/MM
+xnr	available/Bh	B h
+xnr	available/Bhm	B h:mm
+xnr	available/Bhms	B h:mm:ss
 xnr	dateFormat/full	EEEE, d MMMM y
 xnr	dateFormat/long	d MMMM y
 xnr	dateFormat/medium	d MMM y
@@ -8447,6 +10121,21 @@ yrl	dateFormat/full	EEEE, d MMMM y
 yrl	dateFormat/long	d MMMM y
 yrl	dateFormat/medium	d MMM y
 yrl	dateFormat/short	dd/MM/y
+yrl	dayPeriod/abbreviated/afternoon1	karuka ramẽ
+yrl	dayPeriod/abbreviated/evening1	pituna ramẽ
+yrl	dayPeriod/abbreviated/morning1	kuêma ramẽ
+yrl	dayPeriod/abbreviated/night1	pitunaeté ramẽ
+yrl	dayPeriod/abbreviated/noon	iandé-ara-pyturepé
+yrl	dayPeriod/narrow/afternoon1	karuka ramẽ
+yrl	dayPeriod/narrow/evening1	pituna ramẽ
+yrl	dayPeriod/narrow/morning1	kuêma ramẽ
+yrl	dayPeriod/narrow/night1	pitunaeté ramẽ
+yrl	dayPeriod/narrow/noon	iandé-ara-pyturepé
+yrl	dayPeriod/wide/afternoon1	karuka ramẽ
+yrl	dayPeriod/wide/evening1	pituna ramẽ
+yrl	dayPeriod/wide/morning1	kuêma ramẽ
+yrl	dayPeriod/wide/night1	pitunaeté ramẽ
+yrl	dayPeriod/wide/noon	iandé-ara-pyturepé
 yrl	generic/Bh	Bh B – h Bhh–h B
 yrl	generic/Bhm	Bh:mm B – h:mm Bhh:mm – h:mm Bmh:mm–h:mm B
 yrl	generic/Gy	GG y – G yyG y–y
@@ -8504,6 +10193,9 @@ yue	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 yue	MMMM	MLLLL至LLLL
 yue	MMMd	dM月d日至d日MM月d日至M月d日
 yue	Md	dM/d至M/dM
+yue	available/Bh	Bh點
+yue	available/Bhm	Bh:mm
+yue	available/Bhms	Bh:mm:ss
 yue	available/Ehm	E ah:mm
 yue	available/Ehms	E ah:mm:ss
 yue	d	dd日至d日
@@ -8511,6 +10203,24 @@ yue	dateFormat/full	y年M月d日 EEEE
 yue	dateFormat/long	y年M月d日
 yue	dateFormat/medium	y年M月d日
 yue	dateFormat/short	y/M/d
+yue	dayPeriod/abbreviated/afternoon1	中午
+yue	dayPeriod/abbreviated/afternoon2	下晝
+yue	dayPeriod/abbreviated/evening1	夜晚
+yue	dayPeriod/abbreviated/morning1	清晨
+yue	dayPeriod/abbreviated/morning2	朝早
+yue	dayPeriod/abbreviated/night1	凌晨
+yue	dayPeriod/narrow/afternoon1	中午
+yue	dayPeriod/narrow/afternoon2	下晝
+yue	dayPeriod/narrow/evening1	夜晚
+yue	dayPeriod/narrow/morning1	清晨
+yue	dayPeriod/narrow/morning2	朝早
+yue	dayPeriod/narrow/night1	凌晨
+yue	dayPeriod/wide/afternoon1	中午
+yue	dayPeriod/wide/afternoon2	下晝
+yue	dayPeriod/wide/evening1	夜晚
+yue	dayPeriod/wide/morning1	清晨
+yue	dayPeriod/wide/morning2	朝早
+yue	dayPeriod/wide/night1	凌晨
 yue	fallback	{0}至{1}
 yue	generic/Gy	GG y年至G y年yG y至y年
 yue	generic/GyM	GG y/M至G y/MMG y/M至y/My
@@ -8561,6 +10271,9 @@ yue-Hans	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 yue-Hans	MMMM	MLLLL至LLLL
 yue-Hans	MMMd	dM月d日至d日MM月d日至M月d日
 yue-Hans	Md	dM/d至M/dM
+yue-Hans	available/Bh	Bh点
+yue-Hans	available/Bhm	Bh:mm
+yue-Hans	available/Bhms	Bh:mm:ss
 yue-Hans	available/Ehm	E ah:mm
 yue-Hans	available/Ehms	E ah:mm:ss
 yue-Hans	d	dd日至d日
@@ -8568,6 +10281,24 @@ yue-Hans	dateFormat/full	y年M月d日 EEEE
 yue-Hans	dateFormat/long	y年M月d日
 yue-Hans	dateFormat/medium	y年M月d日
 yue-Hans	dateFormat/short	y/M/d
+yue-Hans	dayPeriod/abbreviated/afternoon1	中午
+yue-Hans	dayPeriod/abbreviated/afternoon2	下昼
+yue-Hans	dayPeriod/abbreviated/evening1	夜晚
+yue-Hans	dayPeriod/abbreviated/morning1	清晨
+yue-Hans	dayPeriod/abbreviated/morning2	朝早
+yue-Hans	dayPeriod/abbreviated/night1	凌晨
+yue-Hans	dayPeriod/narrow/afternoon1	中午
+yue-Hans	dayPeriod/narrow/afternoon2	下昼
+yue-Hans	dayPeriod/narrow/evening1	夜晚
+yue-Hans	dayPeriod/narrow/morning1	清晨
+yue-Hans	dayPeriod/narrow/morning2	朝早
+yue-Hans	dayPeriod/narrow/night1	凌晨
+yue-Hans	dayPeriod/wide/afternoon1	中午
+yue-Hans	dayPeriod/wide/afternoon2	下昼
+yue-Hans	dayPeriod/wide/evening1	夜晚
+yue-Hans	dayPeriod/wide/morning1	清晨
+yue-Hans	dayPeriod/wide/morning2	朝早
+yue-Hans	dayPeriod/wide/night1	凌晨
 yue-Hans	fallback	{0}至{1}
 yue-Hans	generic/Gy	GG y年至G y年yG y至y年
 yue-Hans	generic/GyM	GG y/M至G y/MMG y/M至y/My
@@ -8620,6 +10351,9 @@ zh	MMM	MMMM – MMM
 zh	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 zh	MMMd	dM月d日至d日MM月d日至M月d日
 zh	Md	dM/d – M/dM
+zh	available/Bh	Bh时
+zh	available/Bhm	Bh:mm
+zh	available/Bhms	Bh:mm:ss
 zh	available/EHm	EHH:mm
 zh	available/EHms	EHH:mm:ss
 zh	available/Ehm	Eah:mm
@@ -8630,6 +10364,24 @@ zh	dateFormat/full	y年M月d日EEEE
 zh	dateFormat/long	y年M月d日
 zh	dateFormat/medium	y年M月d日
 zh	dateFormat/short	y/M/d
+zh	dayPeriod/abbreviated/afternoon1	中午
+zh	dayPeriod/abbreviated/afternoon2	下午
+zh	dayPeriod/abbreviated/evening1	晚上
+zh	dayPeriod/abbreviated/morning1	早上
+zh	dayPeriod/abbreviated/morning2	上午
+zh	dayPeriod/abbreviated/night1	凌晨
+zh	dayPeriod/narrow/afternoon1	中午
+zh	dayPeriod/narrow/afternoon2	下午
+zh	dayPeriod/narrow/evening1	晚上
+zh	dayPeriod/narrow/morning1	早上
+zh	dayPeriod/narrow/morning2	上午
+zh	dayPeriod/narrow/night1	凌晨
+zh	dayPeriod/wide/afternoon1	中午
+zh	dayPeriod/wide/afternoon2	下午
+zh	dayPeriod/wide/evening1	晚上
+zh	dayPeriod/wide/morning1	清晨
+zh	dayPeriod/wide/morning2	上午
+zh	dayPeriod/wide/night1	凌晨
 zh	fallback	{0} – {1}
 zh	generic/GyMMMd	dGy年MMMd日–d日GGy年MMMd日 – Gy年MMMd日MGy年MMMd日 – MMMd日yGy年MMMd日 – y年MMMd日
 zh	generic/Hmv	Hv HH:mm – HH:mmm
@@ -8730,6 +10482,9 @@ zh-Hant	MMMEd	dM月d日E至d日EMM月d日E至M月d日E
 zh-Hant	MMMM	MLLLL至LLLL
 zh-Hant	MMMd	dM月d日至d日MM月d日至M月d日
 zh-Hant	Md	dM/d至M/dM
+zh-Hant	available/Bh	Bh時
+zh-Hant	available/Bhm	Bh:mm
+zh-Hant	available/Bhms	Bh:mm:ss
 zh-Hant	available/Ehm	EBh:mm
 zh-Hant	available/Ehms	EBh:mm:ss
 zh-Hant	d	dd日至d日
@@ -8737,6 +10492,24 @@ zh-Hant	dateFormat/full	y年M月d日 EEEE
 zh-Hant	dateFormat/long	y年M月d日
 zh-Hant	dateFormat/medium	y年M月d日
 zh-Hant	dateFormat/short	y/M/d
+zh-Hant	dayPeriod/abbreviated/afternoon1	中午
+zh-Hant	dayPeriod/abbreviated/afternoon2	下午
+zh-Hant	dayPeriod/abbreviated/evening1	晚上
+zh-Hant	dayPeriod/abbreviated/morning1	清晨
+zh-Hant	dayPeriod/abbreviated/morning2	上午
+zh-Hant	dayPeriod/abbreviated/night1	凌晨
+zh-Hant	dayPeriod/narrow/afternoon1	中午
+zh-Hant	dayPeriod/narrow/afternoon2	下午
+zh-Hant	dayPeriod/narrow/evening1	晚上
+zh-Hant	dayPeriod/narrow/morning1	清晨
+zh-Hant	dayPeriod/narrow/morning2	上午
+zh-Hant	dayPeriod/narrow/night1	凌晨
+zh-Hant	dayPeriod/wide/afternoon1	中午
+zh-Hant	dayPeriod/wide/afternoon2	下午
+zh-Hant	dayPeriod/wide/evening1	晚上
+zh-Hant	dayPeriod/wide/morning1	清晨
+zh-Hant	dayPeriod/wide/morning2	上午
+zh-Hant	dayPeriod/wide/night1	凌晨
 zh-Hant	generic/Bh	Bh B – h Bhh–h B
 zh-Hant	generic/Bhm	Bh:mm B – h:mm Bhh:mm–h:mm Bm
 zh-Hant	generic/Gy	GG y – G yyG y–y
@@ -8783,6 +10556,9 @@ zh-Hant-HK	available/Ehm	E ah:mm
 zh-Hant-HK	available/Ehms	E ah:mm:ss
 zh-Hant-HK	dateFormat/full	y年M月d日EEEE
 zh-Hant-HK	dateFormat/short	d/M/y
+zh-Hant-HK	dayPeriod/abbreviated/morning1	早上
+zh-Hant-HK	dayPeriod/narrow/morning1	早上
+zh-Hant-HK	dayPeriod/wide/morning1	早上
 zh-Hant-HK	generic/MEd	dd/M（E） 至 d/M（E）M
 zh-Hant-HK	generic/h	aah時至ah時BBh時至Bh時hah時至h時
 zh-Hant-HK	generic/hm	aah:mm至ah:mmBBh:mm至Bh:mmhah:mm至h:mmm
@@ -8821,6 +10597,21 @@ zu	dateFormat/full	EEEE, MMMM d, y
 zu	dateFormat/long	MMMM d, y
 zu	dateFormat/medium	MMM d, y
 zu	dateFormat/short	M/d/yy
+zu	dayPeriod/abbreviated/afternoon1	emini
+zu	dayPeriod/abbreviated/evening1	ntambama
+zu	dayPeriod/abbreviated/morning1	entathakusa
+zu	dayPeriod/abbreviated/morning2	ekuseni
+zu	dayPeriod/abbreviated/night1	ebusuku
+zu	dayPeriod/narrow/afternoon1	emini
+zu	dayPeriod/narrow/evening1	ntambama
+zu	dayPeriod/narrow/morning1	entathakusa
+zu	dayPeriod/narrow/morning2	ekuseni
+zu	dayPeriod/narrow/night1	ebusuku
+zu	dayPeriod/wide/afternoon1	emini
+zu	dayPeriod/wide/evening1	ntambama
+zu	dayPeriod/wide/morning1	entathakusa
+zu	dayPeriod/wide/morning2	ekuseni
+zu	dayPeriod/wide/night1	ebusuku
 zu	generic/H	HHH–HH
 zu	generic/Hm	HHH:mm–HH:mmm
 zu	generic/Hmv	HHH:mm–HH:mm vm
