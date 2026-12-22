@@ -1,0 +1,1 @@
+`perry compile --emit-intents <PATH> --intents-format json|markdown|mcp` picks the manifest format: Perry's JSON manifest (the default), Markdown documentation with one section per `@tool` method, or an MCP `tools/list` result whose tools take their `title` and `description` from the `mcp` override and describe their parameters as JSON Schema. Part of #3888.

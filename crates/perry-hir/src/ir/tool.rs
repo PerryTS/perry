@@ -28,6 +28,14 @@ pub struct ToolParam {
 }
 
 impl ToolDecl {
+    /// `key` from the `mcp` override object, else the top-level field.
+    fn mcp_field(&self, key: &str) -> Option<&Value> {
+        self.config
+            .get("mcp")
+            .and_then(|mcp| mcp.get(key))
+            .or_else(|| self.config.get(key))
+    }
+
     pub fn to_json(&self) -> Value {
         let mut entry = self.config.clone();
         let parameters = self
@@ -60,6 +68,85 @@ pub const TOOL_GENERATED_KEYS: [&str; 5] = ["id", "class", "method", "parameters
 pub fn tools_manifest<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Value {
     let intents: Vec<Value> = tools.into_iter().map(ToolDecl::to_json).collect();
     json!({ "perry_intents": "1.0", "intents": intents })
+}
+
+/// The `--intents-format mcp` output: a `tools/list` result. A tool's `mcp`
+/// object overrides its top-level `title` and `description`.
+pub fn tools_mcp_schema<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> Value {
+    let tools: Vec<Value> = tools
+        .into_iter()
+        .map(|tool| {
+            let mut properties = Map::new();
+            for p in &tool.parameters {
+                let mut schema = Map::new();
+                if p.ty != "any" {
+                    schema.insert("type".into(), p.ty.into());
+                }
+                for key in ["title", "description"] {
+                    if let Some(v) = p.config.get(key) {
+                        schema.insert(key.into(), v.clone());
+                    }
+                }
+                properties.insert(p.name.clone(), Value::Object(schema));
+            }
+            let required: Vec<&str> = tool
+                .parameters
+                .iter()
+                .filter(|p| p.required)
+                .map(|p| p.name.as_str())
+                .collect();
+            // MCP clients accept only `[A-Za-z0-9_-]` in a tool name.
+            let mut entry = Map::new();
+            entry.insert(
+                "name".into(),
+                format!("{}_{}", tool.class, tool.method).into(),
+            );
+            for key in ["title", "description"] {
+                if let Some(v) = tool.mcp_field(key) {
+                    entry.insert(key.into(), v.clone());
+                }
+            }
+            entry.insert(
+                "inputSchema".into(),
+                json!({ "type": "object", "properties": properties, "required": required }),
+            );
+            Value::Object(entry)
+        })
+        .collect();
+    json!({ "tools": tools })
+}
+
+/// The `--intents-format markdown` output: one section per tool.
+pub fn tools_markdown<'a>(tools: impl IntoIterator<Item = &'a ToolDecl>) -> String {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let cell = |s: String| s.replace('|', "\\|");
+    let mut out = String::from("# Tools\n");
+    let mut any = false;
+    for tool in tools {
+        any = true;
+        let id = format!("{}.{}", tool.class, tool.method);
+        let title = text(tool.config.get("title"));
+        let heading = if title.is_empty() { &id } else { &title };
+        out += &format!("\n## {heading}\n\n`{id}` returns `{}`.\n\n", tool.result);
+        let description = text(tool.config.get("description"));
+        if !description.is_empty() {
+            out += &format!("{description}\n\n");
+        }
+        if tool.parameters.is_empty() {
+            out += "No parameters.\n";
+            continue;
+        }
+        out += "| Parameter | Type | Required | Title |\n|---|---|---|---|\n";
+        for p in &tool.parameters {
+            let required = if p.required { "yes" } else { "no" };
+            let title = cell(text(p.config.get("title")));
+            out += &format!("| `{}` | `{}` | {required} | {title} |\n", p.name, p.ty);
+        }
+    }
+    if !any {
+        out += "\nNo tools.\n";
+    }
+    out
 }
 
 /// The JSON type a tool parameter or result of HIR type `ty` carries.
@@ -103,5 +190,81 @@ mod tests {
         );
         let mixed = Type::Union(vec![Type::String, Type::Number]);
         assert_eq!(tool_json_type(&mixed), "any");
+    }
+
+    fn git_tool() -> ToolDecl {
+        let obj = |v: Value| v.as_object().unwrap().clone();
+        ToolDecl {
+            byte_offset: 0,
+            class: "GitTools".into(),
+            method: "runGit".into(),
+            config: obj(json!({
+                "title": "Run Git",
+                "description": "Run a git command",
+                "phrases": ["run git"],
+                "mcp": { "description": "Run any git command | verbatim" },
+            })),
+            parameters: vec![
+                ToolParam {
+                    name: "command".into(),
+                    ty: "string",
+                    required: true,
+                    config: obj(json!({ "title": "Command" })),
+                },
+                ToolParam {
+                    name: "extra".into(),
+                    ty: "any",
+                    required: false,
+                    config: Map::new(),
+                },
+            ],
+            result: "string",
+        }
+    }
+
+    #[test]
+    fn the_three_formats_describe_the_same_tool() {
+        let tool = git_tool();
+        let manifest = tools_manifest([&tool]);
+        assert_eq!(manifest["intents"][0]["id"], "GitTools.runGit");
+
+        assert_eq!(
+            tools_mcp_schema([&tool]),
+            json!({ "tools": [{
+                "name": "GitTools_runGit",
+                "title": "Run Git",
+                "description": "Run any git command | verbatim",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "command": { "type": "string", "title": "Command" },
+                        "extra": {},
+                    },
+                    "required": ["command"],
+                },
+            }]})
+        );
+
+        assert_eq!(
+            tools_markdown([&tool]),
+            "# Tools\n\n## Run Git\n\n`GitTools.runGit` returns `string`.\n\n\
+             Run a git command\n\n\
+             | Parameter | Type | Required | Title |\n|---|---|---|---|\n\
+             | `command` | `string` | yes | Command |\n\
+             | `extra` | `any` | no |  |\n"
+        );
+    }
+
+    #[test]
+    fn markdown_escapes_table_cells_and_lists_parameterless_tools() {
+        let mut tool = git_tool();
+        tool.parameters.truncate(1);
+        tool.parameters[0]
+            .config
+            .insert("title".into(), "a|b".into());
+        assert!(tools_markdown([&tool]).contains("| yes | a\\|b |"));
+        tool.parameters.clear();
+        assert!(tools_markdown([&tool]).contains("No parameters.\n"));
+        assert_eq!(tools_markdown([]), "# Tools\n\nNo tools.\n");
     }
 }
