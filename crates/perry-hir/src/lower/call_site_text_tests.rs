@@ -50,6 +50,8 @@ fn a_method_callee_renders_as_v8_prints_it() {
         ("(o.foo || o.bar)()", "(o.foo || o.bar)"),
         ("((o.a || o.b) || o.c)()", "(o.a || o.b || o.c)"),
         ("(o.a || (o.b || o.c))()", "(o.a || (o.b || o.c))"),
+        ("(o.a ?? o.b ?? o.c)()", "(o.a ?? o.b ?? o.c)"),
+        ("((o.a ?? o.b) ?? o.c)()", "((o.a ?? o.b) ?? o.c)"),
         ("((o.a < o.b) < o.c)()", "((o.a < o.b) < o.c)"),
         ("(o.a == o.b == o.c)()", "((o.a == o.b) == o.c)"),
         ("(o.a in o.b in o.c)()", "((o.a in o.b) in o.c)"),

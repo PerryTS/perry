@@ -252,6 +252,8 @@ run("ts cast", () => { const { n } = nul as any; });
 run("nonnull", () => { const { n } = nul!; });
 run("unicode key", () => { const { "é": n } = nul; });
 run("quote key", () => { const { "it's": n } = nul; });
+run("nullish chain", () => { const { n } = obj.x ?? obj.y ?? null; });
+run("nullish chain in parens", () => { const { n } = (obj.x ?? obj.y) ?? null; });
 run("float key", () => { const { 1.5: n } = nul; });
 run("big num key", () => { const { 1e21: n } = nul; });
 run("chain of assigns", () => { let a, b; ({ a } = { b } = null); });
