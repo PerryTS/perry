@@ -499,6 +499,8 @@ pub(crate) fn link_wasi(
         command
             .arg(core.as_ref().expect("linked core module"))
             .args(WASM_OPT_ARGS)
+            // #10073: `--platform bun` code carries `return_call`.
+            .args(perry_codegen::program_proper_tail_calls().then_some("--enable-tail-call"))
             .arg("-o")
             .arg(&optimized);
         run_size_tool(&mut command, verbose, "wasm-opt")?;

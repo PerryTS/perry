@@ -37,6 +37,7 @@ pub(super) fn should_cache_native_module_namespace(module_name: &str) -> bool {
         | "inspector"
         | "inspector/promises"
         | "node-pty"
+        | "bun-pty"
         | "os"
         | "path"
         | "path.posix"

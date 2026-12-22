@@ -64,6 +64,7 @@ pub(crate) fn pre_register_static_import_bindings(
                 || is_node_builtin_module(&source)
                 || source == "reflect-metadata")
         {
+            crate::lower::pre_register_tools_import(ctx, import_decl, &source);
             continue;
         }
 

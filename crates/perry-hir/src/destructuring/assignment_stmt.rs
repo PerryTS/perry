@@ -1,7 +1,7 @@
 //! Lowering of destructuring assignment statements (e.g. `[a, b] = expr` as a statement).
 
 use super::array_fast::{self, ArraySource};
-use super::pattern_binding::runtime_iterator_call;
+use super::pattern_binding::{close_on_generator_return, runtime_iterator_call};
 use super::*;
 use crate::tdz_check::extern_call;
 use swc_common::Spanned;
@@ -224,6 +224,8 @@ fn lower_array_assignment_from_expr(
         vec![Expr::LocalGet(iter_id), Expr::LocalGet(done_id)],
         arr_pat.span.lo.0,
     )));
+    let (finally, forof_completion) =
+        close_on_generator_return(ctx, arr_pat, &source, iter_id, done_id, &mut body);
     let (exc_id, exc_name) = fresh_destruct_local(ctx, "destruct_error", Type::Any);
     result.push(Stmt::Try {
         byte_offset: arr_pat.span.lo.0,
@@ -243,8 +245,8 @@ fn lower_array_assignment_from_expr(
                 Stmt::Throw(Expr::LocalGet(exc_id)),
             ],
         }),
-        finally: None,
-        forof_completion: None,
+        finally,
+        forof_completion,
     });
     result.push(close_stmt);
     result.extend(source.release(&[iter_id, next_id]));
@@ -553,7 +555,15 @@ fn prepare_assignment_target(
         ast::Pat::Object(nested_obj) => {
             Ok((Vec::new(), PreparedTarget::Object(nested_obj.clone()), None))
         }
-        ast::Pat::Expr(inner_expr) => match inner_expr.as_ref() {
+        ast::Pat::Expr(inner_expr) => match crate::lower::unwrap_transparent(inner_expr) {
+            ast::Expr::Ident(ident) => Ok((
+                Vec::new(),
+                PreparedTarget::Ident {
+                    name: ident.sym.to_string(),
+                    byte_offset: ident.span.lo.0,
+                },
+                None,
+            )),
             ast::Expr::Member(member) => {
                 let mut prepare = Vec::new();
                 let (object_id, object_name) =

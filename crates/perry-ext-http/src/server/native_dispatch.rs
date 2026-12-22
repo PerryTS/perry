@@ -96,7 +96,7 @@ unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
     }
 }
 
-/// HTTPS and HTTP/2 factories pass the handler pointer separately from options.
+/// HTTP/2 factories pass the handler pointer separately from options.
 unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
     unsafe {
         let mut handler_ptr: i64 = 0;
@@ -111,7 +111,6 @@ unsafe fn create_server(module: &str, method: &str, args: Args) -> i64 {
         }
         let handler = handle_value(handler_ptr);
         match module {
-            "https" => super::js_node_https_create_server(options, handler_ptr),
             "http2" if method == "createSecureServer" => {
                 super::js_node_http2_create_secure_server(options, handler_ptr)
             }
@@ -179,12 +178,23 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 return super::js_node_http_create_server_with_options(arg(0), arg(1))
             }
             ("http", "Server") => return super::js_node_http_server_new(arg(0), arg(1)),
-            ("http", "#Server.prototype") => {
-                super::server::object::install_prototype(arg(0));
+            ("https", "createServer") => return super::js_node_https_create_server(arg(0), arg(1)),
+            ("https", "Server") => return super::js_node_https_server_new(arg(0), arg(1)),
+            ("tls", "#Server.prototype") => {
+                super::https_server::install_prototype(arg(0));
                 return arg(0);
             }
-            ("http", "#Server.call") => {
-                return super::server::object::call_server(arg(0), arg(1), arg(2))
+            ("http" | "https", "#Server.prototype") => {
+                super::server::object::install_prototype(arg(0), module == "https");
+                return arg(0);
+            }
+            ("http" | "https", "#Server.call") => {
+                return super::server::object::call_server(
+                    arg(0),
+                    arg(1),
+                    arg(2),
+                    module == "https",
+                )
             }
             ("http", "OutgoingMessage" | "IncomingMessage" | "ServerResponse") => {
                 http_native_construct(method, args)
@@ -209,7 +219,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             ("http", "Agent") => crate::js_http_agent_new(arg(0)),
             ("https", "Agent") => crate::js_https_agent_new(arg(0)),
             ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
-            ("https" | "http2", _) => create_server(module, method, args),
+            ("http2", _) => create_server(module, method, args),
             _ => 0,
         };
         handle_value(handle)

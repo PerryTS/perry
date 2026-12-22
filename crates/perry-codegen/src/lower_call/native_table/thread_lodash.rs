@@ -173,6 +173,16 @@ pub(super) const THREAD_LODASH_ROWS: &[NativeModSig] = &[
         args: &[NA_F64],
         ret: NR_F64,
     },
+    // ========== perry/tools: dispatch(id, argsJson) -> Promise ==========
+    NativeModSig {
+        module: "perry/tools",
+        has_receiver: false,
+        method: "dispatch",
+        class_filter: None,
+        runtime: "js_perry_tool_dispatch",
+        args: &[NA_F64, NA_F64],
+        ret: NR_F64,
+    },
     // ========== perry/gc (explicit GC control: collect, minor, idleHint) ==========
     // Zero-arg runtime calls. The runtime side returns already-NaN-boxed
     // JSValues (undefined / a byte count / a boolean), so NR_F64 passes them

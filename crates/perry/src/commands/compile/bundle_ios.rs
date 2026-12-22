@@ -703,6 +703,9 @@ pub(super) fn build_ios_app_bundle(
 
     compile_metallib_for_bundle(ctx, target, &app_dir, format)?;
     stage_native_library_artifacts(ctx, &app_dir, format)?;
+    if let Some(platform) = super::app_intents_build::platform(target) {
+        super::app_intents_build::extract_metadata(ctx, &platform, &bundle_exe, &app_dir)?;
+    }
 
     // Issue #676: build any [[widget]] entries declared in perry.toml,
     // embedding each produced .appex into <app>.app/Frameworks/<Name>.appex/.

@@ -48,6 +48,8 @@ impl SH for Module {
             exported_objects,
             exported_functions,
             widgets,
+            // Manifest metadata only: tools change no emitted code.
+            tools: _,
             uses_fetch,
             uses_webassembly,
             extern_funcs,

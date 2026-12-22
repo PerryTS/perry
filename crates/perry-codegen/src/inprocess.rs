@@ -37,6 +37,7 @@ mod optimize_emit;
 mod parse_ir_text_tests;
 mod root_box;
 pub(crate) mod stack_checks;
+mod tail_calls;
 mod verify_facts_copies;
 use optimize_emit::optimize_and_emit;
 

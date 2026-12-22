@@ -60,20 +60,6 @@ pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<S
     string_from_jsvalue(val.bits())
 }
 
-pub(super) unsafe fn set_object_string_field(
-    obj: *mut perry_runtime::ObjectHeader,
-    name: &[u8],
-    value: &str,
-) {
-    let key = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = perry_runtime::js_string_from_bytes(value.as_ptr(), value.len() as u32);
-    js_object_set_field_by_name(
-        obj,
-        key,
-        f64::from_bits(STRING_TAG | ((val as u64) & POINTER_MASK)),
-    );
-}
-
 /// AES-GCM encrypt. Returns ciphertext || tag (matches WebCrypto spec).
 pub(super) fn aes_gcm_encrypt(
     key: &[u8],

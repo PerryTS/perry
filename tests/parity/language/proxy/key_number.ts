@@ -44,3 +44,8 @@ function params(list: any[]): any {
 const first = ([a, b = "d"]: any): string => typeof a + "," + typeof b;
 const at = (q: any, i: number): string => typeof q[i];
 console.log(first(params([new N()])), at(params([new N()]), 0), at(params([new N()]), 5), typeof params([new N()]).join);
+// An array-like native on the Proxy passes integer indices as Strings.
+const pushed = watch([1, 2]);
+Array.prototype.push.call(pushed, 7);
+flush("push", pushed[2]);
+flush("includes", Array.prototype.includes.call(watch([1, 2]), 2));

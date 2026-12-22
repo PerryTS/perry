@@ -173,6 +173,7 @@ fn golden_registrations() -> Vec<Golden> {
     out.push(golden!(
         crate::ui_text_registry::scan_ui_text_registry_roots_mut
     ));
+    out.push(golden!(crate::tools::scan_tool_roots_mut));
     out.push(golden_budgeted!(
         crate::tui::hooks::scan_hook_slot_roots_mut,
         crate::tui::hooks::scan_hook_slot_roots_mut_step,

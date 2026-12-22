@@ -119,6 +119,12 @@ Perry compiles async functions to a state machine driven by its own event loop (
 
 ## Map and Set
 
+Both `Map` and `WeakMap` support `getOrInsert(key, value)` and
+`getOrInsertComputed(key, callback)`. An existing entry wins even when its
+value is `undefined`. For a missing key, the computed form calls
+`callback(key)`, stores its return value and returns it. This store replaces
+any value the callback inserted for the same key.
+
 The Set methods `union`, `intersection`, `difference`, `symmetricDifference`,
 `isSubsetOf`, `isSupersetOf` and `isDisjointFrom` accept a set-like object
 with a numeric size and callable `has` and `keys` properties. A Map qualifies

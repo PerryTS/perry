@@ -24,7 +24,7 @@ fn normalized_table_module(module: &str) -> &str {
         // #6563: @lydell/node-pty is an API-identical fork of node-pty
         // (opencode imports the fork, kimi-code the original); both route to
         // the one runtime pty implementation.
-        "@lydell/node-pty" | "bun-pty" => "node-pty",
+        "@lydell/node-pty" => "node-pty",
         // #11211: `perry/container-compose` is the internal specifier for the
         // same compose surface `perry/compose` exposes (stdlib_features.rs
         // maps both to the `container` feature); share its rows.

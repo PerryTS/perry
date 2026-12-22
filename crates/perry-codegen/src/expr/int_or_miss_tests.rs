@@ -1,0 +1,215 @@
+//! R-INT-OR-MISS (`expr::int_or_miss`), checked on the emitted IR of small
+//! functions over `a: Int16Array` and `b: Uint8Array` with every read
+//! proven (R-TA-SITE). The keys are literals or the counter: a key must be
+//! a Number wherever it is evaluated.
+use super::{body, function, param};
+use crate::codegen::{ElisionFacts, ProgramFactsView};
+use crate::compile_module;
+use perry_hir::types::Type;
+use perry_hir::{BinaryOp, CompareOp, Expr, Module, ModuleInitKind, Stmt, UpdateOp};
+
+const A: u32 = 1;
+const B: u32 = 2;
+const I: u32 = 3;
+const J: u32 = 4;
+const SITES: [u32; 4] = [31, 33, 35, 37];
+
+fn binary(op: BinaryOp, left: Expr, right: Expr) -> Expr {
+    Expr::Binary {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+fn compare(op: CompareOp, left: Expr, right: Expr) -> Expr {
+    Expr::Compare {
+        op,
+        left: Box::new(left),
+        right: Box::new(right),
+        byte_offset: 0,
+    }
+}
+
+fn read(site: usize, object: u32, index: Expr) -> Expr {
+    Expr::IndexGet {
+        element_offset: SITES[site],
+        byte_offset: 0,
+        byte_end: 0,
+        object: Box::new(Expr::LocalGet(object)),
+        index: Box::new(index),
+    }
+}
+
+fn declare(id: u32, name: &str, lexical: bool, init: Expr) -> Stmt {
+    Stmt::Let {
+        lexical,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(init),
+    }
+}
+
+/// The IR of `f(a: Int16Array, b: Uint8Array, i: number, j: number)`.
+fn compile(stmts: Vec<Stmt>) -> String {
+    let f = function(
+        10,
+        "f",
+        vec![
+            param(A, "a", Type::Named("Int16Array".to_string())),
+            param(B, "b", Type::Named("Uint8Array".to_string())),
+            param(I, "i", Type::Number),
+            param(J, "j", Type::Number),
+        ],
+        stmts,
+    );
+    let mut m = Module::new("int_or_miss.ts");
+    m.functions = vec![f];
+    m.init_kind = ModuleInitKind::Eager;
+    let mut elision = ElisionFacts::default();
+    // Sites 0 and 2 read `a` (Int16, kind 2), sites 1 and 3 read `b` (Uint8, kind 1).
+    for (n, site) in SITES.iter().enumerate() {
+        elision
+            .ta_elements
+            .insert(*site, if n % 2 == 0 { 2 } else { 1 });
+    }
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&m, opts).expect("module compiles"))
+        .expect("LLVM IR should be UTF-8");
+    body(&ir, "f").to_string()
+}
+
+fn count(f: &str, needle: &str) -> usize {
+    f.lines().filter(|l| l.contains(needle)).count()
+}
+
+fn labels(f: &str, prefix: &str) -> usize {
+    f.lines()
+        .filter(|l| l.starts_with(prefix) && l.ends_with(':'))
+        .count()
+}
+
+/// `const x = a[i]; const y = b[j]; return x < y`: each read is one pair,
+/// sign-extended for Int16 and zero-extended for Uint8, and the compare is
+/// one signed integer compare masked by the two bits.
+#[test]
+fn a_compare_of_two_read_locals_is_one_integer_compare() {
+    let f = compile(vec![
+        declare(5, "x", true, read(0, A, Expr::Integer(0))),
+        declare(6, "y", true, read(1, B, Expr::Integer(1))),
+        Stmt::Return(
+            Some(compare(CompareOp::Lt, Expr::LocalGet(5), Expr::LocalGet(6))),
+            0,
+        ),
+    ]);
+    assert_eq!(labels(&f, "tael.iom.slow"), 2, "one pair per read:\n{f}");
+    assert!(f.contains("sext i16"), "Int16 is sign-extended:\n{f}");
+    assert!(f.contains("zext i8"), "Uint8 is zero-extended:\n{f}");
+    assert_eq!(count(&f, "icmp slt i64"), 1, "{f}");
+    assert_eq!(count(&f, "@js_rel_"), 0, "{f}");
+}
+
+fn mixed(result: Expr) -> Vec<Stmt> {
+    vec![
+        declare(5, "w", true, read(0, A, Expr::Integer(0))),
+        Stmt::If {
+            condition: compare(CompareOp::Gt, Expr::LocalGet(J), Expr::Number(2.0)),
+            then_branch: vec![Stmt::Expr(Expr::LocalSet(
+                5,
+                Box::new(binary(
+                    BinaryOp::Add,
+                    read(2, A, Expr::Integer(1)),
+                    Expr::Number(1.0),
+                )),
+            ))],
+            else_branch: None,
+        },
+        Stmt::Return(Some(result), 0),
+    ]
+}
+
+/// A local written as a raw read (`undefined` on a miss) and as a sum (NaN
+/// on a miss) has one bit for two values: it is a pair only where no reader
+/// needs to tell them apart.
+#[test]
+fn a_local_of_both_miss_kinds_is_refused_where_it_is_read_as_a_value() {
+    let as_value = compile(mixed(Expr::LocalGet(5)));
+    assert_eq!(labels(&as_value, "tael.iom."), 0, "{as_value}");
+    let compared = compile(mixed(compare(
+        CompareOp::Lt,
+        Expr::LocalGet(5),
+        Expr::Number(5.0),
+    )));
+    assert!(labels(&compared, "tael.iom.slow") > 0, "{compared}");
+    assert_eq!(count(&compared, "icmp slt i64"), 1, "{compared}");
+}
+
+fn counter_loop(head_lexical_elsewhere: bool) -> Vec<Stmt> {
+    let mut stmts = vec![declare(7, "sum", true, Expr::Number(0.0))];
+    if head_lexical_elsewhere {
+        // A mention of the head binding outside its `for` (a `var`).
+        stmts.push(Stmt::Expr(Expr::LocalGet(5)));
+    }
+    stmts.push(Stmt::For {
+        init: Some(Box::new(declare(
+            5,
+            "m",
+            false,
+            read(0, A, Expr::Integer(0)),
+        ))),
+        condition: Some(compare(
+            CompareOp::Lt,
+            Expr::LocalGet(5),
+            read(1, B, Expr::Integer(1)),
+        )),
+        update: Some(Expr::Update {
+            id: 5,
+            op: UpdateOp::Increment,
+            prefix: false,
+        }),
+        body: vec![Stmt::Expr(Expr::LocalSet(
+            7,
+            Box::new(binary(
+                BinaryOp::BitOr,
+                Expr::LocalGet(7),
+                read(3, B, Expr::LocalGet(5)),
+            )),
+        ))],
+    });
+    stmts.push(Stmt::Return(Some(Expr::LocalGet(7)), 0));
+    stmts
+}
+
+/// `for (let m = a[i]; m < b[j]; m++) sum |= b[m]`: the counter is a pair;
+/// its bit is read by the exit compare only. In the body and the update the
+/// compare was true, so `m` is an exact integer there: the key of `b[m]` and
+/// the increment load no bit.
+#[test]
+fn a_bounded_counter_has_its_bit_clear_in_the_body_and_the_update() {
+    let f = compile(counter_loop(false));
+    // The exit compare; the key of `b[m]` has its own sign test.
+    assert!(count(&f, "icmp slt i64") >= 1, "{f}");
+    assert_eq!(
+        count(&f, "load i1,"),
+        1,
+        "only the exit compare reads the bit:\n{f}"
+    );
+    assert!(labels(&f, "tael.iom.slow") >= 2, "{f}");
+}
+
+/// A `for` head binding with a mention outside the statement (a `var`) can
+/// be read ahead of its declaration, before the pair was ever written.
+#[test]
+fn a_for_head_binding_named_outside_its_loop_is_refused() {
+    let f = compile(counter_loop(true));
+    assert_eq!(count(&f, "load i1,"), 0, "{f}");
+    assert_eq!(labels(&f, "tael.iom."), 0, "{f}");
+}

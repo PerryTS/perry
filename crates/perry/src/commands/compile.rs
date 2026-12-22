@@ -10,6 +10,7 @@ use crate::OutputFormat;
 // public API surface; helpers move to focused modules so unrelated
 // changes don't churn this file.
 pub(crate) mod android_target;
+mod app_intents_build;
 mod app_metadata;
 mod apple_codesign;
 mod apple_info_plist;

@@ -83,6 +83,7 @@ pub(crate) mod suffix_strings;
 mod this_as_value;
 pub(crate) mod typed_locals;
 mod uppercase_strings;
+pub(crate) mod var_proof_scope;
 #[cfg(test)]
 mod walker_coverage_tests;
 

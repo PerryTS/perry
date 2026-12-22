@@ -426,14 +426,13 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
             return f64::from_bits(TAG_FALSE);
         }
     }
-    // Live http(s) servers are registry handles too: same brand check.
+    // Legacy HTTP handles still use the registry brand check.
     if let Some((module, "Server")) = unsafe { bound_native_callable_module_and_method(type_ref) }
         .as_ref()
         .map(|(module, method)| (module.as_str(), method.as_str()))
     {
         let want = match module {
             "http" => Some(super::class_handles::HTTP_SERVER_KIND),
-            "https" => Some(super::class_handles::HTTPS_SERVER_KIND),
             _ => None,
         };
         if want.is_some()
