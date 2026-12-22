@@ -265,6 +265,7 @@ mod iterator_result_validate;
 mod iterproto_absent;
 mod json_birth;
 mod json_callbacks;
+mod json_name_text;
 mod json_object_proto_members;
 mod json_own_keys;
 mod json_positions;

@@ -2521,6 +2521,10 @@ pub struct Model {
     /// token, the last step) -> the class's object and array tokens.
     /// Compiler-internal: nothing of it reaches the binary.
     pub json_class: FxHashMap<(Tok, JsonStep), (Tok, Tok)>,
+    /// Rule R-JSON-NAME-TEXT (`json_names`): the property names the program
+    /// text names. Set once, before generation: the same set whatever the
+    /// order of the solve.
+    pub json_names: crate::pts::FxHashSet<Box<str>>,
     /// A parse's result pair (object, array) -> the one inner pair of that
     /// parse birth (`Model::json_inner`, FRESHSITE R2).
     pub json_inner_of: FxHashMap<(Tok, Tok), (Tok, Tok)>,
@@ -2957,6 +2961,10 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=jsonwildparent`): the
     /// wildcard children of every JSON object of a parse are one class.
     pub json_wild_parent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonnametext`): a JSON
+    /// object's field under a name the program text does not name holds no
+    /// child of the parse.
+    pub json_name_text_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`

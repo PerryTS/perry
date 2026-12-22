@@ -309,7 +309,20 @@ impl Model {
             // strings): a symbol or internal key read reaches the prototype
             // chain only, as on any ordinary object, and births no class.
             if json && self.enum_string_key(a) {
-                self.json_child(t, JsonStep::Named(a), n);
+                // R-JSON-NAME-TEXT: a class of its own only for a name the
+                // program text names (`json_names`). Under any other name
+                // (one the solver asks by itself, a composed key, a name of
+                // another unit or of interpreted code) the child is a
+                // member of the parent's wildcard class, the same class
+                // `field_any` holds for it.
+                let step = match self.json_names.contains(self.atoms[a as usize].as_str()) {
+                    true => Some(JsonStep::Named(a)),
+                    false if self.json_name_text_sabotage => None,
+                    false => Some(self.json_any_step(t)),
+                };
+                if let Some(step) = step {
+                    self.json_child(t, step, n);
+                }
                 self.enum_key_mark(n, t, a);
             }
             // A Number-valued key can name this field, including NaN,
@@ -747,17 +760,9 @@ impl Model {
             // has one tree position: the unnamed children of `P.nodes` and
             // those of `P.extras` are distinct objects, until the program
             // aliases one, and an alias flows through the ordinary edges.
-            // The set stays finite: one class per name the program reads,
-            // one for the root, one for every other parent.
-            let step = match self.is_json_obj_pos(t) {
-                true => JsonStep::Any(match self.json_pos[&t].step {
-                    _ if self.json_wild_parent_sabotage => JsonParent::Other,
-                    JsonStep::Named(a) => JsonParent::Named(a),
-                    JsonStep::Root => JsonParent::Root,
-                    JsonStep::Any(_) | JsonStep::Elem => JsonParent::Other,
-                }),
-                false => JsonStep::Elem,
-            };
+            // The set stays finite: one class per name the program text
+            // names, one for the root, one for every other parent.
+            let step = self.json_any_step(t);
             self.json_child(t, step, n);
         }
         let all = self.all_fields(t);
