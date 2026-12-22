@@ -7,6 +7,10 @@
 
 use super::*;
 
+unsafe extern "C" {
+    fn js_math_imul(a: f64, b: f64) -> f64;
+}
+
 impl ResponseShape {
     /// Inject Node-compatible default `Connection` / `Keep-Alive` headers
     /// (#2132). Node's HTTP/1.x server appends `Connection: keep-alive` plus
@@ -81,9 +85,10 @@ impl ResponseShape {
             let mut value = crate::server::response_fast::keep_alive_header_value(secs)
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("timeout={}", secs));
-            // node's `~~this._maxRequestsPerSocket > 0`.
-            if max_requests as i64 as i32 > 0 {
-                value.push_str(&format!(", max={max_requests}"));
+            // node's `~~this._maxRequestsPerSocket`: `Math.imul` by one is ToInt32.
+            let max = unsafe { js_math_imul(max_requests, 1.0) };
+            if max > 0.0 {
+                value.push_str(&format!(", max={max}"));
             }
             self.headers.push(("Keep-Alive".to_string(), value));
         }
@@ -210,9 +215,9 @@ pub(crate) fn exchange_response(
 
 /// The one response of an exchange on a `node:http` server object.
 fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<ResponseRoute>) -> f64 {
-    use crate::server::server::object;
+    use crate::server::server::{limits, object, object_handle};
     unsafe extern "C" {
-        fn js_node_http_response_copy_request_limit(server: f64, response: f64);
+        fn js_node_http_response_copy_request_limit(limit: f64, response: f64);
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let req = scope.root_nanbox(req);
@@ -231,13 +236,15 @@ fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<Respon
         }
         None => birth_on_route(socket.get(), route, req.get()),
     });
+    let (timeout, max) = limits::request_limits(object_handle(owner.get()));
+    let max = scope.root_nanbox(max);
     if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
         crate::server::turnloop_serve::begin_exchange(
             &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
-            crate::server::server::object_handle(owner.get()),
+            (timeout, max.get()),
         );
     }
-    unsafe { js_node_http_response_copy_request_limit(owner.get(), response.get()) };
+    unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
     response.get()
 }
 

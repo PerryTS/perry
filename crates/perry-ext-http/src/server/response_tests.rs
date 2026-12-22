@@ -215,8 +215,11 @@ fn cork_counts_on_the_message_and_buffered_chunks_count_their_framing() {
 fn a_request_limit_is_advertised_after_the_timeout() {
     for (limit, expected) in [
         (3.0, "timeout=5, max=3"),
-        (1.5, "timeout=5, max=1.5"),
+        (1.5, "timeout=5, max=1"),
         (0.5, "timeout=5"),
+        (2_147_483_648.0, "timeout=5"),
+        (4_294_967_299.0, "timeout=5, max=3"),
+        (1e20, "timeout=5, max=1661992960"),
     ] {
         let mut shape = shape_with(Vec::new());
         shape.apply_default_connection_headers_for(1, None, 5_000.0, limit);

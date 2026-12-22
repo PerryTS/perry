@@ -167,6 +167,8 @@ pub(crate) struct Conn {
     /// Present from a streamed dispatch until its body has been pushed.
     feed: Option<BodyFeed>,
     clock: Clock,
+    /// When the receipt limits are read from the server again.
+    next_check: Instant,
     active: Option<Active>,
     seq: u64,
     /// Requests that arrived while `maxRequestsPerSocket` was set.
@@ -425,7 +427,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
     let peer_port = net::endpoint(socket.value(), true)
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
-    limits::refresh_receipt_limits(server.address());
+    let next_check = Instant::now() + limits::refresh_receipt_limits(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -445,6 +447,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 } else {
                     Clock::Receiving(Instant::now())
                 },
+                next_check,
                 active: None,
                 seq: 0,
                 requests: 0,
@@ -593,7 +596,7 @@ struct Turn {
 }
 
 fn turn_of(c: &Conn, step: Step) -> Turn {
-    let (clock, remaining) = conn_deadline(c);
+    let (clock, remaining) = next_wake(c);
     Turn {
         step,
         clock,
@@ -840,7 +843,9 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                         id.value()
                     }
                     ServerOwner::Legacy(server) => {
-                        let max = begin_exchange(id, server);
+                        let limits = limits::request_limits(server);
+                        begin_exchange(id, limits);
+                        let (_, max) = limits;
                         alloc_http1_server_response_for_turnloop(id.value(), seq, req.get(), max)
                     }
                 };
@@ -1427,10 +1432,10 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
     }
 }
 
-/// Give the request being answered the limits its server has as it arrives,
-/// and count it against `maxRequestsPerSocket`. Returns that limit.
-pub(crate) fn begin_exchange(id: &RootedSocket, server: i64) -> f64 {
-    let (keep_alive_timeout, max_requests) = limits::request_limits(server);
+/// Give the request being answered its [`limits::request_limits`], and count
+/// it against `maxRequestsPerSocket`.
+pub(crate) fn begin_exchange(id: &RootedSocket, (keep_alive_timeout, max): (f64, f64)) {
+    let max_requests = limits::finite(JsValue::from_bits(max.to_bits())).unwrap_or(0.0);
     with_conn(id, |c| {
         c.keep_alive_timeout_ms = keep_alive_timeout;
         c.max_requests = max_requests;
@@ -1439,7 +1444,6 @@ pub(crate) fn begin_exchange(id: &RootedSocket, server: i64) -> f64 {
             c.requests += 1;
         }
     });
-    max_requests
 }
 
 /// Close a connection that became idle after the interval its server has now.
@@ -1955,11 +1959,12 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
-    // The program may have raised the limit since this deadline was armed.
+    // The program may have changed the limits since this deadline was armed.
     if let Some(Some(server)) = with_conn(id, |c| {
         matches!(c.clock, Clock::Receiving(_)).then(|| c.server.address())
     }) {
-        limits::refresh_receipt_limits(server);
+        let interval = limits::refresh_receipt_limits(server);
+        with_conn(id, |c| c.next_check = Instant::now() + interval);
     }
     match with_conn(id, |c| conn_deadline(c)) {
         // node's `socketOnError`: no 408 once the request's response has
@@ -2055,8 +2060,22 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
     (c.clock, remaining)
 }
 
+/// [`conn_deadline`], or the next check of the receipt limits if it comes
+/// first. A check that is due is never zero, which means expired.
+fn next_wake(c: &Conn) -> (Clock, Option<Duration>) {
+    let (clock, remaining) = conn_deadline(c);
+    if !matches!(clock, Clock::Receiving(_)) {
+        return (clock, remaining);
+    }
+    let check = c
+        .next_check
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    (clock, Some(remaining.map_or(check, |left| left.min(check))))
+}
+
 fn refresh_deadline(id: &RootedSocket) {
-    if let Some((clock, remaining)) = with_conn(id, |c| conn_deadline(c)) {
+    if let Some((clock, remaining)) = with_conn(id, |c| next_wake(c)) {
         apply_deadline(id, clock, remaining);
     }
 }
