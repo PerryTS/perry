@@ -287,6 +287,7 @@ pub(in crate::codegen) fn compile_static_method(
         typed_locals: crate::collectors::typed_locals::outer_only(&outer_proofs),
         code_unit_locals: std::collections::HashSet::new(),
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: std::collections::HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
