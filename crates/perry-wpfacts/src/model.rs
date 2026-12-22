@@ -2945,6 +2945,9 @@ pub struct Model {
     pub named_delete_sabotage: bool,
     /// Negative control: omit the stores of a path copy.
     pub path_copy_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
+    /// subject's own for-in key reads through the whole chain again.
+    pub forin_own_get_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
@@ -3373,6 +3376,9 @@ pub struct Model {
     /// that link alone.
     pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
     pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
+    /// R-FORIN-OWN-GET: (subject, own enumerable key) -> the enumerable
+    /// read of that key on the subject (`Model::forin_copy_named`).
+    pub forin_copy_own_get: FxHashMap<(Tok, Atom), NodeId>,
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,

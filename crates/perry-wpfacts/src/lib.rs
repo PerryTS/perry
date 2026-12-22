@@ -805,6 +805,7 @@ fn generate<'a>(
     g.m.verify_named_delete = cfg.verify_facts;
     g.m.named_delete_sabotage = cfg.verify_facts && cfg.sabotage.as_deref() == Some("nameddelete");
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
+    g.m.forin_own_get_sabotage = cfg.sabotage.as_deref() == Some("forinownget");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
