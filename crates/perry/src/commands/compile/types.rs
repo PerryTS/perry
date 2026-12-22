@@ -885,6 +885,8 @@ pub struct CompilationContext {
     /// The program may read `navigator` / `Navigator` (named, or through an
     /// escaped global object): `Navigator.prototype` gets its getters.
     pub(crate) uses_navigator: bool,
+    /// A module declares a `@tool` method.
+    pub(crate) declares_tools: bool,
     pub(crate) uses_typedarray: bool,
     /// An import of anything but local files and `perry/ui` can hand the
     /// program values whose kind its source never names.
@@ -1711,6 +1713,16 @@ impl CompilationContext {
             .collect()
     }
 
+    /// The C entry points a host calls `@tool` methods through, exported
+    /// only when the program declares one.
+    pub fn tool_host_exports(&self) -> Vec<&'static str> {
+        if self.declares_tools {
+            vec!["perry_intent_dispatch", "perry_intent_free"]
+        } else {
+            Vec::new()
+        }
+    }
+
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             native_modules: BTreeMap::new(),
@@ -1727,6 +1739,7 @@ impl CompilationContext {
             uses_messaging: false,
             uses_event_target: false,
             uses_navigator: false,
+            declares_tools: false,
             uses_typedarray: false,
             has_opaque_imports: false,
             uses_promises: false,
