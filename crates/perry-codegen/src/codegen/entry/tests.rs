@@ -1044,6 +1044,22 @@ fn module_stack_identity_is_static_without_startup_registration() {
     );
 }
 
+/// #17245: the runtime cannot bind the static record bounds on Mach-O, so a
+/// module that publishes no callable keeps its registration there, or its
+/// frame renders as `at <anonymous>`.
+#[test]
+fn module_stack_identity_registers_on_mach_o() {
+    let mut opts = entry_opts("executable");
+    opts.target = Some("aarch64-apple-darwin".into());
+    opts.app_metadata.module_source_path = Some("/app/main.mts".into());
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    assert!(ir.contains("file:///app/main.mts"), "{ir}");
+    assert!(
+        ir.contains("call void @js_register_function_metadata"),
+        "{ir}"
+    );
+}
+
 /// The link drops a function record with its body on every target: no record
 /// is `@llvm.used`, which would make each one a root of the link (wasm:
 /// `inprocess::function_layout` has the body name its record instead).
