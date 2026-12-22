@@ -744,6 +744,26 @@ mod tests {
     }
 
     #[test]
+    fn a_vm_context_reaches_the_collections_its_global_births() {
+        // A context's own global births every builtin family. Map and Set fill
+        // their declared layouts, so the program has to define them.
+        for source in [
+            "import { createContext } from 'node:vm'; createContext({});",
+            "import vm from 'node:vm'; vm.runInNewContext('1');",
+            "import { Script } from 'node:vm'; new Script('1').runInNewContext();",
+        ] {
+            let plan = RealmPlan::from_reach(&reach(source)).unwrap();
+            for layout in ["MAP_PROTOTYPE", "SET_PROTOTYPE"] {
+                assert!(
+                    plan.runtime_layouts
+                        .contains_key(&format!("%Layout:{layout}%")),
+                    "{source}: missing {layout}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn worker_diagnostic_capabilities_own_only_their_shared_result_layouts() {
         let worker_reach =
             reach("import { Worker } from 'node:worker_threads'; new Worker('', { eval: true });");
