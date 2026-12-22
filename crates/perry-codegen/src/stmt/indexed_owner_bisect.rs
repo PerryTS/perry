@@ -78,6 +78,9 @@ pub(in crate::stmt) fn lower(
         }
         storage.insert(*id, s);
     }
+    for id in &p.data_views {
+        storage.insert(*id, data_view::admit(ctx, *id, &slow_l));
+    }
     let first = ctx.block().zext(I32, &lo, I64);
     let end = ctx.block().zext(I32, &hi, I64);
     let last = ctx.block().sub(I64, &end, "1");
@@ -88,8 +91,8 @@ pub(in crate::stmt) fn lower(
         slow: &slow_l,
     };
     let mut native_indices = BTreeSet::new();
-    for (id, index) in &p.indices {
-        windows.guard(ctx, &p, &p.expand(index), &storage[id].len);
+    for (id, index, reach) in &p.indices {
+        windows.guard(ctx, &p, &p.expand(index), *reach, &storage[id].len);
         index_locals(index, &mut native_indices);
     }
 
@@ -159,7 +162,7 @@ pub(in crate::stmt) fn lower(
             false,
             false,
             vec![
-                format!("owners={:?}", p.arrays),
+                format!("owners={:?};data_views={:?}", p.arrays, p.data_views),
                 format!("index_windows={}", p.indices.len()),
             ],
         );
@@ -223,10 +226,11 @@ fn admit<'a>(
         && p.writes.is_empty()
         && p.carried.is_empty()
         && p.nested.is_empty()
+        && !p.data_views.iter().any(|id| p.inputs.contains(id))
         && !p.inputs.contains(&shape.lo)
         && !p.inputs.contains(&shape.hi)
         && p.indices
             .iter()
-            .all(|(_, e)| p.window(&p.expand(e)).is_some());
+            .all(|(_, e, _)| p.window(&p.expand(e)).is_some());
     admitted.then_some((p, condition, lets))
 }
