@@ -197,10 +197,10 @@ runtime_layout!(REGEXP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0
     RX_ATOM_COMPILE => BUILTIN_METHOD,
     BP_ATOM_TO_STRING => BUILTIN_METHOD,
     ATOM_SYMBOL_MATCH => BUILTIN_METHOD,
-    ATOM_SYMBOL_SEARCH => BUILTIN_METHOD,
     ATOM_SYMBOL_MATCH_ALL => BUILTIN_METHOD,
-    ATOM_SYMBOL_SPLIT => BUILTIN_METHOD,
     ATOM_SYMBOL_REPLACE => BUILTIN_METHOD,
+    ATOM_SYMBOL_SEARCH => BUILTIN_METHOD,
+    ATOM_SYMBOL_SPLIT => BUILTIN_METHOD,
 ], realm = ["RegExp.prototype"], chain_image = REGEXP_PROTOTYPE);
 
 /// R-DECL-FILL: the key positions of [`REGEXP_PROTOTYPE`]. The ten flag
@@ -348,10 +348,10 @@ mod family_fill_positions {
                 (rp::COMPILE, &RX_ATOM_COMPILE),
                 (rp::TO_STRING, &BP_ATOM_TO_STRING),
                 (rp::MATCH, &ATOM_SYMBOL_MATCH),
-                (rp::MATCH + 1, &ATOM_SYMBOL_SEARCH),
-                (rp::MATCH + 2, &ATOM_SYMBOL_MATCH_ALL),
-                (rp::MATCH + 3, &ATOM_SYMBOL_SPLIT),
-                (rp::MATCH + 4, &ATOM_SYMBOL_REPLACE),
+                (rp::MATCH + 1, &ATOM_SYMBOL_MATCH_ALL),
+                (rp::MATCH + 2, &ATOM_SYMBOL_REPLACE),
+                (rp::MATCH + 3, &ATOM_SYMBOL_SEARCH),
+                (rp::MATCH + 4, &ATOM_SYMBOL_SPLIT),
             ],
         );
         use text_decoder_proto_pos as tp;

@@ -23,6 +23,8 @@ pub(super) enum Mem {
     Fn,
     /// A data property or accessor whose value is a primitive of these kinds.
     Prim(u16),
+    /// A shared null-prototype record with declared primitive data fields.
+    NullRecord(&'static str),
     /// The family's constructor (`constructor`).
     Ctor,
     /// `__proto__`: the prototype object itself.
@@ -132,7 +134,10 @@ const ARRAY: &[(&str, Mem)] = &[
     ("values", Mem::Fn),
     ("with", Mem::Fn),
     (super::WK_ITERATOR, Mem::Fn),
-    ("@@__perry_wk_unscopables", Mem::Prim(prim::UNDEF)),
+    (
+        "@@__perry_wk_unscopables",
+        Mem::NullRecord("Array.prototype[\"@@unscopables\"]"),
+    ),
 ];
 
 const STRING: &[(&str, Mem)] = &[

@@ -23,9 +23,10 @@ fn type_error(message: &str) -> f64 {
     crate::exception::throw_core(crate::error::CoreError::type_error(key(message)))
 }
 
-/// `await method.call(receiver)`, settling the promise `outer` with
+/// `await method.apply(receiver, args)`, settling the promise `outer` with
 /// `undefined` or the rejection. What the call throws is the caller's.
-pub(crate) fn settle_with_call(outer: f64, method: f64, receiver: f64) {
+/// The caller must ensure that `args` contains no unrooted GC pointers.
+pub(crate) fn settle_with_call(outer: f64, method: f64, receiver: f64, args: &[f64]) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let outer = scope.root_nanbox_f64(outer);
     let method = scope.root_nanbox_f64(method);
@@ -34,7 +35,7 @@ pub(crate) fn settle_with_call(outer: f64, method: f64, receiver: f64) {
         crate::closure::call_value(
             method.get_nanbox_f64(),
             JsThis::from_f64(receiver.get_nanbox_f64()),
-            &[],
+            args,
         )
     });
     let intrinsic = scope.root_nanbox_f64(object::builtin_constructor_value("Promise"));
@@ -114,6 +115,7 @@ extern "C" fn async_dispose(_closure: *const ClosureHeader, this: JsThis) -> f64
             outer.get_nanbox_f64(),
             method.get_nanbox_f64(),
             receiver.get_nanbox_f64(),
+            &[],
         );
     });
     if let Err(reason) = outcome {
