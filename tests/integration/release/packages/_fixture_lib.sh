@@ -30,18 +30,20 @@ _FIXLIB_REPO_ROOT="$(cd "$_FIXLIB_DIR/../../../.." && pwd)"
 
 fixture_setup() {
     local name="$1"; shift
-    # The lockfile that node_modules was installed from. npm ci empties
+    # Our lockfile and npm's record of what it installed, as npm ci left them.
+    # Any later npm install rewrites that record, and npm ci empties
     # node_modules first, so an interrupted install leaves no copy.
+    local locks=(package-lock.json node_modules/.package-lock.json)
     local installed=node_modules/.fixture-package-lock.json
     PERRY_BIN="${PERRY_BIN:-$_FIXLIB_REPO_ROOT/target/release/perry}"
     if [[ ! -x "$PERRY_BIN" ]]; then
         echo "FAIL $name — perry not found at $PERRY_BIN"
         return 1
     fi
-    if [[ -f package.json ]] && ! cmp -s package-lock.json "$installed"; then
+    if [[ -f package.json ]] && ! cat "${locks[@]}" 2>/dev/null | cmp -s - "$installed"; then
         echo "  [npm ci] $name..."
-        if ! { npm ci --no-audit --no-fund "$@" && mkdir -p node_modules \
-               && cp package-lock.json "$installed"; } > install.log 2>&1; then
+        if ! { npm ci --no-audit --no-fund "$@" \
+               && cat "${locks[@]}" > "$installed"; } > install.log 2>&1; then
             echo "FAIL $name — npm ci failed"
             sed 's/^/    /' install.log | tail -20
             return 1

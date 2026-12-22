@@ -29,8 +29,8 @@ tests/integration/release/packages/
      package(s) Perry should compile natively (instead of routing through
      QuickJS).
    - `package-lock.json` — run `npm install` once and commit the lockfile.
-     `fixture_setup` runs `npm ci` whenever `node_modules` was installed from
-     a different lockfile, and does nothing otherwise.
+     `fixture_setup` runs `npm ci` whenever the lockfile or the packages in
+     `node_modules` changed since its last install, and does nothing otherwise.
    - `entry.ts` — a TS file that imports the package and prints
      deterministic output. Avoid timing-dependent values, hash-of-Date,
      iteration order over Maps you didn't seed, etc. Anything that ought

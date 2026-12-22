@@ -1,4 +1,5 @@
 """The release package fixtures install what package-lock.json pins, with an npm double."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -13,6 +14,7 @@ echo "$*" >> "$NPM_CALLS"
 rm -rf node_modules; mkdir -p node_modules/hono
 [[ -z "${NPM_FAILS:-}" ]] || { echo 'npm error registry'; exit 1; }
 cp package-lock.json node_modules/hono/installed
+cp package-lock.json node_modules/.package-lock.json
 """
 
 
@@ -76,6 +78,35 @@ class ReleaseFixtureDeps(unittest.TestCase):
         self.assertIn('npm error registry', failed.stdout)
         self.assertEqual(self.run_fixture('1.0.0').returncode, 0)
         self.assertEqual((self.fixture / 'node_modules/hono/installed').read_text(), '1.0.0\n')
+
+    def test_a_version_tried_with_npm_install_does_not_survive_restoring_the_lockfile(self):
+        env = {**os.environ, 'PERRY_BIN': str(self.root / 'perry'),
+               'npm_config_cache': str(self.root / 'cache'), 'npm_config_offline': 'true',
+               'npm_config_audit': 'false', 'npm_config_fund': 'false'}
+
+        def sh(cmd, cwd=self.fixture):
+            done = subprocess.run(['bash', '-c', cmd], cwd=cwd, env=env, capture_output=True,
+                                  text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+        def installed():
+            return json.loads((self.fixture / 'node_modules/dep/package.json').read_text())['version']
+
+        # The real npm, whose `install` keeps files it does not know in node_modules.
+        for version in ('1.0.0', '2.0.0'):
+            src = self.root / version
+            src.mkdir()
+            (src / 'package.json').write_text(json.dumps({'name': 'dep', 'version': version}))
+            sh('npm pack --pack-destination ..', src)
+        self.use('')
+        sh('npm install ../dep-1.0.0.tgz && mkdir ../saved && cp package*.json ../saved '
+           '&& rm -rf node_modules')
+        setup = '. ../_fixture_lib.sh; fixture_setup f'
+        sh(setup)
+        sh('npm install ../dep-2.0.0.tgz && cp ../saved/* .')
+        self.assertEqual(installed(), '2.0.0')
+        sh(setup)
+        self.assertEqual(installed(), '1.0.0')
 
 
 if __name__ == '__main__':
