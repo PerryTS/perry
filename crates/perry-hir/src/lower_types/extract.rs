@@ -518,6 +518,9 @@ pub(crate) fn lower_decorators(
     decorators
         .iter()
         .filter_map(|dec| {
+            if crate::lower::is_tools_annotation(ctx, dec) {
+                return None;
+            }
             // The decorator expression can be:
             // - Identifier: @log
             // - Call expression: @log("prefix")

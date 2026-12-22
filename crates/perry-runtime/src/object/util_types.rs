@@ -408,10 +408,14 @@ pub extern "C" fn js_util_types_is_module_namespace_object(value: f64) -> f64 {
         return nanbox_bool(false);
     }
     let ptr = v.as_pointer::<ObjectHeader>();
-    if ptr.is_null()
-        || !crate::object::is_valid_obj_ptr(ptr as *const u8)
-        || unsafe { (*ptr).class_id } != crate::object::native_module::NATIVE_MODULE_CLASS_ID
-    {
+    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr as *const u8) {
+        return nanbox_bool(false);
+    }
+    let class_id = unsafe { (*ptr).class_id };
+    if class_id == crate::object::namespace_create::MODULE_NAMESPACE_CLASS_ID {
+        return nanbox_bool(true);
+    }
+    if class_id != crate::object::native_module::NATIVE_MODULE_CLASS_ID {
         return nanbox_bool(false);
     }
     let is_namespace = unsafe {

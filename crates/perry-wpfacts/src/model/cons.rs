@@ -129,14 +129,32 @@ pub struct SameCopy {
     pub origin: Option<Tok>,
 }
 
-/// The literals of `Cons::PrimEqual`: `undefined`, `null`, `true`,
-/// `false`, and a String literal as `STR0` + its atom.
-pub mod prim_lit {
-    pub const UNDEF: u32 = 0;
-    pub const NULL: u32 = 1;
-    pub const TRUE: u32 = 2;
-    pub const FALSE: u32 = 3;
-    pub const STR0: u32 = 4;
+/// The literal of `Cons::PrimEqual`: `undefined`, `null`, `true`, `false`,
+/// a String literal (its constant atom) or a well-known Symbol (its
+/// identity atom `@@__perry_wk_<name>`, the atom `Node::syms` holds for
+/// that Symbol: ECMA-262 6.1.5.1, one value shared by all realms).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrimLit {
+    Undef,
+    Null,
+    True,
+    False,
+    Str(Atom),
+    Sym(Atom),
+}
+
+/// The spelling in the solver's line and packet dumps.
+impl std::fmt::Display for PrimLit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            PrimLit::Undef => f.write_str("0"),
+            PrimLit::Null => f.write_str("1"),
+            PrimLit::True => f.write_str("2"),
+            PrimLit::False => f.write_str("3"),
+            PrimLit::Str(a) => write!(f, "{}", 4 + u64::from(a)),
+            PrimLit::Sym(a) => write!(f, "sym{a}"),
+        }
+    }
 }
 
 /// Complex constraints, attached to the node whose new tokens trigger them.
@@ -159,11 +177,12 @@ pub enum Cons {
     /// Strict equality to a declared integer literal.
     IntegerEqual { value: i32, dst: NodeId },
     /// Rule R-PRIM-EQ: `x === lit` (`x !== lit` when `ne`) with `lit` a
-    /// String, Boolean, `null` or `undefined` literal (`prim_lit`):
-    /// IsStrictlyEqual (ECMA-262 7.2.15) decided per value of `x`. `dst`
-    /// holds only the Booleans the values give, so an arm the compare
-    /// guards opens when a value that may equal `lit` arrives, not before.
-    PrimEqual { lit: u32, ne: bool, dst: NodeId },
+    /// String, Boolean, `null` or `undefined` literal, or a well-known
+    /// Symbol (R-PRIM-EQ-SYM) (`PrimLit`): IsStrictlyEqual (ECMA-262
+    /// 7.2.15) decided per value of `x`. `dst` holds only the Booleans the
+    /// values give, so an arm the compare guards opens when a value that
+    /// may equal `lit` arrives, not before.
+    PrimEqual { lit: PrimLit, ne: bool, dst: NodeId },
     /// Rule R-SWITCH-TOTAL: the node is the discriminant of a `switch`
     /// without a `default` clause whose case tests are the literals
     /// `kinds` (the `prim` bits of its `undefined`, `null`, `true` and

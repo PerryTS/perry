@@ -1,4 +1,4 @@
-//! `Server.prototype[Symbol.asyncDispose]` of `node:net` and `node:http`:
+//! `Server.prototype[Symbol.asyncDispose]` of `node:net`, `node:http` and `node:https`:
 //! `await promisify(this.close).call(this)`.
 use crate::closure::{ClosureHeader, JsThis};
 use crate::promise::{self, Promise};
@@ -36,6 +36,7 @@ fn dispose(this: JsThis, resolves_when_not_listening: bool) -> f64 {
             result.get_nanbox_f64(),
             close,
             receiver.get_nanbox_f64(),
+            &[],
         );
     });
     if let Err(reason) = outcome {
@@ -68,4 +69,16 @@ pub unsafe extern "C" fn js_server_install_async_dispose(proto: f64, http: bool)
         )
     };
     crate::symbol::install_async_dispose(proto, info, name, true);
+}
+
+pub(crate) extern "C" fn https_dispose(_: *const ClosureHeader, this: JsThis) -> f64 {
+    dispose(this, false)
+}
+
+/// # Safety
+/// `proto` is the live `node:https.Server.prototype`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_https_server_install_async_dispose(proto: f64) {
+    let info = crate::fn_info!(#[realm("node:https.Server.prototype[\"@@asyncDispose\"]")] export crate::object::server_async_dispose::https_dispose, 0; with_declared(0), with_flags(crate::closure::FN_ASYNC | crate::closure::FN_NON_CONSTRUCTOR));
+    crate::symbol::install_async_dispose(proto, info, "", true);
 }

@@ -110,6 +110,9 @@ pub(in crate::gc) fn tiny_parse_pressure_due(in_use: usize, in_use_trigger: usiz
 #[cfg(test)]
 pub(in crate::gc) fn force_tiny_parse_pressure_due_for_test() {
     GC_TINY_PARSE_PRESSURE_TEST_FORCE.with(|cell| cell.set(true));
+    // The forced boundary collection is a nursery minor, which the arena
+    // trigger schedules only over a block of young occupancy.
+    crate::arena::fill_one_young_block();
 }
 
 /// The in-use reading the tiny-parse guard compares against in this collector

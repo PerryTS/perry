@@ -1326,7 +1326,12 @@ pub extern "C" fn js_tty_write_stream_remove_all_listeners(
 }
 
 pub fn throw_invalid_fd(fd: f64) -> ! {
-    let message = format!("\"fd\" must be a positive integer: {}", fd as i64);
+    let mut rendered = [0u8; 32];
+    let len = crate::string::concat::format_number_into(fd, &mut rendered);
+    let message = format!(
+        "\"fd\" must be a positive integer: {}",
+        std::str::from_utf8(&rendered[..len]).unwrap_or_default()
+    );
     crate::exception::throw_core(crate::error::CoreError::range_error_with_own_code(
         message.as_bytes(),
         b"ERR_INVALID_FD",

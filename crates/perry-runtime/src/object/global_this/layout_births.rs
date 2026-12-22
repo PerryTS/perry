@@ -61,7 +61,7 @@ pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader>
             crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
                 crate::object::runtime_layouts::MAP_PROTOTYPE::desc(),
                 0,
-            ); realm { Map.prototype, members = { constructor; size = accessor(get = "Map.prototype.size.<get>"); clear; delete; entries; forEach; get; has; keys; set; values; [Symbol.iterator] = ref(Map.prototype.entries); [Symbol.toStringTag] = "Map"; }; } }
+            ); realm { Map.prototype, members = { constructor; size = accessor(get = "Map.prototype.size.<get>"); clear; delete; entries; forEach; get; has; keys; set; values; getOrInsert; getOrInsertComputed; [Symbol.toStringTag] = "Map"; [Symbol.iterator] = ref(Map.prototype.entries); }; } }
         }
     } else if name == "Set" {
         // CHAINIMG P2: born on `runtime_layouts::SET_PROTOTYPE`, as Map.
@@ -70,7 +70,7 @@ pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader>
             crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
                 crate::object::runtime_layouts::SET_PROTOTYPE::desc(),
                 0,
-            ); realm { Set.prototype, members = { constructor; size = accessor(get = "Set.prototype.size.<get>"); union; intersection; difference; symmetricDifference; isSubsetOf; isSupersetOf; isDisjointFrom; add; clear; delete; entries; forEach; has; keys; values = ref(Set.prototype.keys); [Symbol.iterator] = ref(Set.prototype.keys); [Symbol.toStringTag] = "Set"; }; } }
+            ); realm { Set.prototype, members = { constructor; size = accessor(get = "Set.prototype.size.<get>"); union; intersection; difference; symmetricDifference; isSubsetOf; isSupersetOf; isDisjointFrom; add; clear; delete; entries; forEach; has; keys; values = ref(Set.prototype.keys); [Symbol.toStringTag] = "Set"; [Symbol.iterator] = ref(Set.prototype.keys); }; } }
         }
     } else if name == "RegExp" {
         // CHAINIMG: born on `runtime_layouts::REGEXP_PROTOTYPE`; the regex
@@ -80,7 +80,7 @@ pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader>
             crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
                 crate::object::runtime_layouts::REGEXP_PROTOTYPE::desc(),
                 0,
-            ); realm { RegExp.prototype, members = { constructor; flags = accessor(get = "RegExp.prototype.flags.<get>"); source = accessor(get = "RegExp.prototype.source.<get>"); global = accessor(get = "RegExp.prototype.global.<get>"); ignoreCase = accessor(get = "RegExp.prototype.ignoreCase.<get>"); multiline = accessor(get = "RegExp.prototype.multiline.<get>"); dotAll = accessor(get = "RegExp.prototype.dotAll.<get>"); sticky = accessor(get = "RegExp.prototype.sticky.<get>"); unicode = accessor(get = "RegExp.prototype.unicode.<get>"); unicodeSets = accessor(get = "RegExp.prototype.unicodeSets.<get>"); hasIndices = accessor(get = "RegExp.prototype.hasIndices.<get>"); exec; test; compile; toString; [Symbol.match]; [Symbol.search]; [Symbol.matchAll]; [Symbol.split]; [Symbol.replace]; }; } }
+            ); realm { RegExp.prototype, members = { constructor; flags = accessor(get = "RegExp.prototype.flags.<get>"); source = accessor(get = "RegExp.prototype.source.<get>"); global = accessor(get = "RegExp.prototype.global.<get>"); ignoreCase = accessor(get = "RegExp.prototype.ignoreCase.<get>"); multiline = accessor(get = "RegExp.prototype.multiline.<get>"); dotAll = accessor(get = "RegExp.prototype.dotAll.<get>"); sticky = accessor(get = "RegExp.prototype.sticky.<get>"); unicode = accessor(get = "RegExp.prototype.unicode.<get>"); unicodeSets = accessor(get = "RegExp.prototype.unicodeSets.<get>"); hasIndices = accessor(get = "RegExp.prototype.hasIndices.<get>"); exec; test; compile; toString; [Symbol.match]; [Symbol.matchAll]; [Symbol.replace]; [Symbol.search]; [Symbol.split]; }; } }
         }
     } else if name == "TextDecoder" {
         // CHAINIMG: born on `runtime_layouts::TEXT_DECODER_PROTOTYPE`; its population fills its slots (R-DECL-FILL).

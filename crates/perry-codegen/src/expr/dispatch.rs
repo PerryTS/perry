@@ -66,6 +66,10 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // one. Handlers that care receive it as an argument, because they consult
     // it after lowering their operands — by which point the field is gone.
     let value_discarded = std::mem::take(&mut ctx.discard_this_expr);
+    // R-INT-OR-MISS: a write of a local with a pair, a node over one.
+    if let Some(v) = super::int_or_miss::try_lower_expr(ctx, expr)? {
+        return Ok(v);
+    }
     // R-STDOUT-WRITE-UNBORN: `process.stdout.on(e, f);` registers without
     // reading the stream, whose value is the only thing that read births.
     if value_discarded {

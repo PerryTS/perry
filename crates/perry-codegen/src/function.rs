@@ -59,6 +59,23 @@ pub(crate) enum PreinlineAfterNaming {
 /// ([`LlFunction::js_frame`]).
 pub(crate) const JS_FRAME_ATTR: &str = "perry-js-frame";
 
+/// The attribute of a function whose calls in tail position may drop its
+/// frame (`inprocess::tail_calls`): every function of a `--platform bun`
+/// compile, as in JavaScriptCore. Node has no proper tail calls.
+pub(crate) const PROPER_TAIL_CALLS_ATTR: &str = "perry-proper-tail-calls";
+
+static PROPER_TAIL_CALLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set by the driver before module codegen; part of the object-cache key.
+pub fn set_program_proper_tail_calls(on: bool) {
+    PROPER_TAIL_CALLS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_program_proper_tail_calls`].
+pub fn program_proper_tail_calls() -> bool {
+    PROPER_TAIL_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct LlFunction {
     pub name: String,
     pub return_type: LlvmType,
@@ -164,6 +181,10 @@ pub struct LlFunction {
     /// proofs. Let LLVM optimize its counted loops for execution rather than
     /// applying the default application-size policy to the containing body.
     pub has_indexed_owner_region: bool,
+    /// The miss paths of the indexed-owner regions: the block each is entered
+    /// through, and the blocks made while it was lowered
+    /// (`expr::stack_guard`).
+    pub region_miss_paths: Vec<(usize, std::ops::Range<usize>)>,
     /// The private resumption ABI denotes a protocol continuation. Optimize
     /// its dispatch/loops for execution, while honoring explicit minsize.
     pub private_resume_entry: bool,
@@ -417,6 +438,7 @@ impl LlFunction {
             inline_hint: false,
             hot_loop_callee: false,
             has_indexed_owner_region: false,
+            region_miss_paths: Vec::new(),
             private_resume_entry: false,
             alloc_hot: false,
             personality: None,
@@ -1354,6 +1376,8 @@ impl LlFunction {
         let tail_calls = if self.disable_tail_calls || crate::codegen::helpers::debug_frames_kept()
         {
             " \"disable-tail-calls\"=\"true\""
+        } else if program_proper_tail_calls() {
+            " \"perry-proper-tail-calls\""
         } else {
             ""
         };

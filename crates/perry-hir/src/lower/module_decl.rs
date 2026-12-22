@@ -904,9 +904,6 @@ pub(crate) fn lower_module_decl(
                                                             Some("Socket")
                                                         }
                                                         ("dgram", "createSocket") => Some("Socket"),
-                                                        ("https", "createServer") => {
-                                                            Some("HttpsServer")
-                                                        }
                                                         ("tls", "createServer")
                                                         | ("tls", "Server") => Some("Server"),
                                                         ("http2", "createSecureServer") => {
@@ -985,9 +982,6 @@ pub(crate) fn lower_module_decl(
                                         let factory_class: Option<&'static str> = ctx
                                             .lookup_native_module(func_name)
                                             .and_then(|(m, method)| match (m, method) {
-                                                ("https", Some("createServer")) => {
-                                                    Some("HttpsServer")
-                                                }
                                                 ("tls", Some("createServer"))
                                                 | ("tls", Some("Server")) => Some("Server"),
                                                 ("http2", Some("createSecureServer")) => {

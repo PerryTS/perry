@@ -53,43 +53,6 @@ unsafe fn object_from_entries_array_ptr(value: f64) -> *mut ArrayHeader {
     raw as *mut ArrayHeader
 }
 
-unsafe fn object_from_entries_has_iterator(value: f64, raw: i64, gc_type: Option<u8>) -> bool {
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    if jv.is_any_string() {
-        return true;
-    }
-    match gc_type {
-        Some(crate::gc_array_type_pat!())
-        | Some(crate::gc::GC_TYPE_LAZY_ARRAY)
-        | Some(crate::gc::GC_TYPE_MAP)
-        | Some(crate::gc::GC_TYPE_SET) => return true,
-        Some(crate::gc::GC_TYPE_OBJECT) => {
-            let obj = raw as *mut ObjectHeader;
-            #[cfg(feature = "url-engine")]
-            if crate::url_hooks::try_read_as_search_params(obj).is_some() {
-                return true;
-            }
-            if !obj.is_null() && (*obj).class_id == crate::array::ARRAY_ITERATOR_CLASS_ID {
-                return true;
-            }
-        }
-        _ => {}
-    }
-
-    let iter_sym = crate::symbol::well_known_symbol("iterator");
-    if !iter_sym.is_null() {
-        let sym_value =
-            f64::from_bits(crate::value::JSValue::pointer(iter_sym as *const u8).bits());
-        let iter_fn = crate::symbol::js_object_get_symbol_property(value, sym_value);
-        let iter_fn_ptr = crate::value::js_nanbox_get_pointer(iter_fn);
-        if iter_fn_ptr != 0 && crate::closure::is_closure_ptr(iter_fn_ptr as usize) {
-            return true;
-        }
-    }
-
-    crate::array::has_iterator_next(value)
-}
-
 /// The entry source: a runtime-built entries array or the argument itself when
 /// its array iteration is unmodified (walked by index, the length read at every
 /// step), otherwise the iterator from GetIterator, stepped once per entry.
@@ -124,10 +87,6 @@ unsafe fn object_from_entries_source(
     let gc_type = object_from_entries_gc_type(raw);
 
     if !jv.is_any_string() && raw == 0 {
-        throw_from_entries_not_iterable(entries_value);
-    }
-
-    if !object_from_entries_has_iterator(entries_value, raw, gc_type) {
         throw_from_entries_not_iterable(entries_value);
     }
 

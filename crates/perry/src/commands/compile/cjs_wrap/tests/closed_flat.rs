@@ -86,6 +86,14 @@ fn an_ineligible_module_keeps_the_factory_text() {
             "E1 top-level return",
             "const a = 1;\nif (a) return;\nexports.a = a;\n",
         ),
+        (
+            "E1 braced top-level return",
+            "if (process.env.SKIP) { return; }\nmodule.exports = 1;\n",
+        ),
+        (
+            "E1 return in a top-level loop",
+            "for (const k of []) { try { return; } finally {} }\nexports.a = 1;\n",
+        ),
         ("E2 this", "const self = this;\nexports.a = self;\n"),
         ("E2 arguments", "exports.n = arguments.length;\n"),
         ("E2 arrow this", "const f = () => this;\nexports.f = f;\n"),

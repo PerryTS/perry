@@ -256,6 +256,7 @@ pub(crate) fn collect_module_finish(
             &extra_class_fields,
             &extra_anon_classes,
             next_class_id,
+            ctx.inline_functions,
         );
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
