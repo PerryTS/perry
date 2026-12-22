@@ -648,6 +648,10 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if args.emit_intents.is_some() {
         return Err("emit-intents".to_string());
     }
+    // The annotations come from codegen, which a hit skips.
+    if args.emit_types.is_some() {
+        return Err("emit-types".to_string());
+    }
     // Asset modules are generated from directory contents before collection.
     // Keep the build-level cache conservative until its manifest fingerprints
     // those directories; object/link caches still apply within the build.
