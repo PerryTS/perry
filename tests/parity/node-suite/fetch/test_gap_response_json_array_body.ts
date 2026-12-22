@@ -8,5 +8,14 @@ async function main(): Promise<void> {
   console.log("parsed :", JSON.stringify(await Response.json([3, 4]).json()));
   console.log("number :", await Response.json(5).text());
   console.log("null   :", await Response.json(null).text());
+  console.log("string :", await Response.json("a").text(), await Response.json("a longer string").text());
+  console.log("toJSON :", await Response.json({ toJSON: () => [1] }).text());
+  for (const data of [undefined, () => 1, Symbol("s"), { toJSON: () => undefined }, 1n] as any[]) {
+    try {
+      console.log("sent   :", await Response.json(data).text());
+    } catch (error: any) {
+      console.log("thrown :", error.name, error.message);
+    }
+  }
 }
 main();
