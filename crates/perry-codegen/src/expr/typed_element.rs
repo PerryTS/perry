@@ -3261,8 +3261,8 @@ pub(crate) fn try_lower_read_iom(
     if iom_site_kind(ctx, element_offset).is_none() {
         return Ok(None);
     }
-    let integer_index = !pair_key
-        && super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let integer_index =
+        !pair_key && super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = if pair_key {
         (None, false)
     } else {
