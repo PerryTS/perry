@@ -22,6 +22,7 @@ use std::cell::Cell;
 pub(crate) mod hooks;
 mod proto_methods;
 mod statics;
+mod zip;
 pub(crate) use proto_methods::install_prototype_methods;
 pub use proto_methods::{
     dispatch_iterator_helper_method, is_iterator_helper_method,
@@ -34,6 +35,8 @@ pub(crate) use statics::{
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zip_tests;
 
 /// Class id reserved for lazy iterator-helper objects.
 ///
@@ -68,6 +71,8 @@ const OP_FLATMAP: i32 = 5;
 /// An `Iterator.from` wrapper: an Iterator Record with its own prototype.
 const OP_WRAP: i32 = 6;
 const OP_CONCAT: i32 = 7;
+/// `Iterator.zip` / `Iterator.zipKeyed` (fields in [`zip`]).
+const OP_ZIP: i32 = 8;
 
 /// Identity: the iterator itself. Others: the record or helper they step.
 const F_ITERATED: u32 = 0;
@@ -431,6 +436,7 @@ unsafe fn run_op(
             }
             set_field(h(), F_STATE, get_iterator_direct(iter));
         },
+        OP_ZIP => zip::zip_step(h()),
         _ => None,
     }
 }
@@ -477,7 +483,9 @@ pub(crate) unsafe fn helper_return(obj: *mut ObjectHeader) -> f64 {
     if state == GEN_START {
         set_field(h(), F_GEN_STATE, GEN_DONE);
         // concat has opened nothing yet.
-        if op != OP_CONCAT {
+        if op == OP_ZIP {
+            zip::close_open(field(h(), F_ITERATED));
+        } else if op != OP_CONCAT {
             close_normal(field(h(), F_ITERATED));
         }
         return done();
@@ -487,6 +495,10 @@ pub(crate) unsafe fn helper_return(obj: *mut ObjectHeader) -> f64 {
     // only its active inner iterator).
     set_field(h(), F_GEN_STATE, GEN_RUNNING);
     let result = crate::exception::catch_thrown(|| {
+        if op == OP_ZIP {
+            zip::close_open(field(h(), F_ITERATED));
+            return;
+        }
         let inner = field(h(), F_STATE);
         if op == OP_CONCAT {
             if is_object(inner) {

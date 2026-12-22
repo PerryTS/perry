@@ -1,0 +1,158 @@
+use super::zip::{zip_keyed_thunk, zip_thunk};
+use crate::closure::JsThis;
+use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, TAG_NULL};
+
+fn init() {
+    crate::gc::js_gc_init();
+    crate::object::static_shapes::js_shape_run_static_seed();
+}
+
+fn undefined() -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+unsafe fn array_of(values: &[f64]) -> f64 {
+    let mut a = crate::array::js_array_alloc(values.len().max(1) as u32);
+    for v in values {
+        a = crate::array::js_array_push_f64(a, *v);
+    }
+    js_nanbox_pointer(a as i64)
+}
+
+unsafe fn string(text: &str) -> f64 {
+    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+        text.as_ptr(),
+        text.len() as u32,
+    ) as i64)
+}
+
+/// `{ [key]: value, ... }` with a null prototype.
+unsafe fn object(entries: &[(&str, f64)]) -> f64 {
+    let obj = crate::object::js_object_create(f64::from_bits(TAG_NULL));
+    for (key, value) in entries {
+        crate::proxy::js_reflect_set(obj, string(key), *value, obj);
+    }
+    obj
+}
+
+unsafe fn zip(iterables: f64, options: f64) -> f64 {
+    zip_thunk(
+        std::ptr::null(),
+        JsThis::from_f64(undefined()),
+        iterables,
+        options,
+    )
+}
+
+unsafe fn next(iter: f64) -> Option<f64> {
+    super::helper_step(iter)
+}
+
+unsafe fn numbers(value: f64) -> Vec<f64> {
+    let arr = js_nanbox_get_pointer(value) as *const crate::array::ArrayHeader;
+    (0..crate::array::js_array_length(arr))
+        .map(|i| crate::array::js_array_get_f64(arr, i))
+        .map(|v| {
+            if JSValue::from_bits(v.to_bits()).is_undefined() {
+                -1.0
+            } else {
+                v
+            }
+        })
+        .collect()
+}
+
+unsafe fn error_name(caught: f64) -> String {
+    let name = super::get(caught, b"name");
+    crate::string::with_string_value_bytes(name, |b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default()
+}
+
+#[test]
+fn zip_shortest_stops_at_the_shortest_iterable() {
+    init();
+    unsafe {
+        let it = zip(
+            array_of(&[array_of(&[1.0, 2.0, 3.0]), array_of(&[10.0, 20.0])]),
+            undefined(),
+        );
+        assert_eq!(numbers(next(it).unwrap()), vec![1.0, 10.0]);
+        assert_eq!(numbers(next(it).unwrap()), vec![2.0, 20.0]);
+        assert!(next(it).is_none());
+        assert!(next(it).is_none());
+    }
+}
+
+#[test]
+fn zip_longest_pads_exhausted_iterables() {
+    init();
+    unsafe {
+        let options = object(&[("mode", string("longest")), ("padding", array_of(&[7.0]))]);
+        let it = zip(
+            array_of(&[array_of(&[1.0]), array_of(&[10.0, 20.0])]),
+            options,
+        );
+        assert_eq!(numbers(next(it).unwrap()), vec![1.0, 10.0]);
+        // The padding iterator ran out after one value: the second slot pads undefined.
+        assert_eq!(numbers(next(it).unwrap()), vec![7.0, 20.0]);
+        assert!(next(it).is_none());
+    }
+}
+
+#[test]
+fn zip_strict_rejects_unequal_lengths() {
+    init();
+    unsafe {
+        let options = object(&[("mode", string("strict"))]);
+        let it = zip(
+            array_of(&[array_of(&[1.0, 2.0]), array_of(&[10.0])]),
+            options,
+        );
+        assert_eq!(numbers(next(it).unwrap()), vec![1.0, 10.0]);
+        let caught = crate::exception::catch_js_throw(|| next(it)).unwrap_err();
+        assert_eq!(error_name(caught), "TypeError");
+        assert!(next(it).is_none(), "a thrown step leaves the zip done");
+    }
+}
+
+#[test]
+fn zip_rejects_bad_options_and_primitive_iterables() {
+    init();
+    unsafe {
+        for options in [
+            f64::from_bits(TAG_NULL),
+            string("x"),
+            object(&[("mode", string("all"))]),
+        ] {
+            let caught =
+                crate::exception::catch_js_throw(|| zip(array_of(&[]), options)).unwrap_err();
+            assert_eq!(error_name(caught), "TypeError");
+        }
+        let caught =
+            crate::exception::catch_js_throw(|| zip(array_of(&[string("ab")]), undefined()))
+                .unwrap_err();
+        assert_eq!(error_name(caught), "TypeError", "strings are not flattened");
+    }
+}
+
+#[test]
+fn zip_keyed_builds_null_prototype_records() {
+    init();
+    unsafe {
+        let iterables = object(&[("a", array_of(&[1.0, 2.0])), ("b", array_of(&[10.0]))]);
+        let it = zip_keyed_thunk(
+            std::ptr::null(),
+            JsThis::from_f64(undefined()),
+            iterables,
+            undefined(),
+        );
+        let record = next(it).unwrap();
+        assert!(JSValue::from_bits(
+            crate::object::object_ops::get_prototype_of_resolved(record).to_bits()
+        )
+        .is_null());
+        assert_eq!(super::get(record, b"a"), 1.0);
+        assert_eq!(super::get(record, b"b"), 10.0);
+        assert!(next(it).is_none());
+    }
+}

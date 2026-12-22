@@ -133,7 +133,7 @@ pub(crate) fn try_bare_regexp_call(
 }
 
 /// #2874: `Iterator.from(x)` (the runtime's `js_iterator_from`, the same entry
-/// as the `Iterator.from` function object) and `Iterator.concat(...)`. Only
+/// as the `Iterator.from` function object) and the other `Iterator` statics. Only
 /// fires when `Iterator` is the global (not a local/func/import).
 pub(crate) fn try_iterator_from(
     ctx: &mut LoweringContext,
@@ -157,7 +157,7 @@ pub(crate) fn try_iterator_from(
         return Ok(None);
     };
     let prop_name = prop.sym.as_ref();
-    if prop_name != "from" && prop_name != "concat" {
+    if !matches!(prop_name, "from" | "concat" | "zip" | "zipKeyed") {
         return Ok(None);
     }
     let mut obj = member.obj.as_ref();
@@ -173,9 +173,9 @@ pub(crate) fn try_iterator_from(
     {
         return Ok(None);
     }
-    if prop_name == "concat" {
+    if prop_name != "from" {
         // A builtin static's receiver collapses to `GlobalGet(0)` in callee
-        // position; call the real `Iterator.concat` function instead.
+        // position; call the real `Iterator` static function instead.
         let args = call
             .args
             .iter()
@@ -190,7 +190,7 @@ pub(crate) fn try_iterator_from(
         return Ok(Some(Expr::Call {
             callee: Box::new(Expr::PropertyGet {
                 object: Box::new(iterator),
-                property: "concat".to_string(),
+                property: prop_name.to_string(),
                 byte_offset: crate::lower::call_token(call),
                 byte_end: 0,
             }),
