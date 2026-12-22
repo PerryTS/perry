@@ -156,3 +156,23 @@ fn zip_keyed_builds_null_prototype_records() {
         assert!(next(it).is_none());
     }
 }
+
+/// A result key is defined, not assigned: `__proto__` is a plain property.
+#[test]
+fn zip_keyed_defines_a_proto_key() {
+    init();
+    unsafe {
+        let iterables = crate::object::js_object_create(f64::from_bits(TAG_NULL));
+        crate::proxy::create_data_property(iterables, string("__proto__"), array_of(&[1.0]));
+        let it = zip_keyed_thunk(
+            std::ptr::null(),
+            JsThis::from_f64(undefined()),
+            iterables,
+            undefined(),
+        );
+        let record = next(it).unwrap();
+        let keys = js_nanbox_get_pointer(crate::proxy::js_reflect_own_keys(record));
+        assert_eq!(crate::array::js_array_length(keys as *const _), 1);
+        assert_eq!(super::get(record, b"__proto__"), 1.0);
+    }
+}

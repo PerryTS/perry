@@ -301,7 +301,7 @@ unsafe fn finish(results: f64, keys: f64) -> f64 {
     for i in 0..len {
         let key = crate::array::js_array_get_f64(array(keys.get_nanbox_f64()), i);
         let value = crate::array::js_array_get_f64(array(results.get_nanbox_f64()), i);
-        crate::proxy::js_reflect_set(obj.get_nanbox_f64(), key, value, obj.get_nanbox_f64());
+        crate::proxy::create_data_property(obj.get_nanbox_f64(), key, value);
     }
     obj.get_nanbox_f64()
 }
