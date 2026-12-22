@@ -1,0 +1,1 @@
+wpfacts: `new ArrayBuffer(x)` and `new SharedArrayBuffer(x)` called through a value read `x` by ToIndex only and share no bytes with it (R-ABUF-LEN); the new buffer is no longer marked as a typed array over a shared buffer.

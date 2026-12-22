@@ -413,8 +413,20 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 let fa = m.field_any(o);
                 m.add_prim(fa, prim::NUM | prim::BIGINT);
             }
+            // Rule R-ABUF-LEN (ECMA-262 25.1.4.1 step 2, 25.2.3.1 step 2):
+            // `new ArrayBuffer(x)` and `new SharedArrayBuffer(x)` read `x`
+            // by ToIndex alone (modelled above) and allocate a fresh data
+            // block (25.1.3.1 AllocateArrayBuffer, 25.2.2.1): the new
+            // buffer shares no bytes with `x`, whatever `x` is. Only the
+            // constructor of a view keeps its argument's bytes (23.2.5.1.3,
+            // 25.3.2.1). `PERRY_FACTS_ABUF_LEN=0`: the buffer constructors
+            // share again. `PERRY_FACTS_SABOTAGE=abufview`: no view shares.
             let c = m.calls[call as usize].clone();
-            if let Some(&src) = c.arg(0) {
+            let shares = match buffer {
+                true => m.abuf_len_off,
+                false => !m.abuf_view_sabotage,
+            };
+            if let (Some(&src), true) = (c.arg(0), shares) {
                 m.cons(src, Cons::ShareBuffer { ta: o });
             }
             if buffer && c.arg(1).is_some() {
