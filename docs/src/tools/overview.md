@@ -4,8 +4,8 @@
 typed parameters: App Intents on Apple platforms and MCP on every platform.
 The manifests, the runtime dispatch table, the `--mcp-server` mode and the
 Swift App Intents are implemented, and a macOS or iOS app built from the
-program carries its intents. No tool maps to an Apple Intelligence schema yet
-([#3888](https://github.com/PerryTS/perry/issues/3888)).
+program carries its intents. A tool can opt into an
+[Apple Intelligence schema](#assistant-schemas).
 
 ```typescript,no-test
 import { tool, param } from "perry/tools";
@@ -238,6 +238,38 @@ perry compile app.ts --output-type staticlib -o libapp.a \
   app's name in each phrase and accepts only entity or enum parameters there,
   so a phrase is kept only when its one interpolation is
   `\(.applicationName)`. More than ten tools with phrases fail the build.
-- `category` and `domain` are not used. Apple Intelligence schemas
-  (`@AppIntent(schema:)`) require schema-specific entity types that a tool's
-  parameters do not provide.
+- `category` and `domain` are not used.
+
+### Assistant schemas
+
+`apple.schema` declares that a tool does what one of Apple's assistant schemas
+describes, so Siri and Apple Intelligence can route a matching request to it.
+Its intent is emitted as `@AppIntent(schema: ...)`:
+
+```typescript,no-test
+class Notes {
+  @tool({ title: "Find Notes", apple: { schema: "system.search" } })
+  static find(@param({ title: "Query" }) query: string): void {
+    showResults(query);
+  }
+}
+```
+
+| Schema | Parameters |
+| --- | --- |
+| `system.search` | exactly one, a required `string` of any name: the search term |
+| `camera.switchDevice` | none required |
+| `camera.stopCapture` | none required |
+| `journal.createAudioEntry` | none required |
+
+- Any other schema, or parameters that do not fit the table, fails the build on
+  every target. Apple's other schemas require entity and enum types that a
+  tool's parameters cannot express.
+- The intent exists from iOS 18, macOS 15 and visionOS 2; older systems do not
+  list the tool, and watchOS and tvOS have no schemas. The program's other
+  intents keep their own minimum versions. Compiling the Swift source needs
+  Xcode 26 or later, whose SDKs have that macro.
+- A tool with a schema cannot have `phrases`, because App Shortcuts are
+  declared for the older systems too. Set `apple: { phrases: [] }` to keep
+  top-level `phrases` for the manifest only.
+- `system.search` opens the app before it runs the tool.

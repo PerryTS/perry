@@ -172,3 +172,35 @@ fn a_nullable_result_is_an_optional_value() {
         "{swift}"
     );
 }
+
+#[test]
+fn a_schema_replaces_the_app_intent_conformance() {
+    let search = tool(
+        "Notes",
+        "find",
+        json!({ "title": "Find", "apple": { "schema": "system.search" } }),
+        vec![param("query", "string", true, json!({ "title": "Query" }))],
+        "void",
+    );
+    let swift = emit_app_intents([&search]).unwrap();
+    for expected in [
+        "@AppIntent(schema: .system.search)\nstruct NotesFindIntent {",
+        "@Parameter(title: \"Query\")\n    var `criteria`: StringSearchCriteria\n",
+        "args[\"query\"] = self.`criteria`.term",
+    ] {
+        assert!(swift.contains(expected), "missing {expected:?} in\n{swift}");
+    }
+    let flip = tool(
+        "Camera",
+        "flip",
+        json!({ "apple": { "schema": "camera.switchDevice" } }),
+        vec![param("id", "string", false, json!({}))],
+        "void",
+    );
+    let swift = emit_app_intents([&flip]).unwrap();
+    assert!(
+        swift.contains("@AppIntent(schema: .camera.switchDevice)\nstruct CameraFlipIntent {"),
+        "{swift}"
+    );
+    assert!(swift.contains("var `id`: String?"), "{swift}");
+}

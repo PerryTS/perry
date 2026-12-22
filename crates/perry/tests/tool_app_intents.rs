@@ -31,6 +31,11 @@ class GitTools {
     return args === "none" ? null : args;
   }
 
+  @tool({ title: "Find", apple: { schema: "system.search" } })
+  static find(@param({ title: "Query" }) query: string): string {
+    return `found ${query}`;
+  }
+
   @tool({ title: "Fail" })
   static fail(): void {
     throw new Error("boom");
@@ -39,6 +44,7 @@ class GitTools {
 "#;
 
 const HOST: &str = r#"
+import AppIntents
 @_silgen_name("perry_module_init") func perry_module_init()
 perry_module_init()
 
@@ -58,6 +64,12 @@ echo.args = "hi"
 print((try await echo.perform().value ?? nil) ?? "null")
 echo.args = "none"
 print((try await echo.perform().value ?? nil) ?? "null")
+
+if #available(macOS 15.0, *) {
+    var find = GitToolsFindIntent()
+    find.criteria = StringSearchCriteria(term: "bug")
+    print(try await find.perform().value ?? "nil")
+}
 
 do {
     _ = try await GitToolsFailIntent().perform()
@@ -131,6 +143,6 @@ fn generated_intents_perform_the_tools_of_a_linked_program() {
         .arg(&host));
     assert_eq!(
         run(&mut Command::new(&host)),
-        "git status in .\ngit status in /repo\n5.5\nhi\nnull\nerror: Error: boom\n"
+        "git status in .\ngit status in /repo\n5.5\nhi\nnull\nfound bug\nerror: Error: boom\n"
     );
 }
