@@ -428,6 +428,28 @@ fn format_function_show_hidden(
     inspect_finish_circular(addr, body)
 }
 
+/// Node's own `[util.inspect.custom]` on AbortController and AbortSignal: the
+/// signal's state alone, never its symbol-keyed internal slots. A subclass
+/// instance carries another class id and keeps the ordinary layout.
+unsafe fn format_abort_object(obj_ptr: *mut crate::object::ObjectHeader) -> Option<String> {
+    let signal = match (*obj_ptr).class_id {
+        crate::native_class_ids::ABORT_SIGNAL => obj_ptr,
+        crate::native_class_ids::ABORT_CONTROLLER => {
+            crate::event_target_hook_slots::js_abort_controller_signal(obj_ptr)
+        }
+        _ => return None,
+    };
+    let signal = format!(
+        "AbortSignal {{ aborted: {} }}",
+        !signal.is_null() && crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0
+    );
+    Some(if (*obj_ptr).class_id == crate::native_class_ids::ABORT_CONTROLLER {
+        format!("AbortController {{ signal: {signal} }}")
+    } else {
+        signal
+    })
+}
+
 /// Node's `util.inspect` of a class constructor: `[class A extends B]`, then
 /// its enumerable own properties (static fields, runtime-added keys) as
 /// `{ k: v }` — the same decoration a plain function gets. Values are read as
@@ -1313,6 +1335,9 @@ unsafe fn format_object_as_json(
     // Node's own `[util.inspect.custom]` on URLSearchParams and its iterator;
     // a user-defined hook above still wins.
     if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
+        return body;
+    }
+    if let Some(body) = format_abort_object(obj_ptr as *mut crate::object::ObjectHeader) {
         return body;
     }
 
