@@ -410,14 +410,12 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // data, key, sig[, cb])` reached through a CommonJS `require('crypto')`
         // receiver or as a detached value. Without these arms both fell to
         // `_ => undefined` while the static-receiver lowering worked.
-        "sign" if args_len >= 4 => js_crypto_sign_async(str_ptr(0), bytes_ptr(1), arg(2), arg(3)),
-        "sign" => {
-            pointer_value(js_crypto_sign_rsa_sha256(str_ptr(0), bytes_ptr(1), arg(2)) as *mut u8)
-        }
+        "sign" if args_len >= 4 => js_crypto_sign_async(arg(0), bytes_ptr(1), arg(2), arg(3)),
+        "sign" => pointer_value(js_crypto_sign_rsa_sha256(arg(0), bytes_ptr(1), arg(2)) as *mut u8),
         "verify" if args_len >= 5 => {
-            js_crypto_verify_async(str_ptr(0), bytes_ptr(1), arg(2), bytes_ptr(3), arg(4))
+            js_crypto_verify_async(arg(0), bytes_ptr(1), arg(2), bytes_ptr(3), arg(4))
         }
-        "verify" => js_crypto_verify_rsa_sha256(str_ptr(0), bytes_ptr(1), arg(2), bytes_ptr(3)),
+        "verify" => js_crypto_verify_rsa_sha256(arg(0), bytes_ptr(1), arg(2), bytes_ptr(3)),
         "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
         "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
