@@ -411,6 +411,27 @@ pub fn collect_hoisted_vars(stmts: &[Stmt]) -> Vec<(LocalId, String, Type)> {
     vars
 }
 
+/// The locals of a builder closure in a loop header. Linearization replays the
+/// builder when it moves the header into the loop body, so its declarations
+/// (numbered with the source body, below `first_transform_id`) are in `states`
+/// while `collect_hoisted_vars` of the source body cannot see them.
+pub(crate) fn replayed_header_locals(
+    source: &[Stmt],
+    states: &[State],
+    first_transform_id: LocalId,
+) -> std::collections::BTreeSet<LocalId> {
+    let mut ids: std::collections::BTreeSet<LocalId> = states
+        .iter()
+        .flat_map(|state| collect_hoisted_vars(&state.body))
+        .map(|(id, ..)| id)
+        .filter(|id| *id < first_transform_id)
+        .collect();
+    for (id, ..) in collect_hoisted_vars(source) {
+        ids.remove(&id);
+    }
+    ids
+}
+
 /// What a hoisted binding's own declaration says about the binding, read
 /// from the source body before the state split: `immutable` holds the
 /// `const` declarations (`Stmt::Let { mutable: false }`), `tdz` the lexical

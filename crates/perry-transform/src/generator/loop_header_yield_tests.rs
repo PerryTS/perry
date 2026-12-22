@@ -342,3 +342,61 @@ fn async_generator_yield_star_pulls_are_await_states() {
         "no delegated pull may remain an inline await"
     );
 }
+
+/// A builder closure in a loop condition is replayed by the linearizer, after
+/// the locals of the source body are collected. Its seed is written before the
+/// yield and read after it, so it needs storage that outlives the resume step.
+#[test]
+fn header_builder_locals_outlive_the_yield() {
+    let seed = 5;
+    let builder = Expr::Closure {
+        type_params: Vec::new(),
+        byte_offset: 0,
+        func_id: 9,
+        params: vec![Param {
+            byte_offset: 0,
+            id: seed,
+            name: "seed".to_string(),
+            ty: Type::Any,
+            default: None,
+            decorators: Vec::new(),
+            is_rest: false,
+            arguments_object: None,
+        }],
+        return_type: Type::Any,
+        body: vec![
+            Stmt::Expr(yield_num(1.0)),
+            Stmt::Return(Some(Expr::LocalGet(seed)), 0),
+        ],
+        captures: Vec::new(),
+        mutable_captures: Vec::new(),
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: true,
+        is_async: false,
+        is_generator: false,
+        is_strict: false,
+    };
+    let out = transformed(
+        vec![Stmt::While {
+            condition: Expr::Call {
+                callee: Box::new(builder),
+                args: vec![Expr::GlobalGet(0)],
+                type_args: Vec::new(),
+                byte_offset: 0,
+                byte_end: 0,
+                callee_text: None,
+            },
+            body: vec![],
+        }],
+        false,
+    );
+    assert_eq!(residual_yields(&out), 0, "{out:?}");
+    assert!(
+        out.iter()
+            .any(|s| matches!(s, Stmt::Let { id, .. } if *id == seed)),
+        "the generator frame must hold the seed: {out:?}"
+    );
+}
