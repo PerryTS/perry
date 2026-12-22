@@ -2069,6 +2069,7 @@ mod ledg2;
 mod ledg3;
 mod lit_fact;
 mod local_versions;
+mod mixed_builtin_receiver;
 mod mixed_key_read;
 mod multi_run;
 mod namespace_any_read;
