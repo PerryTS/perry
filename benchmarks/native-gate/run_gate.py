@@ -46,22 +46,22 @@ MIN_TS_INSTRUCTIONS = 200_000_000
 SEED = "12345"
 # The C side repeats this many times more iterations for kernels it finishes in
 # well under a millisecond; otherwise process start-up noise swamps the time.
-C_SCALE = {"k1_private": 2, "k1_shared": 2,
-           "k5_row_field": 2, "k6_crc32c_page": 5}
+C_SCALE = {"k1_private": 2, "k1_shared": 2, "k6_crc32c_page": 5}
 
 # name, iteration count n1 (the run uses n1 and 2*n1), and whether a
 # TypeScript version exists. K8 needs n <= 2^20 and a multiple of 8. Perry's
 # start-up instruction count varies by about 20 million from run to run, so each
 # TypeScript count gives a difference of at least about 400 million instructions.
-# A kernel that got faster needs more iterations: K2 and K3 ran 30 million and
-# 0.6 million instructions at their old counts, less than that noise.
+# A kernel that got faster needs more iterations: K2, K3 and K5 ran 30 million,
+# 0.6 million and 150 million instructions at their old counts, too close to that
+# noise.
 KERNELS = [
     ("k1_private", 2000000, True),
     ("k1_shared", 2000000, True),
     ("k2_seq_u32", 300000000, True),
     ("k3_fnv64", 100000000, True),
     ("k4_atomic_load", 100000000, True),
-    ("k5_row_field", 20000000, True),
+    ("k5_row_field", 100000000, True),
     ("k6_crc32c_page", 4000, True),
     ("k7_filter_sum", 400000, True),
     ("k8_log_append", 200000, False),

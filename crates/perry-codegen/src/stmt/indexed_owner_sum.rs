@@ -96,6 +96,11 @@ impl Walk<'_> {
     /// The form of `e`; `None` for a value that may not be an integer or
     /// whose range is not known.
     fn term<'a>(&self, e: &'a Expr) -> Option<Term<'a>> {
+        if let Some(a) = self.p.view_read(e) {
+            // The integer kinds have the codes of the typed-array kinds.
+            let (lo, hi) = element_range(a.kind as u8)?;
+            return Some(Term::Within(lo, hi));
+        }
         Some(match e {
             Expr::Integer(n) => Term::Within(*n as f64, *n as f64),
             Expr::Number(n) if n.fract() == 0.0 => Term::Within(*n, *n),
@@ -134,7 +139,8 @@ impl Walk<'_> {
                 BinaryOp::Mul => Term::Mul(left, right),
                 BinaryOp::Div | BinaryOp::Mod | BinaryOp::Pow => return None,
             },
-            Expr::Unary {
+            Expr::MathImul(..)
+            | Expr::Unary {
                 op: UnaryOp::BitNot,
                 ..
             } => INT32,

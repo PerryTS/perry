@@ -35,10 +35,21 @@ fn array_method_gets_length_and_indices_through_the_trap() {
     for (m, a) in READERS.iter().chain(&WALKERS) {
         let op = call(m, a);
         cases.push((*m, site("[1, 2]", &get_if("k === \"length\""), &op, false)));
-        cases.push((*m, site("[1, 2]", &get_if("typeof k === \"string\" && k !== \"length\" && k !== \"constructor\""), &op, false)));
+        cases.push((
+            *m,
+            site(
+                "[1, 2]",
+                &get_if("typeof k === \"string\" && k !== \"length\" && k !== \"constructor\""),
+                &op,
+                false,
+            ),
+        ));
         cases.push((*m, site("[1, 2]", &get_if("k === \"join\""), &op, true)));
         cases.push((*m, site("[1, 2]", &get_if("k === \"toString\""), &op, true)));
-        cases.push((*m, site("[1, 2]", &get_if("typeof k === \"symbol\""), &op, true)));
+        cases.push((
+            *m,
+            site("[1, 2]", &get_if("typeof k === \"symbol\""), &op, true),
+        ));
     }
     all(cases);
 }
@@ -111,14 +122,35 @@ fn array_push_sets_and_array_to_string_invokes_join() {
     let to_string = "console.log(Array.prototype.toString.call(px));";
     let join_this = "get(t: any, k: any) { return function (this: any) { external(this.q === 1 ? payload : 0); return \"\"; }; }";
     all(vec![
-        ("push: index", site("[1, 2]", &set_if("k !== \"length\""), push, false)),
-        ("push: length", site("[1, 2]", &set_if("k === \"length\""), push, false)),
-        ("push: no symbol", site("[1, 2]", &set_if("typeof k === \"symbol\""), push, true)),
-        ("push: get length", site("[1, 2]", &get_if("k === \"length\""), push, false)),
-        ("push: no index get", site("[1, 2]", &get_if("k !== \"length\""), push, true)),
+        (
+            "push: index",
+            site("[1, 2]", &set_if("k !== \"length\""), push, false),
+        ),
+        (
+            "push: length",
+            site("[1, 2]", &set_if("k === \"length\""), push, false),
+        ),
+        (
+            "push: no symbol",
+            site("[1, 2]", &set_if("typeof k === \"symbol\""), push, true),
+        ),
+        (
+            "push: get length",
+            site("[1, 2]", &get_if("k === \"length\""), push, false),
+        ),
+        (
+            "push: no index get",
+            site("[1, 2]", &get_if("k !== \"length\""), push, true),
+        ),
         ("push: no has", site("[1, 2]", HAS_OUT, push, true)),
-        ("toString: join", site("[1, 2]", &get_if("k === \"join\""), to_string, false)),
-        ("toString: this", site("[1, 2]", join_this, to_string, false)),
+        (
+            "toString: join",
+            site("[1, 2]", &get_if("k === \"join\""), to_string, false),
+        ),
+        (
+            "toString: this",
+            site("[1, 2]", join_this, to_string, false),
+        ),
     ]);
 }
 
@@ -133,7 +165,10 @@ fn array_method_as_a_value_runs_on_the_proxy() {
     };
     all(vec![
         ("join", site("[1, 2]", &h("k === \"join\""), op, true)),
-        ("symbol", site("[1, 2]", &h("typeof k === \"symbol\""), op, true)),
+        (
+            "symbol",
+            site("[1, 2]", &h("typeof k === \"symbol\""), op, true),
+        ),
         ("length", site("[1, 2]", &h("k === \"length\""), op, false)),
     ]);
 }
@@ -149,7 +184,10 @@ fn array_method_on_a_proxy_sabotage() {
     let mut cases = Vec::new();
     for (m, a) in &READERS {
         let op = call(m, a);
-        cases.push((*m, site_with("[1, 2]", &get_if("k === \"join\""), &op, false, cfg())));
+        cases.push((
+            *m,
+            site_with("[1, 2]", &get_if("k === \"join\""), &op, false, cfg()),
+        ));
         cases.push((*m, site_with("[1, 2]", SET_OUT, &op, false, cfg())));
     }
     all(cases);
