@@ -7,7 +7,9 @@
 //! annotation of its own; anything else is left exactly as written, because a
 //! missing annotation costs nothing and a wrong one breaks a downstream `tsc`.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 use super::{source_snapshot, Analysis, Entry, Outcome, Position};
 
@@ -22,21 +24,154 @@ pub struct AnnotatedModule {
 
 /// The TypeScript type a selected representation proves, or `None` when the
 /// representation says nothing a TypeScript type can carry soundly.
-fn ts_type(e: &Entry) -> Option<&'static str> {
+fn ts_type(e: &Entry) -> Option<Cow<'_, str>> {
     match (e.analysis, e.rep.as_str()) {
-        (Analysis::CanonicalSlot, "I32" | "U32" | "I64") => Some("number"),
-        (Analysis::CanonicalSlot, "Str") => Some("string"),
+        (Analysis::CanonicalSlot, "I32" | "U32" | "I64") => Some("number".into()),
+        (Analysis::CanonicalSlot, "Str") => Some("string".into()),
         // Proves only that every observation coerces with ToInt32: the binding
         // may hold `undefined`. Mapping it to `None` also vetoes the canonical
         // I32 selection the same fact licenses for that binding.
         (Analysis::IntValuedTa, _) => None,
-        (Analysis::PtrNumArray, _) => Some("number[]"),
-        // shortcut: `Ptr<Shape>` entries carry the class only as prose in
-        // `detail`, and element-shape loop selections are guarded clones;
-        // emitting class and record-shape interfaces needs the shape's field
-        // set on the entry itself.
+        (Analysis::PtrNumArray, _) => Some("number[]".into()),
+        // Element-shape loop selections are guarded clones and carry no `ts`.
+        (Analysis::PtrShape, _) => e.ts.as_deref().map(Cow::Borrowed),
         _ => None,
     }
+}
+
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+}
+
+/// The TypeScript type a `Ptr<Shape>` proof of `class` names: the class itself
+/// for a non-generic named class, or the object type of a closed record
+/// literal (`{ x: number; label: any }`, `number` only for fields whose every
+/// store is proven numeric). `None` for a `{}` builder seed or a family that
+/// adds a key after birth, whose declared fields are not the object's keys.
+pub(crate) fn shape_ts_type(
+    class: &perry_hir::Class,
+    numeric_fields: &HashSet<String>,
+    family_adds_key: bool,
+) -> Option<String> {
+    if family_adds_key {
+        return None;
+    }
+    if !class.name.starts_with("__AnonShape_") {
+        return (class.type_params.is_empty() && is_identifier(&class.name))
+            .then(|| class.name.clone());
+    }
+    if class.fields.is_empty() {
+        return None;
+    }
+    let mut out = String::from("{ ");
+    for field in &class.fields {
+        if field.key_expr.is_some()
+            || field.is_private
+            || field.origin != perry_hir::ClassFieldOrigin::Definition
+        {
+            return None;
+        }
+        // A quoted key stays free of `;` so the field count reads back off
+        // the type (`record_fields`).
+        let plain = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '-' | ' ' | '.');
+        let key = if is_identifier(&field.name) {
+            field.name.clone()
+        } else if field.name.chars().all(plain) {
+            format!("\"{}\"", field.name)
+        } else {
+            return None;
+        };
+        let ty = if numeric_fields.contains(&field.name) {
+            "number"
+        } else {
+            "any"
+        };
+        let _ = write!(out, "{key}: {ty}; ");
+    }
+    out.push('}');
+    Some(out)
+}
+
+/// Number of fields in a record type `shape_ts_type` built.
+fn record_fields(ty: &str) -> usize {
+    ty.matches("; ").count()
+}
+
+/// Number of top-level entries of the object literal that initializes the
+/// declaration whose identifier ends at `at` (`= { a: 1, b }` is 2). `None`
+/// when the initializer is not a literal, holds a spread, or the scan meets a
+/// template literal, a `/` or a `<`. HIR folds `const o = {}; o.k = 1` into
+/// one literal before lowering, so a shape's fields are the source literal's
+/// own keys only when the two counts agree.
+fn literal_entries(source: &str, at: usize) -> Option<usize> {
+    let rest = source
+        .get(at..)?
+        .trim_start()
+        .strip_prefix('=')?
+        .trim_start();
+    let open = source.len() - rest.len();
+    if !rest.starts_with('{') {
+        return None;
+    }
+    let (mut depth, mut entries, mut pending) = (0usize, 0usize, false);
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+    let bytes = source.as_bytes();
+    for (i, &b) in bytes[open..].iter().enumerate() {
+        if let Some(q) = quote {
+            match b {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                _ if b == q => quote = None,
+                _ => {}
+            }
+            continue;
+        }
+        if depth == 1 && !b.is_ascii_whitespace() && !matches!(b, b',' | b'}') {
+            pending = true;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b),
+            b'`' | b'/' | b'<' => return None,
+            b'.' if depth == 1 && bytes[open + i..].starts_with(b"...") => return None,
+            b'(' | b'[' | b'{' => depth += 1,
+            b',' if depth == 1 => {
+                entries += usize::from(pending);
+                pending = false;
+            }
+            b')' | b']' | b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(entries + usize::from(pending));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `name` is declared once in `source`, by a `class` statement at the start
+/// of a line (optionally `export`ed), so it is in scope module-wide. An
+/// imported, nested or repeated class name fails and is not emitted.
+fn class_in_module_scope(source: &str, name: &str) -> bool {
+    let declared = |line: &str| {
+        let rest = line.strip_prefix("export ").unwrap_or(line);
+        let rest = rest.strip_prefix("default ").unwrap_or(rest);
+        rest.strip_prefix("class ")
+            .and_then(|r| r.trim_start().strip_prefix(name))
+            .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$'))
+    };
+    let pattern = format!("class {name}");
+    let mentions = source.match_indices(&pattern).filter(|(i, _)| {
+        !source[i + pattern.len()..]
+            .starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
+    });
+    mentions.count() == 1 && source.lines().any(declared)
 }
 
 /// The TypeScript types a typed function's whole-program signature proves:
@@ -104,7 +239,7 @@ pub fn annotate_sources(entries: &[Entry]) -> Vec<AnnotatedModule> {
 }
 
 fn annotate_module(module: &str, source: &str, entries: &[&Entry]) -> Option<AnnotatedModule> {
-    let mut types: HashMap<u32, (u32, &str, Option<&'static str>)> = HashMap::new();
+    let mut types: HashMap<u32, (u32, &str, Option<Cow<'_, str>>)> = HashMap::new();
     for e in entries {
         if e.outcome != Outcome::Selected
             || e.position != Position::Local
@@ -116,17 +251,26 @@ fn annotate_module(module: &str, source: &str, entries: &[&Entry]) -> Option<Ann
         let (Some(id), Some(offset)) = (e.local_id, e.byte_offset) else {
             continue;
         };
-        let ty = ts_type(e);
-        let slot = types.entry(id).or_insert((offset, e.name.as_str(), ty));
+        let ty = ts_type(e).filter(|ty| {
+            e.analysis != Analysis::PtrShape
+                || ty.starts_with('{')
+                || class_in_module_scope(source, ty)
+        });
+        let slot = types
+            .entry(id)
+            .or_insert((offset, e.name.as_str(), ty.clone()));
         // Two analyses disagreeing, or one saying nothing a type can carry,
         // means no single type is proven.
         if slot.2 != ty {
             slot.2 = None;
         }
     }
-    let mut inserts: Vec<(usize, &'static str)> = types
-        .values()
-        .filter_map(|&(offset, name, ty)| Some((annotation_point(source, offset, name)?, ty?)))
+    let mut inserts: Vec<(usize, Cow<'_, str>)> = types
+        .into_values()
+        .filter_map(|(offset, name, ty)| Some((annotation_point(source, offset, name)?, ty?)))
+        .filter(|(at, ty)| {
+            !ty.starts_with('{') || literal_entries(source, *at) == Some(record_fields(ty))
+        })
         .collect();
     let signatures = entries
         .iter()
@@ -135,12 +279,12 @@ fn annotate_module(module: &str, source: &str, entries: &[&Entry]) -> Option<Ann
     for sig in signatures {
         for (offset, name, ty) in &sig.params {
             if let (Some(at), Some(ty)) = (param_point(source, *offset, name), ty) {
-                inserts.push((at, ty));
+                inserts.push((at, Cow::Borrowed(*ty)));
             }
         }
         let ret_at = return_point(source, sig.fn_offset);
         if let (Some(at), Some(ty)) = (ret_at, sig.ret) {
-            inserts.push((at, ty));
+            inserts.push((at, Cow::Borrowed(ty)));
         }
     }
     if inserts.is_empty() {
@@ -150,7 +294,8 @@ fn annotate_module(module: &str, source: &str, entries: &[&Entry]) -> Option<Ann
     inserts.dedup_by_key(|(at, _)| *at);
     let mut annotated = String::with_capacity(source.len() + inserts.len() * 10);
     let mut last = 0;
-    for &(at, ty) in &inserts {
+    for (at, ty) in &inserts {
+        let at = *at;
         annotated.push_str(&source[last..at]);
         annotated.push_str(": ");
         annotated.push_str(ty);
@@ -296,6 +441,7 @@ mod tests {
             alloc_ordinal: None,
             specialized: false,
             signature: None,
+            ts: None,
         }
     }
 
@@ -459,6 +605,35 @@ mod tests {
                  function h(t = `)`) { }\nfunction k(d = 1 / 2) { }\n\
                  function m<T>(x: T) { }\nfunction n(y): number { }\n\
                  function j(v = <b>a){c}</b>) { }"
+            )
+        );
+    }
+
+    #[test]
+    fn a_shape_proof_annotates_a_record_or_a_module_scope_class() {
+        let src = "class Point { }\nfunction f() {\n  const p = new Point();\n  \
+                   const r = { x: 1, s: 'a' };\n  class Local { }\n  const l = new Local();\n  \
+                   const q = new Imported();\n  const b = {};\n  const w = { ...o };\n}";
+        let shape = |name: &str, id: u32, ts: &str| {
+            let mut e = selected(name, id, Analysis::PtrShape, "Ptr<Shape>", src);
+            e.ts = Some(ts.to_string());
+            e
+        };
+        let entries = [
+            shape("p", 1, "Point"),
+            shape("r", 2, "{ x: number; s: any; }"),
+            shape("b", 5, "{ k: number; }"),
+            shape("w", 6, "{ k: number; }"),
+            shape("l", 3, "Local"),
+            shape("q", 4, "Imported"),
+        ];
+        assert_eq!(
+            annotate(src, &entries).as_deref(),
+            Some(
+                "class Point { }\nfunction f() {\n  const p: Point = new Point();\n  \
+                 const r: { x: number; s: any; } = { x: 1, s: 'a' };\n  class Local { }\n  \
+                 const l = new Local();\n  const q = new Imported();\n  const b = {};\n  \
+                 const w = { ...o };\n}"
             )
         );
     }

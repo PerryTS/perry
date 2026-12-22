@@ -601,6 +601,7 @@ mod tests {
             alloc_ordinal: None,
             specialized: false,
             signature: None,
+            ts: None,
         }
     }
 
@@ -628,6 +629,7 @@ mod tests {
             alloc_ordinal: None,
             specialized: false,
             signature: None,
+            ts: None,
         }
     }
 
@@ -979,6 +981,7 @@ mod r0_bucket_tests {
             alloc_ordinal: Some(ordinal),
             specialized: false,
             signature: None,
+            ts: None,
         }
     }
 
