@@ -287,6 +287,8 @@ pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> 
     if JSValue::from_bits(value.to_bits()).is_null() {
         return undefined();
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let context = scope.root_nanbox_f64(value);
     if !perry_runtime::tls::is_secure_context_instance(value) {
         if pointer_addr(value).is_none() || is_array_value(value) {
             throw_type_error(
@@ -296,14 +298,16 @@ pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> 
         }
         let _ = perry_runtime::tls::js_tls_create_secure_context(value);
     }
-    if let Ok((_config, resolver)) = build_server_config_from_options(value) {
-        let selected = resolver.default.lock().unwrap().clone();
+    let value = context.get_nanbox_f64();
+    if let Ok((_config, resolver)) = build_server_config_from_options(value, ClientAuth::default())
+    {
+        let selected = resolver.selected(None).expect("configured certificate");
         let (server_handle, servername, pending_handshake) = sockets()
             .lock()
             .unwrap()
             .get_mut(&handle)
             .map(|socket| {
-                socket.own_certificate = selected.1.clone();
+                socket.own_certificate = resolver.certificate(None);
                 (
                     socket.server_handle,
                     socket.servername.clone(),
@@ -324,13 +328,9 @@ pub unsafe extern "C" fn js_tls_socket_set_key_cert(handle: i64, value: f64) -> 
                     // IP endpoint omits SNI, so make it the resolver's active
                     // default. Every callback-bearing connection repeats the
                     // preflight and can replace this selection again.
-                    *server_resolver.default.lock().unwrap() = selected;
+                    server_resolver.set_default(Some(selected));
                 } else if let Some(servername) = servername {
-                    server_resolver
-                        .contexts
-                        .lock()
-                        .unwrap()
-                        .push((servername, selected.0, selected.1));
+                    server_resolver.add(servername, selected);
                 }
             }
         }

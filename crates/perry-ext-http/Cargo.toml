@@ -18,6 +18,7 @@ perry-ffi.workspace = true
 perry-ext-ws.workspace = true
 perry-http-server.workspace = true
 perry-ext-net.workspace = true
+perry-tls-session.workspace = true
 # P5: the sans-I/O HTTP/1.1 codec that replaces hyper's parser and framer on
 # the turnloop server path (`server/turnloop_serve`). Default features only —
 # see that module's header for why `turnloop_http::asynchronous` is not used.

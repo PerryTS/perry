@@ -552,18 +552,22 @@ pub(crate) fn lower_native_method_call(
         }
     }
 
-    // `X509Certificate` instances are compact native handles.  Their method
-    // calls normally miss the static native table. `js_native_call_method_nullsafe`
+    // `X509Certificate` and `tls.Server` instances are compact native handles.
+    // Their method calls normally miss the static native table. `js_native_call_method_nullsafe`
     // also serves native *property reads*, so its zero-argument path asks the
-    // handle-property dispatcher first. For `cert.toLegacyObject()` that returns the bound
-    // method closure instead of invoking it.
+    // handle-property dispatcher first. For `cert.toLegacyObject()` and
+    // `server._getServerData()` that returns the bound method closure instead of
+    // invoking it.
     //
     // Bare method-value reads (`const f = cert.toLegacyObject`) remain ordinary
     // `PropertyGet`s in HIR (`is_native_dispatch_member` deliberately excludes
-    // crypto), so an actual `NativeMethodCall` for this exact class is
+    // crypto, and `_getServerData` is not in it), so an actual `NativeMethodCall` here is
     // unambiguously a call.  Route it through the non-property dispatcher just
     // like the Console instance arm above.
-    if module == "crypto" && class_name == Some("X509Certificate") {
+    let is_x509 = module == "crypto" && class_name == Some("X509Certificate");
+    let is_tls_server_data =
+        module == "tls" && class_name == Some("Server") && method == "_getServerData";
+    if is_x509 || is_tls_server_data {
         if let Some(recv) = object {
             // #11789 sweep: the receiver is held across every argument, each
             // of which is held across the ones after it.

@@ -5375,6 +5375,7 @@ dependencies = [
  "perry-ffi",
  "perry-http-server",
  "perry-runtime",
+ "perry-tls-session",
  "pkcs5",
  "ring",
  "rustls",

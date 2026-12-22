@@ -91,8 +91,7 @@ fn timer_handle_of(id: i64) -> Option<i64> {
         .then(|| id - TIMER_BAND)
 }
 
-/// What an accepted connection is handshaken with — captured at `listen()`,
-/// as the tokio accept loop captured it.
+/// Settings copied when a new connection is accepted.
 pub(super) struct Acceptor {
     pub(super) config: Arc<rustls::ServerConfig>,
     pub(super) cert_resolver: Option<Arc<DynamicCertResolver>>,
@@ -266,6 +265,16 @@ pub(super) fn close_listener(server_id: i64) {
     on_loop(move || {
         ACCEPTORS.with(|acceptors| acceptors.borrow_mut().remove(&server_id));
         let _ = tl::close(tl_id(server_id));
+    });
+}
+
+pub(super) fn replace_config(server_id: i64, config: Arc<rustls::ServerConfig>) {
+    on_loop(move || {
+        ACCEPTORS.with(|acceptors| {
+            if let Some(acceptor) = acceptors.borrow_mut().get_mut(&server_id) {
+                acceptor.config = config;
+            }
+        });
     });
 }
 
@@ -481,7 +490,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
     let own_certificate = conn
         .cert_resolver
         .as_ref()
-        .map(|resolver| resolver.selected(servername.as_deref()).1)
+        .map(|resolver| resolver.certificate(servername.as_deref()))
         .unwrap_or_default();
     let peer_certificate = session
         .peer_certificates()

@@ -180,9 +180,17 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             ("http", "Server") => return super::js_node_http_server_new(arg(0), arg(1)),
             ("https", "createServer") => return super::js_node_https_create_server(arg(0), arg(1)),
             ("https", "Server") => return super::js_node_https_server_new(arg(0), arg(1)),
-            ("tls", "#Server.prototype") => {
-                super::https_server::install_prototype(arg(0));
-                return arg(0);
+            ("#tls-server", "setSecureContext") => {
+                return super::https_server::set_secure_context(arg(0), arg(1))
+            }
+            ("#tls-server", "addContext") => {
+                return super::https_server::add_context(arg(0), arg(1), arg(2))
+            }
+            ("#tls-server", "getTicketKeys") => {
+                return super::https_server::get_ticket_keys(arg(0))
+            }
+            ("#tls-server", "setTicketKeys") => {
+                return super::https_server::set_ticket_keys(arg(0), arg(1))
             }
             ("http" | "https", "#Server.prototype") => {
                 super::server::object::install_prototype(arg(0), module == "https");

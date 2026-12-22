@@ -57,6 +57,8 @@ fn tls_server_method_name_static(method: &str) -> Option<&'static [u8]> {
         "address" => Some(b"address"),
         "setSecureContext" => Some(b"setSecureContext"),
         "addContext" => Some(b"addContext"),
+        "_getServerData" => Some(b"_getServerData"),
+        "_setServerData" => Some(b"_setServerData"),
         "getTicketKeys" => Some(b"getTicketKeys"),
         "setTicketKeys" => Some(b"setTicketKeys"),
         "ref" => Some(b"ref"),
@@ -162,6 +164,15 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                     handle,
                     args.first().copied().unwrap_or(undefined()),
                     args.get(1).copied().unwrap_or(undefined()),
+                )
+            }
+            "_getServerData" => {
+                return perry_runtime::tls::server_prototype::get_server_data(nanbox_handle(handle))
+            }
+            "_setServerData" => {
+                return perry_runtime::tls::server_prototype::set_server_data(
+                    nanbox_handle(handle),
+                    args.first().copied().unwrap_or(undefined()),
                 )
             }
             "getTicketKeys" => return js_tls_server_get_ticket_keys(handle),
@@ -489,6 +500,9 @@ mod static_method_name_tests {
                 "listenerCount",
                 "eventNames",
                 "setSecureContext",
+                "addContext",
+                "_getServerData",
+                "_setServerData",
                 "getTicketKeys",
                 "setTicketKeys",
                 "ref",

@@ -282,7 +282,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         let parent = crate::object::builtin_constructor_value("SyntaxError");
         return link_parent(ctor.get_nanbox_f64(), parent);
     }
-    if matches!(module, "http" | "https" | "tls") && name == "Server" {
+    if module == "tls" && name == "Server" {
+        crate::tls::server_prototype::install(prototype(ctor.get_nanbox_f64()));
+    }
+    if matches!(module, "http" | "https") && name == "Server" {
         let proto = prototype(ctor.get_nanbox_f64());
         let proto = scope.root_nanbox_f64(proto);
         if module == "http" {

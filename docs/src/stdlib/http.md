@@ -89,6 +89,18 @@ chains all parse). ALPN defaults to `http/1.1` only — programs that want
 HTTP/2 should reach for `node:http2`'s `createSecureServer` (which always
 advertises `[h2, http/1.1]`).
 
+### TLS server certificates and session tickets
+
+Both `tls.Server` and `https.Server` support `server.setSecureContext({ key, cert })`.
+New connections use the replacement certificate. Existing connections stay open.
+Use `server.addContext(hostname, context)` to select a certificate by SNI. Pass
+a PEM options object or a context from `tls.createSecureContext()`. The most
+recent matching hostname wins. A wildcard matches within one DNS label.
+
+`server.getTicketKeys()` returns a copy of the server's 48-byte session ticket
+keys. `server.setTicketKeys(buffer)` replaces them and throws if the buffer
+has a different byte length.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test
