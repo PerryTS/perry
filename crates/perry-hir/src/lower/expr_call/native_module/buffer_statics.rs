@@ -175,19 +175,11 @@ pub(super) fn try_buffer_uint8array_statics(
         if let ast::MemberProp::Ident(method_ident) = &member.prop {
             let method_name = method_ident.sym.as_ref();
             match method_name {
-                "from" => {
-                    let data = args.first().cloned().unwrap_or(Expr::Undefined);
-                    // #2774: `Uint8Array.from(src, mapFn, thisArg?)` — run
-                    // the mapped materialization first (which validates
-                    // mapFn + binds thisArg), then truncate to Uint8.
-                    if let Some(map_fn) = args.get(1).cloned() {
-                        let this_arg = args.get(2).cloned().map(Box::new);
-                        return Ok(Ok(Expr::Uint8ArrayFrom(Box::new(Expr::ArrayFromMapped {
-                            iterable: Box::new(data),
-                            map_fn: Box::new(map_fn),
-                            this_arg,
-                        }))));
-                    }
+                // With a mapFn the call goes to the runtime's `%TypedArray%.from`,
+                // which reads the whole source before the first callback; a copy
+                // of an `Array.from` result reads it during them (#17148).
+                "from" if args.len() < 2 => {
+                    let data = args.into_iter().next().unwrap_or(Expr::Undefined);
                     return Ok(Ok(Expr::Uint8ArrayFrom(Box::new(data))));
                 }
                 // Issue #871 (part 2): `Uint8Array.of(a, b, c, ...)` —

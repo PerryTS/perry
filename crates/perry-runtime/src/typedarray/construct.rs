@@ -7,6 +7,7 @@ use super::*;
 use std::ptr;
 
 use crate::array::ArrayHeader;
+use crate::typedarray_hook_slots::TypedArraySource;
 
 /// Allocate a typed array of `length` elements, all zero.
 #[unsafe(no_mangle)]
@@ -242,6 +243,22 @@ unsafe fn typed_array_from_plain_object(kind: u8, val: f64) -> *mut TypedArrayHe
 /// validation/iteration, the `ToLength(Get(obj, "length"))` coercion, and
 /// each indexed `Get` all run here and may throw.
 unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(val);
+    let len = match typed_array_plain_object_source(val) {
+        TypedArraySource::Values(raw) => return raw,
+        TypedArraySource::ArrayLike(len) => len,
+    };
+    let mut raw = Vec::with_capacity(len as usize);
+    for k in 0..len {
+        raw.push(scope.root_nanbox_f64(object_like_get(rooted.get_nanbox_f64(), &k.to_string())));
+    }
+    crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw)
+}
+
+/// [`typed_array_plain_object_values`] up to the indexed reads: an array-like
+/// source gives its length only.
+unsafe fn typed_array_plain_object_source(val: f64) -> TypedArraySource {
     // #6981: this arm runs USER code (`@@iterator`, `length`/index getters),
     // so `val` must survive and follow relocation across every step. Root the
     // observed value; the handle is a snapshot, never the caller's binding.
@@ -283,7 +300,9 @@ unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
         ) {
             raw.push(scope.root_nanbox_f64(v));
         }
-        return crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw);
+        return TypedArraySource::Values(
+            crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw),
+        );
     }
     // Array-like path.
     let len_val = object_like_get(rooted.get_nanbox_f64(), "length");
@@ -302,12 +321,7 @@ unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
     if len > i32::MAX as f64 {
         throw_range_error(format!("Invalid typed array length: {}", len as u64).as_bytes());
     }
-    let len = len as u32;
-    let mut raw = Vec::with_capacity(len as usize);
-    for k in 0..len {
-        raw.push(scope.root_nanbox_f64(object_like_get(rooted.get_nanbox_f64(), &k.to_string())));
-    }
-    crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&raw)
+    TypedArraySource::ArrayLike(len as u32)
 }
 
 /// Collect the raw (uncoerced) source values for `%TypedArray%.from(source)`:
@@ -317,11 +331,31 @@ unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
 /// Maps, Sets, iterators, generators, buffers) goes through the shared
 /// `Array.from` materialization.
 pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
-    // #6981: `val` and the materialized `arr` below are register-only values.
-    // The classification probes (`js_util_types_is_generator_object` walks own
-    // properties) and `js_array_from_value` both allocate, so under precise
-    // roots a collection in that window sweeps or relocates the source. Root
-    // the value the call observed and re-read it after each allocating step.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(val);
+    if is_plain_object_source(val) {
+        return typed_array_plain_object_values(rooted.get_nanbox_f64());
+    }
+    materialized_source_values(rooted.get_nanbox_f64())
+}
+
+/// The source of `%TypedArray%.from`: like
+/// [`typed_array_from_source_raw_values`], but an array-like is not read yet.
+pub(crate) unsafe fn typed_array_from_source(val: f64) -> TypedArraySource {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(val);
+    if crate::proxy_hooks::proxy_is_proxy(val) != 0 || is_plain_object_source(val) {
+        return typed_array_plain_object_source(rooted.get_nanbox_f64());
+    }
+    TypedArraySource::Values(materialized_source_values(rooted.get_nanbox_f64()))
+}
+
+/// Is `val` a plain object or a function, whose own `@@iterator` or `length`
+/// says how to read it?
+unsafe fn is_plain_object_source(val: f64) -> bool {
+    // #6981: `val` is a register-only value and the classification probes
+    // allocate (`js_util_types_is_generator_object` walks own properties), so
+    // it is rooted and re-read after each allocating step.
     let scope = crate::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(val);
     let cur_addr = || (rooted.get_nanbox_f64().to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
@@ -336,18 +370,22 @@ pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
             || crate::symbol::js_is_symbol(rooted.get_nanbox_f64()) != 0;
         if !special {
             if crate::closure::is_closure_ptr(cur_addr()) {
-                return typed_array_plain_object_values(rooted.get_nanbox_f64());
+                return true;
             }
             let raw_addr = cur_addr();
             if raw_addr >= crate::gc::GC_HEADER_SIZE + 0x1000 {
                 let gc_hdr = (raw_addr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-                if crate::gc_type_is_object!((*gc_hdr).obj_type) {
-                    return typed_array_plain_object_values(rooted.get_nanbox_f64());
-                }
+                return crate::gc_type_is_object!((*gc_hdr).obj_type);
             }
         }
     }
-    let arr = crate::array::js_array_from_value(rooted.get_nanbox_f64());
+    false
+}
+
+/// The values of any other source, through the shared `Array.from`.
+unsafe fn materialized_source_values(val: f64) -> Vec<f64> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = crate::array::js_array_from_value(val);
     // `js_array_from_value` allocated; re-root on the RESULT, which is the
     // value the element reads below must observe.
     let arr_rooted = scope.root_raw_const_ptr(arr);

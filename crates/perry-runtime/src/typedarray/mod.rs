@@ -52,8 +52,8 @@ pub use access::{
     js_typed_array_index_get_dynamic, js_typed_array_length, js_typed_array_set,
     js_typed_array_set_from, js_uint8array_get, js_uint8array_set, set_bigint_lane_bits,
 };
-pub(crate) use construct::typed_array_from_source_raw_values;
 pub use construct::{js_typed_array_new, js_typed_array_new_empty, js_typed_array_new_from_array};
+pub(crate) use construct::{typed_array_from_source, typed_array_from_source_raw_values};
 pub use iterate::{
     js_typed_array_every, js_typed_array_filter, js_typed_array_find, js_typed_array_find_index,
     js_typed_array_for_each, js_typed_array_map, js_typed_array_reduce,

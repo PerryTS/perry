@@ -23,6 +23,7 @@ fn lowered_value(source: &str) -> Expr {
 fn typed_array_from_with_map_fn_keeps_the_constructor_receiver() {
     for name in [
         "Int8Array",
+        "Uint8Array",
         "Uint8ClampedArray",
         "Int16Array",
         "Uint16Array",
