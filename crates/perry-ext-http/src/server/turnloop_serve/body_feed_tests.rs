@@ -14,6 +14,7 @@ fn conn() -> Conn {
         building: None,
         feed: None,
         clock: Clock::Off,
+        receipt_start: Instant::now(),
         next_check: Instant::now(),
         active: None,
         seq: 0,

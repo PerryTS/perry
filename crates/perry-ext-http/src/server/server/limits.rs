@@ -72,7 +72,8 @@ pub(crate) fn registry_request_limits(server: i64) -> RequestLimits {
 }
 
 /// The limits of a server object, and `maxRequestsPerSocket` as the program
-/// set it, which the response keeps. A throwing accessor or conversion throws.
+/// set it, which the response keeps. A throwing accessor throws. A value that
+/// does not convert advertises nothing: the request still reaches its handler.
 pub(crate) fn request_limits(
     scope: &TransientRootScope,
     owner: &TransientRootedNanbox,
@@ -82,7 +83,9 @@ pub(crate) fn request_limits(
     let max = scope.root_nanbox(get(b"maxRequestsPerSocket"));
     let request_limit = JsValue::from_bits(max.get().to_bits()).to_number();
     let max_requests = if request_limit.is_nan() {
-        unsafe { js_number_from_value(max.get()) }
+        let convert = || unsafe { js_number_from_value(max.get()) };
+        let converted = unsafe { crate::server::bun_server::call_catching(convert) };
+        converted.thrown.map_or(converted.value, |_| 0.0)
     } else {
         request_limit
     };

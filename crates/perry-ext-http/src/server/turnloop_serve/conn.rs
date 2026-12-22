@@ -188,7 +188,10 @@ pub(crate) struct Conn {
     at_limit: bool,
     /// A callback of the current request threw into the parser: the rest of
     /// what the peer sends is refused, and a response still goes out.
-    callback_threw: Option<&'static str>,
+    callback_threw: Option<ThrownCallback>,
+    /// When the receipt of the current request began. After a throw the
+    /// receipt never ends, so its deadline keeps running from here.
+    receipt_start: Instant,
     /// Bytes still to decode are held while a response is in flight, so a
     /// pipelined request is not dispatched before the current one finishes.
     paused: bool,
@@ -465,6 +468,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 max_requests: 0.0,
                 at_limit: false,
                 callback_threw: None,
+                receipt_start: Instant::now(),
                 paused: false,
                 read_eof: false,
                 eof_deferred: false,
@@ -549,8 +553,8 @@ fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
         c.clock.receiving(Instant::now);
     }
     c.input.extend_from_slice(bytes);
-    if let Some(code) = c.callback_threw.filter(|_| !bytes.is_empty()) {
-        let error = turnloop_http::Error::new(code, "User callback error");
+    if let Some((code, reason)) = c.callback_threw.filter(|_| !bytes.is_empty()) {
+        let error = turnloop_http::Error::new(code, reason);
         return Some(turn_of(c, Step::Failed(error)));
     }
     Some(decode_turn(c))
@@ -700,37 +704,17 @@ fn decode_step(c: &mut Conn) -> Step {
             // stopped being dispatched as a request at all. None of that is
             // a compile error, because the arm already existed.
             Some(http1::Event::End | http1::Event::Upgrade) if c.feed.is_some() => {
-                c.clock = Clock::Off;
+                end_receipt(c);
                 if let Some(feed) = c.feed.as_mut() {
                     feed.ended = true;
                 }
                 outcome = Step::BodyEnded;
             }
             Some(http1::Event::End | http1::Event::Upgrade) => {
-                c.clock = Clock::Off;
-                outcome = match c.building.take() {
-                    // A WebSocket upgrade with a `WebSocketServer` attached
-                    // to this server is answered here, before the generic
-                    // `'upgrade'` route — that is `ws`'s own precedence,
-                    // and it is the case P5 had to decline.
-                    Some(building)
-                        if building.websocket
-                            && perry_ext_ws::has_attached_server(c.server.address()) =>
-                    {
-                        c.paused = true;
-                        Step::WebSocket(building)
-                    }
-                    // Node dispatches an upgrade request to `'upgrade'`
-                    // instead of `'request'` — but only when a listener
-                    // exists; with none it is served as an ordinary
-                    // request, which is #4973's rule.
-                    Some(building)
-                        if building.upgrade && has_listener(c.server.address(), "upgrade") =>
-                    {
-                        c.paused = true;
-                        Step::Upgrade(building)
-                    }
-                    Some(building) => {
+                end_receipt(c);
+                outcome = match c.building.take().map(|building| take_upgrade(c, building)) {
+                    Some(Ok(upgrade)) => upgrade,
+                    Some(Err(building)) => {
                         c.seq += 1;
                         c.paused = true;
                         let (request, message, send_continue) = finish_request(c, building);
@@ -747,6 +731,14 @@ fn decode_step(c: &mut Conn) -> Step {
                     // The input holds no more of the body: node's parser has
                     // already called the handler by now.
                     outcome = dispatch_streamed(c);
+                } else if let Some(building) = c.building.take_if(|b| withholds_body(b)) {
+                    match take_upgrade(c, building) {
+                        Ok(upgrade) => outcome = upgrade,
+                        Err(building) => {
+                            c.building = Some(building);
+                            outcome = dispatch_streamed(c);
+                        }
+                    }
                 }
             }
         }
@@ -763,6 +755,40 @@ fn decode_step(c: &mut Conn) -> Step {
 /// and its routing is decided there.
 fn streams(building: &Building) -> bool {
     !building.upgrade && !building.websocket && building.method != "CONNECT"
+}
+
+/// Whether the client of an upgrade request waits for the `100 Continue` that
+/// only its dispatch sends, so its end would never arrive.
+fn withholds_body(building: &Building) -> bool {
+    building.upgrade
+        && building.expects_continue
+        && building.version != 0
+        && !building.continue_sent
+        && building.body.is_empty()
+}
+
+/// Route an upgrade request away from `'request'`, or give it back.
+fn take_upgrade(c: &mut Conn, building: Building) -> Result<Step, Building> {
+    // `ws`'s own precedence: an attached `WebSocketServer` answers before the
+    // `'upgrade'` listeners.
+    let step = if building.websocket && perry_ext_ws::has_attached_server(c.server.address()) {
+        Step::WebSocket(building)
+    } else if building.upgrade && has_listener(c.server.address(), "upgrade") {
+        Step::Upgrade(building)
+    } else {
+        // Node serves an upgrade without a listener as an ordinary request.
+        return Err(building);
+    };
+    c.paused = true;
+    Ok(step)
+}
+
+/// Stop the receipt deadline, keeping where it started ([`callback_threw`]).
+fn end_receipt(c: &mut Conn) {
+    if let Clock::Receiving(start) = c.clock {
+        c.receipt_start = start;
+    }
+    c.clock = Clock::Off;
 }
 
 /// Dispatch the request being built before its body is complete. The body
@@ -1484,18 +1510,26 @@ pub(crate) fn begin_exchange(id: &RootedSocket, limits: &limits::RequestLimits) 
     .unwrap_or(false)
 }
 
-/// JavaScript threw inside the parser callback `code` names: node's parser
-/// drops the input it was reading and refuses what follows it. The response is
-/// still the program's to send.
-pub(crate) fn callback_threw(id: &RootedSocket, code: &'static str) {
+/// The code and reason of the error a throwing parser callback leaves.
+type ThrownCallback = (&'static str, &'static str);
+pub(crate) const HEAD_THREW: ThrownCallback = ("HPE_CB_HEADERS_COMPLETE", "User callback error");
+pub(crate) const BODY_THREW: ThrownCallback = ("HPE_JS_EXCEPTION", "JS Exception");
+
+/// JavaScript threw inside a parser callback: node's parser drops the input it
+/// was reading and refuses what follows it. The response is still the program's
+/// to send. The message never completes, so its receipt deadline runs on and
+/// closes the connection of a silent peer.
+pub(crate) fn callback_threw(id: &RootedSocket, error: ThrownCallback) {
     let Some(feed) = with_conn(id, |c| {
-        c.callback_threw = Some(code);
+        c.callback_threw = Some(error);
+        end_receipt(c);
         c.input.clear();
         c.building = None;
         c.feed.take()
     }) else {
         return;
     };
+    refresh_deadline(id);
     let Some(feed) = feed else { return };
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(net::state(id.value()));
@@ -1610,16 +1644,12 @@ pub(crate) fn flush_bodies(server_handle: i64) -> i32 {
     count
 }
 
-/// [`flush_body`] for `req`'s socket, when that socket's feed pushes to it.
-pub(crate) fn flush_body_of(socket: f64, req: f64) {
-    if !JsValue::from_bits(socket.to_bits()).is_pointer() {
-        return;
-    }
-    let id = RootedSocket::new(socket);
+/// [`flush_body`], when the feed of `id` pushes to `req`.
+pub(crate) fn flush_body_of(id: &RootedSocket, req: f64) {
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(net::state(id.value()));
     if net::own_get(state.get(), INCOMING_KEY).to_bits() == req.to_bits() {
-        flush_body(&id);
+        flush_body(id);
     }
 }
 
@@ -1659,7 +1689,7 @@ fn flush_body(id: &RootedSocket) -> bool {
     .flatten() else {
         return false;
     };
-    let wants = crate::server::request_payload::push_body(handle, &bytes, ended);
+    let wants = crate::server::request_payload::push_body(handle, &bytes, ended, Some(id));
     if ended {
         // The `'end'` listeners answer before a deferred EOF closes the
         // connection, as they do after node's `kOnMessageComplete`.
@@ -2053,7 +2083,7 @@ fn on_closed(id: &RootedSocket) {
 fn on_timer(id: &RootedSocket) {
     // The program may have changed the limits since this deadline was armed.
     if let Some(Some(server)) = with_conn(id, |c| {
-        matches!(c.clock, Clock::Receiving(_)).then(|| c.server.address())
+        matches!(conn_deadline(c).0, Clock::Receiving(_)).then(|| c.server.address())
     }) {
         let interval = limits::refresh_receipt_limits(server);
         with_conn(id, |c| c.next_check = Instant::now() + interval);
@@ -2131,25 +2161,42 @@ unsafe extern "C" fn secure_ready(
 }
 
 fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
-    if c.handshaking || c.closing || c.websocket || matches!(c.clock, Clock::Off) {
+    if c.handshaking || c.closing || c.websocket {
+        return (Clock::Off, None);
+    }
+    let own = clock_deadline(c, c.clock);
+    if c.callback_threw.is_none() {
+        return own;
+    }
+    // node runs both timers of such a connection: the first one closes it.
+    let receipt = clock_deadline(c, Clock::Receiving(c.receipt_start));
+    match (own.1, receipt.1) {
+        (Some(idle), Some(left)) if left <= idle => receipt,
+        (Some(_), _) => own,
+        (None, _) => receipt,
+    }
+}
+
+fn clock_deadline(c: &Conn, clock: Clock) -> (Clock, Option<Duration>) {
+    if matches!(clock, Clock::Off) {
         return (Clock::Off, None);
     }
     // The idle limit is the connection's own; only receipt asks the server.
-    let (request, headers) = match c.clock {
+    let (request, headers) = match clock {
         Clock::Receiving(_) => with_base_server(c.server.address(), |server| {
             (server.request_timeout, server.headers_timeout)
         })
         .unwrap_or((300_000.0, 60_000.0)),
         _ => (0.0, 0.0),
     };
-    let remaining = c.clock.remaining(
-        c.building.is_some() || c.feed.is_some(),
+    let remaining = clock.remaining(
+        c.building.is_some() || c.feed.is_some() || c.callback_threw.is_some(),
         request,
         headers,
         c.idle_close_ms,
         Instant::now(),
     );
-    (c.clock, remaining)
+    (clock, remaining)
 }
 
 /// [`conn_deadline`], or the next check of the receipt limits if it comes

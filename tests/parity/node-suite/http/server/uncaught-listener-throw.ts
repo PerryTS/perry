@@ -89,6 +89,11 @@ const body = http.createServer((req, res) => {
 });
 const post = "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\n";
 await exchange("body", body, [post, "abc", "def"]);
+body.on("clientError", (error: any, socket) => {
+  console.log("clientError", error.code, error.message);
+  socket.destroy();
+});
+await exchange("body client error", body, [post, "abc", "def"]);
 
 const events = () => http.createServer((req, res) => void res.end("ok"));
 const throws = () => {
@@ -101,6 +106,39 @@ await exchange("upgrade", events().on("upgrade", throws), [
   "GET / HTTP/1.1\r\nHost: a\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n",
 ]);
 await exchange("clientError", events().on("clientError", throws), ["BAD\r\n\r\n"]);
+
+// The parser that stops is the connection's, whatever `req.socket` says now.
+{
+  let other: any;
+  const swapped = http.createServer((req, res) => {
+    if (req.url === "/other") return void (other = { req, res });
+    Object.defineProperty(req, "socket", { value: other.req.socket });
+    req.on("data", (chunk) => {
+      throw new Error("on " + chunk);
+    });
+  });
+  swapped.on("clientError", (error: any) => console.log("clientError", error.code));
+  await new Promise<void>((done) => swapped.listen(0, done));
+  const wait = () => new Promise((done) => setTimeout(done, 80));
+  const clients = [0, 1].map(() => net.connect((swapped.address() as any).port, "127.0.0.1"));
+  let got = "";
+  clients[0].on("data", (chunk) => (got += chunk));
+  clients.forEach((client) => client.on("error", () => {}));
+  for (const [client, chunk] of [[0, get("/other")], [1, post], [1, "abc"], [1, "def"]] as const) {
+    clients[client].write(chunk);
+    await wait();
+  }
+  other.res.end("other");
+  await wait();
+  clients[0].write(get("/other"));
+  await wait();
+  other.res.end("other again");
+  await wait();
+  console.log("swapped", got.match(/other( again)?$/gm));
+  clients.forEach((client) => client.destroy());
+  swapped.closeAllConnections();
+  await new Promise((done) => swapped.close(done));
+}
 
 class Response extends http.ServerResponse {
   constructor(req: any, options: any) {
@@ -120,3 +158,14 @@ for (const name of ["keepAliveTimeout", "maxRequestsPerSocket"]) {
   });
   await exchange(name, limited, [get("/ok"), get("/ok")]);
 }
+
+// The message never completes, so `requestTimeout` closes a silent peer.
+const limits = { requestTimeout: 100, headersTimeout: 100, connectionsCheckingInterval: 20 };
+await exchange("timeout", http.createServer(limits, handler), [get("/throw")]);
+await exchange("timeout answered", http.createServer(limits, handler), [get("/answered")]);
+await exchange("timeout started", http.createServer(limits, handler), [get("/started")]);
+await exchange(
+  "timeout constructor",
+  http.createServer({ ...limits, ServerResponse: Response as any }, handler),
+  [get("/ok")],
+);

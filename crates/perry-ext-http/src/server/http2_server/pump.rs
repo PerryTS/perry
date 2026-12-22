@@ -51,6 +51,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     // #4903 — Node invokes `'request'` listeners (and the `createServer`
     // handler, which is one) with `this` bound to the server.
     let server_this = handle_to_pointer_f64(pending.server_handle);
+    let connection = crate::server::server::connection_of(req_root.get());
     let (request_listeners, handler) =
         match get_handle_mut::<Http2SecureServer>(pending.server_handle) {
             Some(server) => (
@@ -97,7 +98,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     }
     // An HTTP/1.1 (`allowHTTP1`) request's body reaches its stream after the
     // `'request'` callbacks run, as on the HTTP path (`server::process_pending`).
-    crate::server::server::deliver_heap_body(req_root.get());
+    crate::server::server::deliver_heap_body(req_root.get(), connection.as_ref());
     unsafe { js_promise_run_microtasks() };
     if pending.h2_stream_handle != 0 {
         let stream_f64 = handle_to_pointer_f64(pending.h2_stream_handle);

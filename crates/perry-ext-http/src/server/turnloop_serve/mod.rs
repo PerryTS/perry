@@ -64,6 +64,7 @@ pub(crate) use conn::{
     finish_body_notified, flush_bodies, flush_body_of, has_listener, is_busy, note_aborted_handle,
     resume_body, send_body, send_committed, send_interim, send_response_notified,
     settle_deferred_eofs, take_aborted, take_pending, unsent_head_len, with_connections,
+    BODY_THREW, HEAD_THREW,
 };
 
 /// This crate's slot in the runtime's completion-sink registry.

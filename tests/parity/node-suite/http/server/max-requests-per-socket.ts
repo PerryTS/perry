@@ -7,7 +7,13 @@ process.on("uncaughtException", (error: any) => console.log("caught", error.mess
 
 const get = (path: string, headers = "") => `GET ${path} HTTP/1.1\r\nHost: a\r\n${headers}\r\n`;
 
-function run(label: string, limit: any, chunks: string[], onDrop: any = undefined): Promise<void> {
+function run(
+  label: string,
+  limit: any,
+  chunks: string[],
+  onDrop: any = undefined,
+  keepAliveTimeout = 5000,
+): Promise<void> {
   return new Promise((done) => {
     const server: any = http.createServer((req, res) => {
       console.log("request", req.url);
@@ -15,6 +21,7 @@ function run(label: string, limit: any, chunks: string[], onDrop: any = undefine
       else res.end("ok");
     });
     server.maxRequestsPerSocket = limit;
+    server.keepAliveTimeout = keepAliveTimeout;
     server.on("dropRequest", function (this: any, req: any, socket: any) {
       console.log("dropRequest", req.url, req.socket === socket, this === server);
       onDrop?.();
@@ -48,6 +55,13 @@ await run("fraction", 1.5, three);
 // Only a number is a limit, but the header advertises what converts to one.
 await run("string", "2", three);
 await run("object", { valueOf: () => 1 }, three);
+// Without a `Keep-Alive` header nothing converts the value.
+const unconvertible = {
+  valueOf() {
+    throw new Error("in valueOf");
+  },
+};
+await run("unconvertible", unconvertible, three, undefined, 0);
 await run("negative", -1, three);
 await run("infinity", Infinity, three);
 await run("client closes", 3, [get("/1", "Connection: close\r\n")]);

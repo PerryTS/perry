@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::{
     alloc_string, get_handle, get_handle_mut, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
@@ -1421,11 +1422,23 @@ pub(crate) fn try_recv_pending_nonblocking(server_handle: i64) -> Option<HttpPen
 
 /// A heap request's body reaches its stream once the `'request'` listeners
 /// have run, as node's parser pushes it after `parserOnIncoming` returns.
-pub(crate) fn deliver_heap_body(req: f64) {
+pub(crate) fn deliver_heap_body(req: f64, connection: Option<&RootedSocket>) {
     let handle = object_handle(req);
     if crate::server::request_payload::is_request(handle) {
-        crate::server::request_payload::deliver_body(handle);
+        crate::server::request_payload::deliver_body(handle, connection);
     }
+}
+
+/// The connection of an HTTP/1 request, read before the program can assign
+/// `req.socket`.
+pub(crate) fn connection_of(req: f64) -> Option<RootedSocket> {
+    if !crate::server::request_payload::is_request(object_handle(req)) {
+        return None;
+    }
+    let socket = unsafe { perry_ffi::runtime_get(req, b"socket") };
+    JsValue::from_bits(socket.to_bits())
+        .is_pointer()
+        .then(|| RootedSocket::new(socket))
 }
 
 /// Construct the response of an exchange on a server object and deliver both
@@ -1456,7 +1469,7 @@ fn dispatch_exchange(
     let threw = |error: f64| {
         let error = scope.root_nanbox(error);
         if let Some(id) = &connection {
-            serve::callback_threw(id, "HPE_CB_HEADERS_COMPLETE");
+            serve::callback_threw(id, serve::HEAD_THREW);
         }
         net::uncaught(error.get());
     };
@@ -1503,7 +1516,7 @@ fn dispatch_exchange(
     };
     match delivered.thrown {
         Some(error) => threw(error),
-        None => deliver_heap_body(req.get()),
+        None => deliver_heap_body(req.get(), connection.as_ref()),
     }
     Some(response.get())
 }
@@ -1570,6 +1583,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         return;
     }
 
+    let connection = connection_of(req_root.get());
     let res_root = exchange_roots.root_nanbox(crate::server::response::exchange_response(
         object_handle(owner.get()),
         req_root.get(),
@@ -1636,7 +1650,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
                 js_promise_run_microtasks();
             }
         }
-        deliver_heap_body(req_root.get());
+        deliver_heap_body(req_root.get(), connection.as_ref());
         pending.response = res_root.get();
         pending.request = req_root.get();
         finalize_or_park_request(&pending);
@@ -1667,7 +1681,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
                 );
             }
             if request_rooted.is_empty() {
-                deliver_heap_body(req_root.get());
+                deliver_heap_body(req_root.get(), connection.as_ref());
             }
             js_promise_run_microtasks();
         }
@@ -1689,12 +1703,12 @@ fn process_pending(mut pending: HttpPendingRequest) {
                 );
             }
             if index + 1 == last_listener {
-                deliver_heap_body(req_root.get());
+                deliver_heap_body(req_root.get(), connection.as_ref());
             }
             js_promise_run_microtasks();
         }
     }
-    deliver_heap_body(req_root.get());
+    deliver_heap_body(req_root.get(), connection.as_ref());
 
     // #4728 — if the handler already finished the response (the common
     // synchronous `res.end(...)` shape, or an async handler whose

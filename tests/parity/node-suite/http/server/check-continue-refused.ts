@@ -8,13 +8,17 @@ const server = http.createServer((req, res) => {
   req.on("end", () => res.end("accepted"));
 });
 const post = "POST / HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n";
-const send = () =>
+const send = (request = post) =>
   new Promise<void>((done) => {
     let got = "";
+    let sent = false;
     const socket = net.connect((server.address() as any).port, "127.0.0.1");
     socket.on("data", (chunk) => {
       got += chunk;
-      if (String(chunk).includes("100 Continue")) socket.write("hi");
+      if (!sent && got.includes("100 Continue")) {
+        sent = true;
+        socket.write("hi");
+      }
     });
     const finish = () => {
       clearTimeout(timer);
@@ -25,7 +29,7 @@ const send = () =>
     };
     socket.on("end", () => ((got += "\r\nended"), finish()));
     const timer = setTimeout(finish, 200);
-    socket.write(post);
+    socket.write(request);
   });
 
 await new Promise<void>((done) => server.listen(0, done));
@@ -35,5 +39,15 @@ server.on("checkContinue", (req, res) => {
   res.end();
 });
 await send();
+server.removeAllListeners("checkContinue");
+
+// An upgrade request waits for `100 Continue` too, unless a listener takes it.
+const upgrade = post.replace("Expect", "Connection: Upgrade\r\nUpgrade: x\r\nExpect");
+await send(upgrade);
+server.on("upgrade", (req, socket, head) => {
+  console.log("upgrade", head.length);
+  socket.end("taken over");
+});
+await send(upgrade);
 server.close();
 server.closeAllConnections();
