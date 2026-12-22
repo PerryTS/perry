@@ -131,7 +131,10 @@ extern "C" fn client_once_wrapper(
                 }
                 // The root scanner traces `once_targets`: a stale entry keeps
                 // the fired listener alive with the response.
-                response.read.once_targets.retain(|(entry, _)| *entry != wrapper);
+                response
+                    .read
+                    .once_targets
+                    .retain(|(entry, _)| *entry != wrapper);
                 true
             })
         })

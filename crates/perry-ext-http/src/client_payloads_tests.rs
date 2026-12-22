@@ -302,6 +302,10 @@ fn a_fired_once_listener_leaves_no_once_target() {
         let left = perry_ffi::with_handle::<IncomingMessageHandle, _, _>(res, |m| {
             (m.listeners["aborted"].len(), m.read.once_targets.len())
         });
-        assert_eq!(left, Some((0, 0)), "the fired wrapper and its target are gone");
+        assert_eq!(
+            left,
+            Some((0, 0)),
+            "the fired wrapper and its target are gone"
+        );
     });
 }
