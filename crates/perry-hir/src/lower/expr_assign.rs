@@ -1257,19 +1257,32 @@ fn assignment_iife(
 /// suspension passes replay in the enclosing function
 /// (`perry_transform::suspending_iife`).
 pub(super) fn suspends<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
-    let mut scan = SuspendScan(false);
+    let mut scan = SuspendScan::default();
     node.visit_with(&mut scan);
-    scan.0
+    scan.awaits || scan.yields
 }
 
-pub(super) struct SuspendScan(bool);
+/// `node` holds a `yield` of the function being lowered: a generator's
+/// `return()` can end the evaluation there.
+pub(crate) fn yields<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
+    let mut scan = SuspendScan::default();
+    node.visit_with(&mut scan);
+    scan.yields
+}
+
+#[derive(Default)]
+pub(crate) struct SuspendScan {
+    awaits: bool,
+    yields: bool,
+}
 
 impl swc_ecma_visit::Visit for SuspendScan {
-    fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
-        self.0 = true;
+    fn visit_await_expr(&mut self, node: &ast::AwaitExpr) {
+        self.awaits = true;
+        swc_ecma_visit::VisitWith::visit_children_with(node, self);
     }
     fn visit_yield_expr(&mut self, _: &ast::YieldExpr) {
-        self.0 = true;
+        self.yields = true;
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}

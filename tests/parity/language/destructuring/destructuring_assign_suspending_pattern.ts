@@ -47,6 +47,88 @@ function* gen(): any {
   console.log("generator default:", e, w.length);
 }
 
+// `return()` or `throw()` at a `yield` of an array pattern closes the iterator
+// once; a close that throws replaces a `return()` and does not close again.
+function source(tag: string, value: any, close?: () => any): any {
+  return {
+    [Symbol.iterator]: () => ({
+      next: () => ({ value, done: false }),
+      return() {
+        log.push("close " + tag);
+        return close ? close() : {};
+      },
+    }),
+  };
+}
+function* expression(s: any): any {
+  const o: any = {};
+  const r = ([o[yield 0]] = s);
+  log.push("end " + (r === s));
+}
+function* statement(s: any): any {
+  const o: any = {};
+  try {
+    [...o[yield 0]] = s;
+  } finally {
+    log.push("finally");
+  }
+}
+function* declaration(s: any): any {
+  const [a = yield 0] = s;
+  log.push("end " + a);
+}
+function* caught(s: any): any {
+  let a: any;
+  try {
+    const r = ([a = yield 0] = s);
+  } catch (e: any) {
+    log.push("caught " + e);
+    return "from catch";
+  }
+}
+function* nested(): any {
+  let a: any, b: any;
+  return ([[a = yield 0], b] = source("outer", source("inner", undefined)));
+}
+function complete(name: string, make: () => any, how: string): void {
+  const it = make();
+  it.next();
+  let result: string;
+  try {
+    result = JSON.stringify(it[how]("Z"));
+  } catch (e: any) {
+    result = "threw " + (e.message ?? e);
+  }
+  console.log(name, how, result, log.join(","));
+  log.length = 0;
+}
+function closing(): void {
+  const fail = () => {
+    throw new Error("close failed");
+  };
+  for (const how of ["return", "throw"]) {
+    complete("expression", () => expression(source("s", 1)), how);
+    complete("statement", () => statement(source("s", 1)), how);
+    complete("declaration", () => declaration(source("s", undefined)), how);
+    complete("nested", nested, how);
+    complete("failing close", () => expression(source("s", 1, fail)), how);
+  }
+  complete("caught close", () => caught(source("s", undefined, fail)), "throw");
+  complete("expression", () => expression(source("s", 1)), "next");
+}
+
+function* headers(): any {
+  let x: any, y: any;
+  let n = 0;
+  while (([x = yield "while"] = [] as any) && n++ < 2) console.log("while:", x);
+  for (; ({ x = yield "for" } = {} as any) && n < 5; [y = yield "update"] = []) {
+    n++;
+    console.log("for:", x, y);
+  }
+  do n++;
+  while (({ ...{ n }, x: yield "do" }).x && n < 7);
+}
+
 let C: any;
 let D: any;
 const cast = ([C as any, D!] = [1, 2]);
@@ -59,5 +141,11 @@ async function main(): Promise<void> {
   console.log(it.next().value);
   console.log(it.next("p").value);
   console.log(it.next("dv").done);
+  closing();
+  const loop = headers();
+  for (let step = loop.next(), k = 1; !step.done; k++) {
+    console.log(step.value);
+    step = loop.next(k);
+  }
 }
 main();

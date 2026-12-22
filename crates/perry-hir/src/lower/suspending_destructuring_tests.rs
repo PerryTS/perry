@@ -112,3 +112,40 @@ fn a_suspending_destructuring_assignment_keeps_the_builder() {
     );
     assert_eq!(key_calls, 1, "{body:?}");
 }
+
+/// The completion local of every array pattern `try` in `body`.
+fn completions(body: &[Stmt], out: &mut Vec<Option<u32>>) {
+    for stmt in body {
+        if let Stmt::Try {
+            finally,
+            forof_completion,
+            ..
+        } = stmt
+        {
+            assert_eq!(finally.is_some(), forof_completion.is_some());
+            out.push(*forof_completion);
+        }
+        crate::walker::stmt_for_each_child(stmt, &mut |s| {
+            completions(std::slice::from_ref(s), out)
+        });
+    }
+}
+
+/// A generator's `return()` runs neither the `catch` nor the statements after
+/// the `try`, so a pattern holding a `yield` closes its iterator in a
+/// `finally`. An `await` has no such completion and keeps the plain `try`.
+#[test]
+fn an_array_pattern_that_yields_closes_its_iterator_in_a_finally() {
+    let m = lower(
+        "function* assigned(o: any, src: any): any { [o[yield 0]] = src; }\n\
+         function* declared(src: any): any { const [a = yield 0] = src; }\n\
+         async function awaited(o: any, src: any): Promise<any> { [o[await 0]] = src; }",
+    );
+    for (name, closes) in [("assigned", true), ("declared", true), ("awaited", false)] {
+        let f = m.functions.iter().find(|f| f.name == name).expect(name);
+        let mut found = Vec::new();
+        completions(&f.body, &mut found);
+        assert_eq!(found.len(), 1, "{name}");
+        assert_eq!(found[0].is_some(), closes, "{name}");
+    }
+}
