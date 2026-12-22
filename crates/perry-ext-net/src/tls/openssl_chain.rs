@@ -13,8 +13,8 @@ use x509_cert::der::{
     Decode, Encode, Reader, SliceReader, Tag,
 };
 use x509_cert::ext::pkix::{
-    AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, NameConstraints,
-    SubjectKeyIdentifier,
+    AuthorityKeyIdentifier, BasicConstraints, CrlDistributionPoints, ExtendedKeyUsage, KeyUsage,
+    NameConstraints, SubjectAltName, SubjectKeyIdentifier,
 };
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
 use x509_cert::Version;
@@ -63,6 +63,9 @@ pub(super) struct Certificate {
     /// The encoded TBSCertificate, which is what the issuer signed; encoding
     /// `parsed` again need not give the same bytes.
     signed: Vec<u8>,
+    /// Every extension OpenSSL reads ahead is there at most once and parses.
+    /// It takes any other certificate neither as an issuer nor as issued.
+    readable: bool,
 }
 
 impl Certificate {
@@ -70,7 +73,19 @@ impl Certificate {
         let parsed = RawCertificate::from_der(der).ok()?;
         let fields = AnyRef::from_der(der).ok()?.value();
         let signed = SliceReader::new(fields).ok()?.tlv_bytes().ok()?.to_vec();
-        Some(Self { parsed, signed })
+        let readable = is_readable::<KeyUsage>(&parsed)
+            && is_readable::<ExtendedKeyUsage>(&parsed)
+            && is_readable::<BasicConstraints>(&parsed)
+            && is_readable::<AuthorityKeyIdentifier>(&parsed)
+            && is_readable::<SubjectKeyIdentifier>(&parsed)
+            && is_readable::<SubjectAltName>(&parsed)
+            && is_readable::<NameConstraints>(&parsed)
+            && is_readable::<CrlDistributionPoints>(&parsed);
+        Some(Self {
+            parsed,
+            signed,
+            readable,
+        })
     }
 }
 
@@ -88,8 +103,7 @@ pub(super) struct Trusted {
     /// The certificates of `ca`. As in OpenSSL's store, one that is not
     /// self-signed can be a link of the chain but not its end.
     pub(super) certificates: Vec<Certificate>,
-    /// The roots of which only the name and key are kept: the built-in ones,
-    /// and a certificate of `ca` that only webpki can read.
+    /// The built-in roots, of which only the name and key are kept.
     pub(super) anchors: std::sync::Arc<rustls::RootCertStore>,
 }
 
@@ -98,9 +112,12 @@ pub(super) struct Verdict {
     /// Every property of the chain was checked here, signatures included, so
     /// that no failure means the chain is good.
     pub(super) complete: bool,
+    /// This build has no algorithm for a signature of the chain.
+    unchecked: bool,
 }
 
-/// `None` when a presented certificate does not parse.
+/// `None` when a presented certificate does not parse; OpenSSL ends the
+/// handshake there.
 pub(super) fn judge<'a>(
     presented: impl IntoIterator<Item = &'a [u8]>,
     trusted: &Trusted,
@@ -114,6 +131,7 @@ pub(super) fn judge<'a>(
     let mut verdict = Verdict {
         failure: None,
         complete: true,
+        unchecked: false,
     };
 
     // build_chain: the trusted certificates first, then the presented ones
@@ -175,6 +193,9 @@ pub(super) fn judge<'a>(
 
     verdict.check_extensions(&chain);
     verdict.internal_verify(&chain, self_signed, anchor.as_ref(), now);
+    if verdict.unchecked && verdict.failure.is_none() {
+        verdict.fail(UNVERIFIED_LEAF);
+    }
     Some(verdict)
 }
 
@@ -195,11 +216,6 @@ impl Verdict {
                 // Left to webpki.
                 self.complete &= extension.extn_id != NameConstraints::OID;
             }
-            self.complete &= is_readable::<KeyUsage>(certificate)
-                && is_readable::<ExtendedKeyUsage>(certificate)
-                && is_readable::<BasicConstraints>(certificate)
-                && is_readable::<AuthorityKeyIdentifier>(certificate)
-                && is_readable::<SubjectKeyIdentifier>(certificate);
             let may_issue = is_ca(certificate);
             if is_issuer && !may_issue {
                 self.fail(INVALID_CA);
@@ -262,7 +278,7 @@ impl Verdict {
         match signed_by(certificate, key) {
             Some(true) => {}
             Some(false) => self.fail(BAD_SIGNATURE),
-            None => self.complete = false,
+            None => self.unchecked = true,
         }
     }
 }
@@ -338,9 +354,12 @@ fn find_issuer<'a>(
 }
 
 /// OpenSSL's `X509_check_issued`: the issuer's name, then the authority key
-/// identifier, which tells apart two issuers with one name. An identifier
-/// either certificate lacks does not count against the pair.
+/// identifier and the kind of key, which tell apart two issuers with one name.
+/// An identifier either certificate lacks does not count against the pair.
 fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
+    if !certificate.readable || !issuer.readable || !may_be_signed_by(certificate, issuer) {
+        return false;
+    }
     let authority = extension::<AuthorityKeyIdentifier>(certificate);
     let (tbs, issuer_tbs) = (certificate.tbs_certificate(), issuer.tbs_certificate());
     if tbs.issuer() != issuer_tbs.subject() {
@@ -362,12 +381,29 @@ fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
             .is_none_or(|serial| serial.as_bytes() == issuer_tbs.serial_number().as_bytes())
 }
 
+/// Whether the issuer's key is of the kind that makes such signatures. An
+/// algorithm that is not listed is left to the signature's own check.
+fn may_be_signed_by(certificate: &Certificate, issuer: &Certificate) -> bool {
+    const RSA: &str = "1.2.840.113549.1.1.";
+    let signature = certificate.signature_algorithm().oid.to_string();
+    let key = public_key(issuer).algorithm.oid.to_string();
+    if signature.starts_with(RSA) {
+        key.starts_with(RSA)
+    } else if signature.starts_with("1.2.840.10045.4.") {
+        key == "1.2.840.10045.2.1"
+    } else {
+        // Ed25519 and Ed448 name the key and the signature alike.
+        !signature.starts_with("1.3.101.") || key == signature
+    }
+}
+
 /// The built-in roots that `certificate` names as its issuer.
 fn anchors<'a>(
     trusted: &'a Trusted,
     certificate: &Certificate,
 ) -> impl Iterator<Item = &'a TrustAnchor<'static>> {
     let issuer = certificate.tbs_certificate().issuer().to_der().ok();
+    let issuer = issuer.filter(|_| certificate.readable);
     // An anchor holds the contents of the name's SEQUENCE.
     let name = issuer.and_then(|der| Some(AnyRef::from_der(&der).ok()?.value().to_vec()));
     let roots = trusted.anchors.roots.iter();
@@ -384,18 +420,19 @@ fn public_key(certificate: &Certificate) -> &SubjectPublicKeyInfoOwned {
     certificate.tbs_certificate().subject_public_key_info()
 }
 
-/// `None` also for an extension that does not parse: see [`is_readable`].
+/// `None` also for an extension that does not parse: see
+/// [`Certificate::readable`].
 fn extension<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &Certificate) -> Option<T> {
     encoded::<T>(certificate).find_map(|der| T::from_der(der).ok())
 }
 
 /// The extension is absent, or there once and parses.
-fn is_readable<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &Certificate) -> bool {
+fn is_readable<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &RawCertificate) -> bool {
     let mut found = encoded::<T>(certificate);
     found.next().is_none_or(|der| T::from_der(der).is_ok()) && found.next().is_none()
 }
 
-fn encoded<T: AssociatedOid>(certificate: &Certificate) -> impl Iterator<Item = &[u8]> {
+fn encoded<T: AssociatedOid>(certificate: &RawCertificate) -> impl Iterator<Item = &[u8]> {
     let extensions = certificate.tbs_certificate().extensions();
     extensions
         .into_iter()

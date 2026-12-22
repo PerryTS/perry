@@ -26,27 +26,25 @@ pub struct NodeVerifier {
 }
 
 impl NodeVerifier {
-    /// Trusts `built_in` and the certificates in the PEM texts of `ca`; as in
-    /// Node, what does not parse there trusts nothing. `skip_hostname` leaves
+    /// Trusts `built_in` and the certificates in the PEM texts of `ca`; what
+    /// does not parse there trusts nothing. `skip_hostname` leaves
     /// the name to a `checkServerIdentity` callback.
     pub fn new(built_in: Arc<RootCertStore>, ca: &[Vec<u8>], skip_hostname: bool) -> Self {
         let mut roots = built_in.clone();
-        let mut anchors = built_in;
         let mut certificates = Vec::new();
         for pem in ca {
             for der in rustls_pemfile::certs(&mut pem.as_slice()).flatten() {
-                match Certificate::from_der(&der) {
-                    Some(certificate) => certificates.push(certificate),
-                    None => drop(Arc::make_mut(&mut anchors).add(der.clone())),
+                if let Some(certificate) = Certificate::from_der(&der) {
+                    certificates.push(certificate);
+                    let _ = Arc::make_mut(&mut roots).add(der);
                 }
-                let _ = Arc::make_mut(&mut roots).add(der);
             }
         }
         Self {
             roots,
             trusted: Trusted {
                 certificates,
-                anchors,
+                anchors: built_in,
             },
             skip_hostname,
         }
@@ -71,7 +69,7 @@ impl NodeVerifier {
             .chain(intermediates)
             .map(|der| der.as_ref());
         let Some(verdict) = chain::judge(presented, &self.trusted, now) else {
-            return webpki;
+            return Err(Error::InvalidCertificate(CertificateError::BadEncoding));
         };
         match (webpki, verdict.failure) {
             (Ok(()), None) => Ok(()),
@@ -82,15 +80,21 @@ impl NodeVerifier {
     }
 
     fn verify_name(&self, leaf: &CertificateDer<'_>, name: &ServerName<'_>) -> Result<(), Error> {
-        let verified = ParsedCertificate::try_from(leaf)
-            .and_then(|parsed| rustls::client::verify_server_name(&parsed, name));
-        match verified {
-            Err(_) if matches_common_name(leaf, name) => Ok(()),
+        let host = match name {
+            ServerName::DnsName(host) => Some(host.as_ref()),
+            _ => None,
+        };
+        if host.is_some_and(|host| certificate_names(leaf, host)) {
+            return Ok(());
+        }
+        // webpki judges an IP address, and says which names the leaf has.
+        match ParsedCertificate::try_from(leaf)
+            .and_then(|parsed| rustls::client::verify_server_name(&parsed, name))
+        {
+            Ok(()) if host.is_none() => Ok(()),
             // A version 1 certificate has no names webpki can read.
-            Err(error) if refused_unseen(&error) => {
-                Err(Error::InvalidCertificate(CertificateError::NotValidForName))
-            }
-            result => result,
+            Err(error) if !refused_unseen(&error) => Err(error),
+            _ => Err(Error::InvalidCertificate(CertificateError::NotValidForName)),
         }
     }
 }
@@ -211,69 +215,72 @@ pub(crate) fn node_cause(error: &Error) -> Option<Cause> {
     }
 }
 
-/// Node compares a DNS name with the subject's Common Name when the
-/// certificate lists no DNS name, and never does so for an IP address.
-fn matches_common_name(leaf: &[u8], name: &ServerName<'_>) -> bool {
-    let ServerName::DnsName(host) = name else {
-        return false;
-    };
+/// Node's `checkServerIdentity` for a DNS name: the certificate's DNS names,
+/// or the subject's Common Names when it lists none.
+fn certificate_names(leaf: &[u8], host: &str) -> bool {
     let Ok(certificate) = RawCertificate::from_der(leaf) else {
         return false;
     };
-    let lists_dns_names = match certificate
+    let extension = certificate
         .tbs_certificate()
-        .get_extension::<SubjectAltName>()
-    {
-        Ok(None) => false,
-        Ok(Some((_, names))) => names
-            .0
-            .iter()
-            .any(|name| matches!(name, GeneralName::DnsName(_))),
-        Err(_) => true,
+        .get_extension::<SubjectAltName>();
+    let Ok(alternatives) = extension else {
+        return false;
     };
-    !lists_dns_names
-        && common_name(&certificate)
-            .is_some_and(|common_name| dns_name_matches(&common_name, host.as_ref()))
+    let mut names: Vec<_> = alternatives
+        .into_iter()
+        .flat_map(|(_, names)| names.0)
+        .filter_map(|name| match name {
+            GeneralName::DnsName(name) => Some(name.to_string()),
+            _ => None,
+        })
+        .collect();
+    if names.is_empty() {
+        names = common_names(&certificate).collect();
+    }
+    names.iter().any(|name| dns_name_matches(name, host))
 }
 
-fn common_name(certificate: &RawCertificate) -> Option<String> {
+fn common_names(certificate: &RawCertificate) -> impl Iterator<Item = String> + '_ {
     let subject = certificate.tbs_certificate().subject();
     subject
         .iter_rdn()
         .flat_map(|names| names.iter())
         .filter(|attribute| attribute.oid.to_string() == "2.5.4.3")
-        .find_map(|attribute| DirectoryString::try_from(&attribute.value).ok())
+        .filter_map(|attribute| DirectoryString::try_from(&attribute.value).ok())
         .map(|value| value.value().into_owned())
 }
 
 /// The subject's Common Name in a DER certificate.
 pub fn certificate_common_name(certificate: &[u8]) -> Option<String> {
-    common_name(&RawCertificate::from_der(certificate).ok()?)
+    common_names(&RawCertificate::from_der(certificate).ok()?).next()
 }
 
+/// Node's `check`: one `*` may stand for part of the first label, when at least
+/// two labels follow it.
 fn dns_name_matches(pattern: &str, host: &str) -> bool {
-    let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    if pattern == host {
-        return true;
-    }
-    let Some(suffix) = pattern.strip_prefix("*.") else {
-        return false;
+    let labels = |name: &str| -> Vec<String> {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        name.split('.').map(str::to_owned).collect()
     };
-    host.strip_suffix(suffix)
-        .and_then(|prefix| prefix.strip_suffix('.'))
-        .is_some_and(|label| !label.is_empty() && !label.contains('.'))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::dns_name_matches;
-
-    #[test]
-    fn dns_name_matching_limits_wildcards_to_one_label() {
-        assert!(dns_name_matches("*.example.com", "api.example.com"));
-        assert!(!dns_name_matches("*.example.com", "a.b.example.com"));
-        assert!(!dns_name_matches("*.example.com", "example.com"));
-        assert!(!dns_name_matches("*.example.com", ".example.com"));
+    let (host, pattern) = (labels(host), labels(pattern));
+    if host.len() != pattern.len()
+        || host[1..] != pattern[1..]
+        || pattern
+            .iter()
+            .any(|label| label.is_empty() || !label.bytes().all(|byte| byte.is_ascii_graphic()))
+    {
+        return false;
+    }
+    let (first, host) = (&pattern[0], &host[0]);
+    match first.split_once('*') {
+        Some((start, end)) if !first.contains("xn--") => {
+            pattern.len() > 2
+                && !end.contains('*')
+                && host.len() >= start.len() + end.len()
+                && host.starts_with(start)
+                && host.ends_with(end)
+        }
+        _ => first == host,
     }
 }

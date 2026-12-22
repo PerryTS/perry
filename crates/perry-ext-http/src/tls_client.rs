@@ -541,7 +541,10 @@ fn pfx_certificate_and_key(
 /// Node reads a falsy `ca` as absent.
 fn explicit_ca(ca: &serde_json::Value) -> Option<Vec<Vec<u8>>> {
     use serde_json::Value;
-    if matches!(ca, Value::Null | Value::Bool(false)) || ca.as_str() == Some("") {
+    if matches!(ca, Value::Null | Value::Bool(false))
+        || ca.as_str() == Some("")
+        || ca.as_f64() == Some(0.0)
+    {
         return None;
     }
     let mut pems = Vec::new();
@@ -793,7 +796,7 @@ mod tests {
 
     #[test]
     fn a_falsy_ca_keeps_the_default_roots() {
-        for absent in [json!(null), json!(""), json!(false)] {
+        for absent in [json!(null), json!(""), json!(false), json!(0), json!(0.0)] {
             assert_eq!(explicit_ca(&absent), None, "{absent}");
         }
         assert_eq!(explicit_ca(&json!([])), Some(Vec::new()));

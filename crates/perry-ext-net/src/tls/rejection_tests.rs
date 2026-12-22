@@ -596,6 +596,31 @@ fn serial_numbers_may_be_longer_than_rfc_5280_allows() {
     assert_eq!(judge(&[], &leaf), Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"));
 }
 
+// webpki passes over what it cannot read. The intermediate alone in `ca` is
+// what it would accept here and OpenSSL would not.
+#[test]
+fn an_unreadable_certificate_does_not_leave_the_verdict_to_webpki() {
+    let _serial = crate::test_serial();
+    let (leaf, intermediate) = ("trust-leaf-by-intermediate.pem", "trust-intermediate.pem");
+    let sent = fixture_chain(&[leaf, intermediate]);
+    let judge = |chain: &[Vec<u8>], ca: &str| verdict(&[ca], chain, "localhost", false);
+    assert_eq!(judge(&sent, "trust-ca.pem"), Ok(()));
+    assert_eq!(judge(&sent, intermediate), Err("UNABLE_TO_GET_ISSUER_CERT"));
+    let trailing_byte = [&sent[1][..], &[0]].concat();
+    for extra in [b"text".to_vec(), vec![0x30, 3, 2, 1, 1], trailing_byte] {
+        let mut chain = sent.clone();
+        chain.push(extra);
+        for ca in ["trust-ca.pem", intermediate] {
+            assert!(judge(&chain, ca).is_err(), "{ca}");
+        }
+    }
+
+    // In `ca`, a certificate whose dates webpki does not look at.
+    let undated = "trust-ca-unreadable-dates.pem";
+    assert_eq!(root_store(&fixture_chain(&[undated])[0]).len(), 1);
+    assert!(judge(&sent, undated).is_err());
+}
+
 // Node builds its root store once per process, whatever the first connection
 // asked for.
 #[test]

@@ -50,3 +50,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
 serial=0x$(printf '6f%.0s' $(seq 28))
 sign leaf ca-long-serial leaf-long-serial "$san"
+# trust-ca.pem with a letter in its first date.
+openssl x509 -in trust-ca.pem -outform DER | perl -0777 -pe 's/\x17\x0d./\x17\x0dx/s' > "$tmp/der"
+{ echo "-----BEGIN CERTIFICATE-----"; openssl base64 -in "$tmp/der"
+  echo "-----END CERTIFICATE-----"; } > trust-ca-unreadable-dates.pem
