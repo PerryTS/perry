@@ -1521,6 +1521,18 @@ fn lower_module(
         func_signatures,
         func_synthetic_arguments,
     } = func_registry::build_func_registry(hir, &module_prefix);
+    // Function bindings initialized at link time (16.2.1.7.3.1): their value
+    // is stored by the literal preparation every module runs before the first
+    // module body, not by their declaration statement.
+    strings.link_function_bindings = hir
+        .link_time_function_bindings_in(entry_outline::logical_entry_stmts(hir))
+        .into_iter()
+        .filter_map(|(local, func)| {
+            let global = module_globals.get(&local)?.clone();
+            let wrapper = format!("__perry_wrap_{}", func_names.get(&func)?);
+            Some((local, (func, global, wrapper)))
+        })
+        .collect();
     // Every body's kind bits before the first body compiles: a closure's
     // birth sizes its own slots from them (`body_kinds`).
     body_kinds::note_body_kinds(&llmod, hir, &module_prefix, &func_names, &closures);

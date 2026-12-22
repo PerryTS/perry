@@ -120,3 +120,50 @@ fn a_declaration_nothing_assigns_is_exported_itself() {
     assert!(class_is_exported(&m, "Ev") && class_is_exported(&m, "D"));
     assert!(function_is_exported(&m, "f") && function_export(&m, "f"));
 }
+
+/// 16.2.1.7.3.1 InitializeEnvironment: the binding of a function declaration
+/// holds its function before any module is evaluated. An assigned exported
+/// one has storage, and the module names it.
+#[test]
+fn an_assigned_exported_function_is_bound_at_link_time() {
+    for source in [
+        "export function f() {} f = null;",
+        "function f() {} f = null; export { f as g };",
+        "export default function f() {} f = null;",
+        "export async function f() {} f = null;",
+        "export function* f() {} f = null;",
+    ] {
+        let module = lower(source);
+        let function = module
+            .functions
+            .iter()
+            .find(|f| f.name == "f")
+            .expect(source);
+        let linked = module.link_time_function_bindings();
+        assert_eq!(linked.len(), 1, "{source}");
+        assert_eq!(linked[0].1, function.id, "{source}");
+        assert!(
+            matches!(binding(&module, "f"), Some(Expr::FuncRef(id)) if *id == function.id),
+            "{source}"
+        );
+    }
+}
+
+/// Nothing else is: an unassigned or unexported function declaration, a
+/// class (15.7.15: initialized when its statement runs), a variable that
+/// holds a function.
+#[test]
+fn other_bindings_are_not_bound_at_link_time() {
+    for source in [
+        "export function f() {}",
+        "function f() {} f = null;",
+        "export class C {} C = null;",
+        "function g() {} export let f = g; f = null;",
+        "function g() {} export var f = g; f = null;",
+    ] {
+        assert!(
+            lower(source).link_time_function_bindings().is_empty(),
+            "{source}"
+        );
+    }
+}

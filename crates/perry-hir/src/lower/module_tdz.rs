@@ -216,6 +216,11 @@ fn early_read_vars(
             }
         }
     }
+    // A function binding initialized at link time is no `var`: it holds its
+    // function before any statement runs (16.2.1.7.3.1), never `undefined`.
+    for (id, _) in module.link_time_function_bindings() {
+        decl.remove(&id);
+    }
     if decl.is_empty() {
         return Vec::new();
     }
