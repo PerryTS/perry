@@ -220,6 +220,7 @@ fn is_server_response_member(name: &str) -> bool {
             | "addTrailers"
             | "end"
             | "flushHeaders"
+            | "_implicitHeader"
             | "cork"
             | "uncork"
             | "destroy"

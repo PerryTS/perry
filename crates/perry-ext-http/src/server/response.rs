@@ -947,6 +947,30 @@ pub(crate) fn implicit_header(handle: i64) {
     unsafe { perry_ffi::call_value(method, this, &[status]) };
 }
 
+/// `ServerResponse.prototype._implicitHeader`, called by a program
+/// (`compression` runs it before it looks at the headers):
+/// `this.writeHead(this.statusCode)`, two property reads.
+pub(super) fn call_write_head(handle: i64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let read = |name: &'static [u8]| {
+        // SAFETY: a property read on the live response `owner` keeps current.
+        unsafe {
+            js_get_property(
+                handle_to_pointer_f64(owner.get()),
+                name.as_ptr() as i64,
+                name.len() as i64,
+            )
+        }
+    };
+    let method = scope.root_nanbox(read(b"writeHead"));
+    let status = read(b"statusCode");
+    let this = perry_ffi::JsThis::from_f64(handle_to_pointer_f64(owner.get()));
+    // SAFETY: `method` is rooted, and a non-function throws as in node.
+    unsafe { perry_ffi::call_value(method.get(), this, &[status]) };
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 /// node's `writeHead` on a heap response: `statusMessage`, `statusCode`, then
 /// `_header` (`_storeHeader`).
 fn finish_heap_head(handle: i64, status: f64, reason: Option<String>) {

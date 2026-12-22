@@ -880,6 +880,7 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
             }
             "end" => super::response_methods::end(response_root.get(), args),
             "flushHeaders" => super::response_methods::flush_headers(response_root.get(), args),
+            "_implicitHeader" => super::response::call_write_head(response_root.get()),
             "cork" => {
                 js_node_http_res_cork(response_root.get());
                 undef
@@ -1623,6 +1624,7 @@ fn server_response_method_bytes(name: &str) -> Option<&'static [u8]> {
         "assignSocket" => Some(b"assignSocket"),
         "detachSocket" => Some(b"detachSocket"),
         "flushHeaders" => Some(b"flushHeaders"),
+        "_implicitHeader" => Some(b"_implicitHeader"),
         "cork" => Some(b"cork"),
         "uncork" => Some(b"uncork"),
         "destroy" => Some(b"destroy"),
@@ -1645,7 +1647,11 @@ fn server_response_method_bytes_for_handle(handle: i64, name: &str) -> Option<&'
         .unwrap_or(false)
         && matches!(
             name,
-            "writeHead" | "writeEarlyHints" | "writeContinue" | "writeProcessing"
+            "writeHead"
+                | "_implicitHeader"
+                | "writeEarlyHints"
+                | "writeContinue"
+                | "writeProcessing"
         )
     {
         return None;
