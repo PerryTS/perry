@@ -221,10 +221,9 @@ pub struct FactsConfig {
     /// Manifest contracts. As for primitive externs, a native function can
     /// access program objects only through values delivered to foreign code.
     pub native_externs: NativeExterns,
-    /// JSON position classes (`solve::json_pos`), default OFF
-    /// (`PERRY_FACTS_JSON_POSITIONS=1`): off, a parse's objects are one
-    /// token (BATCHB28: on, the three.js skin solve runs past its bound).
-    pub json_positions: bool,
+    /// JSON position classes (`solve::json_pos`) are on. Set (the tests'
+    /// control), the objects of one parse are one token.
+    pub no_json_positions: bool,
     /// The program links an approved Node-API addon (the driver's
     /// `native_addons`): perry installs the runtime's Node-API host
     /// (`js_runtime_install_node_api_host`) only then, and without it a
@@ -807,6 +806,7 @@ fn generate<'a>(
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
     g.m.forin_own_get_sabotage = cfg.sabotage.as_deref() == Some("forinownget");
     g.m.assign_index_sabotage = cfg.sabotage.as_deref() == Some("assignindex");
+    g.m.forin_meet_sabotage = cfg.sabotage.as_deref() == Some("forinmeet");
     g.m.iter_record_sabotage = cfg.sabotage.as_deref() == Some("iterrecord");
     g.m.using_dispose_sabotage = cfg.sabotage.as_deref() == Some("usingdispose");
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
@@ -872,7 +872,7 @@ fn generate<'a>(
             }
         }
     }
-    g.m.json_positions = cfg.json_positions;
+    g.m.json_positions = !cfg.no_json_positions;
     g.m.node_addons = cfg.node_addons;
     g.name_folds = reach::name_folds() && cfg.sabotage.as_deref() != Some("noreachfolds");
     g.m.reach_new_target =

@@ -2143,7 +2143,7 @@ pub struct Model {
     /// default, DECISIONS 217): a `proto_checked` site never stores under
     /// `"__proto__"`; the program checks it.
     pub computed_proto_writes: bool,
-    /// `FactsConfig::json_positions`: `JSON.parse` results are position
+    /// `!FactsConfig::no_json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,
     /// `FactsConfig::node_addons`: a computed `require` may load a `.node`
@@ -2951,6 +2951,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
     /// the elements of an Array source under any key of the target.
     pub assign_index_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinmeet`): the for-in path
+    /// gate never sees the store's receiver meet a holder of the path.
+    pub forin_meet_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`

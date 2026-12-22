@@ -585,7 +585,7 @@ pub(crate) fn run(
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
         computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
-        json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
+        no_json_positions: false,
         node_addons,
         host,
         // The STOP diagnostics name a CJS module's position by the file's
@@ -2333,7 +2333,7 @@ pub(crate) fn activation(
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
         computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
-        json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
+        no_json_positions: false,
         node_addons,
         native_externs,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
