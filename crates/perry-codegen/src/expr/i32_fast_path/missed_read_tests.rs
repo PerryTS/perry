@@ -22,6 +22,9 @@ fn body(source: &str) -> String {
     let mut elision = ElisionFacts::default();
     elision.local_reps.insert(e, FactsRep::F64);
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    // The assertions read x86-64 IR: Apple arm64 converts to int32 in one
+    // instruction.
+    opts.target = Some("x86_64-unknown-linux-gnu".into());
     opts.program_facts = ProgramFactsView {
         elision: std::sync::Arc::new(elision),
         ..Default::default()

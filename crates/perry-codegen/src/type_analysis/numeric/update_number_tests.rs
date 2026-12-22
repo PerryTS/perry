@@ -66,8 +66,13 @@ fn an_unproven_local_keeps_the_dynamic_update_and_compare() {
         let ir = body(source);
         assert!(tag_tested_compare(&ir), "{source}: {ir}");
     }
-    for (e, helper) in [("x-- * 2", "@js_dynamic_mul("), ("x-- & 7", "@js_dynamic_bitand(")] {
-        let ir = body(&format!("function run(k: any) {{ let x = k; return {e}; }}"));
+    for (e, helper) in [
+        ("x-- * 2", "@js_dynamic_mul("),
+        ("x-- & 7", "@js_dynamic_bitand("),
+    ] {
+        let ir = body(&format!(
+            "function run(k: any) {{ let x = k; return {e}; }}"
+        ));
         assert!(ir.contains(helper), "{e}: {ir}");
     }
 }

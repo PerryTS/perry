@@ -387,7 +387,10 @@ fn a_key_that_may_be_undefined_is_a_pair_with_the_fact() {
         "the bounds test compares the selected key itself:\n{f}"
     );
     // Nothing narrows or converts the key ahead of its test.
-    for l in f.lines().take_while(|l| !l.contains(&format!("icmp ult i64 {key},"))) {
+    for l in f
+        .lines()
+        .take_while(|l| !l.contains(&format!("icmp ult i64 {key},")))
+    {
         assert!(
             !l.contains(&format!("{key} to ")) && !l.contains(&format!("@llvm.assume(i1 {key}")),
             "{l}\n{f}"
@@ -412,16 +415,19 @@ fn a_key_that_may_be_undefined_is_no_pair_without_the_fact() {
 #[test]
 fn a_value_over_a_pair_key_read_needs_no_local() {
     let stmts = || {
-        vec![Stmt::Return(Some(binary(
-            BinaryOp::Add,
-            Expr::Logical {
-                op: LogicalOp::Or,
-                left: Box::new(read(0, A, read(1, B, Expr::Integer(1)))),
-                right: Box::new(Expr::Integer(12)),
-                byte_offset: 0,
-            },
-            read(3, B, Expr::Integer(2)),
-        )), 0)]
+        vec![Stmt::Return(
+            Some(binary(
+                BinaryOp::Add,
+                Expr::Logical {
+                    op: LogicalOp::Or,
+                    left: Box::new(read(0, A, read(1, B, Expr::Integer(1)))),
+                    right: Box::new(Expr::Integer(12)),
+                    byte_offset: 0,
+                },
+                read(3, B, Expr::Integer(2)),
+            )),
+            0,
+        )]
     };
     let f = compile_with(stmts(), &[0]);
     assert_eq!(count(&f, ", i64 -1, i64 "), 1, "{f}");
@@ -445,7 +451,11 @@ fn a_key_of_no_proven_integer_kind_is_no_pair_with_the_fact() {
         index: Box::new(Expr::Integer(1)),
     };
     let f = compile_with(
-        vec![or_zero(binary(BinaryOp::Add, read(0, A, key), Expr::Integer(1)))],
+        vec![or_zero(binary(
+            BinaryOp::Add,
+            read(0, A, key),
+            Expr::Integer(1),
+        ))],
         &[0],
     );
     assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");

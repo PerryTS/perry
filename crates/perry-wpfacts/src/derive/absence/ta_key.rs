@@ -144,7 +144,10 @@ pub(crate) fn ta_key_miss(m: &Model, recv: NodeId, idx: NodeId) -> Result<bool, 
     {
         return Err("chain:native-write");
     }
-    if m.accessors.iter().any(|(&(h, ka), _)| holder(h) && names(ka)) {
+    if m.accessors
+        .iter()
+        .any(|(&(h, ka), _)| holder(h) && names(ka))
+    {
         return Err("chain:accessor");
     }
     Ok(true)

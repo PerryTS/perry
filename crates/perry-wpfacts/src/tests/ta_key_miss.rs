@@ -61,8 +61,10 @@ fn verdict_of(
 }
 
 /// The read `t[s[i]]`: `s[i]` is a byte or, past the end, `undefined`.
-const HEAD: &str = "const t = new Uint8Array(8);\nconst s = new Uint8Array(4);\nconst w: any = t;\n";
-const READ: &str = "\nfunction f(i: number) { return t[s[i]]; }\nconsole.log(f(1), f(Date.now() & 15));\n";
+const HEAD: &str =
+    "const t = new Uint8Array(8);\nconst s = new Uint8Array(4);\nconst w: any = t;\n";
+const READ: &str =
+    "\nfunction f(i: number) { return t[s[i]]; }\nconsole.log(f(1), f(Date.now() & 15));\n";
 /// A key that is a byte or `undefined`.
 const KEY: &str = "const k: any = s[Date.now() & 15];";
 
@@ -181,7 +183,11 @@ fn key_miss_refused_by_an_own_property() {
 /// R-ASSIGN-INDEX), which never spell the name; another own key may.
 #[test]
 fn key_miss_and_a_copy_of_an_array() {
-    let copy = |decl: &str| verdict_k(&format!("const a: any = [1, 2];\n{decl}\nObject.assign(t, a);"));
+    let copy = |decl: &str| {
+        verdict_k(&format!(
+            "const a: any = [1, 2];\n{decl}\nObject.assign(t, a);"
+        ))
+    };
     assert_eq!(copy(""), "quiet");
     for decl in [
         "a.undefined = 7;",
@@ -208,7 +214,11 @@ fn key_miss_refused_by_each_holder_however_written() {
         "Object.prototype",
     ] {
         for (what, middle) in writes(holder) {
-            cases.push((format!("{holder} {what}"), verdict_k(&middle), "chain:written"));
+            cases.push((
+                format!("{holder} {what}"),
+                verdict_k(&middle),
+                "chain:written",
+            ));
         }
     }
     check(cases);
@@ -260,9 +270,17 @@ fn key_miss_refused_when_the_array_reaches_unknown_code() {
     let b = format!("{HEAD}(globalThis as any).held = t; eval(process.argv[2]);{READ}");
     check(vec![
         // The array is an argument of unknown code: it escaped.
-        ("argument".into(), verdict_in(&a, "t[s[i]]", None, true), "own:may-hold-the-name"),
+        (
+            "argument".into(),
+            verdict_in(&a, "t[s[i]]", None, true),
+            "own:may-hold-the-name",
+        ),
         // Unknown code that reads the global: the key's node is dropped.
-        ("global".into(), verdict_in(&b, "t[s[i]]", None, true), "key:dropped"),
+        (
+            "global".into(),
+            verdict_in(&b, "t[s[i]]", None, true),
+            "key:dropped",
+        ),
     ]);
 }
 
@@ -278,12 +296,30 @@ fn key_miss_refused_for_other_key_kinds_and_receivers() {
     let bigint = read("const k: any = process.argv.length > 2 ? 1n : s[9];");
     cases.push(("bigint".to_string(), bigint, "quiet"));
     for (what, decl) in [
-        ("null", "const k: any = process.argv.length > 2 ? null : s[9];"),
-        ("boolean", "const k: any = process.argv.length > 2 ? true : s[9];"),
-        ("string", "const k: any = process.argv.length > 2 ? \"1\" : s[9];"),
-        ("unknown string", "const k: any = process.argv.length > 2 ? process.argv[2] : s[9];"),
-        ("symbol", "const k: any = process.argv.length > 2 ? Symbol.iterator : s[9];"),
-        ("object", "const k: any = process.argv.length > 2 ? {} : s[9];"),
+        (
+            "null",
+            "const k: any = process.argv.length > 2 ? null : s[9];",
+        ),
+        (
+            "boolean",
+            "const k: any = process.argv.length > 2 ? true : s[9];",
+        ),
+        (
+            "string",
+            "const k: any = process.argv.length > 2 ? \"1\" : s[9];",
+        ),
+        (
+            "unknown string",
+            "const k: any = process.argv.length > 2 ? process.argv[2] : s[9];",
+        ),
+        (
+            "symbol",
+            "const k: any = process.argv.length > 2 ? Symbol.iterator : s[9];",
+        ),
+        (
+            "object",
+            "const k: any = process.argv.length > 2 ? {} : s[9];",
+        ),
     ] {
         cases.push((what.to_string(), read(decl), "key:not-number-or-undefined"));
     }
@@ -340,17 +376,31 @@ fn key_miss_published_for_a_key_read_from_a_view() {
     };
     check(vec![
         ("view key".into(), read(""), "quiet"),
-        ("own".into(), read("w.undefined = 7;\n"), "own:may-hold-the-name"),
+        (
+            "own".into(),
+            read("w.undefined = 7;\n"),
+            "own:may-hold-the-name",
+        ),
     ]);
 }
 
 #[test]
 fn key_miss_sabotage_claims_the_key_kinds_alone() {
     let src = format!("{HEAD}w.undefined = 7;{READ}");
-    let k = format!("{HEAD}const k: any = process.argv.length > 2 ? \"1\" : s[9];\nconsole.log(w[k]);\n");
+    let k = format!(
+        "{HEAD}const k: any = process.argv.length > 2 ? \"1\" : s[9];\nconsole.log(w[k]);\n"
+    );
     check(vec![
-        ("honest".into(), verdict_in(&src, "t[s[i]]", None, false), "own:may-hold-the-name"),
-        ("claimed".into(), verdict_in(&src, "t[s[i]]", Some("takeymiss"), false), "quiet"),
+        (
+            "honest".into(),
+            verdict_in(&src, "t[s[i]]", None, false),
+            "own:may-hold-the-name",
+        ),
+        (
+            "claimed".into(),
+            verdict_in(&src, "t[s[i]]", Some("takeymiss"), false),
+            "quiet",
+        ),
         // The control never claims a key that may be a String.
         (
             "string key".into(),
@@ -377,13 +427,33 @@ fn key_miss_judges_every_inlined_copy_of_the_key() {
     check(vec![
         ("the same key".into(), two("", "u", false), "quiet"),
         ("a Number".into(), two("", "3", false), "quiet"),
-        ("a String".into(), two("", "\"length\"", false), "key:not-number-or-undefined"),
-        ("unknown String".into(), two("", "process.argv[2]", false), "key:not-number-or-undefined"),
-        ("an object".into(), two("", "{}", false), "key:not-number-or-undefined"),
-        ("a Symbol".into(), two("", "Symbol.iterator", false), "key:not-number-or-undefined"),
+        (
+            "a String".into(),
+            two("", "\"length\"", false),
+            "key:not-number-or-undefined",
+        ),
+        (
+            "unknown String".into(),
+            two("", "process.argv[2]", false),
+            "key:not-number-or-undefined",
+        ),
+        (
+            "an object".into(),
+            two("", "{}", false),
+            "key:not-number-or-undefined",
+        ),
+        (
+            "a Symbol".into(),
+            two("", "Symbol.iterator", false),
+            "key:not-number-or-undefined",
+        ),
         ("dropped".into(), two(held, "d", true), "key:dropped"),
         // Dropped and never `undefined`: only the first copy has the kind.
-        ("dropped, a value".into(), two(held, "n", true), "key:dropped"),
+        (
+            "dropped, a value".into(),
+            two(held, "n", true),
+            "key:dropped",
+        ),
     ]);
 }
 
@@ -391,12 +461,19 @@ fn key_miss_judges_every_inlined_copy_of_the_key() {
 /// so no (receiver, key) pair is judged on an object.
 #[test]
 fn key_miss_refused_without_a_receiver() {
-    let src = format!(
-        "{HEAD}{READ}const k: any = s[9];\nfunction never(e: any) {{ return e[k]; }}\n"
-    );
+    let src =
+        format!("{HEAD}{READ}const k: any = s[9];\nfunction never(e: any) {{ return e[k]; }}\n");
     check(vec![
-        ("live".into(), verdict_in(&src, "t[s[i]]", None, false), "quiet"),
-        ("no receiver".into(), verdict_in(&src, "e[k]", None, false), "receiver:empty"),
+        (
+            "live".into(),
+            verdict_in(&src, "t[s[i]]", None, false),
+            "quiet",
+        ),
+        (
+            "no receiver".into(),
+            verdict_in(&src, "e[k]", None, false),
+            "receiver:empty",
+        ),
     ]);
 }
 
