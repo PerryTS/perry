@@ -30,12 +30,16 @@ fn ir(module: &Module) -> String {
 }
 
 fn read(offset: u32) -> Expr {
+    read_at(offset, 4)
+}
+
+fn read_at(offset: u32, key: u32) -> Expr {
     Expr::IndexGet {
         element_offset: offset,
         byte_offset: 0,
         byte_end: 0,
         object: Box::new(Expr::LocalGet(1)),
-        index: Box::new(Expr::LocalGet(4)),
+        index: Box::new(Expr::LocalGet(key)),
     }
 }
 
@@ -120,7 +124,10 @@ fn held(module: &Module) -> bool {
 
 #[test]
 fn a_proven_loop_holds_and_refreshes_after_every_collecting_call() {
-    let ir = ir(&scan(Vec::new(), &[READ_A, READ_B], params(), |_| {}));
+    // A read keyed by the parameter `n`, which may be any value, keeps its
+    // runtime exit; one keyed by the counter misses inline (R-TA-KEY-EXACT).
+    let extra = vec![Stmt::Expr(read_at(READ_A, 2))];
+    let ir = ir(&scan(extra, &[READ_A, READ_B], params(), |_| {}));
     let f = body(&ir, "scan");
     assert!(
         f.contains("; ta.hold.entry"),

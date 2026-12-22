@@ -432,9 +432,10 @@ fn a_value_over_a_pair_key_read_needs_no_local() {
     let f = compile_with(stmts(), &[0]);
     assert_eq!(count(&f, ", i64 -1, i64 "), 1, "{f}");
     assert_eq!(count(&f, " fadd "), 0, "{f}");
-    // The result, and the key of the cold `[[Get]]`; the key's own value is
-    // never made a Number on the inline path.
-    assert_eq!(count(&f, " sitofp i64 "), 2, "{f}");
+    // The result alone: a key that names no element is answered without the
+    // `[[Get]]` (R-TA-KEY-EXACT), so neither it nor its key is made a Number.
+    assert_eq!(count(&f, " sitofp i64 "), 1, "{f}");
+    assert_eq!(count(&f, "@js_dyn_index_get("), 0, "{f}");
     let f = compile(stmts());
     assert_eq!(count(&f, ", i64 -1, i64 "), 0, "{f}");
 }
