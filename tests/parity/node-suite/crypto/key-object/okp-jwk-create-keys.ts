@@ -43,6 +43,14 @@ for (const type of ["ed25519", "x25519"] as const) {
     crypto.createPublicKey({ key: { ...publicJwk, x: "AAAA" }, format: "jwk" }).type);
   attempt(`${type} no x`, () =>
     crypto.createPublicKey({ key: { kty: "OKP", crv: publicJwk.crv }, format: "jwk" } as any).type);
+  attempt(`${type} null d`, () =>
+    crypto.createPrivateKey({ key: { ...privateJwk, d: null }, format: "jwk" } as any).type);
+  attempt(`${type} public with a wrong d`, () =>
+    crypto.createPublicKey({ key: { ...privateJwk, d: "AAAA" }, format: "jwk" }).type);
+  attempt(`${type} padded, standard alphabet`, () => {
+    const x = publicJwk.x.replace(/-/g, "+").replace(/_/g, "/") + "=";
+    return (crypto.createPublicKey({ key: { ...publicJwk, x }, format: "jwk" }).export({ format: "jwk" }) as any).x === publicJwk.x;
+  });
   attempt(`${type} wrong crv`, () =>
     crypto.createPublicKey({ key: { ...publicJwk, crv: "P-256" }, format: "jwk" }).type);
 }
