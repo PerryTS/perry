@@ -180,6 +180,9 @@ impl EcdhError {
 
 /// `value` in the words of Node's `util.format("%s", value)`.
 unsafe fn format_argument(value: f64) -> String {
+    if perry_runtime::string::asymmetric_key_meta(value).is_some() {
+        return super::mac::inspected(value);
+    }
     let text = if JSValue::from_bits(value.to_bits()).is_any_string() {
         value
     } else {
@@ -232,7 +235,7 @@ pub(super) unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingT
 /// The encoding of a string key. As in Node's `Buffer.from`, anything but a
 /// non-empty string is UTF-8.
 pub(super) unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
-    let Some(name) = js_string_bytes(value.to_bits()) else {
+    let Some(name) = name_bytes(value) else {
         return Ok(EncodingTag(0));
     };
     if name.is_empty() || name == b"buffer" {

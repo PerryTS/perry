@@ -1144,14 +1144,7 @@ unsafe fn x509_required_string_arg(args: &[f64], arg_name: &str) -> String {
         .first()
         .copied()
         .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-    if !JSValue::from_bits(value.to_bits()).is_any_string() {
-        let message = format!(
-            "The \"{}\" argument must be of type string. Received {}",
-            arg_name,
-            perry_runtime::fs::validate::describe_received(value)
-        );
-        perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-    }
+    perry_runtime::validators::validate_string(value, arg_name);
     string_from_jsvalue(value.to_bits()).unwrap_or_default()
 }
 

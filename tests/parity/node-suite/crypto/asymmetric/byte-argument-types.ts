@@ -51,3 +51,25 @@ attempt("createSecretKey hex", () => crypto.createSecretKey("ab", "hex").export(
 const { publicEncrypt, privateDecrypt } = crypto;
 attempt("rsa bytes", () => privateDecrypt(rsa.privateKey, publicEncrypt(rsa.publicKey, "text" as any)).toString());
 attempt("rsa named import", () => publicEncrypt(rsa.publicKey, {} as any));
+
+// The types of both arguments are checked before the key is parsed.
+const rsaFunctions = { publicEncrypt, privateDecrypt, privateEncrypt: crypto.privateEncrypt, publicDecrypt: crypto.publicDecrypt };
+for (const [name, run] of Object.entries(rsaFunctions) as [string, any][]) {
+  for (const key of ["garbage", { key: "garbage" }, publicKey, 1]) {
+    const label = name + " " + (typeof key === "string" ? key : typeof key);
+    attempt(label + " number", () => run(key, 1));
+    attempt(label + " object", () => run(key, {}));
+    if (key !== publicKey) attempt(label + " bytes", () => run(key, data));
+  }
+}
+// An encoding that is a string is a name, whatever it holds; any other value is utf8.
+for (const encoding of ["a\ud800b", "\ud800", "", 5, {}, null] as any[]) {
+  attempt("createSecretKey encoding " + JSON.stringify(encoding), () => {
+    try {
+      return (crypto.createSecretKey as any)("abcd", encoding).export().toString();
+    } catch (error: any) {
+      return error.code + " " + JSON.stringify(error.message);
+    }
+  });
+}
+attempt("createSecretKey encoding key", () => (crypto.createSecretKey as any)("ab", privateKey).export().toString());

@@ -62,6 +62,9 @@ const BUFFER_SOURCE: &str = "an instance of ArrayBuffer, Buffer, TypedArray, or 
 
 /// `util.inspect(value)`, for the `Received ...` of an `ERR_INVALID_ARG_VALUE`.
 pub(super) unsafe fn inspected(value: f64) -> String {
+    if let Some(text) = perry_runtime::string::key_object_inspected(value) {
+        return text.to_string();
+    }
     let undefined = f64::from_bits(JSValue::undefined().bits());
     string_from_jsvalue(perry_runtime::builtins::js_util_inspect(value, undefined).to_bits())
         .unwrap_or_default()

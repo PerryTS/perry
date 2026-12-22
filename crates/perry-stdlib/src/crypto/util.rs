@@ -611,9 +611,10 @@ pub(super) fn encoding_tag_from_name(name: &str) -> Option<EncodingTag> {
 }
 
 /// Throw Node's `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>`.
-pub(super) unsafe fn throw_unknown_encoding(name: &str) -> ! {
-    let message = format!("Unknown encoding: {name}");
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+pub(super) unsafe fn throw_unknown_encoding(name: &[u8]) -> ! {
+    let message = [b"Unknown encoding: ", name].concat();
+    let msg =
+        perry_runtime::string::js_string_from_wtf8_bytes(message.as_ptr(), message.len() as u32);
     perry_runtime::node_submodules::register_error_code_pub(msg, "ERR_UNKNOWN_ENCODING");
     perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(msg))
 }
@@ -641,12 +642,11 @@ pub(super) unsafe fn encode_bytes_with_tag(bytes: &[u8], tag: EncodingTag) -> f6
 /// unknown names throw, matching Node.
 pub(super) unsafe fn encoding_tag_from_arg(arg: Option<f64>) -> Option<EncodingTag> {
     let v = arg?;
-    let s = string_from_jsvalue(v.to_bits())?;
-    let lower = s.to_ascii_lowercase();
-    match encoding_tag_from_name(&lower) {
-        Some(tag) => Some(tag),
-        None => throw_unknown_encoding(&s),
-    }
+    let name = name_bytes(v)?;
+    let tag = std::str::from_utf8(&name)
+        .ok()
+        .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()));
+    Some(tag.unwrap_or_else(|| throw_unknown_encoding(&name)))
 }
 
 pub(super) fn js_bool(b: bool) -> f64 {
@@ -704,7 +704,31 @@ pub(super) fn classify_public_key_surrogate(pem: &str) -> Option<u8> {
 }
 
 pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
-    String::from_utf8(js_string_bytes(bits)?).ok()
+    String::from_utf8(name_bytes(f64::from_bits(bits))?).ok()
+}
+
+/// The stored bytes of a string that names something, such as an encoding.
+/// `None` for an asymmetric KeyObject, which is an object to a program: its text
+/// is its key, and an error message repeats a name.
+pub(super) unsafe fn name_bytes(value: f64) -> Option<Vec<u8>> {
+    if perry_runtime::string::asymmetric_key_meta(value).is_some() {
+        return None;
+    }
+    js_string_bytes(value.to_bits())
+}
+
+/// The bytes of a string argument `name` that arrives as a pointer. A KeyObject
+/// or a buffer is refused.
+pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
+    if ptr as usize >= 0x1000 {
+        let value = if perry_runtime::buffer::is_registered_buffer(ptr as usize) {
+            JSValue::pointer(ptr as *const u8)
+        } else {
+            JSValue::string_ptr(ptr as *mut StringHeader)
+        };
+        perry_runtime::validators::validate_string(f64::from_bits(value.bits()), name);
+    }
+    bytes_from_ptr(ptr)
 }
 
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
@@ -1269,7 +1293,7 @@ unsafe fn check_key_object(value: f64, private: bool) {
 /// that holds them, or a JWK, in `key`. A value that is no key throws, with
 /// nothing of it left in memory; a throw skips destructors, so a caller that
 /// owns bytes traps it.
-unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
+pub(super) unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
     check_key_object(value, private);
     let pem = if let Some(text) = bytes_from_value_bits(value.to_bits()) {
         open_pem(text, None)
@@ -1353,7 +1377,7 @@ pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> 
 }
 
 /// The public key of a public or private key's text.
-fn public_pem_from_text(pem: &str) -> Option<String> {
+pub(super) fn public_pem_from_text(pem: &str) -> Option<String> {
     let surrogate = curve25519_surrogate_from_pem(pem).map(|(surrogate, _)| surrogate);
     let pem = surrogate.as_deref().unwrap_or(pem);
     if let Some(v) = parse_ec_public_key_pem(pem) {

@@ -356,28 +356,34 @@ pub unsafe extern "C-unwind" fn js_crypto_verify_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-/// The key of an RSA transform and the bytes of its `buffer` argument, which is
-/// checked and copied once the key has been read.
-unsafe fn with_buffer<K>(read_key: impl FnOnce() -> K, buffer: f64) -> (K, Zeroizing<Vec<u8>>) {
+/// The key text of an RSA transform and the bytes of its `buffer`. As in Node,
+/// both types are checked before the key is parsed.
+unsafe fn rsa_arguments(
+    key: f64,
+    buffer: f64,
+    arg: KeyArg,
+    private: bool,
+) -> (Zeroizing<String>, Zeroizing<Vec<u8>>) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let buffer = scope.root_nanbox_f64(buffer);
-    let key = read_key();
+    let pem = key_input_pem(key, arg, private);
     let buffer = buffer.get_nanbox_f64();
     if !is_byte_source(buffer) {
-        drop(key);
+        drop(pem);
         throw_not_bytes(buffer, "buffer");
     }
-    (key, Zeroizing::new(argument_bytes(buffer)))
+    (pem, Zeroizing::new(argument_bytes(buffer)))
 }
 
 unsafe fn rsa_public_arguments(
     key: f64,
     buffer: f64,
 ) -> Result<(RsaPublicKey, Zeroizing<Vec<u8>>), KeyRefusal> {
-    let read = || PublicKeyMaterial::from_argument(key, KeyArg::PUBLIC);
-    match with_buffer(read, buffer) {
-        (PublicKeyMaterial::Rsa(key), buffer) => Ok((key, buffer)),
-        _ => Err(NOT_FOR_THIS_KEY),
+    let (pem, buffer) = rsa_arguments(key, buffer, KeyArg::PUBLIC, false);
+    match public_pem_from_text(&pem).and_then(|pem| PublicKeyMaterial::parse(&pem)) {
+        Some(PublicKeyMaterial::Rsa(key)) => Ok((key, buffer)),
+        Some(_) => Err(NOT_FOR_THIS_KEY),
+        None => Err(UNSUPPORTED_KEY),
     }
 }
 
@@ -386,9 +392,11 @@ unsafe fn rsa_private_arguments(
     buffer: f64,
 ) -> Result<(RsaPrivateKey, Zeroizing<Vec<u8>>), KeyRefusal> {
     let arg = KeyArg::PRIVATE.named("privateKey");
-    match with_buffer(|| PrivateKeyMaterial::from_argument(key, arg), buffer) {
-        (PrivateKeyMaterial::Rsa(key), buffer) => Ok((key, buffer)),
-        _ => Err(NOT_FOR_THIS_KEY),
+    let (pem, buffer) = rsa_arguments(key, buffer, arg, true);
+    match PrivateKeyMaterial::parse(&private_pem_or_surrogate(pem)) {
+        Some(PrivateKeyMaterial::Rsa(key)) => Ok((key, buffer)),
+        Some(_) => Err(NOT_FOR_THIS_KEY),
+        None => Err(UNSUPPORTED_KEY),
     }
 }
 
@@ -598,7 +606,7 @@ pub(super) unsafe fn generate_named_key_pair(
     alg_ptr: i64,
     options_bits: f64,
 ) -> Result<*mut ObjectHeader, RsaKeygenError> {
-    let name = String::from_utf8(bytes_from_ptr(alg_ptr)).unwrap_or_default();
+    let name = String::from_utf8(name_argument(alg_ptr, "type")).unwrap_or_default();
     generate_key_pair(&name, options_bits)
 }
 

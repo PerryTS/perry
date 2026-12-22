@@ -290,7 +290,7 @@ pub(super) unsafe fn new_hmac_state_or_throw(alg_ptr: i64, key_ptr: i64) -> Hmac
     match new_hmac_state(alg_ptr, key_ptr) {
         Some(state) => state,
         None => {
-            let alg_bytes = bytes_from_ptr(alg_ptr);
+            let alg_bytes = super::util::name_argument(alg_ptr, "hmac");
             let alg = String::from_utf8_lossy(&alg_bytes);
             perry_runtime::fs::validate::throw_type_error_with_code(
                 &format!("Invalid digest: {alg}"),
