@@ -13,7 +13,7 @@ mod bun_tcp;
 mod ip;
 mod native_dispatch;
 mod tls;
-pub use tls::{js_ext_tls_connect, js_tls_connect};
+pub use tls::{classify_certificate_error, js_ext_tls_connect, js_tls_connect};
 mod classes;
 pub use classes::*;
 mod jsvalue;

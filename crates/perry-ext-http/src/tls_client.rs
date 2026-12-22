@@ -328,7 +328,10 @@ impl rustls::client::danger::ServerCertVerifier for NodeCaVerifier {
                 if hostname_valid && (chain_was_valid || exact_ca_leaf || legacy_direct_chain) {
                     Ok(rustls::client::danger::ServerCertVerified::assertion())
                 } else {
-                    Err(error)
+                    Err(perry_ext_net::classify_certificate_error(
+                        error,
+                        end_entity.as_ref(),
+                    ))
                 }
             }
         }

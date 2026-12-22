@@ -293,6 +293,12 @@ mod rejection_tests;
 mod certificate_cause;
 pub(crate) use certificate_cause::node_cause_code;
 
+/// A verifier's rejection with Node's cause attached where webpki's error
+/// does not name it (a self-signed leaf), for verifiers outside this crate.
+pub fn classify_certificate_error(error: rustls::Error, end_entity: &[u8]) -> rustls::Error {
+    certificate_cause::classify(error, end_entity)
+}
+
 fn is_ca_used_as_end_entity(error: &rustls::Error) -> bool {
     let rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other)) = error else {
         return false;
@@ -586,9 +592,13 @@ impl HandshakeFacts {
         let verdict = if verify || trusted_by_configured_ca(data, &peer) {
             Ok(())
         } else if session.is_client() {
+            let name = rustls::pki_types::ServerName::try_from(servername)
+                .ok()
+                .filter(|_| !data.is_some_and(|data| data.custom_identity));
             certificate_cause::unverified_chain_verdict(
                 &client_root_store(data),
                 &chain,
+                name.as_ref(),
                 rustls::pki_types::UnixTime::now(),
             )
         } else {

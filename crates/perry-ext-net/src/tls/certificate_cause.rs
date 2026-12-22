@@ -55,10 +55,12 @@ pub(crate) fn node_cause_code(error: &rustls::Error) -> Option<&'static str> {
 
 /// Node's `authorizationError` for the chain a `rejectUnauthorized: false`
 /// client accepted unchecked. Like Node, the chain is verified after the
-/// handshake; the name is `checkServerIdentity`'s to report.
+/// handshake, then `server_name` unless a `checkServerIdentity` callback
+/// owns that decision; a chain failure wins over a name failure.
 pub(super) fn unverified_chain_verdict(
     roots: &rustls::RootCertStore,
     chain: &[Vec<u8>],
+    server_name: Option<&rustls::pki_types::ServerName<'_>>,
     now: rustls::pki_types::UnixTime,
 ) -> Result<(), &'static str> {
     use rustls::pki_types::CertificateDer;
@@ -85,7 +87,12 @@ pub(super) fn unverified_chain_verdict(
             unknown_issuer_code(chain)
         }
         error => crate::turnloop_tls::node_code(&classify(error, leaf)),
-    })
+    })?;
+    match server_name {
+        Some(name) => rustls::client::verify_server_name(&parsed, name)
+            .map_err(|error| crate::turnloop_tls::node_code(&error)),
+        None => Ok(()),
+    }
 }
 
 /// OpenSSL's cause for a chain that reaches no trusted root, which webpki

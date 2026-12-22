@@ -323,13 +323,32 @@ fn unverified_chain_verdict_names_openssl_cause() {
     ] {
         let chain = fixture_chain(names);
         assert_eq!(
-            certificate_cause::unverified_chain_verdict(store, &chain, now),
+            certificate_cause::unverified_chain_verdict(store, &chain, None, now),
             expected,
             "{names:?}"
         );
     }
     assert_eq!(
-        certificate_cause::unverified_chain_verdict(&roots, &[], now),
+        certificate_cause::unverified_chain_verdict(&roots, &[], None, now),
         Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
+    );
+    let chain = fixture_chain(&[leaf]);
+    for (host, expected) in [
+        ("localhost", Ok(())),
+        ("127.0.0.1", Ok(())),
+        ("example.com", Err("ERR_TLS_CERT_ALTNAME_INVALID")),
+    ] {
+        let name = ServerName::try_from(host).unwrap();
+        assert_eq!(
+            certificate_cause::unverified_chain_verdict(&roots, &chain, Some(&name), now),
+            expected,
+            "{host}"
+        );
+    }
+    let name = ServerName::try_from("example.com").unwrap();
+    assert_eq!(
+        certificate_cause::unverified_chain_verdict(&untrusted, &chain, Some(&name), now),
+        Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"),
+        "a chain failure wins over a name failure"
     );
 }
