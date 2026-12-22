@@ -19,7 +19,7 @@
     "crates/perry-runtime/src/async_hooks.rs": 7,
     "crates/perry-runtime/src/buffer/bytes.rs": 1,
     "crates/perry-runtime/src/builtins/console.rs": 1,
-    "crates/perry-runtime/src/builtins/formatting.rs": 9,
+    "crates/perry-runtime/src/builtins/formatting.rs": 8,
     "crates/perry-runtime/src/builtins/globals.rs": 2,
     "crates/perry-runtime/src/bun_ffi/types.rs": 1,
     "crates/perry-runtime/src/child_process/reactor.rs": 1,

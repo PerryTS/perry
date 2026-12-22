@@ -5,7 +5,10 @@ use super::*;
 
 pub(crate) fn formatted_deep_equal(left: f64, right: f64, skip_prototype: bool) -> bool {
     let _guard = DeepEqualSkipPrototypeFormatGuard::new(skip_prototype);
-    format_jsvalue_for_json(left, 0) == format_jsvalue_for_json(right, 0)
+    // Formatting `left` can run an inspect hook that collects.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let right = scope.root_nanbox_f64(right);
+    format_jsvalue_for_json(left, 0) == format_jsvalue_for_json(right.get_nanbox_f64(), 0)
 }
 
 pub(crate) fn js_util_deep_strict_equal_bool(

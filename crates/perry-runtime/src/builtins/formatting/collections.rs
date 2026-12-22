@@ -13,15 +13,14 @@ use crate::string::StringHeader;
 use crate::value::JSValue;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`
-/// does *inside* a container: strings are quoted (`'hello'`), everything else
+/// does *inside* a container: strings are quoted and escaped, everything else
 /// uses the normal `format_jsvalue` rendering.
 fn format_member(value: f64, depth: usize) -> String {
-    let jsval = JSValue::from_bits(value.to_bits());
-    let rendered = format_jsvalue(value, depth + 1);
-    if jsval.is_any_string() {
-        format!("'{}'", rendered)
+    if JSValue::from_bits(value.to_bits()).is_any_string() {
+        let text = super::jsvalue_string_content(value).unwrap_or_default();
+        super::array_layout::inspect_string_value(&text, depth + 1)
     } else {
-        rendered
+        format_jsvalue(value, depth + 1)
     }
 }
 
@@ -59,8 +58,7 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
         return "[Map]".to_string();
     }
     let size = (*map).size as usize;
-    let entries = (*map).entries;
-    if size == 0 || entries.is_null() {
+    if size == 0 || (*map).entries.is_null() {
         return "Map(0) {}".to_string();
     }
     // #9415: `size` is the LIVE count, but the raw entry indices run `0..used`
@@ -70,19 +68,31 @@ pub(super) unsafe fn format_map(map: *const crate::map::MapHeader, depth: usize)
     // `new Map([["a",1],["b",2]])` after `delete "a"` printed
     // `Map(1) { NaN => undefined }`) and stopped short of the live tail. Bound
     // by `used` and skip the holes, exactly as the Map iterator object does.
-    let used = crate::map::map_used_entries(map) as usize;
+    //
+    // A member's inspect hook can move the Map or change it: the bound and the
+    // entry are read through the root at each step.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let map = scope.root_raw_const_ptr(map);
+    let entry_at = |i: usize| {
+        map.with_const_ptr(|map: *const crate::map::MapHeader| {
+            (i < crate::map::map_used_entries(map) as usize).then(|| {
+                let entry = (*map).entries.add(i * 2);
+                (*entry, *entry.add(1))
+            })
+        })
+    };
     let mut parts: Vec<String> = Vec::with_capacity(size);
-    for i in 0..used {
-        let key = *entries.add(i * 2);
+    let mut i = 0;
+    while let Some((key, value)) = entry_at(i) {
+        i += 1;
         if key.to_bits() == crate::map::MAP_HOLE_KEY_BITS {
             continue;
         }
-        let val = *entries.add(i * 2 + 1);
-        parts.push(format!(
-            "{} => {}",
-            format_member(key, depth),
-            format_member(val, depth)
-        ));
+        let entry_scope = crate::gc::RuntimeHandleScope::new();
+        let value = entry_scope.root_nanbox_f64(value);
+        let key = format_member(key, depth);
+        let value = format_member(value.get_nanbox_f64(), depth);
+        parts.push(format!("{key} => {value}"));
     }
     wrap("Map", size, &parts)
 }
@@ -99,17 +109,23 @@ pub(super) unsafe fn format_set(set: *const crate::set::SetHeader, depth: usize)
         return "[Set]".to_string();
     }
     let size = (*set).size as usize;
-    let elements = (*set).elements;
-    if size == 0 || elements.is_null() {
+    if size == 0 || (*set).elements.is_null() {
         return "Set(0) {}".to_string();
     }
     // #9415: same tombstone bound as `format_map` above — `new Set([1,2,3])`
     // after `delete 1` printed `Set(2) { NaN, 2 }`, both rendering the hole and
-    // never reaching the live `3`.
-    let used = crate::set::set_used_entries(set) as usize;
+    // never reaching the live `3`. Read through the root, as `format_map` does.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let set = scope.root_raw_const_ptr(set);
+    let value_at = |i: usize| {
+        set.with_const_ptr(|set: *const crate::set::SetHeader| {
+            (i < crate::set::set_used_entries(set) as usize).then(|| *(*set).elements.add(i))
+        })
+    };
     let mut parts: Vec<String> = Vec::with_capacity(size);
-    for i in 0..used {
-        let value = *elements.add(i);
+    let mut i = 0;
+    while let Some(value) = value_at(i) {
+        i += 1;
         if value.to_bits() == crate::set::SET_HOLE_VALUE_BITS {
             continue;
         }
@@ -127,12 +143,9 @@ pub(super) unsafe fn format_map_with_cycle(
     ptr: *const crate::array::ArrayHeader,
     depth: usize,
 ) -> String {
-    match super::inspect_enter_circular(ptr as usize) {
-        Err(id) => format!("[Circular *{}]", id),
-        Ok(()) => {
-            let body = format_map(ptr as *const crate::map::MapHeader, depth);
-            super::inspect_finish_circular(ptr as usize, body)
-        }
+    match super::circular::enter(ptr as usize) {
+        Err(back_edge) => back_edge,
+        Ok(()) => super::circular::finish(format_map(ptr as *const crate::map::MapHeader, depth)),
     }
 }
 
@@ -144,12 +157,9 @@ pub(super) unsafe fn format_set_with_cycle(
     ptr: *const crate::array::ArrayHeader,
     depth: usize,
 ) -> String {
-    match super::inspect_enter_circular(ptr as usize) {
-        Err(id) => format!("[Circular *{}]", id),
-        Ok(()) => {
-            let body = format_set(ptr as *const crate::set::SetHeader, depth);
-            super::inspect_finish_circular(ptr as usize, body)
-        }
+    match super::circular::enter(ptr as usize) {
+        Err(back_edge) => back_edge,
+        Ok(()) => super::circular::finish(format_set(ptr as *const crate::set::SetHeader, depth)),
     }
 }
 

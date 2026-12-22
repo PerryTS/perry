@@ -134,23 +134,31 @@ impl EntryRuns {
 ///
 /// # Safety
 ///
-/// `arr` is a live, forwarding-resolved plain Array.
+/// `arr` roots a live, forwarding-resolved plain Array.
 pub(crate) unsafe fn array_entries<F>(
-    arr: *const crate::array::ArrayHeader,
+    arr: &crate::gc::RuntimeHandle<'_>,
     mut render: F,
 ) -> Vec<ArrayEntry>
 where
     F: FnMut(f64) -> ArrayEntry,
 {
-    let len = (*arr).length as usize;
+    let current = || rooted_array(arr);
+    let len = (*current()).length as usize;
     let mut runs = EntryRuns::new();
-    crate::array::array_for_each_own_element(arr, |index, elem| {
+    crate::array::array_for_each_own_element_at(current, |index, elem| {
         runs.present(index as usize, render(elem));
         true
     });
     // A render that ran program code (an inspect hook) may have shortened
     // the Array: the trailing run ends at its length now, as in node.
-    runs.finish(len.min((*arr).length as usize))
+    runs.finish(len.min((*current()).length as usize))
+}
+
+/// The Array `arr` roots, at its address now: a collection moves it, and an
+/// append in an inspect hook can leave a forwarding stub in its place.
+pub(crate) fn rooted_array(arr: &crate::gc::RuntimeHandle<'_>) -> *const crate::array::ArrayHeader {
+    let arr = crate::value::js_nanbox_get_pointer(arr.get_nanbox_f64());
+    crate::array::clean_arr_ptr(arr as *const crate::array::ArrayHeader)
 }
 
 /// [`array_entries`] over a slice of raw slots (`TAG_HOLE` = absent).
