@@ -23,8 +23,9 @@
 //! never carries the attribute.
 //!
 //! A caller whose stack slots escape (any use of an `alloca` other than a
-//! load from it or a store into it) keeps its calls: the callee could reach
-//! the freed frame.
+//! load from it, a store into it, or an argument of a helper that only
+//! borrows it for the call, [`BORROWING_HELPERS`]) keeps its calls: the
+//! callee could reach the freed frame.
 
 use anyhow::{anyhow, Result};
 use inkwell::memory_buffer::MemoryBuffer;
@@ -295,13 +296,45 @@ unsafe fn address_escapes(address: LLVMValueRef) -> bool {
             // address inside it that is itself contained.
             let contained = !LLVMIsALoadInst(user).is_null()
                 || (!LLVMIsAStoreInst(user).is_null() && LLVMGetOperand(user, 0) != address)
-                || (!LLVMIsAGetElementPtrInst(user).is_null() && !address_escapes(user));
+                || (!LLVMIsAGetElementPtrInst(user).is_null() && !address_escapes(user))
+                || lent_for_the_call(user, address);
             if !contained {
                 return true;
             }
             use_ = LLVMGetNextUse(use_);
         }
         false
+    }
+}
+
+/// Runtime helpers that use a stack-slot argument only until they return:
+/// an out-parameter written or an argument array read, never stored. Audited
+/// against their definitions in `perry-runtime`; a helper joins this list
+/// only with that audit.
+const BORROWING_HELPERS: &[&str] = &[
+    // `own_out` is written before return (`object/own_override.rs`).
+    "js_array_push_f64_spec_or_method",
+    // `keys_slot` and `values` are read and rooted in a handle scope
+    // (`object/literal_constructor.rs`).
+    "js_literal_shape_initialize",
+];
+
+/// `user` is a call that passes `address` as an argument to a helper that
+/// borrows it, or a lifetime marker.
+unsafe fn lent_for_the_call(user: LLVMValueRef, address: LLVMValueRef) -> bool {
+    unsafe {
+        if LLVMIsACallInst(user).is_null() {
+            return false;
+        }
+        let callee = LLVMGetCalledValue(user);
+        if callee == address || LLVMIsAFunction(callee).is_null() {
+            return false;
+        }
+        let mut len = 0;
+        let name = LLVMGetValueName2(callee, &mut len);
+        let name = std::slice::from_raw_parts(name.cast::<u8>(), len);
+        name.starts_with(b"llvm.lifetime.")
+            || BORROWING_HELPERS.iter().any(|h| h.as_bytes() == name)
     }
 }
 
