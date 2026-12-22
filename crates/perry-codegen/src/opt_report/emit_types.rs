@@ -26,7 +26,10 @@ fn ts_type(e: &Entry) -> Option<&'static str> {
     match (e.analysis, e.rep.as_str()) {
         (Analysis::CanonicalSlot, "I32" | "U32" | "I64") => Some("number"),
         (Analysis::CanonicalSlot, "Str") => Some("string"),
-        (Analysis::IntValuedTa, _) => Some("number"),
+        // Proves only that every observation coerces with ToInt32: the binding
+        // may hold `undefined`. Mapping it to `None` also vetoes the canonical
+        // I32 selection the same fact licenses for that binding.
+        (Analysis::IntValuedTa, _) => None,
         (Analysis::PtrNumArray, _) => Some("number[]"),
         // shortcut: `Ptr<Shape>` entries carry the class only as prose in
         // `detail`, and element-shape loop selections are guarded clones;
@@ -196,6 +199,36 @@ mod tests {
             selected("g", 7, Analysis::CanonicalSlot, "I32", src),
             denied,
         ];
+        assert_eq!(annotate(src, &entries), None);
+    }
+
+    #[test]
+    fn an_integer_coercion_proof_is_not_a_number_proof() {
+        let src = "function f(a) { let x = undefined; x = a[0]; return x | 0; }";
+        let entries = [
+            selected("x", 1, Analysis::IntValuedTa, "IntValued", src),
+            selected("x", 1, Analysis::CanonicalSlot, "I32", src),
+        ];
+        assert_eq!(annotate(src, &entries), None);
+    }
+
+    #[test]
+    fn a_shadowing_binding_does_not_clear_the_clone_flag() {
+        let _session = crate::opt_report::test_support::Session::start();
+        let src = "function f(p) { let n = 0; }";
+        let clone_only = selected("n", 1, Analysis::CanonicalSlot, "I32", src);
+        let mut shadow = clone_only.clone();
+        shadow.local_id = Some(2);
+        {
+            let _region = crate::opt_report::enter("m.ts", "f", RegionKind::Function);
+            crate::opt_report::mark_specialized(true);
+            crate::opt_report::push(clone_only);
+        }
+        let _region = crate::opt_report::enter("m.ts", "f", RegionKind::Function);
+        crate::opt_report::push(shadow);
+        let entries = crate::opt_report::take_entries();
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].specialized);
         assert_eq!(annotate(src, &entries), None);
     }
 

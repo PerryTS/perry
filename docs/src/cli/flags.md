@@ -580,11 +580,15 @@ console.log(label(3));
 ```
 
 A binding is annotated only when the proof covers it unconditionally: a
-binding without a proof, one two analyses disagree on, a local of a function
+binding without a proof, one two analyses disagree on, one whose integer
+proof rests on a typed-array read coerced with ToInt32 (it may hold
+`undefined`), a local of a function
 that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
 head, a later declarator of a list, and an already-annotated binding are left
 as written. Object shapes (`Ptr<Shape>`) are not emitted yet, and CommonJS
-modules Perry wraps are skipped. The annotations are bounded by the proof rate
+modules Perry wraps are skipped. The compile fails, writing nothing, when a
+destination would replace any input source or resolves outside `DIR` through a
+symlink. The annotations are bounded by the proof rate
 `--opt-report` measures, so most bindings in dynamic code stay unannotated.
 
 ## Output Optimization

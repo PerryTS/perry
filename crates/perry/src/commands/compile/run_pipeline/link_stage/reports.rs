@@ -10,7 +10,7 @@ pub(super) fn emit(
     opt_report_format: Option<OptReportFormat>,
     statepoint_report_format: Option<StatepointReportFormat>,
     typed_feedback: &Option<perry_codegen::typed_feedback_profile::Session>,
-    project_root: &Path,
+    ctx: &CompilationContext,
 ) -> Result<()> {
     if let Some(session) = &typed_feedback {
         for decision in session.finish(args.typed_feedback_sites.as_deref())? {
@@ -49,7 +49,19 @@ pub(super) fn emit(
         eprintln!("{rendered}");
     }
     if let Some(dir) = &args.emit_types {
-        write_emitted_types(dir, project_root, &entries)?;
+        let sources: HashMap<&str, &Path> = ctx
+            .native_modules
+            .iter()
+            .map(|(path, module)| (module.name.as_str(), path.as_path()))
+            .collect();
+        let inputs = ctx
+            .native_modules
+            .keys()
+            .chain(ctx.js_modules.values().map(|m| &m.path))
+            .filter_map(|p| std::fs::canonicalize(p).ok())
+            .collect();
+        let modules = perry_codegen::opt_report::annotate_sources(&entries);
+        write_emitted_types(dir, &ctx.project_root, &sources, &inputs, &modules)?;
     }
 
     if let Some(fmt) = statepoint_report_format {
@@ -64,52 +76,85 @@ pub(super) fn emit(
 }
 
 /// `--emit-types` (#7685): one annotated copy per module under `dir`, at the
-/// module's project-relative path with a JavaScript extension made TypeScript.
+/// source's project-relative path with a JavaScript extension made TypeScript.
+/// Every destination is checked before any file is written.
 fn write_emitted_types(
     dir: &Path,
     project_root: &Path,
-    entries: &[perry_codegen::opt_report::Entry],
+    sources: &HashMap<&str, &Path>,
+    inputs: &HashSet<PathBuf>,
+    modules: &[perry_codegen::opt_report::AnnotatedModule],
 ) -> Result<()> {
-    let modules = perry_codegen::opt_report::annotate_sources(entries);
-    let mut written = 0;
-    for m in &modules {
-        let Some(rel) = emitted_path(&m.module) else {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| anyhow!("--emit-types: cannot create {}: {e}", dir.display()))?;
+    let root = std::fs::canonicalize(dir)?;
+    let project_root = std::fs::canonicalize(project_root).unwrap_or_else(|_| project_root.into());
+    let mut planned = Vec::new();
+    for m in modules {
+        let rel = sources
+            .get(m.module.as_str())
+            .and_then(|source| source.strip_prefix(&project_root).ok())
+            .and_then(emitted_path);
+        let Some(rel) = rel else {
             eprintln!(
                 "--emit-types: skipped {} (outside the project root)",
                 m.module
             );
             continue;
         };
-        let out = dir.join(rel);
-        // The project root is a valid `dir`, and the copy must never replace the input.
-        if out.exists()
-            && std::fs::canonicalize(&out).ok()
-                == std::fs::canonicalize(project_root.join(&m.module)).ok()
-        {
-            anyhow::bail!(
-                "--emit-types: {} would overwrite its own source",
+        let out = root.join(rel);
+        let Some(resolved) = resolve_inside(&root, &out) else {
+            bail!(
+                "--emit-types: {} resolves outside {}",
+                out.display(),
+                root.display()
+            );
+        };
+        if resolved.as_ref().is_some_and(|r| inputs.contains(r)) {
+            bail!(
+                "--emit-types: {} would overwrite an input source",
                 out.display()
             );
         }
+        planned.push((out, m));
+    }
+    let mut written = 0;
+    for (out, m) in &planned {
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&out, &m.source)
-            .map_err(|e| anyhow::anyhow!("--emit-types: cannot write {}: {e}", out.display()))?;
+        std::fs::write(out, &m.source)
+            .map_err(|e| anyhow!("--emit-types: cannot write {}: {e}", out.display()))?;
         written += m.annotations;
     }
     eprintln!(
         "--emit-types: {written} annotation(s) in {} file(s) under {}",
-        modules.len(),
+        planned.len(),
         dir.display()
     );
     Ok(())
 }
 
-/// The output path for a module name: relative, inside the output directory,
-/// with `.js`/`.mjs`/`.cjs`/`.jsx` mapped to their TypeScript spelling.
-fn emitted_path(module: &str) -> Option<PathBuf> {
-    let path = Path::new(module);
+/// `Some(resolved)` when the deepest existing ancestor of `out` (or `out`
+/// itself, symlinks followed) lies inside `root`; the inner value is `out`'s
+/// own resolved path when it exists. `None` for an escape or a dangling link.
+fn resolve_inside(root: &Path, out: &Path) -> Option<Option<PathBuf>> {
+    let mut at = out;
+    loop {
+        if at.symlink_metadata().is_ok() {
+            let resolved = std::fs::canonicalize(at).ok()?;
+            if !resolved.starts_with(root) {
+                return None;
+            }
+            return Some((at == out).then_some(resolved));
+        }
+        at = at.parent()?;
+    }
+}
+
+/// The output path for a project-relative source path: relative, inside the
+/// output directory, with `.js`/`.mjs`/`.cjs`/`.jsx` mapped to TypeScript.
+fn emitted_path(path: &Path) -> Option<PathBuf> {
     if !path
         .components()
         .all(|c| matches!(c, std::path::Component::Normal(_)))
@@ -128,15 +173,90 @@ fn emitted_path(module: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::emitted_path;
-    use std::path::PathBuf;
+    use super::*;
+    use perry_codegen::opt_report::AnnotatedModule;
 
     #[test]
     fn emitted_paths_stay_inside_the_output_directory() {
-        assert_eq!(emitted_path("src/a.js"), Some(PathBuf::from("src/a.ts")));
-        assert_eq!(emitted_path("a.mjs"), Some(PathBuf::from("a.mts")));
-        assert_eq!(emitted_path("a.ts"), Some(PathBuf::from("a.ts")));
-        assert_eq!(emitted_path("../a.ts"), None);
-        assert_eq!(emitted_path("/abs/a.ts"), None);
+        let p = |s: &str| emitted_path(Path::new(s));
+        assert_eq!(p("src/a.js"), Some(PathBuf::from("src/a.ts")));
+        assert_eq!(p("a.mjs"), Some(PathBuf::from("a.mts")));
+        assert_eq!(p("a.ts"), Some(PathBuf::from("a.ts")));
+        assert_eq!(p("../a.ts"), None);
+        assert_eq!(p("/abs/a.ts"), None);
+    }
+
+    fn module(name: &str) -> AnnotatedModule {
+        AnnotatedModule {
+            module: name.into(),
+            source: "let n: number = 0;\n".into(),
+            annotations: 1,
+        }
+    }
+
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.js"), "let n = 0;\n").unwrap();
+        std::fs::write(root.join("src/main.ts"), "export {};\n").unwrap();
+        (tmp, root)
+    }
+
+    #[test]
+    fn output_is_named_by_source_path_not_module_name() {
+        let (_tmp, root) = project();
+        let main = root.join("src/main.js");
+        let sources = HashMap::from([("src/main.js#1a2b", main.as_path())]);
+        let out = root.join("typed");
+        write_emitted_types(
+            &out,
+            &root,
+            &sources,
+            &HashSet::new(),
+            &[module("src/main.js#1a2b")],
+        )
+        .unwrap();
+        assert!(out.join("src/main.ts").is_file());
+    }
+
+    #[test]
+    fn refuses_to_overwrite_any_input_source() {
+        let (_tmp, root) = project();
+        let main = root.join("src/main.js");
+        let sources = HashMap::from([("src/main.js", main.as_path())]);
+        let inputs = HashSet::from([main.clone(), root.join("src/main.ts")]);
+        let err = write_emitted_types(&root, &root, &sources, &inputs, &[module("src/main.js")])
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("would overwrite an input"),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("src/main.ts")).unwrap(),
+            "export {};\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_destination_that_escapes_through_a_symlink() {
+        let (_tmp, root) = project();
+        let main = root.join("src/main.js");
+        let sources = HashMap::from([("src/main.js", main.as_path())]);
+        let out = root.join("typed");
+        std::fs::create_dir_all(root.join("shared")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::os::unix::fs::symlink(root.join("shared"), out.join("src")).unwrap();
+        let err = write_emitted_types(
+            &out,
+            &root,
+            &sources,
+            &HashSet::new(),
+            &[module("src/main.js")],
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("resolves outside"), "{err}");
+        assert!(!root.join("shared/main.ts").exists());
     }
 }

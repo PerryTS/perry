@@ -1334,8 +1334,13 @@ pub fn take_entries() -> Vec<Entry> {
     let mut kept: Vec<Entry> = Vec::with_capacity(before);
     for e in entries {
         match first.entry(e.dedup_key()) {
+            // Same name, different binding (a shadowing local): the dropped
+            // entry's lowering says nothing about the kept binding.
             std::collections::hash_map::Entry::Occupied(at) => {
-                kept[*at.get()].specialized &= e.specialized;
+                let kept = &mut kept[*at.get()];
+                if kept.local_id == e.local_id {
+                    kept.specialized &= e.specialized;
+                }
             }
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(kept.len());
