@@ -327,7 +327,9 @@ WeakRef, WeakMap, WeakSet, and FinalizationRegistry targets are excluded from
 the strong trace. The standalone collector registers weak holders. The copying
 minor repairs forwarded addresses, and full/fallback collection snapshots the
 holder registry and consumes a bounded number of holders per step
-(`FullWeakProcessingState` in `crates/perry-runtime/src/weakref.rs`).
+(`FullWeakProcessingState` in `crates/perry-runtime/src/weakref.rs`). A minor
+cannot tell whether an old holder it did not mark is live: it clears the
+holder's targets that died, and leaves the cleanup jobs to a full collection.
 
 With `external-gc` and a version-3 host, the host follows a collection's
 ordinary object edges to its weak storage. Each occupied entry keeps its

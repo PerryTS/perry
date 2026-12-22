@@ -1061,7 +1061,8 @@ enum HolderDisposition {
     /// Live holder at its current address: process its weak slots.
     Process(usize),
     /// Cannot be proven dead in a minor (an unmarked OLD/longlived holder — a
-    /// minor doesn't mark old-gen): leave it registered for a full GC.
+    /// minor doesn't mark old-gen): clear its targets that died, queue no job,
+    /// and leave it registered for a full GC.
     Keep,
     /// Provably dead (unmarked nursery holder) or unclassifiable (stale /
     /// recycled address): remove it from the registry.
