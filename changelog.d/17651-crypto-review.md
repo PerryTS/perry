@@ -1,0 +1,5 @@
+- `node:crypto`: a key, passphrase, signature, `data`, `setAAD`, `setAuthTag`, `options.context`, ciphertext or prime candidate of the wrong type (`{ key: 1.1 }`) throws Node's error instead of ending the process with a segmentation fault, and a key that cannot be decoded makes `sign` and `verify` throw instead of returning an empty signature or `false`.
+- An EC JWK whose `d`, `x` and `y` are not one key is rejected, also for a public key, and a SEC1 private key that names no curve is no longer read as P-256.
+- Key options and JWK members survive a getter that runs a garbage collection, and `ECDH`, `DiffieHellman` and `X509Certificate` objects, with the private keys they hold, are freed once unreachable.
+- `checkPrime` tests the number on a pool thread; `checkPrime` and `generatePrime` validate their arguments as Node does.
+- `buf.fill(string, …, encoding)` and `Buffer.alloc(size, string, encoding)` reject an encoding that is not a string, and an unknown encoding name is a runtime error instead of a compile error.
