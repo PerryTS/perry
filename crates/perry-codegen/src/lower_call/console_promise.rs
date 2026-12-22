@@ -859,8 +859,8 @@ pub(crate) fn lower_split_method_call(
             group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &value, any_arg_collects);
         // `recv.m?.(args)`: short-circuit on the value the lookup read. A
         // receiver whose read is unobservable (by-name modes) has no value
-        // in hand; its guard (`recv.m == null`, string builtins excepted,
-        // #4814) re-reads it, which nothing can observe.
+        // in hand; its guard (`recv.m == null`) re-reads it, which nothing
+        // can observe.
         let short = match optional {
             Some(guard) => Some(crate::expr::method_site::emit_lookup_nullish(
                 ctx,
@@ -1004,21 +1004,23 @@ pub(crate) fn lower_split_method_call(
 /// `recv.m?.(args)` as the optional-chain lowering builds it:
 /// `guard(recv, recv.m) ? undefined : recv.m(args)` with `recv` a repeatable
 /// base. Reading `recv.m` twice runs a getter twice (#11910); this lowers it
-/// as ONE split method site whose lookup value the guard tests.
+/// as ONE split method site whose lookup value the guard tests. A computed key
+/// and a spread argument list have no such site: the guard's own read is the
+/// method the call takes (`lookup_first::try_lower_optional`).
 pub(crate) fn try_lower_optional_method_call(
     ctx: &mut FnCtx<'_>,
     condition: &Expr,
     then_expr: &Expr,
     else_expr: &Expr,
 ) -> Result<Option<String>> {
-    if !matches!(then_expr, Expr::Undefined) {
+    let Some((call, continuation)) =
+        super::lookup_first::optional_member_call(condition, then_expr, else_expr)
+    else {
         return Ok(None);
-    }
-    // The call, or the call bound for the rest of the chain.
-    let (call, continuation) = match else_expr {
-        Expr::ScopedTemp { id, value, body } => (value.as_ref(), Some((*id, body.as_ref()))),
-        other => (other, None),
     };
+    if let Some(r) = super::lookup_first::try_lower_optional(ctx, condition, call, continuation)? {
+        return Ok(Some(r));
+    }
     let Expr::Call {
         callee,
         args,
@@ -1034,25 +1036,7 @@ pub(crate) fn try_lower_optional_method_call(
     else {
         return Ok(None);
     };
-    let same_base = |e: &Expr| match (e, object.as_ref()) {
-        (Expr::LocalGet(a), Expr::LocalGet(b)) => a == b,
-        (Expr::This, Expr::This) => true,
-        _ => false,
-    };
-    let reads_method = |e: &Expr| {
-        matches!(e, Expr::Compare { op: perry_hir::CompareOp::LooseEq, left, right, .. }
-            if matches!(right.as_ref(), Expr::Null)
-                && matches!(left.as_ref(), Expr::PropertyGet { object: o, property: p, .. }
-                    if p == property && same_base(o)))
-    };
-    let guard_matches = reads_method(condition)
-        || matches!(condition, Expr::Logical { op: perry_hir::LogicalOp::And, left, right, .. }
-            if reads_method(left)
-                && matches!(right.as_ref(), Expr::Compare { op: perry_hir::CompareOp::Ne, left: t, right: s, .. }
-                    if matches!(s.as_ref(), Expr::String(k) if k == "string")
-                        && matches!(t.as_ref(), Expr::TypeOf(o) if same_base(o))));
-    if !guard_matches
-        || !crate::expr::method_site::method_site_enabled(ctx, property, args.len())
+    if !crate::expr::method_site::method_site_enabled(ctx, property, args.len())
         || crate::lower_call::property_get::patched_proto::guards(ctx, object, property)
     {
         return Ok(None);

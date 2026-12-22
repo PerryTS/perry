@@ -1,0 +1,1 @@
+`s.nope?.(f())` on a string is now `undefined` and does not evaluate the arguments; it threw "is not a function". `o[k()]?.()` evaluates its key once and reads the member once, `o.m?.(...args)` reads the member once, and `a?.b?.m(...args)` spreads its arguments instead of passing the array.
