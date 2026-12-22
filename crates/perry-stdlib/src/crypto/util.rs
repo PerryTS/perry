@@ -610,21 +610,9 @@ pub(super) unsafe fn throw_unknown_encoding(name: &str) -> ! {
 }
 
 /// Decode `str_bytes` (a JS string's stored bytes) into raw bytes per `tag`, as
-/// Node's `Buffer.from(string, encoding)`: hex and base64 are lenient, latin1
-/// and ascii keep the low byte of each UTF-16 code unit, and a lone surrogate
-/// is U+FFFD in UTF-8.
+/// Node's `Buffer.from(string, encoding)`.
 pub(super) fn decode_string_bytes_with_tag(str_bytes: &[u8], tag: EncodingTag) -> Vec<u8> {
-    let units = || perry_runtime::punycode::decode_wtf8_to_utf16_units(str_bytes);
-    match tag.0 {
-        1 => perry_runtime::buffer::decode_hex(str_bytes),
-        2 | 3 => perry_runtime::buffer::decode_base64(str_bytes),
-        4 | 5 => units().iter().map(|&unit| unit as u8).collect(),
-        6 => units().iter().flat_map(|unit| unit.to_le_bytes()).collect(),
-        _ if std::str::from_utf8(str_bytes).is_err() => {
-            String::from_utf16_lossy(&units()).into_bytes()
-        }
-        _ => str_bytes.to_vec(),
-    }
+    perry_runtime::buffer::string_bytes_in_encoding(str_bytes, tag.0).into_owned()
 }
 
 /// Encode raw `bytes` into a JS string per `tag`, reusing the runtime's
@@ -992,12 +980,17 @@ pub(super) unsafe fn jwk_rsa_public_to_pem(jwk_bits: u64) -> Option<String> {
 }
 
 /// The curve of an EC JWK, `None` for any other key type. An unsupported curve
-/// throws.
+/// throws, and so does a missing one.
 unsafe fn jwk_ec_curve(jwk_bits: u64) -> Option<EcdhCurve> {
     if object_field_string(jwk_bits, b"kty")? != "EC" {
         return None;
     }
-    let crv = object_field_string(jwk_bits, b"crv")?;
+    let Some(crv) = object_field_string(jwk_bits, b"crv") else {
+        perry_runtime::fs::validate::throw_type_error_with_code(
+            "Invalid JWK EC key",
+            "ERR_CRYPTO_INVALID_JWK",
+        )
+    };
     Some(EcdhCurve::from_jwk_name(&crv).unwrap_or_else(|| throw_invalid_curve()))
 }
 

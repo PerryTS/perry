@@ -201,7 +201,12 @@ unsafe fn object_has_a_user_to_string(val: f64) -> bool {
         return false;
     }
     let closure = addr as *const crate::closure::ClosureHeader;
-    (*closure).code() != crate::object::object_prototype_to_string_thunk as *const u8
+    if (*closure).code() == crate::object::object_prototype_to_string_thunk as *const u8 {
+        return false;
+    }
+    // A primitive wrapper finds its own built-in, such as `String.prototype.toString`.
+    !(crate::object::builtin_proto::is_builtin_method(method)
+        && super::boxed_primitives::boxed_primitive_payload(receiver.get_nanbox_f64()).is_some())
 }
 
 fn inspect_format_arg(val: f64) -> String {
@@ -332,7 +337,11 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
             let jv = JSValue::from_bits(val.to_bits());
             match spec {
                 b's' => {
-                    if util_format_s_inspects(val) {
+                    if jv.is_bigint() {
+                        out.push_str(&format_bigint_literal(val));
+                    } else if jv.is_number() {
+                        out.push_str(&format_util_number(jv.as_number()));
+                    } else if util_format_s_inspects(val) {
                         // Node: `inspect(value, { …opts, depth: 0,
                         // colors: false, compact: 3 })` — note depth 0, so a
                         // nested object collapses to `[Object]` (#9463).

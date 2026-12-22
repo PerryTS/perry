@@ -132,7 +132,7 @@ mod pad;
 mod provenance;
 pub(crate) mod short_pair;
 use provenance::combine_string_flags;
-pub(crate) use provenance::{header_proves_utf8, raw_string_metadata};
+pub(crate) use provenance::{header_proves_utf8, is_utf8, raw_string_metadata};
 pub(crate) mod literal_replace;
 #[cfg(test)]
 mod provenance_tests;

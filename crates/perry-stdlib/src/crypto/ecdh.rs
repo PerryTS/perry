@@ -196,7 +196,7 @@ pub(super) fn ecdh_arg(args: &[f64], idx: usize) -> f64 {
 /// The encoding of returned bytes; `None` stands for a Buffer. As in Node's
 /// `encode`, a falsy value and "buffer" are none, and any other value is
 /// converted to a string.
-unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingTag>, EcdhError> {
+pub(super) unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingTag>, EcdhError> {
     if perry_runtime::value::js_is_truthy(value) == 0 {
         return Ok(None);
     }
@@ -275,19 +275,35 @@ unsafe fn signature_output(bytes: &[u8], encoding: Option<EncodingTag>) -> f64 {
     }
 }
 
-/// Bytes of a Writable `write`/`end` chunk; `end(cb)` passes a callback, not data.
-unsafe fn stream_chunk_bytes(arg: Option<f64>) -> Option<Vec<u8>> {
-    let arg = arg?;
-    let value = JSValue::from_bits(arg.to_bits());
-    if value.is_undefined() || value.is_null() {
+/// The bytes a Sign or Verify `update`, `write` or `end` call feeds. `None` for
+/// a stream call without a chunk: `end(cb)` passes a callback, not data.
+unsafe fn signed_bytes(method: &str, args: &[f64]) -> Option<Vec<u8>> {
+    if method == "update" {
+        return Some(super::hash_handles::update_bytes(args));
+    }
+    let chunk = ecdh_arg(args, 0);
+    let value = JSValue::from_bits(chunk.to_bits());
+    if value.is_undefined() || value.is_null() || js_is_function(chunk) {
         return None;
     }
-    if value.is_pointer()
-        && perry_runtime::closure::is_closure_ptr((value.bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
-    {
-        return None;
+    if let Some(text) = js_string_bytes(value.bits()) {
+        let encoding = ecdh_arg(args, 1);
+        // `write(chunk, cb)` passes a callback, not an encoding.
+        let tag = if js_is_function(encoding) || perry_runtime::value::js_is_truthy(encoding) == 0 {
+            EncodingTag(0)
+        } else {
+            string_from_jsvalue(encoding.to_bits())
+                .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
+                .unwrap_or_else(|| EcdhError::Encoding(encoding).throw())
+        };
+        return Some(decode_string_bytes_with_tag(&text, tag));
     }
-    Some(bytes_from_ptr(arg_ptr(arg)))
+    perry_runtime::validators::validate_string_or_buffer_view(
+        chunk,
+        "chunk",
+        "of type string or an instance of Buffer, TypedArray, or DataView",
+    );
+    super::mac::buffer_source_bytes(chunk)
 }
 
 pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
@@ -297,44 +313,41 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
     };
     // Once `.sign()` consumed the handle, Node throws on any further data or
     // `sign`; a bare `end()` feeds nothing and stays allowed (#2963).
-    let writes_data = match method {
-        "update" | "write" | "sign" => true,
-        "end" => stream_chunk_bytes(args.first().copied()).is_some(),
-        _ => false,
+    let data = match method {
+        "update" | "write" | "end" => signed_bytes(method, args),
+        _ => None,
     };
-    if writes_data && h.finalized.load(std::sync::atomic::Ordering::Relaxed) {
+    if (data.is_some() || matches!(method, "write" | "sign"))
+        && h.finalized.load(std::sync::atomic::Ordering::Relaxed)
+    {
         perry_runtime::fs::validate::throw_error_with_code(
             "Not initialised",
             "ERR_CRYPTO_INVALID_STATE",
         );
     }
     match method {
-        "update" if !args.is_empty() => {
-            let ptr = arg_ptr(args[0]);
-            let bytes = bytes_from_ptr(ptr);
-            h.data.lock().unwrap().extend_from_slice(&bytes);
-            perry_runtime::value::js_nanbox_pointer(handle as i64)
-        }
         // Sign and Verify are Writable streams: `write` feeds `update` and
         // returns `true`, `end` feeds an optional last chunk and returns `this`.
-        "write" if !args.is_empty() => {
-            if let Some(bytes) = stream_chunk_bytes(args.first().copied()) {
+        "update" | "write" | "end" => {
+            if let Some(bytes) = data {
                 h.data.lock().unwrap().extend_from_slice(&bytes);
             }
-            js_bool(true)
-        }
-        "end" => {
-            if let Some(bytes) = stream_chunk_bytes(args.first().copied()) {
-                h.data.lock().unwrap().extend_from_slice(&bytes);
+            if method == "write" {
+                js_bool(true)
+            } else {
+                perry_runtime::value::js_nanbox_pointer(handle as i64)
             }
-            perry_runtime::value::js_nanbox_pointer(handle as i64)
         }
         "sign" if !args.is_empty() => {
             // The handle is consumed by `.sign()` regardless of outcome.
             h.finalized
                 .store(true, std::sync::atomic::Ordering::Relaxed);
-            let output_encoding = encoding_tag_from_arg(args.get(1).copied());
-            let key_bits = args[0].to_bits();
+            // Converting the encoding can run program code, which can collect.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let key = scope.root_nanbox_f64(args[0]);
+            let output_encoding =
+                ecdh_output_encoding(ecdh_arg(args, 1)).unwrap_or_else(|error| error.throw());
+            let key_bits = key.get_nanbox_f64().to_bits();
             let pem = match crypto_key_input_to_private_pem(key_bits) {
                 Some(pem) => pem,
                 None => return f64::from_bits(0x7FFC_0000_0000_0001),
@@ -489,37 +502,30 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
     };
     // Once `.verify()` consumed the handle, Node throws on any further data or
     // `verify`; a bare `end()` feeds nothing and stays allowed (#2963).
-    let writes_data = match method {
-        "update" | "write" | "verify" => true,
-        "end" => stream_chunk_bytes(args.first().copied()).is_some(),
-        _ => false,
+    let data = match method {
+        "update" | "write" | "end" => signed_bytes(method, args),
+        _ => None,
     };
-    if writes_data && h.finalized.load(std::sync::atomic::Ordering::Relaxed) {
+    if (data.is_some() || matches!(method, "write" | "verify"))
+        && h.finalized.load(std::sync::atomic::Ordering::Relaxed)
+    {
         perry_runtime::fs::validate::throw_error_with_code(
             "Not initialised",
             "ERR_CRYPTO_INVALID_STATE",
         );
     }
     match method {
-        "update" if !args.is_empty() => {
-            let ptr = arg_ptr(args[0]);
-            let bytes = bytes_from_ptr(ptr);
-            h.data.lock().unwrap().extend_from_slice(&bytes);
-            perry_runtime::value::js_nanbox_pointer(handle as i64)
-        }
         // Sign and Verify are Writable streams: `write` feeds `update` and
         // returns `true`, `end` feeds an optional last chunk and returns `this`.
-        "write" if !args.is_empty() => {
-            if let Some(bytes) = stream_chunk_bytes(args.first().copied()) {
+        "update" | "write" | "end" => {
+            if let Some(bytes) = data {
                 h.data.lock().unwrap().extend_from_slice(&bytes);
             }
-            js_bool(true)
-        }
-        "end" => {
-            if let Some(bytes) = stream_chunk_bytes(args.first().copied()) {
-                h.data.lock().unwrap().extend_from_slice(&bytes);
+            if method == "write" {
+                js_bool(true)
+            } else {
+                perry_runtime::value::js_nanbox_pointer(handle as i64)
             }
-            perry_runtime::value::js_nanbox_pointer(handle as i64)
         }
         "verify" if args.len() >= 2 => {
             // The handle is consumed by `.verify()` regardless of outcome.

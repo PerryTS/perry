@@ -244,18 +244,11 @@ pub fn validate_object(value: f64, name: &str) {
 /// True when `value` is a `Buffer`, `TypedArray`, or `DataView` — the
 /// acceptance set of node's `validateBuffer` / `isArrayBufferView`.
 pub fn is_buffer_like(value: f64) -> bool {
-    let bits = value.to_bits() as i64;
-    if crate::buffer::js_buffer_is_buffer(bits) == 1 {
-        return true;
-    }
     let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw < 0x1000 {
-        return false;
+    if crate::buffer::js_buffer_is_buffer(value.to_bits() as i64) == 1 {
+        return !crate::buffer::is_any_array_buffer(raw);
     }
-    if crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some() {
-        return true;
-    }
-    crate::buffer::is_registered_buffer(raw) && crate::buffer::is_data_view(raw)
+    raw >= 0x1000 && crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
 }
 
 /// Validate a value that may be a string OR a `Buffer`/`TypedArray`/

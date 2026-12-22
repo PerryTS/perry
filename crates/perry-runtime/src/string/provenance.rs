@@ -54,7 +54,7 @@ pub(crate) fn raw_string_metadata(data: *const u8, len: u32) -> (u32, u32) {
 /// string-making entry that validates (`js_nanbox_string`, the URL getters,
 /// `js_string_builder_new`, ...) turns Reenters.
 #[inline]
-pub(super) fn is_utf8(bytes: &[u8]) -> bool {
+pub(crate) fn is_utf8(bytes: &[u8]) -> bool {
     #[cfg(target_arch = "x86_64")]
     {
         // simdutf8's own cut-over: below one SIMD chunk the scalar check wins.
