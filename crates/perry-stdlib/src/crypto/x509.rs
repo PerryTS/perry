@@ -1379,23 +1379,3 @@ pub(super) unsafe fn decode_dh_generator_value(value: Option<f64>, encoding: &st
         decoded
     }
 }
-
-pub(super) fn generate_p256_secret_key() -> Option<P256SecretKey> {
-    for _ in 0..128 {
-        let mut bytes = [0u8; 32];
-        getrandom::fill(&mut bytes).expect("OS RNG");
-        if let Ok(key) = P256SecretKey::from_slice(&bytes) {
-            return Some(key);
-        }
-    }
-    None
-}
-
-pub(super) fn p256_public_bytes(private_key: &P256SecretKey, format: &str) -> Vec<u8> {
-    let compressed = format.eq_ignore_ascii_case("compressed");
-    private_key
-        .public_key()
-        .to_sec1_point(compressed)
-        .as_bytes()
-        .to_vec()
-}

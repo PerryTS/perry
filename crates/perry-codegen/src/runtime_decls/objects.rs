@@ -781,6 +781,16 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_method_call_value", DOUBLE, &[DOUBLE, DOUBLE, PTR, I64]);
     module.declare_function("js_method_call_value_apply", DOUBLE, &[DOUBLE, DOUBLE, I64]);
     module.declare_function(
+        "js_method_call_value_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64, PTR],
+    );
+    module.declare_function(
+        "js_method_call_value_apply_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, I64, PTR],
+    );
+    module.declare_function(
         "js_object_array_numeric_write_guard",
         I64,
         &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, I32, I32],

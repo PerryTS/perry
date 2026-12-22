@@ -10,13 +10,13 @@ fn whole(src: &str) -> ProgramFacts {
     whole_with(src, false)
 }
 
-/// `positions`: `FactsConfig::json_positions` (default off).
+/// `positions`: position classes on (`!FactsConfig::no_json_positions`).
 fn whole_with(src: &str, positions: bool) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
     let cfg = FactsConfig {
-        json_positions: positions,
+        no_json_positions: !positions,
         ..FactsConfig::default()
     };
     crate::compute(&[(path, &hir)], &cfg)

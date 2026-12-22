@@ -314,7 +314,7 @@ pub(super) unsafe fn construct_function_impl(
                     | "IncomingMessage"
                     | "ServerResponse"
             ))
-            || (module == "https" && method == "Agent")
+            || (module == "https" && matches!(method.as_str(), "Agent" | "Server"))
         {
             let ptr =
                 crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);

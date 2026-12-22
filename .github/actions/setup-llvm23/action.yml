@@ -7,7 +7,7 @@ description: >
 # One definition, not 44 inline recipes. The three platforms need three
 # different sources and only one of them is obvious:
 #
-#   macOS   brew's llvm formula.
+#   macOS   brew's llvm formula; its kegs are cached on Intel runners.
 #   Linux   apt.llvm.org. The distro's `llvm-dev` is whatever the release
 #           froze on (Ubuntu 24.04 ships 18), so the LLVM project's own
 #           repository is the only way to get a pinned 23.
@@ -37,16 +37,157 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: LLVM 23 (macOS, brew)
-      if: runner.os == 'macOS'
+    # Homebrew has no x86_64 macOS bottle of these formulae: an Intel runner
+    # compiles LLVM for about five hours. Keep the kegs, and save them right
+    # after the install, so a job cut later does not lose them.
+    # They travel as one tar in the runner's temp directory: a restore that
+    # fails halfway then leaves nothing in the Cellar for brew to take for
+    # an installed formula. The key ends in the run: an entry cannot be
+    # replaced, so the newest one of these exact versions is taken, and a run
+    # that finds an unusable entry saves a good one after it.
+    - name: LLVM 23 keg versions (macOS x86_64)
+      if: runner.os == 'macOS' && runner.arch == 'X64'
+      id: llvm-kegs
       shell: bash
       run: |
         set -euo pipefail
-        brew install llvm@23 2>/dev/null || brew install llvm
+        brew update --quiet || echo "::warning::brew update failed; using the image's formulae"
+        formula="$(brew info --json=v2 llvm@23 2>/dev/null | jq -er '.formulae[0].name')" || formula=llvm
+        deps="$(brew deps --formula "$formula")"
+        # shellcheck disable=SC2086
+        kegs="$(brew info --json=v2 "$formula" $deps | jq -er '.formulae[]
+          | "\(.name)/\(.versions.stable)" + (if .revision > 0 then "_\(.revision)" else "" end)' | sort)"
+        echo "$kegs"
+        os="$(sw_vers -productVersion)"
+        {
+          echo "formula=$formula"
+          echo "kegs=$(tr '\n' ' ' <<< "$kegs")"
+          echo "key=llvm23-kegs-$RUNNER_OS-$RUNNER_ARCH-${os%%.*}-$(shasum -a 256 <<< "$kegs" | cut -c1-16)"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore LLVM 23 kegs (macOS x86_64)
+      if: runner.os == 'macOS' && runner.arch == 'X64'
+      id: llvm-kegs-cache
+      uses: ./.github/actions/perry/actions/cache/restore # v6
+      with:
+        path: ${{ runner.temp }}/llvm23-kegs.tar
+        key: ${{ steps.llvm-kegs.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: ${{ steps.llvm-kegs.outputs.key }}-
+
+    # Adopts the cached kegs whole or not at all: on any failure Homebrew is
+    # put back as the image had it, and the install below runs.
+    - name: Adopt LLVM 23 kegs (macOS x86_64)
+      if: steps.llvm-kegs-cache.outputs.cache-matched-key != ''
+      id: llvm-kegs-adopt
+      continue-on-error: true
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        KEGS: ${{ steps.llvm-kegs.outputs.kegs }}
+        FORMULA: ${{ steps.llvm-kegs.outputs.formula }}
+      run: |
+        set -euo pipefail
+        prefix="$(brew --prefix)"
+        stage="$RUNNER_TEMP/llvm23-kegs"
+        changed=""
+        finish() {
+          local status=$? entry keg name old
+          rm -rf "$stage" "$stage.tar"
+          [ "$status" -ne 0 ] || return 0
+          echo "::warning::the cached LLVM kegs are not usable; installing LLVM"
+          for entry in $changed; do
+            keg="${entry%%=*}"; old="${entry#*=}"; name="${keg%%/*}"
+            brew unlink "$name" || true
+            rm -rf "${prefix:?}/Cellar/$keg" "${prefix:?}/opt/$name"
+            rmdir "$prefix/Cellar/$name" 2>/dev/null || true
+            [ -n "$old" ] || continue
+            ln -s "$old" "$prefix/opt/$name"
+            [ "$name" = "$FORMULA" ] || brew link --overwrite "$name" || true
+          done
+        }
+        trap finish EXIT
+        mkdir "$stage"
+        tar -xf "$stage.tar" -C "$stage"
+        rm "$stage.tar"
+        for keg in $KEGS; do
+          # The image may already have this very version.
+          [ ! -d "$prefix/Cellar/$keg" ] || continue
+          name="${keg%%/*}"
+          old="$(readlink "$prefix/opt/$name" || true)"
+          changed="$changed $keg=$old"
+          # `brew unlink` acts on the keg opt/ names, and `brew link` refuses
+          # while another version is linked: unlink the image's own keg first.
+          if [ "$name" != "$FORMULA" ] && [ -n "$old" ]; then brew unlink "$name"; fi
+          mkdir -p "$prefix/Cellar/$name"
+          mv "$stage/$keg" "$prefix/Cellar/$keg"
+          # The libraries load each other through opt/. LLVM is keg-only, so
+          # opt/ is all it has; the others also go into lib/, where
+          # `llvm-config --system-libs` names them.
+          ln -sfn "../Cellar/$keg" "$prefix/opt/$name"
+          if [ "$name" != "$FORMULA" ]; then brew link --overwrite "$name"; fi
+        done
+        # Each of these loads the libraries it was linked with.
+        for tool in llvm-config opt clang; do
+          "$prefix/opt/$FORMULA/bin/$tool" --version
+        done
+        echo "adopted=true" >> "$GITHUB_OUTPUT"
+
+    - name: LLVM 23 (macOS, brew)
+      if: runner.os == 'macOS'
+      shell: bash
+      env:
+        KEGS_ADOPTED: ${{ steps.llvm-kegs-adopt.outputs.adopted }}
+        # The versions the cache key names are the versions to install.
+        HOMEBREW_NO_AUTO_UPDATE: ${{ steps.llvm-kegs.outputs.key && '1' || '' }}
+      run: |
+        set -euo pipefail
+        if [ "$KEGS_ADOPTED" != true ]; then
+          brew install llvm@23 2>/dev/null || brew install llvm
+        fi
         PREFIX="$(brew --prefix llvm@23 2>/dev/null || brew --prefix llvm)"
         "$PREFIX/bin/llvm-config" --version | awk -F. '$1 == 23 && $2+0 >= 1 { ok=1 } END { exit !ok }' \
           || { echo "::error::brew LLVM must be 23.x >= 23.1.0; upgrade llvm@23"; exit 1; }
         echo "LLVM_SYS_231_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+
+    # Only code already on main writes the cache the release reads: not a pull
+    # request, and not pull_request_target, whose ref is main too. A release
+    # rebuilt from a tag is dispatched on main but runs the tag's checkout, so
+    # the commit checked out must be the run's own.
+    - name: Pack LLVM 23 kegs (macOS x86_64)
+      if: >-
+        runner.os == 'macOS' && runner.arch == 'X64'
+        && steps.llvm-kegs-adopt.outputs.adopted != 'true'
+        && github.ref == 'refs/heads/main'
+        && contains(fromJSON('["schedule", "push", "workflow_dispatch"]'), github.event_name)
+      id: llvm-kegs-pack
+      continue-on-error: true
+      shell: bash
+      env:
+        KEGS: ${{ steps.llvm-kegs.outputs.kegs }}
+      run: |
+        set -euo pipefail
+        built="$(git rev-parse HEAD)"
+        if [ "$built" != "$GITHUB_SHA" ]; then
+          echo "$built is not this run's commit $GITHUB_SHA; the LLVM kegs are not cached"
+          exit 0
+        fi
+        cellar="$(brew --cellar)"
+        for keg in $KEGS; do
+          # brew writes the receipt when the keg is complete.
+          [ -s "$cellar/$keg/INSTALL_RECEIPT.json" ] \
+            || { echo "::warning::$keg is not installed; the LLVM kegs are not cached"; exit 1; }
+        done
+        # shellcheck disable=SC2086
+        tar -cf "$RUNNER_TEMP/llvm23-kegs.tar" -C "$cellar" $KEGS
+        echo "packed=true" >> "$GITHUB_OUTPUT"
+
+    - name: Save LLVM 23 kegs (macOS x86_64)
+      if: steps.llvm-kegs-pack.outputs.packed == 'true'
+      continue-on-error: true
+      uses: ./.github/actions/perry/actions/cache/save # v6
+      with:
+        path: ${{ runner.temp }}/llvm23-kegs.tar
+        key: ${{ steps.llvm-kegs.outputs.key }}-${{ github.run_id }}-${{ github.run_attempt }}
 
     - name: Static lld (macOS, built from the matching LLVM release)
       if: runner.os == 'macOS' && inputs.static-lld == 'true'

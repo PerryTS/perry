@@ -1,0 +1,1 @@
+The compiler builds again: the integer element read that carries a miss bit (#17493) names the memory order of its element load, a parameter the inline shared-view reads (#17471) had added in the meantime. It is a plain load, as every other non-`Atomics` element read is.

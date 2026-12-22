@@ -104,6 +104,7 @@ fn module_with(function: Function) -> Module {
         exported_objects: Vec::new(),
         exported_functions: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),

@@ -294,7 +294,7 @@ fn lower_declarator(
                 // sibling functions could forward-reference it. Reuse the
                 // pre-registered id here so the init lands in the slot/box
                 // those references captured.
-                ast::Pat::Ident(ident) => ctx.lexical_forward_decls.remove(&ident.id.span.lo.0),
+                ast::Pat::Ident(ident) => ctx.take_forward_decl(ident.id.span.lo.0),
                 _ => None,
             } {
                 if let Some((_, _, existing_ty)) =

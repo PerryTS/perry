@@ -4,7 +4,7 @@
 //! two things that are the *server's* decisions rather than the codec's — the
 //! subsystem slot and Node's idle-close arithmetic.
 
-use crate::server::server::{idle_close_ms, HttpServer};
+use crate::server::server::{idle_close, idle_close_ms, HttpServer};
 
 #[test]
 fn the_subsystem_slot_is_within_the_runtime_registry_and_not_nets() {
@@ -46,6 +46,14 @@ fn a_custom_timeout_and_buffer_add() {
     assert_eq!(idle_close_ms(&server), 1_300);
     server.keep_alive_timeout_buffer = 0.0;
     assert_eq!(idle_close_ms(&server), 300);
+    // An invalid buffer is the default one, and a fraction is not "never".
+    for buffer in [-5.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(idle_close(600.0, buffer), 1_600);
+    }
+    assert_eq!(idle_close(0.5, 0.0), 1);
+    for timeout in [-1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(idle_close(timeout, 0.0), 0);
+    }
 }
 
 /// The posting route's outcome must say WHY a job did not land. A permanent

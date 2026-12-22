@@ -296,69 +296,8 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_node_http_res_write_processing", VOID, &[I64]);
     module.declare_function("js_node_http_res_on", DOUBLE, &[I64, I64, I64]);
     // node:https server (TLS via rustls):
-    module.declare_function("js_node_https_create_server", I64, &[DOUBLE, I64]);
-    module.declare_function("js_node_https_server_listen", I64, &[I64, I64]);
-    module.declare_function("js_node_https_server_close", VOID, &[I64, I64]);
-    module.declare_function("js_node_https_server_close_all_connections", VOID, &[I64]);
-    module.declare_function("js_node_https_server_close_idle_connections", VOID, &[I64]);
-    module.declare_function("js_node_https_server_address_json", I64, &[I64]);
-    module.declare_function("js_node_https_server_on", DOUBLE, &[I64, I64, I64]);
-    module.declare_function("js_node_https_server_listening_value", DOUBLE, &[I64]);
-    module.declare_function("js_node_https_server_headers_timeout", DOUBLE, &[I64]);
-    module.declare_function(
-        "js_node_https_server_set_headers_timeout",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function("js_node_https_server_keep_alive_timeout", DOUBLE, &[I64]);
-    module.declare_function(
-        "js_node_https_server_set_keep_alive_timeout",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function(
-        "js_node_https_server_keep_alive_timeout_buffer",
-        DOUBLE,
-        &[I64],
-    );
-    module.declare_function(
-        "js_node_https_server_set_keep_alive_timeout_buffer",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function("js_node_https_server_request_timeout", DOUBLE, &[I64]);
-    module.declare_function(
-        "js_node_https_server_set_request_timeout",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function("js_node_https_server_idle_timeout", DOUBLE, &[I64]);
-    module.declare_function(
-        "js_node_https_server_set_idle_timeout",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function("js_node_https_server_max_headers_count", DOUBLE, &[I64]);
-    module.declare_function(
-        "js_node_https_server_set_max_headers_count",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function(
-        "js_node_https_server_max_requests_per_socket",
-        DOUBLE,
-        &[I64],
-    );
-    module.declare_function(
-        "js_node_https_server_set_max_requests_per_socket",
-        DOUBLE,
-        &[I64, DOUBLE],
-    );
-    module.declare_function(
-        "js_node_https_server_set_timeout_method",
-        I64,
-        &[I64, DOUBLE, I64],
-    );
+    module.declare_function("js_node_https_create_server", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_node_https_server_new", DOUBLE, &[DOUBLE, DOUBLE]);
     // node:http2 secure server (HTTP/2 with ALPN):
     module.declare_function("js_node_http2_create_server", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_node_http2_create_secure_server", I64, &[DOUBLE, I64]);

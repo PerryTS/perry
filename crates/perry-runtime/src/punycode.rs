@@ -347,7 +347,9 @@ fn push_utf16_units_from_scalar(units: &mut Vec<u16>, cp: u32) {
     }
 }
 
-pub(crate) fn decode_wtf8_to_utf16_units(bytes: &[u8]) -> Vec<u16> {
+/// The UTF-16 code units of a JS string's stored bytes, lone surrogates
+/// included.
+pub fn decode_wtf8_to_utf16_units(bytes: &[u8]) -> Vec<u16> {
     let mut units = Vec::with_capacity(bytes.len());
     let mut i = 0usize;
     while i < bytes.len() {

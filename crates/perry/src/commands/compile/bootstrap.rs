@@ -1153,6 +1153,32 @@ pub(super) fn run_post_collect_preflight(
     // doesn't fail the build, since the SBOM is observational
     // metadata, not a correctness gate.
     write_audit_manifest_logging_failures(ctx, format);
+    if let Some(path) = &args.emit_intents {
+        use super::IntentsFormat;
+        use perry_hir::ir::{tools_manifest, tools_markdown, tools_mcp_schema};
+        let tools = ctx.native_modules.values().flat_map(|m| &m.tools);
+        let text = match args.intents_format {
+            IntentsFormat::Json => serde_json::to_string_pretty(&tools_manifest(tools))? + "\n",
+            IntentsFormat::Mcp => {
+                let schema = tools_mcp_schema(tools)
+                    .map_err(|e| anyhow::anyhow!("--intents-format mcp: {e}"))?;
+                serde_json::to_string_pretty(&schema)? + "\n"
+            }
+            IntentsFormat::Markdown => tools_markdown(tools),
+            #[cfg(feature = "backend-swiftui")]
+            IntentsFormat::Swift => perry_codegen_swiftui::emit_app_intents(tools)
+                .map_err(|e| anyhow::anyhow!("--intents-format swift: {e}"))?,
+            #[cfg(not(feature = "backend-swiftui"))]
+            IntentsFormat::Swift => anyhow::bail!(
+                "--intents-format swift: this perry is built without the `backend-swiftui` feature"
+            ),
+        };
+        std::fs::write(path, text)
+            .map_err(|e| anyhow::anyhow!("--emit-intents: cannot write {}: {e}", path.display()))?;
+    }
+
+    ctx.app_intents_swift =
+        super::app_intents_build::source_for_app(ctx, args.target.as_deref(), &args.output_type);
 
     apply_geisterhand_args(args, ctx);
     validate_min_windows_version(args, ctx)?;

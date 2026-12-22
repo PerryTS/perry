@@ -94,6 +94,25 @@ fn a_set_through_call_stores_the_value() {
     assert!(!proven(&v), "{v:?}");
 }
 
+#[test]
+fn upserts_return_and_store_values_and_call_with_the_key() {
+    for kind in ["Map", "WeakMap"] {
+        let run = |body: &str| verdict(&format!("const m = new {kind}<any, any>(); {body}"));
+        for body in [
+            "m.getOrInsert(s, take); m.get(s)(s);",
+            "m.getOrInsertComputed(s, () => take); m.get(s)(s);",
+            "m.getOrInsertComputed(s, take);",
+            "m.set(s, take); m.getOrInsert(s, () => {})(s);",
+            "m.set(s, take); m.getOrInsertComputed(s, () => () => {})(s);",
+        ] {
+            let v = run(body);
+            assert!(!proven(&v), "{kind} {body}: {v:?}");
+        }
+        let v = run("take(m.getOrInsertComputed(s, () => ({ b: 2 })));");
+        assert!(proven(&v), "{kind}: {v:?}");
+    }
+}
+
 /// Control: code the program does not know holds the map and may set any
 /// value under any key (`new Function(process.argv[2])`).
 #[test]

@@ -21,8 +21,8 @@ use super::{is_android_target, CompilationContext, ObjectCache};
 /// var in the compile driver, so passing the flag also takes this skip
 /// path on Linux/macOS.
 ///
-/// Plugin hosts and macOS Node-API hosts use `strip -x` to retain the exported
-/// symbols their dynamically loaded libraries resolve from the executable.
+/// Plugin hosts, macOS Node-API hosts and macOS programs with `@tool` methods
+/// use `strip -x` to retain the symbols they export from the executable.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn strip_final_binary(
     ctx: &CompilationContext,
@@ -76,7 +76,9 @@ pub(super) fn strip_final_binary(
     // Apple strip removes executable exports unless asked to preserve them.
     // ELF strip already retains dynamic exports; keeping all ELF globals
     // would add an unrelated static symbol table to the host-size budget.
-    if ctx.needs_plugins || (cfg!(target_os = "macos") && !ctx.native_addons.is_empty()) {
+    if ctx.needs_plugins
+        || (cfg!(target_os = "macos") && (!ctx.native_addons.is_empty() || ctx.declares_tools))
+    {
         let _ = std::process::Command::new("strip")
             .arg("-x")
             .arg(exe_path)

@@ -290,7 +290,9 @@ pub(crate) fn with_set_fallback_for_ident(
     ctx: &mut LoweringContext,
     name: &str,
 ) -> WithSetFallback {
-    if let Some(id) = ctx.lookup_local(name) {
+    if ctx.dead_binding_named(name).is_some() {
+        WithSetFallback::ThrowReferenceError
+    } else if let Some(id) = ctx.lookup_local(name) {
         if ctx.is_local_immutable(id) {
             WithSetFallback::ThrowConstAssignment
         } else {
