@@ -112,7 +112,7 @@ unsafe extern "C" {
     // #6432: perry-runtime helper — an async iterator that yields `value` once.
     fn js_node_http_im_pause(handle: i64);
     fn js_node_http_im_resume(handle: i64);
-    fn js_node_http_im_destroy(handle: i64);
+    fn js_node_http_im_destroy(handle: i64, error: f64) -> f64;
     fn js_node_http_im_on(handle: i64, event_name_ptr: *const StringHeader, callback: i64) -> f64;
     fn js_node_http_im_once(handle: i64, event_name_ptr: *const StringHeader, callback: i64)
         -> f64;
@@ -793,7 +793,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 self_ref
             }
             "destroy" => {
-                js_node_http_im_destroy(handle);
+                js_node_http_im_destroy(handle, args.first().copied().unwrap_or(undef));
                 self_ref
             }
             "unref" => self_ref,

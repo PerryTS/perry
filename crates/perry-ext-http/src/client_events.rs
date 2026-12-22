@@ -277,6 +277,26 @@ pub(crate) unsafe fn fire_request_error_listeners(request_handle: Handle, arg: f
     }
 }
 
+/// [`fire_request_error_listeners`], and an uncaught exception without any.
+///
+/// # Safety
+///
+/// Same listener-liveness contract as [`fire_request_event_listeners`].
+pub(crate) unsafe fn raise_request_error(request_handle: Handle, error: f64) {
+    let heard = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |request| {
+        request
+            .listeners
+            .get("error")
+            .is_some_and(|listeners| !listeners.is_empty())
+    })
+    .unwrap_or(false);
+    if heard {
+        unsafe { fire_request_error_listeners(request_handle, error) };
+    } else {
+        perry_ext_net::native_transport::uncaught(error);
+    }
+}
+
 /// Fire `'close'` exactly once per request (#4909 — the response, error,
 /// timeout and destroy paths can each reach the close edge; Node emits it
 /// a single time).
@@ -428,7 +448,9 @@ pub(crate) unsafe fn handle_response_event(
         // Node emits `'close'` on the request once the response has fully
         // ended (#4905).
         finish_agent_request(request_handle, true);
-        fire_request_close_once(request_handle);
+        if !client_incoming_read::owes_request_close(incoming, request_handle) {
+            fire_request_close_once(request_handle);
+        }
     }
 }
 
@@ -655,7 +677,9 @@ pub(crate) unsafe fn handle_response_end_event(request_handle: Handle) {
         client_incoming_read::on_body_complete(incoming);
 
         finish_agent_request(request_handle, true);
-        fire_request_close_once(request_handle);
+        if !client_incoming_read::owes_request_close(incoming, request_handle) {
+            fire_request_close_once(request_handle);
+        }
     }
 }
 

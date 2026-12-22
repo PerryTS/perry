@@ -437,6 +437,37 @@ pub extern "C" fn js_http_client_request_abort(handle: Handle) -> f64 {
     undefined_value()
 }
 
+/// Take down the socket of a request whose response was destroyed unread. The
+/// response's queued edges end the request with [`close_abandoned`]; until
+/// then `req.destroyed` is false, as in Node.
+pub(crate) fn abandon(handle: Handle) {
+    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.completed = true);
+    crate::client_turnloop::cancel(handle);
+    // SAFETY: called from a JS callback's native frame, like `req.destroy()`.
+    unsafe { finish_agent_request(handle, false) };
+}
+
+pub(crate) fn close_abandoned(handle: Handle) {
+    with_state_mut(handle, |state| state.destroyed = true);
+    client_events::fire_request_close_once(handle);
+}
+
+/// Whether the request's connection outlives its exchange. The implicit global
+/// Agent keeps connections alive.
+pub(crate) fn keeps_connection(handle: Handle) -> bool {
+    let Some((agent, one_shot)) = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+        (req.agent_handle, req.agent_false)
+    }) else {
+        return false;
+    };
+    match agent {
+        0 => !one_shot,
+        agent => {
+            get_handle_mut::<crate::agent::AgentHandle>(agent).is_some_and(|agent| agent.keep_alive)
+        }
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) -> Handle {
     if !is_client_request_handle(handle) {
