@@ -364,21 +364,13 @@ pub(super) fn not_iterable_error_value(value: f64) -> f64 {
     f64::from_bits(err_value)
 }
 
-/// Issue #2822: decide whether a boxed pointer value is iterable, and if so
-/// return its elements as a flat array. Returns `Ok(arr)` for iterables
-/// (arrays, Set, Map, strings, generators / objects with `[Symbol.iterator]`,
-/// iterator objects with a `.next` field) and `Err(())` for everything else.
-///
-/// Reuses `js_array_clone`'s established iterable-collection path (the same
-/// engine that backs spread / `Array.from`), but gates it behind an explicit
-/// iterability probe so non-iterable primitives and plain objects reject with
-/// a `TypeError` instead of silently coercing to `[]`.
+/// AggregateError drains the same iterator that Promise combinators step.
 pub(crate) fn combinator_iterable_to_array(
     value: f64,
 ) -> Result<*mut crate::array::ArrayHeader, f64> {
     match combinator_items(value, false)? {
         CombinatorItems::Listed(arr) => Ok(arr),
-        CombinatorItems::Stepped => unreachable!("a drain lists every iterable"),
+        CombinatorItems::Stepped(_) => unreachable!("a drain lists every iterable"),
     }
 }
 
@@ -389,133 +381,32 @@ pub(super) enum CombinatorItems {
     Listed(*mut crate::array::ArrayHeader),
     /// A program `[Symbol.iterator]`: the combinator steps it one value at a
     /// time, running each value's steps before the next `next()` (#16410).
-    Stepped,
+    Stepped(f64),
 }
 
 /// [`combinator_iterable_to_array`], except that with `step_protocol` an
 /// iterable whose iteration runs program code is answered
 /// [`CombinatorItems::Stepped`] instead of drained.
 pub(super) fn combinator_items(value: f64, step_protocol: bool) -> Result<CombinatorItems, f64> {
+    use crate::collection_iter::{constructor_iter, ConstructorIter};
     use crate::value::JSValue;
 
-    // Arrays and strings are always iterable. `GetIterator` performs
-    // `Get(obj, @@iterator)` first (#5849), so an array with an own
-    // `[Symbol.iterator]`, a throwing accessor included, is stepped through
-    // `spread_values`; a throw longjmps to
-    // `combinator_items_caught`'s setjmp. An array with no own
-    // override pays one side-table probe and takes the raw clone.
-    if crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE {
-        // `well_known_symbol` and `spread_values` allocate (and the latter can
-        // run user code), so the array is re-read from a root rather than
-        // carried across them in a register (#7497).
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let value_h = scope.root_nanbox_f64(value);
-        let iter_sym = crate::symbol::well_known_symbol("iterator");
-        if !iter_sym.is_null() {
-            let sym_f64 =
-                f64::from_bits(crate::value::JSValue::pointer(iter_sym as *const u8).bits());
-            // An own `[Symbol.iterator]` replaces the indexed walk: step it
-            // through the iterator protocol, which performs the one `Get`
-            // (and throws for a non-callable or throwing override). The
-            // existence probe runs no getter.
-            if unsafe { crate::symbol::has_own_symbol_property(value_h.get_nanbox_f64(), sym_f64) }
-            {
-                if step_protocol {
-                    return Ok(CombinatorItems::Stepped);
-                }
-                return Ok(CombinatorItems::Listed(crate::array::spread_values(
-                    value_h.get_nanbox_f64(),
-                )));
-            }
-        }
-        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
-            crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
-                as *const crate::array::ArrayHeader,
-        )));
-    }
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_any_string() {
-        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
-            crate::value::js_nanbox_get_pointer(value) as *const crate::array::ArrayHeader,
-        )));
-    }
-    if !jsval.is_pointer() {
+    if !jsval.is_pointer() && !jsval.is_any_string() {
         return Err(not_iterable_error_value(value));
     }
-
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if crate::value::addr_class::is_handle_band(raw) {
-        return Err(not_iterable_error_value(value));
+    // Only the shared iterator admission can prove indexed iteration. In
+    // particular, IsArray(proxy) says nothing about the proxy's @@iterator.
+    match constructor_iter(value) {
+        ConstructorIter::Empty => Err(not_iterable_error_value(value)),
+        ConstructorIter::Array(array) => Ok(CombinatorItems::Listed(crate::array::js_array_clone(
+            crate::value::js_nanbox_get_pointer(array) as *const crate::array::ArrayHeader,
+        ))),
+        ConstructorIter::Iterator(iter) if step_protocol => Ok(CombinatorItems::Stepped(iter)),
+        ConstructorIter::Iterator(iter) => Ok(CombinatorItems::Listed(
+            crate::array::js_iterator_to_array(iter),
+        )),
     }
-
-    // Side-table iterables.
-    if crate::set::is_registered_set(raw) || crate::map::is_registered_map(raw) {
-        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
-            raw as *const crate::array::ArrayHeader,
-        )));
-    }
-    if crate::buffer::is_registered_buffer(raw) {
-        return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
-            raw as *const crate::array::ArrayHeader,
-        )));
-    }
-
-    // Symbols / closures are not iterable.
-    if crate::symbol::is_registered_symbol(raw) || crate::closure::is_closure_ptr(raw) {
-        return Err(not_iterable_error_value(value));
-    }
-
-    // GC_TYPE_OBJECT: iterable only if it exposes `[Symbol.iterator]` or a
-    // `.next` closure field (a bare iterator object).
-    let obj_type = unsafe {
-        if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
-            return Err(not_iterable_error_value(value));
-        }
-        let hdr = (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        (*hdr).obj_type
-    };
-    if crate::gc_type_is_object!(obj_type) {
-        // #7497 (CodeRabbit): `raw` was computed above and then carried across a
-        // user `[Symbol.iterator]` getter and a `"next"` key allocation before
-        // being dereferenced. Root the receiver and re-derive its address after
-        // each of those.
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let value_h = scope.root_nanbox_f64(value);
-        let has_iterator = {
-            let iter_sym = crate::symbol::well_known_symbol("iterator");
-            if iter_sym.is_null() {
-                false
-            } else {
-                let sym_f64 =
-                    f64::from_bits(crate::value::JSValue::pointer(iter_sym as *const u8).bits());
-                let iter_fn = unsafe {
-                    crate::symbol::js_object_get_symbol_property(value_h.get_nanbox_f64(), sym_f64)
-                };
-                iter_fn.to_bits() != crate::value::TAG_UNDEFINED
-            }
-        };
-        if has_iterator && step_protocol {
-            return Ok(CombinatorItems::Stepped);
-        }
-        let has_next_field = {
-            let next_key = crate::string::js_string_from_bytes(b"next".as_ptr(), 4);
-            let next_val = crate::object::js_object_get_field_by_name(
-                crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
-                    as *const crate::object::ObjectHeader,
-                next_key,
-            );
-            let next_ptr = crate::value::js_nanbox_get_pointer(f64::from_bits(next_val.bits()));
-            !next_val.is_undefined() && crate::closure::is_closure_ptr(next_ptr as usize)
-        };
-        if has_iterator || has_next_field {
-            return Ok(CombinatorItems::Listed(crate::array::js_array_clone(
-                crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
-                    as *const crate::array::ArrayHeader,
-            )));
-        }
-    }
-
-    Err(not_iterable_error_value(value))
 }
 
 /// [`combinator_items`], with a throw from the iterable's own code (an

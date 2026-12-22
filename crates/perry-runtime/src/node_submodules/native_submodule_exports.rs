@@ -6,7 +6,7 @@ macro_rules! native_submodule_exports {
     ($consumer:ident) => {
         $consumer! {
         (SUBMOD_VM, "vm", "vm", Vm, [
-            (js_node_export_vm_createContext, "createContext", unsafe { &*crate::fn_info!(thunk_vm_create_context, 2;with_declared(2)) }),
+            (js_node_export_vm_createContext, "createContext", unsafe { &*crate::fn_info!(thunk_vm_create_context, 2;with_declared(0)) }),
         ]),
         (SUBMOD_TIMERS, "timers", "timers", Timers, [
             (js_node_export_timers_setTimeout, "setTimeout", crate::realm_decl! { info_expr crate::fn_info!(reference export crate::node_submodules::timers::timers_ns_set_timeout, 3;with_rest(2)); realm { "node:timers.default.setTimeout", provider = closure_alloc; } }),

@@ -186,6 +186,7 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
         perry_codegen::FunctionLayout::Default
     };
     perry_codegen::set_program_function_layout(function_layout);
+    perry_codegen::set_program_proper_tail_calls(args.platform == JavaScriptPlatform::Bun);
 
     // `--report-size` needs a symbol table to attribute size by crate, but not
     // full DWARF — reuse the lighter `PERRY_KEEP_SYMBOLS` strip-skip knob
@@ -281,6 +282,10 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
                 },
             )
         };
+        unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
+    } else if args.emit_types.is_some() {
+        // `--emit-types` reads the same entries; the report itself stays unprinted.
+        unsafe { std::env::set_var("PERRY_OPT_REPORT", "1") };
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
     }
 

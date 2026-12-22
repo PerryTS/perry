@@ -489,7 +489,7 @@ pub(crate) fn try_lower_i64(
 /// the interval tolerates; an i32-slot local reads as `sitofp` of its slot.
 /// `a + b` is -0 only for -0 + -0, `a - b` only for -0 - (+0), `a * k`
 /// (k > 0) only for -0 * k.
-pub(super) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+pub(crate) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
         Expr::Integer(_) => true,
         Expr::LocalGet(id) => {

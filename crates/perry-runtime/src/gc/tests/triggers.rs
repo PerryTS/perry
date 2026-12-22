@@ -1733,3 +1733,51 @@ fn escalation_reads_what_the_last_collection_failed_to_reclaim() {
         "an arena still at the floor after a collection must still escalate"
     );
 }
+
+// #9839: the base arena arm schedules a nursery minor, which can act only on
+// the young generation. Both phases run on the same thread and heap and differ
+// only in young occupancy, so the pair separates "declines a quiet nursery"
+// from "declines everything".
+fn make_base_arena_arm_due_alone() {
+    let old_in_use = crate::arena::old_gen_in_use_bytes();
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    let just_due = crate::arena::copying_capacity_bytes().saturating_sub(1);
+    GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(just_due));
+    GC_TRIGGER_ARMED.with(|armed| armed.set(true));
+    assert!(crate::arena::arena_total_bytes() >= super::super::policy::next_arena_trigger_base());
+    assert!(!super::super::policy::young_scavenge_cap_due());
+    assert!(!super::super::policy::arena_growth_full_escalation_due_inner());
+}
+
+#[test]
+fn base_arena_arm_on_a_quiet_nursery_rebaselines_and_schedules_nothing() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    assert!(
+        crate::arena::copying_from_space_in_use_bytes() < crate::arena::BLOCK_SIZE,
+        "fixture must present a quiet nursery"
+    );
+    make_base_arena_arm_due_alone();
+
+    assert_eq!(super::super::policy::gc_budgeted_due_trigger(), None);
+    assert!(
+        GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.get()) > crate::arena::arena_total_bytes(),
+        "the decline must re-baseline the arm above the arena total"
+    );
+}
+
+#[test]
+fn base_arena_arm_with_a_block_of_young_occupancy_schedules_the_minor() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    crate::arena::fill_one_young_block();
+    make_base_arena_arm_due_alone();
+
+    assert_eq!(
+        super::super::policy::gc_budgeted_due_trigger(),
+        Some(BudgetedGcTrigger::ArenaBytes)
+    );
+}

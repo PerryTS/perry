@@ -268,14 +268,20 @@ pub(super) unsafe fn tee_schedule_pull_demand(source: usize) {
         tee_schedule_pull(source);
         return;
     }
+    tee_start_pull(source);
+}
+
+fn tee_start_pull(source: usize) {
     if !tee_begin_pull(source) {
         return;
     }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let source = super::state::Held::new(&scope, source);
     let job = perry_runtime::closure::js_closure_alloc(
         perry_runtime::fn_info!(tee_demand_hop, 0; with_declared(0)),
         1,
     );
-    super::capture_stream(job, 0, source);
+    super::capture_stream(job, 0, source.id());
     perry_runtime::builtins::js_queue_microtask(job as i64);
 }
 
@@ -520,6 +526,18 @@ unsafe fn tee_readable_stream_ids(id: usize) -> (usize, usize) {
         }
     }
 
+    // A buffered default tee starts pulling in the branches' startup
+    // reaction. Byte branches wait for demand, and an empty source
+    // already pays the startup hop when the first read parks.
+    if !is_byte_stream
+        && branch_state == ReadableState::Readable
+        && rs_rec(RsRef(id)).is_some_and(|s| !s.chunks_empty())
+    {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let branches = [id_a, id_b].map(|id| super::state::Held::new(&scope, id));
+        tee_start_pull(id);
+        return (branches[0].id(), branches[1].id());
+    }
     (id_a, id_b)
 }
 

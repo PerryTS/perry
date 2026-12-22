@@ -31,6 +31,13 @@ fn let_(id: u32, init: Expr, mutable: bool) -> Stmt {
         init: Some(init),
     }
 }
+/// `s` as a `let` / `const` of the source; [`let_`] makes a `var`.
+fn lexical(mut s: Stmt) -> Stmt {
+    if let Stmt::Let { lexical, .. } = &mut s {
+        *lexical = true;
+    }
+    s
+}
 fn ir(kind: &str, body: Vec<Stmt>) -> String {
     ir_with_facts(kind, body, Default::default())
 }
@@ -386,7 +393,7 @@ fn static_allocation_range_and_numeric_proofs_remove_all_admission_checks() {
 #[test]
 fn nested_numeric_loops_keep_scalar_recurrences_in_native_slots() {
     let inner = Stmt::For {
-        init: Some(Box::new(let_(8, Expr::Integer(0), true))),
+        init: Some(Box::new(lexical(let_(8, Expr::Integer(0), true)))),
         condition: Some(Expr::Compare {
             byte_offset: 0,
             op: CompareOp::Lt,
@@ -406,7 +413,7 @@ fn nested_numeric_loops_keep_scalar_recurrences_in_native_slots() {
     let text = ir(
         "Float64Array",
         vec![
-            let_(9, Expr::Integer(0), true),
+            lexical(let_(9, Expr::Integer(0), true)),
             inner,
             Stmt::Expr(Expr::IndexSet {
                 object: Box::new(get(7)),

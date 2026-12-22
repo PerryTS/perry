@@ -155,6 +155,39 @@ pub(crate) fn is_callable(value: f64) -> bool {
     crate::proxy_hooks::proxy_is_proxy(value) == 1
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum MapInsert {
+    Value(f64),
+    Computed(f64),
+}
+
+impl MapInsert {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Value(_) => "getOrInsert",
+            Self::Computed(_) => "getOrInsertComputed",
+        }
+    }
+
+    // IsCallable runs even on a hit, after the receiver brand check.
+    pub(crate) fn validate(self, message: &'static str) {
+        if let Self::Computed(cb) = self
+            && !crate::proxy_hooks::proxy_wraps_callable(cb)
+        {
+            throw_type_error(message);
+        }
+    }
+
+    pub(crate) fn resolve(self, key: f64) -> f64 {
+        match self {
+            Self::Value(value) => value,
+            Self::Computed(cb) => unsafe {
+                crate::closure::call_value(cb, crate::closure::JsThis::UNDEFINED, &[key])
+            },
+        }
+    }
+}
+
 pub(crate) fn require_callable(value: f64, name: &str) -> f64 {
     if is_callable(value) {
         return value;
@@ -284,10 +317,7 @@ pub(crate) fn constructor_iter(value: f64) -> ConstructorIter {
         let arr_f64 = crate::array::js_for_of_to_array(value);
         return ConstructorIter::Array(arr_f64);
     }
-    if !is_iterable(value) {
-        throw_not_iterable(value);
-    }
-    let iter = crate::symbol::js_get_iterator(value);
+    let iter = crate::symbol::get_iterator_or_throw(value, throw_not_iterable);
     ConstructorIter::Iterator(iter)
 }
 

@@ -1,0 +1,1 @@
+`perry compile --emit-intents <path> --intents-format swift` writes a Swift App Intents source (iOS 16, macOS 13) for a program's `@tool` methods: one `AppIntent` per tool whose `perform()` calls `perry_intent_dispatch`, and an `AppShortcutsProvider` for phrases that name only the app. Part of #3888.

@@ -278,13 +278,15 @@ The program's static shape seed image (the precomputed key lists and records of 
 | Flag | Description |
 |---|---|
 | `-o, --output <PATH>` | Output executable, bundle, shared library, archive, or object path. |
-| `--platform node\|bun` | Select the JavaScript host global surface. `node` is the default; `bun` installs a real, stable `Bun === globalThis.Bun` namespace. |
+| `--platform node\|bun` | Select the JavaScript host global surface. `node` is the default; `bun` installs a real, stable `Bun === globalThis.Bun` namespace and, as JavaScriptCore does, makes a JS call in tail position (`return f(x)`) to another function with the same calling convention reuse its caller's frame on targets with native stack roots (not ARM64 Windows or WebAssembly), so deep tail recursion does not overflow the stack; such frames are then absent from `Error.stack`, and unbounded tail recursion loops (still stoppable by `worker.terminate()`) instead of throwing `RangeError`. A caller that passes the address of its own stack slots to a helper that may keep it (any but an audited few, such as `push` and object literals) keeps its frame, and `--debug-symbols` keeps every frame. |
 | `--libc glibc\|musl` | Select Linux libc/linkage; `musl` upgrades the corresponding Linux target to a fully static headless build. |
 | `--app-bundle-id <ID>` | Bundle identifier required by home-screen widget targets. |
 | `--bundle-extensions <DIR>` | Discover and statically bundle native extension packages from a directory. |
 | `--type-check` | Run the native TypeScript checker (`@typescript/native-preview`) before codegen. |
 | `--min-windows-version 7\|8\|10` | Set the Windows PE compatibility floor; ignored for non-Windows targets. |
 | `--windows-subsystem auto\|console\|windows` | Select the Windows PE subsystem instead of relying on import-based auto detection. |
+| `--emit-intents <PATH>` | Write the manifest of the program's [`@tool` methods](../tools/overview.md) to `PATH`. |
+| `--intents-format json\|markdown\|mcp\|swift` | Format of the `--emit-intents` manifest: Perry's JSON manifest (default), Markdown documentation, an MCP `tools/list` result, or a Swift App Intents source. `swift` needs a perry built with the `backend-swiftui` feature, as the default build is. |
 | `--skip-swift-build` | For Apple widget targets, emit SwiftUI source and metadata without invoking `swiftc`. |
 | `--p12-keystore <PATH>` / `--p12-password <VALUE>` | Select HarmonyOS HAP signing material. Prefer the corresponding environment/config sources for secrets. |
 | `--harmonyos-cert <PATH>` | HarmonyOS application certificate chain. |
@@ -484,6 +486,7 @@ the generating asset module where applicable.
 | `--disable-buffer-fast-path` | Disable native Buffer/Uint8Array load/store lowering for A/B diagnosis. |
 | `--explain-lowering` | Emit a type-lowering evidence report; implies native-region verification. |
 | `--opt-report[=json]` | Report which values Perry could **not** statically type, why, and whether you can fix it. Text by default; `--opt-report=json` emits a stable schema for tooling. Also settable via `PERRY_OPT_REPORT=1` |
+| `--emit-types <DIR>` | Experimental: write each module's source into `DIR` with the types Perry proved inserted as TypeScript annotations. See below. |
 | `--statepoint-report[=json]` | Report native-stack GC root pressure: calls with live roots, audited non-collecting calls omitted, relocations, plain-map fallbacks, and live-root widths. Research-only; reports the mandatory native statepoint backend (the plain stack-map and explicit-bridge modes it also named are gone) |
 
 The `--trace`/`--focus` pair localizes "compiled to the wrong thing" bugs:
@@ -553,6 +556,63 @@ names through lowering but drops source positions, so there is no `file:line`
 yet. `--opt-report=json` carries the same data under `schema_version: 1`;
 diffing two builds' JSON is a cheap CI check against a representation
 silently regressing to zero.
+
+### `--emit-types` — write the proven types back out (experimental)
+
+`--emit-types <DIR>` is the positive half of the same analysis. Each module
+with at least one proven binding is written to `DIR` at its project-relative
+path, with an annotation inserted on the declaration of every local Perry
+proved: `number` for canonical integer slots, `string` for canonical string
+slots whose initializer and every later write are runtime strings (not
+`o.toString()` on a receiver that may define its own `toString`), and `number[]` for `Ptr<NumArray>` locals. A function whose
+whole-program signature Perry proves (its typed `$sig` body is its only body)
+also gets `number` (or `number[]` for an Array whose elements are all Numbers)
+on each proven parameter written as a plain name, and on its return type after
+the `)` of its parameter list, whatever the parameters look like, when the body
+follows it. Only function declarations carry such a signature: a function
+expression (`const f = function () {}`) or an arrow is a closure and gets no
+parameter or return annotation. A parameter list holding a template literal, a
+`/`, or a generic `<T>` gets no return annotation. `.js`/`.mjs`/`.cjs`/`.jsx`
+modules are written as `.ts`/`.mts`/`.cts`/`.tsx`.
+
+```console
+$ perry compile label.js -o label --emit-types typed
+--emit-types: 4 annotation(s) in 1 file(s) under typed
+$ cat typed/label.ts
+function label(k: number): number {
+  const s = "item";
+  let parts: string = "";
+  for (let j: number = 0; j < k; j++) parts += s;
+  return parts.length;
+}
+console.log(label(3));
+```
+
+A binding is annotated only when the proof covers it unconditionally: a
+binding without a proof, one two analyses disagree on, one whose integer
+proof rests on a typed-array read coerced with ToInt32 (it may hold
+`undefined`), a local of a function
+that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
+head, a later declarator of a list, an already-annotated binding, and a `const`
+whose initializer starts with a literal (TypeScript gives it the literal type,
+which a computed key such as `obj[K]` needs) are left as written. A `Ptr<Shape>` local gets its class name when the class is
+declared once, at the start of a line, in the same module, has no type
+parameters, and its name appears nowhere else in the module but after `new` or
+`instanceof` (so no type parameter, alias or local can shadow it), or the object type of its record literal (`{ x: number; s: any; }`,
+`number` only for fields whose every store is proven numeric) when the source
+literal spells out every key itself; a `{}` filled in by later stores keeps no
+annotation. CommonJS
+modules Perry wraps are skipped. The build behind `--emit-types` inlines no call,
+since an inlined call no longer reaches its callee: a signature proven
+without that call would contradict the source, such as `x: number[]` on a
+function also called with a string. The inliner's other passes still run. The compile fails, writing nothing, when a
+destination would replace any input source or resolves outside `DIR` through a
+symlink. The annotations are bounded by the proof rate
+`--opt-report` measures, so most bindings in dynamic code stay unannotated.
+`scripts/emit_types_accuracy.py` measures the annotations against real code:
+it erases the types of `.ts` files with Node, compiles the result, and compares
+each emitted annotation with the one the author wrote; with `--tsc`, it also
+counts the type errors an annotation adds to the file.
 
 ## Output Optimization
 

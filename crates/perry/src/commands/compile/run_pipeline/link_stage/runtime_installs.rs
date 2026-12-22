@@ -21,11 +21,14 @@ pub(super) fn emit(
     native_worker_image: bool,
 ) -> Result<()> {
     {
-        let (runtime_symbols, runtime_never) =
+        let (mut runtime_symbols, runtime_never) =
             crate::commands::stdlib_installs::runtime_installer_callees_by_fact(
                 &optimized_libs.runtime_installs,
                 family_live,
             );
+        if ctx.declares_tools {
+            runtime_symbols.push("js_runtime_install_mcp_server".to_string());
+        }
         let stdlib_symbols = (ctx.needs_stdlib && stdlib_lib_resolved.is_some()).then(|| {
             let mut callees = crate::commands::stdlib_installs::member_installer_callees(
                 &optimized_libs.stdlib_installs,

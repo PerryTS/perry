@@ -445,7 +445,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 input: Vec::with_capacity(8 * 1024),
                 building: None,
                 feed: None,
-                clock: if secure {
+                clock: if secure && announce {
                     Clock::Off
                 } else {
                     Clock::Receiving(Instant::now())
@@ -462,7 +462,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 write_shut: false,
                 destroyed: false,
                 secure,
-                handshaking: secure,
+                handshaking: secure && announce,
                 websocket: false,
             },
             std::mem::size_of::<Conn>() + 8 * 1024,
