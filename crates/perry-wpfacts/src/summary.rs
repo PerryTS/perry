@@ -416,7 +416,8 @@ pub struct SumState {
     /// receiver a method made stands for the object its chain of method
     /// calls started from (`maker_key`), so results of results never form
     /// a chain. A site already on the maker chain folds onto the object
-    /// born there.
+    /// born there, and a maker below an object of its own template stands
+    /// for that object (`recursive_maker`).
     /// A per-site run's births are per (birth site, site) the same way
     /// (`Maker::Site`): each run of a closure maker has its own `new Map()`.
     /// The value chain (`Inst::vc`) is the third component: a run keyed

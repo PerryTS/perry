@@ -425,6 +425,7 @@ mod receiver_slots;
 mod receiver_this;
 mod record_iteration;
 mod records;
+mod recursive_births;
 mod recv_call_cycle;
 mod reflect_construct;
 mod reflect_new_target;
