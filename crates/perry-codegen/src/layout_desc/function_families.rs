@@ -22,8 +22,9 @@ struct Plan {
     body: String,
     keys: Vec<Key>,
     operands: HashMap<u32, Operand>,
-    /// The module constructs the function by name ([`constructed`]): its
-    /// stores take the run ([`run_arm`]).
+    /// The program constructs the function ([`constructed`], or the
+    /// whole-program facts' `ElisionFacts::constructed`, which see every
+    /// module's `new`): its stores take the run ([`run_arm`]).
     constructed: bool,
 }
 
@@ -211,6 +212,8 @@ fn constructed(hir: &Module) -> (HashSet<u32>, HashSet<u32>) {
 }
 pub(crate) fn collect(
     hir: &Module,
+    facts_constructed: &std::collections::BTreeSet<u32>,
+    func_names: &HashMap<u32, String>,
     prefix_name: &str,
     globals: &HashMap<u32, String>,
     closures: &[(u32, Expr)],
@@ -230,15 +233,19 @@ pub(crate) fn collect(
             slot: 0,
         })
     };
-    let (constructed_functions, constructed_closures) = constructed(hir);
+    let (mut constructed_functions, mut constructed_closures) = constructed(hir);
+    constructed_functions.extend(facts_constructed);
+    constructed_closures.extend(facts_constructed);
     let mut plans = Vec::new();
     for f in &hir.functions {
         if !f.is_async && !f.is_generator {
+            // The body's own symbol: a function spelled like an export it is
+            // not (CommonJS `function F() {} exports.F = F`) has a suffix.
+            let Some(symbol) = func_names.get(&f.id) else {
+                continue;
+            };
             if let Some(p) = plan(
-                format!(
-                    "__perry_wrap_{}",
-                    crate::codegen::user_function_symbol(&hir.name, &f.name)
-                ),
+                format!("__perry_wrap_{symbol}"),
                 &f.body,
                 constructed_functions.contains(&f.id),
                 &global,

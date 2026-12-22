@@ -839,6 +839,10 @@ pub struct ModuleBindings {
     /// at most once): the class id, sorted by offset. The construct is that
     /// class's, with new.target = it.
     pub new_classes: Vec<(u32, u32)>,
+    /// The functions of this module (HIR function ids, sorted) that some
+    /// `new f(..)` of the program, in any module, may construct: a function
+    /// its callee value holds. A site whose callee is unknown adds none.
+    pub constructed: Vec<u32>,
     /// Element reads by `IndexGet::element_offset` whose receiver is proven
     /// (`ElementRead`), joined over every copy of the read the program holds.
     pub element_reads: Vec<(u32, ElementRead)>,
@@ -1681,7 +1685,25 @@ pub(crate) fn collect(g: &Gen, verify: bool) -> Vec<ModuleBindings> {
     }
     let mut news: Vec<Vec<(u32, Option<u32>)>> = vec![Vec::new(); out.len()];
     for &(mi, offset, c) in &g.new_callees_at {
-        news[mi as usize].push((offset, class_object_of(&g.m, &nodes.of(c))));
+        let callee = nodes.of(c);
+        for t in tokens_of(&g.m, &callee) {
+            if t == TOP {
+                continue;
+            }
+            if let TokKind::Func(f, _) = g.m.toks[t as usize] {
+                let f = &g.m.funcs[f as usize];
+                if f.func_id != u32::MAX {
+                    out[f.module as usize].constructed.push(f.func_id);
+                }
+            }
+        }
+        if offset != 0 {
+            news[mi as usize].push((offset, class_object_of(&g.m, &callee)));
+        }
+    }
+    for mb in &mut out {
+        mb.constructed.sort_unstable();
+        mb.constructed.dedup();
     }
     for (mb, mut ns) in out.iter_mut().zip(news) {
         ns.sort_unstable();

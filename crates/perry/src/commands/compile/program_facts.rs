@@ -1314,6 +1314,7 @@ fn elision_for(
             .collect()
     };
     out.new_classes.extend(mb.new_classes.iter().copied());
+    out.constructed.extend(mb.constructed.iter().copied());
     for (offset, iv) in &mb.call_arg_ranges {
         out.call_arg_ranges.insert(*offset, iv.clone());
     }

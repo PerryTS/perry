@@ -897,10 +897,13 @@ impl<'a> Gen<'a> {
                 self.m.add_tok(c, o);
             }
             Some(c)
-        } else if let Some(n) = self.import_value(mi, name) {
-            Some(n)
         } else {
-            self.mods[mi as usize].scope.get(name).copied()
+            let value = self
+                .import_value(mi, name)
+                .or_else(|| self.mods[mi as usize].scope.get(name).copied());
+            // `new Name(..)` of an imported or a bound function.
+            self.new_callees_at.extend(value.map(|c| (mi, 0, c)));
+            value
         };
         match callee {
             Some(c) => {
