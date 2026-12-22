@@ -411,6 +411,7 @@ fn wrap_form(
         source_cow = Cow::Owned(rewritten);
     }
     let source: &str = source_cow.as_ref();
+    let top_level_return = super::flat::has_top_level_return(source, source_path);
 
     // Each of these scans reads the whole module and several steps below
     // need its result: scan once and share it.
@@ -466,8 +467,7 @@ fn wrap_form(
     // module that takes that path is hoisted without the copies; the copies
     // only ever hoist more, so its default class stays unhoisted either way.
     let flat_candidate = extract_single_module_exports_assignment(source).filter(|name| {
-        top_level_class_names(source).iter().any(|c| c == name)
-            && !source_has_top_level_return(source)
+        top_level_class_names(source).iter().any(|c| c == name) && !top_level_return
     });
     // R-CJS-FLAT (`flat`): in a CommonJS-closed program an eligible module
     // (E1, E2 here; E3 once its module scope is known) is emitted flat. Its
@@ -475,7 +475,7 @@ fn wrap_form(
     // hoist is exported directly (`export_class_names`) from its module-scope
     // declaration, hoisted or not.
     let closed_flat = closed_program
-        && !source_has_top_level_return(source)
+        && !top_level_return
         && !super::flat::reads_top_level_receiver(source, source_path);
     let (
         hoisted_class_block,
@@ -1296,7 +1296,7 @@ fn wrap_form(
     let flat_default_class = extract_single_module_exports_assignment(source).filter(|name| {
         !hoisted_class_names.contains(name)
             && top_level_class_names(source).iter().any(|c| c == name)
-            && !source_has_top_level_return(source)
+            && !top_level_return
     });
     let flat = closed_flat || flat_default_class.is_some();
 
@@ -2020,6 +2020,14 @@ const _cjs = __cjs_module.exports;
 "#
         )
     } else {
+        // A top-level `return` leaves only the body, as from Node's module
+        // wrapper: the factory still publishes `module.exports`. The arrow
+        // keeps the factory's `this` and `arguments`.
+        let (body_open, body_close) = if top_level_return {
+            ("(() => {", "\n})();")
+        } else {
+            ("", "")
+        };
         format!(
             r#"{imports}
 {cjs_link_decls}
@@ -2029,7 +2037,7 @@ const _cjs = (function() {{
 function __perry_cjs_factory() {{
 {end_prelude}{cjs_preamble}
 
-    {body_for_iife}
+    {body_open}{body_for_iife}{body_close}
 
     {path_register}
     return __cjs_module.exports;
