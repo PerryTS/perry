@@ -34,6 +34,11 @@ pub(super) fn check(spec: &RequestSpec) -> Result<(), Declined> {
     }
 }
 
+/// A page runs this program and answers its requests.
+pub(crate) fn has_page() -> bool {
+    web_host::call(web_host::DEVICE_IDIOM, &[]).is_some()
+}
+
 /// Hand `spec` to the page. `false`: there is no page to take it.
 pub(super) fn submit(spec: &RequestSpec, sink: Sink) -> bool {
     let id = NEXT_ID.with(|next| {
