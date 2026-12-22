@@ -189,4 +189,32 @@ entry:
         "{}",
         module.print_to_string()
     );
+    let marked = module.print_to_string().to_string();
+    assert!(
+        marked.contains("musttail call preserve_nonecc double @f("),
+        "{marked}"
+    );
+
+    // One slot lent to a borrowing helper does not excuse another one that
+    // escapes to any other callee.
+    let mixed = r#"
+declare i64 @js_array_push_f64_spec_or_method(ptr, double, ptr)
+declare void @take(ptr)
+define preserve_nonecc double @f(ptr %arr, double %v) noinline "perry-js-frame" "perry-proper-tail-calls" gc "statepoint-example" {
+entry:
+  %own = alloca i32
+  %kept = alloca double
+  %pushed = call i64 @js_array_push_f64_spec_or_method(ptr %arr, double %v, ptr %own)
+  call void @take(ptr %kept)
+  %r = call preserve_nonecc double @f(ptr %arr, double %v)
+  ret double %r
+}
+"#;
+    let module = crate::inprocess::parse_ir_text(&context, mixed, "tail_calls_mixed").unwrap();
+    assert_eq!(
+        super::apply(&module).unwrap(),
+        0,
+        "{}",
+        module.print_to_string()
+    );
 }
