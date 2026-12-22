@@ -54,3 +54,18 @@ for (const key of [{ key: pem, passphrase: "right" }, { key: pem, passphrase: Bu
   attempt("private", () => crypto.createPrivateKey(key).equals(pair.privateKey));
   attempt("public", () => crypto.createPublicKey(key).equals(pair.publicKey));
 }
+
+// A JWK input reads only `key` and `format`.
+const reads: string[] = [];
+const watched = Object.defineProperties({}, Object.fromEntries(
+  Object.entries({ key: pair.publicKey.export({ format: "jwk" }), format: "jwk", type: "x", passphrase: 1 })
+    .map(([name, value]) => [name, { get() { reads.push(name); return value; } }]),
+));
+attempt("jwk", () => crypto.createPublicKey(watched as any).type);
+console.log(reads.sort().join());
+attempt("context", () => crypto.sign("sha256", data, { key: pair.privateKey, context: 1 } as any));
+
+// A refused argument leaves the cipher usable.
+const gcm = crypto.createCipheriv("aes-256-gcm", Buffer.alloc(32), Buffer.alloc(12));
+attempt("setAAD", () => gcm.setAAD(1 as any));
+attempt("final", () => gcm.setAAD(data).final().length);

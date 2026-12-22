@@ -834,10 +834,7 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         Some(alg) => alg,
         None => return js_bool(false),
     };
-    let pem = match crypto_key_input_to_public_pem(key_value, KeyArg::PUBLIC) {
-        Some(pem) => pem,
-        None => return js_bool(false),
-    };
+    let pem = crypto_key_input_to_public_pem(key_value, KeyArg::PUBLIC);
     let public_key = match parse_rsa_public_key_pem(&pem) {
         Some(key) => key,
         None => return js_bool(false),
@@ -871,10 +868,7 @@ unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64
         return js_bool(x509_public_key_matches(handle, key_value));
     }
 
-    let pem = match crypto_key_input_to_private_pem(key_value, KeyArg::PRIVATE) {
-        Some(pem) => pem,
-        None => return js_bool(false),
-    };
+    let pem = crypto_key_input_to_private_pem(key_value, KeyArg::PRIVATE);
     let private_key = match parse_rsa_private_key_pem(&pem) {
         Some(key) => key,
         None => return js_bool(false),
@@ -913,7 +907,7 @@ unsafe fn x509_public_key_matches(handle: &X509Handle, private_key: f64) -> bool
     )));
     let from_key = crypto_key_input_to_public_pem(private_key.get_nanbox_f64(), KeyArg::PUBLIC);
     let from_cert = crypto_key_input_to_public_pem(cert_value.get_nanbox_f64(), KeyArg::PUBLIC);
-    matches!((from_key, from_cert), (Some(a), Some(b)) if a == b)
+    from_key == from_cert
 }
 
 fn x509_handle_value(handle: Handle) -> f64 {

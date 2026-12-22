@@ -1,35 +1,22 @@
 //! `crypto.diffieHellman(options[, callback])`.
 use super::*;
-use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
+use perry_runtime::fs::validate::throw_error_with_code;
 use perry_runtime::validators::{throw_invalid_arg_value, validate_function, validate_object};
 
 /// The message and code of a derivation OpenSSL refuses.
 type Refused = (&'static str, &'static str);
 
 enum KeyError {
-    /// The kind of KeyObject passed as a private key.
-    PrivateKind(&'static str),
-    /// A secret KeyObject passed as a public key.
-    SecretAsPublic,
-    /// Not a key OpenSSL decodes.
-    Unsupported,
+    /// What reading the public key threw.
+    Thrown(perry_runtime::exception::Caught),
     /// The two key types.
     Incompatible(&'static str, &'static str),
 }
 
 impl KeyError {
     fn throw(self) -> ! {
-        const KIND: &str = "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE";
         match self {
-            Self::PrivateKind(kind) => throw_type_error_with_code(
-                &format!("Invalid key object type {kind}, expected private."),
-                KIND,
-            ),
-            Self::SecretAsPublic => throw_type_error_with_code(
-                "Invalid key object type secret, expected private or public.",
-                KIND,
-            ),
-            Self::Unsupported => throw_key_refusal(UNSUPPORTED_KEY),
+            Self::Thrown(error) => perry_runtime::exception::rethrow_caught(error),
             Self::Incompatible(private, public) => throw_error_with_code(
                 &format!("Incompatible key types for Diffie-Hellman: {private} and {public}"),
                 "ERR_CRYPTO_INCOMPATIBLE_KEY",
@@ -59,11 +46,6 @@ fn key_type_name(asym_type: u8) -> &'static str {
     }
 }
 
-unsafe fn is_secret(value: f64) -> bool {
-    let value = JSValue::from_bits(value.to_bits());
-    value.is_pointer() && perry_runtime::buffer::is_secret_key(value.as_pointer::<u8>() as usize)
-}
-
 const PRIVATE_KEY: KeyArg = KeyArg::PRIVATE.named("options.privateKey");
 const PUBLIC_KEY: KeyArg = KeyArg::PUBLIC.named("options.publicKey");
 
@@ -78,47 +60,25 @@ unsafe fn check_key_value(value: f64, arg: KeyArg) {
 unsafe fn key_pair(private: f64, public: f64) -> Result<KeyPair, KeyError> {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let public = scope.root_nanbox_f64(public);
-    if is_secret(private) {
-        return Err(KeyError::PrivateKind("secret"));
-    }
-    if matches!(
-        perry_runtime::string::asymmetric_key_meta(private),
-        Some((1, _))
-    ) {
-        return Err(KeyError::PrivateKind("public"));
-    }
-    let private = crypto_key_input_to_private_pem(private, PRIVATE_KEY);
-    let private_type = private
-        .as_deref()
-        .and_then(|pem| classify_private_key_surrogate(pem));
-    let (Some(private), Some(private_type)) = (private, private_type) else {
-        return Err(KeyError::Unsupported);
-    };
+    let private = PrivateKeyMaterial::from_argument(private, PRIVATE_KEY);
     let public = public.get_nanbox_f64();
-    if is_secret(public) {
-        return Err(KeyError::SecretAsPublic);
+    // Trapped, so that the private key drops before the error is thrown.
+    let public = perry_runtime::exception::catch_thrown(|| {
+        PublicKeyMaterial::from_argument(public, PUBLIC_KEY)
+    })
+    .map_err(KeyError::Thrown)?;
+    match (private, public) {
+        (PrivateKeyMaterial::Ec(private), PublicKeyMaterial::Ec(public)) => {
+            Ok(KeyPair::Ec(private, public))
+        }
+        (PrivateKeyMaterial::X25519(private), PublicKeyMaterial::X25519(public)) => {
+            Ok(KeyPair::X25519(private, public))
+        }
+        (private, public) => Err(KeyError::Incompatible(
+            key_type_name(private.asym_type()),
+            key_type_name(public.asym_type()),
+        )),
     }
-    let public = crypto_key_input_to_public_pem(public, PUBLIC_KEY);
-    let public_type = public.as_deref().and_then(classify_public_key_surrogate);
-    let (Some(public), Some(public_type)) = (public, public_type) else {
-        return Err(KeyError::Unsupported);
-    };
-    if let (Some(private), Some(public)) = (
-        parse_ec_signing_key_pem(&private),
-        parse_ec_public_key_pem(&public),
-    ) {
-        return Ok(KeyPair::Ec(private, public));
-    }
-    if let (Some(private), Some(public)) = (
-        parse_x25519_private_surrogate(&private),
-        parse_x25519_public_surrogate(&public),
-    ) {
-        return Ok(KeyPair::X25519(Zeroizing::new(private), public));
-    }
-    Err(KeyError::Incompatible(
-        key_type_name(private_type),
-        key_type_name(public_type),
-    ))
 }
 
 impl KeyPair {

@@ -1,8 +1,7 @@
-use super::ec_sign::{
-    parse_ec_public_key_pem, parse_ec_signing_key_pem, EcPublicKey, EcSigningKey,
-};
+use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
 use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
 use super::key_encoding::{der_input_pem, throw_invalid};
+use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
 pub(super) use crate::common::handle::{get_handle_mut, register_handle, Handle};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
@@ -174,11 +173,21 @@ pub(super) fn normalize_sign_algorithm(algorithm: &[u8]) -> Option<RsaDigestKind
     match alg.as_str() {
         // Node's `getHashes()` spellings, case-insensitive (#11447 follow-up:
         // SHA-1 and SHA-224 returned `undefined` from `createSign`).
-        "rsa-sha1" | "rsa-sha1-2" | "sha1" | "sha1withrsaencryption" => Some(RsaDigestKind::Sha1),
-        "rsa-sha224" | "sha224" | "sha224withrsaencryption" => Some(RsaDigestKind::Sha224),
-        "rsa-sha256" | "sha256" | "sha256withrsaencryption" => Some(RsaDigestKind::Sha256),
-        "rsa-sha384" | "sha384" | "sha384withrsaencryption" => Some(RsaDigestKind::Sha384),
-        "rsa-sha512" | "sha512" | "sha512withrsaencryption" => Some(RsaDigestKind::Sha512),
+        "rsa-sha1" | "rsa-sha1-2" | "sha1" | "sha-1" | "sha1withrsaencryption" => {
+            Some(RsaDigestKind::Sha1)
+        }
+        "rsa-sha224" | "sha224" | "sha-224" | "sha224withrsaencryption" => {
+            Some(RsaDigestKind::Sha224)
+        }
+        "rsa-sha256" | "sha256" | "sha-256" | "sha256withrsaencryption" => {
+            Some(RsaDigestKind::Sha256)
+        }
+        "rsa-sha384" | "sha384" | "sha-384" | "sha384withrsaencryption" => {
+            Some(RsaDigestKind::Sha384)
+        }
+        "rsa-sha512" | "sha512" | "sha-512" | "sha512withrsaencryption" => {
+            Some(RsaDigestKind::Sha512)
+        }
         _ => None,
     }
 }
@@ -687,31 +696,11 @@ pub(crate) enum KeyKind {
 }
 
 pub(super) fn classify_private_key_surrogate(pem: &str) -> Option<u8> {
-    if parse_rsa_private_key_pem(pem).is_some() {
-        Some(1)
-    } else if let Some(key) = parse_ec_signing_key_pem(pem) {
-        Some(key.asym_type())
-    } else if parse_ed25519_private_surrogate(pem).is_some() {
-        Some(3)
-    } else if parse_x25519_private_surrogate(pem).is_some() {
-        Some(4)
-    } else {
-        pq_private_key_from_pem(pem).map(|(algorithm, _)| algorithm.asym_type())
-    }
+    PrivateKeyMaterial::parse(pem).map(|key| key.asym_type())
 }
 
 pub(super) fn classify_public_key_surrogate(pem: &str) -> Option<u8> {
-    if parse_rsa_public_key_pem(pem).is_some() {
-        Some(1)
-    } else if let Some(key) = parse_ec_public_key_pem(pem) {
-        Some(key.asym_type())
-    } else if parse_ed25519_public_surrogate(pem).is_some() {
-        Some(3)
-    } else if parse_x25519_public_surrogate(pem).is_some() {
-        Some(4)
-    } else {
-        pq_public_key_from_pem(pem).map(|(algorithm, _)| algorithm.asym_type())
-    }
+    PublicKeyMaterial::parse(pem).map(|key| key.asym_type())
 }
 
 pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
@@ -776,15 +765,35 @@ pub(super) unsafe fn bytes_from_value_bits(bits: u64) -> Option<Vec<u8>> {
     js_string_bytes(bits).or_else(|| super::mac::buffer_source_bytes(f64::from_bits(bits)))
 }
 
-/// [`bytes_from_value_bits`] of the argument `name`; any other value throws.
-pub(super) unsafe fn bytes_argument(value: f64, name: &str) -> Vec<u8> {
-    bytes_from_value_bits(value.to_bits()).unwrap_or_else(|| {
-        perry_runtime::validators::throw_invalid_arg_type(
-            name,
-            "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
-            value,
-        )
-    })
+/// Whether [`bytes_from_value_bits`] reads `value`.
+pub(super) unsafe fn is_byte_source(value: f64) -> bool {
+    let js = JSValue::from_bits(value.to_bits());
+    js.is_any_string()
+        || js.is_pointer()
+            && perry_runtime::buffer::bytes::no_gc(|scope| {
+                perry_runtime::buffer::bytes::bytes(value, scope).is_ok()
+            })
+}
+
+pub(super) unsafe fn throw_not_bytes(value: f64, name: &str) -> ! {
+    perry_runtime::validators::throw_invalid_arg_type(
+        name,
+        "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+        value,
+    )
+}
+
+/// Rejects an argument `name` that holds no bytes. It copies nothing: a throw
+/// skips destructors, so a caller checks every argument before it owns any.
+pub(super) unsafe fn check_bytes_argument(value: f64, name: &str) {
+    if !is_byte_source(value) {
+        throw_not_bytes(value, name);
+    }
+}
+
+/// [`bytes_from_value_bits`] of a checked argument.
+pub(super) unsafe fn argument_bytes(value: f64) -> Vec<u8> {
+    bytes_from_value_bits(value.to_bits()).unwrap_or_default()
 }
 
 pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
@@ -948,46 +957,56 @@ unsafe fn ec_jwk_object(
     string_fields_object(&fields)
 }
 
-/// A JWK, rooted across the reads of its members: each one can run a getter.
-struct Jwk<'s>(perry_runtime::gc::RuntimeHandle<'s>);
+/// A JWK, rooted across the reads of its members: each one can run a getter,
+/// which can collect or throw.
+struct Jwk<'s> {
+    scope: &'s perry_runtime::gc::RuntimeHandleScope,
+    object: perry_runtime::gc::RuntimeHandle<'s>,
+}
 
-impl Jwk<'_> {
-    unsafe fn value(&self, name: &[u8]) -> JSValue {
-        object_field_value(self.0.get_nanbox_f64().to_bits(), name)
+/// A member that has been read.
+struct JwkMember<'s>(perry_runtime::gc::RuntimeHandle<'s>);
+
+impl<'s> Jwk<'s> {
+    /// The members, each read once and in order, before any is copied: a throw
+    /// skips destructors, so no key text is owned while a getter runs.
+    unsafe fn read<const N: usize>(&self, names: [&[u8]; N]) -> [JwkMember<'s>; N] {
+        names.map(|name| {
+            let member = object_field_value(self.object.get_nanbox_f64().to_bits(), name);
+            JwkMember(self.scope.root_nanbox_f64(f64::from_bits(member.bits())))
+        })
+    }
+}
+
+impl JwkMember<'_> {
+    unsafe fn text(&self) -> Option<Zeroizing<String>> {
+        string_from_jsvalue(self.0.get_nanbox_f64().to_bits()).map(Zeroizing::new)
     }
 
-    unsafe fn string(&self, name: &[u8]) -> Option<String> {
-        string_from_jsvalue(self.value(name).bits())
+    unsafe fn uint(&self) -> Option<RsaBigUint> {
+        b64u_decode_uint(&self.text()?)
     }
 
-    unsafe fn uint(&self, name: &[u8]) -> Option<RsaBigUint> {
-        b64u_decode_uint(&self.string(name)?)
-    }
-
-    /// The private member `d`: `None` when absent, empty when not a string.
+    /// The text of the private `d`: `None` when absent, empty when not a string.
     unsafe fn secret(&self) -> Option<Zeroizing<String>> {
-        let d = Some(self.value(b"d")).filter(|d| !d.is_undefined())?;
-        Some(Zeroizing::new(
-            string_from_jsvalue(d.bits()).unwrap_or_default(),
-        ))
+        let absent = JSValue::from_bits(self.0.get_nanbox_f64().to_bits()).is_undefined();
+        (!absent).then(|| self.text().unwrap_or_default())
     }
 }
 
 unsafe fn jwk_rsa_private_to_pem(jwk: &Jwk) -> Option<String> {
     use rsa::pkcs8::EncodePrivateKey;
-    let n = jwk.uint(b"n")?;
-    let e = jwk.uint(b"e")?;
-    let d = jwk.uint(b"d")?;
-    let p = jwk.uint(b"p")?;
-    let q = jwk.uint(b"q")?;
-    let key = rsa_private_key_from_components(&n, &e, &d, &[&p, &q])?;
+    let [n, e, d, p, q] = jwk.read([b"n", b"e", b"d", b"p", b"q"]);
+    let primes = [&p.uint()?, &q.uint()?];
+    let key = rsa_private_key_from_components(&n.uint()?, &e.uint()?, &d.uint()?, &primes)?;
     key.to_pkcs8_pem(Default::default())
         .ok()
         .map(|pem| pem.to_string())
 }
 
 unsafe fn jwk_rsa_public_to_pem(jwk: &Jwk) -> Option<String> {
-    let key = rsa_public_key(jwk.uint(b"n")?, jwk.uint(b"e")?)?;
+    let [n, e] = jwk.read([b"n", b"e"]);
+    let key = rsa_public_key(n.uint()?, e.uint()?)?;
     rsa_public_key_to_pem(&key)
 }
 
@@ -998,17 +1017,21 @@ fn throw_invalid_jwk(message: &str) -> ! {
 /// The curve of an EC JWK. An unsupported curve throws, and so does a missing
 /// one.
 unsafe fn jwk_ec_curve(jwk: &Jwk) -> EcdhCurve {
-    let Some(crv) = jwk.string(b"crv") else {
-        throw_invalid_jwk("Invalid JWK EC key")
-    };
-    EcdhCurve::from_jwk_name(&crv).unwrap_or_else(|| throw_invalid_curve())
+    let [crv] = jwk.read([b"crv"]);
+    let curve = crv.text().map(|crv| EcdhCurve::from_jwk_name(&crv));
+    match curve {
+        Some(Some(curve)) => curve,
+        Some(None) => throw_invalid_curve(),
+        None => throw_invalid_jwk("Invalid JWK EC key"),
+    }
 }
 
 unsafe fn jwk_ec_private_to_pem(jwk: &Jwk) -> Option<String> {
     let curve = jwk_ec_curve(jwk);
+    let [d] = jwk.read([b"d"]);
     let bytes = Zeroizing::new(
         perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(jwk.secret()?.as_bytes())
+            .decode(d.text()?.as_bytes())
             .ok()?,
     );
     EcSigningKey::from_scalar(curve, &bytes)?.to_private_key_pem()
@@ -1017,9 +1040,9 @@ unsafe fn jwk_ec_private_to_pem(jwk: &Jwk) -> Option<String> {
 unsafe fn jwk_ec_public_to_pem(jwk: &Jwk) -> Option<String> {
     let curve = jwk_ec_curve(jwk);
     let mut sec1 = vec![0x04];
-    for name in [&b"x"[..], b"y"] {
+    for coordinate in jwk.read([b"x", b"y"]) {
         let coordinate = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(jwk.string(name)?.as_bytes())
+            .decode(coordinate.text()?.as_bytes())
             .ok()?;
         if coordinate.len() != curve.width() {
             return None;
@@ -1052,14 +1075,13 @@ pub(super) fn private_pem_or_surrogate(pem: Zeroizing<String>) -> Zeroizing<Stri
 /// `ERR_CRYPTO_INVALID_JWK`; a `d` must match `x`, also for a public key.
 unsafe fn jwk_okp_surrogate(jwk: &Jwk, private: bool) -> Option<Zeroizing<String>> {
     let surrogate = {
-        // Each member is read once, in node's order.
-        let crv = jwk.string(b"crv");
-        let x = jwk.string(b"x").unwrap_or_default();
-        let d = jwk.secret();
-        if matches!(crv.as_deref(), Some("Ed448" | "X448")) {
+        let [crv, x, d] = jwk.read([b"crv", b"x", b"d"]);
+        let (crv, x, d) = (crv.text(), x.text().unwrap_or_default(), d.secret());
+        let crv = crv.as_ref().map(|crv| crv.as_str());
+        if matches!(crv, Some("Ed448" | "X448")) {
             return None;
         }
-        okp_surrogate(crv.as_deref(), &x, d.as_ref().map(|d| d.as_str()), private)
+        okp_surrogate(crv, &x, d.as_ref().map(|d| d.as_str()), private)
     };
     // The throw skips destructors, so no key bytes are owned here.
     Some(surrogate.unwrap_or_else(|message| throw_invalid_jwk(message)))
@@ -1120,14 +1142,24 @@ fn okp_surrogate(
 /// else the public one, which a private JWK also names.
 unsafe fn jwk_pem(jwk: f64, private: bool) -> Option<Zeroizing<String>> {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let jwk = Jwk(scope.root_nanbox_f64(jwk));
-    let (pem, message) = match jwk.string(b"kty")?.as_str() {
-        "OKP" => return jwk_okp_surrogate(&jwk, private),
-        "EC" if private => (jwk_ec_private_to_pem(&jwk), "Invalid JWK EC key"),
-        "EC" => (jwk_ec_public_to_pem(&jwk), "Invalid JWK EC key"),
-        "RSA" if private => (jwk_rsa_private_to_pem(&jwk), "Invalid JWK RSA key"),
-        "RSA" => (jwk_rsa_public_to_pem(&jwk), "Invalid JWK RSA key"),
-        kty => throw_invalid_jwk(&format!("{kty} is not a supported JWK key type")),
+    let jwk = Jwk {
+        scope: &scope,
+        object: scope.root_nanbox_f64(jwk),
+    };
+    let [kty] = jwk.read([b"kty"]);
+    let is = |name: &str| kty.text().is_some_and(|kty| *kty == name);
+    if is("OKP") {
+        return jwk_okp_surrogate(&jwk, private);
+    }
+    let (pem, message) = match (is("EC"), is("RSA"), private) {
+        (true, _, true) => (jwk_ec_private_to_pem(&jwk), "Invalid JWK EC key"),
+        (true, _, false) => (jwk_ec_public_to_pem(&jwk), "Invalid JWK EC key"),
+        (_, true, true) => (jwk_rsa_private_to_pem(&jwk), "Invalid JWK RSA key"),
+        (_, true, false) => (jwk_rsa_public_to_pem(&jwk), "Invalid JWK RSA key"),
+        _ => {
+            let kty = kty.text()?;
+            throw_invalid_jwk(&format!("{} is not a supported JWK key type", *kty))
+        }
     };
     Some(Zeroizing::new(
         pem.unwrap_or_else(|| throw_invalid_jwk(message)),
@@ -1211,59 +1243,113 @@ fn open_pem(
     Ok(Some(Zeroizing::new(pem)))
 }
 
+/// Refuses a KeyObject of a kind the argument does not take: a secret one, or a
+/// public one where a private key is needed.
+unsafe fn check_key_object(value: f64, private: bool) {
+    let js = JSValue::from_bits(value.to_bits());
+    let secret =
+        js.is_pointer() && perry_runtime::buffer::is_secret_key(js.as_pointer::<u8>() as usize);
+    let public = matches!(
+        perry_runtime::string::asymmetric_key_meta(value),
+        Some((1, _))
+    );
+    let message = match (secret, private) {
+        (true, true) => "Invalid key object type secret, expected private.",
+        (true, false) => "Invalid key object type secret, expected private or public.",
+        (false, true) if public => "Invalid key object type public, expected private.",
+        _ => return,
+    };
+    perry_runtime::fs::validate::throw_type_error_with_code(
+        message,
+        "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
+    )
+}
+
 /// The PEM text or surrogate of a key argument: text or bytes, or an object
-/// that holds them, or a JWK, in `key`. `None` when it is no key; a value of
-/// another type throws.
-unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Option<Zeroizing<String>> {
-    if let Some(text) = bytes_from_value_bits(value.to_bits()) {
-        return open_pem(text, None).unwrap_or_else(|refusal| throw_key_refusal(refusal));
+/// that holds them, or a JWK, in `key`. A value that is no key throws, with
+/// nothing of it left in memory; a throw skips destructors, so a caller that
+/// owns bytes traps it.
+unsafe fn key_input_pem(value: f64, arg: KeyArg, private: bool) -> Zeroizing<String> {
+    check_key_object(value, private);
+    let pem = if let Some(text) = bytes_from_value_bits(value.to_bits()) {
+        open_pem(text, None)
+    } else {
+        key_options_pem(value, arg, private)
+    };
+    match pem {
+        Ok(Some(pem)) => pem,
+        Ok(None) => throw_key_refusal(UNSUPPORTED_KEY),
+        Err(refusal) => throw_key_refusal(refusal),
     }
+}
+
+unsafe fn key_options_pem(
+    value: f64,
+    arg: KeyArg,
+    private: bool,
+) -> Result<Option<Zeroizing<String>>, KeyRefusal> {
     if !JSValue::from_bits(value.to_bits()).is_pointer() {
         arg.refuse("", value);
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let input = scope.root_nanbox_f64(value);
     // Every option is read before any key bytes exist: a getter can throw.
-    let [format, key_type, key, passphrase] =
-        [&b"format"[..], b"type", b"key", b"passphrase"].map(|name| {
-            let option = object_field_value(input.get_nanbox_f64().to_bits(), name);
-            scope.root_nanbox_f64(f64::from_bits(option.bits()))
-        });
-    let format = string_from_jsvalue(format.get_nanbox_f64().to_bits()).unwrap_or_default();
-    let key = key.get_nanbox_f64();
-    if format.eq_ignore_ascii_case("jwk") {
-        perry_runtime::validators::validate_object(key, &format!("{}.key", arg.name));
-        return jwk_pem(key, private);
-    }
-    let Some(bytes) = bytes_from_value_bits(key.to_bits()) else {
-        arg.refuse(".key", key)
+    let read = |name: &[u8]| {
+        let option = object_field_value(input.get_nanbox_f64().to_bits(), name);
+        scope.root_nanbox_f64(f64::from_bits(option.bits()))
     };
-    let passphrase_value = passphrase.get_nanbox_f64();
-    let passphrase = bytes_from_value_bits(passphrase_value.to_bits()).map(Zeroizing::new);
-    if passphrase.is_none() && !JSValue::from_bits(passphrase_value.to_bits()).is_undefined() {
-        drop(Zeroizing::new(bytes));
-        throw_invalid(&format!("{}.passphrase", arg.name), passphrase_value);
+    let key = read(b"key");
+    let format = read(b"format");
+    let format = string_from_jsvalue(format.get_nanbox_f64().to_bits());
+    let is_jwk = format
+        .as_ref()
+        .is_some_and(|f| f.eq_ignore_ascii_case("jwk"));
+    let is_der = format.is_some_and(|format| format == "der");
+    if is_jwk {
+        let key = key.get_nanbox_f64();
+        perry_runtime::validators::validate_object(key, &format!("{}.key", arg.name));
+        return Ok(jwk_pem(key, private));
     }
-    if format == "der" {
+    let key_type = read(b"type");
+    let passphrase = read(b"passphrase").get_nanbox_f64();
+    let key = key.get_nanbox_f64();
+    check_key_object(key, private);
+    if !is_byte_source(key) {
+        arg.refuse(".key", key);
+    }
+    if !JSValue::from_bits(passphrase.to_bits()).is_undefined() && !is_byte_source(passphrase) {
+        throw_invalid(&format!("{}.passphrase", arg.name), passphrase);
+    }
+    let bytes = argument_bytes(key);
+    let passphrase = bytes_from_value_bits(passphrase.to_bits()).map(Zeroizing::new);
+    if is_der {
         let der = Zeroizing::new(bytes);
-        return der_input_pem(der, key_type.get_nanbox_f64(), passphrase, private, arg);
+        return Ok(der_input_pem(
+            der,
+            key_type.get_nanbox_f64(),
+            passphrase,
+            private,
+            arg,
+        ));
     }
-    open_pem(bytes, passphrase).unwrap_or_else(|refusal| throw_key_refusal(refusal))
+    open_pem(bytes, passphrase)
 }
 
-/// The PEM or surrogate of a private key argument. Can run getters, so the
-/// caller roots what it uses after.
-pub(super) unsafe fn crypto_key_input_to_private_pem(
-    value: f64,
-    arg: KeyArg,
-) -> Option<Zeroizing<String>> {
-    key_input_pem(value, arg, true).map(private_pem_or_surrogate)
+/// The PEM or surrogate of a private key argument. It can run getters and
+/// throw: the caller roots what it uses after, and owns no bytes. The text of
+/// no known key is returned as it is; [`PrivateKeyMaterial`] refuses it.
+pub(super) unsafe fn crypto_key_input_to_private_pem(value: f64, arg: KeyArg) -> Zeroizing<String> {
+    private_pem_or_surrogate(key_input_pem(value, arg, true))
 }
 
 /// [`crypto_key_input_to_private_pem`] for the public key, which a private one
 /// also names.
-pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> Option<String> {
-    public_pem_from_text(&key_input_pem(value, arg, false)?)
+pub(super) unsafe fn crypto_key_input_to_public_pem(value: f64, arg: KeyArg) -> String {
+    let public = {
+        let pem = key_input_pem(value, arg, false);
+        public_pem_from_text(&pem)
+    };
+    public.unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY))
 }
 
 /// The public key of a public or private key's text.
@@ -1286,37 +1372,50 @@ fn public_pem_from_text(pem: &str) -> Option<String> {
     parse_rsa_public_key_pem(pem).and_then(|key| rsa_public_key_to_pem(&key))
 }
 
-pub(super) unsafe fn key_input_uses_ieee_p1363(value_bits: u64) -> bool {
-    matches!(
-        object_field_string(value_bits, b"dsaEncoding").as_deref(),
-        Some(enc) if enc.eq_ignore_ascii_case("ieee-p1363")
-    )
+/// Rejects a falsy key of a signing call.
+pub(super) fn check_sign_key(key: f64) {
+    if perry_runtime::value::js_is_truthy(key) == 0 {
+        throw_key_refusal(("No key provided to sign", "ERR_CRYPTO_SIGN_KEY_REQUIRED"));
+    }
 }
 
-pub(super) unsafe fn key_input_uses_rsa_pss(value_bits: u64) -> bool {
-    matches!(object_field_bits(value_bits, b"padding"), Some(v) if f64::from_bits(v) as i32 == 6)
+/// The signature options of a key argument. They are read before the key, so
+/// that a getter that throws leaves no key text behind.
+pub(super) struct KeyOptions {
+    pub(super) ieee_p1363: bool,
+    pub(super) rsa_pss: bool,
+    salt_len: Option<usize>,
 }
 
-pub(super) unsafe fn key_input_pss_salt_len(value_bits: u64, alg: RsaDigestKind) -> usize {
-    if let Some(v) = object_field_bits(value_bits, b"saltLength") {
-        let n = f64::from_bits(v) as i32;
-        if n > 0 {
-            return n as usize;
+impl KeyOptions {
+    pub(super) unsafe fn read(key: &perry_runtime::gc::RuntimeHandle) -> Self {
+        let bits = || key.get_nanbox_f64().to_bits();
+        let number = |name| object_field_bits(bits(), name).map(|v| f64::from_bits(v) as i32);
+        Self {
+            rsa_pss: number(b"padding") == Some(6),
+            salt_len: number(b"saltLength")
+                .filter(|&length| length > 0)
+                .map(|length| length as usize),
+            ieee_p1363: object_field_string(bits(), b"dsaEncoding")
+                .is_some_and(|encoding| encoding.eq_ignore_ascii_case("ieee-p1363")),
         }
     }
-    alg.output_len()
+
+    pub(super) fn salt_len(&self, alg: RsaDigestKind) -> usize {
+        self.salt_len.unwrap_or_else(|| alg.output_len())
+    }
 }
 
 pub(super) fn sign_rsa_data(
     alg: RsaDigestKind,
     private_key: RsaPrivateKey,
     data: &[u8],
-) -> Vec<u8> {
+) -> Option<Vec<u8>> {
     // Deterministic PKCS#1 v1.5 over the prehash: byte-identical to
     // `SigningKey::<D>::sign`, and it covers SHA-1 without `AssociatedOid`.
     private_key
         .sign(alg.pkcs1v15_scheme(), &alg.digest(data))
-        .unwrap_or_default()
+        .ok()
 }
 
 pub(super) fn sign_rsa_pss_data(
@@ -1324,16 +1423,16 @@ pub(super) fn sign_rsa_pss_data(
     private_key: RsaPrivateKey,
     data: &[u8],
     salt_len: usize,
-) -> Vec<u8> {
-    fn sign<D>(private_key: RsaPrivateKey, data: &[u8], salt_len: usize) -> Vec<u8>
+) -> Option<Vec<u8>> {
+    fn sign<D>(private_key: RsaPrivateKey, data: &[u8], salt_len: usize) -> Option<Vec<u8>>
     where
         D: rsa::sha2::Digest + rsa::sha2::digest::FixedOutputReset,
     {
         let mut rng = rand::rngs::SysRng;
         RsaPssSigningKey::<D>::new_with_salt_len(private_key, salt_len)
             .try_sign_with_rng(&mut rng, data)
+            .ok()
             .map(|signature| signature.to_bytes().to_vec())
-            .unwrap_or_default()
     }
     match alg {
         RsaDigestKind::Sha1 => sign::<Sha1>(private_key, data, salt_len),

@@ -414,6 +414,25 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "sign" => pointer_value(js_crypto_sign_rsa_sha256(arg(0), arg(1), arg(2)) as *mut u8),
         "verify" if args_len >= 5 => js_crypto_verify_async(arg(0), arg(1), arg(2), arg(3), arg(4)),
         "verify" => js_crypto_verify_rsa_sha256(arg(0), arg(1), arg(2), arg(3)),
+        "publicEncrypt" | "publicDecrypt" | "privateEncrypt" | "privateDecrypt" => {
+            // Reading the key can run getters, which can collect.
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let data = scope.root_nanbox_f64(arg(1));
+            let key = scope.root_raw_mut_ptr(if method.starts_with("public") {
+                js_crypto_create_public_key_value(arg(0))
+            } else {
+                js_crypto_create_private_key_value(arg(0))
+            });
+            let data = perry_runtime::js_get_string_pointer_unified(data.get_nanbox_f64()) as i64;
+            let key = key.get_raw_mut_ptr::<StringHeader>() as i64;
+            let transform = match method {
+                "publicEncrypt" => js_crypto_public_encrypt,
+                "publicDecrypt" => js_crypto_public_decrypt,
+                "privateEncrypt" => js_crypto_private_encrypt,
+                _ => js_crypto_private_decrypt,
+            };
+            pointer_value(transform(key, data) as *mut u8)
+        }
         "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
         "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
@@ -858,15 +877,12 @@ mod tests {
                     Some(text.as_bytes())
                 );
                 let value = f64::from_bits(bits);
-                assert_eq!(
-                    crypto_key_input_to_private_pem(value, KeyArg::PRIVATE)
-                        .as_deref()
-                        .map(String::as_str),
-                    Some(text)
-                );
-                assert_eq!(
-                    crypto_key_input_to_public_pem(value, KeyArg::PUBLIC),
-                    None,
+                let pem = crypto_key_input_to_private_pem(value, KeyArg::PRIVATE);
+                assert_eq!(pem.as_str(), text);
+                assert!(
+                    catch_runtime_throw(|| {
+                        crypto_key_input_to_public_pem(value, KeyArg::PUBLIC);
+                    }),
                     "{text} is no public key"
                 );
             }

@@ -1,2 +1,3 @@
-- `node:crypto`: a key, passphrase, signature, `data`, `setAAD`, `setAuthTag`, `options.context` or ciphertext of the wrong type (`{ key: 1.1 }`) throws Node's error instead of ending the process with a segmentation fault, and text that is no key makes `sign` and `verify` throw instead of returning an empty signature or `false`.
+- `node:crypto`: a key, passphrase, signature, `data`, `setAAD`, `setAuthTag`, `options.context` or ciphertext of the wrong type (`{ key: 1.1 }`) throws Node's error instead of ending the process with a segmentation fault.
+- `sign`, `verify`, `createSign`, `createVerify`, `diffieHellman`, `encapsulate`, `decapsulate` and the RSA `publicEncrypt` family throw Node's error for a value that holds no usable key instead of returning an empty result, and one-shot `sign` and `verify` use SHA-256 when the algorithm is `null`.
 - Key options and JWK members survive a getter that runs a garbage collection.

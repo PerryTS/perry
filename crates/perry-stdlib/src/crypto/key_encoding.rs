@@ -222,6 +222,7 @@ pub(super) unsafe fn der_input_pem(
         };
         decrypt_private_der(&der, &passphrase).map(Zeroizing::new)
     } else {
+        drop(passphrase);
         labels.iter().find_map(|label| {
             let pem = pem::encode_string(label, pem::LineEnding::LF, &der).ok()?;
             let pem = private_pem_or_surrogate(Zeroizing::new(pem));

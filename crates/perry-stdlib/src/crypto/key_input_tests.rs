@@ -96,7 +96,7 @@ fn a_jwk_is_read_through_getters_that_collect() {
             ("d", &d),
         ];
         let pem = crypto_key_input_to_private_pem(jwk_input(&members), KeyArg::PRIVATE);
-        assert_eq!(pem.as_deref(), key.to_private_key_pem().as_ref());
+        assert_eq!(Some(&*pem), key.to_private_key_pem().as_ref());
 
         let key = crate::crypto::rsa_keygen::generate_rsa_key(1024, 65537).unwrap();
         let parts = rsa_private_jwk_parts(&key).unwrap();
@@ -110,7 +110,7 @@ fn a_jwk_is_read_through_getters_that_collect() {
             ("p", &p),
             ("q", &q),
         ];
-        let pem = crypto_key_input_to_private_pem(jwk_input(&members), KeyArg::PRIVATE).unwrap();
+        let pem = crypto_key_input_to_private_pem(jwk_input(&members), KeyArg::PRIVATE);
         assert_eq!(
             rsa_n(&parse_rsa_private_key_pem(&pem).unwrap()),
             rsa_n(&key)

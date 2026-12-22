@@ -317,6 +317,9 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
         "update" | "write" | "end" => signed_bytes(method, args),
         _ => None,
     };
+    if method == "sign" {
+        check_sign_key(ecdh_arg(args, 0));
+    }
     if (data.is_some() || matches!(method, "write" | "sign"))
         && h.finalized.load(std::sync::atomic::Ordering::Relaxed)
     {
@@ -338,37 +341,23 @@ pub unsafe fn dispatch_sign(handle: i64, method: &str, args: &[f64]) -> f64 {
                 perry_runtime::value::js_nanbox_pointer(handle as i64)
             }
         }
-        "sign" if !args.is_empty() => {
-            // The handle is consumed by `.sign()` regardless of outcome.
-            h.finalized
-                .store(true, std::sync::atomic::Ordering::Relaxed);
+        "sign" => {
             // Converting the encoding can run program code, which can collect.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
-            let key = scope.root_nanbox_f64(args[0]);
+            let key = scope.root_nanbox_f64(ecdh_arg(args, 0));
             let output_encoding =
                 ecdh_output_encoding(ecdh_arg(args, 1)).unwrap_or_else(|error| error.throw());
+            let options = KeyOptions::read(&key);
             let arg = KeyArg::PRIVATE.named("privateKey");
-            let pem = crypto_key_input_to_private_pem(key.get_nanbox_f64(), arg)
-                .unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY));
-            let key_bits = || key.get_nanbox_f64().to_bits();
-            if let Some(signing_key) = parse_ec_signing_key_pem(&pem) {
-                let data = h.data.lock().unwrap().clone();
-                let p1363 = key_input_uses_ieee_p1363(key_bits());
-                let signature = signing_key.sign(h.alg, &data, p1363).unwrap_or_default();
-                return signature_output(&signature, output_encoding);
+            let key = PrivateKeyMaterial::from_argument(key.get_nanbox_f64(), arg);
+            // A key that cannot be read leaves the handle usable.
+            h.finalized
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            let signature = key.sign_digest(h.alg, &h.data.lock().unwrap(), &options);
+            match signature {
+                Ok(signature) => signature_output(&signature, output_encoding),
+                Err(refusal) => throw_key_refusal(refusal),
             }
-            let Some(private_key) = parse_rsa_private_key_pem(&pem) else {
-                drop(pem);
-                throw_key_refusal(UNSUPPORTED_KEY)
-            };
-            let data = h.data.lock().unwrap().clone();
-            let signature = if key_input_uses_rsa_pss(key_bits()) {
-                let salt_len = key_input_pss_salt_len(key_bits(), h.alg);
-                sign_rsa_pss_data(h.alg, private_key, &data, salt_len)
-            } else {
-                sign_rsa_data(h.alg, private_key, &data)
-            };
-            signature_output(&signature, output_encoding)
         }
         _ => f64::from_bits(0x7FFC_0000_0000_0001),
     }
@@ -527,57 +516,33 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
             }
         }
         "verify" if args.len() >= 2 => {
-            // The handle is consumed by `.verify()` regardless of outcome.
-            h.finalized
-                .store(true, std::sync::atomic::Ordering::Relaxed);
             // Reading a key option can run a getter, which can collect.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let key = scope.root_nanbox_f64(args[0]);
-            let key_bits = || key.get_nanbox_f64().to_bits();
+            let signature = scope.root_nanbox_f64(args[1]);
+            let encoding = scope.root_nanbox_f64(ecdh_arg(args, 2));
+            let options = KeyOptions::read(&key);
+            let key = PublicKeyMaterial::from_argument(key.get_nanbox_f64(), KeyArg::PUBLIC);
+            let signature = signature.get_nanbox_f64();
+            if !is_byte_source(signature) {
+                drop(key);
+                throw_not_bytes(signature, "signature");
+            }
             // Node applies `signatureEncoding` only to string signatures.
             // Buffer inputs keep their bytes and ignore even an invalid third
             // argument. A string with no encoding defaults to UTF-8.
-            let sig_bytes = if let Some(signature) = js_string_bytes(args[1].to_bits()) {
-                let encoding =
-                    encoding_tag_from_arg(args.get(2).copied()).unwrap_or(EncodingTag(0));
+            let sig_bytes = if let Some(signature) = js_string_bytes(signature.to_bits()) {
+                let encoding = encoding_tag_from_arg(Some(encoding.get_nanbox_f64()))
+                    .unwrap_or(EncodingTag(0));
                 decode_string_bytes_with_tag(&signature, encoding)
             } else {
-                bytes_argument(args[1], "signature")
+                argument_bytes(signature)
             };
-            let pem = crypto_key_input_to_public_pem(key.get_nanbox_f64(), KeyArg::PUBLIC)
-                .unwrap_or_else(|| throw_key_refusal(UNSUPPORTED_KEY));
-            if let Some(public_key) = parse_ec_public_key_pem(&pem) {
-                let data = h.data.lock().unwrap().clone();
-                let p1363 = key_input_uses_ieee_p1363(key_bits());
-                return js_bool(public_key.verify(h.alg, &data, &sig_bytes, p1363));
-            }
-            let public_key = match parse_rsa_public_key_pem(&pem) {
-                Some(key) => key,
-                None => return js_bool(false),
-            };
-            if key_input_uses_rsa_pss(key_bits()) {
-                let signature = match RsaPssSignature::from_bytes_with_max_len(
-                    sig_bytes.as_slice(),
-                    RSA_MAX_SIGNATURE_LEN,
-                ) {
-                    Ok(sig) => sig,
-                    Err(_) => return js_bool(false),
-                };
-                let data = h.data.lock().unwrap().clone();
-                let salt_len = key_input_pss_salt_len(key_bits(), h.alg);
-                return js_bool(verify_rsa_pss_data(
-                    h.alg, public_key, &data, &signature, salt_len,
-                ));
-            }
-            let signature = match RsaPkcs1v15Signature::from_bytes_with_max_len(
-                sig_bytes.as_slice(),
-                RSA_MAX_SIGNATURE_LEN,
-            ) {
-                Ok(sig) => sig,
-                Err(_) => return js_bool(false),
-            };
-            let data = h.data.lock().unwrap().clone();
-            js_bool(verify_rsa_data(h.alg, public_key, &data, &signature))
+            h.finalized
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+            let valid = key.verify_digest(h.alg, &h.data.lock().unwrap(), &sig_bytes, &options);
+            drop(sig_bytes);
+            js_bool(valid.unwrap_or_else(|refusal| throw_key_refusal(refusal)))
         }
         _ => f64::from_bits(0x7FFC_0000_0000_0001),
     }
