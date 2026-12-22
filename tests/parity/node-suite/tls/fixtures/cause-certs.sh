@@ -37,3 +37,22 @@ sign "$tmp/leaf.csr" intermediate cause-leaf-by-intermediate.pem "$tmp/leaf.ext"
 openssl req -x509 -key localhost-key.pem -out cause-self-signed-leaf.pem \
   -subj /CN=localhost -days 36500 -addext "$san" \
   -addext "basicConstraints=critical,CA:FALSE"
+# Two issuers with one name and different keys: B is by the CA, A by a root
+# that is not kept. Only the leaf's authority key identifier tells them apart.
+new_ca other "Perry Test Cause Other CA"
+for twin in a b; do
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+    -keyout "$tmp/twin-$twin.key" -subj "/CN=Perry Test Cause Twin" \
+    -out "$tmp/twin-$twin.csr"
+done
+ids="subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always"
+printf '%s\n' "$ca_ext" "$ids" > "$tmp/twin.ext"
+printf '%s\n' "$leaf_ext" "$ids" > "$tmp/twin-leaf.ext"
+sign "$tmp/twin-a.csr" other cause-twin-a.pem "$tmp/twin.ext" -days 36500
+sign "$tmp/twin-b.csr" ca cause-twin-b.pem "$tmp/twin.ext" -days 36500
+sign "$tmp/leaf.csr" twin-b cause-leaf-by-twin-b.pem "$tmp/twin-leaf.ext" -days 36500
+rm cause-other.pem
+# A certificate that may only authenticate clients.
+printf '%s\n' "$leaf_ext" "extendedKeyUsage=clientAuth" > "$tmp/client.ext"
+sign "$tmp/leaf.csr" ca cause-leaf-client-only.pem "$tmp/client.ext" -days 36500

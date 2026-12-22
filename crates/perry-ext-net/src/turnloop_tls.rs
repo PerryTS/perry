@@ -234,6 +234,14 @@ impl TlsSession {
         self.handshaking
     }
 
+    pub fn resumed(&self) -> bool {
+        let kind = match &self.session {
+            Session::Client(c) => c.handshake_kind(),
+            Session::Server(s) => s.handshake_kind(),
+        };
+        kind == Some(rustls::HandshakeKind::Resumed)
+    }
+
     /// `"TLSv1.2"` / `"TLSv1.3"`, or `""` before the version is known. The
     /// string Node reports from `socket.getProtocol()`.
     pub fn protocol_version(&self) -> &'static str {

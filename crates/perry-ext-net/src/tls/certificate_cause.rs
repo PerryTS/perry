@@ -1,7 +1,9 @@
 //! Preserve rejection while attaching a precise Node certificate cause.
 
 use std::sync::Arc;
-use x509_cert::der::{asn1::AnyRef, Decode, Encode};
+use x509_cert::certificate::TbsCertificate;
+use x509_cert::der::{asn1::AnyRef, oid::AssociatedOid, Decode, Encode};
+use x509_cert::ext::pkix::{AuthorityKeyIdentifier, SubjectKeyIdentifier};
 
 struct SelfSignedCa {
     original: rustls::OtherError,
@@ -54,36 +56,97 @@ pub(crate) fn node_cause_code(error: &rustls::Error) -> Option<&'static str> {
 }
 
 /// OpenSSL's cause for a chain that reaches no trusted root, which webpki
-/// reports as one `UnknownIssuer`. Like OpenSSL, it follows issuer names from
-/// the leaf, so the order of the presented certificates and any unrelated one
-/// among them do not matter.
+/// reports as one `UnknownIssuer`. Like OpenSSL, it links each certificate to
+/// the first one presented that can be its issuer, and a link whose signature
+/// does not verify is the cause that remains.
 pub(super) fn unknown_issuer_code(chain: &[Vec<u8>]) -> &'static str {
-    let presented: Vec<_> = chain
+    let mut presented: Vec<_> = chain
         .iter()
         .filter_map(|der| x509_cert::Certificate::from_der(der).ok())
         .collect();
-    let mut last = presented.first();
+    if presented.is_empty() {
+        return "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
+    }
+    let mut certificate = presented.remove(0);
     let mut depth = 0;
-    while let Some(certificate) = last.map(x509_cert::Certificate::tbs_certificate) {
-        if certificate.issuer() == certificate.subject() {
-            return if depth == 0 {
-                "DEPTH_ZERO_SELF_SIGNED_CERT"
-            } else {
-                "SELF_SIGNED_CERT_IN_CHAIN"
-            };
-        }
-        // Certificates that name each other as issuer would never end the walk.
-        last = presented
+    let mut forged = false;
+    while !names_as_issuer(&certificate, &certificate) {
+        let Some(issuer) = presented
             .iter()
-            .find(|issuer| issuer.tbs_certificate().subject() == certificate.issuer())
-            .filter(|_| depth < presented.len());
-        depth += usize::from(last.is_some());
+            .position(|candidate| names_as_issuer(&certificate, candidate))
+        else {
+            return match (forged, depth) {
+                (true, _) => "CERT_SIGNATURE_FAILURE",
+                (_, 0) => "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+                _ => "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+            };
+        };
+        // Each certificate links once, so two that name each other end the walk.
+        let issuer = presented.remove(issuer);
+        forged |= signed_by(&certificate, &issuer) == Some(false);
+        certificate = issuer;
+        depth += 1;
     }
-    if depth == 0 {
-        "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
-    } else {
-        "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
+    match (forged, depth) {
+        (true, _) => "CERT_SIGNATURE_FAILURE",
+        (_, 0) => "DEPTH_ZERO_SELF_SIGNED_CERT",
+        _ => "SELF_SIGNED_CERT_IN_CHAIN",
     }
+}
+
+/// OpenSSL's `X509_check_issued`: the issuer's name, then the authority key
+/// identifier, which tells apart two issuers with one name. An identifier
+/// either certificate lacks does not count against the pair.
+fn names_as_issuer(certificate: &x509_cert::Certificate, issuer: &x509_cert::Certificate) -> bool {
+    let (tbs, issuer) = (certificate.tbs_certificate(), issuer.tbs_certificate());
+    if tbs.issuer() != issuer.subject() {
+        return false;
+    }
+    let Some(authority) = extension::<AuthorityKeyIdentifier>(tbs) else {
+        return true;
+    };
+    let same_key = match (
+        authority.key_identifier,
+        extension::<SubjectKeyIdentifier>(issuer),
+    ) {
+        (Some(authority), Some(subject)) => authority == subject.0,
+        _ => true,
+    };
+    same_key
+        && authority
+            .authority_cert_serial_number
+            .is_none_or(|serial| serial == *issuer.serial_number())
+}
+
+fn extension<T: AssociatedOid + for<'a> Decode<'a>>(tbs: &TbsCertificate) -> Option<T> {
+    let extension = tbs
+        .extensions()?
+        .iter()
+        .find(|extension| extension.extn_id == T::OID)?;
+    T::from_der(extension.extn_value.as_bytes()).ok()
+}
+
+/// OpenSSL's cause for a chain refused for something other than its issuer.
+/// `UNSPECIFIED` is Node's code for a cause it does not name, such as a name
+/// constraint or a critical extension. `None` when the issuer is the cause.
+pub(super) fn chain_cause_code(error: &rustls::Error) -> Option<&'static str> {
+    use rustls::CertificateError as Cause;
+    let rustls::Error::InvalidCertificate(cause) = error else {
+        return None;
+    };
+    Some(match cause {
+        Cause::UnknownIssuer => return None,
+        Cause::BadSignature => "CERT_SIGNATURE_FAILURE",
+        Cause::InvalidPurpose | Cause::InvalidPurposeContext { .. } => "INVALID_PURPOSE",
+        Cause::Other(other) => match other.0.to_string().as_str() {
+            // webpki refuses a CA as the leaf before it looks for the issuer.
+            "CaUsedAsEndEntity" => return None,
+            "EndEntityUsedAsCa" => "INVALID_PURPOSE",
+            "PathLenConstraintViolated" => "PATH_LENGTH_EXCEEDED",
+            _ => "UNSPECIFIED",
+        },
+        _ => "UNSPECIFIED",
+    })
 }
 
 fn verified_self_signature(der: &[u8]) -> Option<bool> {
@@ -92,29 +155,35 @@ fn verified_self_signature(der: &[u8]) -> Option<bool> {
     if tbs.issuer() != tbs.subject() || tbs.signature() != certificate.signature_algorithm() {
         return Some(false);
     }
-    let signed = tbs.to_der().ok()?;
-    let public_key = tbs
-        .subject_public_key_info()
-        .subject_public_key
-        .as_bytes()?;
+    signed_by(&certificate, &certificate)
+}
+
+/// `None` when this build has no algorithm for the signature.
+fn signed_by(
+    certificate: &x509_cert::Certificate,
+    issuer: &x509_cert::Certificate,
+) -> Option<bool> {
+    let signed = certificate.tbs_certificate().to_der().ok()?;
+    let issuer_key = issuer.tbs_certificate().subject_public_key_info();
+    let public_key = issuer_key.subject_public_key.as_bytes()?;
     let signature = certificate.signature().as_bytes()?;
-    let key_algorithm = tbs.subject_public_key_info().algorithm.to_der().ok()?;
+    let key_algorithm = issuer_key.algorithm.to_der().ok()?;
     let signature_algorithm = certificate.signature_algorithm().to_der().ok()?;
     // rustls algorithm identifiers contain the SEQUENCE contents, not its TLV.
     let key_algorithm = AnyRef::from_der(&key_algorithm).ok()?;
     let signature_algorithm = AnyRef::from_der(&signature_algorithm).ok()?;
-    let provider = rustls::crypto::ring::default_provider();
-    Some(
-        provider
-            .signature_verification_algorithms
-            .all
-            .iter()
-            .any(|algorithm| {
-                algorithm.public_key_alg_id().as_ref() == key_algorithm.value()
-                    && algorithm.signature_alg_id().as_ref() == signature_algorithm.value()
-                    && algorithm
-                        .verify_signature(public_key, &signed, signature)
-                        .is_ok()
-            }),
-    )
+    let mut known = super::signature_algorithms()
+        .all
+        .iter()
+        .filter(|algorithm| {
+            algorithm.public_key_alg_id().as_ref() == key_algorithm.value()
+                && algorithm.signature_alg_id().as_ref() == signature_algorithm.value()
+        })
+        .peekable();
+    known.peek()?;
+    Some(known.any(|algorithm| {
+        algorithm
+            .verify_signature(public_key, &signed, signature)
+            .is_ok()
+    }))
 }

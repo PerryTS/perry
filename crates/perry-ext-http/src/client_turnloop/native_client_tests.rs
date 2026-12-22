@@ -105,7 +105,6 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         connect_options_bits: 0,
         tls: crate::tls_client::TlsOptions::default(),
         refused_identity_bits: 0,
-        refused_identity_threw: false,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,

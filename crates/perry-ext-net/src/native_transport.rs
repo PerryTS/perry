@@ -709,6 +709,25 @@ pub fn install_client_tls(
         crate::TlsClientConfigData::for_cached_config(metadata.audit, metadata.certificate_pem),
     )
 }
+/// The request's `checkServerIdentity(host, cert)`, which the handshake runs
+/// against the peer's certificate. `accepted` says it already accepted the
+/// session this connection may resume; a full handshake asks it again.
+pub fn set_identity_check(owner: f64, callback: f64, host: &str, accepted: bool) {
+    let scope = TransientRootScope::enter();
+    let callback = scope.root_nanbox(callback);
+    let state = scope.root_nanbox(socket::state(owner));
+    p::record_set(state.get(), "checkServerIdentity", callback.get());
+    p::record_set(
+        state.get(),
+        "identityHost",
+        crate::payload_events::string(host),
+    );
+    p::record_set(
+        state.get(),
+        "identityAccepted",
+        f64::from_bits(JsValue::from_bool(accepted).bits()),
+    );
+}
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(crate::payload_tls::installed)
 }

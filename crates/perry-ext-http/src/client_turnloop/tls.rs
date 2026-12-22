@@ -40,6 +40,17 @@ pub(crate) struct TlsPlan {
     pub(super) metadata: perry_ext_net::native_transport::ClientTlsMetadata,
 }
 
+impl TlsPlan {
+    /// The host `checkServerIdentity` is asked about: the `servername`, or the
+    /// URL host when it is empty.
+    pub(super) fn verified_host(&self) -> String {
+        Some(&self.metadata.servername)
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .unwrap_or_else(|| self.server_name.to_str().into_owned())
+    }
+}
+
 /// A config and, when it accepts any chain, the verifier that decides
 /// `socket.authorized`. Both depend on the same options.
 type Config = (

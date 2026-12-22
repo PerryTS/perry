@@ -13,6 +13,10 @@ const selfSigned = read("localhost-cert.pem");
 const expired = read("cause-leaf-expired.pem");
 const intermediate = read("cause-intermediate.pem");
 const byIntermediate = read("cause-leaf-by-intermediate.pem");
+const byTwin = read("cause-leaf-by-twin-b.pem");
+const twinA = read("cause-twin-a.pem");
+const twinB = read("cause-twin-b.pem");
+const clientOnly = read("cause-leaf-client-only.pem");
 const elsewhere = { ca, servername: "example.com" };
 const accepts = () => undefined;
 const refuses = () => Object.assign(new Error("refused"), { code: "E_REFUSED" });
@@ -29,6 +33,12 @@ const shapes: [string, string, object][] = [
   ["self-signed leaf and unrelated root", read("cause-self-signed-leaf.pem") + ca, {}],
   ["unknown CA, leaf and unrelated root", read("cause-leaf.pem") + selfSigned, {}],
   ["unknown CA, root before intermediate", byIntermediate + ca + intermediate, {}],
+  ["two issuers with one name, other first", byTwin + twinA + twinB + ca, {}],
+  ["two issuers with one name, own first", byTwin + twinB + twinA + ca, {}],
+  ["another issuer with the same name", byTwin + twinA + ca, {}],
+  ["two issuers with one name, trusted", byTwin + twinA + twinB, { ca }],
+  ["client-only certificate", clientOnly, { ca }],
+  ["client-only certificate, name mismatch", clientOnly, elsewhere],
   ["leaf in ca", selfSigned, { ca: selfSigned }],
   ["leaf in ca, name mismatch", selfSigned, { ca: selfSigned, servername: "example.com" }],
   ["leaf in ca, expired", expired, { ca: expired }],

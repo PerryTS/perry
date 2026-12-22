@@ -516,9 +516,11 @@ pub(crate) struct HandshakeFacts {
     /// `socket.authorizationError` when `authorized` is false.
     pub(crate) authorization_error: &'static str,
     pub(crate) servername: String,
-    /// A client session's `checkServerIdentity` step; a server has none.
-    /// `Err` is what the callback threw.
-    pub(crate) check_identity: Option<fn(f64) -> Result<f64, f64>>,
+    /// The handshake resumed an earlier session, so no certificate was sent.
+    pub(crate) resumed: bool,
+    /// A client session's `checkServerIdentity` step; a server has none. It
+    /// takes `resumed`, and `Err` is what the callback threw.
+    pub(crate) check_identity: Option<fn(f64, bool) -> Result<f64, f64>>,
 }
 
 impl HandshakeFacts {
@@ -550,6 +552,7 @@ impl HandshakeFacts {
             peer,
             own_certificate: own_certificate(data),
             servername: servername.to_string(),
+            resumed: session.resumed(),
             check_identity: None,
         }
     }

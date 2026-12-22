@@ -18,11 +18,24 @@
   `authorizationError` is OpenSSL's cause (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`,
   `SELF_SIGNED_CERT_IN_CHAIN`, `UNABLE_TO_GET_ISSUER_CERT_LOCALLY`,
   `CERT_HAS_EXPIRED`, …) instead of always `DEPTH_ZERO_SELF_SIGNED_CERT`
-  (#15314).
+  (#15314). Two issuers with one name are told apart by their key identifiers,
+  and a refusal that is not about the issuer keeps its own cause
+  (`INVALID_PURPOSE`, `CERT_SIGNATURE_FAILURE`, `PATH_LENGTH_EXCEEDED`).
+- **An HTTPS request's `checkServerIdentity` judges the peer's certificate.** It
+  ran before the connection opened, with an empty certificate object, so a
+  callback that refused the real certificate let the request through. As in
+  Node, it now runs once per handshake, with the certificate, when the chain
+  verified and before the request leaves; on `tls.connect` too, `authorized`
+  stays `false` until it accepts. An `https.Agent` whose callback refused a
+  server asks it again for the next connection, and a request with its own
+  callback never takes a pooled connection.
+- **A pooled HTTPS connection keeps its `authorized`** when a second request
+  with `rejectUnauthorized: false` reuses it.
 - **`rejectUnauthorized: false` still requires the server to hold its
   certificate's key**, as Node does. The client accepted the handshake
   signature unchecked, so a peer could present someone else's certificate.
-  P-521 and Ed448 keys, which Perry cannot check, still connect but are never
-  `authorized`.
+  P-521 and Ed448 keys, which Perry cannot check, still connect, as in Node, but
+  without that proof: they are never `authorized`, where Node authorizes a
+  trusted one.
 - **`tls.connect` without `ca` reads the system's root certificates once per
   process**, as Node does, not on every connection (about 90 ms each on macOS).

@@ -1,7 +1,7 @@
 //! `rejectUnauthorized: false`: the handshake accepts any chain, and the
 //! verifier a rejecting client would run decides `socket.authorized` after it.
 
-use super::certificate_cause::unknown_issuer_code;
+use super::certificate_cause::{chain_cause_code, unknown_issuer_code};
 use super::signature_algorithms;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -124,7 +124,7 @@ pub(super) fn verdict(
             | "CERT_NOT_YET_VALID"
             | "CERT_REVOKED"
             | "ERR_TLS_CERT_ALTNAME_INVALID") => code,
-            _ => unknown_issuer_code(chain),
+            _ => chain_cause_code(&error).unwrap_or_else(|| unknown_issuer_code(chain)),
         }),
     }
 }

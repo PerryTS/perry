@@ -26,9 +26,9 @@
 //! ## Compatibility layer
 //!
 //! - `checkServerIdentity` is a JS callback that can't run inside the
-//!   rustls handshake. We disable the backend hostname check, then invoke
-//!   the callback on the main thread before dispatch and surface a returned
-//!   `Error` through the request's normal asynchronous error path.
+//!   rustls handshake. We disable the backend hostname check, and the socket
+//!   invokes the callback once the handshake is done and the chain verified,
+//!   before anything of the request leaves.
 //! - rustls's webpki verifier requires a SAN match and does **not** fall back
 //!   to the certificate Common Name. A verifier wrapper retains webpki chain
 //!   and signature validation while leaving the final hostname decision to
@@ -113,9 +113,9 @@ pub(crate) struct TlsOptions {
     /// Raw, GC-rooted `options.checkServerIdentity` closure pointer. Zero
     /// means the option was not supplied.
     pub(crate) check_server_identity_callback: i64,
-    /// True when the callback came from Agent constructor defaults. Node only
-    /// re-runs that callback when a fresh TLS session is verified; an explicit
-    /// per-request callback still runs for every request.
+    /// True when the callback came from Agent constructor defaults: a pooled
+    /// connection or a resumed session it accepted needs no new verdict. An
+    /// explicit per-request callback runs for every request.
     pub(crate) check_server_identity_from_agent: bool,
     /// Explicit TLS identity from `options.servername`: sent as SNI and used
     /// for the hostname decision, which the Node compatibility layer makes
@@ -179,8 +179,8 @@ impl TlsOptions {
     /// One verifier stack covers every combination:
     /// an explicit `ca` replaces the public roots and environment CAs
     /// (`NODE_EXTRA_CA_CERTS`) extend them; `servername` selects the name the
-    /// chain is verified against; a `checkServerIdentity` callback (run on the
-    /// main thread before dispatch) replaces only the hostname decision;
+    /// chain is verified against; a `checkServerIdentity` callback (run by the
+    /// socket after the handshake) replaces only the hostname decision;
     /// `rejectUnauthorized: false` accepts any chain; a PKCS#12 identity
     /// becomes the client certificate. Without any of them this is webpki's
     /// public roots with hostname verification — plus the Node Common-Name
@@ -905,41 +905,6 @@ fn pfx_certificate_and_key(
         .next()
         .ok_or_else(|| "https: pfx identity has no private key".to_string())?;
     Ok((certificates, private_key))
-}
-
-/// Run `checkServerIdentity(host, cert)` and return the value that refuses the
-/// peer. As in Node's `onConnectSecure`, every truthy result refuses, whatever
-/// its type, and that value is what the program's `'error'` listener gets.
-/// `Err` is what the callback threw. The value is unrooted: store it before the
-/// next allocation.
-pub(crate) unsafe fn check_server_identity_refusal(
-    options: &TlsOptions,
-    host: &str,
-) -> Option<Result<f64, f64>> {
-    unsafe {
-        let callback = options.check_server_identity_callback;
-        if callback == 0 {
-            return None;
-        }
-        unsafe extern "C" {
-            fn js_is_truthy(value: f64) -> i32;
-        }
-        let scope = perry_ffi::TransientRootScope::enter();
-        let callback = scope.root_addr(callback);
-        let host = scope.root_nanbox(f64::from_bits(
-            perry_ffi::JsValue::from_string_ptr(perry_ffi::alloc_string(host).as_raw()).bits(),
-        ));
-        let cert = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-        let closure =
-            perry_ffi::JsClosure::from_raw(callback.get() as *const perry_ffi::RawClosureHeader);
-        let called = crate::server::call_catching(|| {
-            closure.call2(perry_ffi::JsThis::UNDEFINED, host.get(), cert.get())
-        });
-        match called.thrown {
-            Some(thrown) => Some(Err(thrown)),
-            None => (js_is_truthy(called.value) != 0).then_some(Ok(called.value)),
-        }
-    }
 }
 
 /// Flatten a JSON `ca` value (string PEM, Node `Buffer` shape, a raw

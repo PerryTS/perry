@@ -51,7 +51,7 @@ mod tls_compat;
 pub(crate) use tls_compat::{
     emit_client_keylog, invalidate_tls_sessions_for_server_port, merge_tls_defaults,
     parsed_pfx_identity, request_key_from_options, resolve_https_agent_handle,
-    tls_session_for_request,
+    set_tls_session_authorized, tls_session_authorized, tls_session_for_request,
 };
 use tls_compat::{emit_default_https_agent, sync_default_https_agent};
 
@@ -138,9 +138,10 @@ pub struct AgentHandle {
     /// the transport keeps them inside rustls; this mirror preserves the cache and
     /// eviction semantics without exposing backend internals.
     pub max_cached_sessions: usize,
-    /// Opaque session id and the server port it belongs to. Keeping the port
-    /// structurally avoids guessing inside the colon-delimited Agent key.
-    pub tls_sessions: HashMap<String, (u64, u16)>,
+    /// Opaque session id, the server port it belongs to, and whether its peer
+    /// was authorized. Keeping the port structurally avoids guessing inside the
+    /// colon-delimited Agent key.
+    pub tls_sessions: HashMap<String, (u64, u16, bool)>,
     pub tls_session_order: VecDeque<String>,
     pub next_tls_session: u64,
     /// HTTPS options supplied to the Agent constructor. Request-local
