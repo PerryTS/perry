@@ -62,7 +62,7 @@ pub(crate) fn take_forward_class_binding(
 /// NUL, so no identifier names it.
 const HIDDEN_PENDING_PREFIX: &str = "\0pending forward class ";
 
-fn hidden_name(name: &str) -> String {
+pub(crate) fn hidden_name(name: &str) -> String {
     format!("{HIDDEN_PENDING_PREFIX}{name}")
 }
 
@@ -110,8 +110,19 @@ pub(crate) fn is_hidden_pending_binding(name: &str) -> bool {
 /// [`is_hidden_pending_binding`]. The
 /// caller invokes this before the member's own `enter_scope`, so the function
 /// being lowered is the one that owns the class. The class's own binding was
-/// already taken out by `take_forward_class_binding`.
+/// already taken out by `take_forward_class_binding`. The placeholders of
+/// `lower::dead_zone` are hidden with them, for the same reason.
 pub(crate) fn with_pending_forward_class_bindings_hidden<T>(
+    ctx: &mut LoweringContext,
+    lower: impl FnOnce(&mut LoweringContext) -> T,
+) -> T {
+    let dead = ctx.hide_dead_bindings();
+    let result = with_pending_hidden(ctx, lower);
+    ctx.restore_dead_bindings(dead);
+    result
+}
+
+fn with_pending_hidden<T>(
     ctx: &mut LoweringContext,
     lower: impl FnOnce(&mut LoweringContext) -> T,
 ) -> T {

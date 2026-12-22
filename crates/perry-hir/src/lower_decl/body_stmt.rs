@@ -7,8 +7,8 @@ use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
 use crate::lower::{
-    collect_for_of_pattern_leaves, emit_for_of_pattern_binding, labeled_body_targets_loop,
-    lower_expr, LoweringContext,
+    collect_for_of_pattern_leaves, dead_zone, emit_for_of_pattern_binding,
+    labeled_body_targets_loop, lower_expr, LoweringContext,
 };
 use crate::lower_patterns::*;
 
@@ -79,12 +79,17 @@ pub fn lower_body_stmt(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<Ve
         // #12663: a loop/switch is the target of unlabeled jumps inside it;
         // one that crosses a labeled block names it by a synthetic label.
         let Some(kind) = crate::lower::jump_frame_kind(stmt) else {
-            return lower_body_stmt_impl(ctx, stmt);
+            dead_zone::before_statement(ctx, stmt);
+            let lowered = lower_body_stmt_impl(ctx, stmt);
+            dead_zone::after_statement(ctx, stmt);
+            return lowered;
         };
+        let head = dead_zone::enter_loop_head(ctx, stmt);
         let depth = ctx.push_jump_frame(kind, Some(stmt));
         let lowered = lower_body_stmt_impl(ctx, stmt);
         let label = ctx.pop_jump_frame(depth);
         let mut lowered = lowered?;
+        dead_zone::leave(ctx, head, &mut lowered);
         if let Some(label) = label {
             crate::lower::label_lowered_loop(&mut lowered, label);
         }
@@ -551,6 +556,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 ));
             }
 
+            let zone = dead_zone::enter(ctx, dead_zone::case_items(&switch_stmt.cases));
             for case in &switch_stmt.cases {
                 let test = case.test.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
 
@@ -562,6 +568,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 cases.push(SwitchCase { test, body });
             }
 
+            dead_zone::leave_switch(ctx, zone, &mut cases);
             crate::lower_decl::exit_forward_class_scope(ctx, saved_forward_classes);
             crate::lower_decl::exit_class_rename_scope(ctx, saved_class_renames);
             exit_interface_scope(ctx, interfaces);

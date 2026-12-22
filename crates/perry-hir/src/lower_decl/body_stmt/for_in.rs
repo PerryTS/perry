@@ -10,11 +10,10 @@ pub(super) fn lower_for_in_stmt(
     // Desugar for-in to a for-of over Object.keys(obj) (same as in lower_stmt).
     // Push a block scope so loop variables don't leak.
     let for_scope_mark = ctx.push_block_scope();
-    let head_binding = crate::lower::predefine_for_head(ctx, &for_in_stmt.left, Type::String)?;
-
     // Spill the receiver into a temp so each iteration can re-check
     // that the current key still exists (for-in deletion semantics).
     let obj_expr = lower_expr(ctx, &for_in_stmt.right)?;
+    let head_binding = crate::lower::predefine_for_head(ctx, &for_in_stmt.left, Type::String)?;
     let obj_id = ctx.fresh_local();
     result.push(Stmt::Let {
         lexical: false,

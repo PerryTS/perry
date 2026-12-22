@@ -1241,6 +1241,7 @@ fn assignment_iife(
         })),
         ..Default::default()
     };
+    ctx.next_scope_runs_in_place = true;
     Ok(Expr::Call {
         callee: Box::new(super::expr_function::lower_arrow(ctx, &arrow)?),
         args: vec![*value],

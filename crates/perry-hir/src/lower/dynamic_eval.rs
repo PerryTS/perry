@@ -220,7 +220,9 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         // A pending class binding hidden from the member being lowered is no
         // name the source can spell (the generated bindings object would not
         // parse); the member reads that class statically.
+        // A binding in its dead zone has no value to copy.
         if !seen.insert(name.clone())
+            || ctx.dead_binding_named(&name).is_some()
             || name.starts_with("__perry")
             || crate::lower_decl::is_hidden_pending_binding(&name)
         {

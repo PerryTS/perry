@@ -1845,13 +1845,12 @@ impl LoweringContext {
 
     pub(crate) fn enter_scope(&mut self) -> (usize, usize, usize) {
         // Function/closure boundary: new locals are no longer module-level.
-        // #6062: a `typeof <name>` inside a nested closure is runtime-timing-
-        // dependent (the closure may run before OR after the outer lexical is
-        // initialized), so the enclosing block's forward-lexical set must not
-        // statically force a throw inside it. Save and clear across the
-        // boundary; the nested body repopulates its own via `lower_stmts_using_aware`.
-        self.forward_lexical_saves
-            .push(std::mem::take(&mut self.forward_lexical_names));
+        let hidden = if std::mem::take(&mut self.next_scope_runs_in_place) {
+            None
+        } else {
+            Some(self.hide_dead_bindings())
+        };
+        self.dead_binding_saves.push(hidden);
         let local_mark = self.locals.len();
         self.scope_depth += 1;
         self.fn_scope_saves.push(self.current_fn_scope);
@@ -1873,6 +1872,7 @@ impl LoweringContext {
     /// rather than a function of its own, so the function identity
     /// (`current_fn_scope`) stays the enclosing function's.
     pub(crate) fn enter_catch_scope(&mut self) -> (usize, usize, usize) {
+        self.next_scope_runs_in_place = true;
         let mark = self.enter_scope();
         if let Some(&enclosing) = self.fn_scope_saves.last() {
             self.current_fn_scope = enclosing;
@@ -1885,9 +1885,6 @@ impl LoweringContext {
         if let Some(enclosing) = self.fn_scope_saves.pop() {
             self.current_fn_scope = enclosing;
         }
-        // #6062: restore the enclosing block's forward-lexical set saved in the
-        // matching `enter_scope`.
-        self.forward_lexical_names = self.forward_lexical_saves.pop().unwrap_or_default();
         self.scope_depth = self.scope_depth.saturating_sub(1);
         // Drop any pre-scan param protections registered in a scope deeper than
         // the one we just returned to — their expected consumer (the callback's
@@ -1911,6 +1908,9 @@ impl LoweringContext {
         }
         self.truncate_native_instances(mark.1);
         self.truncate_functions(mark.2);
+        if let Some(Some(hidden)) = self.dead_binding_saves.pop() {
+            self.restore_dead_bindings(hidden);
+        }
     }
 
     /// Drop function registrations made after `mark`, restoring any earlier

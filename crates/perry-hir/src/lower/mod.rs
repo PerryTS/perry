@@ -141,6 +141,7 @@ mod pre_scan;
 pub(crate) use pre_scan::*;
 mod closure_analysis;
 mod const_fold_fn;
+pub(crate) mod dead_zone;
 mod enum_image;
 mod eval_super_scan;
 pub(crate) mod fn_ctor_env;

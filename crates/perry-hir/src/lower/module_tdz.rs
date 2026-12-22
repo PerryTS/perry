@@ -96,6 +96,7 @@ fn apply_lexical(
                 threshold: index,
                 direct_throws: true,
                 strip: false,
+                placeholders: false,
             },
             0,
         );
@@ -581,6 +582,45 @@ struct Rw<'a> {
     /// True when the walk removes the checks this position no longer needs
     /// (`apply_outside_cycles`) instead of adding the ones it does.
     strip: bool,
+    /// True when `decl` holds only `lower::dead_zone` placeholders: each
+    /// access throws, also in a synthesized closure, which must not capture
+    /// the placeholder.
+    placeholders: bool,
+}
+
+/// The accesses to the placeholder locals of `lower::dead_zone`, each of which
+/// always runs in the dead zone of the binding the placeholder stands for.
+pub(super) struct DeadAccesses(HashMap<LocalId, (usize, String)>);
+
+impl DeadAccesses {
+    pub(super) fn new(names: HashMap<LocalId, String>) -> Self {
+        DeadAccesses(
+            names
+                .into_iter()
+                .map(|(id, name)| (id, (0, name)))
+                .collect(),
+        )
+    }
+
+    fn rw(&self) -> Rw<'_> {
+        Rw {
+            direct_throws: true,
+            placeholders: true,
+            ..Rw::checks(&self.0, 0)
+        }
+    }
+
+    pub(super) fn throw_in_stmts(&self, stmts: &mut [Stmt]) {
+        rw_stmts(stmts, &self.rw(), 0);
+    }
+
+    pub(super) fn throw_in_expr(&self, expr: &mut Expr) {
+        rw_expr(expr, &self.rw(), 0);
+    }
+
+    pub(super) fn throw_in_class(&self, class: &mut Class) {
+        rw_class(class, &self.rw(), 0);
+    }
 }
 
 impl<'a> Rw<'a> {
@@ -590,6 +630,7 @@ impl<'a> Rw<'a> {
             threshold,
             direct_throws: false,
             strip: false,
+            placeholders: false,
         }
     }
 
@@ -603,6 +644,8 @@ impl<'a> Rw<'a> {
     fn in_function(&self) -> Self {
         Rw {
             strip: self.strip,
+            direct_throws: self.placeholders,
+            placeholders: self.placeholders,
             ..Rw::checks(self.decl, self.threshold)
         }
     }
@@ -764,10 +807,21 @@ fn rw_class(class: &mut Class, rw: &Rw<'_>, at: u32) {
 
 fn rw_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
     let at = innermost(expr.byte_offset(), at);
-    if let Expr::Closure { params, body, .. } = expr {
+    if let Expr::Closure {
+        params,
+        body,
+        captures,
+        mutable_captures,
+        ..
+    } = expr
+    {
         // A closure body runs when the closure is called, not where it is
         // created: it is checked, never a static throw.
         let inner = rw.in_function();
+        if rw.placeholders {
+            captures.retain(|id| !rw.decl.contains_key(id));
+            mutable_captures.retain(|id| !rw.decl.contains_key(id));
+        }
         for param in params.iter_mut() {
             if let Some(default) = &mut param.default {
                 rw_expr(default, &inner, at);

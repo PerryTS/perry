@@ -5,7 +5,7 @@ use swc_ecma_ast as ast;
 use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
-use crate::lower::LoweringContext;
+use crate::lower::{dead_zone, LoweringContext};
 
 use super::*;
 
@@ -20,7 +20,7 @@ mod var_names;
 pub(crate) use closure_ident_scan::cic_function;
 use closure_ident_scan::{cic_expr, cic_stmt, class_binding_reads_stmt, reads_class};
 pub(crate) use forward_class_bindings::{
-    is_hidden_pending_binding, take_forward_class_binding,
+    hidden_name, is_hidden_pending_binding, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
 };
 pub(crate) use switch_case_tdz::register_switch_case_tdz_lets;
@@ -511,7 +511,7 @@ fn push_nested_block_stmt_lists<'a>(
     }
 }
 
-fn collect_pat_forward_idents(pat: &ast::Pat, out: &mut Vec<(String, u32)>) {
+pub(crate) fn collect_pat_forward_idents(pat: &ast::Pat, out: &mut Vec<(String, u32)>) {
     match pat {
         ast::Pat::Ident(i) => out.push((i.id.sym.to_string(), i.id.span.lo.0)),
         ast::Pat::Array(arr) => arr
@@ -1382,54 +1382,27 @@ fn lower_block_fn_decls(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Re
 /// body throw (or an earlier dispose throw) is followed by another dispose
 /// throw, the later error is wrapped in a `SuppressedError` whose `.suppressed`
 /// is the accumulated completion (spec `DisposeResources`).
-/// #6062: record a block's DIRECT `let`/`const`/`class` declaration names (not
-/// nested blocks — those own their scope) in `ctx.forward_lexical_names`, so a
-/// `typeof <name>` lowered before the declarator throws a TDZ `ReferenceError`
-/// instead of yielding `"undefined"`. Returns the names this call newly
-/// inserted, for removal on block exit (a name already present belongs to an
-/// enclosing scope and must survive this block).
-fn register_block_forward_lexicals(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for stmt in stmts {
-        match stmt {
-            ast::Stmt::Decl(ast::Decl::Var(var_decl))
-                if matches!(
-                    var_decl.kind,
-                    ast::VarDeclKind::Let | ast::VarDeclKind::Const
-                ) =>
-            {
-                for decl in &var_decl.decls {
-                    if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
-                        continue;
-                    }
-                    let mut idents: Vec<(String, u32)> = Vec::new();
-                    collect_pat_forward_idents(&decl.name, &mut idents);
-                    names.extend(idents.into_iter().map(|(n, _)| n));
+/// The names (with their span offsets) `stmt` itself declares with a dead
+/// zone: `let`, `const`, `class`, `using` and `await using`.
+pub(crate) fn direct_lexical_idents(stmt: &ast::Stmt, out: &mut Vec<(String, u32)>) {
+    match stmt {
+        ast::Stmt::Decl(ast::Decl::Var(var_decl)) if var_decl.kind != ast::VarDeclKind::Var => {
+            for decl in &var_decl.decls {
+                if !crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
+                    collect_pat_forward_idents(&decl.name, out);
                 }
             }
-            ast::Stmt::Decl(ast::Decl::Class(class_decl)) => {
-                names.push(class_decl.ident.sym.to_string());
-            }
-            // `using` / `await using` are block-scoped bindings with the same
-            // TDZ semantics as `let`/`const` (a read before the declarator
-            // throws), so `typeof <forward using>` must throw too.
-            ast::Stmt::Decl(ast::Decl::Using(using_decl)) => {
-                for decl in &using_decl.decls {
-                    let mut idents: Vec<(String, u32)> = Vec::new();
-                    collect_pat_forward_idents(&decl.name, &mut idents);
-                    names.extend(idents.into_iter().map(|(n, _)| n));
-                }
-            }
-            _ => {}
         }
-    }
-    let mut newly = Vec::new();
-    for name in names {
-        if ctx.forward_lexical_names.insert(name.clone()) {
-            newly.push(name);
+        ast::Stmt::Decl(ast::Decl::Class(class_decl)) => {
+            out.push((class_decl.ident.sym.to_string(), class_decl.ident.span.lo.0));
         }
+        ast::Stmt::Decl(ast::Decl::Using(using_decl)) => {
+            for decl in &using_decl.decls {
+                collect_pat_forward_idents(&decl.name, out);
+            }
+        }
+        _ => {}
     }
-    newly
 }
 
 /// What one [`enter_class_rename_scope`] bracket displaced, keyed by source
@@ -1447,10 +1420,8 @@ pub(crate) type ClassRenameScopeSave = Vec<(String, Option<(String, u32)>)>;
 /// two sibling `{ class X { … } }` blocks would register one ClassId between them and the
 /// second block would silently run the first's body (#9466).
 ///
-/// Deliberately mirrors [`register_block_forward_lexicals`] (#6062), which
-/// brackets this same boundary for TDZ names: record only what this call
-/// changed and undo exactly that, so an alias owned by an enclosing scope
-/// survives the block.
+/// Record only what this call changed and undo exactly that, so an alias owned
+/// by an enclosing scope survives the block.
 pub(crate) fn enter_class_rename_scope(
     ctx: &mut LoweringContext,
     scope_key: u32,
@@ -1531,16 +1502,10 @@ pub fn lower_stmts_using_aware(
     ctx: &mut LoweringContext,
     stmts: &[ast::Stmt],
 ) -> Result<Vec<Stmt>> {
-    // #6062: register this block's forward lexicals before lowering any
-    // statement (so a `typeof z` preceding `const z` sees `z`), then remove
-    // exactly what we added once the block is lowered — via a wrapper so the
-    // cleanup runs on every early return inside the inner lowering.
-    let newly = register_block_forward_lexicals(ctx, stmts);
-    let r = lower_stmts_using_aware_inner(ctx, stmts);
-    for name in &newly {
-        ctx.forward_lexical_names.remove(name);
-    }
-    r
+    let zone = dead_zone::enter(ctx, stmts.iter().map(dead_zone::Item::Stmt));
+    let mut lowered = lower_stmts_using_aware_inner(ctx, stmts)?;
+    dead_zone::leave(ctx, zone, &mut lowered);
+    Ok(lowered)
 }
 
 fn lower_stmts_using_aware_inner(

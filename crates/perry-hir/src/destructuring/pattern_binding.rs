@@ -538,7 +538,7 @@ pub(crate) fn lower_pattern_binding_into(
             // closure captured this destructured binding before its declaration
             // (the function-body Phase 1.6 pass, span-keyed). Without this the
             // closure's box and this binding's slot diverge.
-            let id = match ctx.lexical_forward_decls.remove(&ident.id.span.lo.0) {
+            let id = match ctx.take_forward_decl(ident.id.span.lo.0) {
                 Some(pre_id) => {
                     if let Some((_, _, ety)) = ctx
                         .locals
@@ -849,7 +849,7 @@ pub(crate) fn lower_pattern_binding_into(
                         // Next.js tracer's `_export(exports, { SpanKind: () =>
                         // SpanKind })` getter referencing the later `const {
                         // SpanKind } = api`.
-                        let id = match ctx.lexical_forward_decls.remove(&assign.key.span.lo.0) {
+                        let id = match ctx.take_forward_decl(assign.key.span.lo.0) {
                             Some(pre_id) => {
                                 if let Some((_, _, ety)) = ctx
                                     .locals
