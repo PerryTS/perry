@@ -736,27 +736,29 @@ pub(crate) fn heap_value_type(value: f64) -> Option<(*const u8, u8)> {
 }
 
 fn partial_array_equal(
-    actual: *const crate::array::ArrayHeader,
-    expected: *const crate::array::ArrayHeader,
+    actual: &crate::gc::RuntimeHandle<'_>,
+    expected: &crate::gc::RuntimeHandle<'_>,
 ) -> bool {
-    let actual_len = crate::array::js_array_length(actual);
-    let expected_len = crate::array::js_array_length(expected);
-    if expected_len > actual_len {
+    let actual = || crate::builtins::rooted_array(actual);
+    let expected = || crate::builtins::rooted_array(expected);
+    if crate::array::js_array_length(expected()) > crate::array::js_array_length(actual()) {
         return false;
     }
 
-    let expected_keys = crate::object::js_object_keys(expected as *const ObjectHeader);
-    let expected_key_count = crate::array::js_array_length(expected_keys);
-    for key_index in 0..expected_key_count {
-        let key_value = crate::array::js_array_get_f64(expected_keys, key_index);
-        let Some(element_index) = array_index_key(key_value) else {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let keys = crate::object::js_object_keys(expected() as *const ObjectHeader);
+    let keys = scope.root_raw_const_ptr(keys);
+    let key_count = keys.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    for key_index in 0..key_count {
+        let key = keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, key_index));
+        let Some(element_index) = array_index_key(key) else {
             return false;
         };
-        if !array_has_index(actual, element_index) {
+        if !array_has_index(actual(), element_index) {
             return false;
         }
-        let actual_value = crate::array::js_array_get_f64(actual, element_index);
-        let expected_value = crate::array::js_array_get_f64(expected, element_index);
+        let actual_value = crate::array::js_array_get_f64(actual(), element_index);
+        let expected_value = crate::array::js_array_get_f64(expected(), element_index);
         if !partial_deep_equal_bool(actual_value, expected_value) {
             return false;
         }
@@ -794,56 +796,51 @@ fn array_index_key(key_value: f64) -> Option<u32> {
 }
 
 fn partial_object_equal(
-    actual_value: f64,
-    actual: *const ObjectHeader,
-    expected: *const ObjectHeader,
+    actual: &crate::gc::RuntimeHandle<'_>,
+    expected: &crate::gc::RuntimeHandle<'_>,
 ) -> bool {
-    let expected_keys = crate::object::js_object_keys(expected);
-    let expected_key_count = crate::array::js_array_length(expected_keys);
-    for index in 0..expected_key_count {
-        let key_value = crate::array::js_array_get_f64(expected_keys, index);
-        if crate::value::js_is_truthy(crate::object::js_object_has_own(actual_value, key_value))
-            == 0
-        {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let keys = crate::object::js_object_keys_value(expected.get_nanbox_f64());
+    let keys = scope.root_raw_const_ptr(keys);
+    let key_count = keys.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    for index in 0..key_count {
+        let key = || keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, index));
+        let owned = crate::object::js_object_has_own(actual.get_nanbox_f64(), key());
+        if crate::value::js_is_truthy(owned) == 0 {
             return false;
         }
-        let key_ptr =
-            crate::value::js_get_string_pointer_unified(key_value) as *const crate::StringHeader;
-        if key_ptr.is_null() {
-            return false;
-        }
-        let actual_prop = crate::object::js_object_get_field_by_name_f64(actual, key_ptr);
-        let expected_prop = crate::object::js_object_get_field_by_name_f64(expected, key_ptr);
-        if !partial_deep_equal_bool(actual_prop, expected_prop) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let actual_prop = crate::value::js_dyn_index_get(actual.get_nanbox_f64(), key());
+        let actual_prop = scope.root_nanbox_f64(actual_prop);
+        let expected_prop = crate::value::js_dyn_index_get(expected.get_nanbox_f64(), key());
+        if !partial_deep_equal_bool(actual_prop.get_nanbox_f64(), expected_prop) {
             return false;
         }
     }
     true
 }
 
+/// The comparisons and property reads here can run a getter that collects, so
+/// both operands are read through roots.
 fn partial_deep_equal_bool(actual: f64, expected: f64) -> bool {
-    if deep_equal_bool(actual, expected) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let actual = scope.root_nanbox_f64(actual);
+    let expected = scope.root_nanbox_f64(expected);
+    if deep_equal_bool(actual.get_nanbox_f64(), expected.get_nanbox_f64()) {
         return true;
     }
-    let Some((actual_ptr, actual_type)) = heap_value_type(actual) else {
+    let Some((_, actual_type)) = heap_value_type(actual.get_nanbox_f64()) else {
         return false;
     };
-    let Some((expected_ptr, expected_type)) = heap_value_type(expected) else {
+    let Some((_, expected_type)) = heap_value_type(expected.get_nanbox_f64()) else {
         return false;
     };
     if actual_type != expected_type {
         return false;
     }
     match expected_type {
-        crate::gc_array_type_pat!() => partial_array_equal(
-            actual_ptr as *const crate::array::ArrayHeader,
-            expected_ptr as *const crate::array::ArrayHeader,
-        ),
-        crate::gc_object_type_pat!() => partial_object_equal(
-            actual,
-            actual_ptr as *const ObjectHeader,
-            expected_ptr as *const ObjectHeader,
-        ),
+        crate::gc_array_type_pat!() => partial_array_equal(&actual, &expected),
+        crate::gc_object_type_pat!() => partial_object_equal(&actual, &expected),
         _ => false,
     }
 }
@@ -991,17 +988,40 @@ pub extern "C" fn js_assert_not_equal(actual: f64, expected: f64, message: f64) 
     )
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_assert_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
-    if deep_equal_bool(actual, expected) {
+/// Throw the AssertionError of `operator` unless `equal(actual, expected)` is
+/// `wanted`. The comparison can run a getter that moves its operands.
+fn assert_comparison(
+    equal: fn(f64, f64) -> bool,
+    wanted: bool,
+    [actual, expected, message]: [f64; 3],
+    fallback: &str,
+    operator: &str,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let actual = scope.root_nanbox_f64(actual);
+    let expected = scope.root_nanbox_f64(expected);
+    let message = scope.root_nanbox_f64(message);
+    if equal(actual.get_nanbox_f64(), expected.get_nanbox_f64()) == wanted {
         return undefined_f64();
     }
+    let text = assertion_message(message.get_nanbox_f64(), fallback);
     throw_assertion(
-        assertion_message(message, "Expected values to be deeply strictly equal"),
-        actual,
-        expected,
+        text,
+        actual.get_nanbox_f64(),
+        expected.get_nanbox_f64(),
+        operator,
+        is_null_or_undefined(message.get_nanbox_f64()),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_assert_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
+    assert_comparison(
+        deep_equal_bool,
+        true,
+        [actual, expected, message],
+        "Expected values to be deeply strictly equal",
         "deepStrictEqual",
-        is_null_or_undefined(message),
     )
 }
 
@@ -1011,15 +1031,12 @@ pub extern "C" fn js_assert_deep_strict_equal_skip_prototype(
     expected: f64,
     message: f64,
 ) -> f64 {
-    if deep_equal_skip_prototype_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(message, "Expected values to be deeply strictly equal"),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_skip_prototype_bool,
+        true,
+        [actual, expected, message],
+        "Expected values to be deeply strictly equal",
         "deepStrictEqual",
-        is_null_or_undefined(message),
     )
 }
 
@@ -1029,32 +1046,23 @@ pub extern "C" fn js_assert_partial_deep_strict_equal(
     expected: f64,
     message: f64,
 ) -> f64 {
-    if partial_deep_equal_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(
-            message,
-            "Expected values to be partially deeply strictly equal",
-        ),
-        actual,
-        expected,
+    assert_comparison(
+        partial_deep_equal_bool,
+        true,
+        [actual, expected, message],
+        "Expected values to be partially deeply strictly equal",
         "partialDeepStrictEqual",
-        is_null_or_undefined(message),
     )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_deep_equal(actual: f64, expected: f64, message: f64) -> f64 {
-    if deep_equal_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(message, "Expected values to be deeply equal"),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_bool,
+        true,
+        [actual, expected, message],
+        "Expected values to be deeply equal",
         "deepEqual",
-        is_null_or_undefined(message),
     )
 }
 
@@ -1064,32 +1072,23 @@ pub extern "C" fn js_assert_deep_equal_skip_prototype(
     expected: f64,
     message: f64,
 ) -> f64 {
-    if deep_equal_skip_prototype_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(message, "Expected values to be deeply equal"),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_skip_prototype_bool,
+        true,
+        [actual, expected, message],
+        "Expected values to be deeply equal",
         "deepEqual",
-        is_null_or_undefined(message),
     )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_strict_equal(actual: f64, expected: f64, message: f64) -> f64 {
-    if !deep_equal_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(
-            message,
-            "Expected actual not to be deeply strictly equal to expected",
-        ),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_bool,
+        false,
+        [actual, expected, message],
+        "Expected actual not to be deeply strictly equal to expected",
         "notDeepStrictEqual",
-        is_null_or_undefined(message),
     )
 }
 
@@ -1099,35 +1098,23 @@ pub extern "C" fn js_assert_not_deep_strict_equal_skip_prototype(
     expected: f64,
     message: f64,
 ) -> f64 {
-    if !deep_equal_skip_prototype_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(
-            message,
-            "Expected actual not to be deeply strictly equal to expected",
-        ),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_skip_prototype_bool,
+        false,
+        [actual, expected, message],
+        "Expected actual not to be deeply strictly equal to expected",
         "notDeepStrictEqual",
-        is_null_or_undefined(message),
     )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_not_deep_equal(actual: f64, expected: f64, message: f64) -> f64 {
-    if !deep_equal_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(
-            message,
-            "Expected actual not to be deeply equal to expected",
-        ),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_bool,
+        false,
+        [actual, expected, message],
+        "Expected actual not to be deeply equal to expected",
         "notDeepEqual",
-        is_null_or_undefined(message),
     )
 }
 
@@ -1137,18 +1124,12 @@ pub extern "C" fn js_assert_not_deep_equal_skip_prototype(
     expected: f64,
     message: f64,
 ) -> f64 {
-    if !deep_equal_skip_prototype_bool(actual, expected) {
-        return undefined_f64();
-    }
-    throw_assertion(
-        assertion_message(
-            message,
-            "Expected actual not to be deeply equal to expected",
-        ),
-        actual,
-        expected,
+    assert_comparison(
+        deep_equal_skip_prototype_bool,
+        false,
+        [actual, expected, message],
+        "Expected actual not to be deeply equal to expected",
         "notDeepEqual",
-        is_null_or_undefined(message),
     )
 }
 

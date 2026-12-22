@@ -42,9 +42,9 @@ mod typed_array_equality;
 mod url_search_params;
 pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
-pub(crate) use util_format::install_json_format;
+pub(crate) use util_format::{inspect_table_cell, install_json_format};
 mod value_repr;
-pub(crate) use value_repr::is_array_hole;
+pub(crate) use value_repr::{is_array_hole, rooted_array};
 
 pub use strip_vt::js_util_strip_vt_control_characters;
 pub use util_format::{js_util_format, js_util_format_with_options, js_util_inspect};
