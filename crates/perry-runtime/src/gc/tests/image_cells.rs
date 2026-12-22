@@ -290,6 +290,7 @@ fn collect(collector: Collector) {
         Collector::BudgetedMinor => {
             // Just due (`make_arena_trigger_due`), then suppressed again: the
             // test's `Quiet` guard owns the saved thresholds.
+            crate::arena::fill_one_young_block();
             let just_due = crate::arena::arena_total_bytes().saturating_sub(1);
             GC_NEXT_TRIGGER_BYTES.with(|trigger| trigger.set(just_due));
             let mut result = JsGcStepResult::default();

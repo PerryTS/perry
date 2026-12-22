@@ -243,6 +243,10 @@ pub(crate) fn tool_registrations(
                 );
             }
             let params: Vec<&str> = tool.parameters.iter().map(|p| p.name.as_str()).collect();
+            // A name MCP cannot carry leaves the tool out of `--mcp-server`.
+            let mcp = crate::ir::tools_mcp_schema([tool])
+                .map(|schema| schema["tools"][0].to_string())
+                .unwrap_or_default();
             Ok(Stmt::Expr(Expr::Call {
                 byte_end: 0,
                 callee: Box::new(Expr::ExternFuncRef {
@@ -256,6 +260,7 @@ pub(crate) fn tool_registrations(
                     Expr::String(tool.method.clone()),
                     Expr::String(params.join(",")),
                     Expr::Bool(tool.is_static),
+                    Expr::String(mcp),
                 ],
                 type_args: Vec::new(),
                 byte_offset: tool.byte_offset,
@@ -436,6 +441,7 @@ class C { @tool({}) run(a: string | null, b: string) {} }
 import { tool } from "perry/tools";
 const before = 1;
 class C { @tool({}) run(a: string, b: number) {} @tool({}) static make() {} }
+class Ü { @tool({}) static go() {} }
 const after = 2;
 "#,
         );
@@ -455,8 +461,9 @@ const after = 2;
         assert_eq!(
             calls,
             [
-                r#"[String("C.run"), ClassRef("C"), String("run"), String("a,b"), Bool(false)]"#,
-                r#"[String("C.make"), ClassRef("C"), String("make"), String(""), Bool(true)]"#,
+                r#"[String("C.run"), ClassRef("C"), String("run"), String("a,b"), Bool(false), String("{\"inputSchema\":{\"properties\":{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"number\"}},\"required\":[\"a\",\"b\"],\"type\":\"object\"},\"name\":\"C-run\"}")]"#,
+                r#"[String("C.make"), ClassRef("C"), String("make"), String(""), Bool(true), String("{\"inputSchema\":{\"properties\":{},\"required\":[],\"type\":\"object\"},\"name\":\"C-make\"}")]"#,
+                r#"[String("Ü.go"), ClassRef("Ü"), String("go"), String(""), Bool(true), String("")]"#,
             ]
         );
         let err = lowering_error(

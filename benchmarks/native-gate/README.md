@@ -135,6 +135,23 @@ K2 and K3 above were recorded with the earlier C loop of K2 and lower counts. On
 1.5 instructions and 0.16 against 0.16 ns (1.00x both), and K3 6.0 against 6.0 instructions and
 1.25 against 1.25 ns (1.00x both).
 
+K7 and K9 above were recorded before column loops ran in call-free regions. On Apple M1, with both
+sides built by LLVM 23.1.8 and K7 at 400,000 batches:
+
+| Kernel | C instr/op | C ns/op | Perry instr/op | Perry ns/op | instr ratio | time ratio |
+|---|---|---|---|---|---|---|
+| K7, main before | 1,040.9 | 60.02 | 8,232.8 | 1,534.60 | 7.91x | 25.57x |
+| K7 | 1,040.9 | 60.73 | 1,304.5 | 80.74 | 1.25x | 1.33x |
+| K9, main before | 1,569.7 | 253.53 | 47,360.3 | 3,029.57 | 30.17x | 11.95x |
+| K9 | 1,569.8 | 253.86 | 2,180.4 | 329.10 | 1.39x | 1.30x |
+
+Neither is inside the gate yet. In K7 the two sides do not compute the same thing: C adds a row in
+a `uint32_t`, which wraps, and the TypeScript sum is exact, so Perry adds it in 64-bit lanes. With
+`uint64_t acc` the C loop takes 1,304.4 instructions and 80.69 ns against 1,284.5 and 80.80 for
+Perry in the same run (0.98x and 1.00x). `kernels.c` keeps `uint32_t`. In K9 what remains is on the chain of loads from
+one page to the next: page offsets such as `p * PAGE_WORDS` are Numbers and are converted to an
+integer at each access.
+
 No kernel is faster than C. Iteration counts are in `results.json`. K8's time is CPU
 time summed over its 8 threads (its best wall time is 19.5 ns/op).
 

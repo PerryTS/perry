@@ -15,6 +15,8 @@ struct Tool {
     method: String,
     params: Vec<String>,
     is_static: bool,
+    /// The `tools/list` entry, absent when MCP cannot name the tool.
+    mcp: Option<serde_json::Value>,
 }
 
 per_test_global! {
@@ -44,7 +46,8 @@ fn error_value(message: &str) -> f64 {
     crate::value::js_nanbox_pointer(crate::error::js_error_new_with_message(message) as i64)
 }
 
-/// Registers tool `id`: `params` names the method's parameters, comma-separated.
+/// Registers tool `id`: `params` names the method's parameters, comma-separated,
+/// and `mcp` is its `tools/list` entry as JSON, or empty.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tool_register(
     id: f64,
@@ -52,6 +55,7 @@ pub extern "C" fn js_perry_tool_register(
     method: f64,
     params: f64,
     is_static: f64,
+    mcp: f64,
 ) -> f64 {
     let params = text(params);
     let tool = Tool {
@@ -64,6 +68,7 @@ pub extern "C" fn js_perry_tool_register(
             .map(String::from)
             .collect(),
         is_static: is_static.to_bits() == TAG_TRUE,
+        mcp: serde_json::from_str(&text(mcp)).ok(),
     };
     let mut tools = crate::gc::lock_gc_root_registry(&TOOLS);
     tools.retain(|t| t.id != tool.id);
@@ -207,6 +212,19 @@ fn dispatch_json(id: &str, args: &str) -> String {
     }
 }
 
+fn mcp_entries() -> Vec<serde_json::Value> {
+    let tools = crate::gc::lock_gc_root_registry(&TOOLS);
+    tools.iter().filter_map(|t| t.mcp.clone()).collect()
+}
+
+fn id_for_mcp_name(name: &str) -> Option<String> {
+    let tools = crate::gc::lock_gc_root_registry(&TOOLS);
+    tools
+        .iter()
+        .find(|t| t.mcp.as_ref().and_then(|m| m["name"].as_str()) == Some(name))
+        .map(|t| t.id.clone())
+}
+
 /// C entry point for hosts (App Intents, MCP): calls tool `id` with the JSON
 /// object `args` on the thread that runs the program, waits for an async
 /// result, and returns `{"result": ...}` or `{"error": "..."}`. Free the
@@ -235,6 +253,9 @@ pub unsafe extern "C" fn perry_intent_free(json: *mut c_char) {
         drop(unsafe { CString::from_raw(json) });
     }
 }
+
+#[path = "tools_mcp.rs"]
+pub mod mcp;
 
 #[cfg(test)]
 #[path = "tools_tests.rs"]

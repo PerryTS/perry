@@ -46,7 +46,7 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_perry_embedded_files", I64, &[]);
 
     // ========== perry/tools (the @tool dispatch table) ==========
-    module.declare_function("js_perry_tool_register", DOUBLE, &[DOUBLE; 5]);
+    module.declare_function("js_perry_tool_register", DOUBLE, &[DOUBLE; 6]);
     module.declare_function("js_perry_tool_dispatch", DOUBLE, &[DOUBLE, DOUBLE]);
 
     // ========== perry/thread (parallelMap, parallelFilter, spawn) ==========
