@@ -261,3 +261,59 @@ fn a_member_decorator_reads_the_dead_zone() {
         );
     }
 }
+
+/// How many stores of `stmts` check their binding first.
+fn checked_stores(stmts: &[Stmt]) -> usize {
+    let mut count = 0;
+    tdz_check::for_each_stmts_expr(stmts, &mut |expr| {
+        if let Expr::LocalSet(id, value) = expr {
+            count += usize::from(tdz_check::checked_binding(value) == Some(*id));
+        }
+    });
+    count
+}
+
+#[test]
+fn a_store_that_can_precede_the_declaration_is_checked() {
+    for (source, checks) in [
+        ("const h = () => { y = 1; }; h(); let y; return y;", 1),
+        ("const h = () => { [y] = [1]; }; h(); let y; return y;", 1),
+        (
+            "const h = () => { for (y of p); }; h(); let y; return y;",
+            1,
+        ),
+        ("h(); let y; return y; function h() { y = 1; }", 1),
+        ("switch (p) { case 0: let y; break; case 1: y = 1; }", 1),
+        ("let q = h(); let y; return q; function h() { y = 1; }", 1),
+        (
+            "const h = () => g2(); h(); let y; return y; function g2() { y = 1; }",
+            1,
+        ),
+        // Nothing names the function before the declaration.
+        ("let y; h(); return y; function h() { y = 1; }", 0),
+        ("g(1); let y; h(); return y; function h() { y = 1; }", 0),
+        // Standing after the declaration, in the function that owns it.
+        ("const h = () => y; let y = 0; y = 1; return h;", 0),
+        ("let y; const h = () => { y = 1; }; return h;", 0),
+        ("switch (p) { case 0: let y; y = 1; }", 0),
+    ] {
+        let stmts = body(source);
+        assert_eq!(checked_stores(&stmts), checks, "{source}: {stmts:#?}");
+    }
+}
+
+#[test]
+fn a_closure_before_a_const_cannot_assign_it() {
+    for source in [
+        "const h = () => { y = 1; }; const y = 0; h(); return y;",
+        "const h = () => { for (y of p); }; const y = 0; h(); return y;",
+    ] {
+        let stmts = body(source);
+        let text = format!("{stmts:?}");
+        assert_eq!(checked_stores(&stmts), 0, "{source}: {text}");
+        assert!(
+            text.contains("js_throw_type_error_const_assignment"),
+            "{source}: {text}"
+        );
+    }
+}

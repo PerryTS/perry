@@ -12,6 +12,9 @@ use perry_hir::{Expr, Stmt};
 /// Callees, receivers and assignment targets are references, not values.
 fn operands(expr: &mut Expr) -> Vec<&mut Expr> {
     match expr {
+        // The first argument of a dead-zone check names the binding whose slot
+        // it tests, after the value: it is no read.
+        check if perry_hir::tdz_check::checked_binding(check).is_some() => Vec::new(),
         Expr::Call { args, .. }
         | Expr::RegionCall { args, .. }
         | Expr::New { args, .. }
@@ -160,5 +163,16 @@ mod tests {
         let (mut next_id, mut hoisted) = (100, Vec::new());
         hoist(&mut array, &mut next_id, &mut hoisted);
         assert!(hoisted.is_empty() && next_id == 100);
+    }
+
+    /// `x = await 1` before `let x`: the check still tests `x` itself.
+    #[test]
+    fn a_dead_zone_check_keeps_its_binding() {
+        let awaited = Expr::Await(Box::new(Expr::Integer(1)), 0);
+        let mut check = perry_hir::tdz_check::check_then(3, "x", awaited, 0);
+        let (mut next_id, mut hoisted) = (100, Vec::new());
+        hoist(&mut check, &mut next_id, &mut hoisted);
+        assert!(hoisted.is_empty(), "{hoisted:?}");
+        assert_eq!(perry_hir::tdz_check::checked_binding(&check), Some(3));
     }
 }

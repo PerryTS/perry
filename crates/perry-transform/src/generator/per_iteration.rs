@@ -1502,6 +1502,13 @@ fn rewrite_cells_in_expr(e: &mut Expr, cells: &HashSet<LocalId>, hoisted: &Hoist
         }
         Expr::LocalSet(id, value) if cells.contains(id) => {
             let id = *id;
+            // The cell's own check below replaces the binding's.
+            if perry_hir::tdz_check::checked_binding(value) == Some(id) {
+                if let Expr::Call { args, .. } = value.as_mut() {
+                    let stored = args.swap_remove(2);
+                    **value = stored;
+                }
+            }
             // Rewrite reads of other cells (and of this cell) inside the value
             // BEFORE lifting it out, e.g. `c = c + 1` → `c[0] = c[0] + 1`.
             rewrite_cells_in_expr(value, cells, hoisted);

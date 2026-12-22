@@ -699,6 +699,14 @@ pub struct LoweringContext {
     /// (non-var) bindings. Populated by pre_register_forward_captured_lets
     /// and drained when the body's prealloc set is assembled.
     pub(crate) tdz_forward_ids: HashSet<LocalId>,
+    /// The ones a `switch` case declares and a later case names: code of the
+    /// same function can run without the declaration having run.
+    pub(crate) switch_case_tdz_ids: HashSet<LocalId>,
+    /// Offsets of the declared identifiers `block::early_reach` found, and the
+    /// `tdz_forward_ids` they belong to: a closure can store into one of these
+    /// before its declaration runs.
+    pub(crate) early_reached_decls: HashSet<u32>,
+    pub(crate) early_store_ids: HashSet<LocalId>,
     /// #11826: ids of the module-level `let`/`const` bindings (pre-registered
     /// before the main pass). `module_tdz` gives them their dead zone.
     pub(crate) module_lexical_ids: HashSet<LocalId>,
