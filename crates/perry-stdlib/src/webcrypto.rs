@@ -22,6 +22,7 @@ mod util;
 mod wrap;
 
 // Private imports keep sibling modules able to share `pub(super)` helpers.
+pub(crate) use self::key_object::key_object_jwk;
 use self::{aes::*, hmac::*, jwk::*, key_object::*, pq::*, util::*};
 
 // Public re-exports preserve the parent module surface for FFI entry points.

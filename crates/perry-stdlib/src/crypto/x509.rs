@@ -1343,39 +1343,3 @@ pub(super) unsafe fn decode_hash_update_value(value: f64, encoding: &str) -> Vec
     }
     bytes
 }
-
-pub(super) unsafe fn decode_dh_prime_value(value: f64, encoding: &str) -> Vec<u8> {
-    if value.is_finite() {
-        return dh_default_prime();
-    }
-    let decoded = decode_crypto_value(value, encoding);
-    if decoded.is_empty() {
-        dh_default_prime()
-    } else {
-        decoded
-    }
-}
-
-pub(super) unsafe fn decode_dh_generator_value(value: Option<f64>, encoding: &str) -> Vec<u8> {
-    let Some(value) = value else {
-        return dh_default_generator();
-    };
-    if value.is_finite() {
-        let n = value as u64;
-        if n == 0 {
-            return dh_default_generator();
-        }
-        let bytes = RsaBigUint::from(n).to_bytes_be();
-        return if bytes.is_empty() {
-            dh_default_generator()
-        } else {
-            bytes
-        };
-    }
-    let decoded = decode_crypto_value(value, encoding);
-    if decoded.is_empty() {
-        dh_default_generator()
-    } else {
-        decoded
-    }
-}
