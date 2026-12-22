@@ -264,7 +264,10 @@ impl Drop for InspectDepthLimitGuard {
 /// `arguments`, `caller`) are filtered out so the output matches Node's
 /// `util.inspect` for `function f() {}; console.log(f)` (no decoration)
 /// vs. `f.x = 1; console.log(f)` (decorated). See #1202 / #1203.
-fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader) -> String {
+fn format_function_for_console(
+    closure_ptr: *const crate::closure::ClosureHeader,
+    depth: usize,
+) -> String {
     if closure_ptr.is_null() {
         return "[Function (anonymous)]".to_string();
     }
@@ -273,6 +276,7 @@ fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader
             return format_function_show_hidden(
                 closure_ptr,
                 value_repr::class_label_for_id(class_id),
+                depth,
             );
         }
         return format_class_for_console(class_id, closure_ptr);
@@ -331,7 +335,7 @@ fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader
         None => "[Function (anonymous)]".to_string(),
     };
     if inspect_show_hidden() {
-        return format_function_show_hidden(closure_ptr, label);
+        return format_function_show_hidden(closure_ptr, label, depth);
     }
 
     let user_props: Vec<(String, f64)> = props
@@ -362,7 +366,13 @@ fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader
 fn format_function_show_hidden(
     closure_ptr: *const crate::closure::ClosureHeader,
     base: String,
+    depth: usize,
 ) -> String {
+    // Past the depth limit Node names only the constructor: its own keys are
+    // what would be expanded.
+    if depth > inspect_depth_limit() {
+        return "[Function]".to_string();
+    }
     let addr = closure_ptr as usize;
     if let Err(id) = inspect_enter_circular(addr) {
         return format!("[Circular *{id}]");
@@ -387,18 +397,30 @@ fn format_function_show_hidden(
         let Some(name) = jsvalue_string_content(key_value) else {
             continue;
         };
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        let value = crate::object::js_object_get_field_by_name_f64(
-            crate::value::js_nanbox_get_pointer(function.get_nanbox_f64())
-                as *const crate::object::ObjectHeader,
-            key,
+        // An accessor is labelled, and its getter runs only under `getters`.
+        let accessor = crate::object::get_accessor_descriptor(
+            crate::value::js_nanbox_get_pointer(function.get_nanbox_f64()) as usize,
+            &name,
         );
+        let value = if accessor.is_some() {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        } else {
+            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            crate::object::js_object_get_field_by_name_f64(
+                crate::value::js_nanbox_get_pointer(function.get_nanbox_f64())
+                    as *const crate::object::ObjectHeader,
+                key,
+            )
+        };
         let key_value = crate::array::js_array_get_f64(names_ptr(), i);
         let enumerable =
             crate::object::js_object_property_is_enumerable(function.get_nanbox_f64(), key_value)
                 .to_bits()
                 == crate::value::TAG_TRUE;
-        let rendered = format_jsvalue_for_json(value, 1);
+        let rendered = match accessor {
+            Some(accessor) => format_accessor_property(accessor, depth),
+            None => format_jsvalue_for_json(value, depth + 1),
+        };
         let key = format_inspect_property_key(&name);
         parts.push(if enumerable {
             format!("{key}: {rendered}")
@@ -928,7 +950,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 } else if gc_type == crate::gc::GC_TYPE_SET {
                     collections::format_set_with_cycle(ptr, depth)
                 } else if gc_type == crate::gc::GC_TYPE_CLOSURE {
-                    format_function_for_console(ptr as *const crate::closure::ClosureHeader)
+                    format_function_for_console(ptr as *const crate::closure::ClosureHeader, depth)
                 } else if gc_type == crate::gc::GC_TYPE_PROMISE {
                     value_repr::promise_inspect(ptr as *const crate::promise::Promise, |v| {
                         format_jsvalue_for_json(v, depth + 1)
@@ -1338,8 +1360,10 @@ unsafe fn format_object_as_json(
     if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
         return body;
     }
-    if let Some(body) = format_abort_object(obj_ptr as *mut crate::object::ObjectHeader) {
-        return body;
+    if inspect_custom_inspect_enabled() {
+        if let Some(body) = format_abort_object(obj_ptr as *mut crate::object::ObjectHeader) {
+            return body;
+        }
     }
 
     let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
@@ -1358,10 +1382,12 @@ unsafe fn format_object_as_json(
         } else {
             class_id
         };
-        if class_id == 0 {
-            None
-        } else {
-            crate::object::class_name_for_id(class_id).filter(|name| !name.is_empty())
+        match class_id {
+            0 => None,
+            // Native-backed classes the class registry does not name.
+            crate::native_class_ids::ABORT_CONTROLLER => Some("AbortController".to_string()),
+            crate::native_class_ids::ABORT_SIGNAL => Some("AbortSignal".to_string()),
+            _ => crate::object::class_name_for_id(class_id).filter(|name| !name.is_empty()),
         }
     };
     let error_headline = if crate::object::extends_builtin_error((*obj_ptr).class_id) {
@@ -1858,7 +1884,10 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                         // Function-valued field: route through the same display
                         // path as `format_jsvalue` so the registered function
                         // name flows out instead of `[object Object]`.
-                        format_function_for_console(ptr as *const crate::closure::ClosureHeader)
+                        format_function_for_console(
+                            ptr as *const crate::closure::ClosureHeader,
+                            depth,
+                        )
                     } else if gc_type == crate::gc::GC_TYPE_PROMISE {
                         // Promise-valued field. Without this arm it fell to
                         // `[object Object]` below, so the state defect was
