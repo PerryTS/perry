@@ -585,21 +585,12 @@
    "why": "Handle id -> TlsSocketState, whose fields are Rust-owned (bools, Strings, Vec<u8> certs, SocketAddr) plus server_handle, an id from the process-global NEXT_TLS_HANDLE_ID; no heap addresses."
   },
   {
-   "file": "crates/perry-stdlib/src/tls.rs",
+   "file": "crates/perry-stdlib/src/tls/listeners.rs",
    "names": [
     "TLS_LISTENERS"
    ],
    "verdict": "thread_exit_invalidated",
-   "why": "Per-handle, per-event lists of raw listener closure addresses from whichever thread called .on()/.once(); freed addresses are removed at thread exit.",
-   "hook": "release_tls_tables_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-stdlib/src/tls.rs",
-   "names": [
-    "TLS_ONCE_FLAGS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Sets of raw once-listener closure addresses matched by address; freed addresses are removed and empty maps pruned at thread exit.",
+   "why": "Per-handle listener lists with raw closure addresses and symbol event names from whichever thread called .on()/.once(); release_listeners drops the freed ones at thread exit.",
    "hook": "release_tls_tables_in_freed_ranges"
   },
   {
@@ -2273,14 +2264,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Holds an extern \"C\" fn pointer to a perry-stdlib fetch helper, stored only by its register fn (global_fetch.rs:464) and transmuted back to a fn type at call sites; code address."
-  },
-  {
-   "file": "crates/perry-runtime/src/object/global_fetch.rs",
-   "names": [
-    "GLOBAL_HEADERS_OBJECT_JSON"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Holds an extern \"C\" fn pointer to a perry-stdlib fetch helper, stored only by its register fn (global_fetch.rs:480) and transmuted back to a fn type at call sites; code address."
   },
   {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",

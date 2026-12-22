@@ -769,6 +769,7 @@ js_bun_http_response_snapshot_json	ptr	f64
 js_bun_jsc_heap_stats	f64	f64
 js_bun_platform_enabled	i32s	
 js_bun_plugin	f64	f64
+js_bun_pty_spawn	f64	i64,i64,i64
 js_bun_serve	i64	f64
 js_bun_server_request_ip	f64	i64,f64
 js_bun_server_stop	f64	i64,f64
@@ -1531,7 +1532,7 @@ js_ext_net_is_socket_address_handle	i32s	i64
 js_ext_net_is_socket_handle	i32s	i64
 js_ext_net_nm_install	void	
 js_ext_net_server_listen_args	f64	i64,ptr,usize
-js_ext_net_set_tls_metadata	void	i64,i32s,ptr,usize,ptr,usize,i64,i32s
+js_ext_net_set_tls_metadata	void	i64,ptr,usize,ptr,usize,i64,i32s
 js_ext_net_socket_alloc	i64	f64
 js_ext_net_socket_connect	i64	f64,f64,f64
 js_ext_net_socket_emit	f64	i64,i64,ptr,usize
@@ -3264,6 +3265,8 @@ js_perry_stream_init_transform	i32s	f64,f64
 js_perry_stream_init_writable	i32s	f64,f64
 js_perry_stream_prototype_step	i32s	f64,f64,f64,i32s
 js_perry_stream_queue_immediate	i32s	f64
+js_perry_tool_dispatch	f64	f64,f64
+js_perry_tool_register	f64	f64,f64,f64,f64,f64,f64
 js_perry_tui_animated_spinner	i64	f64,i64
 js_perry_tui_app_exit	f64	i64
 js_perry_tui_app_wait_until_exit	f64	i64
@@ -3841,6 +3844,7 @@ js_runtime_install_intl_segmenter	void
 js_runtime_install_iterator_helpers	void	
 js_runtime_install_json_engine	void	
 js_runtime_install_json_format	void	
+js_runtime_install_mcp_server	void	
 js_runtime_install_messaging	void	
 js_runtime_install_mod_dgram	void	
 js_runtime_install_mod_http2_constants	void	
@@ -5558,6 +5562,8 @@ perry_image_restart_v1	void
 perry_init_guard_check_and_set	i32s	i64
 perry_install_host_job_exception_reporter_v1	bool	ptr
 perry_install_promise_tracker_v1	bool	ptr
+perry_intent_dispatch	ptr	ptr,ptr
+perry_intent_free	void	ptr
 perry_intrinsic_proto	ptr	i32u
 perry_ios_classes_registered	void	
 perry_ios_get_connected_scene	i64	

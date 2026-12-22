@@ -299,7 +299,7 @@ fn sabotaged_unknown_as_dead_retires_a_declined_list() {
 /// HOSTPROBE1: the class keys memo keeps an entry whose live list the host
 /// declines at post-trace.
 fn declined_class_keys_memo_through_a_host_full_trace(names: &[&[u8]]) {
-    const CLASS_ID: u32 = 0x7f1e_0001;
+    const DECLINED_KEYS_CLASS_ID: u32 = 0x7f1e_0001;
     install(3);
     crate::value::addr_class::UNKNOWN_MORTAL_ALLOWED.with(|s| s.set(true));
     let keys = unsafe { crate::object::static_shapes::canonical_keys_for_names(names) };
@@ -308,7 +308,7 @@ fn declined_class_keys_memo_through_a_host_full_trace(names: &[&[u8]]) {
         .object_hot
         .class_keys_by_id
         .borrow_mut()
-        .insert(CLASS_ID, (list, 0, keys.count(), keys.node()));
+        .insert(DECLINED_KEYS_CLASS_ID, (list, 0, keys.count(), keys.node()));
     DECLINED.with(|declined| declined.borrow_mut().insert(list));
     host_epoch(|| {});
     DECLINED.with(|declined| declined.borrow_mut().clear());
@@ -316,7 +316,7 @@ fn declined_class_keys_memo_through_a_host_full_trace(names: &[&[u8]]) {
         .object_hot
         .class_keys_by_id
         .borrow_mut()
-        .remove(&CLASS_ID)
+        .remove(&DECLINED_KEYS_CLASS_ID)
         .map(|entry| entry.0);
     assert_eq!(
         kept,
