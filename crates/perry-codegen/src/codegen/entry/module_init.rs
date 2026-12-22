@@ -763,6 +763,7 @@ pub(super) fn compile_module_init(
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
+        nonnegative_integer_starts: HashSet::new(),
         elided_arguments: HashMap::new(),
         native_rep_records: Vec::new(),
         known_noalias_buffer_locals: init_native_facts.known_noalias_buffer_locals(),

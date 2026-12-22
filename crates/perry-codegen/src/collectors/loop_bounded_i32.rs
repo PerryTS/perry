@@ -757,7 +757,7 @@ fn scan_level_writes_in_expr(e: &Expr, id: u32, st: &State, f: &mut dyn FnMut(Op
 /// The local a `with (obj) { name = v }` write falls back to when the object
 /// does not bind `name`. That write never appears as a `LocalSet`, so without
 /// this arm a `with` block could assign a counter behind the analysis's back.
-fn with_set_fallback_local(e: &Expr) -> Option<u32> {
+pub(crate) fn with_set_fallback_local(e: &Expr) -> Option<u32> {
     let Expr::WithSet { fallback, .. } = e else {
         return None;
     };
