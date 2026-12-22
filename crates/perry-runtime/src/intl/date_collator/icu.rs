@@ -181,7 +181,7 @@ pub(super) fn icu_numeric_time_parts(
         && s(KEY_TIME_ZONE_NAME).is_none();
     if (temporal_kind.is_some() && !instant_defaults)
         || s(KEY_CALENDAR).is_some_and(|c| c != "gregory")
-        || [KEY_DATE_STYLE, KEY_TIME_STYLE, KEY_WEEKDAY, KEY_DAY_PERIOD]
+        || [KEY_DATE_STYLE, KEY_TIME_STYLE, KEY_WEEKDAY]
             .iter()
             .any(|key| s(key).is_some())
         || get_number_field(obj, KEY_FRACTIONAL).is_some()
@@ -193,6 +193,21 @@ pub(super) fn icu_numeric_time_parts(
         let v = JSValue::from_bits(get_field(obj, KEY_HOUR12).to_bits());
         v.is_bool().then(|| v.as_bool())
     };
+    // Beside an hour on a 24-hour clock a `dayPeriod` writes nothing, and the
+    // format is the one without it (en-GB `{hour, minute, dayPeriod}` is `6:00`).
+    if s(KEY_DAY_PERIOD).is_some()
+        && (s(KEY_HOUR).is_none()
+            || !matches!(
+                super::super::icu_dtf::resolve_hour_cycle(
+                    &locale,
+                    hour12,
+                    s(KEY_HOUR_CYCLE).as_deref()
+                ),
+                "h23" | "h24"
+            ))
+    {
+        return None;
+    }
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), None);
     let field = |key: &str| s(key).or_else(|| instant_defaults.then(|| "numeric".to_string()));
     let (year_opt, month_opt, day_opt) = (field(KEY_YEAR), field(KEY_MONTH), field(KEY_DAY));
