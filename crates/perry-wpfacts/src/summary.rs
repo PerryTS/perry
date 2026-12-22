@@ -653,6 +653,7 @@ impl Model {
                 | Cons::StackOverride { dst }
                 | Cons::NotObjectProto { dst }
                 | Cons::NotInstance { dst, .. }
+                | Cons::MemberOf { dst, .. }
                 | Cons::NotRegExp { dst }
                 | Cons::NotNull { dst }
  | Cons::RecordEntry { dst }

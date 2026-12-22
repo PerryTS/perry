@@ -204,6 +204,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::StackOverride { dst }
         | Cons::NotObjectProto { dst }
         | Cons::NotInstance { dst, .. }
+        | Cons::MemberOf { dst, .. }
         | Cons::NotRegExp { dst }
         | Cons::ProtoObjects { dst }
         | Cons::NotNull { dst }

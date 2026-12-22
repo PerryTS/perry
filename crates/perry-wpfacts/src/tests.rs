@@ -1842,6 +1842,7 @@ mod helper_protocols;
 mod host_helpers;
 mod hraise_red;
 mod hubon_red;
+mod idx_member;
 mod inspkey;
 mod iter_result_array;
 mod iterdone;
