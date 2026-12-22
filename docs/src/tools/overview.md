@@ -80,9 +80,9 @@ is `null`. Free the string with `perry_intent_free`.
   `{"error": "Error: the tool's promise can never settle"}`; while other work
   stays pending, such as an interval timer, it keeps waiting and does not
   return.
-- These symbols are not yet guaranteed to be exported from the final binary:
-  a default macOS link strips them because nothing in the program calls them.
-  Exporting them is the next part of #3888.
+- A program that declares a `@tool` method exports both symbols from its
+  executable on macOS and Linux, so a host can resolve them with `dlsym`; a
+  program without one exports neither.
 
 ## The manifest
 

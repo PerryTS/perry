@@ -175,10 +175,12 @@ fn add_node_api_host_link_args(
     is_harmonyos: bool,
     is_cross_macos: bool,
 ) -> Result<()> {
-    // Export the addons' Node-API imports and Perry's supplemental C surface.
+    // Export the addons' Node-API imports, Perry's supplemental C surface and
+    // the `@tool` entry points.
     // An open addon can still reach the full Node-API host.
     let mut exports = ctx.node_api_host_exports();
     exports.extend(ctx.perry_c_host_exports());
+    exports.extend(ctx.tool_host_exports());
     if exports.is_empty() {
         return Ok(());
     }
