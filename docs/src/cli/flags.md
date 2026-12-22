@@ -563,7 +563,8 @@ silently regressing to zero.
 with at least one proven binding is written to `DIR` at its project-relative
 path, with an annotation inserted on the declaration of every local Perry
 proved: `number` for canonical integer slots, `string` for canonical string
-slots, and `number[]` for `Ptr<NumArray>` locals. A function whose
+slots whose initializer and every later write are runtime strings (not
+`o.toString()` on a receiver that may define its own `toString`), and `number[]` for `Ptr<NumArray>` locals. A function whose
 whole-program signature Perry proves (its typed `$sig` body is its only body)
 also gets `number` (or `number[]` for an Array whose elements are all Numbers)
 on each proven parameter written as a plain name, and on its return type after

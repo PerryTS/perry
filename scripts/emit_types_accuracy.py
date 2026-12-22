@@ -126,7 +126,15 @@ def sources(paths, suffixes):
     for p in paths:
         p = Path(p)
         if p.is_dir():
-            yield from sorted(f for f in p.rglob("*") if f.suffix in suffixes and not f.name.endswith(".d.ts"))
+            # Perry stages synthetic modules under the compiled project's
+            # `node_modules/.cache`; nested dependencies are not the input either.
+            yield from sorted(
+                f
+                for f in p.rglob("*")
+                if f.suffix in suffixes
+                and not f.name.endswith(".d.ts")
+                and "node_modules" not in f.relative_to(p).parts
+            )
         else:
             yield p
 
@@ -163,6 +171,8 @@ def compile_one(perry, timeout, src, js, work):
         )
     except subprocess.TimeoutExpired:
         return None, f"timed out after {timeout} s"
+    # A binary per input fills the disk on a corpus; only the `.ts` is read.
+    (work / "out").unlink(missing_ok=True)
     if run.returncode != 0:
         return None, run.stderr[-400:]
     want = (entry.parent.name, entry.stem + ".ts")
@@ -170,26 +180,55 @@ def compile_one(perry, timeout, src, js, work):
     return (emitted[0].read_text() if emitted else js), None
 
 
-def tsc_errors(tsc, files):
-    """{file: Counter(line)} for every diagnostic tsc reports on `files`."""
+def run_tsc(tsc, files):
+    """{file: Counter((line, code))} for `files`, or None when tsc crashed
+    (it prints diagnostics on stdout and nothing on stderr)."""
     run = subprocess.run(
-        [tsc, "--noEmit", "--allowJs", "--checkJs", "--skipLibCheck", "--target", "es2022",
+        [tsc, "--noEmit", "--allowJs", "--checkJs", "--skipLibCheck", "--target", "esnext",
          "--module", "esnext", "--moduleResolution", "bundler", "--noResolve", *map(str, files)],
         capture_output=True,
         text=True,
     )
-    if run.returncode not in (0, 1, 2) or (run.returncode and not run.stdout):
-        raise SystemExit(f"tsc failed ({run.returncode}): {run.stderr[-400:]}")
+    if run.returncode not in (0, 1, 2) or run.stderr.strip():
+        return None
     errors = {}
     for m in re.finditer(r"^(.+?)\((\d+),\d+\): error (TS\d+)", run.stdout, re.M):
         errors.setdefault(Path(m[1]).resolve(), Counter())[(int(m[2]), m[3])] += 1
     return errors
 
 
+def tsc_errors(tsc, pairs, jobs, batch=50):
+    """Diagnostics for every (base, emitted) pair, and the pairs tsc crashed
+    on even alone. A crashing batch is retried one pair at a time."""
+
+    def check(chunk):
+        errs = run_tsc(tsc, [f for pair in chunk for f in pair])
+        if errs is not None or len(chunk) == 1:
+            return errs, [] if errs is not None else chunk
+        merged, crashed = {}, []
+        for pair in chunk:
+            e, c = check([pair])
+            merged.update(e or {})
+            crashed += c
+        return merged, crashed
+
+    errors, crashed = {}, []
+    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+        chunks = [pairs[i : i + batch] for i in range(0, len(pairs), batch)]
+        for errs, bad in pool.map(check, chunks):
+            errors.update(errs or {})
+            crashed += bad
+    return errors, crashed
+
+
 def measure(args):
+    with tempfile.TemporaryDirectory(prefix="emit-types-accuracy-") as tmp:
+        return measure_in(args, Path(tmp))
+
+
+def measure_in(args, tmp):
     files = list(sources(args.paths, {".ts", ".js", ".mjs"}))
     stripped = strip_all([f for f in files if f.suffix == ".ts"])
-    tmp = Path(tempfile.mkdtemp(prefix="emit-types-accuracy-"))
     jobs = []
     for n, f in enumerate(files):
         js = stripped.get(str(f)) if f.suffix == ".ts" else f.read_text()
@@ -221,8 +260,12 @@ def measure(args):
                 (work / "emitted.ts").write_text(emitted + "\nexport {};\n")
                 checked.append((src, work))
     if args.tsc and checked:
-        errs = tsc_errors(args.tsc, [w / n for _, w in checked for n in ("base.ts", "emitted.ts")])
-        print(f"tsc: {len(checked)} file pairs, {sum(sum(c.values()) for c in errs.values())} diagnostics")
+        pairs = [(w / "base.ts", w / "emitted.ts") for _, w in checked]
+        errs, crashed = tsc_errors(args.tsc, pairs, args.jobs)
+        crashed = {base.parent for base, _ in crashed}
+        diagnostics = sum(sum(c.values()) for c in errs.values())
+        print(f"tsc: {len(checked) - len(crashed)} file pairs checked, {len(crashed)} crashed tsc, {diagnostics} diagnostics")
+        checked = [(src, w) for src, w in checked if w not in crashed]
         for src, work in checked:
             new = errs.get((work / "emitted.ts").resolve(), Counter()) - errs.get((work / "base.ts").resolve(), Counter())
             for (line, code), count in new.items():

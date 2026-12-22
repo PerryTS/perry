@@ -27,7 +27,7 @@ pub struct AnnotatedModule {
 fn ts_type(e: &Entry) -> Option<Cow<'_, str>> {
     match (e.analysis, e.rep.as_str()) {
         (Analysis::CanonicalSlot, "I32" | "U32" | "I64") => Some("number".into()),
-        (Analysis::CanonicalSlot, "Str") => Some("string".into()),
+        (Analysis::CanonicalSlot, "Str") => e.ts.as_deref().map(Cow::Borrowed),
         // Proves only that every observation coerces with ToInt32: the binding
         // may hold `undefined`. Mapping it to `None` also vetoes the canonical
         // I32 selection the same fact licenses for that binding.
@@ -473,7 +473,10 @@ mod tests {
         let src = "function f() { let n = 0; const s = 'a'; let xs = [1, 2]; }";
         let entries = [
             selected("n", 1, Analysis::CanonicalSlot, "I32", src),
-            selected("s", 2, Analysis::CanonicalSlot, "Str", src),
+            Entry {
+                ts: Some("string".into()),
+                ..selected("s", 2, Analysis::CanonicalSlot, "Str", src)
+            },
             selected("xs", 3, Analysis::PtrNumArray, "Ptr<NumArray>", src),
         ];
         assert_eq!(
@@ -671,6 +674,47 @@ mod tests {
             let src = format!("function f() {{\n  const b = {{{blank}}};\n}}");
             assert_eq!(annotate(&src, &[shape(&src, "b", "{ k: number; }")]), None);
         }
+    }
+
+    /// `source` compiled with the report on, as `--emit-types` writes it.
+    fn emitted(source: &'static str) -> String {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || {
+                let session = crate::opt_report::test_support::Session::start();
+                let mut cache = perry_diagnostics::SourceCache::new();
+                let parsed =
+                    perry_parser::parse_typescript_with_cache(source, "m.js", &mut cache).unwrap();
+                let m = perry_hir::lower_module(&parsed.module, "m.js", "m.js").unwrap();
+                let opts = crate::CompileOptions {
+                    emit_ir_only: true,
+                    module_source: Some(source.to_string()),
+                    ..Default::default()
+                };
+                crate::compile_module(&m, opts).unwrap();
+                let modules = annotate_sources(&session.entries());
+                modules
+                    .into_iter()
+                    .next()
+                    .map_or(source.to_string(), |m| m.source)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_string_typed_value_that_may_hold_anything_is_not_annotated() {
+        let out = emitted(
+            "function f(o, n) {\n  const a = o.toString();\n  let t = \"x\";\n  \
+             t = o.toString();\n  let u = \"y\";\n  u = u + n;\n  return a + t + u;\n}\n\
+             console.log(f({ toString() { return 61; } }, 1));\n",
+        );
+        assert!(out.contains("let u: string"), "{out}");
+        assert!(
+            !out.contains("a: string") && !out.contains("t: string"),
+            "{out}"
+        );
     }
 
     #[test]
