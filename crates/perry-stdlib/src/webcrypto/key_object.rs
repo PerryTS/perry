@@ -200,11 +200,11 @@ pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64, options: 
         },
         (2, 1) => parse_p256_verifying_key_pem(&key_string)
             .and_then(|key| ec_p256_public_jwk_object(&key.into())),
-        (3, _) => parse_ed25519_public_surrogate(&key_string).map(|public| {
+        (3, _) => parse_ed25519_public_surrogate(&key_string).and_then(|public| {
             let secret = parse_ed25519_private_surrogate(&key_string).map(|key| key.to_bytes());
             okp_jwk_object("Ed25519", &public.to_bytes(), secret.as_ref())
         }),
-        (4, _) => parse_x25519_public_surrogate(&key_string).map(|public| {
+        (4, _) => parse_x25519_public_surrogate(&key_string).and_then(|public| {
             let secret = parse_x25519_private_surrogate(&key_string);
             okp_jwk_object("X25519", &public, secret.as_ref())
         }),
@@ -223,18 +223,16 @@ unsafe fn okp_jwk_object(
     crv: &str,
     public: &[u8; 32],
     secret: Option<&[u8; 32]>,
-) -> *mut perry_runtime::ObjectHeader {
+) -> Option<*mut perry_runtime::ObjectHeader> {
     use perry_base64::Engine;
     let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 4));
-    set_object_string_field(obj.get_raw_mut_ptr(), b"kty", "OKP");
-    set_object_string_field(obj.get_raw_mut_ptr(), b"crv", crv);
-    set_object_string_field(obj.get_raw_mut_ptr(), b"x", &b64u(public));
-    if let Some(secret) = secret {
-        set_object_string_field(obj.get_raw_mut_ptr(), b"d", &b64u(secret));
+    let x = b64u(public);
+    let d = secret.map(|secret| b64u(secret));
+    let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "OKP"), (b"crv", crv), (b"x", &x)];
+    if let Some(d) = &d {
+        fields.push((b"d", d));
     }
-    obj.get_raw_mut_ptr()
+    string_fields_object(&fields)
 }
 
 /// node's `export({ format: "pem" })` of an asymmetric KeyObject: the PEM it
@@ -425,5 +423,26 @@ mod zeroize_tests {
     #[test]
     fn key_material_is_cleared_on_drop() {
         let _: unsafe fn(&str, KeyKind, u8) -> Zeroizing<Vec<u8>> = key_material;
+    }
+}
+
+#[cfg(test)]
+mod rooting_tests {
+    use super::*;
+    use crate::crypto::util::jwk_rooting_tests::members_survive_moving_collections;
+
+    #[test]
+    fn okp_jwk_members_survive_a_moving_collection() {
+        use perry_base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let expected = vec![
+            (&b"kty"[..], "OKP".to_string()),
+            (b"crv", "X25519".into()),
+            (b"x", URL_SAFE_NO_PAD.encode([1u8; 32])),
+            (b"d", URL_SAFE_NO_PAD.encode([2u8; 32])),
+        ];
+        members_survive_moving_collections(
+            || unsafe { okp_jwk_object("X25519", &[1; 32], Some(&[2; 32])) },
+            expected,
+        );
     }
 }

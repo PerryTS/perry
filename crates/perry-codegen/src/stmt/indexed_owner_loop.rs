@@ -24,6 +24,9 @@ const STRING_KIND: u8 = 12;
 #[path = "indexed_owner_sarray.rs"]
 mod sarray;
 const SARRAY_KIND: u8 = 13;
+#[path = "indexed_owner_data_view.rs"]
+mod data_view;
+const DATA_VIEW_KIND: u8 = 14;
 #[path = "indexed_owner_lane.rs"]
 mod lane;
 use lane::Lane;
@@ -57,6 +60,7 @@ struct Plan {
     arrays: BTreeMap<u32, u8>,
     strings: BTreeSet<u32>,
     sarrays: BTreeSet<u32>,
+    data_views: BTreeSet<u32>,
     aliases: BTreeMap<u32, u32>,
     defs: BTreeMap<u32, Expr>,
     inputs: BTreeSet<u32>,
@@ -68,7 +72,8 @@ struct Plan {
     nested: BTreeMap<u32, i64>,
     carried: BTreeSet<u32>,
     depth: u32,
-    indices: Vec<(u32, Expr)>,
+    /// Receiver, index, and the bytes or elements the access reaches past it.
+    indices: Vec<(u32, Expr, u32)>,
     locals: BTreeSet<u32>,
     body_bindings: BTreeSet<u32>,
     /// `var` bindings the body declares: the loop leaves their last value
@@ -130,7 +135,11 @@ impl Plan {
         if self.arrays.get(&root).is_some_and(|k| *k != kind) {
             return None;
         }
-        if matches!(kind, 9 | 10) || self.strings.contains(&root) || self.sarrays.contains(&root) {
+        if matches!(kind, 9 | 10)
+            || self.strings.contains(&root)
+            || self.sarrays.contains(&root)
+            || self.data_views.contains(&root)
+        {
             return None;
         }
         self.arrays.insert(root, kind);
@@ -212,25 +221,34 @@ impl Plan {
             if !self.numeric(ctx, index) {
                 return false;
             }
-            self.indices.push((root, index.clone()));
+            self.indices.push((root, index.clone(), 0));
             return true;
         }
         if let Some((root, index)) = self.sarray_read(ctx, e) {
             if !self.numeric(ctx, index) {
                 return false;
             }
-            self.indices.push((root, index.clone()));
+            self.indices.push((root, index.clone(), 0));
             return true;
         }
         if let Some((root, index)) = self.read(ctx, e) {
             if !self.numeric(ctx, index) {
                 return false;
             }
-            self.indices.push((root, index.clone()));
+            self.indices.push((root, index.clone(), 0));
+            return true;
+        }
+        if let Some(a) = self.view_access(ctx, e, false) {
+            if !self.numeric(ctx, a.offset) {
+                return false;
+            }
+            self.indices
+                .push((a.receiver, a.offset.clone(), a.width - 1));
             return true;
         }
         match e {
             Expr::MathSqrt(v) => self.numeric(ctx, v),
+            Expr::MathImul(l, r) if imul_enabled() => self.numeric(ctx, l) && self.numeric(ctx, r),
             // R-REGION-SHAPE: the intrinsic arm only. A namespace pair the
             // facts did not resolve (`NamespacePatched(..) ? call : MathMin`)
             // is a Conditional whose condition is not numeric: rejected.
@@ -383,11 +401,22 @@ impl Plan {
                 }
                 self.stores.insert(root);
                 self.plain_lanes.insert(root);
-                self.indices.push((root, *index.clone()));
+                self.indices.push((root, *index.clone(), 0));
                 true
             }
             Expr::Sequence(_) => false,
-            _ => self.numeric(ctx, e),
+            _ => {
+                let Some(a) = self.view_access(ctx, e, true) else {
+                    return self.numeric(ctx, e);
+                };
+                if !self.numeric(ctx, a.offset) || !a.value.is_some_and(|v| self.numeric(ctx, v)) {
+                    return false;
+                }
+                self.stores.insert(a.receiver);
+                self.indices
+                    .push((a.receiver, a.offset.clone(), a.width - 1));
+                true
+            }
         }
     }
 
@@ -796,6 +825,25 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
     Some((r.min, r.max))
 }
 
+/// The loop's start as a compile-time integer in 0..=INT32_MAX. A `-0` has
+/// none: the region counts in integers, which have no -0.
+fn static_start(ctx: &FnCtx<'_>, p: &Plan, e: &Expr) -> Option<i64> {
+    let literal = match e {
+        Expr::Number(n) => Some(n),
+        Expr::LocalGet(id) => ctx
+            .compile_time_constants
+            .get(id)
+            .or_else(|| ctx.const_number_locals.get(id)),
+        _ => None,
+    };
+    if literal.is_some_and(|n| *n == 0.0 && n.is_sign_negative()) {
+        return None;
+    }
+    static_interval(ctx, p, e, 0)
+        .filter(|(a, b)| a == b && *a >= 0 && *b <= i32::MAX as i64)
+        .map(|(n, _)| n)
+}
+
 /// A facts-verification build (`verify_facts`): the input the facts prove a
 /// Number is one, or the witness reports the site.
 pub(crate) fn verify_number_input(ctx: &mut FnCtx<'_>, number: &str, value: &str, id: u32) {
@@ -1014,7 +1062,7 @@ fn address(ctx: &mut FnCtx<'_>, storage: &Storage, idx: &str) -> String {
 /// `ptr` moved by `idx` elements of `storage`.
 fn advance(ctx: &mut FnCtx<'_>, storage: &Storage, ptr: &str, idx: &str) -> String {
     let shift = match storage.kind {
-        0 | 1 | 8 | STRING_KIND => 0,
+        0 | 1 | 8 | STRING_KIND | DATA_VIEW_KIND => 0,
         2 | 3 | 11 => 1,
         4..=6 => 2,
         _ => 3,
@@ -1146,7 +1194,17 @@ fn numeric(
             )),
         };
     }
+    if let Some(a) = p.view_read(e) {
+        let s = &storage[&a.receiver];
+        let ptr = element_address(ctx, p, s, a.offset, values, storage);
+        return data_view::load(ctx, &a, &ptr, s);
+    }
     match e {
+        Expr::MathImul(l, r) => {
+            let l = numeric(ctx, p, l, values, storage).i32(ctx);
+            let r = numeric(ctx, p, r, values, storage).i32(ctx);
+            Number::I(ctx.block().mul(I32, &l, &r))
+        }
         Expr::MathSqrt(v) => {
             let v = numeric(ctx, p, v, values, storage).f64(ctx);
             Number::F(ctx.block().call(DOUBLE, "llvm.sqrt.f64", &[(DOUBLE, &v)]))
@@ -1423,7 +1481,16 @@ fn expression(
             }
             v
         }
-        _ => numeric(ctx, p, e, values, storage),
+        _ => {
+            let Some((a, value)) = p.view_write(e) else {
+                return numeric(ctx, p, e, values, storage);
+            };
+            let s = &storage[&a.receiver];
+            let ptr = element_address(ctx, p, s, a.offset, values, storage);
+            let v = numeric(ctx, p, value, values, storage);
+            data_view::store(ctx, &a, &v, &ptr, s);
+            v
+        }
     }
 }
 
@@ -1597,6 +1664,12 @@ fn admit_inputs(ctx: &mut FnCtx<'_>, p: &Plan, slow: &str) -> BTreeMap<u32, Numb
     values
 }
 
+/// `PERRY_REGION_IMUL=0` admits no `Math.imul` to a region.
+fn imul_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| switch_on("PERRY_REGION_IMUL"))
+}
+
 /// R-REGION-ASSIGN: true when every entry check `lower` would emit folds at
 /// compile time, so the region has no reachable original copy: the number
 /// inputs, owner kinds, separation, metadata, start, extent and index windows
@@ -1610,10 +1683,11 @@ fn proof_only(
     bound_expr: &Expr,
     inclusive: bool,
     start_expr: &Expr,
-    indices: &[(u32, Expr)],
+    indices: &[(u32, Expr, u32)],
 ) -> bool {
     use crate::expr::SlotRep;
-    if ctx.wpfacts_off || !p.strings.is_empty() || !p.sarrays.is_empty() {
+    if ctx.wpfacts_off || !p.strings.is_empty() || !p.sarrays.is_empty() || !p.data_views.is_empty()
+    {
         return false;
     }
     let inputs_proven = p.inputs.iter().all(|id| {
@@ -1654,9 +1728,8 @@ fn proof_only(
     let Some(n) = extent else {
         return false;
     };
-    let start_static = static_interval(ctx, p, start_expr, 0)
-        .is_some_and(|(a, b)| a == b && a >= 0 && b <= i32::MAX as i64);
-    let windows_static = indices.iter().all(|(id, index)| {
+    let start_static = static_start(ctx, p, start_expr).is_some();
+    let windows_static = indices.iter().all(|(id, index, _)| {
         static_interval(ctx, p, index, n)
             .is_some_and(|(lo, hi)| lo >= 0 && fact(*id).is_some_and(|o| hi < i64::from(o.min_len)))
     });
@@ -1762,15 +1835,18 @@ pub(super) fn lower(
     if !p.body(ctx, body) || p.indices.is_empty() {
         return Ok(false);
     }
-    // A loop counting down, or without an init, starts at the value the
-    // counter holds.
+    // A loop counting down, without an init, or resumed mid-loop, starts at
+    // the value the counter holds. (An assign-init loop that writes anything
+    // is not split: `nopoll_clone::admit`.)
     let from_counter = Expr::LocalGet(counter);
     let headless = start_expr.is_none();
     let start_expr = start_expr.filter(|_| !down).unwrap_or(&from_counter);
-    let from_slot = down || headless;
-    if !from_slot && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
+    if !(down || headless) && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
         return Ok(false);
     }
+    let resumed = !assigned && super::loops::resumes_mid_loop(ctx, init);
+    let start_expr = if resumed { &from_counter } else { start_expr };
+    let from_slot = down || headless || resumed;
     let length_receiver = match bound_expr {
         // `i <= a.length` reaches one past the last element: no region.
         _ if inclusive || down => None,
@@ -1799,9 +1875,9 @@ pub(super) fn lower(
     let indices: Vec<_> = p
         .indices
         .iter()
-        .map(|(root, e)| (*root, p.expand(e)))
+        .map(|(root, e, reach)| (*root, p.expand(e), *reach))
         .collect();
-    if indices.iter().any(|(_, e)| p.window(e).is_none()) {
+    if indices.iter().any(|(_, e, _)| p.window(e).is_none()) {
         return Ok(false);
     }
     // R-REGION-SHAPE: any invariant numeric start. The preheader admits it
@@ -1818,6 +1894,7 @@ pub(super) fn lower(
     if p.strings
         .iter()
         .chain(p.sarrays.iter())
+        .chain(p.data_views.iter())
         .any(|id| p.inputs.contains(id) || p.writes.contains(id))
     {
         return Ok(false);
@@ -1876,6 +1953,9 @@ pub(super) fn lower(
     }
     for id in &p.sarrays {
         storage.insert(*id, sarray::admit(ctx, *id, &slow_l));
+    }
+    for id in &p.data_views {
+        storage.insert(*id, data_view::admit(ctx, *id, &slow_l));
     }
     // Read-only regions require no alias separation. For writes, allocation
     // identities can prove separation before falling back to live spans.
@@ -1938,12 +2018,6 @@ pub(super) fn lower(
     }
     if from_slot {
         let start = boxed_binding(ctx, counter);
-        if headless {
-            // The region counts in integers, which have no -0.
-            let bits = ctx.block().bitcast_double_to_i64(&start);
-            let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
-            branch_guard(ctx, &whole, &slow_l);
-        }
         values.insert(counter, Number::F(start));
     }
     let bound = if let Some(id) = length_receiver {
@@ -1983,12 +2057,13 @@ pub(super) fn lower(
         }
     };
     let start = invariant_value(ctx, start_expr, &values);
-    let start_int = if let Some((a, b)) = static_interval(ctx, &p, start_expr, 0)
-        .filter(|(a, b)| a == b && *a >= 0 && *b <= i32::MAX as i64)
-    {
-        let _ = b;
-        a.to_string()
+    let start_int = if let Some(n) = static_start(ctx, &p, start_expr) {
+        n.to_string()
     } else {
+        // The region counts in integers, which have no -0.
+        let bits = ctx.block().bitcast_double_to_i64(&start);
+        let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
+        branch_guard(ctx, &whole, &slow_l);
         match start_expr {
             Expr::LocalGet(id) => extent_of(ctx, *id, &start, &slow_l),
             _ => integer_extent(ctx, &start, &slow_l),
@@ -2020,7 +2095,7 @@ pub(super) fn lower(
         slow: &slow_l,
     };
     let mut static_windows = 0;
-    for (id, index) in &indices {
+    for (id, index, reach) in &indices {
         let proved = static_bound
             .filter(|_| !down)
             .and_then(|n| static_interval(ctx, &p, index, n))
@@ -2033,7 +2108,7 @@ pub(super) fn lower(
             static_windows += 1;
             continue;
         }
-        windows.guard(ctx, &p, index, &storage[id].len);
+        windows.guard(ctx, &p, index, *reach, &storage[id].len);
     }
     let fast_idx = ctx.new_block("indexed.owner.fast");
     let fast_l = ctx.block_label(fast_idx);
@@ -2122,7 +2197,7 @@ pub(super) fn lower(
         .any(|i| ctx.func.blocks()[i].branches_to(&slow_l));
     debug_assert!(!(assigned && entry_checked), "proof_only mispredicted");
     let mut native_indices = BTreeSet::new();
-    for (_, e) in &p.indices {
+    for (_, e, _) in &p.indices {
         index_locals(e, &mut native_indices);
     }
     // R-SAB-VIEW: when a receiver with a non-`Atomics` access may turn out to
@@ -2259,8 +2334,8 @@ pub(super) fn lower(
             false,
             vec![
                 format!(
-                    "owners={:?};ascii_strings={:?};string_arrays={:?}",
-                    p.arrays, p.strings, p.sarrays
+                    "owners={:?};ascii_strings={:?};string_arrays={:?};data_views={:?}",
+                    p.arrays, p.strings, p.sarrays, p.data_views
                 ),
                 format!("index_windows={}", indices.len()),
                 format!(
@@ -2304,6 +2379,9 @@ pub(super) fn lower(
 #[cfg(test)]
 #[path = "indexed_owner_column_tests.rs"]
 mod column_tests;
+#[cfg(test)]
+#[path = "indexed_owner_data_view_tests.rs"]
+mod data_view_tests;
 #[cfg(test)]
 #[path = "indexed_owner_loop_tests.rs"]
 mod tests;

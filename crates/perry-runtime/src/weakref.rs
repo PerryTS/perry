@@ -1061,7 +1061,8 @@ enum HolderDisposition {
     /// Live holder at its current address: process its weak slots.
     Process(usize),
     /// Cannot be proven dead in a minor (an unmarked OLD/longlived holder — a
-    /// minor doesn't mark old-gen): leave it registered for a full GC.
+    /// minor doesn't mark old-gen): clear its targets that died, queue no job,
+    /// and leave it registered for a full GC.
     Keep,
     /// Provably dead (unmarked nursery holder) or unclassifiable (stale /
     /// recycled address): remove it from the registry.
@@ -1078,9 +1079,9 @@ enum HolderDisposition {
 ///   copy or the object carries MARKED and had its weak slots repaired this
 ///   cycle → `Process`;
 /// * a holder that died in this minor → `Drop`;
-/// * an unmarked OLD/longlived holder is live-but-unmarked and its weak slots
-///   were neither repaired nor remembered, so it can be neither proven dead nor
-///   safely processed here → `Keep` (a full GC handles it).
+/// * an unmarked OLD/longlived holder can be neither proven dead nor live
+///   here → `Keep`: the minor clears its targets that died in this minor, and
+///   a full GC queues its jobs.
 unsafe fn resolve_weak_holder_copied(
     ptrs: &crate::gc::CopyingPointerSet,
     addr: usize,
@@ -1170,10 +1171,14 @@ pub(crate) fn process_weak_targets_from_registry(
                     holders.borrow_mut().remove(&addr);
                 });
             }
-            // Live old holder: keep tracking it, but do not process it this
-            // minor (a full GC will). Not dropping keeps a promoted holder from
-            // being forgotten by the registry.
-            HolderDisposition::Keep => {}
+            // Old holder: a minor never marks or frees it, so it may be dead,
+            // and only a full cycle may queue its jobs. Its young targets that
+            // died here must still be cleared now: after the flip their slots
+            // would name reused from-space, which the full can take for live.
+            // A cleared cell stays `Collected` until a full queues it.
+            HolderDisposition::Keep => unsafe {
+                dispatch_weak_holder(addr as *mut ObjectHeader, &liveness, false);
+            },
             HolderDisposition::Process(current) => {
                 if current != addr {
                     WEAK_HOLDERS.with(|holders| {

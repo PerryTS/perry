@@ -1,0 +1,85 @@
+//! The class `v8.Serializer` / `v8.Deserializer` keep object identity across
+//! JS calls, so across collections.
+
+use super::*;
+use crate::child_process::{
+    v8_class_deserializer_new, v8_class_deserializer_read_value, v8_class_serializer_new,
+    v8_class_serializer_release, v8_class_serializer_write_value,
+};
+use crate::value::js_nanbox_pointer;
+
+const EMPTY_OBJECT: [u8; 3] = [b'o', b'{', 0];
+
+/// The bytes `ser` appends for `value`.
+fn written(ser: usize, value: f64) -> Vec<u8> {
+    let before = v8_class_serializer_release(ser).len();
+    v8_class_serializer_write_value(ser, value);
+    v8_class_serializer_release(ser).split_off(before)
+}
+
+#[test]
+fn a_serializer_knows_a_moved_object_and_not_a_new_one_at_a_dead_address() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let ser = v8_class_serializer_new();
+    let original = crate::object::js_object_alloc(0, 0);
+    let live = scope.root_raw_mut_ptr(original);
+    let dead = crate::object::js_object_alloc(0, 0);
+    assert_eq!(
+        written(ser, js_nanbox_pointer(original as i64)),
+        EMPTY_OBJECT
+    );
+    assert_eq!(written(ser, js_nanbox_pointer(dead as i64)), EMPTY_OBJECT);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let moved = live.get_raw_mut_ptr::<crate::object::ObjectHeader>();
+    assert_ne!(moved, original, "fixture must actually move");
+    assert_eq!(written(ser, js_nanbox_pointer(moved as i64)), [b'^', 0]);
+
+    let reused = (0..100_000)
+        .map(|_| crate::object::js_object_alloc(0, 0))
+        .find(|&obj| obj == dead)
+        .expect("fixture must reuse the dead object's address");
+    let reused = js_nanbox_pointer(reused as i64);
+    assert_eq!(written(ser, reused), EMPTY_OBJECT);
+    // Ids 0 and 1 are taken on the wire, the dead object's too.
+    assert_eq!(written(ser, reused), [b'^', 2]);
+}
+
+#[test]
+fn a_serializer_knows_an_array_that_grew_before_a_full_collection() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let ser = v8_class_serializer_new();
+    let original = crate::array::js_array_alloc(1);
+    v8_class_serializer_write_value(ser, js_nanbox_pointer(original as i64));
+    let mut grown = original;
+    while grown == original {
+        grown = crate::array::js_array_push_f64(grown, 1.0);
+    }
+    let grown = scope.root_raw_mut_ptr(grown);
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    let grown = grown.get_raw_mut_ptr::<crate::array::ArrayHeader>();
+    assert_eq!(written(ser, js_nanbox_pointer(grown as i64)), [b'^', 0]);
+}
+
+#[test]
+fn a_deserializer_refers_back_to_a_value_only_it_holds() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    // `[7]`, then a reference to it.
+    let de = v8_class_deserializer_new(vec![b'A', 1, b'I', 14, b'$', 0, 1, b'^', 0]);
+    let first = v8_class_deserializer_read_value(de).expect("the array");
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let second = v8_class_deserializer_read_value(de).expect("the reference");
+    assert_ne!(second.to_bits(), first.to_bits(), "fixture must move it");
+    let array = (second.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader;
+    assert_eq!(crate::array::js_array_get_f64(array, 0), 7.0);
+}

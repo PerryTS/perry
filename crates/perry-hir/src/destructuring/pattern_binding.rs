@@ -410,6 +410,8 @@ pub(crate) fn lower_array_pattern_binding(
         result.extend(source.release(&[iter_id, next_id]));
         return Ok(());
     }
+    let (finally, forof_completion) =
+        close_on_generator_return(ctx, arr_pat, &source, iter_id, done_id, &mut body);
     let (exc_id, exc_name) = fresh_destruct_local(ctx, Type::Any);
     result.push(Stmt::Try {
         byte_offset: arr_pat.span.lo.0,
@@ -429,13 +431,69 @@ pub(crate) fn lower_array_pattern_binding(
                 Stmt::Throw(Expr::LocalGet(exc_id)),
             ],
         }),
-        finally: None,
-        forof_completion: None,
+        finally,
+        forof_completion,
     });
     result.push(close_stmt);
     result.extend(source.release(&[iter_id, next_id]));
 
     Ok(())
+}
+
+/// The `finally` (and its completion local) that closes the iterator when a
+/// generator's `return()` ends the pattern at a `yield` it holds: neither the
+/// `catch` nor the statements after the `try` run then. The generator
+/// transform sets the local to 1 for that completion only. `done` is set
+/// first, so an error thrown by the close does not close again.
+pub(super) fn close_on_generator_return(
+    ctx: &mut LoweringContext,
+    arr_pat: &ast::ArrayPat,
+    source: &super::array_fast::ArraySource,
+    iter_id: LocalId,
+    done_id: LocalId,
+    body: &mut Vec<Stmt>,
+) -> (Option<Vec<Stmt>>, Option<LocalId>) {
+    if !crate::lower::expr_assign::yields(arr_pat) {
+        return (None, None);
+    }
+    let byte_offset = arr_pat.span.lo.0;
+    let (completion_id, completion_name) = fresh_destruct_local(ctx, Type::Number);
+    body.insert(
+        0,
+        Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id: completion_id,
+            name: completion_name,
+            ty: Type::Number,
+            mutable: true,
+            init: Some(Expr::Number(0.0)),
+        },
+    );
+    let is = |id, value| Expr::Compare {
+        byte_offset,
+        op: CompareOp::Eq,
+        left: Box::new(Expr::LocalGet(id)),
+        right: Box::new(value),
+    };
+    let finally = vec![Stmt::If {
+        condition: Expr::Logical {
+            byte_offset,
+            op: LogicalOp::And,
+            left: Box::new(is(completion_id, Expr::Number(1.0))),
+            right: Box::new(is(done_id, Expr::Bool(false))),
+        },
+        then_branch: vec![
+            Stmt::Expr(Expr::LocalSet(done_id, Box::new(Expr::Bool(true)))),
+            source.close(Stmt::Expr(runtime_iterator_call(
+                "iteratorCloseIfNotDone",
+                vec![Expr::LocalGet(iter_id), Expr::Bool(false)],
+                byte_offset,
+            ))),
+        ],
+        else_branch: None,
+    }];
+    (Some(finally), Some(completion_id))
 }
 
 /// Whether evaluating an array binding pattern's element bindings can complete

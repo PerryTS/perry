@@ -14,7 +14,7 @@ use crate::types::{DOUBLE, I32, I64};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lane {
     F64,
-    /// Every write is an int32 (`& | ^ << >>`).
+    /// Every write is an int32 (`& | ^ << >>`, `Math.imul`).
     I32,
     /// R-U32-LANE: every write is a uint32 (`>>>`): its bits, read unsigned.
     U32,
@@ -43,7 +43,8 @@ impl Lane {
                     | BinaryOp::Shl
                     | BinaryOp::Shr,
                 ..
-            } => Lane::I32,
+            }
+            | Expr::MathImul(..) => Lane::I32,
             Expr::Binary {
                 op: BinaryOp::UShr, ..
             } if crate::expr::exact_local::enabled() => Lane::U32,

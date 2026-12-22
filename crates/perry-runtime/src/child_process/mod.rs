@@ -37,7 +37,7 @@ pub use validate::{
 // #3137: reuse the codec for the public `node:v8` serialize/deserialize API.
 // #3680: class-based `v8.Serializer` / `v8.Deserializer` builders.
 pub(crate) use v8_serde::{
-    v8_class_deserializer_new, v8_class_deserializer_read_double,
+    prune_dead_v8_serializer_refs, v8_class_deserializer_new, v8_class_deserializer_read_double,
     v8_class_deserializer_read_header, v8_class_deserializer_read_offset,
     v8_class_deserializer_read_raw_bytes, v8_class_deserializer_read_uint32,
     v8_class_deserializer_read_uint64, v8_class_deserializer_read_value,

@@ -546,9 +546,18 @@ fn prepend_imports_preserving_shebang(source: &str, imports: &[String]) -> Strin
     prefix
 }
 
+const ID: &str = r"[A-Za-z_$][A-Za-z0-9_$]*";
+const DOT: &str = r"\s*\??\.\s*";
+/// An optional type annotation of a binding.
+const ANNOTATION: &str = r"(?:\s*:\s*[^=;\n]+)?";
+/// What may follow an initializer that is the whole value of its binding: a
+/// type assertion, then the end of the statement or a comment.
+const INITIALIZER_END: &str = r"!?(?:[^\S\n]+as[^\S\n][^;\n]*)?[^\S\n]*(?:;|$|//|/\*)";
+
 /// Every name a `createRequire` from `"module"` is reachable under: ESM named,
-/// default and namespace imports, CommonJS destructuring and bindings of
-/// `require("module")`, and the inline `require("module").createRequire`.
+/// default and namespace imports, and destructuring, bindings and inline uses
+/// of an expression that evaluates to the module: `require("module")` or
+/// `process.getBuiltinModule("module")`.
 /// A literal require through any of them is the same module-relative require
 /// (one specifier, one resolution), so each one must be recognised.
 fn collect_create_require_aliases(source: &str) -> HashSet<String> {
@@ -558,7 +567,6 @@ fn collect_create_require_aliases(source: &str) -> HashSet<String> {
         return HashSet::new();
     }
     const MODULE: &str = r#"['"](?:node:)?module['"]"#;
-    const ID: &str = r"[A-Za-z_$][A-Za-z0-9_$]*";
     static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
     let import_re = IMPORT_RE.get_or_init(|| {
         Regex::new(&format!(
@@ -566,47 +574,25 @@ fn collect_create_require_aliases(source: &str) -> HashSet<String> {
         ))
         .expect("module import regex")
     });
-    static DESTRUCTURE_RE: OnceLock<Regex> = OnceLock::new();
-    let destructure_re = DESTRUCTURE_RE.get_or_init(|| {
-        Regex::new(&format!(
-            r"(?m)^[^\S\n]*(?:const|let|var)\s*\{{(?P<specs>[^}}]*)\}}\s*=\s*require\s*\(\s*{MODULE}\s*\)"
-        ))
-        .expect("module destructuring regex")
-    });
-    static BINDING_RE: OnceLock<Regex> = OnceLock::new();
-    let binding_re = BINDING_RE.get_or_init(|| {
-        Regex::new(&format!(
-            r"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<ns>{ID})\s*=\s*require\s*\(\s*{MODULE}\s*\)\s*;?\s*$"
-        ))
-        .expect("module binding regex")
-    });
-    static INLINE_RE: OnceLock<Regex> = OnceLock::new();
-    let inline_re = INLINE_RE.get_or_init(|| {
-        Regex::new(&format!(
-            r"require\s*\(\s*{MODULE}\s*\)\s*\.\s*createRequire"
-        ))
-        .expect("inline module createRequire regex")
-    });
+    let mut loaders = builtin_module_loaders(source);
+    loaders.push("require".to_string());
+    // No boundary before the loader: every use of an alias checks its own.
+    let module_expr = format!(
+        r"(?:{})\s*(?:\?\.\s*)?\(\s*{MODULE}\s*\)",
+        loaders.join("|")
+    );
+    let destructure_re = Regex::new(&format!(
+        r"(?m)^[^\S\n]*(?:const|let|var)\s*\{{(?P<specs>[^}}]*)\}}{ANNOTATION}\s*=\s*{module_expr}"
+    ))
+    .expect("module destructuring regex");
+    let binding_re = Regex::new(&format!(
+        r"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<ns>{ID}){ANNOTATION}\s*=\s*{module_expr}{INITIALIZER_END}"
+    ))
+    .expect("module binding regex");
+    let inline_re = Regex::new(&format!(r"{module_expr}!?{DOT}createRequire"))
+        .expect("inline module createRequire regex");
 
     let mut aliases = HashSet::new();
-    let add_specs = |specs: &str, separator: &str, aliases: &mut HashSet<String>| {
-        for part in specs.split(',') {
-            let part = part.trim();
-            if part == "createRequire" {
-                aliases.insert("createRequire".to_string());
-                continue;
-            }
-            if let Some(rest) = part
-                .strip_prefix("createRequire")
-                .and_then(|rest| rest.trim_start().strip_prefix(separator))
-            {
-                let alias = rest.trim();
-                if is_identifier(alias) {
-                    aliases.insert(alias.to_string());
-                }
-            }
-        }
-    };
     for cap in import_re.captures_iter(source) {
         // `import type { createRequire } from "module"` binds no value.
         if let Some(default) = cap.name("def").filter(|name| name.as_str() != "type") {
@@ -616,12 +602,12 @@ fn collect_create_require_aliases(source: &str) -> HashSet<String> {
             aliases.insert(format!("{}.createRequire", namespace.as_str()));
         }
         if let Some(specs) = cap.name("specs") {
-            add_specs(specs.as_str(), "as ", &mut aliases);
+            aliases.extend(names_bound_to("createRequire", specs.as_str(), "as "));
         }
     }
     for cap in destructure_re.captures_iter(source) {
         if let Some(specs) = cap.name("specs") {
-            add_specs(specs.as_str(), ":", &mut aliases);
+            aliases.extend(names_bound_to("createRequire", specs.as_str(), ":"));
         }
     }
     for cap in binding_re.captures_iter(source) {
@@ -633,6 +619,84 @@ fn collect_create_require_aliases(source: &str) -> HashSet<String> {
         aliases.insert(inline.as_str().to_string());
     }
     aliases
+}
+
+/// The local names a specifier list (`{ a, b as c }` or `{ a, b: c }`) binds
+/// the export `name` to.
+fn names_bound_to<'a>(
+    name: &'a str,
+    specs: &'a str,
+    separator: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    specs.split(',').filter_map(move |part| {
+        let rest = part.trim().strip_prefix(name)?;
+        let local = if rest.is_empty() {
+            name
+        } else {
+            rest.trim_start().strip_prefix(separator)?.trim()
+        };
+        is_identifier(local).then(|| local.to_string())
+    })
+}
+
+/// Regex sources for the callees that are Node's `process.getBuiltinModule`:
+/// the member of the global `process`, and the local names bound to it. A
+/// method of the same name on any other object is the program's own loader,
+/// whose calls must reach it at run time.
+fn builtin_module_loaders(source: &str) -> Vec<String> {
+    if !source.contains("getBuiltinModule") {
+        return Vec::new();
+    }
+    const PROCESS_MODULE: &str = r#"['"](?:node:)?process['"]"#;
+    const GLOBAL: &str = r"(?:globalThis|global|\(\s*(?:globalThis|global)\s+as\s[^()\n]*\))";
+    let global_process = format!(r"{GLOBAL}!?{DOT}process");
+    // A module that declares its own `process` reaches Node's only through
+    // the global object, unless the declaration is that same object.
+    let process_decl_re = Regex::new(&format!(
+        r"(?m)^[^\S\n]*(?:function|class|const|let|var)\s+process\b(?P<node>{ANNOTATION}\s*=\s*(?:{global_process}|require\s*\(\s*{PROCESS_MODULE}\s*\)){INITIALIZER_END})?"
+    ))
+    .expect("process declaration regex");
+    let shadowed = process_decl_re
+        .captures_iter(source)
+        .any(|cap| cap.name("node").is_none());
+    let process = if shadowed {
+        global_process
+    } else {
+        format!(r"(?:{global_process}|process|\(\s*process\s+as\s[^()\n]*\))")
+    };
+    let member = format!(r"{process}!?{DOT}getBuiltinModule");
+
+    let binding_re = Regex::new(&format!(
+        r"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<name>{ID}){ANNOTATION}\s*=\s*{member}{INITIALIZER_END}"
+    ))
+    .expect("getBuiltinModule binding regex");
+    let destructure_re = Regex::new(&format!(
+        r"(?m)^[^\S\n]*(?:const|let|var)\s*\{{(?P<specs>[^}}]*)\}}{ANNOTATION}\s*=\s*{process}{INITIALIZER_END}"
+    ))
+    .expect("process destructuring regex");
+    let import_re = Regex::new(&format!(
+        r"(?m)^[^\S\n]*import\s+(?:{ID}\s*,\s*)?\{{(?P<specs>[^}}]*)\}}\s*from\s*{PROCESS_MODULE}"
+    ))
+    .expect("process import regex");
+
+    let mut names: Vec<String> = binding_re
+        .captures_iter(source)
+        .filter_map(|cap| Some(cap.name("name")?.as_str().to_string()))
+        .collect();
+    for (re, separator) in [(&destructure_re, ":"), (&import_re, "as ")] {
+        for cap in re.captures_iter(source) {
+            if let Some(specs) = cap.name("specs") {
+                names.extend(names_bound_to(
+                    "getBuiltinModule",
+                    specs.as_str(),
+                    separator,
+                ));
+            }
+        }
+    }
+    let mut loaders = vec![member];
+    loaders.extend(names.iter().map(|name| perry_perex::tooling::escape(name)));
+    loaders
 }
 
 fn collect_create_require_aliases_from_decls(
@@ -1168,12 +1232,56 @@ const { answer } = NodeModule.createRequire(import.meta.url)("demo-js");
             "const { createRequire: make } = require(\"node:module\");\nmake(__filename)(\"plain-cjs\");\n",
             "const NodeModule = require(\"node:module\");\nconst req = NodeModule.createRequire(__filename);\nreq(\"plain-cjs\");\n",
             "const req = require(\"node:module\").createRequire(__filename);\nreq(\"plain-cjs\");\n",
+            "const getBuiltinModule = (globalThis as any).process?.getBuiltinModule;\nconst req = getBuiltinModule('module').createRequire(import.meta.url);\ntry { req(\"plain-cjs\"); } catch {}\n",
+            "const load = process.getBuiltinModule;\nload(\"node:module\").createRequire(import.meta.url)(\"plain-cjs\");\n",
+            "const req = process.getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const req = (globalThis as any).process.getBuiltinModule(\"module\").createRequire(__filename);\nreq(\"plain-cjs\");\n",
+            "const NodeModule = process.getBuiltinModule(\"node:module\");\nconst req = NodeModule.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const NodeModule = require(\"node:module\"); // module object\nconst req = NodeModule.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const load = process.getBuiltinModule; // builtin loader\nconst req = load(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const NodeModule = process.getBuiltinModule(\"module\"); /* module object */\nconst req = NodeModule.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const NodeModule = process.getBuiltinModule(\"module\") as typeof import(\"module\");\nconst req = NodeModule.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const $load = process.getBuiltinModule;\nconst req = $load(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const { createRequire } = process.getBuiltinModule(\"module\"); // destructured\nconst req = createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const { createRequire: make } = process.getBuiltinModule(\"module\");\nconst req = make(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const { getBuiltinModule: load } = process;\nconst req = load(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "import { getBuiltinModule } from \"node:process\";\nconst req = getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const process = globalThis.process;\nconst req = process.getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const req = globalThis.process?.getBuiltinModule?.(\"module\")?.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
         ];
         for source in forms {
             let got = transform_static_literal_requires(source, &HashSet::new(), dir.path());
             assert!(
                 got.contains("plain-cjs/lib/index.js"),
                 "the package must join the program for:\n{source}\ngot:\n{got}"
+            );
+        }
+    }
+
+    /// A `getBuiltinModule` that is not the one of Node's `process` is the
+    /// program's own loader: its calls are left to the runtime.
+    #[test]
+    fn a_custom_get_builtin_module_is_not_a_module_loader() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = dir.path().join("node_modules/plain-cjs");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("index.js"), "exports.answer = 42;\n").unwrap();
+        let forms = [
+            "const req = other.getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const load = other.getBuiltinModule;\nconst req = load(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const NodeModule = other.getBuiltinModule(\"module\");\nconst req = NodeModule.createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const { createRequire } = other.getBuiltinModule(\"module\");\nconst req = createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const req = other.process.getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const req = x$getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const load = process.getBuiltinModule;\nconst req = x$load(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const getBuiltinModule = () => custom;\nconst req = getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "const process = { getBuiltinModule: () => custom };\nconst req = process.getBuiltinModule(\"module\").createRequire(import.meta.url);\nreq(\"plain-cjs\");\n",
+            "other.process.getBuiltinModule(\"module\").createRequire(import.meta.url)(\"plain-cjs\");\n",
+        ];
+        for source in forms {
+            assert_eq!(
+                transform_static_literal_requires(source, &HashSet::new(), dir.path()),
+                source
             );
         }
     }

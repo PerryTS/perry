@@ -406,3 +406,113 @@ export function mix(u: Uint8Array, n: number, z: any): any {
     }
     assert!(maybe_undefined > 0, "the read's miss is a value here:\n{f}");
 }
+
+/// R-NOPOLL-RESUME (#17397): inside the call-free copy the int32 counter copy
+/// (`i32_counter`) holds `i` only in its i32 slot. A cut leaves through the
+/// block that writes it back, and the ordinary loop seeds its own counter
+/// from that slot, not from the init's literal (which restarted the loop).
+#[test]
+fn the_counter_copy_resumes_the_ordinary_loop_where_it_left() {
+    let ir = ir(r#"
+export function flip(b: Uint8Array, n: number): number {
+  let a = 225;
+  for (let i = 0; i < n; i++) {
+    if (b[a] === 1) a = 1;
+    else a = (4294967295 - a) >>> 0;
+  }
+  return a;
+}
+"#);
+    let f = func(&ir, "flip");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    let generic = block_labels(f, "nopoll.generic")[0];
+    let index = |label: &str| -> usize { label.rsplit('.').next().unwrap().parse().unwrap() };
+    let last = |prefix: &str| index(block_labels(f, prefix).last().unwrap());
+    let clone = last("for.iv.fast.cond")..last("for.iv.slow.cond");
+    let leave = *block_labels(f, "nopoll.leave")
+        .iter()
+        .find(|l| clone.contains(&index(l)))
+        .unwrap_or_else(|| panic!("no write-back block in the counter copy:\n{f}"));
+    let lines = block(f, leave);
+    let range = block_labels(f, "for.iv.counter_i32.range");
+    assert_eq!(
+        range.len(),
+        1,
+        "the ordinary loop seeds its counter from the slot; the copy from the literal:\n{f}"
+    );
+    // The slot the ordinary loop reads `i` from, not the one of `a`.
+    let slot = block(f, range[0])
+        .iter()
+        .find_map(|l| l.split_once("load double, ptr ")?.1.split(',').next())
+        .unwrap_or_else(|| panic!("no counter load:\n{f}"));
+    let writes_counter = lines.iter().any(|l| {
+        let store = l.trim().strip_prefix("store double ");
+        store
+            .and_then(|s| s.split_once(", ptr "))
+            .filter(|(_, to)| to.split(',').next() == Some(slot))
+            .is_some_and(|(value, _)| {
+                let def = format!("{value} = sitofp i32 ");
+                lines.iter().any(|d| d.trim().starts_with(&def))
+            })
+    });
+    let enters = lines
+        .last()
+        .is_some_and(|l| l.contains(&format!("br label %{generic}")));
+    assert!(
+        writes_counter && enters,
+        "it writes the counter back, then enters the ordinary loop:\n{}",
+        lines.join("\n")
+    );
+    let edges_into = |target: &str| -> usize {
+        f.lines()
+            .filter_map(|l| l.strip_suffix(':'))
+            .filter(|l| *l != "entry.0" && *l != leave && clone.contains(&index(l)))
+            .filter(|l| {
+                block(f, l).iter().any(|i| {
+                    i.split("label %")
+                        .skip(1)
+                        .any(|t| t == target || t.starts_with(&format!("{target},")))
+                })
+            })
+            .count()
+    };
+    assert_eq!(
+        edges_into(generic),
+        0,
+        "the copy enters the ordinary loop only through it:\n{f}"
+    );
+}
+
+/// R-NOPOLL-RESUME, the indexed region (`indexed_owner_loop`): `h = 0.5` fails
+/// its entry test, the copy leaves at the `%` with `h` an integer, and the
+/// ordinary loop's region then admits. It starts from the counter's slot.
+#[test]
+fn an_indexed_region_of_the_ordinary_loop_starts_at_the_counter() {
+    let ir = ir(r#"
+export function late(v: Float64Array, n: number, k: number): number {
+  let h = 0.5;
+  for (let i = 0; i < n; i++) {
+    const t = v[i];
+    if (i < 3) h = (h + t) | 0;
+    else h = (h + (t + 0.5) % k) | 0;
+  }
+  return h;
+}
+"#);
+    let f = func(&ir, "late");
+    assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
+    // The ordinary loop is lowered first, so its region is the first one.
+    let fast = block_labels(f, "indexed.owner.fast")[0];
+    let ctr = block(f, fast)
+        .iter()
+        .find_map(|l| l.split_once("load i32, ptr ").map(|(_, slot)| slot))
+        .unwrap_or_else(|| panic!("no counter load:\n{f}"));
+    let seed = f
+        .lines()
+        .find(|l| l.trim().starts_with("store i32 ") && l.ends_with(&format!(", ptr {ctr}")))
+        .unwrap_or_else(|| panic!("no counter seed:\n{f}"));
+    assert!(
+        seed.trim().starts_with("store i32 %"),
+        "a value read at entry, not the init's literal: {seed}\n{f}"
+    );
+}
