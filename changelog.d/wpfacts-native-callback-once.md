@@ -1,0 +1,1 @@
+wpfacts: a call native code makes inside a foreign call is one per (foreign call, native callee); a native-born value handed back to native code no longer mints callbacks without end (Chesslings board with @perryts/webgpu programAccess "handed" finishes instead of running out of memory).

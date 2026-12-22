@@ -26,21 +26,25 @@ pub unsafe extern "C" fn js_crypto_create_secret_key(
     encoding_ptr: i64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
     let raw = bytes_from_ptr(key_ptr);
-    let bytes = if encoding_ptr >= 0x1000 {
+    // `encoding` applies to a string key only, as in Node.
+    let byte_view = perry_runtime::buffer::is_registered_buffer(key_ptr as usize)
+        || perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(key_ptr as usize)
+            .is_some();
+    let bytes = if byte_view {
+        raw
+    } else if encoding_ptr >= 0x1000 {
         // The `encoding` arg is passed as a raw StringHeader pointer (i64),
         // not NaN-boxed, by the codegen call site. Read its name directly.
         let name = String::from_utf8(bytes_from_ptr(encoding_ptr))
             .unwrap_or_default()
             .to_ascii_lowercase();
+        // An empty/`undefined` encoding means utf8 (Node's default).
         match encoding_tag_from_name(&name) {
             Some(tag) => decode_string_bytes_with_tag(&raw, tag),
-            // Unknown encoding name → Node throws ERR_UNKNOWN_ENCODING.
             None => throw_unknown_encoding(&name),
         }
     } else {
-        // No encoding arg: the input is a Buffer (already bytes) or a utf8
-        // string literal — pass the raw bytes through unchanged.
-        raw
+        decode_string_bytes_with_tag(&raw, EncodingTag(0))
     };
     crate::crypto::install_at_birth();
     let buf = perry_runtime::JSValue::from_bits(
@@ -146,11 +150,17 @@ pub unsafe extern "C" fn js_crypto_generate_key_async(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_async(
     alg_ptr: i64,
     options_bits: f64,
     callback_bits: f64,
 ) -> f64 {
+    // `generateKeyPair(type, callback)`.
+    let (options_bits, callback_bits) = if js_is_function(options_bits) {
+        (nanbox_undefined(), options_bits)
+    } else {
+        (options_bits, callback_bits)
+    };
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback_bits);
     let generated = super::sign::generate_named_key_pair(alg_ptr, options_bits);
@@ -180,15 +190,19 @@ pub unsafe extern "C" fn js_crypto_generate_key_pair_async(
         );
         return undefined;
     }
-    let public_key =
-        js_object_get_field_by_name(pair, js_string_from_bytes(b"publicKey".as_ptr(), 9));
-    let private_key =
-        js_object_get_field_by_name(pair, js_string_from_bytes(b"privateKey".as_ptr(), 10));
+    let pair = scope.root_raw_mut_ptr(pair);
+    let member = |name: &[u8]| {
+        let name = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let value = js_object_get_field_by_name(pair.get_raw_mut_ptr(), name);
+        scope.root_nanbox_f64(f64::from_bits(value.bits()))
+    };
+    let public_key = member(b"publicKey");
+    let private_key = member(b"privateKey");
     schedule_node_style_callback3(
         callback.get_nanbox_f64(),
         null,
-        f64::from_bits(public_key.bits()),
-        f64::from_bits(private_key.bits()),
+        public_key.get_nanbox_f64(),
+        private_key.get_nanbox_f64(),
         "KEYPAIRGENREQUEST",
     );
     undefined

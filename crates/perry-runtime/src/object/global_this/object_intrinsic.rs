@@ -314,7 +314,14 @@ mod tests {
             assert!(!crate::object::global_this_is_materialized());
             assert!(!intrinsic_born());
             let obj = js_object_alloc(0, 0);
-            for name in [&b"allowNegative"[..], b"foo", b"toJSON", b"then", b"length", b"0"] {
+            for name in [
+                &b"allowNegative"[..],
+                b"foo",
+                b"toJSON",
+                b"then",
+                b"length",
+                b"0",
+            ] {
                 assert!(read(obj, name).is_undefined(), "unlisted key read a value");
             }
             assert!(!intrinsic_born(), "an unlisted miss birthed %Object%");
@@ -322,7 +329,10 @@ mod tests {
             // The shape-only stand-in leaves %Object% unborn: still no birth.
             assert!(!ensure_object_prototype_shape().is_null());
             assert!(read(obj, b"allowNegative").is_undefined());
-            assert!(!intrinsic_born(), "a miss past the stand-in birthed %Object%");
+            assert!(
+                !intrinsic_born(),
+                "a miss past the stand-in birthed %Object%"
+            );
             // A listed key births the prototype and answers from it.
             assert!(read(obj, b"toString").is_pointer(), "toString missing");
             assert!(intrinsic_born(), "a listed key did not birth %Object%");
@@ -347,7 +357,11 @@ mod tests {
             crate::object::own_override::as_builtin_definition(|| {
                 js_object_set_field_by_name(proto, name, 5.0)
             });
-            assert_eq!(read(obj, b"unbornAdded").bits(), 5.0f64.to_bits(), "the added key is not found");
+            assert_eq!(
+                read(obj, b"unbornAdded").bits(),
+                5.0f64.to_bits(),
+                "the added key is not found"
+            );
             let other = js_object_alloc(0, 0);
             assert_eq!(read(other, b"unbornAdded").bits(), 5.0f64.to_bits());
         });
@@ -364,34 +378,46 @@ mod tests {
             let names = crate::object::js_object_get_own_property_names(
                 crate::value::js_nanbox_pointer(proto as i64),
             );
-            let arr = crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader;
+            let arr =
+                crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader;
             let mut own: Vec<Vec<u8>> = (0..crate::array::js_array_length(arr))
                 .map(|i| {
                     let v = crate::array::js_array_get(arr, i);
                     let s = v.as_string_ptr();
                     unsafe {
-                        std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize)
-                            .to_vec()
+                        std::slice::from_raw_parts(
+                            crate::string::string_data(s),
+                            (*s).byte_len as usize,
+                        )
+                        .to_vec()
                     }
                 })
                 .collect();
-            let mut declared: Vec<Vec<u8>> = crate::object::runtime_layouts::OBJECT_PROTOTYPE::ATOMS
-                .iter()
-                .map(|atom| unsafe {
-                    crate::object::layout_desc::atom_bytes(atom.0)
-                        .expect("a string atom")
-                        .to_vec()
-                })
-                .collect();
+            let mut declared: Vec<Vec<u8>> =
+                crate::object::runtime_layouts::OBJECT_PROTOTYPE::ATOMS
+                    .iter()
+                    .map(|atom| unsafe {
+                        crate::object::layout_desc::atom_bytes(atom.0)
+                            .expect("a string atom")
+                            .to_vec()
+                    })
+                    .collect();
             own.sort();
             declared.sort();
-            assert_eq!(own, declared, "born %Object.prototype% keys differ from its layout");
+            assert_eq!(
+                own, declared,
+                "born %Object.prototype% keys differ from its layout"
+            );
             let sarr = unsafe {
                 crate::symbol::js_object_get_own_property_symbols(crate::value::js_nanbox_pointer(
                     proto as i64,
                 ))
             } as *const crate::array::ArrayHeader;
-            assert_eq!(crate::array::js_array_length(sarr), 0, "%Object.prototype% has symbol keys");
+            assert_eq!(
+                crate::array::js_array_length(sarr),
+                0,
+                "%Object.prototype% has symbol keys"
+            );
         });
     }
 

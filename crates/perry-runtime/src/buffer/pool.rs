@@ -50,6 +50,11 @@ pub(crate) fn alloc_view(size: u32, len: u32) -> *mut BufferHeader {
                     size.saturating_add(alignment_padding(POOL_ALIGNMENT)),
                     Init::Uninit,
                 );
+                // node's `markAsUntransferable(allocPool)`: unrelated Buffers
+                // share this backing store, so detaching it would empty them.
+                crate::clone_markers::mark_untransferable(crate::value::js_nanbox_pointer(
+                    fresh as i64,
+                ));
                 pool = fresh as usize;
                 owner.set(pool);
                 offset.set(0);

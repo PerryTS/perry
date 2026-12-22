@@ -19,6 +19,14 @@ pub(crate) fn literal_final(
     if props.is_empty() {
         return None;
     }
+    // I32 at rest (PR C): a `11` lane of a birth rep is an I32 lane, and a
+    // class with I32 lanes keeps its birth shape (`birth_literal`,
+    // `finalize_class`). It has no ConstFn final: none for a method guard to
+    // compare, none for the seed unit to publish, where a `11` lane without
+    // a body would read as a ConstFn lane.
+    if crate::expr::rest_fields::lanes_of_rep(base_rep) != 0 {
+        return None;
+    }
     let mut seen = BTreeSet::new();
     let mut keys = Vec::new();
     // A numeric annotation is not a birth proof. Keep a raw lane only

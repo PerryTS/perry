@@ -278,7 +278,8 @@ schedule keeps it clear afterwards.
 `gc-ratchet` was dark. The tempting conclusion — the dark gate let it through — does
 not survive checking, and recording why matters more than the incident:
 
-- `gc-ratchet`'s gating metrics are heap/cycle/copy/promote/freed counts. **There is
+- `gc-ratchet`'s gating metrics were then heap/cycle/copy/promote/freed counts (since
+  #17253 only `heap_used_bytes` gates; the counters are informational). **There is
   no full-mark-sweep or major-cycle count**, and the counter that actually found
   #7965 (`collection_kind: "full"` going 0 → 2) is not one of them. No gate in the
   repo ratchets a collection-*kind* count.

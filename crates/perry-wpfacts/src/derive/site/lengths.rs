@@ -51,7 +51,11 @@ pub(in crate::derive) fn indexed_length(
     // String): the TypeError arm of each nullish value.
     let nn_obj = prim & (crate::model::prim::NULL | crate::model::prim::UNDEF);
     if nn_obj != 0 {
-        if prim & !nn_obj != 0 || toks.iter().any(|&t| !m.closed_marker(t) && exact_array(m, t)) {
+        if prim & !nn_obj != 0
+            || toks
+                .iter()
+                .any(|&t| !m.closed_marker(t) && exact_array(m, t))
+        {
             return None;
         }
         receivers.extend(typeerror_arms(nn_obj));
@@ -145,12 +149,12 @@ pub(in crate::derive) fn indexed_length(
     }
     if !typed
         || !crate::builtins::native_described(m, NativeFamily::TypedArray, "length", false)
-        || builtin_protos_unwritten(m, Some(NativeFamily::TypedArray), s.key).is_err()
+        || builtin_protos_unwritten_for(m, Some(NativeFamily::TypedArray), toks, s.key).is_err()
     {
         if typed && why_indexed() {
             eprintln!(
                 "WHY_INDEXED protos {:?}",
-                builtin_protos_unwritten(m, Some(NativeFamily::TypedArray), s.key)
+                builtin_protos_unwritten_for(m, Some(NativeFamily::TypedArray), toks, s.key)
             );
         }
         return None;

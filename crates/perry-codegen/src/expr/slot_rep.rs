@@ -92,6 +92,11 @@ pub(crate) enum SlotRep {
     /// materialize with `uitofp` so values above `INT32_MAX` stay observable
     /// as unsigned numbers.
     U32,
+    /// INT64D: an integer inside ±(2^53 - 1) in the `i64` slot of
+    /// `ctx.i64_local_slots`, the local's only storage (`int64_local`).
+    /// Never in `ctx.i32_counter_slots`: every i32-slot query answers "not
+    /// canonical-i32" for it, as for `Str`.
+    I64,
     /// Representation-selection Phase 3a: canonical string local,
     /// TAGGED-AT-REST. The slot (still the `ctx.locals` double alloca — the
     /// bits ARE the boxed form) always holds full NaN-box string bits:
@@ -235,7 +240,13 @@ fn repsel_debug_enabled() -> bool {
 /// Compile-time visibility: one stderr line per local that selected a
 /// canonical representation (i32/u32/Str),
 /// plus a process-wide running count. Only under `PERRY_REPSEL_DEBUG=1`.
-pub(crate) fn note_canonical_local(ctx: &FnCtx<'_>, id: u32, name: &str, rep: SlotRep) {
+pub(crate) fn note_canonical_local(
+    ctx: &FnCtx<'_>,
+    id: u32,
+    name: &str,
+    rep: SlotRep,
+    string_proven: bool,
+) {
     // `--opt-report` (#6952) shares this one call site with PERRY_REPSEL_DEBUG
     // so a canonical local can never show up in one mechanism and not the
     // other. `FnCtx` already knows the function and module; the region KIND is
@@ -251,6 +262,7 @@ pub(crate) fn note_canonical_local(ctx: &FnCtx<'_>, id: u32, name: &str, rep: Sl
             Some(id),
             crate::opt_report::Analysis::CanonicalSlot,
             &format!("{rep:?}"),
+            (rep == SlotRep::Str && string_proven).then_some("string"),
         );
     }
     if !repsel_debug_enabled() {
@@ -595,7 +607,7 @@ pub(crate) fn canonical_local_i32_slot(ctx: &FnCtx<'_>, id: u32) -> Option<(Stri
     // query site (LocalGet materialize, LocalSet store, Update, loops,
     // capture write-back) must treat it as "not canonical-i32" and fall
     // through to the plain boxed path, which is bit-exact for Str.
-    if matches!(rep, SlotRep::Str) {
+    if matches!(rep, SlotRep::Str | SlotRep::I64) {
         return None;
     }
     let slot = ctx
@@ -627,6 +639,9 @@ pub(crate) fn local_rep_is_canonical_i32(ctx: &FnCtx<'_>, id: u32) -> bool {
 /// Materialize the boxed-double view of a canonical-i32 local at a boxed use
 /// site: one `sitofp` (`uitofp` for `U32`). Returns `None` for Boxed locals.
 pub(crate) fn load_canonical_local_boxed(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
+    if let Some(v) = super::int64_local::load_double(ctx, id) {
+        return Some(v);
+    }
     let (slot, rep) = canonical_local_i32_slot(ctx, id)?;
     let blk = ctx.block();
     let raw = blk.load(I32, &slot);
@@ -651,9 +666,21 @@ pub(crate) fn store_canonical_local_from_double(
     value: &str,
     rhs: Option<&perry_hir::Expr>,
 ) -> bool {
+    if super::int64_local::store_double(ctx, id, value, rhs) {
+        return true;
+    }
     let Some((slot, _rep)) = canonical_local_i32_slot(ctx, id) else {
         return false;
     };
+    // INTSUM1: `sitofp` of an exact i64 (|k| < 2^53): ToInt32 is `trunc`.
+    if let Some(k) = super::exact_sum::source_of(ctx, value) {
+        // The sum may be past int32: that the local holds it exactly is the
+        // facts' claim, which check mode tests.
+        crate::codegen::facts_int32_locals::witness(ctx, value, id);
+        let v_i32 = ctx.block().trunc(I64, &k, I32);
+        ctx.block().store(I32, &v_i32, &slot);
+        return true;
+    }
     // An interval-proven int32 local: the value is an exact int32.
     if let Some(v_i32) = crate::codegen::facts_int32_locals::store_from_double(ctx, value, id, rhs)
     {

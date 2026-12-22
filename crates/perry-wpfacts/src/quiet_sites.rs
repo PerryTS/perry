@@ -151,16 +151,7 @@ pub(crate) fn collect(
     if !enabled() || m.aborted || m.unit_mode {
         return;
     }
-    // A summarized body's node has one copy per instance (`Inst::fresh`):
-    // the fact must hold for each of them too.
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
-    let with_copies =
-        |n: NodeId| std::iter::once(n).chain(copies.get(&n).into_iter().flatten().copied());
+    let with_copies = |n: NodeId| std::iter::once(n).chain(g.copies.of(n).iter().copied());
     // No index accessor on the chain of any Array.
     let chain = if !m.native_writes.is_empty() {
         Some("chain:native-write")
@@ -211,6 +202,8 @@ pub(crate) fn collect(
         );
     }
     let mut elements: Sites<()> = BTreeMap::new();
+    let mut stores: Sites<()> = BTreeMap::new();
+    let mut numeric: Sites<()> = BTreeMap::new();
     // Element sites whose every receiver copy holds Strings alone.
     let mut string_elements: BTreeMap<(u32, u32), bool> = BTreeMap::new();
     // (module, offset) -> the receiver copies of the site that may run
@@ -237,6 +230,24 @@ pub(crate) fn collect(
         // key constrains nothing either.
         let dead_copy = with_copies(e.recv).all(|n| m.holds_nothing(n))
             && live.iter().any(|&n| !m.holds_nothing(n));
+        if e.op == crate::derive::ElementOp::Write {
+            let proven = |numeric_only| {
+                dead_copy
+                    || with_copies(e.idx).all(|idx| {
+                        live.iter()
+                            .all(|&recv| m.quiet_ta_store_key(recv, idx, numeric_only))
+                    })
+            };
+            let number = proven(true);
+            join(
+                numeric.entry((e.module, e.byte_offset, ())).or_insert(None),
+                (!number).then_some("key:may-be-ordinary"),
+            );
+            join(
+                stores.entry((e.module, e.byte_offset, ())).or_insert(None),
+                (!(number || proven(false))).then_some("key:may-intercept"),
+            );
+        }
         if strings {
             let all = string_sabotage || with_copies(e.recv).all(|n| strings_only(m, n));
             *string_elements
@@ -323,7 +334,12 @@ pub(crate) fn collect(
             }
         }
     }
-    for (kind, map) in [("element", elements), ("elemvalue", elem_values)] {
+    for (kind, map) in [
+        ("element", elements),
+        ("ta-store-key", stores),
+        ("ta-numeric-key", numeric),
+        ("elemvalue", elem_values),
+    ] {
         for ((mi, offset, ()), why) in map {
             let by_string = kind == "elemvalue" && string_elem_values.contains(&(mi, offset));
             let why = why.filter(|_| !sabotage);
@@ -331,6 +347,8 @@ pub(crate) fn collect(
             if let (None, Some(mb)) = (why, bindings.get_mut(mi as usize)) {
                 match kind {
                     "element" => mb.quiet_elements.push(offset),
+                    "ta-store-key" => mb.quiet_ta_store_keys.push(offset),
+                    "ta-numeric-key" => mb.numeric_ta_store_keys.push(offset),
                     _ => mb.primitive_elements.push(offset),
                 }
             }

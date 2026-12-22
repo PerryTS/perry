@@ -31,8 +31,8 @@ cd "$ROOT"
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*)
     # The analyzer imports LLVM-C.dll (llvm-sys without static linking).
-    if [[ -n "${LLVM_SYS_221_PREFIX:-}" ]]; then
-      export PATH="$(cygpath -u "$LLVM_SYS_221_PREFIX")/bin:$PATH"
+    if [[ -n "${LLVM_SYS_231_PREFIX:-}" ]]; then
+      export PATH="$(cygpath -u "$LLVM_SYS_231_PREFIX")/bin:$PATH"
     fi ;;
 esac
 gc_effects() {

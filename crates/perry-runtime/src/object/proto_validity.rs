@@ -222,6 +222,22 @@ pub(crate) const NULL_PROTOTYPE_SERIAL: u64 = u64::MAX;
 /// # Safety
 /// As [`mark_object_as_prototype`]: allocates, and may move the owner.
 pub(crate) unsafe fn mark_exotic_read_receiver(obj: usize) {
+    mark_exotic_read_receiver_then(obj, |object| {
+        crate::object::shapes::restamp_object_proto_id(object);
+    });
+}
+
+/// [`mark_exotic_read_receiver`] with `restamp` moving the marked receiver to
+/// its `PROTO_ID_PER_OBJECT` shape: a birth site that recorded the shape the
+/// transition reaches stamps it directly.
+///
+/// # Safety
+/// As [`mark_exotic_read_receiver`]; `restamp` must leave the receiver in the
+/// shape `shapes::restamp_object_proto_id` would.
+pub(crate) unsafe fn mark_exotic_read_receiver_then(
+    obj: usize,
+    restamp: impl FnOnce(*mut crate::object::ObjectHeader),
+) {
     if obj == 0 || !crate::value::addr_class::is_plausible_heap_addr(obj) {
         return;
     }
@@ -257,9 +273,7 @@ pub(crate) unsafe fn mark_exotic_read_receiver(obj: usize) {
         // move it to a shape that says so. That makes "its reads are not
         // answered by its shape" a SHAPE fact for a memo keyed on the
         // receiver's ShapeId alone (`method_site::read_holder`).
-        let _ = handle.across_mut::<crate::object::ObjectHeader, _>(|| {
-            crate::object::shapes::restamp_object_proto_id(object)
-        });
+        let _ = handle.across_mut::<crate::object::ObjectHeader, _>(|| restamp(object));
     }
 }
 

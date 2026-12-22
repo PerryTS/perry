@@ -433,6 +433,44 @@ pub extern "C" fn js_array_splice_delete_count(value: f64) -> i32 {
     array_slice_value_to_index(value)
 }
 
+/// `arr.splice(start, deleteCount, ...items)` from compiled code:
+/// [`js_array_splice`] after ToIntegerOrInfinity of both operands. One call,
+/// so the array, the second operand and the items are in roots while an
+/// operand's `valueOf` runs; converted one by one in the caller, they were
+/// plain register values across it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_splice_values(
+    arr: *mut ArrayHeader,
+    start: f64,
+    delete_count: f64,
+    items: *const f64,
+    items_count: u32,
+    out_arr: *mut *mut ArrayHeader,
+) -> *mut ArrayHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_raw_mut_ptr(arr);
+    let operands = scope.root_args(&[start, delete_count]);
+    let items = unsafe { scope.root_args_raw(items, items_count as usize) };
+    let start = array_slice_value_to_index(operands.at(0));
+    let delete_count = array_slice_value_to_index(operands.at(1));
+    let items = items.to_vec();
+    receiver.with_mut_ptr::<ArrayHeader, _>(|arr| {
+        let items_ptr = if items.is_empty() {
+            std::ptr::null()
+        } else {
+            items.as_ptr()
+        };
+        js_array_splice(
+            arr,
+            start,
+            delete_count,
+            items_ptr,
+            items.len() as u32,
+            out_arr,
+        )
+    })
+}
+
 fn array_slice_start_index(value: f64) -> i32 {
     array_slice_value_to_index(value)
 }

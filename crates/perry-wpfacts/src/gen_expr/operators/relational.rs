@@ -43,7 +43,7 @@ impl<'a> Gen<'a> {
                 self.prim_node(prim::BOOL)
             }
             Expr::In { property, object } => {
-                let p = self.expr(fx, property);
+                let p = self.key_expr(fx, property, false);
                 self.to_property_key(p);
                 // HasProperty on a Proxy runs its `has` trap.
                 let o = self.expr(fx, object);

@@ -35,7 +35,9 @@ macro_rules! export_web_only {
         pub extern "C" fn perry_ui_open_file_dialog_data(_accept_ptr: i64, callback: f64) {
             // The inline empty string: nothing allocates between here and the call.
             let empty = f64::from_bits(0x7FF9_0000_0000_0000);
-            unsafe { perry_ffi::call_value(callback, perry_ffi::JsThis::UNDEFINED, &[empty, empty]) };
+            unsafe {
+                perry_ffi::call_value(callback, perry_ffi::JsThis::UNDEFINED, &[empty, empty])
+            };
         }
     };
 }

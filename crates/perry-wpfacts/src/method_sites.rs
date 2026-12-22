@@ -222,20 +222,12 @@ pub(crate) fn collect(
     if !(typed || array || collection) || m.aborted || m.unit_mode {
         return;
     }
-    // A summarized body's node has one copy per instance (`Inst::fresh`):
-    // the fact must hold for each of them too.
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..m.sum.insts.len() as u32 {
-        m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     // (module, site, key) -> the receiver nodes of every record of the site.
     let mut sites: BTreeMap<(u32, Site, crate::model::Atom), Vec<NodeId>> = BTreeMap::new();
     let mut add = |module: u32, site: Site, key: crate::model::Atom, recv: NodeId| {
         let nodes = sites.entry((module, site, key)).or_default();
         nodes.push(recv);
-        nodes.extend(copies.get(&recv).into_iter().flatten().copied());
+        nodes.extend(g.copies.of(recv).iter().copied());
     };
     for s in &g.read_sites {
         if s.is_call && !s.value_call {

@@ -64,7 +64,7 @@ use perry_hir::Expr;
 
 use crate::codegen::{FactsArrRep, FactsElementRead, FactsRep};
 use crate::nanbox::{POINTER_MASK_I64, TAG_HOLE_I64};
-use crate::types::{DOUBLE, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I32, I64, I8};
 
 use super::{typed_feedback_emission_enabled, FnCtx};
 
@@ -109,6 +109,10 @@ pub(crate) struct RepRead {
     /// `Some(true)`: no Array the receiver may hold has a hole, so the slot
     /// is a present element. Never set for an at-rest receiver.
     pub(crate) kept: Option<bool>,
+    /// Rule R-SITE-ARR-NULLISH (`site_rep_read`): the receiver may also be
+    /// `undefined` or `null`; one compare in front sends those to the cold
+    /// read, which throws the TypeError of ECMA-262 13.3.2.1.
+    pub(crate) nullish: bool,
 }
 
 /// The receiver expression of a rep-keyed read.
@@ -119,6 +123,10 @@ pub(crate) enum Receiver {
     /// data slot a forwarded read heals (`heal_holder`), when the field may
     /// hold a moved Array and the facts prove a store to it.
     Field(Option<(FieldHolder, u32)>),
+    /// A local whose binding has no `Arr` rep, read at a site whose
+    /// receiver has one (R-SITE-ARR-NULLISH): no heal (the binding is
+    /// boxed).
+    Site(u32),
 }
 
 /// The object a field receiver `h.f` reads from.
@@ -133,6 +141,7 @@ impl Receiver {
         match self {
             Receiver::Local(id) => format!("local {id}"),
             Receiver::Field(_) => "a field read".to_string(),
+            Receiver::Site(id) => format!("local {id} at the site"),
         }
     }
 }
@@ -163,6 +172,7 @@ impl RepRead {
         self.rep.unmoved()
             && (self.in_extent() && self.rep.dense || self.kept == Some(true))
             && (!numeric || self.number || self.rep.at_rest)
+            && !self.nullish
     }
 }
 
@@ -195,6 +205,57 @@ pub(crate) fn rep_read(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> O
         return None;
     }
     let (rep, receiver) = receiver_rep(ctx, object)?;
+    Some(rep_read_of(ctx, rep, receiver, element_offset, false))
+}
+
+/// Rule R-SITE-ARR-NULLISH (wpfacts `site_reps`): the rep-keyed read of a
+/// local whose binding has no `Arr` rep, at a site where every value of the
+/// receiver is an Array of the site's rep, or `undefined`/`null` when
+/// `nullish` (the read's compare sends those to the generic read).
+pub(crate) fn site_rep_read(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    element_offset: u32,
+) -> Option<RepRead> {
+    if !tier_enabled() || typed_feedback_emission_enabled() || ctx.wpfacts_off {
+        return None;
+    }
+    if element_offset == 0 || !crate::codegen::facts_rep::enabled() {
+        return None;
+    }
+    let Expr::LocalGet(id) = object else {
+        return None;
+    };
+    if ctx.scalar_replaced_arrays.contains_key(id)
+        || ctx.array_row_aliases.contains_key(id)
+        || ctx.scalar_replaced.contains_key(id)
+        || receiver_rep(ctx, object).is_some()
+    {
+        return None;
+    }
+    let &(rep, nullish) = ctx.wpfacts.site_arr_reps.get(&element_offset)?;
+    Some(rep_read_of(
+        ctx,
+        rep,
+        Receiver::Site(*id),
+        element_offset,
+        nullish,
+    ))
+}
+
+/// Whether the read of `object` at `element_offset` is rep-keyed: the
+/// receiver expression's own rep, or the site's (`site_rep_read`).
+pub(crate) fn proven_array_at(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> bool {
+    receiver_is_proven_array(ctx, object) || site_rep_read(ctx, object, element_offset).is_some()
+}
+
+fn rep_read_of(
+    ctx: &FnCtx<'_>,
+    rep: FactsArrRep,
+    receiver: Receiver,
+    element_offset: u32,
+    nullish: bool,
+) -> RepRead {
     let in_floor = element_offset != 0
         && ctx
             .wpfacts
@@ -203,7 +264,7 @@ pub(crate) fn rep_read(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> O
             .is_some_and(|&(lo, hi)| lo >= 0 && hi < i64::from(rep.floor));
     let number = crate::expr::facts_canonical::element(ctx, element_offset)
         == Some(crate::expr::facts_canonical::Num::Number);
-    Some(RepRead {
+    RepRead {
         rep,
         in_floor,
         key_floor: rep.floor,
@@ -212,7 +273,8 @@ pub(crate) fn rep_read(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> O
         receiver,
         bounded: None,
         kept: kept(ctx, rep, element_offset),
-    })
+        nullish,
+    }
 }
 
 /// THE query for a receiver expression's `Arr` representation
@@ -406,6 +468,7 @@ pub(crate) fn lower_in_floor(
     key_floor: u32,
 ) -> String {
     let read = RepRead {
+        nullish: false,
         rep,
         in_floor: true,
         key_floor,
@@ -430,6 +493,7 @@ pub(super) fn lower_below_length(
     id: u32,
 ) -> String {
     let read = RepRead {
+        nullish: false,
         rep,
         in_floor: false,
         key_floor: rep.floor,
@@ -489,6 +553,9 @@ pub(super) fn fact(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Optio
         return None;
     }
     if let Some(read) = rep_read(ctx, object, element_offset) {
+        return Some(Proven::Rep(read));
+    }
+    if let Some(read) = site_rep_read(ctx, object, element_offset) {
         return Some(Proven::Rep(read));
     }
     if element_offset == 0 {
@@ -588,13 +655,29 @@ fn lower_rep(
         || serde_json::json!({ "receiver": read.receiver.label(), "floor": r.floor, "in_floor": read.in_floor, "below_length": read.below_length, "kept": read.kept }),
     );
     crate::facts_consumed::used();
+    let cold_idx = (!read.total(numeric)).then(|| ctx.new_cold_block("arep.cold"));
+    let cold_label = cold_idx.map(|i| ctx.block_label(i));
+    if read.nullish {
+        // R-SITE-ARR-NULLISH: `undefined`/`null` take the generic read
+        // (its TypeError); every other value is an Array of the rep.
+        let on = ctx.new_block("arep.object");
+        let on_l = ctx.block_label(on);
+        let cold_l = cold_label
+            .as_deref()
+            .expect("a nullish read has a cold arm");
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(arr_box);
+        let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+        let null = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_NULL_I64);
+        let nullish = blk.or(I1, &undef, &null);
+        blk.cond_br(&nullish, cold_l, &on_l);
+        ctx.current_block = on;
+    }
     if crate::verify_facts::enabled() {
         // `read.number`: the read's value is a proven Number, never
         // `undefined` (its own claim, or a present slot of Number elements).
         super::array_rep::witness_read(ctx, arr_box, idx_i32, read, numeric, read.number);
     }
-    let cold_idx = (!read.total(numeric)).then(|| ctx.new_cold_block("arep.cold"));
-    let cold_label = cold_idx.map(|i| ctx.block_label(i));
     // `cond` continues in a new block `name`; a miss takes the cold read.
     let step = |ctx: &mut FnCtx<'_>, cond: &str, name: &str| {
         let on = ctx.new_block(name);
@@ -711,7 +794,7 @@ fn lower_rep(
     let cold = if r.at_rest {
         rest_cold(ctx, arr_box, idx_i32, numeric)
     } else {
-        let idx_box = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+        let idx_box = ctx.block().index_key_double(idx_i32);
         // Mode 2: the exact arguments, no absence proof (`emit_read_cold`).
         super::guarded_array::emit_read_cold(
             ctx, arr_box, "2", &idx_box, "0", numeric, numeric, None,
@@ -750,7 +833,7 @@ fn rest_cold(ctx: &mut FnCtx<'_>, arr_box: &str, idx_i32: &str, numeric: bool) -
     let acc_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = miss;
-    let idx_box = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    let idx_box = ctx.block().index_key_double(idx_i32);
     let absent = super::guarded_array::emit_read_cold(
         ctx, arr_box, "2", &idx_box, "0", numeric, numeric, None,
     );
@@ -814,7 +897,7 @@ fn lower_fixed(
 
     ctx.current_block = cold_idx;
     super::guarded_array::emit_negative_exit(ctx, idx_i32, negative_exit);
-    let idx_box = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    let idx_box = ctx.block().index_key_double(idx_i32);
     // Mode 2: the exact arguments, no absence proof (`emit_read_cold`).
     let cold = super::guarded_array::emit_read_cold(
         ctx, arr_box, "2", &idx_box, "0", numeric, numeric, None,

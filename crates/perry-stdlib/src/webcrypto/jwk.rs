@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::crypto::util::{set_object_string_field, set_object_value_field};
+
 /// `crypto.subtle.importKey("raw", keyBytes, algorithm, extractable, keyUsages)`
 /// → Promise<CryptoKey>
 ///
@@ -569,22 +571,10 @@ pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64
     let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
     if format_lower == "jwk" {
         if mat.kind == KeyKind::Secret {
-            let encoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&key_bytes);
-            let field_count = if matches!(
-                mat.algo,
-                KeyAlgo::ChaCha20Poly1305 | KeyAlgo::Kmac128 | KeyAlgo::Kmac256 | KeyAlgo::AesOcb
-            ) {
-                3
-            } else {
-                2
-            };
-            let obj = js_object_alloc(0, field_count);
-            if obj.is_null() {
-                return reject_with_dom_exception("OperationError", "The operation failed");
-            }
-            set_object_string_field(obj, b"kty", "oct");
+            let encoded = b64u(&key_bytes);
+            let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "oct")];
             if mat.algo == KeyAlgo::ChaCha20Poly1305 {
-                set_object_string_field(obj, b"alg", "C20P");
+                fields.push((b"alg", "C20P"));
             }
             if mat.algo == KeyAlgo::AesOcb {
                 let alg = match aes_ocb_jwk_alg(key_bytes.len()) {
@@ -593,14 +583,17 @@ pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64
                         return reject_with_dom_exception("OperationError", "The operation failed")
                     }
                 };
-                set_object_string_field(obj, b"alg", alg);
+                fields.push((b"alg", alg));
             }
-            set_object_string_field(obj, b"k", &encoded);
+            fields.push((b"k", &encoded));
             if mat.algo == KeyAlgo::Kmac128 {
-                set_object_string_field(obj, b"alg", "K128");
+                fields.push((b"alg", "K128"));
             } else if mat.algo == KeyAlgo::Kmac256 {
-                set_object_string_field(obj, b"alg", "K256");
+                fields.push((b"alg", "K256"));
             }
+            let Some(obj) = string_fields_object(&fields) else {
+                return reject_with_dom_exception("OperationError", "The operation failed");
+            };
             return resolve_with_bits(JSValue::pointer(obj as *const u8).bits());
         }
         if matches!(
@@ -742,19 +735,6 @@ pub(super) unsafe fn jwk_okp_bytes(
     }
 }
 
-unsafe fn set_object_value_field(
-    obj: *mut perry_runtime::ObjectHeader,
-    name: &[u8],
-    value: JSValue,
-) {
-    let key = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    js_object_set_field_by_name(obj, key, f64::from_bits(value.bits()));
-}
-
-unsafe fn set_object_bool_field(obj: *mut perry_runtime::ObjectHeader, name: &[u8], value: bool) {
-    set_object_value_field(obj, name, JSValue::bool(value));
-}
-
 unsafe fn key_ops_array(usages: u32) -> JSValue {
     let entries = [
         (USAGE_SIGN, "sign"),
@@ -764,15 +744,12 @@ unsafe fn key_ops_array(usages: u32) -> JSValue {
         (USAGE_DECAPSULATE_KEY, "decapsulateKey"),
         (USAGE_DECAPSULATE_BITS, "decapsulateBits"),
     ];
-    let mut arr = perry_runtime::js_array_alloc(0);
-    for (bit, name) in entries {
-        if usages & bit == 0 {
-            continue;
-        }
-        let s = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        arr = perry_runtime::js_array_push(arr, JSValue::string_ptr(s));
-    }
-    JSValue::array_ptr(arr)
+    let names: Vec<&str> = entries
+        .iter()
+        .filter(|(bit, _)| usages & bit != 0)
+        .map(|&(_, name)| name)
+        .collect();
+    JSValue::array_ptr(crate::crypto::util::string_array(&names))
 }
 
 pub(super) unsafe fn jwk_key_ops_match(
@@ -911,40 +888,36 @@ pub(super) unsafe fn jwk_import_key_bytes(
     }
 }
 
+fn b64u(bytes: &[u8]) -> String {
+    perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
 pub(super) unsafe fn rsa_jwk_export_object(
     key_bytes: &[u8],
     mat: CryptoKeyMaterial,
 ) -> Option<*mut perry_runtime::ObjectHeader> {
+    let alg = rsa_jwk_alg(mat.algo, mat.hash);
     if mat.kind == KeyKind::Public {
         let public_key = rsa_public_key_from_spki_der(key_bytes)?;
-        let obj = js_object_alloc(0, 4);
-        if obj.is_null() {
-            return None;
-        }
-        set_object_string_field(obj, b"kty", "RSA");
-        set_object_string_field(obj, b"alg", rsa_jwk_alg(mat.algo, mat.hash));
-        set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(&public_key)));
-        set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(&public_key)));
-        return Some(obj);
+        let n = b64u_uint(&rsa_n(&public_key));
+        let e = b64u_uint(&rsa_e(&public_key));
+        return string_fields_object(&[(b"kty", "RSA"), (b"alg", alg), (b"n", &n), (b"e", &e)]);
     }
 
     let private_key = RsaPrivateKey::from_pkcs8_der(key_bytes).ok()?;
     let parts = crate::crypto::util::rsa_private_jwk_parts(&private_key)?;
-    let obj = js_object_alloc(0, 10);
-    if obj.is_null() {
-        return None;
-    }
-    set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"alg", rsa_jwk_alg(mat.algo, mat.hash));
-    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(&private_key)));
-    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(&private_key)));
-    set_object_string_field(obj, b"d", &b64u_uint(&parts.d));
-    set_object_string_field(obj, b"p", &b64u_uint(&parts.p));
-    set_object_string_field(obj, b"q", &b64u_uint(&parts.q));
-    set_object_string_field(obj, b"dp", &b64u_uint(&parts.dp));
-    set_object_string_field(obj, b"dq", &b64u_uint(&parts.dq));
-    set_object_string_field(obj, b"qi", &b64u_uint(&parts.qi));
-    Some(obj)
+    string_fields_object(&[
+        (b"kty", "RSA"),
+        (b"alg", alg),
+        (b"n", &b64u_uint(&rsa_n(&private_key))),
+        (b"e", &b64u_uint(&rsa_e(&private_key))),
+        (b"d", &b64u_uint(&parts.d)),
+        (b"p", &b64u_uint(&parts.p)),
+        (b"q", &b64u_uint(&parts.q)),
+        (b"dp", &b64u_uint(&parts.dp)),
+        (b"dq", &b64u_uint(&parts.dq)),
+        (b"qi", &b64u_uint(&parts.qi)),
+    ])
 }
 
 pub(super) unsafe fn okp_jwk_export_object(
@@ -971,25 +944,13 @@ pub(super) unsafe fn okp_jwk_export_object(
     } else {
         key_bytes.to_vec()
     };
-    let obj = js_object_alloc(0, if mat.kind == KeyKind::Private { 4 } else { 3 });
-    if obj.is_null() {
-        return None;
+    let x = b64u(&public_bytes);
+    let d = (mat.kind == KeyKind::Private).then(|| b64u(key_bytes));
+    let mut fields: Vec<(&[u8], &str)> = vec![(b"kty", "OKP"), (b"crv", crv), (b"x", &x)];
+    if let Some(d) = &d {
+        fields.push((b"d", d));
     }
-    set_object_string_field(obj, b"kty", "OKP");
-    set_object_string_field(obj, b"crv", crv);
-    set_object_string_field(
-        obj,
-        b"x",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&public_bytes),
-    );
-    if mat.kind == KeyKind::Private {
-        set_object_string_field(
-            obj,
-            b"d",
-            &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key_bytes),
-        );
-    }
-    Some(obj)
+    string_fields_object(&fields)
 }
 
 pub(super) unsafe fn akp_jwk_export_object(
@@ -1008,23 +969,20 @@ pub(super) unsafe fn akp_jwk_export_object(
     if obj.is_null() {
         return None;
     }
-    set_object_value_field(obj, b"key_ops", key_ops_array(mat.usages));
-    set_object_bool_field(obj, b"ext", mat.extractable);
-    set_object_string_field(obj, b"kty", "AKP");
-    set_object_string_field(obj, b"alg", alg);
-    set_object_string_field(
-        obj,
-        b"pub",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&public_bytes),
-    );
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(obj);
+    // Allocates, so it runs before the object's address is read.
+    let key_ops = f64::from_bits(key_ops_array(mat.usages).bits());
+    set_object_value_field(obj.get_raw_mut_ptr(), b"key_ops", key_ops);
+    let ext = f64::from_bits(JSValue::bool(mat.extractable).bits());
+    set_object_value_field(obj.get_raw_mut_ptr(), b"ext", ext);
+    set_object_string_field(obj.get_raw_mut_ptr(), b"kty", "AKP");
+    set_object_string_field(obj.get_raw_mut_ptr(), b"alg", alg);
+    set_object_string_field(obj.get_raw_mut_ptr(), b"pub", &b64u(&public_bytes));
     if let Some(seed) = private_seed {
-        set_object_string_field(
-            obj,
-            b"priv",
-            &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&seed),
-        );
+        set_object_string_field(obj.get_raw_mut_ptr(), b"priv", &b64u(&seed));
     }
-    Some(obj)
+    Some(obj.get_raw_mut_ptr())
 }
 
 pub(super) unsafe fn ec_jwk_export_object(
@@ -1054,32 +1012,19 @@ pub(super) unsafe fn ec_jwk_export_object(
     if public_bytes.len() != ec_curve_public_len(curve) || public_bytes[0] != 0x04 {
         return None;
     }
-    let obj = js_object_alloc(0, if private_d.is_some() { 5 } else { 4 });
-    if obj.is_null() {
-        return None;
+    let x = b64u(&public_bytes[1..1 + coord_len]);
+    let y = b64u(&public_bytes[1 + coord_len..1 + 2 * coord_len]);
+    let d = private_d.map(|d| b64u(&d));
+    let mut fields: Vec<(&[u8], &str)> = vec![
+        (b"kty", "EC"),
+        (b"crv", ec_curve_name(curve)),
+        (b"x", &x),
+        (b"y", &y),
+    ];
+    if let Some(d) = &d {
+        fields.push((b"d", d));
     }
-    set_object_string_field(obj, b"kty", "EC");
-    set_object_string_field(obj, b"crv", ec_curve_name(curve));
-    set_object_string_field(
-        obj,
-        b"x",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(&public_bytes[1..1 + coord_len]),
-    );
-    set_object_string_field(
-        obj,
-        b"y",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .encode(&public_bytes[1 + coord_len..1 + 2 * coord_len]),
-    );
-    if let Some(d) = private_d {
-        set_object_string_field(
-            obj,
-            b"d",
-            &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&d),
-        );
-    }
-    Some(obj)
+    string_fields_object(&fields)
 }
 
 /// Extract the algorithm name from a `string | { name }` argument.
@@ -1097,4 +1042,106 @@ pub(super) unsafe fn extract_algo_name(bits: u64) -> Option<String> {
     let key_ptr = perry_runtime::js_string_from_bytes(b"name".as_ptr(), 4);
     let name_val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
     string_from_jsvalue(name_val.bits())
+}
+
+#[cfg(test)]
+mod rooting_tests {
+    use super::*;
+    use crate::crypto::util::jwk_rooting_tests::members_survive_moving_collections;
+
+    type Members = Vec<(&'static [u8], String)>;
+    type Builder = unsafe fn(&[u8], CryptoKeyMaterial) -> Option<*mut perry_runtime::ObjectHeader>;
+
+    fn exports(build: Builder, algo: KeyAlgo, kind: KeyKind, key: Vec<u8>, expected: Members) {
+        let mat = CryptoKeyMaterial::new(algo, HashAlgo::Sha256, kind, true, USAGE_SIGN);
+        members_survive_moving_collections(move || unsafe { build(&key, mat) }, expected);
+    }
+
+    #[test]
+    fn rsa_export_survives_a_moving_collection() {
+        let key = crate::crypto::rsa_keygen::generate_rsa_key(1024, 65537).expect("RSA keygen");
+        let parts = crate::crypto::util::rsa_private_jwk_parts(&key).expect("two primes");
+        let mut expected: Members = vec![
+            (b"kty", "RSA".into()),
+            (b"alg", "RS256".into()),
+            (b"n", b64u_uint(&rsa_n(&key))),
+            (b"e", b64u_uint(&rsa_e(&key))),
+        ];
+        let spki = key.to_public_key().to_public_key_der().unwrap();
+        let (build, algo) = (rsa_jwk_export_object as Builder, KeyAlgo::RsassaPkcs1);
+        let public = spki.as_bytes().to_vec();
+        exports(build, algo, KeyKind::Public, public, expected.clone());
+        expected.extend([
+            (&b"d"[..], b64u_uint(&parts.d)),
+            (b"p", b64u_uint(&parts.p)),
+            (b"q", b64u_uint(&parts.q)),
+            (b"dp", b64u_uint(&parts.dp)),
+            (b"dq", b64u_uint(&parts.dq)),
+            (b"qi", b64u_uint(&parts.qi)),
+        ]);
+        let pkcs8 = key.to_pkcs8_der().unwrap().as_bytes().to_vec();
+        exports(build, algo, KeyKind::Private, pkcs8, expected);
+    }
+
+    #[test]
+    fn ec_export_survives_a_moving_collection() {
+        let key = P256SecretKey::from_slice(&[7u8; 32]).unwrap();
+        let point = key.public_key().to_sec1_point(false);
+        let expected: Members = vec![
+            (b"kty", "EC".into()),
+            (b"crv", "P-256".into()),
+            (b"x", b64u(&point.as_bytes()[1..33])),
+            (b"y", b64u(&point.as_bytes()[33..65])),
+            (b"d", b64u(&[7u8; 32])),
+        ];
+        let algo = KeyAlgo::EcdsaP256;
+        exports(
+            ec_jwk_export_object,
+            algo,
+            KeyKind::Private,
+            vec![7u8; 32],
+            expected,
+        );
+    }
+
+    #[test]
+    fn okp_export_survives_a_moving_collection() {
+        let public = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]).verifying_key();
+        let expected: Members = vec![
+            (b"kty", "OKP".into()),
+            (b"crv", "Ed25519".into()),
+            (b"x", b64u(public.as_bytes())),
+            (b"d", b64u(&[7u8; 32])),
+        ];
+        let algo = KeyAlgo::Ed25519;
+        exports(
+            okp_jwk_export_object,
+            algo,
+            KeyKind::Private,
+            vec![7u8; 32],
+            expected,
+        );
+    }
+
+    #[test]
+    fn akp_export_survives_a_moving_collection() {
+        let algo = KeyAlgo::MlDsa44;
+        let (private, public) = akp_der_pair_from_seed(algo, &[7u8; 32]).unwrap();
+        let expected: Members = vec![
+            (b"kty", "AKP".into()),
+            (b"alg", "ML-DSA-44".into()),
+            (
+                b"pub",
+                b64u(&akp_public_bytes_from_der(algo, &public).unwrap()),
+            ),
+            (b"priv", b64u(&[7u8; 32])),
+        ];
+        exports(
+            akp_jwk_export_object,
+            algo,
+            KeyKind::Private,
+            private,
+            expected,
+        );
+    }
 }

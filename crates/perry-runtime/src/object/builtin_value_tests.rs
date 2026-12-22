@@ -228,3 +228,25 @@ fn weakref_and_finalization_registry_ids_are_their_own() {
         "a plain object is not a WeakRef"
     );
 }
+
+#[test]
+fn weak_collections_are_not_fetch_or_promise_instances() {
+    let truthy = |v: f64| v.to_bits() == 0x7FFC_0000_0000_0004;
+    let boxed =
+        |p: *mut crate::ObjectHeader| f64::from_bits(JSValue::pointer(p as *const u8).bits());
+    let set = boxed(crate::weakref::js_weakset_new());
+    let map = boxed(crate::weakref::js_weakmap_new());
+    for name in ["Response", "Request", "Headers", "Blob", "File", "Promise"] {
+        let cid = instanceof::global_builtin_constructor_class_id(name);
+        assert!(
+            !truthy(js_instanceof(set, cid)),
+            "a WeakSet is not a {name}"
+        );
+        assert!(
+            !truthy(js_instanceof(map, cid)),
+            "a WeakMap is not a {name}"
+        );
+    }
+    let weakset = instanceof::global_builtin_constructor_class_id("WeakSet");
+    assert!(truthy(js_instanceof(set, weakset)));
+}

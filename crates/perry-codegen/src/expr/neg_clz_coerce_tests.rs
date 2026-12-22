@@ -203,5 +203,8 @@ fn residual_coerce_of_a_conditional_is_a_cold_arm() {
             );
         }
     }
-    assert!(calls > 0, "the unproven arm still needs its ToNumber:\n{ir}");
+    assert!(
+        calls > 0,
+        "the unproven arm still needs its ToNumber:\n{ir}"
+    );
 }

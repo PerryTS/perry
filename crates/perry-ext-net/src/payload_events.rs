@@ -23,7 +23,12 @@ unsafe extern "C" {
         args: *const f64,
         len: usize,
     ) -> f64;
-    fn js_perry_event_emit_in_resource(resource: f64, owner: f64, event: f64, args: f64) -> f64;
+    fn js_perry_event_emit_method_in_resource(
+        resource: f64,
+        owner: f64,
+        args: *const f64,
+        len: usize,
+    ) -> f64;
     fn js_perry_event_call_in_resource(
         resource: f64,
         callback: f64,
@@ -109,50 +114,136 @@ pub(crate) fn listener_count_fast(owner: f64, event: &str) -> Option<usize> {
     (count >= 0).then_some(count as usize)
 }
 
-unsafe extern "C" fn emit_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+pub(crate) fn server_emit_in(resource: f64, owner: f64, args: &[f64]) {
+    // SAFETY: the runtime roots the name and payload before entering JS.
+    unsafe { js_perry_event_emit_method_in_resource(resource, owner, args.as_ptr(), args.len()) };
+}
+
+unsafe extern "C" fn server_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: queue_server_in captures the receiver, event, optional error
+    // and provider. Only the provider is needed after dispatch.
     unsafe {
         let scope = TransientRootScope::enter();
-        let owner = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
-        let event = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 1));
-        let args = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 2));
+        let owner = perry_ffi::closure_capture_f64(closure, 0);
+        let event = perry_ffi::closure_capture_f64(closure, 1);
+        let error = perry_ffi::closure_capture_f64(closure, 2);
         let resource = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 3));
         let terminal = perry_ffi::closure_capture_f64(closure, 4) == 1.0;
-        js_perry_event_emit_in_resource(resource.get(), owner.get(), event.get(), args.get());
+        if JsValue::from_bits(error.to_bits()).is_undefined() {
+            server_emit_in(resource.get(), owner, &[event]);
+        } else {
+            server_emit_in(resource.get(), owner, &[event, error]);
+        }
         if terminal {
             super::payload_provider::retire(resource.get());
         }
-        undefined()
+    }
+    undefined()
+}
+
+unsafe extern "C" fn listening_tick(closure: *const RawClosureHeader, this: JsThis) -> f64 {
+    // A close between listen and emitListeningNT cancels the notification.
+    unsafe {
+        let owner = perry_ffi::closure_capture_f64(closure, 0);
+        if JsValue::from_bits(super::payload_server::get(owner, "listening").to_bits()).to_bool() {
+            server_tick(closure, this);
+        }
+    }
+    undefined()
+}
+
+pub(crate) fn queue_server(owner: f64, event: &str, error: Option<f64>) {
+    queue_server_in(
+        super::payload_provider::resource(owner),
+        owner,
+        event,
+        error,
+        false,
+    );
+}
+
+pub(crate) fn queue_server_in(
+    resource: f64,
+    owner: f64,
+    event: &str,
+    error: Option<f64>,
+    terminal: bool,
+) {
+    let info = if event == "listening" {
+        perry_ffi::js_function_info!(listening_tick, 0; with_flags(perry_ffi::FN_BUILTIN))
+    } else {
+        perry_ffi::js_function_info!(server_tick, 0; with_flags(perry_ffi::FN_BUILTIN))
+    };
+    schedule_emit(
+        info,
+        resource,
+        owner,
+        event,
+        error.unwrap_or_else(undefined),
+        terminal,
+    );
+}
+
+unsafe extern "C" fn emit_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: queue_emit captures the provider, receiver, argument count
+    // and all values (including the name). No allocation in JS until the
+    // runtime has rooted the arguments.
+    unsafe {
+        let resource = perry_ffi::closure_capture_f64(closure, 0);
+        let owner = perry_ffi::closure_capture_f64(closure, 1);
+        let count = perry_ffi::closure_capture_f64(closure, 2) as u32;
+        let values: Vec<_> = (0..count)
+            .map(|i| perry_ffi::closure_capture_f64(closure, 3 + i))
+            .collect();
+        js_perry_event_emit_method_in_resource(resource, owner, values.as_ptr(), values.len());
+    }
+    undefined()
+}
+
+/// Capture the owner and arguments, never the method: a replacement
+/// installed before nextTick must see the event.
+pub(crate) fn queue_emit(owner: f64, event: &str, args: &[f64]) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let resource = scope.root_nanbox(super::payload_provider::resource(owner.get()));
+    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
+    let event = scope.root_nanbox(string(event));
+    let callback = perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(emit_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        4 + args.len() as u32,
+    );
+    // SAFETY: all captures fit the freshly allocated closure.
+    unsafe {
+        perry_ffi::set_closure_capture_f64(callback, 0, resource.get());
+        perry_ffi::set_closure_capture_f64(callback, 1, owner.get());
+        perry_ffi::set_closure_capture_f64(callback, 2, (1 + args.len()) as f64);
+        perry_ffi::set_closure_capture_f64(callback, 3, event.get());
+        for (i, arg) in args.iter().enumerate() {
+            perry_ffi::set_closure_capture_f64(callback, 4 + i as u32, arg.get());
+        }
+        js_queue_next_tick(callback as i64);
     }
 }
 
-/// Synthetic events have no driver completion to keep the owner alive. The
-/// nextTick closure supplies the ordinary traced owner edge instead.
-pub(crate) fn queue_emit(owner: f64, event: &str, args: &[f64]) {
-    queue_emit_with(owner, event, args, false);
-}
-fn queue_emit_with(owner: f64, event: &str, args: &[f64], terminal: bool) {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let args: Vec<_> = args.iter().map(|&arg| scope.root_nanbox(arg)).collect();
-    let resource = scope.root_nanbox(super::payload_provider::resource(owner.get()));
-    let args: Vec<_> = args.iter().map(|arg| arg.get()).collect();
-    queue_emit_in(resource.get(), owner.get(), event, &args, terminal);
-}
-pub(crate) fn queue_emit_in(resource: f64, owner: f64, event: &str, args: &[f64], terminal: bool) {
+fn schedule_emit(
+    info: &'static perry_ffi::JsFunctionInfo,
+    resource: f64,
+    owner: f64,
+    event: &str,
+    payload: f64,
+    terminal: bool,
+) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let resource = scope.root_nanbox(resource);
-    let args = argument_array(&scope, args);
+    let payload = scope.root_nanbox(payload);
     let event = scope.root_nanbox(string(event));
-    let callback = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(emit_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        5,
-    ) as i64);
+    let callback = scope.root_addr(perry_ffi::alloc_closure(info, 5) as i64);
     unsafe {
         let callback_ptr = callback.get() as *mut RawClosureHeader;
         perry_ffi::set_closure_capture_f64(callback_ptr, 0, owner.get());
         perry_ffi::set_closure_capture_f64(callback_ptr, 1, event.get());
-        perry_ffi::set_closure_capture_f64(callback_ptr, 2, boxed_addr(args.get()));
+        perry_ffi::set_closure_capture_f64(callback_ptr, 2, payload.get());
         perry_ffi::set_closure_capture_f64(callback_ptr, 3, resource.get());
         perry_ffi::set_closure_capture_f64(callback_ptr, 4, if terminal { 1.0 } else { 0.0 });
         js_queue_next_tick(callback.get());

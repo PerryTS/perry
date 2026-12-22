@@ -97,9 +97,12 @@ pub(crate) fn lower_expr(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<
             max_depth
         );
     }
-    let result = stacker::maybe_grow(EXPR_LOWER_STACK_RED_ZONE, EXPR_LOWER_STACK_SEGMENT, || {
-        lower_expr_impl(ctx, expr)
-    });
+    let result = match super::dead_zone::first_read(ctx, expr) {
+        Some(dead) => Ok(Expr::LocalGet(dead)),
+        None => stacker::maybe_grow(EXPR_LOWER_STACK_RED_ZONE, EXPR_LOWER_STACK_SEGMENT, || {
+            lower_expr_impl(ctx, expr)
+        }),
+    };
     ctx.expr_lower_depth -= 1;
     let mut result = result;
     // Reach facts need source identity in product mode too. Verdict offsets

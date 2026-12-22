@@ -258,10 +258,12 @@ impl Model {
                 if self.sum.pending.is_empty()
                     && self.marker_links.is_empty()
                     && self.act.as_ref().is_none_or(|a| a.woken.is_empty())
+                    && !self.settle_own_descs()
                     && !self.settle_for_in()
                     && !self.settle_val_runs()
                     && !self.settle_define()
                     && !self.settle_proto_first()
+                    && !self.settle_own_stopped()
                     && !self.settle_realm_set()
                     && !self.settle_record_entry()
                     && !self.settle_spread_other()
@@ -272,6 +274,7 @@ impl Model {
                     && !self.settle_ta_len()
                     && !self.settle_has_prop()
                     && !crate::builtins::settle_native_given(self)
+                    && !self.settle_deleted_keys()
                 {
                     break;
                 }

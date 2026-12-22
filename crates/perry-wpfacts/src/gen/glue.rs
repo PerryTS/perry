@@ -411,8 +411,16 @@ impl<'a> Gen<'a> {
                     }
                 }
                 let out = self.tmp("glue-pass");
-                for a in &args {
-                    self.m.edge(*a, out);
+                // `arrayRecordPayload(s, p = value, s = undefined)` is the
+                // payload's value (codegen `native_runtime_branch`): neither
+                // the released source nor the `undefined` written over it.
+                match (method, args.get(1)) {
+                    ("arrayRecordPayload", Some(&p)) => self.m.edge(p, out),
+                    _ => {
+                        for a in &args {
+                            self.m.edge(*a, out);
+                        }
+                    }
                 }
                 // The payload of a for-of record is iterated by the loop.
                 if method == "arrayRecordPayload" {
@@ -594,6 +602,25 @@ impl<'a> Gen<'a> {
                     // keeps the record for `require.cache`.
                     self.m.cons(value, Cons::CjsPublish { dst: registry });
                     self.m.edge(value, self.cjs_registry);
+                    // `require_path` caches the record the registry answers
+                    // under its file name. A CommonJS wrapper stores its
+                    // record there itself; a JSON module does not.
+                    if let Some(Expr::String(path)) = source_args.first() {
+                        if std::path::Path::new(path).is_absolute() {
+                            let key = Key::Named(self.m.atom(path));
+                            let site = self.m.anon_store_site();
+                            let region = self.m.thrown;
+                            self.m.cons(
+                                self.m.cjs_cache,
+                                Cons::Store {
+                                    key,
+                                    src: value,
+                                    site,
+                                    region,
+                                },
+                            );
+                        }
+                    }
                 }
                 // The partial publication hands over the module's factory:
                 // the runtime's path entry keeps it and calls it, with no

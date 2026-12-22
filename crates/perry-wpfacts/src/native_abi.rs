@@ -4,7 +4,7 @@ use crate::r#gen::{Fx, Gen};
 use perry_hir::{Export, Import, ImportSpecifier};
 use std::collections::BTreeMap;
 
-use crate::{NativeParam, NativePayload, NativeResult, NativeSignature};
+use crate::{NativeParam, NativePayload, NativeRejection, NativeResult, NativeSignature};
 
 /// The birth-template name of a native-born value (R-EXT-RESULT).
 pub(crate) const NATIVE_VALUE: &str = "native value";
@@ -121,6 +121,24 @@ impl Gen<'_> {
         ret
     }
 
+    /// R-EXT-BYTES: the `bytes` result of a manifest call. The boundary
+    /// (`js_native_abi_bytes_result`) makes it: `new Uint8Array(n)` of an
+    /// unknown `n` holding the library's bytes, so a plain Uint8Array over
+    /// its own ArrayBuffer (ECMA-262 23.2.5.1.6 AllocateTypedArrayBuffer),
+    /// with no own property. The library holds neither.
+    fn native_bytes(&mut self, mi: u32) -> NodeId {
+        let (t, n) = self.bobj_view(mi, "TypedArray");
+        let (buffer, _) = self.bobj_view(mi, "ArrayBuffer");
+        let viewed = crate::builtins::viewed_buffer(&mut self.m, t);
+        self.m.add_tok(viewed, buffer);
+        if let TokKind::Obj(tm, _) = self.m.toks[t as usize] {
+            crate::ta_slice::site_kind_of(&mut self.m, tm, perry_hir::ir::TYPED_ARRAY_KIND_UINT8);
+        }
+        let elements = self.m.field_any(t);
+        self.m.add_prim(elements, prim::NUM);
+        n
+    }
+
     pub(crate) fn native_call(
         &mut self,
         fx: &Fx,
@@ -132,7 +150,9 @@ impl Gen<'_> {
         let mut exposed = Vec::new();
         for (arg, param) in args.into_iter().zip(&sig.params) {
             match param {
-                NativeParam::Checked => {}
+                // A read-only span: the elements are read during the call,
+                // nothing is written or kept, so nothing is handed.
+                NativeParam::Checked | NativeParam::Bytes => {}
                 NativeParam::Json => {
                     let reason = self.m.reason("JSON.stringify value");
                     let region = self.sync_region();
@@ -151,8 +171,18 @@ impl Gen<'_> {
         // Only raw slots can carry references. Keep the foreign callback,
         // mutation and exception effects even when the return is scalar.
         let foreign = if !exposed.is_empty()
-            || matches!(sig.result, NativeResult::Foreign | NativeResult::Promise(_))
-        {
+            || match sig.result {
+                NativeResult::Foreign => true,
+                // A declared payload and a declared rejection leave no value
+                // of the library's. Without the premise both are claims of
+                // unknown code.
+                NativeResult::Promise(payload, rejection) => {
+                    !sig.handed
+                        || payload == NativePayload::Foreign
+                        || rejection == NativeRejection::Foreign
+                }
+                _ => false,
+            } {
             Some(self.native_foreign(fx.module, &sig, exposed, vec![]))
         } else {
             None
@@ -163,21 +193,36 @@ impl Gen<'_> {
         if self.ext_result_sabotage && sig.result == NativeResult::Foreign {
             sig.result = NativeResult::Number;
         }
+        // Negative control `extbytes`: it is claimed a `bytes` result.
+        if self.ext_bytes_sabotage && sig.result == NativeResult::Foreign {
+            sig.result = NativeResult::Bytes;
+        }
         let result = sig.result;
         let handed = sig.handed;
         self.m.native_extern_fired.push((fx.module, offset, sig));
         match result {
             NativeResult::Foreign => foreign.unwrap(),
-            NativeResult::Promise(payload) => {
-                // The runtime stores the completion JSValue verbatim. A
-                // rejection is a native-born value; the fulfillment is the
-                // declared payload (`promise<T>`).
-                let rejection = foreign.unwrap();
+            NativeResult::Promise(payload, rejection) => {
+                // The runtime stores the completion JSValue verbatim. The
+                // rejection is a native-born value, or the declared Error
+                // (`rejects: "error"`); the fulfillment is the declared
+                // payload (`promise<T>`).
+                let rejection = match rejection {
+                    // Or the TypeError the runtime makes of any other reason
+                    // (`js_native_abi_promise_rejects_error`).
+                    NativeRejection::Error if handed => {
+                        let declared = self.error_obj(fx.module, None);
+                        let made = self.m.runtime_error();
+                        self.m.add_tok(declared, made);
+                        declared
+                    }
+                    _ => foreign.unwrap(),
+                };
                 let value = match payload {
                     // Without the premise the payload kind is a claim of
                     // unknown code.
-                    _ if !handed => rejection,
-                    NativePayload::Foreign => rejection,
+                    _ if !handed => foreign.unwrap(),
+                    NativePayload::Foreign => foreign.unwrap(),
                     NativePayload::Number => self.prim_node(prim::NUM),
                     NativePayload::String => self.prim_node(prim::STR),
                     NativePayload::Boolean => self.prim_node(prim::BOOL),
@@ -193,6 +238,7 @@ impl Gen<'_> {
                 self.m.edge(rejection, rejected);
                 self.tok_node(t)
             }
+            NativeResult::Bytes => self.native_bytes(fx.module),
             NativeResult::Number => self.prim_node(prim::NUM),
             NativeResult::String => self.prim_node(prim::STR),
             NativeResult::Boolean => self.prim_node(prim::BOOL),

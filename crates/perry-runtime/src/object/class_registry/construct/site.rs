@@ -400,6 +400,7 @@ unsafe fn init_backed_builtin_receiver(
             | Identity::Response
             | Identity::Headers
             | Identity::Blob
+            | Identity::FormData
     ) {
         return None;
     }

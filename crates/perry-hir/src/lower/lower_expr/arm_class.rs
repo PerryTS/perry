@@ -634,6 +634,7 @@ fn template_static_init(
                     continue;
                 };
                 seq.push(Expr::StaticMethodCall {
+                    callee_text: None,
                     byte_offset: block_offset,
                     class_name: synthetic_name.clone(),
                     method_name: block_name,

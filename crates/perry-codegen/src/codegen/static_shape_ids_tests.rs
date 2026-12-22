@@ -1319,6 +1319,14 @@ fn keyless_class_seed_round_trips_through_the_sidecar_line() {
     let line = encode_static_seed(0x1000_0058, &shape);
     assert_eq!(line, "268435544 0 4 - 0x0 - c81");
     assert_eq!(decode_static_seed(&line), Some((0x1000_0058, shape)));
-    assert_eq!(decode_static_seed("268435544 0 4 - 0x0 - -"), None, "a literal");
-    assert_eq!(decode_static_seed("268435544 1 4 - 0x0 - c81"), None, "keys counted");
+    assert_eq!(
+        decode_static_seed("268435544 0 4 - 0x0 - -"),
+        None,
+        "a literal"
+    );
+    assert_eq!(
+        decode_static_seed("268435544 1 4 - 0x0 - c81"),
+        None,
+        "keys counted"
+    );
 }

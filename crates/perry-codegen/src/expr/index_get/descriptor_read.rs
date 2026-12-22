@@ -411,7 +411,7 @@ pub(crate) fn install(ctx: &mut FnCtx<'_>, body: &[Stmt], controls: &[&Expr]) ->
     if receivers.is_empty() {
         return Installed(Vec::new());
     }
-    let is_inert = |x: &Expr| crate::rooting::expr_is_inert_primitive(ctx, x);
+    let is_inert = |x: &Expr| crate::quiet::inert_operation(ctx, x);
     let trusted_of = |e: &Expr| receivers.iter().find(|&&r| read_shape(ctx, e, r)).copied();
     let enders =
         crate::collectors::region_enders_in_stmts_classified(body, controls, &is_inert, &|e| {

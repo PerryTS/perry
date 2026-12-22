@@ -13,3 +13,6 @@ perry-abi.workspace = true
 perry-hir.workspace = true
 perry-dispatch.workspace = true
 anyhow.workspace = true
+
+[dev-dependencies]
+perry-parser.workspace = true

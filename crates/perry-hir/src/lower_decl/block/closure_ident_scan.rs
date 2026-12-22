@@ -17,11 +17,18 @@
 //!   reference. The defaults and computed names inside either kind of
 //!   pattern are expressions, scanned like any other.
 //!
-//! The scan is name-based and over-approximates: it has no shadowing rules,
-//! and a name collected that is not a `let` / `const` of the scope being
-//! pre-registered is simply ignored. The identifiers it skips are the ones
-//! that cannot read a binding: the declared names of functions and classes,
-//! and everything inside a type position.
+//! The scan is name-based and over-approximates: a name collected that is not
+//! a binding of the scope being pre-registered is simply ignored. It has one
+//! shadowing rule: inside a function, the names the function declares for its
+//! whole body (its parameters, its `var`s, and the `let`, `const`, `class` and
+//! function declarations of its body's top level) are its own bindings, so a
+//! use of one there, or in a closure nested in it, never reads a binding
+//! outside the function (a nested function's own `var i`
+//! used to box the enclosing function's `var i`). A parameter default does not
+//! see the body's declarations, so only the parameters shadow it. Block-level
+//! declarations do not shadow (over-approximation). The identifiers it skips are
+//! the ones that cannot read a binding: the declared names of functions and
+//! classes, and everything inside a type position.
 //!
 //! A direct `eval(..)` can name any binding of its scope, in a string the scan
 //! cannot read (and a constant string lowers into real reads later), and it
@@ -66,14 +73,47 @@ struct ClosureRefs<'a> {
     /// Skip the bodies `with_pending_forward_class_bindings_hidden` keeps off a
     /// pending class binding (see `class_binding_reads_stmt`).
     hidden_members: bool,
+    /// The names each enclosing function (innermost last) declares for its
+    /// whole body; see the module docs. Empty unless `shadowing`.
+    own: Vec<HashSet<String>>,
+    shadowing: bool,
     out: &'a mut HashSet<String>,
 }
 
 impl ClosureRefs<'_> {
     fn reference(&mut self, id: &ast::Ident) {
-        if self.in_cl {
+        if self.in_cl && !self.own.iter().any(|names| names.contains(id.sym.as_ref())) {
             self.out.insert(id.sym.to_string());
         }
+    }
+
+    /// Run `f` with `names` declared by the function being walked.
+    fn declaring(&mut self, names: HashSet<String>, f: impl FnOnce(&mut Self)) {
+        if !self.shadowing || names.is_empty() {
+            return f(self);
+        }
+        self.own.push(names);
+        f(self);
+        self.own.pop();
+    }
+
+    /// A function's parameters, then its body with the body's own
+    /// declarations.
+    fn function_scope(
+        &mut self,
+        params: &[&ast::Pat],
+        visit_params: impl FnOnce(&mut Self),
+        body: &[ast::Stmt],
+        visit_body: impl FnOnce(&mut Self),
+    ) {
+        let mut param_names = HashSet::new();
+        for p in params {
+            pat_names(p, &mut param_names);
+        }
+        let mut body_names = param_names.clone();
+        body_declared_names(body, &mut body_names);
+        self.declaring(param_names, visit_params);
+        self.declaring(body_names, visit_body);
     }
 
     /// Run `f` as code that executes later, when the closure is called.
@@ -150,16 +190,31 @@ impl Visit for ClosureRefs<'_> {
 
     fn visit_function(&mut self, f: &ast::Function) {
         f.decorators.visit_with(self);
+        let params: Vec<&ast::Pat> = f.params.iter().map(|p| &p.pat).collect();
+        let body = f.body.as_ref().map_or(&[][..], |b| &b.stmts[..]);
         self.closure(|s| {
-            f.params.visit_with(s);
-            f.body.visit_with(s);
+            s.function_scope(
+                &params,
+                |s| f.params.visit_with(s),
+                body,
+                |s| f.body.visit_with(s),
+            );
         });
     }
 
     fn visit_arrow_expr(&mut self, a: &ast::ArrowExpr) {
+        let params: Vec<&ast::Pat> = a.params.iter().collect();
+        let body = match &*a.body {
+            ast::ArrowFunctionBody::FunctionBody(b) => &b.stmts[..],
+            _ => &[][..],
+        };
         self.closure(|s| {
-            a.params.visit_with(s);
-            a.body.visit_with(s);
+            s.function_scope(
+                &params,
+                |s| a.params.visit_with(s),
+                body,
+                |s| a.body.visit_with(s),
+            );
         });
     }
 
@@ -225,9 +280,22 @@ impl Visit for ClosureRefs<'_> {
         if self.member_body_is_hidden() {
             return;
         }
+        let params: Vec<&ast::Pat> = c
+            .params
+            .iter()
+            .filter_map(|p| match p {
+                ast::ParamOrTsParamProp::Param(p) => Some(&p.pat),
+                ast::ParamOrTsParamProp::TsParamProp(_) => None,
+            })
+            .collect();
+        let body = c.body.as_ref().map_or(&[][..], |b| &b.stmts[..]);
         self.closure(|s| {
-            c.params.visit_with(s);
-            c.body.visit_with(s);
+            s.function_scope(
+                &params,
+                |s| c.params.visit_with(s),
+                body,
+                |s| c.body.visit_with(s),
+            );
         });
     }
 
@@ -245,11 +313,60 @@ impl Visit for ClosureRefs<'_> {
     }
 }
 
+/// The binding names of a declaration pattern (not its defaults).
+fn pat_names(pat: &ast::Pat, out: &mut HashSet<String>) {
+    let mut idents = Vec::new();
+    super::collect_pat_forward_idents(pat, &mut idents);
+    out.extend(idents.into_iter().map(|(name, _)| name));
+}
+
+/// The names a function body declares for all of itself: every `var` in it
+/// (nested functions and classes excluded) and the `let`, `const`, `class`
+/// and function declarations of its top level.
+fn body_declared_names(body: &[ast::Stmt], out: &mut HashSet<String>) {
+    struct Vars<'a>(&'a mut HashSet<String>);
+    impl Visit for Vars<'_> {
+        noop_visit_type!();
+        fn visit_var_decl(&mut self, v: &ast::VarDecl) {
+            if v.kind == ast::VarDeclKind::Var {
+                for d in &v.decls {
+                    pat_names(&d.name, self.0);
+                }
+            }
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
+        fn visit_expr(&mut self, _: &ast::Expr) {}
+    }
+    for stmt in body {
+        stmt.visit_with(&mut Vars(out));
+        if let ast::Stmt::Decl(decl) = stmt {
+            match decl {
+                ast::Decl::Var(v) => {
+                    for d in &v.decls {
+                        pat_names(&d.name, out);
+                    }
+                }
+                ast::Decl::Fn(f) => {
+                    out.insert(f.ident.sym.to_string());
+                }
+                ast::Decl::Class(c) => {
+                    out.insert(c.ident.sym.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 pub(super) fn cic_stmt(s: &ast::Stmt, in_cl: bool, out: &mut HashSet<String>) {
     s.visit_with(&mut ClosureRefs {
         in_cl,
         targets: false,
         hidden_members: false,
+        own: Vec::new(),
+        shadowing: true,
         out,
     });
 }
@@ -269,6 +386,8 @@ pub(super) fn class_binding_reads_stmt(s: &ast::Stmt, out: &mut HashSet<String>)
         in_cl: false,
         targets: false,
         hidden_members: true,
+        own: Vec::new(),
+        shadowing: true,
         out,
     });
 }
@@ -278,6 +397,8 @@ pub(super) fn cic_expr(e: &ast::Expr, in_cl: bool, out: &mut HashSet<String>) {
         in_cl,
         targets: false,
         hidden_members: false,
+        own: Vec::new(),
+        shadowing: true,
         out,
     });
 }
@@ -289,6 +410,8 @@ pub(super) fn cic_pat(p: &ast::Pat, out: &mut HashSet<String>) {
         in_cl: false,
         targets: false,
         hidden_members: false,
+        own: Vec::new(),
+        shadowing: true,
         out,
     });
 }
@@ -300,6 +423,8 @@ pub(crate) fn cic_function(f: &ast::Function, out: &mut HashSet<String>) {
         in_cl: false,
         targets: false,
         hidden_members: false,
+        own: Vec::new(),
+        shadowing: false,
         out,
     });
 }

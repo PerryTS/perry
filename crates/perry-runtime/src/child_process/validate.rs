@@ -17,45 +17,6 @@ use super::{
     cp_value_to_string,
 };
 
-fn cp_inspect_received_string(received: &str) -> String {
-    // Node's ERR_INVALID_ARG_VALUE uses util.inspect's string quoting: prefer
-    // a delimiter absent from the value, and escape controls/backslashes.
-    let quote = if !received.contains('\'') {
-        '\''
-    } else if !received.contains('"') {
-        '"'
-    } else if !received.contains('`') && !received.contains("${") {
-        '`'
-    } else {
-        '\''
-    };
-    let mut display = String::with_capacity(received.len() + 2);
-    display.push(quote);
-    for ch in received.chars() {
-        match ch {
-            '\0' => display.push_str("\\x00"),
-            '\x08' => display.push_str("\\b"),
-            '\x0c' => display.push_str("\\f"),
-            '\n' => display.push_str("\\n"),
-            '\r' => display.push_str("\\r"),
-            '\t' => display.push_str("\\t"),
-            '\x0b' => display.push_str("\\v"),
-            '\\' => display.push_str("\\\\"),
-            ch if ch == quote => {
-                display.push('\\');
-                display.push(ch);
-            }
-            ch if ch.is_ascii_control() => {
-                use std::fmt::Write;
-                let _ = write!(display, "\\x{:02x}", ch as u32);
-            }
-            ch => display.push(ch),
-        }
-    }
-    display.push(quote);
-    display
-}
-
 fn cp_throw_null_bytes(name: &str, received: &str, path_like: bool) -> ! {
     let subject = if name.starts_with("options.") {
         "property"
@@ -67,7 +28,7 @@ fn cp_throw_null_bytes(name: &str, received: &str, path_like: bool) -> ! {
     } else {
         "a string without null bytes"
     };
-    let display = cp_inspect_received_string(received);
+    let display = crate::validators::received::inspect_string_quoted(received);
     let message = format!("The {subject} '{name}' must be {expected}. Received {display}");
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE");
 }

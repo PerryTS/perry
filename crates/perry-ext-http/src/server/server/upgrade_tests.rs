@@ -27,16 +27,14 @@ extern "C" fn observe(
     0.0
 }
 
-fn server(https: bool) -> i64 {
+fn server(https: bool) -> f64 {
     if https {
-        unsafe {
-            crate::server::https_server::js_node_https_create_server(
-                f64::from_bits(0x7ffc_0000_0000_0001),
-                0,
-            )
-        }
+        perry_ffi::initialize_runtime_fixture();
+        unsafe { crate::server::native_dispatch::js_ext_http_nm_install() };
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        crate::server::js_node_https_create_server(undefined, undefined)
     } else {
-        perry_ffi::register_handle(HttpServer::with_handler(0))
+        object::value(perry_ffi::register_handle(HttpServer::with_handler(0)))
     }
 }
 
@@ -60,20 +58,33 @@ fn delivery(https: bool) {
     unsafe {
         set_closure_capture_f64(callback.get() as *mut _, 0, 0.0);
     }
-    let server = server(https);
-    with_base_server_mut(server, |base| {
-        base.once_listeners
-            .insert("upgrade".into(), vec![callback.get()]);
-    })
-    .unwrap();
+    let owner = scope.root_nanbox(server(https));
+    let server = || object_handle(owner.get());
+    if https {
+        assert!(with_base_server(server(), |base| base.tls.is_some()).unwrap());
+        let event = constructor::key("upgrade");
+        unsafe {
+            perry_ffi::runtime_call(
+                owner.get(),
+                b"once",
+                &[event, object::value(callback.get())],
+            );
+        }
+    } else {
+        with_base_server_mut(server(), |base| {
+            base.once_listeners
+                .insert("upgrade".into(), vec![callback.get()]);
+        })
+        .unwrap();
+    }
     let request = perry_ffi::register_handle(String::from("request"));
     let socket = scope.root_nanbox(perry_ext_net::native_transport::new_socket(
         0,
         f64::from_bits(TAG_UNDEFINED),
     ));
     let socket = socket.get();
-    queue(server, request, socket);
-    assert_eq!(drain_upgrades(server), 1);
+    queue(server(), request, socket);
+    assert_eq!(drain_upgrades(server()), 1);
     unsafe {
         assert_eq!(closure_capture_f64(callback.get() as *const _, 0), 1.0);
         assert_eq!(
@@ -90,10 +101,13 @@ fn delivery(https: bool) {
         );
     }
     assert!(perry_ffi::get_handle::<String>(request).is_some());
-    assert!(with_base_server(server, |base| !base.once_listeners.contains_key("upgrade")).unwrap());
+    assert!(with_base_server(server(), |base| !base
+        .once_listeners
+        .contains_key("upgrade"))
+    .unwrap());
     // A later upgrade has no remaining once listener and must be disposed.
-    queue(server, request, socket);
-    assert_eq!(drain_upgrades(server), 1);
+    queue(server(), request, socket);
+    assert_eq!(drain_upgrades(server()), 1);
     unsafe {
         assert_eq!(closure_capture_f64(callback.get() as *const _, 0), 1.0);
         assert_eq!(
@@ -102,7 +116,9 @@ fn delivery(https: bool) {
         );
     }
     assert!(perry_ffi::get_handle::<String>(request).is_none());
-    perry_ffi::drop_handle(server);
+    if !https {
+        perry_ffi::drop_handle(server());
+    }
 }
 
 #[test]
@@ -119,7 +135,7 @@ fn http_upgrade_delivers_once_then_releases_unclaimed_upgrade() {
 fn deleted_server_releases_unclaimed_raw_upgrade() {
     worker(|| {
         let scope = perry_ffi::TransientRootScope::enter();
-        let server = server(true);
+        let server = object_handle(server(false));
         perry_ffi::drop_handle(server);
         let request = perry_ffi::register_handle(String::from("request"));
         let socket = scope.root_nanbox(perry_ext_net::native_transport::new_socket(
@@ -142,6 +158,7 @@ static OBSERVE_INFO: perry_ffi::JsFunctionInfo =
 
 fn worker(body: impl FnOnce() + Send + 'static) {
     std::thread::spawn(|| {
+        crate::test_runtime::install();
         let agent = perry_runtime::agent::enter_worker_agent();
         body();
         perry_runtime::agent::retire_agent(agent);

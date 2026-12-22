@@ -1,0 +1,1 @@
+- perf(codegen): a method call of a function value enters a plain body at the site; `fs[i](x)` reads the element through the dense-prefix arm (690 -> 65 instructions per call).

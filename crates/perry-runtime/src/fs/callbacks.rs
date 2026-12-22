@@ -463,8 +463,13 @@ pub extern "C" fn js_fs_statfs_callback(path_value: f64, arg1: f64, arg2: f64) -
 pub extern "C" fn js_fs_opendir_callback(path_value: f64, arg1: f64, arg2: f64) -> f64 {
     const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
     const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
+    let options = if extract_closure_ptr(arg1).is_null() {
+        arg1
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
+    };
     let cb = callback_or_arg2_named("callback", arg1, arg2);
-    let dir = match js_fs_opendir_value_with_path(path_value) {
+    let dir = match js_fs_opendir_value_with_path(path_value, options) {
         Ok(dir) => dir,
         Err(err) => {
             unsafe { call_cb_err1(cb, err.value()) };
@@ -912,8 +917,12 @@ pub extern "C" fn js_fs_fsync_callback(fd_value: f64, callback: f64) -> f64 {
         unsafe { call_cb_err1(cb, err_val) };
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let _ = js_fs_fsync_sync(fd_value);
-    call_cb0(cb);
+    unsafe {
+        match crate::fs::fsync_result(fd_value as i32) {
+            Ok(()) => call_cb0(cb),
+            Err(err_val) => call_cb_err1(cb, err_val.value()),
+        }
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -928,8 +937,12 @@ pub extern "C" fn js_fs_fdatasync_callback(fd_value: f64, callback: f64) -> f64 
         unsafe { call_cb_err1(cb, err_val) };
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let _ = js_fs_fdatasync_sync(fd_value);
-    call_cb0(cb);
+    unsafe {
+        match crate::fs::fdatasync_result(fd_value as i32) {
+            Ok(()) => call_cb0(cb),
+            Err(err_val) => call_cb_err1(cb, err_val.value()),
+        }
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 

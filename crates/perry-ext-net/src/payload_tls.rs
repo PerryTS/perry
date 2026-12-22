@@ -46,7 +46,8 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
         data: Option<&crate::TlsClientConfigData>,
     ) -> crate::tls::HandshakeFacts {
         let mut facts = crate::tls::HandshakeFacts::from_session(self, servername, verify, data);
-        if self.is_client() {
+        // Node asks the callback only about a chain that verified.
+        if self.is_client() && facts.authorized {
             facts.check_identity = Some(check_peer_identity);
         }
         facts
@@ -62,19 +63,18 @@ impl p::TlsAcceptor for ServerTls {
     }
 }
 
-/// The client socket's `checkServerIdentity`, run once the handshake is done.
-/// An HTTPS request ran it before dialling and left only its refusal.
-fn check_peer_identity(owner: f64) -> Result<f64, f64> {
+/// The client socket's `checkServerIdentity`, run once the handshake is done
+/// and the chain verified. Undefined accepts the peer.
+fn check_peer_identity(owner: f64, resumed: bool) -> Result<f64, f64> {
     unsafe extern "C" {
         fn js_tls_client_check_identity_from_metadata(owner: i64, threw: &mut i32) -> f64;
     }
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let state = scope.root_nanbox(socket::state(owner.get()));
-    let refusal = scope.root_nanbox(p::record_get(state.get(), "identityRefusal"));
-    if !JsValue::from_bits(refusal.get().to_bits()).is_undefined() {
-        p::record_set(state.get(), "identityRefusal", p::undefined());
-        return Ok(refusal.get());
+    let accepted = p::record_get(state.get(), "identityAccepted");
+    if resumed && accepted.to_bits() == JsValue::TRUE.bits() {
+        return Ok(p::undefined());
     }
     let mut threw = 0;
     let result = unsafe {
@@ -88,8 +88,7 @@ fn check_peer_identity(owner: f64) -> Result<f64, f64> {
 }
 
 /// `socket.authorizationError` of a peer `checkServerIdentity` refused: Node's
-/// `verifyError.code || verifyError.message`. A chain that already failed
-/// keeps its own error.
+/// `verifyError.code || verifyError.message`.
 fn record_refusal(owner: f64, refusal: f64) {
     let scope = TransientRootScope::enter();
     let refusal = scope.root_nanbox(refusal);
@@ -106,6 +105,11 @@ fn record_refusal(owner: f64, refusal: f64) {
         "authorized",
         f64::from_bits(JsValue::FALSE.bits()),
     );
+}
+
+fn record_acceptance(owner: f64) {
+    let state = socket::state(owner);
+    p::record_set(state, "authorized", f64::from_bits(JsValue::TRUE.bits()));
 }
 
 /// Write `output`, then a requested shutdown. False when the socket failed.
@@ -175,6 +179,7 @@ pub(crate) fn install_client(
 ) -> Result<(), String> {
     let client_config = crate::tls::build_client_config(verify, Some(&config))?;
     let server_name = crate::turnloop_tls::server_name(&servername)?;
+    let config = if verify { config } else { config.with_audit() };
     install_client_config(
         owner,
         client_config,
@@ -535,11 +540,13 @@ fn drive(owner: f64) {
             }
             let facts = if progress.handshake_done && !layer.secure_emitted {
                 layer.secure_emitted = true;
-                Some(layer.session.handshake_facts(
+                let facts = layer.session.handshake_facts(
                     &layer.servername,
                     layer.verify,
                     Some(&layer.config),
-                ))
+                );
+                layer.config.drop_audit();
+                Some(facts)
             } else {
                 None
             };
@@ -577,7 +584,7 @@ fn drive(owner: f64) {
     if let Some(facts) = facts {
         publish(owner.get(), &facts);
         if let Some(check_identity) = facts.check_identity {
-            let checked = check_identity(owner.get());
+            let checked = check_identity(owner.get(), facts.resumed);
             let threw = checked.is_err();
             let refusal = scope.root_nanbox(checked.unwrap_or_else(|thrown| thrown));
             if threw {
@@ -594,14 +601,19 @@ fn drive(owner: f64) {
             }
             // Node's `if (verifyError)`: any truthy result refuses the peer.
             if unsafe { js_is_truthy(refusal.get()) } != 0 {
-                if facts.authorized {
-                    record_refusal(owner.get(), refusal.get());
-                }
+                record_refusal(owner.get(), refusal.get());
                 if verify {
+                    p::record_set(
+                        socket::state(owner.get()),
+                        "identityRefused",
+                        f64::from_bits(JsValue::TRUE.bits()),
+                    );
                     settle_upgrade(owner.get(), Some("TLS identity callback rejected the peer"));
                     socket::destroy(owner.get(), refusal.get());
                     return;
                 }
+            } else {
+                record_acceptance(owner.get());
             }
             let (output, end) = unsafe {
                 let Some(layer) = p::socket_ptr(link)
@@ -621,11 +633,10 @@ fn drive(owner: f64) {
             return;
         }
         settle_upgrade(owner.get(), None);
-        events::emit(
-            owner.get(),
-            if server { "secure" } else { "secureConnect" },
-            &[],
-        );
+        events::emit(owner.get(), "secure", &[]);
+        if !server && io::matches(link, &snapshot) {
+            events::emit(owner.get(), "secureConnect", &[]);
+        }
     }
     if !io::matches(link, &snapshot) {
         return;
@@ -648,6 +659,8 @@ fn drive(owner: f64) {
     }
 }
 
+/// `authorized` stays false until `checkServerIdentity` accepted the peer, so
+/// the callback itself never sees its peer vouched for.
 fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -665,7 +678,9 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     p::record_set(
         state.get(),
         "authorized",
-        f64::from_bits(JsValue::from_bool(facts.authorized).bits()),
+        f64::from_bits(
+            JsValue::from_bool(facts.authorized && facts.check_identity.is_none()).bits(),
+        ),
     );
     if let Some((name, standard)) = facts.cipher.as_ref() {
         let cipher = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
@@ -691,7 +706,7 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
         if facts.authorized {
             f64::from_bits(JsValue::NULL.bits())
         } else {
-            events::string("DEPTH_ZERO_SELF_SIGNED_CERT")
+            events::string(facts.authorization_error)
         },
     );
     p::record_set(

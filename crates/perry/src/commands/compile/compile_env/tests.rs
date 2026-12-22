@@ -782,6 +782,8 @@ fn int32_operand_switches_are_cache_inputs() {
 fn double_exact_range_switches_are_cache_inputs() {
     for name in [
         "PERRY_FACTS_INT_BOUNDS",
+        "PERRY_FACTS_SUM_GUARD",
+        "PERRY_FACTS_WIDE_RUNGS",
         "PERRY_INT_RANGE_EXACT",
         "PERRY_SHIFT_COUNT_MASK",
     ] {

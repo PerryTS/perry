@@ -1,0 +1,1 @@
+- A host that seeds an agent before calling the compiled entry no longer aborts with "the adopted built-in records differ from the built ones": the static seed runs once per agent (Feather on Mac and iPhone) (#17314).

@@ -664,6 +664,18 @@ pub unsafe fn accept_start(core: *mut TransportCore, link: OwnerLink) -> NetResu
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// The sink borrows an unclaimed accept slot only for its dispatch.
+pub(super) unsafe fn accepted_addr(slot: i64, peer: bool) -> Option<SocketAddr> {
+    // SAFETY: the caller holds the link accept completion that lent the slot.
+    let slot = unsafe { &*(slot as *const AcceptSlot) };
+    let conn = slot.conn?;
+    if peer {
+        slot.peer
+    } else {
+        with_driver(|driver| driver.local_addr(conn).ok()).flatten()
+    }
+}
+
 /// Install the connection an accept completion carries into a fresh payload's
 /// core. Valid only inside the sink call that received `completion`; a
 /// connection the sink does not install is closed by the runtime after the

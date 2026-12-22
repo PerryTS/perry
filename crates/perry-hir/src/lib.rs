@@ -50,6 +50,7 @@ pub mod patched_builtins;
 pub mod private_names;
 pub mod proto_key;
 pub mod solid_jsx;
+pub mod source_positions;
 pub mod source_remap;
 pub mod stable_hash;
 pub mod tdz_check;

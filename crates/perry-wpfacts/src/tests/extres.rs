@@ -3,15 +3,19 @@
 //! primitives, or a value foreign code was handed; never the unknown value.
 //! A call is foreign when it is declared or its callee is native-born.
 use super::*;
-use crate::{NativeParam as P, NativePayload as Y, NativeResult as R};
+use crate::{NativeParam as P, NativePayload as Y, NativeRejection as J, NativeResult as R};
 
 const MANIFEST: &[(&str, &[P], R)] = &[
-    ("nx_h", &[P::Checked], R::Promise(Y::Foreign)),
-    ("nx_hn", &[P::Checked], R::Promise(Y::Number)),
-    ("nx_hj", &[P::Checked], R::Promise(Y::Json)),
+    ("nx_h", &[P::Checked], R::Promise(Y::Foreign, J::Foreign)),
+    ("nx_hn", &[P::Checked], R::Promise(Y::Number, J::Foreign)),
+    ("nx_hj", &[P::Checked], R::Promise(Y::Json, J::Foreign)),
     ("nx_v", &[P::Checked], R::Foreign),
     ("nx_take", &[P::Foreign], R::Undefined),
     ("nx_num", &[P::Checked], R::Number),
+    ("nx_bytes", &[P::Bytes], R::Number),
+    ("nx_ptr", &[P::Foreign], R::Undefined),
+    ("nx_u8", &[P::Checked], R::Bytes),
+    ("nx_he", &[P::Checked], R::Promise(Y::Undefined, J::Error)),
 ];
 
 const DECLS: &str = r#"
@@ -21,6 +25,10 @@ declare function nx_hj(x: number): Promise<any>;
 declare function nx_v(x: number): any;
 declare function nx_take(x: any): void;
 declare function nx_num(x: number): number;
+declare function nx_bytes(x: Uint8Array): number;
+declare function nx_ptr(x: Uint8Array): void;
+declare function nx_u8(x: number): any;
+declare function nx_he(x: number): Promise<void>;
 "#;
 
 fn solve(body: &str, sabotage: Option<&str>) -> (ProgramFacts, String) {
@@ -165,6 +173,8 @@ struct Run {
     /// primitives, holds any token, holds a token that is neither) of its
     /// first parameter.
     params: Vec<(String, bool, bool, u16, bool, bool)>,
+    /// The solve stopped at its work limit instead of its fixpoint.
+    aborted: bool,
 }
 
 impl Run {
@@ -243,6 +253,7 @@ fn run_as(body: &str, sabotage: Option<&str>, handed: bool) -> Run {
     Run {
         flag: m.foreign_fn_value,
         params,
+        aborted: m.aborted,
     }
 }
 
@@ -359,7 +370,10 @@ if (v.foo === k) tq(1);
         assert!(r.runs(f), "{f} may run");
     }
     let (top, nv, prim) = r.param("tr");
-    assert!(nv && prim != 0, "a key read gives the native value and the primitives");
+    assert!(
+        nv && prim != 0,
+        "a key read gives the native value and the primitives"
+    );
     assert!(!top, "and not the unknown value");
     assert!(!r.flag);
 }
@@ -382,7 +396,6 @@ if (v === k) te(1); else tn(1);
     assert!(r.runs("te") && r.runs("tn"));
 }
 
-
 /// ECMA-262 10.1.9.2 OrdinarySet: a store into a native-born value runs
 /// the setter the value inherits (the program put it on
 /// `%Object.prototype%`), with the stored value as its argument.
@@ -397,7 +410,10 @@ v.zz = new K();
 "#,
         None,
     );
-    assert!(r.runs("hit"), "the inherited setter runs with the stored value");
+    assert!(
+        r.runs("hit"),
+        "the inherited setter runs with the stored value"
+    );
     assert!(!r.flag);
 }
 
@@ -433,7 +449,10 @@ main();
         None,
     );
     let (top, nv, prim) = r.param("seen");
-    assert!(nv && prim != 0 && !top, "native-born and primitives, not the unknown value");
+    assert!(
+        nv && prim != 0 && !top,
+        "native-born and primitives, not the unknown value"
+    );
     assert!(!r.flag);
 }
 
@@ -483,7 +502,14 @@ seen(nx_v(1));
 #[test]
 fn a_native_value_inherits_from_every_prototype_an_allowed_entry_gives() {
     let protos = perry_api_manifest::handed_prototypes();
-    for expected in ["Object", "Array", "Error", "TypeError", "RangeError", "Promise"] {
+    for expected in [
+        "Object",
+        "Array",
+        "Error",
+        "TypeError",
+        "RangeError",
+        "Promise",
+    ] {
         assert!(protos.contains(&expected), "{expected}");
     }
     for proto in protos {
@@ -518,7 +544,10 @@ fn a_native_value_inherits_from_every_prototype_an_allowed_entry_gives() {
                 (top, nv)
             };
             let (top, nv) = this_of(read);
-            assert!(top || nv, "{proto}: `{read}` runs the member with the value as this");
+            assert!(
+                top || nv,
+                "{proto}: `{read}` runs the member with the value as this"
+            );
             let (_, nv) = this_of("");
             assert!(!nv, "{proto}: without `{read}` no native value is its this");
         }
@@ -561,7 +590,10 @@ mul(v * 2);
     let (top, nv, p) = r.param("cat");
     assert!(!top && !nv && p == prim::STR, "{p:#x}");
     let (top, nv, p) = r.param("mul");
-    assert!(!top && !nv && p & prim::NUM != 0 && p & prim::STR == 0, "{p:#x}");
+    assert!(
+        !top && !nv && p & prim::NUM != 0 && p & prim::STR == 0,
+        "{p:#x}"
+    );
     assert!(!r.flag);
 }
 
@@ -587,7 +619,10 @@ if (o.flag) { lit(o); }
     let (top, nv, _) = r.param("no");
     assert!(!top && nv, "the value passes the negation");
     let (top, nv, _) = r.param("lit");
-    assert!(!top && nv, "the native value passes beside a program object");
+    assert!(
+        !top && nv,
+        "the native value passes beside a program object"
+    );
     assert!(
         !r.params.iter().any(|p| p.0 == "lit" && p.5),
         "the object whose field is false does not pass"
@@ -597,4 +632,89 @@ if (o.flag) { lit(o); }
     let r = run(body, Some("nbtruthy"));
     let (_, nv, _) = r.param("yes");
     assert!(!nv);
+}
+
+/// ABI 0.6 `bytes` (PAYKIND1): a read-only span hands nothing, so the
+/// view's facts survive the call; the same view passed as `ptr` is handed.
+const BYTES: &str = r#"class B { data = new Uint8Array(4) }
+const b = new B();
+CALL(b.data);
+/*M*/ console.log(b.data.length, b.data.byteLength);
+"#;
+
+#[test]
+fn a_bytes_argument_keeps_its_facts() {
+    let (pf, src) = solve(&BYTES.replace("CALL", "nx_bytes"), None);
+    assert!(proven(&pf, &src, "data", "/*M*/"));
+    assert!(proven(&pf, &src, "length", "/*M*/"));
+    assert!(proven(&pf, &src, "byteLength", "/*M*/"));
+}
+
+#[test]
+fn a_ptr_argument_is_handed() {
+    let (pf, src) = solve(&BYTES.replace("CALL", "nx_ptr"), None);
+    assert!(!proven(&pf, &src, "length", "/*M*/"));
+    assert!(!proven(&pf, &src, "byteLength", "/*M*/"));
+}
+
+/// Native code that was handed a native-born value may call it, and what
+/// that call is handed it may call again: each such call is the callback of
+/// the program's foreign call it runs in, for the native callee
+/// (`Model::foreign_callback`). The calls reach a fixpoint; a function
+/// foreign code holds is still called with native-born values and
+/// primitives.
+#[test]
+fn a_native_value_handed_back_to_native_code_reaches_a_fixpoint() {
+    let r = run(
+        r#"function cb(a: any) { return a; }
+function held(a: any) { return a; }
+const v = nx_v(1);
+v.k = held;
+nx_take(v);
+nx_take(cb);
+"#,
+        None,
+    );
+    assert!(!r.aborted, "the solve reaches its fixpoint");
+    let (_, nv, prim) = r.param("cb");
+    assert!(nv && prim != 0, "a handed callback gets native-born values");
+    let (_, nv, prim) = r.param("held");
+    assert!(nv && prim != 0, "a held function is called by native code");
+}
+
+/// R-EXT-BYTES: a `bytes` result and its ArrayBuffer are program births: the
+/// views made of them and their reads are proven, and nothing native-born
+/// reaches a callee.
+#[test]
+fn a_bytes_result_is_a_born_typed_array() {
+    let body = r#"function f(a: any) { return a; }
+function g(a: any) { return a; }
+const u = nx_u8(4);
+const big = new BigUint64Array(u.buffer);
+/*M*/ console.log(u.length, big.byteLength);
+f(u); g(u.buffer);
+"#;
+    let (pf, src) = solve(body, None);
+    for key in ["length", "byteLength"] {
+        assert!(proven(&pf, &src, key, "/*M*/"), "{key} {}", pf.dump_text());
+    }
+    let r = run(body, None);
+    for p in ["f", "g"] {
+        let (top, nv, _) = r.param(p);
+        assert!(!top && !nv && r.runs(p), "{p}");
+    }
+    assert!(!r.flag);
+}
+
+/// `rejects: "error"`: the rejection is a born Error, not a native-born
+/// value, and only under the library's premise.
+#[test]
+fn a_declared_rejection_is_a_born_error() {
+    let body = r#"function f(a: any) { return a; }
+nx_he(1).catch(f);
+"#;
+    let (top, nv, _) = run(body, None).param("f");
+    assert!(!top && !nv);
+    let (top, _, _) = run_as(body, None, false).param("f");
+    assert!(top, "without the premise the rejection is unknown");
 }

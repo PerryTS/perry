@@ -1,9 +1,41 @@
 //! Message-method transfer admission, before entry validation or detachment.
+use crate::builtins::arithmetic::js_value_is_object;
 use crate::gc::RuntimeHandleScope;
-use crate::value::{js_nanbox_get_pointer, JSValue};
+use crate::validators::received::throw_type_error_with_code;
+use crate::value::JSValue;
 
-fn optional_sequence(value: f64) -> Option<f64> {
-    if !crate::builtins::arithmetic::js_value_is_object(value) {
+fn collect(mut step: impl FnMut(i64) -> Option<f64>) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
+    let mut index = 0;
+    while let Some(value) = step(index) {
+        let item_scope = RuntimeHandleScope::new();
+        let value = item_scope.root_nanbox_f64(value);
+        let array =
+            result.with_mut_ptr(|p| crate::array::js_array_push_f64(p, value.get_nanbox_f64()));
+        result.set_raw_mut_ptr(array);
+        index += 1;
+    }
+    result
+        .with_mut_ptr::<crate::array::ArrayHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64))
+}
+
+/// Node spreads SafeArrayIterator(transferList) into the constructor's
+/// internal list. Each step reads length again, including after a getter.
+pub fn worker_data_transfer_sequence(value: f64) -> f64 {
+    if crate::value::js_is_truthy(value) == 0 {
+        return f64::from_bits(JSValue::undefined().bits());
+    }
+    let scope = RuntimeHandleScope::new();
+    let list = scope.root_nanbox_f64(value);
+    collect(|index| {
+        (index < crate::array::arraylike_length(list.get_nanbox_f64()))
+            .then(|| crate::array::arraylike_get(list.get_nanbox_f64(), index))
+    })
+}
+
+fn iterator_sequence(value: f64, check: impl Fn(i64, f64)) -> Option<f64> {
+    if !js_value_is_object(value) {
         return None;
     }
     let scope = RuntimeHandleScope::new();
@@ -27,7 +59,7 @@ fn optional_sequence(value: f64) -> Option<f64> {
             0,
         )
     };
-    if !crate::builtins::arithmetic::js_value_is_object(iterator) {
+    if !js_value_is_object(iterator) {
         return None;
     }
     let iterator = scope.root_nanbox_f64(iterator);
@@ -35,11 +67,72 @@ fn optional_sequence(value: f64) -> Option<f64> {
     if !crate::proxy::is_callable_function(next) {
         return None;
     }
-    Some(unsafe {
-        crate::array::js_iterator_step_rest_to_array(
-            iterator.get_nanbox_f64(),
-            next,
-            f64::from_bits(JSValue::bool(false).bits()),
+    let next = scope.root_nanbox_f64(next);
+    Some(collect(|index| {
+        let mut item = f64::from_bits(JSValue::undefined().bits());
+        if unsafe {
+            crate::array::js_iterator_step(
+                iterator.get_nanbox_f64(),
+                next.get_nanbox_f64(),
+                &mut item,
+            )
+        } != 0
+        {
+            return None;
+        }
+        check(index, item);
+        Some(item)
+    }))
+}
+
+fn optional_sequence(value: f64) -> Option<f64> {
+    // MessagePort admission snapshots the length and roots each indexed
+    // Get in port_transfer::prepare. Never even read an Array's @@iterator.
+    if crate::proxy_hooks::proxy_is_proxy(value) == 0
+        && crate::array::js_array_is_array(value).to_bits() == JSValue::bool(true).bits()
+    {
+        return Some(value);
+    }
+    iterator_sequence(value, |_, _| {})
+}
+
+fn transfer_option(options: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    let key = crate::string::intern_ascii_literal(b"transfer");
+
+    unsafe { crate::object::native_get::get_by_canonical_key(options.get_nanbox_f64(), key) }
+}
+
+/// Web IDL sequence<object> validates each yield before requesting the next.
+pub(crate) fn structured_clone_transfer_sequence(options: f64) -> f64 {
+    let options_value = JSValue::from_bits(options.to_bits());
+    if options_value.is_undefined() || options_value.is_null() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    if !js_value_is_object(options) {
+        throw_type_error_with_code(
+            "Failed to execute 'structuredClone': Options cannot be converted to a dictionary",
+            "ERR_INVALID_ARG_TYPE",
+        );
+    }
+
+    let value = transfer_option(options);
+    if JSValue::from_bits(value.to_bits()).is_undefined() {
+        return value;
+    }
+    iterator_sequence(value, |index, item| {
+        if !js_value_is_object(item) {
+            throw_type_error_with_code(
+                &format!("Failed to execute 'structuredClone': transfer in Options[{index}] is not an object."),
+                "ERR_INVALID_ARG_TYPE",
+            );
+        }
+    })
+    .unwrap_or_else(|| {
+        throw_type_error_with_code(
+            "Failed to execute 'structuredClone': transfer in Options cannot be converted to sequence.",
+            "ERR_INVALID_ARG_TYPE",
         )
     })
 }
@@ -52,8 +145,8 @@ pub extern "C-unwind" fn js_worker_transfer_sequence(value: f64) -> f64 {
     if js.is_undefined() || js.is_null() {
         return f64::from_bits(JSValue::undefined().bits());
     }
-    if !crate::builtins::arithmetic::js_value_is_object(value.get_nanbox_f64()) {
-        crate::validators::received::throw_type_error_with_code(
+    if !js_value_is_object(value.get_nanbox_f64()) {
+        throw_type_error_with_code(
             "Optional transferList argument must be an iterable",
             "ERR_INVALID_ARG_TYPE",
         );
@@ -62,18 +155,14 @@ pub extern "C-unwind" fn js_worker_transfer_sequence(value: f64) -> f64 {
         return sequence;
     }
     // A malformed direct record falls back only after its factory/next reads.
-    let key = crate::string::intern_ascii_literal(b"transfer");
-    let transfer = crate::object::js_object_get_field_by_name_f64(
-        js_nanbox_get_pointer(value.get_nanbox_f64()) as *const crate::object::ObjectHeader,
-        key,
-    );
+    let transfer = transfer_option(value.get_nanbox_f64());
     if JSValue::from_bits(transfer.to_bits()).is_undefined() {
         return transfer;
     }
     if let Some(sequence) = optional_sequence(transfer) {
         return sequence;
     }
-    crate::validators::received::throw_type_error_with_code(
+    throw_type_error_with_code(
         "Optional options.transfer argument must be an iterable",
         "ERR_INVALID_ARG_TYPE",
     )
@@ -87,6 +176,7 @@ static KEEP_WORKER_TRANSFER_SEQUENCE: extern "C-unwind" fn(f64) -> f64 =
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::js_nanbox_get_pointer;
 
     fn field(object: f64, name: &[u8], value: f64) {
         let scope = RuntimeHandleScope::new();

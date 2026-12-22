@@ -175,6 +175,11 @@ pub(crate) fn build_and_run_link(
     for obj_path in obj_paths {
         cmd.arg(obj_path);
     }
+    if let Some(platform) = super::super::app_intents_build::platform(target) {
+        cmd.args(super::super::app_intents_build::link_inputs(
+            ctx, &platform,
+        )?);
+    }
     cmd.args(super::link_pad_args());
 
     // HarmonyOS: pick up native C objects that build.rs scripts emitted
@@ -307,14 +312,18 @@ pub(crate) fn build_and_run_link(
             // `--version` was ~80% dyld). Nothing consumes those exports —
             // plugins dlopen their own dylibs and resolve from their own
             // handle (never `dlsym(RTLD_DEFAULT/SELF)` into the host) — except
-            // the plugin-host mode, which force-exports its API via `-u` and
-            // must keep the trie. A link whose PERRY_EXTRA_LINK_ARGS names its
+            // the plugin-host mode and a program with `@tool` methods, which
+            // force-export their API via `-u` and must keep the trie. A link whose PERRY_EXTRA_LINK_ARGS names its
             // exports (the agent framework's `-exported_symbols_list`) keeps
             // exactly those; ld64 rejects both flags together.
             let names_exports = super::extra_link_args()
                 .iter()
                 .any(|arg| arg.contains("-exported_symbol"));
-            if !ctx.needs_plugins && ctx.native_addons.is_empty() && !names_exports {
+            if !ctx.needs_plugins
+                && ctx.native_addons.is_empty()
+                && ctx.tool_host_exports().is_empty()
+                && !names_exports
+            {
                 cmd.arg("-Wl,-no_exported_symbols");
             }
         }
@@ -1250,8 +1259,9 @@ pub(crate) fn build_and_run_link(
                 }
                 if native_lib.handed_only {
                     let stdlib = stdlib_lib.clone().or_else(|| find_stdlib_library(target));
-                    let runtime: Vec<&Path> =
-                        std::iter::once(runtime_lib).chain(stdlib.as_deref()).collect();
+                    let runtime: Vec<&Path> = std::iter::once(runtime_lib)
+                        .chain(stdlib.as_deref())
+                        .collect();
                     handed_imports::verify(&native_lib.module, prebuilt, &runtime)
                         .map_err(|e| anyhow!(e))?;
                 }
@@ -1420,8 +1430,9 @@ pub(crate) fn build_and_run_link(
                         let lib = dedup_native_lib_for_tier3(target, lib_name, lib);
                         if native_lib.handed_only {
                             let stdlib = stdlib_lib.clone().or_else(|| find_stdlib_library(target));
-                            let runtime: Vec<&Path> =
-                                std::iter::once(runtime_lib).chain(stdlib.as_deref()).collect();
+                            let runtime: Vec<&Path> = std::iter::once(runtime_lib)
+                                .chain(stdlib.as_deref())
+                                .collect();
                             handed_imports::verify(&native_lib.module, &lib, &runtime)
                                 .map_err(|e| anyhow!(e))?;
                         }
@@ -1866,6 +1877,32 @@ pub(crate) fn build_and_run_link(
         }
     }
 
+    // The start tier of the default hot-text order (`hot_text_start`): the
+    // runtime functions this program's start run reaches, read from the
+    // inputs of this link. After the link-cache key, like the stubs above.
+    // Not for the CTEVAL runner (it links the `_cteval` archives): it runs
+    // once, inside the compile.
+    let mut start_script_to_clean: Option<PathBuf> = None;
+    let runner_link = runtime_lib
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.ends_with("_cteval"));
+    if !runner_link {
+        let stdlib_archive = stdlib_lib.as_deref().filter(|_| ctx.needs_stdlib);
+        let runtime_archives: Vec<&Path> =
+            std::iter::once(runtime_lib).chain(stdlib_archive).collect();
+        if let Some((start_cmd, script)) = super::hot_text_start::apply(
+            &cmd,
+            obj_paths,
+            &runtime_archives,
+            &ctx.cache_dir,
+            verbose,
+        ) {
+            cmd = start_cmd;
+            start_script_to_clean = Some(script);
+        }
+    }
+
     let mut response_file_to_clean: Option<PathBuf> = None;
     if cfg!(target_os = "windows")
         || std::env::var_os("PERRY_FORCE_LINK_RESPONSE_FILE").is_some()
@@ -1903,6 +1940,9 @@ pub(crate) fn build_and_run_link(
         let _ = fs::remove_file(path);
     }
     if let Some(path) = lazy_stubs_to_clean {
+        let _ = fs::remove_file(path);
+    }
+    if let Some(path) = start_script_to_clean {
         let _ = fs::remove_file(path);
     }
     if let Some(path) = embedded_info_plist_path {

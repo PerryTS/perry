@@ -405,8 +405,10 @@ pub(crate) fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Type>
             method_name,
             args,
             byte_offset,
+            callee_text,
         } => Expr::StaticMethodCall {
             byte_offset: *byte_offset,
+            callee_text: callee_text.clone(),
             class_name: class_name.clone(),
             method_name: method_name.clone(),
             args: args

@@ -4,9 +4,10 @@
 //! It covers what an argument usually is, a tree of plain records and dense arrays of
 //! primitives and closures, and builds what `JSON.parse(JSON.stringify(value))` with
 //! the function markers would. Anything else answers `false`, and the caller sends
-//! the JSON instead: a class instance, a `toJSON`, an accessor, an index key, a page
-//! object, a bigint, a string that is not UTF-8, or more than [`MAX_DEPTH`] levels
-//! (which a cycle reaches).
+//! the JSON instead: a class instance, a `toJSON` (own or inherited), an accessor, an
+//! index key, an array whose prototype chain was written to, a page object, a bigint,
+//! a string that is not UTF-8, or more than [`MAX_DEPTH`] levels (which a cycle
+//! reaches).
 //!
 //! The walk reads the heap without allocating on it, so the caller suppresses the
 //! collector around it and every pointer stays put. For the same reason it declines
@@ -142,13 +143,23 @@ unsafe fn array(
     global_proof: &mut bool,
     depth: u32,
 ) -> bool {
+    // Past this check no holder can supply `toJSON` or an index, so a hole is null.
+    if super::stringify_tojson_probe::array_chain_may_have_to_json(arr) {
+        return false;
+    }
+    if !*global_proof {
+        *global_proof =
+            super::stringify_tojson_probe::data_record_global_to_json_absent_without_gc();
+        if !*global_proof {
+            return false;
+        }
+    }
     let length = (*arr).length;
     let elements = crate::array::array_elements_ptr(arr).cast::<u64>();
     out.push(TAPE_ARRAY);
     out.extend_from_slice(&length.to_le_bytes());
     for i in 0..length as usize {
         let bits = *elements.add(i);
-        // JSON writes a hole or `undefined` element as null.
         if bits == crate::value::TAG_HOLE || bits == TAG_UNDEFINED {
             out.push(TAPE_NULL);
         } else if !item(bits, out, hand_out, global_proof, depth) {

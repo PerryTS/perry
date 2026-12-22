@@ -39,13 +39,13 @@ pub(crate) fn arm_crypto_create_ecdh(
     _callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
-    let curve_box = lower_expr(ctx, &args[0])?;
-    let blk = ctx.block();
-    let curve_handle = unbox_ffi_str_arg(blk, &curve_box);
-    Ok(blk.call(DOUBLE, "js_crypto_create_ecdh", &[(I64, &curve_handle)]))
+    let curve = match args.first() {
+        Some(curve) => lower_expr(ctx, curve)?,
+        None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    };
+    Ok(ctx
+        .block()
+        .call(DOUBLE, "js_crypto_create_ecdh", &[(DOUBLE, &curve)]))
 }
 
 /// `crypto.createDiffieHellman(...)` and related DH constructors/getters.

@@ -25,6 +25,7 @@ pub(crate) use global_copy::{global_copy_declared, global_own_copy, global_token
 mod builtin_resolver;
 mod intrinsic;
 mod loads;
+pub(crate) use loads::typed_array_chain_absent;
 pub(crate) mod members;
 mod methods;
 mod namespace_calls;
@@ -64,8 +65,8 @@ pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
 };
 pub(crate) use call_effects::dynamic_code::{
-    drain_ns_pair_replay, dynamic_function, function_ctor_runs_code, indirect_eval,
-    interp_replaced_pair_call,
+    drain_ns_pair_replay, dynamic_function, dynamic_function_ctor, function_ctor_call,
+    function_ctor_runs_code, indirect_eval, interp_replaced_pair_call,
 };
 pub(crate) use call_effects::host_events::{
     host_report_readers, is_worker_constructor, worker_construct, worker_filename, worker_host,
@@ -125,9 +126,11 @@ use intrinsic::prototype_calls::{opaque_member, undescribed_member};
 pub(crate) use intrinsic::receivers::{
     native_receiver, never_callable, no_this_value, primitive_this_prim,
 };
-pub(crate) use intrinsic::writes::intrinsic_miss_on;
+use intrinsic::typed_chain::lost_keys;
+pub(crate) use intrinsic::typed_chain::{typed_array_holders, typed_length_written};
 pub use intrinsic::writes::intrinsic_written;
-use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
+use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten, intrinsic_unwritten_for};
+pub(crate) use intrinsic::writes::{intrinsic_miss_for, intrinsic_miss_on};
 #[cfg(test)]
 pub(crate) use loads::declared_any;
 pub use loads::*;
@@ -223,7 +226,8 @@ pub(crate) use proto_chain::own_props::{
 };
 use proto_chain::seeds::seed_family;
 pub(crate) use proto_chain::seeds::{
-    born_with_function_proto, declared_proto, intrinsic_proto_seeds, stand_in_proto_value,
+    born_with_function_proto, declared_proto, fn_kind_proto, intrinsic_proto_seeds,
+    stand_in_proto_value,
 };
 pub use undeclared::{
     builtin_function, declared_data_global, global_object, global_store_escapes, native_may_be,
@@ -262,3 +266,12 @@ pub(crate) fn protocol_native_call(
 /// The template kind of a CreateAsyncFromSyncIterator wrapper
 /// (`%AsyncFromSyncIteratorPrototype%`).
 pub(crate) const ASYNC_FROM_SYNC_ITERATOR_KIND: &str = members::ASYNC_FROM_SYNC_ITERATOR;
+
+/// R-NS-PRIM-CALL: namespace `ns` declares member `name` as a primitive
+/// (`Mem::Prim`): a call of it throws a TypeError unless a store replaced it.
+pub(crate) fn ns_prim_member(ns: BuiltinNs, name: &str) -> bool {
+    matches!(
+        members::ns_member(ns, name),
+        Some(Some(members::Mem::Prim(_)))
+    )
+}

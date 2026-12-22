@@ -187,13 +187,23 @@ pub(super) fn ns_export(
 /// [[Get]] gives (10.4.6.8). `None` for a private name, an absent or
 /// ambiguous name, or a binding the solve made no field for.
 pub(super) fn ns_call_binding(m: &Model, ns: Tok, a: Atom) -> Option<NodeId> {
-    if m.is_private_atom(a) {
+    m.fields.get(&(ns_binding(m, ns, a)?, a)).copied()
+}
+
+/// Rule R-NS-GET (ECMA-262 10.4.6.8 [[Get]] of a module namespace): the
+/// namespace whose module binds name `a` of namespace `ns`, when `a`
+/// resolves to exactly one binding (`resolve_export`). A read of `a` from
+/// `ns` is that binding's value and nothing else: a namespace has no
+/// prototype (10.4.6.1 [[GetPrototypeOf]] is null) and no accessor
+/// (10.4.6.6 [[DefineOwnProperty]] adds none), and a bound name is never
+/// absent. `None` for a private name, an absent, ambiguous or unknown name
+/// (`default` through `export *`, a star source outside the program, a name
+/// exported to the module's other units only).
+pub(crate) fn ns_binding(m: &Model, ns: Tok, a: Atom) -> Option<Tok> {
+    if m.is_private_atom(a) || !matches!(m.toks[ns as usize], TokKind::ModNs(_)) {
         return None;
     }
-    match resolve_export(m, ns, a, &mut Vec::new()) {
-        Ok(Some(b)) => m.fields.get(&(b, a)).copied(),
-        _ => None,
-    }
+    resolve_export(m, ns, a, &mut Vec::new()).ok().flatten()
 }
 
 /// ResolveExport (ECMA-262 16.2.1.6.3) of name `a` on the module of
@@ -214,6 +224,11 @@ fn resolve_export(m: &Model, ns: Tok, a: Atom, seen: &mut Vec<Tok>) -> Result<Op
     }
     seen.push(ns);
     if m.ns_own.contains(&(ns, a)) {
+        // A name exported to the module's other units only is no key of
+        // the namespace (§12.3): what a read of it gives is not modeled here.
+        if m.ns_unit_only.contains(&(ns, a)) {
+            return Err(());
+        }
         return Ok(Some(ns));
     }
     if &*m.atoms[a as usize] == "default" {

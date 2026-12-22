@@ -293,7 +293,7 @@ fn typeof_before_an_ambient_let_does_not_throw() {
     );
     let probe = function_debug(&hir, "probe");
     assert!(
-        probe.contains(&global_read("realBlock")),
+        probe.contains(crate::tdz_check::TDZ_THROW) && !probe.contains(&global_read("realBlock")),
         "control: `typeof` of a lexical binding in its TDZ throws: {probe}"
     );
     assert!(

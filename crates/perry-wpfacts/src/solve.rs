@@ -9,13 +9,13 @@
 //! design section 3.2; `scripts/wpfacts_recompute.py` re-implements them.
 
 mod accessor_lookup;
-mod native_born;
 mod accessors;
 mod copy;
 mod define;
 mod forin_copy;
 mod lookup;
 pub(crate) mod map_vals;
+mod native_born;
 mod not_error;
 mod own_read;
 mod proto_first;
@@ -29,6 +29,7 @@ use crate::builtins;
 
 mod call_and_construct;
 mod native_value;
+pub(crate) mod own_descs;
 mod reflect_construct;
 mod shared;
 mod this_bind;
@@ -43,6 +44,7 @@ pub(crate) mod proxy;
 
 #[path = "solve/store.rs"]
 mod store;
+mod typed_stores;
 
 mod descriptor;
 mod escape;
@@ -192,11 +194,20 @@ impl Model {
         }
         self.add_tokens_vd(n, Tokens::Slice(toks), prim, strs, sdelta, syms);
     }
-    /// Past one of the solve's explicit deterministic limits (default none):
-    /// work, nodes or points-to entries. The compile then fails
-    /// (`Model::bound_error`); there is no cheaper mode.
+    /// The facts phase's work so far: this model's and the earlier passes'
+    /// (`Model::work_before`). The work bound reads it.
+    pub(crate) fn phase_work(&self) -> u64 {
+        self.work_before
+            .saturating_add(self.work_total())
+            .saturating_add(if self.gen_budget && !self.work_sabotage {
+                self.gen_units.get()
+            } else {
+                0
+            })
+    }
+
     pub(crate) fn work_exceeded(&self) -> bool {
-        (self.max_work != 0 && self.work_total() > self.max_work)
+        (self.max_work != 0 && self.phase_work() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
@@ -206,10 +217,10 @@ impl Model {
     /// when it switches to the finite fallback.
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
-        if self.max_work != 0 && self.work_total() > self.max_work {
+        if self.max_work != 0 && self.phase_work() > self.max_work {
             r.push(format!(
                 "max_work (work {} > {})",
-                self.work_total(),
+                self.phase_work(),
                 self.max_work
             ));
         }
@@ -244,7 +255,7 @@ impl Model {
             "PERRY_FACTS_MAX_WORK"
         };
         let mut knobs = Vec::new();
-        if self.max_work != 0 && self.work_total() > self.max_work {
+        if self.max_work != 0 && self.phase_work() > self.max_work {
             knobs.push(work_knob);
         }
         if (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
@@ -424,6 +435,9 @@ impl Model {
         if !fresh.is_empty() {
             let old = std::mem::take(&mut node.pts);
             node.pts = self.sets.extend(old, &fresh);
+            if node.this_callee() {
+                self.this_callable_join(n, fresh.iter().copied());
+            }
         }
         // ⊤ arrived: a member listed before it and escaped since is that ⊤
         // now, and leaves the set (rebuilt) and the node's delta.
@@ -562,6 +576,7 @@ impl Model {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::Falsy { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }
@@ -1095,6 +1110,7 @@ impl Model {
         mut c: Cons,
         frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
     ) {
+        self.gen_units.set(self.gen_units.get() + 1);
         // R-B1-CONV: the read's node is converted before any value reaches it.
         if let Cons::IdxLoad {
             dst, conv: true, ..
@@ -1622,6 +1638,7 @@ impl Model {
                 | Cons::GreaterThan { .. }
                 | Cons::IntegerEqual { .. }
                 | Cons::PrimEqual { .. }
+                | Cons::PrimNoneOf { .. }
                 | Cons::TypeofValue { .. }
                 | Cons::ProxyArmTarget { .. }
                 | Cons::Load { .. }
@@ -1641,7 +1658,7 @@ impl Model {
                 // (`builtins::intrinsic_miss_on`).
                 // An own descriptor observes only the declared holder.
                 TokKind::NativeProto(..)
-                    if matches!(c, Cons::OwnDescriptor { .. })
+                    if matches!(c, Cons::OwnDescriptor { .. } | Cons::OwnDescs { .. })
                         && builtins::descriptor_prototype(self, *t).is_some() => {}
                 TokKind::NativeProto(..) if builtins::realm_proto_of(self, *t).is_some() => {}
                 TokKind::NativeProto(..) => native = true,

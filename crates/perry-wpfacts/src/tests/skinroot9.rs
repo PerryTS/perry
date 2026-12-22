@@ -180,13 +180,17 @@ fn keep_skinroot13_array_ordinary_read_keeps_accessor() {
 fn keep_skinroot13_forin_path_gate_open_is_wide() {
     let unnamed = prog("dst[name] = o.s[name];", "const o: any = { s: src };")
         .replace("for (const name in src)", "for (const name in o.s)");
-    for body in [
-        unnamed.clone(),
-        unnamed.replace("dst[name] =", "o.s = o; dst[name] ="),
-    ] {
-        let k = kept(&whole(&body));
-        assert!(!k.top && k.funcs == 0 && k.objs.is_empty(), "{k:?}");
-    }
+    let k = kept(&whole(&unnamed));
+    assert!(!k.top && k.funcs == 0 && k.objs.is_empty(), "{k:?}");
+    // Gate open. A parsed object may own an enumerable `__proto__`
+    // (ECMA-262 25.5.1 CreateDataProperty), the loop then yields that key,
+    // and after `o.s = o` the ordinary read `o["__proto__"]` is the
+    // accessor of B.2.2.1: `Object.prototype` itself becomes dst's
+    // prototype, which the model answers with ⊤ (`Cons::ProtoGiven`).
+    let k = kept(&whole(
+        &unnamed.replace("dst[name] =", "o.s = o; dst[name] ="),
+    ));
+    assert!(k.top || k.funcs == 0 && k.objs.is_empty(), "{k:?}");
     let pre = format!("{ENUM_PROTO} class Shifted {{}} const o: any = {{ s: src }}; Object.setPrototypeOf(o, new Shifted());");
     let body = prog("dst[name] = o.s[name];", &pre)
         .replace("for (const name in src)", "for (const name in o.s)");

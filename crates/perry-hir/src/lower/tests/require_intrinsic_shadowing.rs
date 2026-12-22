@@ -129,4 +129,3 @@ fn test_function_require_with_body_still_shadows_the_namespace_fast_path() {
         "the `net` binding must stay a runtime local under a shadowing require: {dump}"
     );
 }
-

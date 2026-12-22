@@ -34,6 +34,7 @@ Native Executable
 | `perry-codegen-wasm` | WebAssembly code generation for `--target web-legacy`, the previous browser backend (HIR → WASM bytecode + JS bridge); `--target web` links the Preview 1 module instead |
 | `perry-codegen-js` | Legacy JavaScript code generator (still present for the JS minifier; `perry-codegen-wasm` serves `--target web-legacy`) |
 | `perry-codegen-swiftui` | SwiftUI code generation for WidgetKit extensions |
+| `perry-math` | `Math.*` as Node computes it (V8 fdlibm, glibc `pow`), shared by constant folding in `perry-hir` and the runtime |
 | `perry-runtime` | Runtime library: NaN-boxed values, GC, arena allocator, objects, arrays, strings |
 | `perry-wasm-host-native` | WebAssembly engine linked by native renderers that enable `perry-runtime/native-host-wasm`. The runtime uses host jobs for asynchronous operations and keeps engine-owned memory alive through ArrayBuffer leases. |
 | `perry-ffi` | Stable interface used by native binding crates |

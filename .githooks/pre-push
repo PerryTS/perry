@@ -44,18 +44,28 @@ if [[ ${#files[@]} -eq 0 ]]; then
     exit $failed
 fi
 
+if ! rustfmt --version >/dev/null 2>&1; then
+    echo "pre-push: rustfmt is not available; install the pinned toolchain's rustfmt component" >&2
+    exit 1
+fi
+
 # Checks the pushed blob, not the working tree. rustfmt exits 0 on a stdin
-# diff, so any output is the failure signal.
+# diff, so any output or a non-zero status is the failure signal. The
+# native_*_branch.rs files are include! expression fragments, not standalone
+# files rustfmt can parse; the compiler checks their syntax. A `@generated`
+# file is skipped, as cargo fmt skips it through its module's #[rustfmt::skip].
 echo "pre-push: rustfmt on ${#files[@]} changed file(s)"
 crates=()
 for entry in "${files[@]}"; do
     path="${entry#*:}"
-    out="$(git show "$entry" | rustfmt --check --config-path rustfmt.toml 2>&1)"
-    if [[ -n "$out" ]]; then
+    [[ "$path" == crates/*/* ]] && crates+=("$(cut -d/ -f2 <<<"$path")")
+    [[ "$path" == crates/perry-codegen/src/lower_call/native/native_*_branch.rs ]] && continue
+    git show "$entry" | head -n 1 | grep -q '@generated' && continue
+    if ! out="$(set -o pipefail; git show "$entry" | rustfmt --check --config-path rustfmt.toml 2>&1)" ||
+        [[ -n "$out" ]]; then
         printf '  needs formatting: %s\n' "$path"
         failed=1
     fi
-    [[ "$path" == crates/*/* ]] && crates+=("$(cut -d/ -f2 <<<"$path")")
 done
 [[ $failed -eq 1 ]] && echo "  fix with: cargo fmt --all"
 

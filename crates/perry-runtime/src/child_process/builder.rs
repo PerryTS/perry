@@ -33,19 +33,27 @@ pub(crate) fn cp_build_object(methods: &[(&str, CpFn)], shape_id: u32) -> *mut O
         packed.as_ptr(),
         packed.len() as u32,
     );
-    let this_bits = JSValue::pointer(obj as *const u8).bits();
+    // Each method closure allocates and may collect: the object is rooted and
+    // read back after every allocation.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(obj);
     for (i, (_name, func)) in methods.iter().enumerate() {
         let closure = js_closure_alloc(*func, 1);
-        js_closure_set_capture_ptr(closure, 0, this_bits as i64);
+        let obj = object.get_raw_mut_ptr::<ObjectHeader>();
+        js_closure_set_capture_ptr(closure, 0, JSValue::pointer(obj as *const u8).bits() as i64);
         js_object_set_field(obj, i as u32, JSValue::pointer(closure as *const u8));
     }
-    obj
+    object.get_raw_mut_ptr::<ObjectHeader>()
 }
 
 pub(crate) fn cp_install_dispose(cp: f64) {
-    let Some(obj) = cp_object_ptr(cp) else {
+    if cp_object_ptr(cp).is_none() {
         return;
-    };
+    }
+    // The closure, its metadata, the keys and the symbol allocate: the
+    // ChildProcess and the closure are rooted and read back at each use.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cp = scope.root_nanbox_f64(cp);
 
     let closure = js_closure_alloc(
         crate::fn_info!(cp_method_dispose, 0; with_declared(0), with_length(0)),
@@ -54,14 +62,21 @@ pub(crate) fn cp_install_dispose(cp: f64) {
     if closure.is_null() {
         return;
     }
-    js_closure_set_capture_ptr(closure, 0, cp.to_bits() as i64);
-    crate::object::set_bound_native_closure_name(closure, "");
-    crate::object::set_builtin_closure_length(closure as usize, 0);
-    let dispose_value = cp_box_ptr(closure as *const u8);
+    js_closure_set_capture_ptr(closure, 0, cp.get_nanbox_f64().to_bits() as i64);
+    let dispose = scope.root_raw_mut_ptr(closure);
+    crate::object::set_bound_native_closure_name(dispose.get_raw_mut_ptr(), "");
+    crate::object::set_builtin_closure_length(dispose.get_raw_mut_ptr::<u8>() as usize, 0);
 
     let hidden_attrs = crate::object::PropertyAttrs::new(true, false, true);
     for key in ["__perry_dispose__", "@@__perry_wk_dispose"] {
-        cp_set_field(cp, key.as_bytes(), dispose_value);
+        cp_set_field(
+            cp.get_nanbox_f64(),
+            key.as_bytes(),
+            cp_box_ptr(dispose.get_raw_mut_ptr::<u8>()),
+        );
+        let Some(obj) = cp_object_ptr(cp.get_nanbox_f64()) else {
+            return;
+        };
         crate::object::set_builtin_property_attrs(obj as usize, key.to_string(), hidden_attrs);
     }
 
@@ -69,7 +84,11 @@ pub(crate) fn cp_install_dispose(cp: f64) {
     if !dispose_sym.is_null() {
         let dispose_sym_value = cp_box_ptr(dispose_sym as *const u8);
         unsafe {
-            crate::symbol::js_object_set_symbol_property(cp, dispose_sym_value, dispose_value);
+            crate::symbol::js_object_set_symbol_property(
+                cp.get_nanbox_f64(),
+                dispose_sym_value,
+                cp_box_ptr(dispose.get_raw_mut_ptr::<u8>()),
+            );
         }
     }
 }

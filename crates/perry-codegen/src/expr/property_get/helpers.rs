@@ -625,7 +625,7 @@ pub(crate) fn lower_raw_f64_class_field_get_for_number_context(
             (val_raw, is_plain)
         };
         let fast_idx = ctx.new_block("ptr_shape_get_number.plain");
-        let coerce_idx = ctx.new_block("ptr_shape_get_number.coerce");
+        let coerce_idx = ctx.new_cold_block("ptr_shape_get_number.coerce");
         let merge_idx = ctx.new_block("ptr_shape_get_number.merge");
         let fast_label = ctx.block_label(fast_idx);
         let coerce_label = ctx.block_label(coerce_idx);

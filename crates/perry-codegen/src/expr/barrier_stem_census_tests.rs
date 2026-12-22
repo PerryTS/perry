@@ -101,6 +101,7 @@ pub(super) enum StemKind {
 pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[
     ("apush", StemKind::GenerationTested),
     ("append", StemKind::ValueAndGenerationTested),
+    ("capture_set", StemKind::ValueAndGenerationTested),
     ("class_field_set", StemKind::PointerTestedStore),
     ("ctor_prologue", StemKind::ValueAndGenerationTested),
     ("dynarr.set", StemKind::ValueAndGenerationTested),
@@ -700,8 +701,74 @@ fn stem_is_init_store(stem: &str) -> bool {
     matches!(stem, "append" | "ctor_prologue" | "l2b" | "idxset.extend")
 }
 
+/// The word `value` copies: follows bitcasts, `add i64 %v, 0` and the pointer
+/// mask back to the instruction that made it. A rooted base (a closure's
+/// captured scope base, R-SCOPE-BASE-ROOT) is reloaded from its frame root at
+/// every use, so the barrier's slot and the store's address are two copies of
+/// one reload, never one SSA name.
+fn word_root(function: &str, value: &str) -> String {
+    let mut v = value.to_string();
+    while let Some(d) = def_of(function, &v) {
+        let copy = d.starts_with("bitcast ")
+            || (d.starts_with("add i64 ") && d.ends_with(", 0"))
+            || (d.starts_with("and i64 ")
+                && d.ends_with(&format!(", {}", crate::nanbox::POINTER_MASK_I64)));
+        match copy.then(|| operand(d, 0)).flatten() {
+            Some(next) => v = next,
+            None => break,
+        }
+    }
+    v
+}
+
+/// The address register `reg` names, spelled by its def chain. The
+/// root-reload pass re-derives an entry-cached capture cell from its shadow
+/// root in every block (`load ptr addrspace(1)` of the root, the relocation
+/// `asm`, bitcasts, the pointer mask, a constant offset), so a barrier's slot
+/// and the store's pointer can be distinct registers for one word: they name
+/// the same slot when their chains reach the same root at the same offset.
+/// Any other register is its own key.
+fn slot_key(function: &str, reg: &str) -> String {
+    let mask = format!(", {}", crate::nanbox::POINTER_MASK);
+    let mut reg = reg.to_string();
+    let mut offset: i64 = 0;
+    for _ in 0..16 {
+        let Some(def) = def_of(function, &reg) else {
+            break;
+        };
+        let next = if def.starts_with("load ptr addrspace(1), ptr ") {
+            return format!("root {} +{offset}", operand(def, 0).unwrap_or_default());
+        } else if def.starts_with("bitcast ")
+            || def.starts_with("call i64 asm \"\", \"=r,0\"(ptr addrspace(1) ")
+            || (def.starts_with("and i64 ") && def.ends_with(&mask))
+        {
+            operand(def, 0)
+        } else if def.starts_with("add i64 ") {
+            match def
+                .rsplit(", ")
+                .next()
+                .and_then(|n| n.trim().parse::<i64>().ok())
+            {
+                Some(n) => {
+                    offset += n;
+                    operand(def, 0)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+        match next {
+            Some(next) => reg = next,
+            None => break,
+        }
+    }
+    format!("{reg} +{offset}")
+}
+
 /// The slot address the barrier call in block `barrier` passes (its second
-/// argument), and every `store` in `body` whose pointer is `inttoptr` of it.
+/// argument), and every `store` in `body` whose pointer is `inttoptr` of a
+/// copy of it ([`word_root`]).
 fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<String> {
     let Some(call) = block_body_exact(function, barrier).and_then(|b| {
         b.lines()
@@ -720,7 +787,10 @@ fn stores_to_barrier_slot(function: &str, barrier: &str, body: &str) -> Vec<Stri
             l.rsplit("ptr ").next().map(str::trim).is_some_and(|p| {
                 def_of(function, p).is_some_and(|d| {
                     d.starts_with("inttoptr i64 ")
-                        && operand(d, 0).as_deref() == Some(slot.as_str())
+                        && operand(d, 0).is_some_and(|p| {
+                            word_root(function, &p) == word_root(function, &slot)
+                                || slot_key(function, &p) == slot_key(function, &slot)
+                        })
                 })
             })
         })
@@ -1776,6 +1846,7 @@ fn probe_ir(stem: &str) -> String {
         "apush" => apush_ir(),
         "frame_slot" => frame_slot_probe::ir(),
         "append" => append_ir(),
+        "capture_set" => crate::codegen::trusted_box_callback_tests::capture_update_ir(),
         "family_set" | "l2s" | "l2i" => family_store_ir(),
         "l2b" => super::field_hole_tests::birth_ir(),
         "heal_field" => super::index_get::proven_array_tests::heal_field_ir(),
@@ -1822,6 +1893,10 @@ fn census_every_registered_stem_has_a_live_verified_witness() {
 /// `js_slot_store_obligations` call (no inline string addref, no inline
 /// barrier or its parent gate), and the fallback is the one
 /// `perry_store_or_put` call (no inline probe/`[[Set]]` pair).
+/// A from-birth field definition (`l2b`) is no assignment: the miss arm its
+/// store joins holds the one `js_class_field_add` call and nothing else. That
+/// is read at the site, because the other stores of the same function take a
+/// different tier in a strict module than in a sloppy one.
 #[test]
 fn the_store_site_keeps_only_the_fast_store_inline() {
     assert_default_barrier_env_not_disabled();
@@ -1848,11 +1923,111 @@ fn the_store_site_keeps_only_the_fast_store_inline() {
                 );
             }
             assert!(
-                f.contains(OBLIGATIONS_CALL) && f.contains("call double @perry_store_or_put("),
-                "{stem}: one obligations call and one store-or-put call:\n{f}"
+                f.contains(OBLIGATIONS_CALL),
+                "{stem}: one obligations call:\n{f}"
+            );
+            if stem != "l2b" {
+                assert!(
+                    f.contains("call double @perry_store_or_put("),
+                    "{stem}: one store-or-put call:\n{f}"
+                );
+                continue;
+            }
+            if let Err(err) = verify_birth_store_fallback(f) {
+                panic!("{err}:\n{f}");
+            }
+        }
+    }
+}
+
+/// The miss arm of every from-birth store of `f`: the block that joins the
+/// store's return block (`l2b.gc_bookkeeping.done.<n>`) at their merge holds
+/// one call, the field definition.
+fn verify_birth_store_fallback(f: &str) -> Result<(), String> {
+    let stores = all_numbered_labels(f, "l2b.gc_bookkeeping.done.");
+    if stores.is_empty() {
+        return Err("l2b: no arm returns to its store".to_string());
+    }
+    for store in stores {
+        let term = terminator_of(f, &store).unwrap_or_default();
+        let merge = term
+            .strip_prefix("br label %")
+            .ok_or_else(|| format!("l2b: %{store} ends in `{term}`"))?
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .next()
+            .unwrap_or_default();
+        let misses: Vec<String> = predecessors(f, merge)
+            .into_iter()
+            .filter(|p| *p != store)
+            .collect();
+        if misses.is_empty() {
+            return Err(format!("l2b: %{merge} joins %{store} with no miss arm"));
+        }
+        for miss in misses {
+            let body = block_body_exact(f, &miss).unwrap_or_default();
+            let calls: Vec<&str> = body.lines().filter(|l| l.contains("call ")).collect();
+            if !matches!(calls[..], [c] if c.contains("call double @js_class_field_add(")) {
+                return Err(format!(
+                    "l2b: %{miss} must hold the one field definition call, found {calls:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The check above reads the miss arm itself: a `[[Set]]` in place of the
+/// definition, or a second call beside it, turns every from-birth function red.
+#[test]
+fn sabotage_changing_the_birth_miss_arm_goes_red() {
+    let ir = birth_ir_functions();
+    for (what, doctored) in [
+        (
+            "a store-or-put in place of the definition",
+            ir.replace(
+                "call double @js_class_field_add(",
+                "call double @perry_store_or_put(",
+            ),
+        ),
+        (
+            "a second call beside the definition",
+            ir.lines()
+                .flat_map(|l| {
+                    let extra = l
+                        .contains("call double @js_class_field_add(")
+                        .then_some("  call void @js_stack_overflow()");
+                    extra.into_iter().chain([l])
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+    ] {
+        let doctored = assert_changed(&ir, &doctored, what);
+        for f in function_bodies(&doctored) {
+            assert!(
+                verify_birth_store_fallback(f).is_err(),
+                "l2b: {what} must go red:\n{f}"
             );
         }
     }
+}
+
+/// The functions of the `l2b` probe that hold a from-birth arm, each of them
+/// passing the miss-arm check as emitted.
+fn birth_ir_functions() -> String {
+    let ir = probe_ir("l2b");
+    let functions: Vec<String> = function_bodies(&ir)
+        .filter(|f| !all_numbered_labels(f, "l2b.gc_bookkeeping.").is_empty())
+        .map(|f| format!("\ndefine {f}"))
+        .collect();
+    assert!(!functions.is_empty(), "l2b: the probe must reach the arm");
+    let ir = functions.concat();
+    for f in function_bodies(&ir) {
+        if let Err(err) = verify_birth_store_fallback(f) {
+            panic!("pristine IR must pass: {err}:\n{f}");
+        }
+    }
+    ir
 }
 
 /// Surgery helpers assert they CHANGED the IR, so a sabotage that misses its
@@ -2262,5 +2437,18 @@ fn idxset_bounded_without_the_quiet_facts_stores_through_the_inbounds_barrier() 
     );
     if let Err(err) = verify_stem_ir(&ir, "idxset.inbounds", StemKind::ValueAndGenerationTested) {
         panic!("the refused loop's store must keep a live verified barrier: {err}\n{ir}");
+    }
+}
+
+/// The census probes `capture_set` on a captured update; an ASSIGNMENT to a
+/// trusted captured cell is the other writer of that stem
+/// (`bind_lowered_value_to_local`), held to the same floor: the barrier before
+/// the store, its SATB numeric arm included.
+#[test]
+fn a_trusted_captured_assignment_takes_the_capture_set_barrier_before_its_store() {
+    assert_default_barrier_env_not_disabled();
+    let ir = crate::codegen::trusted_box_callback_tests::capture_assign_ir();
+    if let Err(err) = verify_stem_ir(&ir, "capture_set", StemKind::ValueAndGenerationTested) {
+        panic!("capture_set (assignment) failed its IR witness: {err}\n{ir}");
     }
 }

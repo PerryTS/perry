@@ -1,8 +1,6 @@
 //! `events.on(...)` async-iterator machinery.
 //!
-//! Moved verbatim from the `events.rs` trunk during the file split. Node's
-//! `on()` returns an async iterator that buffers emitted events and blocks
-//! `next()` until one arrives.
+//! An iterator and its listeners capture the same GC-traced state.
 
 use super::*;
 
@@ -12,21 +10,12 @@ use perry_runtime::{
     Promise, StringHeader,
 };
 
-// `events.on(...)` async-iterator state. Node's `on()` returns an async
-// iterator that buffers emitted events and blocks `next()` until one arrives.
-// The shared state lives in a GC-rooted JS array (the returned handle keeps it
-// reachable) with this fixed layout:
-//   [0] buffer        — FIFO of `[arg]` arrays awaiting consumption
-//   [1] pending       — FIFO of `next()` Promises blocked on a future event
-//   [2] done          — bool: iteration ended (return() / abort)
-//   [3] abort_reason  — the AbortError to reject `next()` with, or undefined
-//   [4] emitter       — the emitter / EventTarget value (for listener removal)
-//   [5] listener      — the queue listener closure (for removal on return)
-//   [6] event         — the event name value
+// FIFO queues of argument arrays and waiting promises, followed by the
+// terminal state and the registrations needed to detach on every exit.
 const EVENTS_ON_BUFFER: u32 = 0;
 const EVENTS_ON_PENDING: u32 = 1;
 const EVENTS_ON_DONE: u32 = 2;
-const EVENTS_ON_ABORT: u32 = 3;
+const EVENTS_ON_ERROR: u32 = 3;
 const EVENTS_ON_EMITTER: u32 = 4;
 const EVENTS_ON_LISTENER: u32 = 5;
 const EVENTS_ON_EVENT: u32 = 6;
@@ -34,19 +23,21 @@ const EVENTS_ON_CLOSE_EVENTS: u32 = 7;
 const EVENTS_ON_CLOSE_LISTENER: u32 = 8;
 const EVENTS_ON_SIGNAL: u32 = 9;
 const EVENTS_ON_ABORT_LISTENER: u32 = 10;
-const EVENTS_ON_ITER_SHAPE_ID: u32 = 0x7FFF_FF60;
+const EVENTS_ON_ERROR_LISTENER: u32 = 11;
+const EVENTS_ON_ITER_SHAPE_ID: u32 = 0x7FFF_FF61;
 
 unsafe fn events_on_state_new() -> *mut ArrayHeader {
-    let state = js_array_alloc(11);
-    let buffer = js_array_alloc(0);
-    let pending = js_array_alloc(0);
-    let _ = js_array_push_f64(state, js_nanbox_pointer(buffer as i64));
-    let _ = js_array_push_f64(state, js_nanbox_pointer(pending as i64));
-    let _ = js_array_push_f64(state, TAG_FALSE_F64);
-    for _ in EVENTS_ON_ABORT..=EVENTS_ON_ABORT_LISTENER {
-        let _ = js_array_push_f64(state, f64::from_bits(TAG_UNDEFINED_F64_BITS));
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let state = scope.root_raw_mut_ptr(js_array_alloc(EVENTS_ON_ERROR_LISTENER + 1));
+    for _ in EVENTS_ON_BUFFER..=EVENTS_ON_PENDING {
+        let queue = js_array_alloc(0);
+        js_array_push_f64(state.get_raw_mut_ptr(), js_nanbox_pointer(queue as i64));
     }
-    state
+    js_array_push_f64(state.get_raw_mut_ptr(), TAG_FALSE_F64);
+    for _ in EVENTS_ON_ERROR..=EVENTS_ON_ERROR_LISTENER {
+        js_array_push_f64(state.get_raw_mut_ptr(), undefined_value());
+    }
+    state.get_raw_mut_ptr()
 }
 
 unsafe fn events_on_state_array(state: *mut ArrayHeader, idx: u32) -> *mut ArrayHeader {
@@ -69,8 +60,6 @@ fn events_resolved_iter_promise(value: f64, done: bool) -> f64 {
     let p = perry_runtime::promise::js_promise_resolved(events_iter_result(value, done));
     f64::from_bits(JSValue::pointer(p as *const u8).bits())
 }
-
-fn register_events_on_arities() {}
 
 /// The queue listener fired for each emitted event. Resolves a blocked `next()`
 /// Promise immediately if one is waiting, otherwise buffers the args array.
@@ -100,7 +89,10 @@ extern "C" fn events_on_queue_listener(
             let promise = js_nanbox_get_pointer(perry_runtime::array::js_array_shift_f64(pending))
                 as *mut Promise;
             if !promise.is_null() {
-                js_promise_resolve(promise, events_iter_result(args_val, false));
+                let scope = perry_runtime::gc::RuntimeHandleScope::new();
+                let promise = scope.root_raw_mut_ptr(promise);
+                let result = events_iter_result(args_val, false);
+                js_promise_resolve(promise.get_raw_mut_ptr(), result);
             }
         } else {
             let buffer = events_on_state_array(state, EVENTS_ON_BUFFER);
@@ -113,8 +105,7 @@ extern "C" fn events_on_queue_listener(
     f64::from_bits(TAG_UNDEFINED_F64_BITS)
 }
 
-/// `next()` — drain a buffered event, reject on abort, finish when done, or
-/// return a pending Promise the listener will resolve on the next event.
+/// Buffered events precede a stored error, which only one pull observes.
 extern "C" fn events_on_next(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -129,138 +120,154 @@ extern "C" fn events_on_next(
             let args_val = perry_runtime::array::js_array_shift_f64(buffer);
             return events_resolved_iter_promise(args_val, false);
         }
-        let abort = perry_runtime::array::js_array_get_f64(state, EVENTS_ON_ABORT);
-        if abort.to_bits() != TAG_UNDEFINED_F64_BITS {
-            let p = js_promise_new();
-            js_promise_reject(p, abort);
-            return f64::from_bits(JSValue::pointer(p as *const u8).bits());
+        let error = perry_runtime::array::js_array_get_f64(state, EVENTS_ON_ERROR);
+        if error.to_bits() != TAG_UNDEFINED_F64_BITS {
+            events_on_state_set(state, EVENTS_ON_ERROR, undefined_value());
+            return js_nanbox_pointer(perry_runtime::js_promise_rejected(error) as i64);
         }
         let done = perry_runtime::array::js_array_get_f64(state, EVENTS_ON_DONE);
         if done.to_bits() == TAG_TRUE_F64.to_bits() {
             return events_resolved_iter_promise(f64::from_bits(TAG_UNDEFINED_F64_BITS), true);
         }
-        // No event ready yet: hand back a pending Promise; the listener resolves
-        // it (or the abort listener rejects it) when the next event lands.
-        let pending = events_on_state_array(state, EVENTS_ON_PENDING);
-        let p = js_promise_new();
-        if !pending.is_null() {
-            let _ = js_array_push_f64(pending, js_nanbox_pointer(p as i64));
-        }
-        f64::from_bits(JSValue::pointer(p as *const u8).bits())
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let pending = scope.root_raw_mut_ptr(events_on_state_array(state, EVENTS_ON_PENDING));
+        let p = scope.root_raw_mut_ptr(js_promise_new());
+        let value = || js_nanbox_pointer(p.get_raw_mut_ptr::<Promise>() as i64);
+        js_array_push_f64(pending.get_raw_mut_ptr(), value());
+        value()
     }
 }
 
-/// `return()` — end iteration: mark done, detach the listener, settle any
-/// blocked `next()` with `{ done: true }`.
+/// Node rejects only the oldest waiter. With no waiter it saves a truthy
+/// reason for next(), even when the queue still contains events.
+unsafe fn finish(state: *mut ArrayHeader, error: Option<f64>) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let state = scope.root_raw_mut_ptr(state);
+    let pending = scope.root_raw_mut_ptr(events_on_state_array(
+        state.get_raw_mut_ptr(),
+        EVENTS_ON_PENDING,
+    ));
+    let shift = || {
+        let value = perry_runtime::array::js_array_shift_f64(pending.get_raw_mut_ptr());
+        js_nanbox_get_pointer(value) as *mut Promise
+    };
+    if let Some(reason) = error {
+        if js_array_length(pending.get_raw_mut_ptr()) > 0 {
+            let reason = scope.root_nanbox_f64(reason);
+            js_promise_reject(shift(), reason.get_nanbox_f64());
+        } else if perry_runtime::value::js_is_truthy(reason) != 0 {
+            events_on_state_set(state.get_raw_mut_ptr(), EVENTS_ON_ERROR, reason);
+        }
+    }
+    detach_queue_listener(state.get_raw_mut_ptr());
+    events_on_state_set(state.get_raw_mut_ptr(), EVENTS_ON_DONE, TAG_TRUE_F64);
+    let done = scope.root_nanbox_f64(events_iter_result(undefined_value(), true));
+    while js_array_length(pending.get_raw_mut_ptr()) > 0 {
+        js_promise_resolve(shift(), done.get_nanbox_f64());
+    }
+    done.get_nanbox_f64()
+}
+
 extern "C" fn events_on_return(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
     let state = perry_runtime::closure::closure_capture_ref(closure, 0) as *mut ArrayHeader;
-    if state.is_null() {
-        return events_resolved_iter_promise(f64::from_bits(TAG_UNDEFINED_F64_BITS), true);
+    let done = unsafe { finish(state, None) };
+    js_nanbox_pointer(perry_runtime::js_promise_resolved(done) as i64)
+}
+
+extern "C" fn events_on_error_listener(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    reason: f64,
+) -> f64 {
+    let state = perry_runtime::closure::closure_capture_ref(closure, 0) as *mut ArrayHeader;
+    unsafe { finish(state, Some(reason)) };
+    undefined_value()
+}
+
+extern "C" fn events_on_throw(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    reason: f64,
+) -> f64 {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    let state = scope.root_raw_mut_ptr(
+        perry_runtime::closure::closure_capture_ref(closure, 0) as *mut ArrayHeader
+    );
+    if perry_runtime::object::js_instanceof(
+        reason.get_nanbox_f64(),
+        perry_runtime::error::CLASS_ID_ERROR,
+    )
+    .to_bits()
+        != TAG_TRUE_F64.to_bits()
+    {
+        throw_invalid_arg_type(&invalid_instance_property_message(
+            "EventEmitter.AsyncIterator",
+            "Error",
+            reason.get_nanbox_f64(),
+        ));
     }
-    unsafe {
-        events_on_state_set(state, EVENTS_ON_DONE, TAG_TRUE_F64);
-        // Detach the queue listener from the emitter so no further events queue.
-        let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let state_handle = scope.root_raw_mut_ptr(state);
-        detach_queue_listener(state);
-        let state = state_handle.get_raw_mut_ptr::<ArrayHeader>();
-        // Resolve any blocked `next()` with completion.
-        let pending = scope.root_raw_mut_ptr(events_on_state_array(state, EVENTS_ON_PENDING));
-        if !pending.get_raw_mut_ptr::<ArrayHeader>().is_null() {
-            while js_array_length(pending.get_raw_mut_ptr()) > 0 {
-                let value = perry_runtime::array::js_array_shift_f64(pending.get_raw_mut_ptr());
-                let promise = scope.root_raw_mut_ptr(js_nanbox_get_pointer(value) as *mut Promise);
-                if !promise.get_raw_mut_ptr::<Promise>().is_null() {
-                    let result = events_iter_result(undefined_value(), true);
-                    js_promise_resolve(promise.get_raw_mut_ptr(), result);
-                }
-            }
-        }
-    }
-    events_resolved_iter_promise(f64::from_bits(TAG_UNDEFINED_F64_BITS), true)
+    unsafe { finish(state.get_raw_mut_ptr(), Some(reason.get_nanbox_f64())) };
+    undefined_value()
 }
 
 extern "C" fn events_on_aiter_self(
-    closure: *const ClosureHeader,
-    _this: perry_runtime::closure::JsThis,
+    _closure: *const ClosureHeader,
+    this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    perry_runtime::closure::js_closure_get_capture_f64(closure, 0)
+    this.as_f64()
 }
 
-/// `queue[Symbol.asyncIterator]()` — build a fresh `{ next, return }` iterator
-/// object bound to the shared state.
-extern "C" fn events_on_async_iterator(
-    closure: *const ClosureHeader,
-    _this: perry_runtime::closure::JsThis,
-) -> f64 {
+unsafe fn events_on_iterator(state: *mut ArrayHeader) -> *mut ObjectHeader {
     use perry_runtime::closure::js_closure_alloc;
 
-    let state = perry_runtime::closure::closure_capture_ref(closure, 0) as *mut ArrayHeader;
-    register_events_on_arities();
-
-    let packed = b"next\0return\0";
-    let obj = perry_runtime::object::js_object_alloc_with_shape(
-        EVENTS_ON_ITER_SHAPE_ID + 1,
-        2,
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let state = scope.root_raw_mut_ptr(state);
+    let packed = b"next\0return\0throw\0";
+    let obj = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc_with_shape(
+        EVENTS_ON_ITER_SHAPE_ID,
+        3,
         packed.as_ptr(),
         packed.len() as u32,
-    );
-    let next_cl = js_closure_alloc(
-        perry_runtime::fn_info!(events_on_next, 0; with_declared(0)),
-        1,
-    );
-    perry_runtime::closure::closure_set_capture_ref(next_cl, 0, state as i64);
-    perry_runtime::object::js_object_set_field(obj, 0, JSValue::pointer(next_cl as *const u8));
-    let ret_cl = js_closure_alloc(
-        perry_runtime::fn_info!(events_on_return, 0; with_declared(0)),
-        1,
-    );
-    perry_runtime::closure::closure_set_capture_ref(ret_cl, 0, state as i64);
-    perry_runtime::object::js_object_set_field(obj, 1, JSValue::pointer(ret_cl as *const u8));
-
-    let iter_val = f64::from_bits(JSValue::pointer(obj as *const u8).bits());
-    let async_iterator = perry_runtime::symbol::well_known_symbol("asyncIterator");
-    if !async_iterator.is_null() {
-        let self_cl = js_closure_alloc(
-            perry_runtime::fn_info!(events_on_aiter_self, 0; with_declared(0)),
-            1,
+    ));
+    for (index, info) in [
+        perry_runtime::fn_info!(events_on_next, 0; with_name("next"), with_declared(0)),
+        perry_runtime::fn_info!(events_on_return, 0; with_name("return"), with_declared(0)),
+        perry_runtime::fn_info!(events_on_throw, 1; with_name("throw"), with_declared(1)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let method = js_closure_alloc(info, 1);
+        perry_runtime::closure::closure_set_capture_ref(
+            method,
+            0,
+            state.get_raw_mut_ptr::<ArrayHeader>() as i64,
         );
-        perry_runtime::closure::js_closure_set_capture_f64(self_cl, 0, iter_val);
-        unsafe {
-            perry_runtime::symbol::js_object_set_symbol_property(
-                iter_val,
-                js_nanbox_pointer(async_iterator as i64),
-                js_nanbox_pointer(self_cl as i64),
-            );
-        }
+        perry_runtime::object::js_object_set_field(
+            obj.get_raw_mut_ptr(),
+            index as u32,
+            JSValue::pointer(method as *const u8),
+        );
     }
-    iter_val
-}
-
-unsafe fn install_events_on_async_iterator(queue: *mut ArrayHeader, state: *mut ArrayHeader) {
-    use perry_runtime::closure::js_closure_alloc;
-
-    register_events_on_arities();
-    let async_iterator = perry_runtime::symbol::well_known_symbol("asyncIterator");
-    if async_iterator.is_null() {
-        return;
-    }
-    let closure = js_closure_alloc(
-        perry_runtime::fn_info!(events_on_async_iterator, 0; with_declared(0)),
-        1,
-    );
-    perry_runtime::closure::closure_set_capture_ref(closure, 0, state as i64);
+    let self_cl = scope.root_raw_mut_ptr(js_closure_alloc(
+        perry_runtime::fn_info!(events_on_aiter_self, 0; with_declared(0)),
+        0,
+    ));
+    let sym = perry_runtime::symbol::well_known_symbol("asyncIterator");
     perry_runtime::symbol::js_object_set_symbol_property(
-        js_nanbox_pointer(queue as i64),
-        js_nanbox_pointer(async_iterator as i64),
-        js_nanbox_pointer(closure as i64),
+        js_nanbox_pointer(obj.get_raw_mut_ptr::<ObjectHeader>() as i64),
+        js_nanbox_pointer(sym as i64),
+        js_nanbox_pointer(self_cl.get_raw_mut_ptr::<ClosureHeader>() as i64),
     );
+    obj.get_raw_mut_ptr()
 }
 
-/// Remove the queue listener recorded in `state` from its emitter.
+/// Clear the slots before user removeListener hooks run. Node disposes
+/// the signal first, then removes emitter listeners in reverse order.
 unsafe fn detach_queue_listener(state: *mut ArrayHeader) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let state = scope.root_raw_mut_ptr(state);
@@ -277,6 +284,7 @@ unsafe fn detach_queue_listener(state: *mut ArrayHeader) {
         EVENTS_ON_EMITTER,
     ));
     let listener = take(EVENTS_ON_LISTENER);
+    let error_listener = take(EVENTS_ON_ERROR_LISTENER);
     let close_events = take(EVENTS_ON_CLOSE_EVENTS);
     let close_listener = take(EVENTS_ON_CLOSE_LISTENER);
     let signal = take(EVENTS_ON_SIGNAL);
@@ -302,79 +310,45 @@ unsafe fn detach_queue_listener(state: *mut ArrayHeader) {
             );
         }
     };
-    if listener.get_nanbox_u64() != TAG_UNDEFINED_F64_BITS {
-        remove(event.get_nanbox_f64(), listener.get_nanbox_f64());
-    }
-    if close_events.get_nanbox_u64() != TAG_UNDEFINED_F64_BITS {
-        let mut index = 0;
-        while index
-            < js_array_length(
-                js_nanbox_get_pointer(close_events.get_nanbox_f64()) as *mut ArrayHeader
-            )
-        {
-            let event = perry_runtime::array::js_array_get_f64(
-                js_nanbox_get_pointer(close_events.get_nanbox_f64()) as *mut ArrayHeader,
-                index,
-            );
-            remove(event, close_listener.get_nanbox_f64());
-            index += 1;
-        }
-    }
     if abort_listener.get_nanbox_u64() != TAG_UNDEFINED_F64_BITS {
         remove_abort_listener(signal.get_nanbox_f64(), abort_listener.get_nanbox_f64());
     }
+    if close_events.get_nanbox_u64() != TAG_UNDEFINED_F64_BITS {
+        let events = || js_nanbox_get_pointer(close_events.get_nanbox_f64()) as *mut ArrayHeader;
+        for index in (0..js_array_length(events())).rev() {
+            let name = perry_runtime::array::js_array_get_f64(events(), index);
+            remove(name, close_listener.get_nanbox_f64());
+        }
+    }
+    if error_listener.get_nanbox_u64() != TAG_UNDEFINED_F64_BITS {
+        remove(name_value("error"), error_listener.get_nanbox_f64());
+    }
+    if listener.get_nanbox_u64() != TAG_UNDEFINED_F64_BITS {
+        remove(event.get_nanbox_f64(), listener.get_nanbox_f64());
+    }
 }
 
-/// The signal's `abort`: detach, then end the iteration with an AbortError.
-/// Captures the shared iterator state.
 extern "C" fn events_on_abort_listener(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    use perry_runtime::closure::js_closure_get_capture_f64;
-
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let state = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
-    unsafe {
-        detach_queue_listener(js_nanbox_get_pointer(state.get_nanbox_f64()) as *mut ArrayHeader);
-        // Mark the iterator aborted and reject any blocked `next()`. Buffered
-        // events drained before the abort still surface; only once the buffer is
-        // empty does `next()` observe the stored AbortError (matching Node).
-        let abort_err =
-            scope.root_nanbox_f64(perry_runtime::event_target_hook_slots::js_abort_error_value());
-        let state = js_nanbox_get_pointer(state.get_nanbox_f64()) as *mut ArrayHeader;
-        if !state.is_null() {
-            events_on_state_set(state, EVENTS_ON_ABORT, abort_err.get_nanbox_f64());
-            events_on_state_set(state, EVENTS_ON_DONE, TAG_TRUE_F64);
-            let pending = scope.root_raw_mut_ptr(events_on_state_array(state, EVENTS_ON_PENDING));
-            if !pending.get_raw_mut_ptr::<ArrayHeader>().is_null() {
-                while js_array_length(pending.get_raw_mut_ptr()) > 0 {
-                    let value = perry_runtime::array::js_array_shift_f64(pending.get_raw_mut_ptr());
-                    let promise =
-                        scope.root_raw_mut_ptr(js_nanbox_get_pointer(value) as *mut Promise);
-                    if !promise.get_raw_mut_ptr::<Promise>().is_null() {
-                        js_promise_reject(promise.get_raw_mut_ptr(), abort_err.get_nanbox_f64());
-                    }
-                }
-            }
-        }
-    }
-
+    let state = scope.root_raw_mut_ptr(
+        perry_runtime::closure::closure_capture_ref(closure, 0) as *mut ArrayHeader
+    );
+    let reason = perry_runtime::event_target_hook_slots::js_abort_error_value();
+    unsafe { finish(state.get_raw_mut_ptr(), Some(reason)) };
     undefined_value()
 }
 
-/// `events.on(emitter, eventName[, options])` — returns a Node-style async
-/// iterator. `[Symbol.asyncIterator]()` builds a `{ next, return }` object bound
-/// to shared state: emitted events are buffered as `[arg]` arrays, `next()`
-/// drains the buffer (or blocks on a Promise the listener resolves on the next
-/// event), and an `AbortSignal` makes a buffer-empty `next()` reject.
+/// `events.on(emitter, eventName[, options])` returns the async iterator itself.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_events_on(
     target_value: f64,
     event_name_ptr: *const StringHeader,
     options: f64,
-) -> *mut ArrayHeader {
-    use perry_runtime::closure::{js_closure_alloc, js_closure_set_capture_f64};
+) -> *mut ObjectHeader {
+    use perry_runtime::closure::js_closure_alloc;
 
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let target_value = scope.root_nanbox_f64(target_value);
@@ -382,15 +356,11 @@ pub unsafe extern "C" fn js_events_on(
     let options = scope.root_nanbox_f64(options);
     let target = event_helper_target(target_value.get_nanbox_f64())
         .unwrap_or_else(|| throw_invalid_emitter(target_value.get_nanbox_f64()));
-    // `queue` is the returned async-iterable handle; `state` holds the buffer /
-    // pending / done / abort bookkeeping and is kept alive through the handle's
-    // `Symbol.asyncIterator` closure capture.
-    let queue = scope.root_raw_mut_ptr(js_array_alloc(0));
     let state = scope.root_raw_mut_ptr(events_on_state_new());
-    install_events_on_async_iterator(queue.get_raw_mut_ptr(), state.get_raw_mut_ptr());
-    if string_from_header(event_name.get_raw_const_ptr()).is_none() {
-        return queue.get_raw_mut_ptr();
-    }
+    let iter = scope.root_raw_mut_ptr(events_on_iterator(state.get_raw_mut_ptr()));
+    let Some(name) = string_from_header(event_name.get_raw_const_ptr()) else {
+        return iter.get_raw_mut_ptr();
+    };
     let signal =
         options_signal_or_throw(options.get_nanbox_f64()).map(|s| scope.root_nanbox_f64(s));
     if signal
@@ -415,7 +385,8 @@ pub unsafe extern "C" fn js_events_on(
     let listener_value = || js_nanbox_pointer(listener.get_raw_mut_ptr::<ClosureHeader>() as i64);
 
     match target {
-        EventHelperTarget::EventTarget(target) => {
+        EventHelperTarget::EventTarget(_) => {
+            let target = js_nanbox_get_pointer(target_value.get_nanbox_f64()) as *mut ObjectHeader;
             perry_runtime::event_target_hook_slots::js_event_target_add_event_listener(
                 target,
                 event_name.get_raw_const_ptr(),
@@ -436,6 +407,26 @@ pub unsafe extern "C" fn js_events_on(
     events_on_state_set(state_ptr, EVENTS_ON_EMITTER, target_value.get_nanbox_f64());
     events_on_state_set(state_ptr, EVENTS_ON_LISTENER, listener_value());
     events_on_state_set(state_ptr, EVENTS_ON_EVENT, event.get_nanbox_f64());
+
+    if matches!(target, EventHelperTarget::Emitter(_)) && name != "error" {
+        let error = scope.root_nanbox_f64(name_value("error"));
+        let handler = js_closure_alloc(
+            perry_runtime::fn_info!(events_on_error_listener, 1; with_name("errorHandler")),
+            1,
+        );
+        perry_runtime::closure::closure_set_capture_ref(
+            handler,
+            0,
+            state.get_raw_mut_ptr::<ArrayHeader>() as i64,
+        );
+        let handler = js_nanbox_pointer(handler as i64);
+        events_on_state_set(state.get_raw_mut_ptr(), EVENTS_ON_ERROR_LISTENER, handler);
+        call_emitter_method(
+            target_value.get_nanbox_f64(),
+            "on",
+            &[error.get_nanbox_f64(), handler],
+        );
+    }
 
     if let Some(close) = get_object_property(options.get_nanbox_f64(), b"close")
         .filter(|value| !JSValue::from_bits(value.to_bits()).is_null())
@@ -506,10 +497,10 @@ pub unsafe extern "C" fn js_events_on(
                 perry_runtime::fn_info!(events_on_abort_listener, 0),
                 1,
             ));
-            js_closure_set_capture_f64(
+            perry_runtime::closure::closure_set_capture_ref(
                 abort_listener.get_raw_mut_ptr(),
                 0,
-                js_nanbox_pointer(state.get_raw_mut_ptr::<ArrayHeader>() as i64),
+                state.get_raw_mut_ptr::<ArrayHeader>() as i64,
             );
             events_on_state_set(
                 state.get_raw_mut_ptr(),
@@ -532,5 +523,5 @@ pub unsafe extern "C" fn js_events_on(
         }
     }
 
-    queue.get_raw_mut_ptr()
+    iter.get_raw_mut_ptr()
 }

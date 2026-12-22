@@ -167,6 +167,20 @@ fn compile_plan_records_effective_target_and_native_tuning() {
         false,
     );
     assert!(plan.clang_args.contains(&"-fno-math-errno".to_string()));
+    // Both backends read the plan: the in-process one applies its `-mllvm`
+    // options process-wide (`inprocess::global_init`). Perry links LLVM 23,
+    // whose LoopUnroll joins parallel subtraction accumulators correctly
+    // (llvm/llvm-project#210957), so the LLVM 22 workaround that turned the
+    // transform off must not come back: it costs about 40% on integer
+    // reduction loops.
+    for args in [&plan.clang_args, &plan.analysis_clang_args] {
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.starts_with("-unroll-add-parallel-reductions")),
+            "{args:?}"
+        );
+    }
     // Native compilation defaults to size-optimized -Os (see
     // `size_optimization_requested`); `PERRY_LL_SIZE_OPT=0` restores -O3.
     assert!(plan.clang_args.contains(&"-Os".to_string()));

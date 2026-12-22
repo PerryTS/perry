@@ -306,7 +306,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
         | Expr::DateToISOString(operand)
         | Expr::DateParse(operand)
         | Expr::EnvGetDynamic(operand)
-        | Expr::ErrorNew(Some(operand))
+        | Expr::ErrorNew(Some(operand), _)
         | Expr::FinalizationRegistryNew(operand)
         | Expr::Uint8ArrayNew(Some(operand))
         | Expr::Uint8ArrayLength(operand)
@@ -752,7 +752,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             walk(p, out);
             walk(c, out);
         }
-        Expr::ErrorNewWithCause { message, cause } => {
+        Expr::ErrorNewWithCause { message, cause, .. } => {
             walk(message, out);
             walk(cause, out);
         }

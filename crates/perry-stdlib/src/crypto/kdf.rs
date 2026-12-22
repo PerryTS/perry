@@ -598,6 +598,7 @@ unsafe fn validate_timing_safe_equal_buffer_source(value: f64, arg_name: &str) -
     perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
 }
 
+/// Only names `new_hash_state_or_throw` accepts, in node's sorted order.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_hashes() -> *mut perry_runtime::array::ArrayHeader {
     string_array(&[
@@ -822,33 +823,27 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
         }
     }
 
-    let obj = js_object_alloc(0, 6);
-    set_object_string_field(obj, b"name", info.name);
-    set_object_value_field(obj, b"nid", info.nid);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 6));
+    set_object_string_field(obj.get_raw_mut_ptr(), b"name", info.name);
+    set_object_value_field(obj.get_raw_mut_ptr(), b"nid", info.nid);
     set_object_value_field(
-        obj,
+        obj.get_raw_mut_ptr(),
         b"blockSize",
         info.block_size
             .unwrap_or(f64::from_bits(JSValue::undefined().bits())),
     );
     if let Some(iv_len) = iv_len {
-        set_object_value_field(obj, b"ivLength", iv_len);
+        set_object_value_field(obj.get_raw_mut_ptr(), b"ivLength", iv_len);
     }
-    set_object_value_field(obj, b"keyLength", info.key_len);
-    set_object_string_field(obj, b"mode", info.mode);
-    f64::from_bits(JSValue::pointer(obj as *const u8).bits())
+    set_object_value_field(obj.get_raw_mut_ptr(), b"keyLength", info.key_len);
+    set_object_string_field(obj.get_raw_mut_ptr(), b"mode", info.mode);
+    f64::from_bits(JSValue::pointer(obj.get_raw_mut_ptr::<u8>()).bits())
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_curves() -> *mut perry_runtime::array::ArrayHeader {
-    string_array(&[
-        "prime256v1",
-        "secp256k1",
-        "secp384r1",
-        "secp521r1",
-        "X25519",
-        "X448",
-    ])
+    string_array(&["prime256v1", "secp256k1", "secp384r1", "secp521r1"])
 }
 
 /// `crypto.secureHeapUsed()` — Perry does not use OpenSSL's secure heap,
@@ -859,11 +854,13 @@ pub unsafe extern "C" fn js_crypto_secure_heap_used() -> *mut ObjectHeader {
     if obj.is_null() {
         return std::ptr::null_mut();
     }
-    set_object_value_field(obj, b"total", 0.0);
-    set_object_value_field(obj, b"used", 0.0);
-    set_object_value_field(obj, b"utilization", f64::NAN);
-    set_object_value_field(obj, b"min", 2.0);
-    obj
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(obj);
+    set_object_value_field(obj.get_raw_mut_ptr(), b"total", 0.0);
+    set_object_value_field(obj.get_raw_mut_ptr(), b"used", 0.0);
+    set_object_value_field(obj.get_raw_mut_ptr(), b"utilization", f64::NAN);
+    set_object_value_field(obj.get_raw_mut_ptr(), b"min", 2.0);
+    obj.get_raw_mut_ptr()
 }
 
 // Type aliases for AES-256-CBC

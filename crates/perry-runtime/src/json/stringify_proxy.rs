@@ -1,16 +1,36 @@
-//! Proxy serialization uses internal operations, never the target's storage.
+//! Serialization through internal operations, never the object's storage:
+//! a Proxy (its traps) and an Error cell (own properties in the exotic
+//! property bag, not an ObjectHeader). SerializeJSONObject reads such an
+//! object only through EnumerableOwnProperties / the PropertyList, [[Get]]
+//! and the toJSON lookup, in every mode (compact, indent, replacer function,
+//! property list).
 
 use super::*;
 
 /// Run SerializeJSONProperty's toJSON lookup on a proxy. Even a missing
-/// method is observable through `get`, so pass that verdict to the value walk.
-pub(super) unsafe fn to_json(value: f64) -> Option<f64> {
-    let ptr = extract_pointer(value.to_bits())?;
-    let result = object_get_to_json(ptr);
-    if result.is_none() || result.map(f64::to_bits) == Some(value.to_bits()) {
-        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+/// method is observable through `get`, so pass that verdict to the value walk,
+/// keyed by the proxy's address after the lookup (its `get` trap can move it).
+pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
+    let Some(ptr) = extract_pointer(value.to_bits()) else {
+        return ToJson::Absent(value);
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(value);
+    match object_get_to_json(ptr) {
+        ToJson::Called(result) => {
+            // A `toJSON` that returned its own receiver: that walk must not
+            // look it up again.
+            let live = receiver.get_nanbox_f64();
+            if result.to_bits() == live.to_bits() {
+                TO_JSON_RESOLVED_FOR.with(|c| c.set((live.to_bits() & POINTER_MASK) as usize));
+            }
+            ToJson::Called(result)
+        }
+        ToJson::Absent(live) => {
+            TO_JSON_RESOLVED_FOR.with(|c| c.set(live as usize));
+            ToJson::Absent(f64::from_bits(make_pointer_bits(live)))
+        }
     }
-    result
 }
 
 #[derive(Clone, Copy)]
@@ -18,6 +38,17 @@ pub(super) enum Replacer<'a> {
     None,
     Function(*const crate::ClosureHeader),
     Keys(&'a [Vec<u8>]),
+}
+
+/// The object kinds whose members are read through internal operations.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Members {
+    /// A Proxy: `ownKeys`/`getOwnPropertyDescriptor` and `get` traps.
+    Proxy,
+    /// An Error cell (`GC_TYPE_ERROR`): own properties live in the exotic
+    /// property bag (`io_error::attach_fs_error_props`, user expandos);
+    /// `name`/`message`/`toJSON` may be inherited.
+    Error,
 }
 
 /// Dispatch a proxy before the native-handle rejection in the ordinary walks.
@@ -33,6 +64,50 @@ pub(super) unsafe fn try_stringify(
     if crate::proxy_hooks::proxy_is_proxy(value) == 0 {
         return false;
     }
+    stringify_members(
+        value,
+        Members::Proxy,
+        buf,
+        indent,
+        depth,
+        replacer,
+        prepared,
+    );
+    true
+}
+
+/// Serialize an Error cell (the caller read `GC_TYPE_ERROR` from its header):
+/// an ordinary object to JSON, whose own enumerable properties (an fs error's
+/// `errno`/`code`/`syscall`/`path`, user expandos) and inherited `toJSON`
+/// are visible only through internal operations.
+pub(super) unsafe fn stringify_error(
+    value: f64,
+    buf: &mut String,
+    indent: &str,
+    depth: usize,
+    replacer: Replacer<'_>,
+    prepared: bool,
+) {
+    stringify_members(
+        value,
+        Members::Error,
+        buf,
+        indent,
+        depth,
+        replacer,
+        prepared,
+    );
+}
+
+unsafe fn stringify_members(
+    value: f64,
+    members: Members,
+    buf: &mut String,
+    indent: &str,
+    depth: usize,
+    replacer: Replacer<'_>,
+    prepared: bool,
+) {
     check_stringify_nesting_depth(depth);
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
@@ -40,20 +115,32 @@ pub(super) unsafe fn try_stringify(
         Replacer::Function(f) => Some(scope.root_raw_const_ptr(f)),
         _ => None,
     };
-    let id = (value.to_bits() & POINTER_MASK) as usize;
-    let resolved = TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == id;
+    let resolved =
+        TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == (value.to_bits() & POINTER_MASK) as usize;
     let suppressed = SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false));
     if !prepared && !resolved && !suppressed {
-        if let Some(result) = object_get_to_json(id as *const u8) {
-            emit_prepared(result, buf, indent, depth, replacer);
-            return true;
+        let receiver_ptr = (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as *const u8;
+        if let ToJson::Called(result) = object_get_to_json(receiver_ptr) {
+            // The caller's `replacer` is the pre-lookup address; its root is live.
+            match replacer_root.as_ref() {
+                Some(root) => root.with_const_ptr(|f: *const crate::ClosureHeader| {
+                    emit_prepared(result, buf, indent, depth, Replacer::Function(f))
+                }),
+                None => emit_prepared(result, buf, indent, depth, replacer),
+            }
+            return;
         }
     }
-    if crate::proxy_hooks::proxy_wraps_callable(value) {
+    // The lookup can have run a getter or trap and moved the proxy: from here
+    // on it is read from its root, never as the `value` the caller passed.
+    let value = receiver.get_nanbox_f64();
+    let id = (value.to_bits() & POINTER_MASK) as usize;
+    if members == Members::Proxy && crate::proxy_hooks::proxy_wraps_callable(value) {
         buf.push_str("null");
-        return true;
+        return;
     }
-    let is_array = crate::array::js_array_is_array(value).to_bits() == TAG_TRUE;
+    let is_array =
+        members == Members::Proxy && crate::array::js_array_is_array(value).to_bits() == TAG_TRUE;
     if STRINGIFY_STACK.with(|s| s.borrow().contains(&id)) {
         let msg = "Converting circular structure to JSON";
         let key = crate::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
@@ -64,7 +151,9 @@ pub(super) unsafe fn try_stringify(
     let mut keys = crate::gc::RootedValues::new(&scope);
     let len = if is_array {
         let key = crate::string::canonical_key(b"length");
-        let length = crate::object::native_get::get_by_canonical_key(value, key);
+        // `canonical_key` can allocate: the proxy is read from its root after it.
+        let length =
+            crate::object::native_get::get_by_canonical_key(receiver.get_nanbox_f64(), key);
         let number = crate::builtins::js_number_coerce(length);
         // LengthOfArrayLike / ToLength, including a trapped length.
         if number.is_nan() || number <= 0.0 {
@@ -80,10 +169,24 @@ pub(super) unsafe fn try_stringify(
                     keys.push(nanbox_string_f64(key));
                 }
             }
+            _ if members == Members::Error => {
+                // EnumerableOwnProperties: the same enumeration `Object.keys`
+                // reads on an error, snapshotted before any value Get.
+                // The Error's address, read from its root at the call.
+                let names = crate::object::exotic_expando::exotic_own_keys(
+                    crate::object::exotic_expando::ExoticKind::Error,
+                    (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as usize,
+                    true,
+                );
+                for name in names {
+                    let key = crate::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+                    keys.push(nanbox_string_f64(key));
+                }
+            }
             _ => {
                 // EnumerableOwnProperties snapshots keys and descriptors before
                 // any value Get; this also validates ownKeys trap invariants.
-                let names = crate::proxy_hooks::proxy_enum_own_keys(value);
+                let names = crate::proxy_hooks::proxy_enum_own_keys(receiver.get_nanbox_f64());
                 let names = scope.root_nanbox_f64(names);
                 let arr =
                     (names.get_nanbox_f64().to_bits() & POINTER_MASK) as *const crate::ArrayHeader;
@@ -108,7 +211,16 @@ pub(super) unsafe fn try_stringify(
             keys.get(i as usize)
         };
         let key = member_scope.root_nanbox_f64(key);
-        let member = crate::proxy_hooks::proxy_get(receiver.get_nanbox_f64(), key.get_nanbox_f64());
+        let member = match members {
+            Members::Proxy => {
+                crate::proxy_hooks::proxy_get(receiver.get_nanbox_f64(), key.get_nanbox_f64())
+            }
+            Members::Error => crate::proxy::js_reflect_get(
+                receiver.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                receiver.get_nanbox_f64(),
+            ),
+        };
         let member = super::replacer::apply_to_json_keyed(member, key.get_nanbox_f64());
         let member = member_scope.root_nanbox_f64(member);
         let member = match replacer_root.as_ref() {
@@ -154,7 +266,6 @@ pub(super) unsafe fn try_stringify(
     }
     buf.push(if is_array { ']' } else { '}' });
     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
-    true
 }
 
 unsafe fn omitted(value: f64) -> bool {
@@ -218,3 +329,7 @@ fn newline(buf: &mut String, indent: &str, depth: usize) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stringify_error_tests.rs"]
+mod stringify_error_tests;

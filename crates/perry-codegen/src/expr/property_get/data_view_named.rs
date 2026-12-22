@@ -82,6 +82,7 @@ pub(crate) fn try_lower(
         object,
         &recv,
         &[crate::lower_call::dataview_intrinsic::DATA_VIEW_BRAND],
+        crate::expr::byte_cell::Owners::Unshared,
     );
     let (cell, unbagged) = crate::lower_call::dataview_intrinsic::admit_cell(
         ctx,

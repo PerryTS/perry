@@ -44,6 +44,13 @@ inputs before submission, so later mutations do not change the key.
 `RangeError` with code `ERR_OUT_OF_RANGE` synchronously, including for
 `crypto.argon2`; Node supports longer inputs.
 
+### Digest streams
+
+Hash and Hmac instances inherit stream methods such as `write`, `on`, and
+`pipe` through `LazyTransform` and `Transform`. Both prototypes expose
+`_transform` and `_flush`. Calling `end()` makes the digest available to
+`read()` as a Buffer.
+
 ## Ethers
 
 `ethers` has no native binding: `import { ethers } from "ethers"` compiles the

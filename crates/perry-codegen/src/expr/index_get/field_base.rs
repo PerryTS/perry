@@ -152,7 +152,7 @@ fn live_head(ctx: &mut FnCtx<'_>, handle: &str) -> String {
     let word = super::guarded_array::emit_array_guard_word(ctx.block(), handle);
     let moved = ctx.block().and(I32, &word, FORWARDED_I32);
     let stub = ctx.block().icmp_ne(I32, &moved, "0");
-    let follow = ctx.new_block("abase.follow");
+    let follow = ctx.new_cold_block("abase.follow");
     let live = ctx.new_block("abase.live");
     let (follow_l, live_l) = (ctx.block_label(follow), ctx.block_label(live));
     let from = ctx.block().label.clone();
@@ -319,6 +319,7 @@ fn witness(
     ctx.block().unreachable();
     ctx.current_block = next;
     let read = super::proven_array::RepRead {
+        nullish: false,
         rep: base.rep,
         in_floor: call_floor.is_some(),
         key_floor: call_floor.unwrap_or(base.rep.floor),

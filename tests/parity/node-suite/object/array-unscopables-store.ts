@@ -1,0 +1,10 @@
+const key = Symbol.unscopables;
+const proto: any = Array.prototype;
+const initial = proto[key];
+const replacement = { marker: "new" };
+console.log("store", Reflect.set(proto, key, replacement), proto[key] === initial);
+const array: any = [];
+Object.defineProperty(array, key, { value: initial, configurable: true, writable: true });
+array[key] = replacement;
+console.log("shadow", array[key] === replacement, array[key].marker);
+console.log("delete", delete array[key], array[key] === initial, proto[key] === initial);

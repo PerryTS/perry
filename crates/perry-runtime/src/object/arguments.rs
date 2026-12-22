@@ -1034,18 +1034,22 @@ pub(crate) unsafe fn arguments_object_set_index(
     obj: *mut ObjectHeader,
     index: u32,
     value: f64,
-) -> bool {
+) -> Option<f64> {
     if !is_arguments_object(obj) {
-        return false;
+        return None;
     }
     if write_present_element(obj, index, value) {
-        return true;
+        return Some(value);
     }
-    // Interning the key allocates, and `obj` is dereferenced after it.
+    // Interning the key allocates; `obj` and `value` are used after it.
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj_h = scope.root_raw_mut_ptr(obj);
+    let value_h = scope.root_nanbox_f64(value);
+    crate::gc::collection_point("arguments.index_key");
     let key = intern_key(&index.to_string());
-    obj_h.with_mut_ptr(|obj| arguments_object_set_field(obj, key, value))
+    obj_h
+        .with_mut_ptr(|obj| arguments_object_set_field(obj, key, value_h.get_nanbox_f64()))
+        .then(|| value_h.get_nanbox_f64())
 }
 
 pub(crate) fn arguments_object_to_string_tag(value: f64) -> Option<f64> {

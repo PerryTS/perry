@@ -16,6 +16,7 @@
      ],
      "returns": "jsvalue"
     },
+    { "name": "js_natfix_second", "params": ["jsvalue", "jsvalue"], "returns": "jsvalue" },
     {
      "name": "js_natfix_echo",
      "params": [

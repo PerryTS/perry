@@ -5,7 +5,7 @@
  "types": "src/index.ts",
  "perry": {
   "nativeLibrary": {
-   "abiVersion": "0.5",
+   "abiVersion": "0.6",
    "programAccess": "handed",
    "functions": [
     {
@@ -89,6 +89,97 @@
       "f64"
      ],
      "returns": "jsvalue"
+    },
+    {
+     "name": "js_natx_sum",
+     "params": [
+      "bytes"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_opt",
+     "params": [
+      "number?"
+     ],
+     "returns": "f64"
+    },
+    {
+     "name": "js_natx_ps",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pn",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<f64>"
+    },
+    {
+     "name": "js_natx_prej",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pjson",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<json>"
+    },
+    {
+     "name": "js_natx_plie",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<string>"
+    },
+    {
+     "name": "js_natx_pjlie",
+     "params": [
+      "f64"
+     ],
+     "returns": "promise<json>"
+    },
+    {
+     "name": "js_natx_bytes",
+     "params": [
+      "f64"
+     ],
+     "returns": "bytes"
+    },
+    {
+     "name": "js_natx_bsame",
+     "params": [
+      "jsvalue"
+     ],
+     "returns": "bytes"
+    },
+    {
+     "name": "js_natx_blie",
+     "params": [
+      "f64"
+     ],
+     "returns": "bytes"
+    },
+    {
+     "name": "js_natx_pre",
+     "params": [
+      "f64"
+     ],
+     "returns": { "kind": "promise", "result": "f64", "rejects": "error" }
+    },
+    {
+     "name": "js_natx_prelie",
+     "params": [
+      "f64"
+     ],
+     "returns": { "kind": "promise", "result": "f64", "rejects": "error" }
     }
    ],
    "targets": {

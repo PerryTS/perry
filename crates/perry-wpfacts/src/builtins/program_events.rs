@@ -97,7 +97,6 @@ fn step_mcall_named(
             site: call2,
             region,
             fwd_of: None,
-            top_recv: false,
         },
         move |m, tg, c2| m.cons(tg, Cons::MCall { key, call: c2 }),
     );
@@ -139,7 +138,6 @@ fn step_call(
             site: call2,
             region,
             fwd_of: None,
-            top_recv: false,
         },
         move |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );
@@ -1064,7 +1062,6 @@ fn once_removal(m: &mut Model, i: u32) -> NodeId {
                 site: call,
                 region,
                 fwd_of: None,
-                top_recv: false,
             });
             call
         }

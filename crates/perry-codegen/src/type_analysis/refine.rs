@@ -332,6 +332,13 @@ pub(crate) fn proven_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
             is_async: *is_async,
             is_generator: *is_generator,
         })),
+        // Only a proven realm constructor gives the Blob/File allocation
+        // contract. A replacement constructor may return any object.
+        Expr::NewDynamic { callee, .. } => {
+            crate::expr::new_dynamic::proven_global_constructor(ctx, callee)
+                .filter(|name| perry_hir::lower::buffer_constructor_options_index(name).is_some())
+                .map(|name| HirType::Named(name.to_owned()))
+        }
         // The unshadowed global TransformStream constructor installs a native
         // registry handle. Match lower_new's builtin ownership gate rather than
         // deriving this identity from an erased declaration or a user class.

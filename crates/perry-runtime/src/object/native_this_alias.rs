@@ -13,21 +13,12 @@
 //! server.listen(0, cb);
 //! ```
 //!
-//! Perry's `http.Server` is a bound native-module export whose invocation
-//! creates a *handle* (a small integer id dispatched through
-//! `HANDLE_METHOD_DISPATCH`), not an initialization of `this`. The `.call`
-//! return value is discarded by the pattern, so `this` stayed a plain object
-//! and every subsequent `server.on(...)` / `server.listen(...)` failed.
-//!
-//! Fix: when a bound native *class* export is invoked through
-//! `Function.prototype.call` / `.apply` with an explicit plain-object `this`,
-//! record an alias `this → handle`. `js_native_call_method` consults the
-//! alias for object receivers with no own method of that name and forwards
-//! the call to the handle, so the instance behaves as the native object.
+//! HTTP and HTTPS initialize the receiver through the extension's constructor
+//! dispatch. Handle-backed classes such as Agent still need forwarding.
 //!
 //! Storage: `ObjectMeta.native_state` names a traced two-slot alias record
 //! (forwarding value, composite flag). A runtime stream keeps that same record
-//! in its NativeAlias slot. The forwarding value may be a small server handle
+//! in its NativeAlias slot. The forwarding value may be a small native handle
 //! or an ordinary payload-backed response. These are child edges, never roots;
 //! the alias, target, listeners and captured receiver can die as one cycle.
 
@@ -135,14 +126,6 @@ pub(crate) fn alias_handle_for_object(receiver: f64) -> Option<(f64, bool)> {
     unsafe { object_alias(addr as *const super::ObjectHeader) }
 }
 
-/// True when `(module, method)` names a native-module class export whose
-/// explicit-`this` invocation should alias the receiver to the constructed
-/// handle. Kept narrow: the inherits pattern in the wild targets the server
-/// classes; widen deliberately, with tests, if more show up.
-fn is_aliasable_native_class(module: &str, method: &str) -> bool {
-    module == "https" && matches!(method, "Server" | "createServer")
-}
-
 /// #10454: native classes whose explicit-`this` construction
 /// (`Base.call(this, …)`, `super(…)`) must run the constructor through the
 /// http dispatcher up front instead of the ordinary call of the bound
@@ -233,28 +216,7 @@ pub(crate) fn register_this_to_handle_alias(this_arg: f64, result: f64, composit
     });
 }
 
-/// Called from the `Function.prototype.call` / `.apply` arms after the callee
-/// returned. Registers `this_arg → result` when the callee is a bound native
-/// class export, `this_arg` is a plain heap object, and `result` is a native
-/// handle.
-pub(crate) fn maybe_alias_explicit_this_construction(callee: f64, this_arg: f64, result: f64) {
-    // Callee must be a bound native-module class export.
-    let Some((module, method)) =
-        (unsafe { super::native_module::bound_native_callable_module_and_method(callee) })
-    else {
-        return;
-    };
-    if !is_aliasable_native_class(&module, &method) {
-        return;
-    }
-    register_this_to_handle_alias(this_arg, result, false);
-}
-
-/// Construct the aliasable native class `(module, method)` through the http
-/// dispatcher and alias `this_val` to the resulting handle. `None` when the
-/// pair is not aliasable or `this_val` is not a plain heap object — the
-/// caller then proceeds with its ordinary dispatch.
-///
+/// Initialize a native HTTP class on an explicit receiver.
 /// Shared by the explicit-`this` call path (`Base.call(this, req)`, below)
 /// and `super()`'s dynamic-parent path (`js_fetch_or_value_super`, for
 /// `class X extends http.ServerResponse` in any heritage shape — http
@@ -268,7 +230,7 @@ pub(crate) fn construct_aliased_native_class(
     args: &[f64],
 ) -> Option<f64> {
     let module = super::native_module::normalize_native_module_alias(module);
-    if !(module == "http" && method == "Server")
+    if !(matches!(module, "http" | "https") && method == "Server")
         && !is_construct_before_call_native_class(module, method)
     {
         return None;
@@ -296,9 +258,9 @@ pub(crate) unsafe fn maybe_construct_http_class_with_this(
     } else {
         std::slice::from_raw_parts(rest_ptr, rest_len)
     };
-    if (module.as_str(), method.as_str()) == ("http", "Server") {
+    if matches!(module.as_str(), "http" | "https") && method == "Server" {
         return Some(construct_native_http_class_with_this(
-            "http", "Server", this_arg, args,
+            &module, "Server", this_arg, args,
         ));
     }
     construct_aliased_native_class(&module, &method, this_arg, args)
@@ -402,19 +364,10 @@ pub(crate) unsafe fn maybe_run_stream_subclass_init_via_this(
         .then(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
-/// Property-read forwarding companion to `alias_handle_for_object`: when a
-/// by-name read on an aliased object missed every layer (returned
-/// undefined), re-dispatch the read against the aliased native handle so
-/// `server.address` / `server.listen` read as bound callables — codegen's
-/// static `Named("<fn>")` paths read the method as a property value first,
-/// then call it. Returns None when the receiver has no alias or the handle
-/// dispatcher yields undefined.
+/// Look through the alias when a by-name read on the receiver missed.
 pub(crate) fn alias_forward_property_read(receiver: f64, key: &str) -> Option<f64> {
     let (handle_val, composite) = alias_handle_for_object(receiver)?;
     let handle = (handle_val.to_bits() & crate::value::POINTER_MASK) as i64;
-    // Primary dispatcher only for the server aliases — see
-    // handle_method_dispatch_primary (an id-colliding ext-net socket must not
-    // answer for the server).
     let dispatch = if composite {
         super::class_handles::handle_property_dispatch()?
     } else {
@@ -428,23 +381,14 @@ pub(crate) fn alias_forward_property_read(receiver: f64, key: &str) -> Option<f6
     }
 }
 
-/// Method-call forwarding companion to `alias_forward_property_read`: run
-/// method `method_name` of the native object `receiver` aliases, read from
-/// the receiver's own native-state word. A result that is the forwarding
-/// value itself comes back as `receiver`: node's chainable server methods
-/// (`listen`, `close`, `ref`) return `this`, and `this` is the alias. `None`
-/// when the receiver carries no alias.
+/// Preserve the receiver for chainable methods that return the aliased value.
 pub(crate) fn alias_forward_method_call(
     receiver: f64,
     method_name: &str,
     args: &[f64],
 ) -> Option<f64> {
     let (handle_val, composite) = alias_handle_for_object(receiver)?;
-    // Server aliases dispatch through the PRIMARY handle dispatcher only: the
-    // composite's extension dispatchers (ext-net) may own an id-colliding
-    // socket that would claim shared names like `address`/`on` first. A
-    // `ServerResponse` alias (#10454) needs the composite, whose http
-    // extension owns that handle.
+    // Keep the dispatcher chosen by the native class at construction.
     let dispatch = if composite {
         super::class_handles::handle_method_dispatch()
     } else {
@@ -473,75 +417,7 @@ pub(crate) fn alias_forward_method_call(
     )
 }
 
-/// A native family's prototype member (`net.Server.prototype.address`)
-/// reached by an object that aliases a native object
-/// (`http.Server.call(this)`): the member's own family check refuses that
-/// receiver, so it runs on the aliased native object by name instead. The
-/// alias is read from the receiver's native-state word. Returns 1 and writes
-/// `*out` when the receiver carries an alias, 0 otherwise (the member then
-/// runs its own body). Rest-parameter callers supply the actual argument count.
-///
-/// # Safety
-/// `name_ptr`/`name_len` name UTF-8 bytes; `args_ptr`/`args_len` a valid
-/// argument slice (or null/0); `out` is writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_native_alias_call_method(
-    receiver: f64,
-    name_ptr: *const u8,
-    name_len: usize,
-    args_ptr: *const f64,
-    args_len: usize,
-    out: *mut f64,
-) -> i32 {
-    let args: &[f64] = if args_ptr.is_null() || args_len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(args_ptr, args_len)
-    };
-    let name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr, name_len));
-    match alias_forward_method_call(receiver, name, args) {
-        Some(value) => {
-            *out = value;
-            1
-        }
-        None => 0,
-    }
-}
-
-/// [`js_native_alias_call_method`] for a family's prototype getter
-/// (`net.Server.prototype.listening`): the aliased native object's property.
-/// An alias whose native object has no such property reads `undefined`.
-///
-/// # Safety
-/// As [`js_native_alias_call_method`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_native_alias_get_property(
-    receiver: f64,
-    name_ptr: *const u8,
-    name_len: usize,
-    out: *mut f64,
-) -> i32 {
-    if alias_handle_for_object(receiver).is_none() {
-        return 0;
-    }
-    let name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(name_ptr, name_len));
-    *out = alias_forward_property_read(receiver, name)
-        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
-    1
-}
-
-/// Shared implementation for the `js_http(s)_server_construct_with_this` /
-/// `js_http_server_response_construct_with_this` externs: dispatch
-/// `(module, method)` through the registered native http dispatcher with the
-/// given constructor args, then alias `this_val` to the resulting handle.
-/// This is the ONLY reliable way to construct one of these native http
-/// classes from Rust: `js_native_call_value` on the bound export closure
-/// does NOT reach this dispatcher (confirmed empirically, #10454) — it takes
-/// a completely different, non-constructing path, so a `super()`/`.call()`
-/// hook that tried calling the closure value directly silently produced no
-/// handle at all. Route through `JS_NATIVE_HTTP_DISPATCH` directly instead,
-/// exactly like the codegen-recognized `http.Server.call(this, …)` path
-/// already did (#4973) before this function existed as a shared helper.
+/// Run the registered extension constructor with a rooted receiver.
 unsafe fn construct_native_http_class_with_this(
     module: &str,
     method: &str,
@@ -569,7 +445,7 @@ unsafe fn construct_native_http_class_with_this(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let this_root = scope.root_nanbox_f64(this_val);
-    if (module, method) == ("http", "Server") {
+    if matches!(module, "http" | "https") && method == "Server" {
         let with_this = [
             this_root.get_nanbox_f64(),
             args.first().copied().unwrap_or(undefined),
@@ -686,18 +562,11 @@ unsafe fn install_agent_options(
     });
 }
 
-/// Shared implementation for the `js_http(s)_server_construct_with_this`
-/// externs: dispatch `(module, "Server")` through the registered native
-/// http dispatcher with the (up to 2) constructor args, then alias
-/// `this_val` to the resulting handle.
 unsafe fn construct_native_server_with_this(module: &str, this_val: f64, a0: f64, a1: f64) -> f64 {
     construct_native_http_class_with_this(module, "Server", this_val, &[a0, a1])
 }
 
-/// #4973: `http.Server.call(this, handler)` — HIR-lowered entry. Constructs
-/// the server through the stdlib dispatcher and aliases `this` to the
-/// handle so subsequent `this.on(...)` / `server.listen(...)` calls on the
-/// plain-object instance forward to the server.
+/// Initialize an HTTP server on the HIR-supplied receiver.
 ///
 /// # Safety
 /// FFI entry from generated code; args are NaN-boxed JS values.

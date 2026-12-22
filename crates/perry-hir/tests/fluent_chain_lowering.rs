@@ -106,4 +106,3 @@ fn uppercase_imported_builder_chain_stays_generic() {
         "uppercase imported builders must not be misclassified as native instance chains: {debug}"
     );
 }
-

@@ -86,8 +86,11 @@ pub fn function_wrapper(prefix: &str, name: &str) -> String {
     format!("__perry_wrap_{}", function(prefix, name))
 }
 
-pub fn class_first_evaluation(template: &str) -> String {
-    format!("@perry_class_first_eval.{}", encode_identifier(template))
+pub fn class_first_evaluation(prefix: &str, template: &str) -> String {
+    format!(
+        "@perry_class_first_eval.{prefix}__{}",
+        encode_identifier(template)
+    )
 }
 
 pub fn class_keys(prefix: &str, class: &str) -> String {
@@ -141,6 +144,18 @@ mod tests {
         assert_eq!(module_prefix("src/05_file.ts"), "src_05_file_ts");
         assert_eq!(module_prefix("src/Étage.ts"), "src_.uC3.u89tage_ts");
         assert_ne!(module_prefix("Ü.ts"), module_prefix("Ö.ts"));
+    }
+
+    #[test]
+    fn class_first_evaluation_is_module_unique() {
+        assert_ne!(
+            class_first_evaluation(&module_prefix("a.js"), "h"),
+            class_first_evaluation(&module_prefix("b.js"), "h")
+        );
+        // The `.` keeps the flag off every constructor of an ASCII module.
+        let prefix = module_prefix("perry_class_first_eval.a.ts");
+        let flag = class_first_evaluation(&module_prefix("a.ts"), "C_constructor");
+        assert_ne!(&flag[1..], constructor(&prefix, "C"));
     }
 
     #[test]

@@ -73,11 +73,15 @@ impl<'a> Member<'a> {
         let mut starts: HashMap<SectionIndex, Vec<u64>> = HashMap::new();
         let mut globals = Vec::new();
         for symbol in file.symbols() {
-            let Some(si) = symbol.section_index() else { continue };
+            let Some(si) = symbol.section_index() else {
+                continue;
+            };
             if symbol.is_undefined() {
                 continue;
             }
-            let Ok(section) = file.section_by_index(si) else { continue };
+            let Ok(section) = file.section_by_index(si) else {
+                continue;
+            };
             let offset = symbol.address().wrapping_sub(section.address());
             if split && symbol.kind() != SymbolKind::Section {
                 starts.entry(si).or_default().push(offset);
@@ -121,7 +125,10 @@ impl<'a> Member<'a> {
     fn refs(&mut self, si: SectionIndex, unit: usize) -> Vec<Ref<'a>> {
         if !self.relocations.contains_key(&si) {
             let mut list: Vec<(u64, RelocationTarget)> = match self.file.section_by_index(si) {
-                Ok(section) => section.relocations().map(|(o, r)| (o, r.target())).collect(),
+                Ok(section) => section
+                    .relocations()
+                    .map(|(o, r)| (o, r.target()))
+                    .collect(),
                 Err(_) => Vec::new(),
             };
             list.sort_by_key(|r| r.0);
@@ -137,7 +144,9 @@ impl<'a> Member<'a> {
             }
             match target {
                 RelocationTarget::Symbol(index) => {
-                    let Ok(symbol) = self.file.symbol_by_index(index) else { continue };
+                    let Ok(symbol) = self.file.symbol_by_index(index) else {
+                        continue;
+                    };
                     if symbol.is_undefined() {
                         if let Ok(name) = symbol.name() {
                             refs.push(Ref::Undefined(name));
@@ -174,9 +183,16 @@ fn c_name(macho: bool, name: &str) -> &str {
 }
 
 fn runs_unasked(section: &str) -> bool {
-    [".init_array", ".preinit_array", ".fini_array", ".ctors", ".dtors", ".CRT$X"]
-        .iter()
-        .any(|p| section.starts_with(p))
+    [
+        ".init_array",
+        ".preinit_array",
+        ".fini_array",
+        ".ctors",
+        ".dtors",
+        ".CRT$X",
+    ]
+    .iter()
+    .any(|p| section.starts_with(p))
         || section == "__mod_init_func"
         || section == "__mod_term_func"
 }
@@ -322,7 +338,10 @@ enum Stop<'a> {
 
 /// Whether `name` (as in the object) is rustc's symbol for the panic handler.
 fn is_panic_handler(name: &str) -> bool {
-    let raw = name.strip_prefix('_').filter(|r| r.starts_with("_R")).unwrap_or(name);
+    let raw = name
+        .strip_prefix('_')
+        .filter(|r| r.starts_with("_R"))
+        .unwrap_or(name);
     rustc_demangle::try_demangle(raw)
         .is_ok_and(|d| format!("{d:#}") == "__rustc::rust_begin_unwind")
 }
@@ -381,13 +400,22 @@ impl<'a> Runtime<'a> {
         let mut units = Vec::new();
         for ai in 0..self.archives.len() {
             let a = &self.archives[ai];
-            let raw = if a.macho { format!("_{name}") } else { name.to_owned() };
-            let Some(&offset) = a.index.get(raw.as_bytes()) else { continue };
+            let raw = if a.macho {
+                format!("_{name}")
+            } else {
+                name.to_owned()
+            };
+            let Some(&offset) = a.index.get(raw.as_bytes()) else {
+                continue;
+            };
             let mi = match self.loaded.get(&(ai, offset)) {
                 Some(&mi) => mi,
                 None => {
                     let at = |e: &dyn std::fmt::Display| {
-                        format!("{}: the member that defines `{name}`: {e}", a.path.display())
+                        format!(
+                            "{}: the member that defines `{name}`: {e}",
+                            a.path.display()
+                        )
                     };
                     let member = a
                         .archive
@@ -442,8 +470,11 @@ impl<'a> Runtime<'a> {
     /// what its definition in the runtime archives reaches. A symbol no
     /// runtime archive defines is the system's.
     pub(crate) fn operands_only(&mut self, symbol: &str) -> Result<(), String> {
-        let mut work: Vec<(Unit, Option<Unit>)> =
-            self.definitions(symbol)?.into_iter().map(|u| (u, None)).collect();
+        let mut work: Vec<(Unit, Option<Unit>)> = self
+            .definitions(symbol)?
+            .into_iter()
+            .map(|u| (u, None))
+            .collect();
         // This walk's units, each with the unit it was first reached from:
         // clear once all of it is.
         let mut seen: HashMap<Unit, Option<Unit>> = HashMap::new();
@@ -461,11 +492,7 @@ impl<'a> Runtime<'a> {
     }
 
     /// Checks the unit `at` and queues what it refers to.
-    fn unit_refs(
-        &mut self,
-        at: Unit,
-        work: &mut Vec<(Unit, Option<Unit>)>,
-    ) -> Result<(), String> {
+    fn unit_refs(&mut self, at: Unit, work: &mut Vec<(Unit, Option<Unit>)>) -> Result<(), String> {
         let (mi, si, unit) = at;
         let m = &mut self.members[mi];
         match m.stops.get(&(si, unit)) {
@@ -568,9 +595,8 @@ pub(crate) fn verify(
     };
     let mut runtime_data = Vec::new();
     for path in runtime_archives {
-        runtime_data.push(
-            std::fs::read(path).map_err(|e| unverified(format!("{}: {e}", path.display())))?,
-        );
+        runtime_data
+            .push(std::fs::read(path).map_err(|e| unverified(format!("{}: {e}", path.display())))?);
     }
     let runtime_archives: Vec<(&std::path::Path, &[u8])> = runtime_archives
         .iter()
@@ -580,7 +606,9 @@ pub(crate) fn verify(
     let mut runtime = Runtime::new(&runtime_archives).map_err(unverified)?;
     let data = std::fs::read(archive).map_err(|e| unverified(e.to_string()))?;
     if object::File::parse(&*data).is_ok_and(|f| f.kind() != object::ObjectKind::Relocatable) {
-        return Err(unverified("it is a linked image, not an archive".to_owned()));
+        return Err(unverified(
+            "it is a linked image, not an archive".to_owned(),
+        ));
     }
     let imports = reached_imports(&data).map_err(unverified)?;
     for (symbol, root) in &imports {
@@ -624,7 +652,13 @@ mod tests {
             let object = format!("{name}{i}.o");
             let done = Command::new(&cc)
                 .current_dir(dir)
-                .args(["-c", "-fPIC", "-ffunction-sections", "-fdata-sections", "-w"])
+                .args([
+                    "-c",
+                    "-fPIC",
+                    "-ffunction-sections",
+                    "-fdata-sections",
+                    "-w",
+                ])
                 .args([&file, "-o", &object])
                 .status()
                 .ok()?;
@@ -670,25 +704,33 @@ mod tests {
 
     #[test]
     fn a_math_name_the_runtime_defines_is_allowed() {
-        let Some(verdict) = calls("acos", RUNTIME) else { return };
+        let Some(verdict) = calls("acos", RUNTIME) else {
+            return;
+        };
         assert_eq!(verdict, Ok(()));
     }
 
     #[test]
     fn a_name_no_runtime_archive_defines_is_the_systems() {
-        let Some(verdict) = calls("cosh", RUNTIME) else { return };
+        let Some(verdict) = calls("cosh", RUNTIME) else {
+            return;
+        };
         assert_eq!(verdict, Ok(()));
     }
 
     #[test]
     fn a_runtime_definition_over_an_allowed_entry_is_allowed() {
-        let Some(verdict) = calls("x8_set", RUNTIME) else { return };
+        let Some(verdict) = calls("x8_set", RUNTIME) else {
+            return;
+        };
         assert_eq!(verdict, Ok(()));
     }
 
     #[test]
     fn a_lookup_entry_is_refused() {
-        let Some(verdict) = calls("js_object_get_field_by_name", RUNTIME) else { return };
+        let Some(verdict) = calls("js_object_get_field_by_name", RUNTIME) else {
+            return;
+        };
         let why = verdict.unwrap_err();
         assert!(
             why.contains("imports the runtime entry `js_object_get_field_by_name`")
@@ -700,7 +742,9 @@ mod tests {
     #[test]
     fn a_runtime_definition_that_reaches_a_lookup_entry_is_refused() {
         for callee in ["x8_lookup", "x8_through", "x8_dispatch"] {
-            let Some(verdict) = calls(callee, RUNTIME) else { return };
+            let Some(verdict) = calls(callee, RUNTIME) else {
+                return;
+            };
             let why = verdict.unwrap_err();
             assert!(
                 why.contains(&format!("imports the runtime entry `{callee}`"))
@@ -713,7 +757,9 @@ mod tests {
     #[test]
     fn a_runtime_definition_over_storage_is_refused() {
         for callee in ["x8_count", "x8_tls"] {
-            let Some(verdict) = calls(callee, RUNTIME) else { return };
+            let Some(verdict) = calls(callee, RUNTIME) else {
+                return;
+            };
             let why = verdict.unwrap_err();
             assert!(
                 why.contains(&format!("imports the runtime entry `{callee}`"))
@@ -727,9 +773,13 @@ mod tests {
     /// it is reached without an import: the classification still decides it.
     #[test]
     fn a_math_name_does_not_hide_a_lookup_entry_of_its_own_object() {
-        let runtime = ["double js_object_get_field_by_name(double o, double k) { return o + k; }
-             double acos(double x) { return js_object_get_field_by_name(x, 0); }"];
-        let Some(verdict) = calls("acos", &runtime) else { return };
+        let runtime = [
+            "double js_object_get_field_by_name(double o, double k) { return o + k; }
+             double acos(double x) { return js_object_get_field_by_name(x, 0); }",
+        ];
+        let Some(verdict) = calls("acos", &runtime) else {
+            return;
+        };
         let why = verdict.unwrap_err();
         assert!(
             why.contains("imports the runtime entry `acos`")
@@ -761,9 +811,13 @@ mod tests {
             ),
         ];
         let runtime: Vec<&str> = runtime.iter().map(|s| s.as_str()).collect();
-        let Some(verdict) = calls("acos", &runtime) else { return };
+        let Some(verdict) = calls("acos", &runtime) else {
+            return;
+        };
         assert_eq!(verdict, Ok(()));
-        let Some(verdict) = calls("asin", &runtime) else { return };
+        let Some(verdict) = calls("asin", &runtime) else {
+            return;
+        };
         let why = verdict.unwrap_err();
         assert!(why.contains("refers to storage of the runtime"), "{why}");
     }
@@ -778,7 +832,9 @@ mod tests {
             "double js_object_get_field_by_name(double, double);
              double x8_kernel(double x) { return js_object_get_field_by_name(x, 0); }",
         ];
-        let Some(verdict) = calls("acos", &runtime) else { return };
+        let Some(verdict) = calls("acos", &runtime) else {
+            return;
+        };
         let why = verdict.unwrap_err();
         assert!(
             why.contains("imports the runtime entry `acos`")

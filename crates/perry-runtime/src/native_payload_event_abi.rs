@@ -70,15 +70,7 @@ unsafe fn emit_span_rooted(
         ))
     });
     let event = scope.root_nanbox_f64(f64::from_bits(event.bits()));
-    let emit = || crate::node_stream::emit_stream_event_rooted(scope, owner, &event, &args);
-    #[cfg(test)]
-    if std::env::var("PERRY_TEST_NET_SABOTAGE").as_deref() == Ok("event_catch") {
-        return emit();
-    }
-    match crate::async_hook_slots::owned_provider_scope_rooted(scope, resource, emit) {
-        Ok(value) => value,
-        Err(error) => event_exception(error.value()),
-    }
+    emit_method_rooted(scope, resource, owner, &event, &args)
 }
 
 fn event_exception(error: f64) -> f64 {
@@ -105,6 +97,12 @@ pub extern "C" fn js_perry_event_uncaught(error: f64) -> f64 {
 /// retire on the ordinary return path.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_event_get(owner: f64, key: f64) -> f64 {
+    js_perry_event_get_or(owner, key, undefined())
+}
+
+/// [`js_perry_event_get`] with the primitive a throwing getter reads as.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_perry_event_get_or(owner: f64, key: f64, thrown: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(owner);
     let key = scope.root_nanbox_f64(key);
@@ -112,7 +110,10 @@ pub extern "C" fn js_perry_event_get(owner: f64, key: f64) -> f64 {
         crate::value::js_dyn_index_get(owner.get_nanbox_f64(), key.get_nanbox_f64())
     }) {
         Ok(value) => value,
-        Err(error) => event_exception(error),
+        Err(error) => {
+            event_exception(error);
+            thrown
+        }
     }
 }
 
@@ -154,6 +155,82 @@ pub extern "C" fn js_perry_event_emit_in_resource(
             crate::value::js_nanbox_get_pointer(arguments.get_nanbox_f64()),
         )
     }) {
+        Ok(value) => value,
+        Err(error) => event_exception(error.value()),
+    }
+}
+
+/// Deliver `owner.emit(...args)` inside the provider, so even the method
+/// getter runs under the event's hooks and exception boundary.
+///
+/// # Safety
+/// `args` points to `len` live NaN-boxed values including the event name.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_perry_event_emit_method_in_resource(
+    resource: f64,
+    owner: f64,
+    args: *const f64,
+    len: usize,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let resource = scope.root_nanbox_f64(resource);
+    let owner = scope.root_nanbox_f64(owner);
+    // SAFETY: the caller supplies the event name and its arguments.
+    let values = unsafe { std::slice::from_raw_parts(args, len) };
+    let Some((&name, rest)) = values.split_first() else {
+        return undefined();
+    };
+    let event = scope.root_nanbox_f64(name);
+    let args = crate::node_stream::RootedArgs::new(&scope, rest);
+    emit_method_rooted(&scope, &resource, &owner, &event, &args)
+}
+
+/// Server notifications, socket completions and ticks all look up the
+/// receiver's method here. The data path lends its existing dispatch roots.
+fn emit_method_rooted(
+    scope: &crate::gc::RuntimeHandleScope,
+    resource: &crate::gc::RuntimeHandle<'_>,
+    owner: &crate::gc::RuntimeHandle<'_>,
+    event: &crate::gc::RuntimeHandle<'_>,
+    args: &crate::node_stream::RootedArgs<'_>,
+) -> f64 {
+    let dispatch = || {
+        let emit = crate::runtime_state_key!(b"emit").read_value(owner.get_nanbox_f64());
+        // Enter the resolved builtin with the provider's existing roots.
+        // Instance-bound emitter methods can carry their own receiver.
+        if let Some(target) = crate::node_stream::emitter_target(emit, owner.get_nanbox_f64()) {
+            let target = scope.root_nanbox_f64(target);
+            return crate::node_stream::emit_stream_event_rooted(scope, &target, event, args);
+        }
+        // Reload after hooks and any getter. Keep ordinary event arguments
+        // inline, including the four payload values of a failed attempt.
+        args.with_live(|live| {
+            let mut inline = [0.0; 5];
+            let mut extra;
+            let values = if live.len() < inline.len() {
+                &mut inline[..=live.len()]
+            } else {
+                extra = vec![0.0; live.len() + 1];
+                &mut extra[..]
+            };
+            values[0] = event.get_nanbox_f64();
+            values[1..].copy_from_slice(live);
+            // SAFETY: the receiver and arguments remain rooted for the call.
+            unsafe {
+                crate::closure::native_call_value_this(
+                    emit,
+                    crate::closure::JsThis::from_f64(owner.get_nanbox_f64()),
+                    values.as_ptr(),
+                    values.len(),
+                )
+            }
+        })
+    };
+    #[cfg(test)]
+    if std::env::var("PERRY_TEST_NET_SABOTAGE").as_deref() == Ok("event_catch") {
+        return dispatch();
+    }
+    match crate::async_hook_slots::owned_provider_scope_rooted(scope, resource, dispatch) {
         Ok(value) => value,
         Err(error) => event_exception(error.value()),
     }
@@ -241,6 +318,9 @@ mod keepalive {
     static EMIT: extern "C" fn(f64, f64, f64) -> f64 = js_perry_event_emit;
     #[used(compiler)]
     static EMIT_IN: extern "C" fn(f64, f64, f64, f64) -> f64 = js_perry_event_emit_in_resource;
+    #[used(compiler)]
+    static EMIT_METHOD: unsafe extern "C" fn(f64, f64, *const f64, usize) -> f64 =
+        js_perry_event_emit_method_in_resource;
     #[used(compiler)]
     static CALL: unsafe extern "C" fn(f64, f64, *const f64, usize) -> f64 = js_perry_event_call;
     #[used(compiler)]

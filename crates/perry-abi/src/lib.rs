@@ -31,9 +31,9 @@ pub use set_cells::*;
 mod realm_cells;
 pub use realm_cells::*;
 pub mod builtin_records;
-pub mod shape_record;
 pub mod facts;
 pub mod layouts;
+pub mod shape_record;
 pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
@@ -1470,6 +1470,7 @@ pub struct WasmEhCheckpoint {
     pub private_member_access_hints: u64,
     pub namespace_override: u64,
     pub to_primitive: u64,
+    pub stringify: u64,
     pub ui_owner: u64,
 }
 

@@ -368,11 +368,11 @@ pub(crate) fn get_pat_name(pat: &ast::Pat) -> Result<String> {
         // The actual destructuring will be handled at the call site or as a separate pass
         ast::Pat::Array(_) => {
             let id = next_destruct_id();
-            Ok(format!("__arr_destruct_{}", id))
+            Ok(format!("{ARRAY_PATTERN_PARAM_PREFIX}{id}"))
         }
         ast::Pat::Object(_) => {
             let id = next_destruct_id();
-            Ok(format!("__obj_destruct_{}", id))
+            Ok(format!("{OBJECT_PATTERN_PARAM_PREFIX}{id}"))
         }
         _ => Err(anyhow!("Unsupported pattern")),
     }

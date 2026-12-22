@@ -11,21 +11,17 @@ pub(super) mod reload_reuse;
 mod remat;
 
 fn parse_shadow_bind(line: &str) -> Option<(usize, String)> {
-    let rest = line
-        .trim()
-        .strip_prefix("call void @js_shadow_slot_bind(i32 ")?;
-    let (idx, ptr) = rest.split_once(", ptr ")?;
-    let ptr = ptr.strip_suffix(')')?.trim();
-    Some((idx.parse().ok()?, ptr.to_string()))
+    let args =
+        crate::gc_call_effects::directive_args(line, crate::gc_call_effects::SHADOW_SLOT_BIND)?;
+    let (idx, ptr) = args.strip_prefix("i32 ")?.split_once(", ptr ")?;
+    Some((idx.parse().ok()?, ptr.trim().to_string()))
 }
 
 fn parse_shadow_set(line: &str) -> Option<(usize, String)> {
-    let rest = line
-        .trim()
-        .strip_prefix("call void @js_shadow_slot_set(i32 ")?;
-    let (idx, value) = rest.split_once(", i64 ")?;
-    let value = value.strip_suffix(')')?.trim();
-    Some((idx.parse().ok()?, value.to_string()))
+    let args =
+        crate::gc_call_effects::directive_args(line, crate::gc_call_effects::SHADOW_SLOT_SET)?;
+    let (idx, value) = args.strip_prefix("i32 ")?.split_once(", i64 ")?;
+    Some((idx.parse().ok()?, value.trim().to_string()))
 }
 
 /// Characters that may continue an unquoted LLVM local name after its `%`
@@ -348,12 +344,15 @@ fn lower_roots_for_rs4gc(
         // verifier rejects outright ("Cannot take the address of an inline
         // asm!"). Found on the Claude Code bundle, where other codegen paths
         // emit zero-instruction asm barriers.
-        if is_call && trimmed.ends_with(')') && trimmed.contains(" asm ") {
+        // A slow arm's call says `cold` after its argument list
+        // (`LlBlock::push_inst`); it is the same call for the leaf mark.
+        let bare = crate::gc_call_effects::before_cold_site(trimmed);
+        if is_call && bare.ends_with(')') && trimmed.contains(" asm ") {
             out.push_str(line.trim_end());
             out.push_str(" \"gc-leaf-function\"\n");
             continue;
         }
-        if is_call && trimmed.ends_with(')') && !trimmed.contains(" asm ") {
+        if is_call && bare.ends_with(')') && !trimmed.contains(" asm ") {
             if let Some(callee) = direct_callee_name(line) {
                 if audited_leaf_callee(gc, callee) {
                     out.push_str(line.trim_end());
@@ -409,7 +408,7 @@ fn leaf_marked_invoke(gc: &crate::gc_call_effects::GcEffects, line: &str) -> Opt
         return None;
     }
     let (head, edges) = line.split_at(line.rfind(" to label %")?);
-    if !head.ends_with(')') {
+    if !crate::gc_call_effects::before_cold_site(head).ends_with(')') {
         return None;
     }
     let leaf = head.contains(" asm ")

@@ -182,6 +182,7 @@ pub(crate) fn guard_shared_first_static_call(ctx: &LoweringContext, expr: Expr) 
         callee,
         args,
         byte_offset,
+        callee_text,
         ..
     } = &expr
     else {
@@ -209,6 +210,7 @@ pub(crate) fn guard_shared_first_static_call(ctx: &LoweringContext, expr: Expr) 
             template: template.clone(),
         }),
         then_expr: Box::new(Expr::StaticMethodCall {
+            callee_text: callee_text.clone(),
             byte_offset: *byte_offset,
             class_name: template.clone(),
             method_name: property.clone(),

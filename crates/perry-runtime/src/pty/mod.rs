@@ -4,7 +4,9 @@
 //! and `@lydell/node-pty` (opencode's static import) — the alias is folded in
 //! `object/native_module.rs::normalize_native_module_alias` and the codegen
 //! table (`lower_call/native_table/extras.rs`), so a single implementation
-//! serves both package names. There is no N-API host involved: the pty is
+//! serves both package names. `bun-pty` keeps its own module name and enters
+//! through `js_bun_pty_spawn`, which only marks the IPty so `onExit` carries
+//! bun-pty's `{ exitCode }` payload. There is no N-API host involved: the pty is
 //! implemented directly in the runtime (`native.rs`) and pumped through the
 //! event loop (`reactor.rs`), following `child_process`'s reactor pattern.
 //!
@@ -19,7 +21,8 @@
 //!
 //! `onData` delivers *strings* (UTF-8, with split-sequence carry-over), and
 //! `onExit` fires `{ exitCode, signal }` — `signal` is the numeric signo for
-//! a signal death, `undefined` otherwise — matching node-pty's unix binding.
+//! a signal death and `0` otherwise on unix, always `undefined` on Windows,
+//! matching node-pty's two bindings. bun-pty's normal exit has no `signal`.
 //!
 //! Windows uses ConPTY with independent input/output workers. All three
 //! import names (`node-pty`, `@lydell/node-pty`, `bun-pty`) share this facade.
@@ -35,13 +38,13 @@ pub(crate) mod reactor;
 mod tests;
 
 #[cfg(any(unix, windows))]
-pub use platform_impl::js_pty_spawn;
-#[cfg(any(unix, windows))]
 pub(crate) use platform_impl::pty_emit;
 #[cfg(any(unix, all(test, windows)))]
 pub(crate) use platform_impl::pty_handle_of;
 #[cfg(unix)]
 pub(crate) use platform_impl::pty_register;
+#[cfg(any(unix, windows))]
+pub use platform_impl::{js_bun_pty_spawn, js_pty_spawn};
 
 #[cfg(any(unix, windows))]
 mod platform_impl {
@@ -466,6 +469,15 @@ mod platform_impl {
         ipty
     }
 
+    /// `bun-pty`'s `spawn`: the same terminal, flagged so `onExit` carries
+    /// bun-pty's payload.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn js_bun_pty_spawn(file_bits: i64, args_bits: i64, opts_bits: i64) -> f64 {
+        let ipty = js_pty_spawn(file_bits, args_bits, opts_bits);
+        cp_set_field(ipty, b"__ptyBun", crate::child_process::TAG_TRUE_F64);
+        ipty
+    }
+
     #[cfg(all(test, unix))]
     pub(super) mod tests {
         use super::*;
@@ -582,9 +594,9 @@ mod platform_impl {
             );
             let (code, signal) = EXIT_SINK.lock().unwrap().expect("onExit fired");
             assert_eq!(code, 0.0, "clean exit code");
-            assert!(
-                JSValue::from_bits(signal.to_bits()).is_undefined(),
-                "no signal on clean exit"
+            assert_eq!(
+                signal, 0.0,
+                "node-pty's unix binding reports signal 0 on clean exit"
             );
         }
 
@@ -635,4 +647,10 @@ pub extern "C" fn js_pty_spawn(_file_bits: i64, _args_bits: i64, _opts_bits: i64
         "node-pty: this platform does not support native PTYs",
         &[],
     ));
+}
+
+#[cfg(not(any(unix, windows)))]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_bun_pty_spawn(file_bits: i64, args_bits: i64, opts_bits: i64) -> f64 {
+    js_pty_spawn(file_bits, args_bits, opts_bits)
 }

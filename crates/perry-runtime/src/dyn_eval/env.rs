@@ -266,6 +266,23 @@ pub(crate) fn define(env: f64, name: &str, value: f64) {
     env_write(env, name, value);
 }
 
+/// The value of a binding in its temporal dead zone; reads and writes throw.
+const UNINITIALIZED: u64 = crate::value::TAG_HOLE;
+
+/// Declare `name` in this scope before its initializer runs (a class name
+/// while its heritage evaluates); [`define`] initializes it.
+pub(crate) fn define_uninitialized(env: f64, name: &str) {
+    env_write(env, name, f64::from_bits(UNINITIALIZED));
+}
+
+fn throw_if_uninitialized(value: f64, name: &str) {
+    if value.to_bits() == UNINITIALIZED {
+        super::bridge::throw_reference_error(&format!(
+            "Cannot access '{name}' before initialization"
+        ));
+    }
+}
+
 /// Read `name`, walking the scope chain. `None` when no scope binds it (the
 /// caller then falls back to the real `globalThis`).
 ///
@@ -283,6 +300,7 @@ pub(crate) fn lookup_with_this(env: f64, name: &str) -> Option<(f64, f64)> {
     loop {
         if let Some(value) = own_value(root_get(cur_idx), name) {
             roots_truncate(cur_idx);
+            throw_if_uninitialized(value, name);
             return Some((value, super::bridge::undefined()));
         }
         let has_object_binding = env_object_bindings(root_get(cur_idx))
@@ -341,8 +359,8 @@ pub(crate) fn assign(env: f64, name: &str, value: f64, strict: bool) {
     let value_idx = root_push(value);
     let cur_idx = root_push(env);
     loop {
-        let present = env_has_own(root_get(cur_idx), name);
-        if present {
+        if let Some(current) = own_value(root_get(cur_idx), name) {
+            throw_if_uninitialized(current, name);
             env_write(root_get(cur_idx), name, root_get(value_idx));
             roots_truncate(value_idx);
             return;

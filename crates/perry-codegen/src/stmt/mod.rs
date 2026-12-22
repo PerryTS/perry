@@ -62,6 +62,7 @@ pub(crate) use crate::expr::index_get::descriptor_read::scoped as cold_scoped;
 pub(crate) use loops::bounded_poll;
 pub(crate) use loops::create_poll_refreshed_receiver_cache;
 pub(crate) use loops::this_field_fast_off;
+pub(crate) use loops::NopollPrivate;
 mod masked_window_region;
 mod number_local_loop;
 pub(crate) use number_local_loop::numeric_callbacks;
@@ -232,7 +233,9 @@ fn lower_stmts_from(
     ctx.numeric_order_ready.push_list();
     crate::verify_facts::life::list_begin(ctx, stmts);
     crate::verify_facts::life_measure::list_begin(ctx, stmts);
+    let iom = crate::expr::int_or_miss::list_enter(ctx, stmts);
     let lowered = lower_stmts_list(ctx, stmts, emit_shadow_clears, version_tails);
+    crate::expr::int_or_miss::list_exit(ctx, iom);
     crate::verify_facts::life::list_end(ctx, stmts, lowered.is_ok());
     crate::verify_facts::life_measure::list_end(ctx, stmts, lowered.is_ok());
     // N2: a function-level base installed in this lowering of the list ends
@@ -241,9 +244,23 @@ fn lower_stmts_from(
     // A class-guard run never outlives its statement list.
     crate::expr::class_guard_memo::close(ctx);
     crate::expr::map_entry_fusion::close_list(ctx, stmts);
+    end_var_proofs(ctx, stmts);
     ctx.ready_cell_roots.pop_list();
     ctx.numeric_order_ready.pop_list();
     lowered
+}
+
+/// `stmts` is lowered: what its declarators prove about a `var` that a read
+/// outside the list can see without them ends here.
+fn end_var_proofs(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
+    if ctx.var_proof_scopes.is_empty() {
+        return;
+    }
+    for id in crate::collectors::var_proof_scope::declared_in_list(stmts) {
+        if ctx.var_proof_scopes.contains_key(&id) {
+            crate::expr::forget_var_proofs(ctx, id);
+        }
+    }
 }
 
 fn lower_stmts_list(
@@ -257,6 +274,9 @@ fn lower_stmts_list(
     // Statements before this index had their closures born by one birth
     // table (`closure_births::try_lower_let_run`).
     let mut born_until = 0;
+    // The declarations of this list that may hold a lane pair (R-U8-ARITH).
+    let mut lane_lets = Vec::new();
+    let mut exact_lets = Vec::new();
     while i < stmts.len() {
         // N2: the held suffix of a method body starts here.
         fn_base::at_stmt(ctx, stmts, i)?;
@@ -275,6 +295,8 @@ fn lower_stmts_list(
             && limit == stmts.len()
             && class_first_loop::try_lower_versioned_tail(ctx, &stmts[i..], i, emit_shadow_clears)?
         {
+            crate::expr::u8_arith::end_lets(ctx, &lane_lets);
+            crate::expr::exact_local::end_lets(ctx, &exact_lets);
             return Ok(());
         }
         // Channel-reduction fusion: detect a length-3-or-4 sequence of
@@ -370,7 +392,16 @@ fn lower_stmts_list(
         crate::expr::class_guard_memo::before_stmt(ctx, stmts, i);
         crate::expr::map_entry_fusion::before_stmt(ctx, stmts, i);
         crate::layout_desc::create_families::before_stmt(ctx, stmts, i);
+        let lane_let = crate::expr::u8_arith::lane_only_let(stmts, i);
+        ctx.u8_lane_let = lane_let;
         let lowered = lower_stmt(ctx, &stmts[i]);
+        ctx.u8_lane_let = None;
+        lane_lets.extend(lane_let);
+        if let Stmt::Let { id, .. } = &stmts[i] {
+            if ctx.exact_lane_locals.contains_key(id) && !exact_lets.contains(id) {
+                exact_lets.push(*id);
+            }
+        }
         crate::layout_desc::create_families::after_stmt(ctx);
         crate::expr::class_guard_memo::after_stmt(ctx);
         crate::expr::map_entry_fusion::after_stmt(ctx, stmts, i);
@@ -386,6 +417,11 @@ fn lower_stmts_list(
         {
             ctx.numeric_order_ready.note_stored(*id);
             ctx.numeric_order_ready.settle([*id]);
+        }
+        if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..] {
+            if indexed_owner_loop::is_var_head(&stmts[i], next) {
+                ctx.var_heads.insert(*id);
+            }
         }
         region_loop::after_stmt(ctx, &stmts[i]);
         // Representation-selection Phase 2: a TOP-LEVEL `Stmt::Let` of a
@@ -416,6 +452,8 @@ fn lower_stmts_list(
         }
         i += 1;
     }
+    crate::expr::u8_arith::end_lets(ctx, &lane_lets);
+    crate::expr::exact_local::end_lets(ctx, &exact_lets);
     Ok(())
 }
 
@@ -450,8 +488,10 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
     if !straight {
         crate::expr::layout_read::end_run(ctx);
     }
-    let held = matches!(stmt, Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. })
-        && crate::expr::ta_hold::enter_loop(ctx, stmt);
+    let held = matches!(
+        stmt,
+        Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. }
+    ) && crate::expr::ta_hold::enter_loop(ctx, stmt);
     let lowered = lower_stmt_family(ctx, stmt);
     if held {
         crate::expr::ta_hold::exit_loop(ctx);
@@ -713,7 +753,14 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
                 0
             };
             let snap_frame = crate::expr::snap_env_site::enter_let(ctx, *id, init.as_ref());
+            crate::expr::int_twin::enter_let(ctx, *id, init.as_ref());
             let lowered = lower_let(ctx, *id, name, init.as_ref(), ty, *mutable);
+            if ctx.var_proof_scopes.get(id)
+                == Some(&crate::collectors::var_proof_scope::ProofScope::Nowhere)
+            {
+                crate::expr::forget_var_proofs(ctx, *id);
+            }
+            crate::expr::int_twin::exit_let(ctx, *id);
             ctx.snap_lowering = snap_frame;
             ctx.pushed_array_birth = 0;
             lowered?;
@@ -1025,6 +1072,8 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
         // read-before-declaration throws a spec ReferenceError. See the HIR
         // `Stmt::PreallocateTdzBoxes` doc and the runtime `js_box_get_bits`
         // choke point.
+        // A second writer of TAG_TDZ into a slot a `LocalGet` reads must also
+        // enter its ids in `tdz_seeded`: `u8_arith::runs_no_code` relies on it.
         Stmt::PreallocateTdzBoxes(ids) => emit_preallocate_boxes(ctx, ids, true),
 
         // #7933 follow-up (async-state RSS accumulation): a plain-async
@@ -1047,11 +1096,26 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
 fn emit_preallocate_boxes(ctx: &mut FnCtx<'_>, ids: &[u32], tdz: bool) -> Result<()> {
     // Scope context object: the ids of this statement that `ScopeMap` groups
     // share ONE allocation and ONE root (`crate::scope_env`).
-    let scoped: Vec<u32> = ids
+    let mut scoped: Vec<u32> = ids
         .iter()
         .copied()
         .filter(|id| crate::scope_env::access::slot(ctx, *id).is_some())
         .collect();
+    if let Some(slot) = scoped
+        .first()
+        .and_then(|id| crate::scope_env::access::slot(ctx, *id))
+    {
+        // A body's top-level group also holds its captured-and-mutated
+        // parameters, which the statement does not name.
+        let params: Vec<u32> = ctx
+            .scope_map
+            .members(slot.rep)
+            .iter()
+            .copied()
+            .filter(|id| crate::scope_env::is_seeded_param(ctx.scope_map, *id))
+            .collect();
+        scoped.extend(params);
+    }
     if !scoped.is_empty() {
         emit_scope_object(ctx, &scoped, tdz);
     }
@@ -1139,10 +1203,24 @@ fn emit_preallocate_boxes(ctx: &mut FnCtx<'_>, ids: &[u32], tdz: bool) -> Result
 /// copied onto two paths, a loop body clone) allocates again, exactly as the
 /// per-binding cells did: each execution creates a fresh environment.
 fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
-    use crate::types::I64;
+    use crate::types::{DOUBLE, I64};
     let slot0 = crate::scope_env::access::slot(ctx, members[0]).expect("scoped");
     let rep = slot0.rep;
-    let root = if let Some(root) = ctx.locals.get(&rep) {
+    // Parameters still in their entry value slots (not yet moved into an
+    // object by this statement): the object is seeded from them.
+    let params: Vec<(u32, String)> = members
+        .iter()
+        .filter(|id| {
+            crate::scope_env::is_seeded_param(ctx.scope_map, **id)
+                && !ctx.prealloc_boxes.contains(*id)
+        })
+        .filter_map(|id| ctx.locals.get(id).map(|slot| (*id, slot.clone())))
+        .collect();
+    let root = if let Some(root) = ctx
+        .locals
+        .get(&rep)
+        .filter(|_| !params.iter().any(|(id, _)| *id == rep))
+    {
         root.clone()
     } else {
         let root = ctx.func.alloca_entry(I64);
@@ -1155,9 +1233,25 @@ fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
         root
     };
     let base = binding_cell::mint_scope_object(ctx, members, tdz);
+    // The allocation can collect: read each parameter from its rooted entry
+    // slot after it, then clear the slot so it retains nothing.
+    let seeds: Vec<(u32, String)> = params
+        .iter()
+        .map(|(id, slot)| {
+            let value = ctx.block().load(DOUBLE, slot);
+            let undefined =
+                crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+            ctx.block().store(DOUBLE, &undefined, slot);
+            (*id, ctx.block().bitcast_double_to_i64(&value))
+        })
+        .collect();
     ctx.block().store(I64, &base, &root);
     ctx.ready_cell_roots.note_stored(rep);
     record_boxed_slot_js_value_bits(ctx, rep, &base, "scope_object.root_slot");
+    for (id, bits) in &seeds {
+        let slot = crate::scope_env::access::slot(ctx, *id).expect("scoped");
+        crate::scope_env::access::write_cell_bits(ctx, *id, slot, &base, bits);
+    }
     for id in members {
         ctx.locals.insert(*id, root.clone());
         ctx.prealloc_boxes.insert(*id);

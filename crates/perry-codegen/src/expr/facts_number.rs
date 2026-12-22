@@ -48,7 +48,8 @@ pub(crate) enum Operand {
     /// A field read holding Number, Boolean, null or undefined only.
     Prim,
     /// An element read the facts prove a Number or `undefined`
-    /// (`facts_canonical::Num::NumberOrUndefined`).
+    /// (`facts_canonical::Num::NumberOrUndefined`), or a plain local whose
+    /// facts node holds only those two (`local_operand`).
     NumOrUndef,
     /// A local whose ToNumber its binding computed once
     /// (`number_shadow`). Its value may still be `undefined`; only its
@@ -76,6 +77,38 @@ fn element_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     );
     crate::facts_consumed::used();
     Some(k)
+}
+
+/// R-NUM-UNDEF-LOCAL: the read `e` of a plain local (a parameter or `let` of
+/// this body: not boxed, not captured, not a module global, not a TDZ box)
+/// whose facts node holds only Number and `undefined`
+/// (`ElisionFacts::undef_number_inputs`). wpfacts' node takes every write the
+/// program can make into the binding (`codegen/facts_number_locals.rs`), so
+/// the read yields a plain double or `undefined`: the class of an element
+/// read (`element_operand`), converted the same way. ToNumber(undefined) is
+/// NaN (7.1.4), so an IEEE tree over it is exact. Any other use of the read
+/// keeps its lowering.
+fn local_operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
+    let Expr::LocalGet(id) = e else {
+        return None;
+    };
+    if ctx.wpfacts_off
+        || !crate::codegen::facts_number_locals::undef_locals_enabled()
+        || !ctx.wpfacts.undef_number_inputs.contains(id)
+        || !ctx.locals.contains_key(id)
+        || ctx.boxed_vars.contains(id)
+        || ctx.closure_captures.contains_key(id)
+        || ctx.module_globals.contains_key(id)
+        || ctx.tdz_boxes.contains(id)
+    {
+        return None;
+    }
+    crate::verify_facts::consumed(
+        crate::verify_facts::Fact::CanonicalNumber,
+        || serde_json::json!({ "arith": "number-or-undefined local", "local": id }),
+    );
+    crate::facts_consumed::used();
+    Some(Operand::NumOrUndef)
 }
 
 /// `e` is an element read the facts prove a Number or `undefined`: not a
@@ -147,7 +180,18 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
             return Some(Operand::Number);
         }
     }
-    crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e).then_some(Operand::Number)
+    if crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e) {
+        return Some(Operand::Number);
+    }
+    // R-CONST-OPERAND: a read the facts prove one integer Number lowers to
+    // that literal (`facts_const_number::read`, its check-mode witness
+    // included), whatever cell or global holds the binding: a Number.
+    if let Expr::LocalGet(id) = e {
+        if crate::expr::literals_vars::facts_const_number::leaf(ctx, *id).is_some() {
+            return Some(Operand::Number);
+        }
+    }
+    local_operand(ctx, e)
 }
 
 /// `left + right` is a Number by the facts: both operands are Numbers or
@@ -341,7 +385,7 @@ fn lower_nan_tree(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, bool)> {
 /// Evaluate the operand `e` classified `k` and convert it
 /// (`arith_to_number`). A shadowed local's conversion is its shadow, which
 /// makes reading the local itself unnecessary.
-fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
+pub(crate) fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> {
     if k == Operand::Shadow {
         if let Some(number) = super::number_shadow::load(ctx, e) {
             return Ok(number);
@@ -349,6 +393,39 @@ fn lower_to_number(ctx: &mut FnCtx<'_>, e: &Expr, k: Operand) -> Result<String> 
     }
     let raw = lower_expr(ctx, e)?;
     arith_to_number(ctx, e, k, &raw)
+}
+
+/// `PERRY_NAN_BRANCH=0` selects the NaN instead of branching to it.
+fn nan_branch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_NAN_BRANCH").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// `is_num ? v : nan`, as a branch weighed towards the Number. An
+/// `undefined` operand is an out-of-bounds read: rare, and a select would put
+/// the tag test (two register-file crossings and a compare) between every
+/// value and its use, also where the value leads to the next load. The empty
+/// `asm` keeps LLVM from folding the branch back into that select. A
+/// call-free loop copy, which LLVM may vectorize, keeps the select.
+pub(crate) fn number_or_nan(ctx: &mut FnCtx<'_>, is_num: &str, v: &str, nan: &str) -> String {
+    if !nan_branch() || ctx.nopoll_clone_depth > 0 || ctx.leaf_checked_copy_depth > 0 {
+        return ctx.block().select(crate::types::I1, is_num, DOUBLE, v, nan);
+    }
+    let undef = ctx.new_cold_block("facts_num.undef");
+    let done = ctx.new_block("facts_num.number");
+    let (undef_l, done_l) = (ctx.block_label(undef), ctx.block_label(done));
+    let here = ctx.block().label.clone();
+    ctx.block().cond_br(is_num, &done_l, &undef_l);
+    ctx.current_block = undef;
+    ctx.block().asm_sideeffect_barrier();
+    ctx.block().br(&done_l);
+    ctx.current_block = done;
+    ctx.block().phi(DOUBLE, &[(v, &here), (nan, &undef_l)])
 }
 
 /// The root `left op right` of a tree with a Number-or-undefined leaf.
@@ -367,9 +444,7 @@ fn lower_nan_tree_root(
     }
     let is_num = crate::stmt::emit_js_value_is_number(ctx, &v);
     let nan = crate::nanbox::double_literal(f64::from_bits(0x7FF8_0000_0000_0000));
-    Ok(ctx
-        .block()
-        .select(crate::types::I1, &is_num, DOUBLE, &v, &nan))
+    Ok(number_or_nan(ctx, &is_num, &v, &nan))
 }
 
 /// `ToNumber` of the operand `e` classified `k` (`operand`), whose lowered
@@ -407,9 +482,7 @@ pub(crate) fn arith_to_number(
         witness(ctx, raw, Num::NumberOrUndefined, "arith operand")?;
         let is_num = crate::stmt::emit_js_value_is_number(ctx, raw);
         let nan = crate::nanbox::double_literal(f64::from_bits(0x7FF8_0000_0000_0000));
-        return Ok(ctx
-            .block()
-            .select(crate::types::I1, &is_num, DOUBLE, raw, &nan));
+        return Ok(number_or_nan(ctx, &is_num, raw, &nan));
     }
     Ok(emit_prim_to_number(ctx, raw))
 }
@@ -420,7 +493,7 @@ pub(crate) fn arith_to_number(
 pub(crate) fn emit_prim_to_number(ctx: &mut FnCtx<'_>, raw: &str) -> String {
     let is_num = crate::stmt::emit_js_value_is_number(ctx, raw);
     let fast_idx = ctx.new_block("facts_num.plain");
-    let slow_idx = ctx.new_block("facts_num.coerce");
+    let slow_idx = ctx.new_cold_block("facts_num.coerce");
     let merge_idx = ctx.new_block("facts_num.merge");
     let fast_label = ctx.block_label(fast_idx);
     let slow_label = ctx.block_label(slow_idx);

@@ -635,17 +635,11 @@ impl<'a> Gen<'a> {
 /// not grow-only (`Model::arr_grow_only`): the store keeps the others
 /// hole-free.
 fn verdicts(g: &Gen<'_>) -> std::collections::BTreeMap<(u32, u32), (u32, u32)> {
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..g.m.sum.insts.len() as u32 {
-        g.m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     let mut buf = Vec::new();
     let mut out: std::collections::BTreeMap<(u32, u32), (u32, u32)> = Default::default();
     for &(mi, offset, recv) in &g.in_bounds.proven {
         let e = out.entry((mi, offset)).or_default();
-        let nodes = std::iter::once(recv).chain(copies.get(&recv).into_iter().flatten().copied());
+        let nodes = std::iter::once(recv).chain(g.copies.of(recv).iter().copied());
         for n in nodes {
             buf.clear();
             g.m.nodes[n as usize].pts.sorted_into(&mut buf);

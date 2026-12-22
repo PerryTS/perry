@@ -9,6 +9,8 @@
 //! legacy witness ABI.
 use std::cell::{Cell, RefCell};
 use std::sync::{Mutex, OnceLock};
+mod absent;
+pub(crate) use absent::absent_key;
 mod coverage;
 pub(crate) mod life;
 pub(crate) mod life_measure;
@@ -828,6 +830,14 @@ pub(crate) fn number_checked(id: u32) {
 
 pub(crate) fn int32_checked(id: u32) {
     coverage::int32(id);
+}
+
+pub(crate) fn integral_checked(id: u32) {
+    coverage::integral(id);
+}
+
+pub(crate) fn lane_local_checked(id: u32) {
+    coverage::lane_local(id);
 }
 
 pub(crate) fn const_length_checked(id: u32) {

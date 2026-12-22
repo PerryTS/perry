@@ -135,11 +135,17 @@ impl Model {
                         } else {
                             group
                         };
+                        // Rule R-ACC-RECV: the field holds what a
+                        // [[Get]] of the key on the holder returns, the
+                        // result of the holder's own sub-group: the
+                        // unknown accessor's ⊤ and the result of each
+                        // known getter of the group run on the holder.
+                        let own = self.group_own_result(t, group);
                         self.cons(
                             n,
                             Cons::Store {
                                 key: k,
-                                src: fa,
+                                src: own,
                                 site,
                                 region: self.thrown,
                             },
@@ -219,6 +225,7 @@ impl Model {
                         let ks = self.accessor_keys.entry(t).or_default();
                         if !ks.contains(&star) {
                             ks.push(star);
+                            self.note_proto_key_defined(t, star);
                         }
                         continue;
                     }
@@ -234,6 +241,7 @@ impl Model {
                     let ks = self.accessor_keys.entry(t).or_default();
                     if !ks.contains(&key) {
                         ks.push(key);
+                        self.note_proto_key_defined(t, key);
                         // ENUM3: an accessor a literal or a definition
                         // installs may be enumerable (not a class body's:
                         // `gen.rs` puts those into `accessor_keys` itself).

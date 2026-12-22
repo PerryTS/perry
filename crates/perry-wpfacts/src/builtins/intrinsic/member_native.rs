@@ -157,7 +157,9 @@ pub(in crate::builtins) fn member_native(
     // declared own properties): its declared method is that native, whether
     // or not its effects are declared (an undeclared native's call is the
     // unknown callee's arm, `Model::native_call`).
-    if let Some(w) = what.filter(|w| w.ends_with(".prototype")) {
+    // An intrinsic prototype under its exact realm name
+    // (`%AsyncGeneratorPrototype%`) is such a prototype too.
+    if let Some(w) = what.filter(|w| w.ends_with(".prototype") || w.starts_with('%')) {
         if effects::declared_at(w, name).is_none() && members::realm_born(w).is_none() {
             return None;
         }

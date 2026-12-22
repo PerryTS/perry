@@ -26,7 +26,7 @@ pub(super) struct IndexedMethodArtifactsCtx<'a> {
     pub enums: &'a HashMap<(String, String), perry_hir::EnumValue>,
     pub static_field_globals: &'a HashMap<(String, String), String>,
     pub class_ids: &'a HashMap<String, u32>,
-    pub func_signatures: &'a HashMap<u32, (usize, bool, bool, bool)>,
+    pub func_signatures: &'a HashMap<u32, (usize, bool, bool)>,
     pub func_synthetic_arguments: &'a HashSet<u32>,
     pub module_boxed_vars: &'a HashSet<u32>,
     pub closure_rest_params: &'a HashMap<u32, usize>,

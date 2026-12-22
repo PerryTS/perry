@@ -59,30 +59,36 @@ pub extern "C" fn js_reflect_own_keys(target: f64) -> f64 {
     if lookup(target).is_some() {
         return proxy_own_keys(target);
     }
-    let real = target;
-    if !reflect_value_is_object(real) {
+    if !reflect_value_is_object(target) {
         return reflect_non_object_typeerror("ownKeys");
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
     // String own names (this fn already throws for null/undefined; we've
     // validated above for the other primitives).
-    let names = crate::object::js_object_get_own_property_names(real);
-    let names_ptr = (names.to_bits() & POINTER_MASK) as *mut crate::array::ArrayHeader;
-    if names_ptr.is_null() {
-        return names;
+    let keys = scope.root_nanbox_f64(crate::object::js_object_get_own_property_names(
+        target.get_nanbox_f64(),
+    ));
+    if keys.get_nanbox_u64() & POINTER_MASK == 0 {
+        return keys.get_nanbox_f64();
     }
     // Append own symbol keys (#2763).
-    let syms_raw = unsafe { crate::symbol::js_object_get_own_property_symbols(real) };
-    let syms_ptr = syms_raw as *const crate::array::ArrayHeader;
-    if !syms_ptr.is_null() {
-        let sym_count = crate::array::js_array_length(syms_ptr) as usize;
-        let mut out = names_ptr;
-        for i in 0..sym_count {
-            let sym = crate::array::js_array_get(syms_ptr, i as u32);
-            out = crate::array::js_array_push_f64(out, f64::from_bits(sym.bits()));
-        }
-        return f64::from_bits(POINTER_TAG | ((out as u64) & POINTER_MASK));
+    let symbols =
+        unsafe { crate::symbol::js_object_get_own_property_symbols(target.get_nanbox_f64()) };
+    if symbols == 0 {
+        return keys.get_nanbox_f64();
     }
-    names
+    let symbols = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(symbols));
+    let array = |handle: crate::gc::RuntimeHandle<'_>| {
+        crate::value::js_nanbox_get_pointer(handle.get_nanbox_f64())
+            as *mut crate::array::ArrayHeader
+    };
+    for i in 0..crate::array::js_array_length(array(symbols)) {
+        let symbol = crate::array::js_array_get(array(symbols), i);
+        let grown = crate::array::js_array_push_f64(array(keys), f64::from_bits(symbol.bits()));
+        keys.set_nanbox_f64(crate::value::js_nanbox_pointer(grown as i64));
+    }
+    keys.get_nanbox_f64()
 }
 
 /// `Reflect.apply(fn, thisArg, argumentsList)` (#2767).

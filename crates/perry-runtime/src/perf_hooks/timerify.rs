@@ -167,8 +167,10 @@ pub extern "C" fn js_perf_timerify(fn_value: f64, options: f64) -> f64 {
             );
         }
         let mut histogram = f64::from_bits(JSValue::undefined().bits());
-        if let Some(opts) = as_object_ptr(options) {
-            let candidate = f64::from_bits(option_value(opts, "histogram").bits());
+        if as_object_ptr(options).is_some() {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let options = scope.root_args(&[options]);
+            let candidate = f64::from_bits(option_value(options, "histogram").bits());
             if !JSValue::from_bits(candidate.to_bits()).is_undefined() {
                 if crate::perf_histogram::histogram_id_from_value(candidate).is_none() {
                     throw_type_error_with_code(

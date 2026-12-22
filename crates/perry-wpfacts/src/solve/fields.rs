@@ -309,7 +309,20 @@ impl Model {
             // strings): a symbol or internal key read reaches the prototype
             // chain only, as on any ordinary object, and births no class.
             if json && self.enum_string_key(a) {
-                self.json_child(t, JsonStep::Named(a), n);
+                // R-JSON-NAME-TEXT: a class of its own only for a name the
+                // program text names (`json_names`). Under any other name
+                // (one the solver asks by itself, a composed key, a name of
+                // another unit or of interpreted code) the child is a
+                // member of the parent's wildcard class, the same class
+                // `field_any` holds for it.
+                let step = match self.json_names.contains(self.atoms[a as usize].as_str()) {
+                    true => Some(JsonStep::Named(a)),
+                    false if self.json_name_text_sabotage => None,
+                    false => Some(self.json_any_step(t)),
+                };
+                if let Some(step) = step {
+                    self.json_child(t, step, n);
+                }
                 self.enum_key_mark(n, t, a);
             }
             // A Number-valued key can name this field, including NaN,
@@ -589,7 +602,35 @@ impl Model {
             }
         }
         let fa_s = self.field_any(s);
-        self.edge(fa_s, fa_d);
+        // R-ASSIGN-INDEX: the own keys under which an Array, an arguments
+        // object or a typed array holds its elements are its indices
+        // (ECMA-262 10.4.2, 10.4.4, 10.4.5.7 [[OwnPropertyKeys]]: canonical
+        // numeric Strings), and the copy takes the source's own keys one by
+        // one (20.1.2.1 Object.assign step 3.a.iii, 7.3.25
+        // CopyDataProperties). So the elements are stored under the index
+        // key of the target (`elem_key`: the numeric range of an ordinary
+        // target, the elements of an Array), and only the values under a
+        // key that may be no index (`named_any`) reach the target's any-key
+        // field. A Map or Set keeps its entries in internal slots, a Proxy
+        // or unmodeled source may list any key: those copy as before.
+        let index_src = !px
+            && !opaque
+            && self.elems_apart(s)
+            && !matches!(self.toks[s as usize], TokKind::Obj(tm, _)
+                if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if builtins::is_collection(what)));
+        let fa_s = if index_src {
+            let ek = match self.assign_index_sabotage {
+                true => Key::any(),
+                false => self.elem_key(),
+            };
+            self.store_into(d, ek, fa_s, site);
+            let na_s = self.named_any(s);
+            self.edge(na_s, fa_d);
+            na_s
+        } else {
+            self.edge(fa_s, fa_d);
+            fa_s
+        };
         // A key of the source the model does not name (computed, symbol) is
         // a [[Set]] of some key on the target, as a named one is
         // (`store_into`): the setters on the target's chain run with the
@@ -713,10 +754,15 @@ impl Model {
         // A JSON object's properties under keys no read names, or an
         // array's elements: their own position class (`json_pos`).
         if self.json_pos.contains_key(&t) {
-            let step = match self.is_json_obj_pos(t) {
-                true => JsonStep::Any,
-                false => JsonStep::Elem,
-            };
+            // R-JSON-WILD-PARENT: the wildcard class is keyed by the last
+            // step of its parent as well. ParseJSON (ECMA-262 25.5.1) makes
+            // a fresh object for every JSON value, so an object of a parse
+            // has one tree position: the unnamed children of `P.nodes` and
+            // those of `P.extras` are distinct objects, until the program
+            // aliases one, and an alias flows through the ordinary edges.
+            // The set stays finite: one class per name the program text
+            // names, one for the root, one for every other parent.
+            let step = self.json_any_step(t);
             self.json_child(t, step, n);
         }
         let all = self.all_fields(t);

@@ -160,3 +160,64 @@ fn guards1_store_on_top_from_unseen_code_withdraws() {
     assert!(pf.interp.is_some());
     assert!(pf.array_methods_written.is_some());
 }
+
+#[test]
+fn typed_store_quiet_keys_keep_disjoint_names_and_numbers() {
+    let src = r#"
+        const a = new Uint8Array(8);
+        const b = new Uint16Array(8);
+        Object.defineProperty(Uint8Array.prototype, "undefined", { set(v: number) { console.log(v); } });
+        const keys = [1];
+        const k: any = keys[4];
+        const name: any = "other";
+        a[k] = 2;
+        b[name] = 3;
+        a[1] = 4;
+        a[name] = 5;
+    "#;
+    let pf = facts(src);
+    let keys = &pf.bindings_for("a.ts").unwrap().quiet_ta_store_keys;
+    let numeric = &pf.bindings_for("a.ts").unwrap().numeric_ta_store_keys;
+    assert!(numeric.contains(&(src.find("a[1]").unwrap() as u32 + 1)));
+    assert!(!numeric.contains(&(src.find("a[name]").unwrap() as u32 + 1)));
+    let quiet = |site: &str| keys.contains(&(src.find(site).unwrap() as u32 + 1));
+    assert!(!quiet("a[k]"), "{keys:?}");
+    for site in ["b[name]", "a[1]", "a[name]"] {
+        assert!(quiet(site), "{site}: {keys:?}");
+    }
+}
+
+#[test]
+fn typed_store_noncanonical_digit_name_prevents_an_indexed_owner_proof() {
+    let pf = facts(
+        r#"const a = new Uint16Array(8);
+        (a as any)["01"] = 1; console.log(a[0]);"#,
+    );
+    let mb = pf.bindings_for("a.ts").unwrap();
+    assert!(mb.locals.iter().all(|(_, b)| b.indexed_owner.is_none()));
+    let clean = facts(
+        r#"const a = new Uint16Array(8);
+        (a as any)["1"] = 1; console.log(a[0]);"#,
+    );
+    assert!(clean
+        .bindings_for("a.ts")
+        .unwrap()
+        .locals
+        .iter()
+        .any(|(_, b)| b.indexed_owner.is_some()));
+}
+
+#[test]
+fn typed_store_relinked_view_keeps_numeric_keys_only() {
+    let src = r#"
+        const a = new Uint8Array(8);
+        Object.setPrototypeOf(a, new Proxy({}, { set() { return true; } }));
+        const name: any = "other";
+        a[name] = 5;
+        a[1] = 4;
+    "#;
+    let pf = facts(src);
+    let keys = &pf.bindings_for("a.ts").unwrap().quiet_ta_store_keys;
+    assert!(!keys.contains(&(src.find("a[name]").unwrap() as u32 + 1)));
+    assert!(keys.contains(&(src.find("a[1]").unwrap() as u32 + 1)));
+}

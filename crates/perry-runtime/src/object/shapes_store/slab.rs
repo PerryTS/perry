@@ -2,7 +2,7 @@ use super::*;
 use crate::codegen_abi::WordSplit;
 
 /// The commit view of a Region ([`flat::Region::commit_view`]), as
-/// [`AGENT_COMMIT`] publishes it for this agent's.
+/// [`AGENT_COMMIT_TLS`] publishes it for this agent's.
 pub(super) type CommitView = (
     std::cell::Cell<*const ()>,
     std::cell::Cell<usize>,
@@ -460,7 +460,7 @@ impl<const GB: u32> ShapeSlab<GB> {
         if self.agent {
             // The directory buffers were published by `publish` when they
             // moved; only the receivers' row bound grows with every mint.
-            AGENT_SHAPE_DIR[0]
+            agent_shape_dir()[0]
                 .flat_ids
                 .set(Self::flat_ids_of(self.row_bound));
         }
@@ -744,7 +744,7 @@ impl<const GB: u32> ShapeSlab<GB> {
         self.publish_dir();
     }
 
-    /// Publish every band's page vector into [`AGENT_SHAPE_DIR`], if this is
+    /// Publish every band's page vector into [`AGENT_SHAPE_DIR_TLS`], if this is
     /// the agent's slab. Called after every change to a page vector (a
     /// resize or shrink moves its buffer); a page or chunk allocated or
     /// released in place is visible through the published buffer already.
@@ -752,9 +752,9 @@ impl<const GB: u32> ShapeSlab<GB> {
     pub(super) fn publish_commit(&self) {
         if self.agent {
             let (tops, len, shift) = self.region.commit_view();
-            AGENT_COMMIT.0.set(tops);
-            AGENT_COMMIT.1.set(len);
-            AGENT_COMMIT.2.set(shift);
+            agent_commit().0.set(tops);
+            agent_commit().1.set(len);
+            agent_commit().2.set(shift);
         }
     }
 
@@ -767,19 +767,19 @@ impl<const GB: u32> ShapeSlab<GB> {
             .into_iter()
             .enumerate()
         {
-            AGENT_SHAPE_DIR[band].pages.set(dir.as_ptr());
-            AGENT_SHAPE_DIR[band].len.set(dir.len());
+            agent_shape_dir()[band].pages.set(dir.as_ptr());
+            agent_shape_dir()[band].len.set(dir.len());
         }
-        AGENT_SHAPE_DIR[0]
+        agent_shape_dir()[0]
             .flat_base
             .set(Self::flat_base_of(self.region.base()));
-        AGENT_SHAPE_DIR[0]
+        agent_shape_dir()[0]
             .flat_ids
             .set(Self::flat_ids_of(self.row_bound));
-        AGENT_SHAPE_DIR[0]
+        agent_shape_dir()[0]
             .proto_cell
             .set(crate::array::object_prototype_cell());
-        AGENT_SHAPE_DIR[0]
+        agent_shape_dir()[0]
             .word_dir
             .set(super::super::shapes_prototype::agent_word_dir_addr());
         // Emitted read sites hand the ordinary entry's address to the miss
@@ -794,8 +794,8 @@ impl<const GB: u32> ShapeSlab<GB> {
     /// directory `dir` and the commit view `commit` of one Region: tag, band,
     /// row below the issued bound, record present (and, where the
     /// reservation is not readable, row committed), and the record's
-    /// occupant the word's generation. This agent's are `AGENT_SHAPE_DIR[0]`
-    /// and `AGENT_COMMIT`. `FAMILY` also answers the function family words.
+    /// occupant the word's generation. This agent's are `AGENT_SHAPE_DIR_TLS[0]`
+    /// and `AGENT_COMMIT_TLS`. `FAMILY` also answers the function family words.
     #[inline(always)]
     pub(super) fn record_for_word_in<const FAMILY: bool>(
         dir: &BandDir,
@@ -1004,7 +1004,7 @@ impl<const GB: u32> ShapeSlab<GB> {
 
 impl ShapeSlab {
     /// The address of THIS thread's ordinary-band directory
-    /// (`AGENT_SHAPE_DIR[0]`), as an opaque pointer for
+    /// (`AGENT_SHAPE_DIR_TLS[0]`), as an opaque pointer for
     /// [`Self::ordinary_record_in`]. Stable for the thread's life (a
     /// const-initialised `#[thread_local]` with no destructor), so the agent
     /// publishes it into its `PERRY_AGENT_PTRS` slot and emitted code hands it
@@ -1013,26 +1013,26 @@ impl ShapeSlab {
     /// and a TLV thunk call on Darwin, which would give the stub a frame).
     #[inline]
     pub(crate) fn ordinary_dir_addr() -> *const u8 {
-        &AGENT_SHAPE_DIR[0] as *const BandDir as *const u8
+        &agent_shape_dir()[0] as *const BandDir as *const u8
     }
 
     /// The agent's atom index lives at `table` from now on.
     ///
     /// Never inlined: a copy of this body in another codegen unit (its caller
-    /// is `string::intern`) names `AGENT_SHAPE_DIR` from outside the unit
+    /// is `string::intern`) names `AGENT_SHAPE_DIR_TLS` from outside the unit
     /// that defines it, which exports the thread-local and turns every access
     /// to it from local-dynamic into general-dynamic TLS (one more
     /// instruction at each directory read of the whole runtime).
     #[inline(never)]
     pub(crate) fn publish_agent_atoms(table: *const u8) {
-        AGENT_SHAPE_DIR[0].atoms.set(table);
+        agent_shape_dir()[0].atoms.set(table);
     }
 
     /// `table` is being dropped: the directory names it no longer.
     #[inline(never)]
     pub(crate) fn retract_agent_atoms(table: *const u8) {
-        if AGENT_SHAPE_DIR[0].atoms.get() == table {
-            AGENT_SHAPE_DIR[0].atoms.set(std::ptr::null());
+        if agent_shape_dir()[0].atoms.get() == table {
+            agent_shape_dir()[0].atoms.set(std::ptr::null());
         }
     }
 
@@ -1097,7 +1097,7 @@ impl ShapeSlab {
     pub(in super::super) fn agent_record(id: ShapeId) -> *mut ShapeRecord {
         let rel = id.0.wrapping_sub(SHAPE_ID_BASE);
         let band = band_of(rel);
-        let dir = &AGENT_SHAPE_DIR[band];
+        let dir = &agent_shape_dir()[band];
         let index = rel.wrapping_sub(dir.base_rel) as usize;
         let ptr = unsafe { Self::walk(dir.pages.get(), dir.len.get(), index) };
         if ptr.is_null() {
@@ -1139,7 +1139,7 @@ impl ShapeSlab {
     /// physical rows below `flat_base`).
     #[inline]
     fn agent_record_for_word_in<const FAMILY: bool>(word: LayoutWord) -> Option<*mut ShapeRecord> {
-        Self::record_for_word_in::<FAMILY>(&AGENT_SHAPE_DIR[0], &AGENT_COMMIT, word)
+        Self::record_for_word_in::<FAMILY>(&agent_shape_dir()[0], agent_commit(), word)
     }
 
     /// A slab that publishes nothing (tests): the slab answers.
@@ -1178,7 +1178,7 @@ impl ShapeSlab {
         use crate::codegen_abi::{
             LAYOUT_GEN_MASK, LAYOUT_KIND_MASK, LAYOUT_SHADOW_BIT, LAYOUT_TAG,
         };
-        let dir = &AGENT_SHAPE_DIR[0];
+        let dir = &agent_shape_dir()[0];
         let bound = dir.flat_ids.get();
         // The flat directory starts at physical row LAYOUT_ROW_BIAS: a band-0
         // word's row bits are its index there; the other bands (the family
@@ -1208,7 +1208,7 @@ impl ShapeSlab {
     pub(in super::super) fn agent_record_for_function_receiver_present(
         word: u32,
     ) -> Option<*mut ShapeRecord> {
-        let p = Self::row_record_any_band(word, AGENT_SHAPE_DIR[0].flat_ids.get())?;
+        let p = Self::row_record_any_band(word, agent_shape_dir()[0].flat_ids.get())?;
         unsafe { (*p).present() }.then_some(p)
     }
     /// [`Self::agent_record_for_function_receiver_present`] through the
@@ -1234,7 +1234,7 @@ impl ShapeSlab {
     /// The row cell of a word in any band 0..=2, or `None`.
     #[inline(always)]
     fn row_record_any_band(word: u32, bound: usize) -> Option<*mut ShapeRecord> {
-        Self::row_record_any_band_in(&AGENT_SHAPE_DIR[0], word, bound)
+        Self::row_record_any_band_in(&agent_shape_dir()[0], word, bound)
     }
     /// [`Self::row_record_any_band`] in the band directory `dir`.
     #[inline(always)]

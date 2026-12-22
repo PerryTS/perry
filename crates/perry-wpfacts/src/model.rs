@@ -955,11 +955,6 @@ pub struct CallSite {
     /// root program call of a chain of forwards, so a forward that reaches a
     /// Proxy of the chain again joins that call's operation class.
     pub fwd_of: Option<CallId>,
-    /// Rule R-TOP-ARM (owner 2026-12-08 R-TOP-CALLEE, at every call path):
-    /// the receiver of this method call held ⊤, so the call's implicit
-    /// callee (`⊤.k` is ⊤) holds ⊤: from then on no site of the call runs a
-    /// builtin's native model (`Model::top_arm_skips`). Set by `Cons::MCall`.
-    pub top_recv: bool,
 }
 
 impl CallSite {
@@ -1396,6 +1391,20 @@ pub enum Protocol {
     /// [[Get]] of every own value (own getters run), each serialized in
     /// turn; it calls nothing else (a function or a Proxy throws).
     Clone,
+    /// R-BYTES-OPERAND: the data operand of `fs.writeFileSync` /
+    /// `fs.appendFileSync`. The runtime (fs/stream/write_file_input.rs
+    /// `write_file_sync_result`; node `validateStringAfterArrayBufferView`,
+    /// then `binding.writeBuffer`) takes a String or an ArrayBufferView and
+    /// copies its bytes natively: on a typed array, Buffer or DataView
+    /// (`TmplKind::BObj`) it runs no [[Get]] (an integer-indexed exotic
+    /// object has no index accessors, 10.4.5, and no named accessor is
+    /// read), calls nothing, and never writes, detaches, transfers or
+    /// wraps the buffer, so the buffer is not observed. It reads
+    /// `byteLength` (node's [[Get]] of `data.byteLength`: an accessor there
+    /// runs) and the elements (a DataView: none). Every other value (⊤, a marker, a
+    /// Proxy, a subclass instance, any other object or function) is
+    /// touched exactly as `Any`: the TypeError path may format it.
+    BytesOperand,
     /// A runtime helper that reflects over the value or mixes protocols
     /// (a builtin method's argument, a typed-array source, a native
     /// parent constructor's argument): runtime code, which looks up by name
@@ -1416,8 +1425,36 @@ pub enum Protocol {
     Callback,
 }
 
+impl Model {
+    /// R-BYTES-OPERAND: the protocol a `BytesOperand` touch runs on token
+    /// `t`: itself on a typed array, Buffer or DataView the program made
+    /// (`TmplKind::BObj`), `Any` on every other value (the sabotage keeps
+    /// it on every value).
+    pub fn bytes_operand_on(&self, t: Tok, proto: Protocol) -> Protocol {
+        if proto != Protocol::BytesOperand || self.bytes_operand_sabotage {
+            return proto;
+        }
+        match self.toks[t as usize] {
+            TokKind::Obj(tm, _)
+                if t != TOP
+                    && !self.is_marker(t)
+                    && matches!(
+                        self.tmpls[tm as usize].kind,
+                        TmplKind::BObj {
+                            what: "TypedArray" | "Buffer" | "DataView",
+                            ..
+                        }
+                    ) =>
+            {
+                proto
+            }
+            _ => Protocol::Any,
+        }
+    }
+}
+
 impl Protocol {
-    pub const ALL: [Protocol; 18] = [
+    pub const ALL: [Protocol; 19] = [
         Protocol::ToPrimitive,
         Protocol::Iterate,
         Protocol::IterNext,
@@ -1434,6 +1471,7 @@ impl Protocol {
         Protocol::InspectTarget(InspectAt::DEFAULT_ARG),
         Protocol::ShallowInspect,
         Protocol::Clone,
+        Protocol::BytesOperand,
         Protocol::Any,
         Protocol::Callback,
     ];
@@ -1479,7 +1517,8 @@ impl Protocol {
             | Protocol::AsyncIterResult
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
-            | Protocol::Clone => &[],
+            | Protocol::Clone
+            | Protocol::BytesOperand => &[],
             Protocol::Any | Protocol::Callback => return None,
         })
     }
@@ -1565,6 +1604,7 @@ impl Protocol {
             | Protocol::AsyncIterNext
             | Protocol::AsyncIterResult
             | Protocol::BufferFrom
+            | Protocol::BytesOperand
             | Protocol::Any
             | Protocol::Callback => MARK_TOUCH,
         }
@@ -1604,7 +1644,8 @@ impl Protocol {
             | Protocol::HasInstance
             | Protocol::OwnKeys
             | Protocol::InspectTarget(_)
-            | Protocol::Clone => None,
+            | Protocol::Clone
+            | Protocol::BytesOperand => None,
         }
     }
 
@@ -1642,6 +1683,7 @@ impl Protocol {
             Protocol::InspectTarget(_) => "inspecttarget",
             Protocol::ShallowInspect => "shallowinspect",
             Protocol::Clone => "clone",
+            Protocol::BytesOperand => "bytesoperand",
             Protocol::Any => "any",
             Protocol::Callback => "callback",
         }
@@ -1903,6 +1945,9 @@ node_flags! {
     /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
     /// no widening of its own. The source widens where a cycle needs it.
     23 relay set_relay;
+    /// Rule R-THIS-CALLABLE: a method node whose `this` half runs
+    /// (`Cons::ThisTo`): `Model::this_callable` lists the functions it holds.
+    24 this_callee set_this_callee;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
@@ -2098,7 +2143,7 @@ pub struct Model {
     /// default, DECISIONS 217): a `proto_checked` site never stores under
     /// `"__proto__"`; the program checks it.
     pub computed_proto_writes: bool,
-    /// `FactsConfig::json_positions`: `JSON.parse` results are position
+    /// `!FactsConfig::no_json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,
     /// `FactsConfig::node_addons`: a computed `require` may load a `.node`
@@ -2136,8 +2181,8 @@ pub struct Model {
     /// −0 tolerance: spread argument arrays of calls whose callee observes
     /// its arguments: every element of every token they hold is observed.
     pub zs_spread: Vec<NodeId>,
-    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign`): a division's
-    /// operands are no sign-observing uses, a wrong classification the
+    /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign`): the
+    /// operands of a division and of `Math.min`/`max` are no sign-observing uses, a wrong classification the
     /// sign witness must catch.
     pub zero_sign_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=zerosign-top`): an integer
@@ -2164,6 +2209,22 @@ pub struct Model {
     /// rule results, a sum is the hull of its operands instead of their
     /// sum, a claim too narrow that the witnesses must catch.
     pub exact_rule_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sealname`): rule R-SEAL-NAME
+    /// keeps the owner seal under every named key (`seal_name`), `length`,
+    /// `__proto__` and a unit's stores included, and over HARD and escapes
+    /// (`seal_setter_sabotage`): the seal kept although a setter exists.
+    pub seal_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protodef`): no object of the
+    /// prototype chain takes a store (`chain_takes_set`), and a key a
+    /// definition put on a program prototype while solving does not count
+    /// as a key of the chain (`proto_defined_key`), so a store on an
+    /// instance is taken to make an own data property (the claim before
+    /// the 10.1.9.2 chain check).
+    pub protodef_sabotage: bool,
+    /// Rule R-SEAL-NAME (TASEAL1): the typed array templates a named store
+    /// wrote under a kept name (`Model::seal_name`). Their owner entry says
+    /// so (`IndexedOwner::named`): an inherited setter of that name may run.
+    pub seal_named: crate::pts::FxHashSet<TmplId>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=arrlen`): every index store
     /// counts as one inside its array's birth length (`arr_len_index`).
     pub arr_len_sabotage: bool,
@@ -2398,6 +2459,20 @@ pub struct Model {
     pub rest_tmpls: crate::pts::FxHashSet<TmplId>,
     pub rest_refused: FxHashMap<TmplId, String>,
     pub max_work: u64,
+    /// Work the compile's earlier passes over the same program already did
+    /// (the activation pass, an earlier round, a restart): `max_work` is one
+    /// budget for the whole facts phase (`Model::phase_work`).
+    pub work_before: u64,
+    /// Generation's steps (a constraint attached, an edge made), in
+    /// generation and in the solve: part of the facts phase's budget
+    /// (`Model::phase_work`) beside `work`, so a phase whose cost is in
+    /// building the graph stops at the budget too. Not in `Stats::work`.
+    pub gen_units: std::cell::Cell<u64>,
+    /// `gen_units` count toward the budget: a model the compile's pipeline
+    /// generated (`generate`); a model a unit test builds by hand measures
+    /// the solver's `work` alone. `PERRY_FACTS_SABOTAGE=work` (the old
+    /// accounting) leaves them out too.
+    pub gen_budget: bool,
     pub max_nodes: usize,
     pub atoms: Vec<String>,
     pub atom_index: FxHashMap<String, Atom>,
@@ -2453,6 +2528,10 @@ pub struct Model {
     /// token, the last step) -> the class's object and array tokens.
     /// Compiler-internal: nothing of it reaches the binary.
     pub json_class: FxHashMap<(Tok, JsonStep), (Tok, Tok)>,
+    /// Rule R-JSON-NAME-TEXT (`json_names`): the property names the program
+    /// text names. Set once, before generation: the same set whatever the
+    /// order of the solve.
+    pub json_names: crate::pts::FxHashSet<Box<str>>,
     /// A parse's result pair (object, array) -> the one inner pair of that
     /// parse birth (`Model::json_inner`, FRESHSITE R2).
     pub json_inner_of: FxHashMap<(Tok, Tok), (Tok, Tok)>,
@@ -2486,6 +2565,10 @@ pub struct Model {
     /// exports itself (those shadow every `export *`).
     pub star_from: FxHashMap<Tok, Vec<Tok>>,
     pub ns_own: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// The names of `ns_own` a module exports to its other units only
+    /// (`DeclUnitView::unit_exports`, §12.3): no namespace key, so no
+    /// namespace read resolves them (`derive::callee::resolve_export`).
+    pub ns_unit_only: crate::pts::FxHashSet<(Tok, Atom)>,
     pub all_fields: FxHashMap<Tok, NodeId>,
     /// `Model::hole`: what an Array's iteration reads at a hole.
     pub holes: FxHashMap<Tok, NodeId>,
@@ -2599,6 +2682,18 @@ pub struct Model {
     /// sentinel visits the sentinel's own token, as before the rule
     /// (`Model::global_holder`).
     pub globget_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=lateaccessor`: R-LATE-SLOTS keeps the late keys
+    /// of a literal an accessor is defined on (negative control).
+    pub late_accessor_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=latesymbol`: R-LATE-SLOTS takes a Symbol key as
+    /// a late key (negative control).
+    pub late_symbol_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=latedefine`: R-LATE-SLOTS keeps the late keys of
+    /// a literal a data definition names a key of (negative control).
+    pub late_define_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=delkeydefinite`: R-DEL-HOLE keeps a deleted
+    /// layout key definite (negative control).
+    pub del_definite_sabotage: bool,
     /// Wrong-fact control of rule R-NUM-KEY (`PERRY_FACTS_SABOTAGE=numkey-wrong`,
     /// verify-facts must stop): `defineProperty` under a Number names a
     /// non-numeric key.
@@ -2607,15 +2702,54 @@ pub struct Model {
     /// a descriptor map that gained a key after birth defines under a
     /// computed key, as before the rule.
     pub mapkeys_sabotage: bool,
+    /// Negative control of rule R-DESCS-KEYED (`PERRY_FACTS_SABOTAGE=desckey`):
+    /// every value is described by the merged descriptor.
+    pub desckey_sabotage: bool,
+    /// Wrong-fact control of rule R-DESCS-KEYED
+    /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
+    /// lacks the accessor names of its object.
+    pub desckey_wrong: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
+    pub accrecv_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
+    /// half takes a function for a value it does nothing with
+    /// (`Model::this_acts_on`) and the method node lists none
+    /// (`Model::this_callable`): a method's `this` holds no receiver.
+    pub thiscallable_sabotage: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=effectread`: a declared
+    /// effect's read of one key on a node gets the read node of another.
+    pub effectread_sabotage: bool,
     /// Wrong-fact control of rule R-MAP-KEYS (`PERRY_FACTS_SABOTAGE=mapkeys-wrong`,
     /// verify-facts must stop): a map's named keys are not defined.
     pub mapkeys_wrong: bool,
+    /// Wrong-fact control of rule R-DV-KIND-READ (`PERRY_FACTS_SABOTAGE=dvkind`,
+    /// verify-facts must stop): `getUint8` claims [0, 127].
+    pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
+    /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
+    /// a string product past the prefix limit keeps no head, as before the rule.
+    pub pfx_head_sabotage: bool,
+    /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
+    /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
+    pub key_concat_sabotage: bool,
     /// Negative control of rule SYMFOR-CALL (`PERRY_FACTS_SABOTAGE=symfor`):
     /// a call of the native `Symbol.for` returns any String, `undefined` or a
     /// Symbol of unknown identity, as every Symbol static did before.
     pub symfor_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=fnkindproto`): an async,
+    /// generator or async-generator function is claimed to be born with
+    /// `%Function.prototype%` (rule FN-KIND-PROTO off, and wrong).
+    pub fn_kind_sabotage: bool,
+    /// Negative control of rule R-NS-PRIM-CALL
+    /// (`PERRY_FACTS_SABOTAGE=nsprimcall`): a method call of a namespace member
+    /// declared as a primitive is the generic unknown static again.
+    pub ns_prim_call_sabotage: bool,
+    /// Wrong-fact control of rule R-NS-PRIM-CALL
+    /// (`PERRY_FACTS_SABOTAGE=nsprimcall-wrong`): a method call of a namespace
+    /// member declared as a primitive binds no stored value either (a
+    /// redefined `Object.name` function is never called): VF must trap.
+    pub ns_prim_call_wrong: bool,
     /// Negative control of rule SPREAD-KEY (`PERRY_FACTS_SABOTAGE=spreadkey`):
     /// a computed member of an object literal with a spread stores under the
     /// Any key whatever its key names.
@@ -2624,10 +2758,20 @@ pub struct Model {
     /// a computed read of a builtin chain under a non-finite key mints
     /// every member's token again (rule R-FAM off).
     pub rfam_off: bool,
+    /// Rule R-ISET off (`PERRY_FACTS_ISET=0`): a namespace's computed read
+    /// yields one token per static function again.
+    pub iset_off: bool,
+    /// Negative control `PERRY_FACTS_SABOTAGE=isetread`: a member's own read
+    /// skips the summaries that denote it (`native_holders`).
+    pub iset_read_sabotage: bool,
     /// Rule R-FAM: the member sets `Native::Family(i)` denotes (sorted by
     /// identity, interned: one summary value per distinct set).
     pub family_sets: Vec<Vec<Native>>,
     pub family_set_ids: FxHashMap<Vec<Native>, u32>,
+    /// Rule R-FAM: realm native identity -> the `family_sets` ids whose set
+    /// lists it, filled where a set is interned, so a native's holders are
+    /// the summaries listed here, not every summary.
+    pub family_by_member: FxHashMap<&'static str, Vec<u32>>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinarr`): a loop over a
     /// primitive or an Array runs with every key (rule FORIN-KEYS off).
     pub forin_arr_sabotage: bool,
@@ -2638,6 +2782,10 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=runimage`, or `births`):
     /// rule R-RUN-IMAGE off, every birth of a per-site run is per site.
     pub runimage_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=birthtoks`): a summary
+    /// instance's copy of a rule keeps the template token of a birth as
+    /// its object operand (`summary::map_cons_toks` off).
+    pub birth_toks_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSBIRTH=0`, or
     /// `PERRY_FACTS_SABOTAGE=argsbirth`): rule R-ARGS-BIRTH off, a per-site
     /// run images its `arguments` object under R-RUN-IMAGE again (one object
@@ -2677,10 +2825,6 @@ pub struct Model {
     /// nodes) is made up front again, whether or not a value ever reaches
     /// it.
     pub lazydst_off: bool,
-    /// Rule R-TOP-ARM off (`PERRY_FACTS_TOPCALLEE=0`, negative control
-    /// `PERRY_FACTS_SABOTAGE=topcallee`): a builtin beside ⊤ at a callee
-    /// runs its native model per site again (`top_arm_skips`).
-    pub topcallee_off: bool,
     /// Rule LIT-POS off (`PERRY_FACTS_LITPOS=0`,
     /// `PERRY_FACTS_SABOTAGE=litpos`): an array literal is born without
     /// its index slots, and a read under a canonical index name reads the
@@ -2751,6 +2895,20 @@ pub struct Model {
     /// Maps whose every content write is a modelled `set`
     /// (`Model::map_born`, `Model::map_open`).
     pub map_closed: crate::pts::FxHashSet<Tok>,
+    /// Rule R-MAP-GET-KEY: the common value node of a closed Map: what a
+    /// `set` under a key that is no String constant stored, and what its
+    /// constructor stored (`Model::map_common`).
+    pub map_common: FxHashMap<Tok, NodeId>,
+    /// Rule R-MAP-GET-KEY: the value node of a closed Map per String
+    /// constant key (`Model::map_key_vals`); the common node flows in.
+    pub map_key_vals: FxHashMap<(Tok, Atom), NodeId>,
+    /// The edges `Cons::MapKeyed` made: (key node, Map, value or result
+    /// node, key atom or `Atom::MAX` for the any-key edge).
+    pub map_keyed_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=mapgetkey`): a key's value
+    /// node misses the common node, so `get` under a constant key reads
+    /// only the values `set` stored under that constant.
+    pub map_get_key_sabotage: bool,
     /// Store sites of `a[i] = v` whose element stores `Cons::LenIndex`
     /// judges against the birth length (`Model::arr_len_store`).
     pub indexed_store_sites: crate::pts::FxHashSet<SiteId>,
@@ -2801,8 +2959,27 @@ pub struct Model {
     pub named_delete_sabotage: bool,
     /// Negative control: omit the stores of a path copy.
     pub path_copy_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
+    /// subject's own for-in key reads through the whole chain again.
+    pub forin_own_get_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
+    /// the elements of an Array source under any key of the target.
+    pub assign_index_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinmeet`): the for-in path
+    /// gate never sees the store's receiver meet a holder of the path.
+    pub forin_meet_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonwildparent`): the
+    /// wildcard children of every JSON object of a parse are one class.
+    pub json_wild_parent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonnametext`): a JSON
+    /// object's field under a name the program text does not name holds no
+    /// child of the parse.
+    pub json_name_text_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
+    /// disposal calls only the method HIR names, not the symbol-keyed one.
+    pub using_dispose_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=declined`): a settled
     /// resume's result is the settled value alone, without the decline
     /// sentinel (`prim::DECLINED`), the false rule before AWAITSENT1.
@@ -2969,8 +3146,26 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeqsym`): rule
+    /// R-PRIM-EQ-SYM never finds a Symbol equal to a well-known Symbol
+    /// literal (`prim_equal`), so an arm such a compare opens is declared
+    /// dead.
+    pub prim_eq_sym_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
+    /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
+    /// its total `switch` unmatched is said never to return `undefined`.
+    pub switch_total_sabotage: bool,
+    /// `PERRY_FACTS_SWITCH_TOTAL=0`: rule R-SWITCH-TOTAL is off; a body
+    /// that may complete returns `undefined` whatever its `switch` holds.
+    pub switch_total_off: bool,
+    /// Rule R-SWITCH-TOTAL: the bodies whose normal completion the rule
+    /// decides (module, function, result node), for the dump.
+    pub switch_totals: Vec<(u32, FnIdx, NodeId)>,
     /// Negative control for the paired strict comparison gates.
     pub eq_presence_sabotage: bool,
+    /// The negative control `absentkey`: a key only stores after birth add
+    /// is claimed absent (`FieldFacts::absent`).
+    pub absent_key_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `typeofstr`): rule
     /// R-TYPEOF-STR never gives "function" (`typeof_value`).
     pub typeof_str_sabotage: bool,
@@ -3066,6 +3261,14 @@ pub struct Model {
     /// target's instance for the call takes exactly the receivers whose
     /// lookup found it.
     pub via_calls: FxHashMap<(NodeId, Tok), Vec<CallId>>,
+    /// Rule R-THIS-CALLABLE: per method node whose `this` half runs
+    /// (`Node::this_callee`), the functions its set has held, ascending.
+    /// The replay for a new call binds those still in the set, the only
+    /// values the instance half acts on (`Model::this_calls`).
+    pub this_callable: FxHashMap<NodeId, Vec<Tok>>,
+    /// Rule R-EFFECT-READ: the read node of a declared effect's [[Get]] per
+    /// (operand node, key, region) (`builtins::effects::effect_read`).
+    pub effect_reads: FxHashMap<(NodeId, Option<Key>, NodeId), NodeId>,
     /// FB-RECV-BIND: the receivers the method lookups found each function
     /// value on (`Model::fb_bind`).
     pub fb_lookup_this: FxHashMap<Tok, NodeId>,
@@ -3090,8 +3293,12 @@ pub struct Model {
     pub acc_groups: FxHashMap<(Tok, Key), AccGroup>,
     /// Finite fallback: the one call of a non-function accessor value per
     /// (value, setter), joined by every group it hangs off
-    /// (`group_call`): receiver, stored value, result and throw region.
+    /// (`fallback_group_call`): receiver, stored value, result and throw region.
     pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
+    /// The nodes the escape walks of `escaped_accessor_runs` store from or
+    /// load into: an accessor group hit by an act on one of them is an
+    /// access by unknown code (`group_hit`, `LAY_ESC`).
+    pub esc_walk_nodes: crate::pts::FxHashSet<NodeId>,
     /// Reused token buffers (no allocation per rule application).
     pub bufs: Vec<Vec<Tok>>,
     /// Scratch of a pop (`solve_fixpoint`): the string atoms the node gained
@@ -3196,6 +3403,9 @@ pub struct Model {
     /// that link alone.
     pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
     pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
+    /// R-FORIN-OWN-GET: (subject, own enumerable key) -> the enumerable
+    /// read of that key on the subject (`Model::forin_copy_named`).
+    pub forin_copy_own_get: FxHashMap<(Tok, Atom), NodeId>,
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
@@ -3255,6 +3465,16 @@ pub struct Model {
     /// Fact units whose keys can disappear (delete, defineProperty, with):
     /// no key of theirs is sure.
     pub keys_unsure: crate::pts::FxHashSet<TmplId>,
+    /// R-DEL-HOLE: the keys a named `delete` removes from objects of a
+    /// literal template (`Model::laid_out_delete`). A set: derive lists it
+    /// by key text, so no fact depends on the order the solve met the
+    /// deletes in.
+    pub deleted_keys: crate::pts::FxHashMap<TmplId, std::collections::BTreeSet<Atom>>,
+    /// R-DEL-HOLE: the named deletes `laid_out_delete` took (receiver, key,
+    /// reason) that are not yet known to be of a key outside the layout.
+    /// `settle_deleted_keys` gives each one whose key the layout does not
+    /// hold the HARD mark and removes it here.
+    pub deleted_at: std::collections::BTreeSet<(Tok, Atom, u32)>,
     /// Built-in object templates of a realm prototype that a declared birth
     /// makes (`effects::Run::fresh`, `fresh(PerformanceMark.prototype,
     /// fields = {..})`): their `definite` keys are the own data fields every
@@ -3469,7 +3689,68 @@ pub struct Model {
     pub ta_elem: FxHashMap<TmplId, u8>,
     pub ta_min_len: FxHashMap<TmplId, u32>,
     pub ta_exact_len: FxHashMap<TmplId, u32>,
+    /// The argument node of each owner birth. It decides only whether the
+    /// birth makes an owner (R-TA-BIRTH-PRIM); the node's Number interval is no
+    /// length (`undefined` beside the Numbers is born with length 0).
     pub ta_birth_input: FxHashMap<TmplId, NodeId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
+    /// taken as the length.
+    pub ta_birth_len_sabotage: bool,
+    /// R-TA-VIEW: the views a typed array's method makes over the memory of
+    /// its receiver, by the view's template: whether the view keeps the
+    /// receiver's kind (`subarray`, 23.2.3.29, default species), and the
+    /// receiver tokens it was made from (`typed_array_methods`).
+    pub ta_views: FxHashMap<TmplId, (bool, Vec<Tok>)>,
+    /// R-TA-VIEW: the `constructor` and `@@species` loads of each `subarray`
+    /// view template (23.2.4.1 TypedArraySpeciesCreate).
+    pub ta_view_species: FxHashMap<TmplId, Vec<NodeId>>,
+    /// `PERRY_FACTS_SABOTAGE=taproto`: writes onto a kind's own prototype and
+    /// the species of a `subarray` are not seen.
+    pub ta_proto_sabotage: bool,
+    /// R-TA-VIEW: templates of typed arrays, Buffers and DataViews a read
+    /// that may name `buffer` or `parent` reached (`builtins::loads::
+    /// tok_read`; a named `byteOffset` / `offset` read is a Number):
+    /// their buffer is observed, so another view, a transfer or a detach
+    /// may reach it. R-DV-READONLY (`dv_watch`) adds the sources of open
+    /// watches after the solve.
+    pub ta_buffer_seen: crate::pts::FxHashSet<TmplId>,
+    /// R-DV-READONLY (`dv_watch`): the `.buffer` read node that is the
+    /// buffer argument of an intrinsic `new DataView(..)`, by its watch.
+    pub dv_buf_reads: FxHashMap<NodeId, u32>,
+    /// R-DV-READONLY: one watch per such construct (`dv_watch::DvWatch`).
+    pub dv_watch: Vec<crate::dv_watch::DvWatch>,
+    /// R-DV-READONLY: the watch of a DataView template born at a watched
+    /// construct.
+    pub dv_of: FxHashMap<TmplId, u32>,
+    /// `PERRY_FACTS_DV_READONLY=0`: no watch (every `.buffer` read is seen).
+    pub dv_readonly_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=dvreadonly`): no watch ever
+    /// opens.
+    pub dv_readonly_sabotage: bool,
+    /// R-TA-SLICE-OWNER (`ta_slice`): the result template of each typed
+    /// array `slice` / `with` site, with its receivers and species nodes.
+    pub ta_slices: FxHashMap<TmplId, crate::ta_slice::TaSlice>,
+    /// R-TA-SLICE-OWNER: the intrinsics whose writes S1/S2 ask about.
+    pub ta_slice_guards: crate::ta_slice::SliceGuards,
+    /// R-TA-SLICE-OWNER: the element kind of a typed-array site template
+    /// the intrinsic constructors made (`construct_named`; `u8::MAX`: two
+    /// kinds), a receiver kind for `ta_slice`.
+    pub ta_site_kind: FxHashMap<TmplId, u8>,
+    /// `PERRY_FACTS_TA_SLICE_OWNER=0`: no slice result is an owner.
+    pub ta_slice_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sliceowner`): no species
+    /// check and no species construct.
+    pub ta_slice_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=tafrom`): `%TypedArray%.from`
+    /// with the realm constructor calls no map function and converts no element.
+    pub ta_from_sabotage: bool,
+    /// `PERRY_FACTS_BYTES_OPERAND=0`: the fs write data operand is `Any`
+    /// (R-BYTES-OPERAND off).
+    pub bytes_operand_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=bytesoperand`): every
+    /// primitive builtin operand (`Gen::prim_op` under `Any`) is a
+    /// `BytesOperand`, whatever value it holds.
+    pub bytes_operand_sabotage: bool,
     /// Rule TA-LEN (`Model::ta_fixed_len`): the length a typed-array
     /// template is born with (-1 when its births disagree) and the Array
     /// literal nodes it was constructed from, whose iteration must stay the
@@ -3921,6 +4202,21 @@ pub struct Model {
     /// `settle_for_in`; the set dedups.
     pub own_names_on: Vec<(Tok, NodeId)>,
     pub own_names_seen: crate::pts::FxHashSet<(Tok, NodeId)>,
+    /// Rule R-DESCS-KEYED (`solve/own_descs.rs`): the objects described key
+    /// by key, checked again in `settle_own_descs`; the set dedups.
+    pub own_descs_on: Vec<crate::solve::own_descs::DescsUse>,
+    pub own_descs_seen: crate::pts::FxHashSet<crate::solve::own_descs::DescsUse>,
+    /// The template of the map of an object born at a template (no key), or
+    /// of its descriptor of a key.
+    pub descs_tmpls: crate::pts::FxHashMap<(TmplId, Tok, Option<Atom>), TmplId>,
+    /// Map -> the object it describes.
+    pub descs_maps: crate::pts::FxHashMap<Tok, Tok>,
+    /// (map, result node) given.
+    pub descs_given: crate::pts::FxHashSet<(Tok, NodeId)>,
+    /// (map, key) whose field holds its descriptor.
+    pub descs_done: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// The value, getter and setter nodes of (object, key).
+    pub descs_read: crate::pts::FxHashMap<(Tok, Atom), [NodeId; 3]>,
     /// FORIN1: (key node, stored value, constant) of a for-in keyed store
     /// made per String constant of its key (`Cons::StoreKeyed`).
     pub keyed_named: crate::pts::FxHashSet<(NodeId, NodeId, Atom)>,
@@ -4032,6 +4328,10 @@ pub struct Model {
     pub cell_watch: crate::pts::FxHashSet<NodeId>,
     pub cell_woken: Vec<NodeId>,
     pub cjs_paths: FxHashMap<Atom, NodeId>,
+    /// Rule CJS-FRESH-KEY (`cjs_fresh_key`): the names of compiled modules
+    /// the runtime never caches a record of its own making under. Set once,
+    /// before generation.
+    pub cjs_compiled: Vec<String>,
     /// `require.cache` / `require.extensions` of [`BuiltinNs::Require`]:
     /// the runtime's own objects, opaque, when no CommonJS support module
     /// installs the program's (`cjs_cache`, `cjs_ext` hold them as well).
@@ -4211,6 +4511,18 @@ pub struct Model {
     pub foreign_fn_value: bool,
     /// The escape reason of a value handed to foreign code.
     pub foreign_reason: Option<u32>,
+    /// The escape reason of an argument of a foreign call
+    /// (`Model::foreign_call`): native code may call a function it is
+    /// handed so, through the call's `foreign_callback`. Only the values of
+    /// the argument node itself carry it: past the hand (`escape_at`) it is
+    /// `foreign_reason`, so what such a value reaches escapes by that one.
+    pub foreign_arg_reason: Option<u32>,
+    /// The call native code makes in the course of a program's foreign
+    /// call (the origin) when it runs a native-born value: one per
+    /// (origin, native-born value) (`Model::foreign_callback`).
+    pub foreign_cbs: crate::pts::FxHashMap<(CallId, Tok), CallId>,
+    /// The origin of each call in `foreign_cbs`.
+    pub foreign_cb_origin: crate::pts::FxHashMap<CallId, CallId>,
     /// Diagnostics only: the per-call reasons of the values a call of ⊤
     /// hands to foreign code (`[call N]`, as a call of an unknown function
     /// value names its call; `diagnostic_esc_via`'s callee rule).
@@ -4223,6 +4535,12 @@ pub struct Model {
     /// reaches a program object only through them (P-NV), so every
     /// native-born value may be one of them.
     pub foreign_held: Option<NodeId>,
+    /// R-UI-ROW: the program values the perry/ui runtime keeps (`Held`
+    /// arguments) and hands back to callbacks (`Model::ui_held_node`).
+    pub ui_held: Option<NodeId>,
+    /// R-UI-ROW: what a perry/ui callback whose throw the runtime does not
+    /// trap throws (`Model::ui_loop_region`).
+    pub ui_loop: Option<NodeId>,
     /// One bit per token: the token is native-born (`is_native_value`).
     pub native_value_bits: Vec<u64>,
     /// Calls of ⊤ that ran while no native-born value had reached unknown
@@ -4237,6 +4555,17 @@ pub struct Model {
     pub ext_callee_sabotage: bool,
     /// Negative control `nbtruthy` (`Model::native_value_apply`).
     pub nb_truthy_sabotage: bool,
+    /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
+    /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
+    pub px_iter_self_sabotage: bool,
+    /// Negative control `px_native_this` (rule PXNT-ARRAY): an
+    /// `Array.prototype` method on a Proxy `this` it reached through a
+    /// receiver node (`Cons::NativeThis`) is the escape again.
+    pub px_native_this_sabotage: bool,
+    /// Negative control `px_key_num` (rule PX-KEY-NUM): a Number-keyed
+    /// access passes a Proxy trap any String or Symbol again
+    /// (`Model::proxy_key_arg`).
+    pub px_key_num_sabotage: bool,
     /// Per module: a Worker of the program may run it (`Gen::worker_side`):
     /// it is reachable from a Worker entry module, or some Worker's entry
     /// is not named. A module past the end counts as one (unknown).
@@ -4883,10 +5212,10 @@ pub enum Effect {
 /// every lookup, and a lookup costs O(1) instead of O(accessors).
 #[derive(Clone, Debug)]
 pub struct AccGroup {
-    pub gt: NodeId,
+    /// Results every receiver's read gets (an accessor whose function value
+    /// is unknown returns ⊤ whatever its receiver): it feeds each
+    /// sub-group's result.
     pub ar: NodeId,
-    pub st: NodeId,
-    pub sp: NodeId,
     /// What the group's getters throw: it reaches the region of every
     /// read or call that runs them (`group_hit`); [[Get]] runs only the
     /// getter (ECMA-262 10.1.8.1).
@@ -4895,8 +5224,38 @@ pub struct AccGroup {
     /// store that runs them; [[Set]] runs only the setter (10.1.9.2).
     pub rs: NodeId,
     pub has_setter: bool,
-    /// Store sources waiting for a first setter.
-    pub pending: Vec<NodeId>,
+    /// Store sources waiting for a first setter, with the sub-group key of
+    /// the store's receiver.
+    pub pending: Vec<(u32, NodeId)>,
+    /// Rule R-ACC-RECV: the group's sub-groups by receiver layout
+    /// (`recv_lay` of the hit's origin), and their keys in creation order.
+    pub subs: FxHashMap<u32, AccSub>,
+    pub lays: Vec<u32>,
+    /// The getter and the setter values every sub-group's calls are bound
+    /// to.
+    pub getters: Vec<Tok>,
+    pub setters: Vec<Tok>,
+    /// An Any group: the keys of the named groups linked under it
+    /// (`group_link`), in link order. Each of its sub-groups runs the
+    /// same layout's sub-group of each of them, and of no other group.
+    pub linked: Vec<Atom>,
+}
+
+/// Rule R-ACC-RECV: one receiver layout of an accessor group. A [[Get]]
+/// that finds an accessor runs `Call(getter, Receiver)` (ECMA-262 10.1.8.1
+/// step 7): `getc` is that call for the receivers of this layout, with
+/// `gt` as its `this` operand and `ar` as its result. A [[Set]] runs
+/// `Call(setter, Receiver, « V »)` (10.1.9.2 step 7): `setc`, with `st` as
+/// its `this` operand and `sp` as its one argument. Each call is bound to
+/// each getter or setter of the group as any call is (`call_tok`).
+#[derive(Clone, Copy, Debug)]
+pub struct AccSub {
+    pub gt: NodeId,
+    pub ar: NodeId,
+    pub getc: CallId,
+    pub st: NodeId,
+    pub sp: NodeId,
+    pub setc: CallId,
 }
 
 pub const NO_NODE: NodeId = u32::MAX;
@@ -4906,8 +5265,20 @@ pub const NO_NODE: NodeId = u32::MAX;
 pub enum JsonStep {
     Root,
     Named(Atom),
-    Any,
+    /// The children under a key no read names, by their parent.
+    Any(JsonParent),
     Elem,
+}
+
+/// R-JSON-WILD-PARENT: the parent of a wildcard child class, by the last
+/// step of the parent's own path: a name the program reads, the root of
+/// the parse, or anything else (a parent that is itself a wildcard child
+/// or an array element).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JsonParent {
+    Named(Atom),
+    Root,
+    Other,
 }
 
 /// A JSON position class: the root object token of its parse, the last
@@ -4934,7 +5305,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
-pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SY_PREFIX};
+pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SYM_ANY, SY_PREFIX};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the

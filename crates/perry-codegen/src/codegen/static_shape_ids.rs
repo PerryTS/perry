@@ -693,7 +693,7 @@ pub fn take_module_static_seeds() -> Vec<(u32, BirthShape)> {
 /// part of the object-cache key: an entry written in another format is a
 /// miss, never a line this decoder reads as other facts (a pinned
 /// `PERRY_OBJECT_CACHE_BUILD_ID` keeps the build id across compilers).
-pub const STATIC_SEED_FORMAT: &str = "5";
+pub const STATIC_SEED_FORMAT: &str = "6";
 
 /// One seed as a line of the object cache's sidecar:
 /// `<id> <key_count> <live> <keys_hex> <rep_hex> <body_entries> <proto>`.

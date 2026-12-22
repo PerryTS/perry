@@ -257,9 +257,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // The body's `JsFunctionInfo` (`crate::fn_info`): what every
             // allocation below names instead of the body.
             let info_ref = ctx.block().fn_info_ref(&func_name);
-            // Issue #450: when `captures_this`, OR in the runtime's
-            // `CAPTURES_THIS_FLAG` (0x8000_0000) so the runtime can detect
-            // closures whose last capture slot is the reserved `this` slot.
+            // Issue #450: a closure that is not an arrow and has
+            // `captures_this` is born with the runtime's
+            // `CAPTURES_THIS_FLAG` (0x8000_0000): a call with another
+            // receiver must rebind the reserved `this` slot (the last one).
+            // An arrow keeps the same slot without the flag. No receiver ever
+            // rebinds it, so a call passes the receiver like to any other
+            // body and the arrow ignores it.
             // `js_closure_alloc` masks the flag off when computing allocation
             // size (real_capture_count) but preserves it in the stored
             // `capture_count` field. Used by `clone_closure_rebind_this` at
@@ -267,7 +271,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // accessor invocation sees `this === obj` per spec.
             // Validate before truncating to the packed header word.
             let total_caps_word = crate::runtime_abi::checked_closure_capture_count(total_caps);
-            let cap_count_val = if *captures_this {
+            let cap_count_val = if *captures_this && !*is_arrow {
                 total_caps_word
                     | crate::runtime_abi::CLOSURE_CAPTURES_THIS_FLAG
                     | lexical_this_flag(plain_async_step_cells.is_some())

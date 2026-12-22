@@ -37,6 +37,7 @@ pub(super) fn select_spec_abi_entries(
         &cross_module.definite_init,
         proven_int32,
         &cross_module.wpfacts.native_member_calls,
+        &cross_module.wpfacts.quiet_ta_store_keys,
     );
     let spec_budget = spec_abi::spec_abi_max();
     let mut spec_emitted = 0usize;
@@ -323,6 +324,7 @@ pub(super) fn select_spec_abi_entries(
         &llmod.target_triple,
     );
     signature_entry::select_methods(hir, cross_module, &class_ids);
+    signature_entry::select_closures(hir, cross_module);
 
     // The descriptor is immutable rodata, not a GC object. Emit in HIR
     // order (never HashMap order) so cache/object bytes stay deterministic.

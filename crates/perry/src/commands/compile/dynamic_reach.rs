@@ -140,10 +140,6 @@ pub(super) fn prune(
         return Ok(None);
     };
     let Some(live) = activation.live_dynamic_imports() else {
-        eprintln!(
-            "perry: dynamic reach: the activation pass ran past its bounds, nothing dropped ({:.1}s)",
-            started.elapsed().as_secs_f64()
-        );
         return Ok(Some(activation));
     };
     let report = std::env::var_os("PERRY_DYNAMIC_REACH_REPORT");

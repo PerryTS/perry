@@ -69,13 +69,16 @@ fn throw_type_error(msg: &str) -> ! {
 /// disposer is present. `resource` must be non-null/undefined.
 fn resolve_dispose_method(resource: f64, want_async: bool) -> f64 {
     let undef = undefined();
+    // The first of two reads can run a getter.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let resource = scope.root_nanbox_f64(resource);
     let read_sym = |short: &str| -> f64 {
         let sym = crate::symbol::well_known_symbol(short);
         if sym.is_null() {
             return undef;
         }
         let sym_f64 = f64::from_bits(JSValue::pointer(sym as *const u8).bits());
-        unsafe { crate::symbol::js_object_get_symbol_property(resource, sym_f64) }
+        unsafe { crate::symbol::js_object_get_symbol_property(resource.get_nanbox_f64(), sym_f64) }
     };
     if want_async {
         let m = read_sym("asyncDispose");
@@ -109,12 +112,15 @@ extern "C" fn bound_dispose_thunk(
 }
 
 fn make_bound_dispose_thunk(method: f64, resource: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let method = scope.root_nanbox_f64(method);
+    let resource = scope.root_nanbox_f64(resource);
     let closure = js_closure_alloc(crate::fn_info!(bound_dispose_thunk, 0; with_declared(0)), 2);
     if closure.is_null() {
         return undefined();
     }
-    js_closure_set_capture_ptr(closure, 0, method.to_bits() as i64);
-    js_closure_set_capture_ptr(closure, 1, resource.to_bits() as i64);
+    js_closure_set_capture_ptr(closure, 0, method.get_nanbox_u64() as i64);
+    js_closure_set_capture_ptr(closure, 1, resource.get_nanbox_u64() as i64);
     js_nanbox_pointer(closure as i64)
 }
 
@@ -217,9 +223,14 @@ fn push_disposer(stack: *mut ObjectHeader, callable: f64) {
     if stack.is_null() {
         return;
     }
-    let arr = stack_disposers(stack);
+    // The push can grow the array, which allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stack = scope.root_raw_mut_ptr(stack);
+    let arr = stack.with_mut_ptr(|ptr: *mut ObjectHeader| stack_disposers(ptr));
     let new_arr = js_array_push_f64(arr, callable);
-    js_object_set_field_f64(stack, FIELD_DISPOSERS, js_nanbox_pointer(new_arr as i64));
+    stack.with_mut_ptr::<ObjectHeader, _>(|ptr| {
+        js_object_set_field_f64(ptr, FIELD_DISPOSERS, js_nanbox_pointer(new_arr as i64))
+    });
 }
 
 /// Throw a `ReferenceError` matching Node's "already-disposed" message.
@@ -252,20 +263,31 @@ fn run_disposers(stack: *mut ObjectHeader) {
     if stack.is_null() {
         return;
     }
-    js_object_set_field_f64(stack, FIELD_DISPOSED, bool_f64(true));
-    let arr = stack_disposers(stack);
-    let len = if arr.is_null() {
-        0
-    } else {
-        js_array_length(arr)
-    };
+    // A disposer is user code: the stack and its disposers are held in roots
+    // across every call and read back after it.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stack = scope.root_raw_mut_ptr(stack);
+    stack.with_mut_ptr::<ObjectHeader, _>(|ptr| {
+        js_object_set_field_f64(ptr, FIELD_DISPOSED, bool_f64(true))
+    });
+    let arr =
+        scope.root_raw_mut_ptr(stack.with_mut_ptr(|ptr: *mut ObjectHeader| stack_disposers(ptr)));
+    let len = arr.with_mut_ptr(|arr: *mut ArrayHeader| {
+        if arr.is_null() {
+            0
+        } else {
+            js_array_length(arr)
+        }
+    });
     for i in (0..len).rev() {
-        let callable = js_array_get_f64(arr, i);
+        let callable = arr.with_mut_ptr(|arr: *mut ArrayHeader| js_array_get_f64(arr, i));
         call_disposer(callable);
     }
     // Replace with an empty array so the disposers can be collected.
     let empty = js_array_alloc(0);
-    js_object_set_field_f64(stack, FIELD_DISPOSERS, js_nanbox_pointer(empty as i64));
+    stack.with_mut_ptr::<ObjectHeader, _>(|ptr| {
+        js_object_set_field_f64(ptr, FIELD_DISPOSERS, js_nanbox_pointer(empty as i64))
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -289,6 +311,9 @@ extern "C" fn adopt_disposer_thunk(
 }
 
 fn make_adopt_disposer(value: f64, on_dispose: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let on_dispose = scope.root_nanbox_f64(on_dispose);
     let closure = js_closure_alloc(
         crate::fn_info!(adopt_disposer_thunk, 0; with_declared(0)),
         2,
@@ -296,8 +321,8 @@ fn make_adopt_disposer(value: f64, on_dispose: f64) -> f64 {
     if closure.is_null() {
         return undefined();
     }
-    js_closure_set_capture_ptr(closure, 0, value.to_bits() as i64);
-    js_closure_set_capture_ptr(closure, 1, on_dispose.to_bits() as i64);
+    js_closure_set_capture_ptr(closure, 0, value.get_nanbox_u64() as i64);
+    js_closure_set_capture_ptr(closure, 1, on_dispose.get_nanbox_u64() as i64);
     js_nanbox_pointer(closure as i64)
 }
 
@@ -354,7 +379,11 @@ fn disposable_stack_use_impl(stack: *mut ObjectHeader, resource: f64, want_async
     if jsv.is_null() || jsv.is_undefined() {
         return resource;
     }
-    let method = resolve_dispose_method(resource, want_async);
+    // Reading the method can run a getter, and the thunk is an allocation.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stack = scope.root_raw_mut_ptr(obj);
+    let resource = scope.root_nanbox_f64(resource);
+    let method = resolve_dispose_method(resource.get_nanbox_f64(), want_async);
     if method.to_bits() == TAG_UNDEFINED {
         let sym = if want_async {
             "Symbol.asyncDispose"
@@ -368,9 +397,9 @@ fn disposable_stack_use_impl(stack: *mut ObjectHeader, resource: f64, want_async
     if !is_callable_value(method) {
         throw_type_error("The Symbol.dispose / Symbol.asyncDispose property must be callable");
     }
-    let disposer = make_bound_dispose_thunk(method, resource);
-    push_disposer(obj, disposer);
-    resource
+    let disposer = make_bound_dispose_thunk(method, resource.get_nanbox_f64());
+    stack.with_mut_ptr(|ptr| push_disposer(ptr, disposer));
+    resource.get_nanbox_f64()
 }
 
 /// `stack.use(resource)` → resource (DisposableStack — sync hint).
@@ -402,9 +431,12 @@ pub extern "C" fn js_disposable_stack_adopt(
     if !is_callable_value(on_dispose) {
         throw_type_error("DisposableStack.prototype.adopt requires a callable second argument");
     }
-    let disposer = make_adopt_disposer(value, on_dispose);
-    push_disposer(obj, disposer);
-    value
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stack = scope.root_raw_mut_ptr(obj);
+    let value = scope.root_nanbox_f64(value);
+    let disposer = make_adopt_disposer(value.get_nanbox_f64(), on_dispose);
+    stack.with_mut_ptr(|ptr| push_disposer(ptr, disposer));
+    value.get_nanbox_f64()
 }
 
 /// `stack.dispose()` → undefined. Runs all disposers LIFO. Idempotent: a
@@ -490,6 +522,11 @@ fn register_suppressed_error_once() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_suppressed_error_new(error: f64, suppressed: f64, message: f64) -> f64 {
     register_suppressed_error_once();
+    // Both errors are held across every allocation below.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(error);
+    let suppressed = scope.root_nanbox_f64(suppressed);
+    let message = scope.root_nanbox_f64(message);
     let obj = js_object_alloc(CLASS_ID_SUPPRESSED_ERROR, 6);
     if obj.is_null() {
         return undefined();
@@ -519,14 +556,13 @@ pub extern "C" fn js_suppressed_error_new(error: f64, suppressed: f64, message: 
     // pre-call address there does not fault — it files the attributes under an
     // address nothing will look up, and the property silently becomes
     // enumerable.
-    let scope = crate::gc::RuntimeHandleScope::new();
     let obj_handle = scope.root_raw_mut_ptr(obj);
-    let set_nonenum = |key: &str, value: f64| {
+    let set_nonenum = |key: &str, value: &crate::gc::RuntimeHandle<'_>| {
         let (key_ptr, obj) = obj_handle.across_mut::<crate::object::ObjectHeader, _>(|| {
             js_string_from_bytes(key.as_ptr(), key.len() as u32)
         });
         let ((), obj) = obj_handle.across_mut::<crate::object::ObjectHeader, _>(|| {
-            js_object_set_field_by_name(obj, key_ptr, value)
+            js_object_set_field_by_name(obj, key_ptr, value.get_nanbox_f64())
         });
         crate::object::set_property_attrs(
             obj as usize,
@@ -534,19 +570,17 @@ pub extern "C" fn js_suppressed_error_new(error: f64, suppressed: f64, message: 
             crate::object::PropertyAttrs::new(true, false, true),
         );
     };
-    set_nonenum("error", error);
-    set_nonenum("suppressed", suppressed);
+    set_nonenum("error", &error);
+    set_nonenum("suppressed", &suppressed);
     // `message` is only installed when the argument is not `undefined`; an
     // absent message falls through to `SuppressedError.prototype.message` ("").
-    let msg_jsv = JSValue::from_bits(message.to_bits());
+    let msg_jsv = JSValue::from_bits(message.get_nanbox_u64());
     if !msg_jsv.is_undefined() {
-        let message_val = if msg_jsv.is_any_string() {
-            message
-        } else {
-            let coerced = crate::builtins::js_string_coerce(message);
-            js_nanbox_string(coerced as i64)
-        };
-        set_nonenum("message", message_val);
+        if !msg_jsv.is_any_string() {
+            let coerced = crate::builtins::js_string_coerce(message.get_nanbox_f64());
+            message.set_nanbox_f64(js_nanbox_string(coerced as i64));
+        }
+        set_nonenum("message", &message);
     }
     // Link the instance to `SuppressedError.prototype` so `name`/`message`
     // defaults and `instanceof SuppressedError` resolve through the chain.

@@ -355,7 +355,10 @@ the decorator running for side effects only."
                     // `Expr::New { class_name: "TypeError" }` path falls
                     // through to an empty-object placeholder and prints
                     // `Uncaught exception: [object] (bits=…)`.
-                    then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(Box::new(Expr::String(msg))))],
+                    then_branch: vec![Stmt::Throw(Expr::TypeErrorNew(
+                        Box::new(Expr::String(msg)),
+                        dec_offset,
+                    ))],
                     else_branch: None,
                 });
             }

@@ -127,3 +127,31 @@ pub(crate) fn classify_heap_storage_in_range_by(
         ))
     }
 }
+
+/// R-EXACT-EDGE: the published space of the block of `owner`'s heap that
+/// holds the object at `addr`; `None` outside that heap and in a large
+/// extent. `addr` is an object start (a tagged word's address), so the answer
+/// is the region's alone. The page-table fallback (non-Linux, tests) is the
+/// calling thread's, and it has the range base at hand to keep the header
+/// read inside the range.
+#[inline(always)]
+pub(crate) fn classify_small_block_space_by(addr: usize, owner: usize) -> Option<HeapSpace> {
+    #[cfg(target_os = "linux")]
+    if let Some(space) = crate::arena::region::reservation::owned_small_space_by(addr, owner) {
+        return Some(space);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = owner;
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        None
+    }
+    #[cfg(any(not(target_os = "linux"), test))]
+    {
+        let key = generation_class_key_for_addr(addr);
+        let pages = hot_page_generations().borrow();
+        let range = pages.get(&key)?.find(addr)?;
+        (!range.large_storage && addr.wrapping_sub(range.base) >= crate::gc::GC_HEADER_SIZE)
+            .then_some(range.space)
+    }
+}

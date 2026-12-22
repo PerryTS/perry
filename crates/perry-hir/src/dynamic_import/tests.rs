@@ -1667,3 +1667,22 @@ fn deferred_namespace_phase_survives_local_export_and_star_barrel() {
         assert_eq!(flat[0].nested_namespace_deferred, deferred);
     }
 }
+
+#[test]
+fn walkers_visit_computed_member_bodies() {
+    let source = "const k = 'm';
+        export class C {
+            [k]() { return import('./a.ts'); }
+            get [k + 's']() { return new Worker('./w.ts'); }
+        }";
+    let ast = perry_parser::parse_typescript(source, "c.ts").unwrap();
+    let mut module = crate::lower::lower_module(&ast, "c", "c.ts").unwrap();
+    let is_import = |e: &Expr| matches!(e, Expr::DynamicImport { .. });
+    let (mut seen, mut seen_mut, mut workers, mut workers_mut, mut any) = (0, 0, 0, 0, 0);
+    for_each_dynamic_import(&module, &mut |_| seen += 1);
+    for_each_worker_new(&module, &mut |_| workers += 1);
+    for_each_module_expr(&module, &mut |e| any += usize::from(is_import(e)));
+    for_each_dynamic_import_mut(&mut module, &mut |_| seen_mut += 1);
+    for_each_worker_new_mut(&mut module, &mut |_| workers_mut += 1);
+    assert_eq!((seen, seen_mut, workers, workers_mut, any), (1, 1, 1, 1, 1));
+}

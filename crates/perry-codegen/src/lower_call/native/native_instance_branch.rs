@@ -7,12 +7,11 @@
         let blk = ctx.block();
         let handle = unbox_to_i64(blk, &recv_val);
         if let Some(sig) = perry_ui_instance_method_lookup(method) {
-            let expanded = (sig.method == "drawImage")
-                .then(|| crate::lower_call::ui_tables::draw_image_args(args))
-                .flatten();
-            let args = expanded.as_deref().unwrap_or(args);
-            let uniform_padding =
-                sig.method == "setPadding" && args.len() == 1 && sig.args.len() == 4;
+            // The call's alignment with the row (`perry_dispatch::ui_call_shape`):
+            // `drawImage`'s short forms fill the source rectangle, and
+            // `w.setPadding(v)` fans one value out to four edges.
+            let shape = perry_dispatch::ui_call_shape(sig, args.len(), true);
+            let uniform_padding = shape.as_ref().is_some_and(|s| s.fans_out());
             if sig.method == "setPadding" && !uniform_padding && args.len() != sig.args.len() {
                 bail!(
                     "perry/ui: '.{}(...)' takes {} argument(s), but it was called with {}.",
@@ -21,6 +20,18 @@
                     args.len()
                 );
             }
+            let expanded: Option<Vec<Expr>> = shape.filter(|_| !uniform_padding).map(|shape| {
+                shape
+                    .slots
+                    .iter()
+                    .map(|slot| match *slot {
+                        perry_dispatch::UiSlot::Arg(i) => args[i].clone(),
+                        perry_dispatch::UiSlot::Num(v) => Expr::Integer(v),
+                        perry_dispatch::UiSlot::EmptyStr => Expr::String(String::new()),
+                    })
+                    .collect()
+            });
+            let args = expanded.as_deref().unwrap_or(args);
             // Build args: handle is the first arg, then the call args.
             let mut llvm_args: Vec<(crate::types::LlvmType, String)> =
                 Vec::with_capacity(1 + sig.args.len());

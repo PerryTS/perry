@@ -165,9 +165,9 @@ pub(super) fn try_lower_u32_bitset_test(
         ctx,
         &mask_box,
         &[super::byte_cell::brand_for_kind(5)],
+        super::byte_cell::Owners::MaybeShared,
         &slow_label,
     );
-    let raw = access.raw;
     ctx.block().br(&header_label);
 
     // The cache hit above proves `raw` is the live Uint32Array header. Its
@@ -178,15 +178,20 @@ pub(super) fn try_lower_u32_bitset_test(
     let in_bounds = ctx.block().icmp_ult(I32, &word_i32, &length);
     ctx.block().cond_br(&in_bounds, &fast_label, &slow_label);
 
-    // Owning Uint32Array data begins 16 bytes after its header. The bitwise
-    // result is interpreted as signed i32 by JavaScript's `&` operator.
+    // The element base is the admission's: an owner's inline or out-of-line
+    // bytes, or a view's owner storage plus its offset. The bitwise result is
+    // interpreted as signed i32 by JavaScript's `&` operator.
     ctx.current_block = fast_idx;
     let word_i64 = ctx.block().zext(I32, &word_i32, I64);
     let byte_offset = ctx.block().shl(I64, &word_i64, "2");
-    let data_addr = ctx.block().add(I64, &raw, "16");
-    let elem_addr = ctx.block().add(I64, &data_addr, &byte_offset);
+    let elem_addr = ctx.block().add(I64, &access.data, &byte_offset);
     let elem_ptr = ctx.block().inttoptr(I64, &elem_addr);
-    let lane = ctx.block().load(I32, &elem_ptr);
+    let lane = super::byte_cell::lane_load(
+        ctx.block(),
+        super::byte_cell::LaneMem::shared(),
+        I32,
+        &elem_ptr,
+    );
     let native_result = ctx.block().and(I32, &lane, &bit_i32);
     let fast_value = ctx.block().sitofp(I32, &native_result, DOUBLE);
     let fast_end = ctx.block().label.clone();

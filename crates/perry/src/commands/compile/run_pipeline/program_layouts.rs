@@ -17,6 +17,7 @@ pub(super) fn compute(
         &perry_hir::Module,
         bool,
     ) -> Result<perry_codegen::CompileOptions, String>,
+    facts: Option<&perry_wpfacts::ProgramFacts>,
 ) -> Result<Layouts> {
     // Retain one compact edge/count per class, never every module's options.
     // Classless modules and context-free constructors need no import prepass.
@@ -67,16 +68,56 @@ pub(super) fn compute(
     // A `--native-dynamic-layouts` image shares the application image's
     // agent and owns none of its static layouts: it colours no keys (the
     // agent's one colouring is the application's).
-    let program_layouts = std::sync::Arc::new(perry_codegen::layout_families::compute_image(
-        ctx.native_modules
-            .iter()
-            .map(|(path, m)| (path.to_str().expect("module path"), m)),
-        args.output_type == "executable",
-        !args.native_dynamic_layouts,
-        &layout_reexports,
-    ));
+    let facts_late = facts_late(facts);
+    let program_layouts =
+        std::sync::Arc::new(perry_codegen::layout_families::compute_image_with_facts(
+            ctx.native_modules
+                .iter()
+                .map(|(path, m)| (path.to_str().expect("module path"), m)),
+            args.output_type == "executable",
+            !args.native_dynamic_layouts,
+            &layout_reexports,
+            &facts_late,
+        ));
     Ok(Layouts {
         constructor_contracts,
         program_layouts,
     })
+}
+
+/// R-LATE-SLOTS / DEL-KEY: the literal classes whose layout the facts own
+/// (`TemplateFacts::late_keys`, `deleted`). A class two templates describe
+/// differently gets no entry (its family keeps the census's late keys).
+fn facts_late(
+    facts: Option<&perry_wpfacts::ProgramFacts>,
+) -> std::collections::BTreeMap<u32, perry_codegen::layout_families::FactsLate> {
+    use perry_codegen::layout_families::FactsLate;
+    let mut out: std::collections::BTreeMap<u32, Option<FactsLate>> = Default::default();
+    let Some(pf) = facts.filter(|pf| !pf.stats.aborted) else {
+        return Default::default();
+    };
+    for t in &pf.templates {
+        let Some(cid) = t
+            .class_id
+            .filter(|_| t.kind == "litclass" && t.prefix_stable)
+        else {
+            continue;
+        };
+        if t.late_keys.is_empty() && t.deleted.is_empty() {
+            continue;
+        }
+        let f = FactsLate {
+            birth: t.birth_keys.clone(),
+            late: t.late_keys.clone(),
+            deleted: !t.deleted.is_empty(),
+        };
+        out.entry(cid)
+            .and_modify(|e| {
+                if e.as_ref() != Some(&f) {
+                    *e = None;
+                }
+            })
+            .or_insert(Some(f));
+    }
+    out.into_iter().filter_map(|(c, f)| Some((c, f?))).collect()
 }

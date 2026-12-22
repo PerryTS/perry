@@ -895,6 +895,17 @@ pub(in crate::derive) fn judge(
                 // its whole chain (`undefined`). Different slots, or a slot
                 // beside an absent key, are still an own data value or
                 // `undefined` on every receiver: the `own_or_absent` outcome.
+                //
+                // R-WORD-UNSTABLE / R-DEL-HOLE: the receiver set is closed.
+                // Codegen selects the slot by class id and gives a template
+                // whose objects carry none (a literal family: late keys, a
+                // deleted key) the selector's default arm, which tests
+                // nothing; with two such templates at different slots it
+                // refuses the proof (`wpfacts_access::selector_order`). So
+                // the default arm's object must really be that template's,
+                // on its family: this verdict says so, and the runtime fact
+                // check holds it to that (F4 admits such a class by the
+                // family alone).
                 Verdict::OwnDataOrAbsent
             } else {
                 Verdict::No("slots differ across the receiver set".into())

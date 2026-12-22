@@ -16,8 +16,8 @@
 //! analysis, no string-vs-number disambiguation, no OOB-semantics divergence.
 //! That is what this module emits: the guard/bounds machinery of the checked i32
 //! load, but widening the element to f64 and merging in the `TAG_UNDEFINED`
-//! double (not `0`) on OOB. Guard misses defer to the memory-safe
-//! `js_typed_array_read_f64` cold helper.
+//! double (not `0`) on OOB. Guard misses take the
+//! complete `[[Get]]` of the boxed receiver.
 
 use anyhow::Result;
 use perry_hir::Expr;
@@ -230,7 +230,8 @@ pub(crate) fn try_lower_ta_f64_read_for_number_context(
 /// bounds check as [`super::i32_fast_path`]'s `lower_checked_typed_array_i32_load`
 /// (pointer + kind-cache addr/kind, whose tag also says inline storage),
 /// but the load arm widens the element to f64, the OOB arm merges in the
-/// `TAG_UNDEFINED` double, and guard misses defer to `js_typed_array_read_f64`.
+/// `TAG_UNDEFINED` double, and guard misses take the complete `[[Get]]` of the
+/// boxed receiver.
 #[allow(clippy::too_many_arguments)]
 fn lower_checked_typed_array_f64_load(
     ctx: &mut FnCtx<'_>,
@@ -261,9 +262,9 @@ fn lower_checked_typed_array_f64_load(
         object,
         &obj_box,
         &[super::byte_cell::brand_for_kind(kind)],
+        super::byte_cell::Owners::MaybeShared,
         &slow_label,
     );
-    let raw = access.raw;
     ctx.block().br(&chk_label);
 
     // ---- chk: bounds check against header length (u32 at offset 0) ----
@@ -287,7 +288,8 @@ fn lower_checked_typed_array_f64_load(
         let off = blk.shl(I64, &idx_i64, &shift);
         let addr = blk.add(I64, &data_base, &off);
         let ptr = blk.inttoptr(I64, &addr);
-        let raw_elem = blk.load(elem_ty, &ptr);
+        let raw_elem =
+            super::byte_cell::lane_load(blk, super::byte_cell::LaneMem::shared(), elem_ty, &ptr);
         // #10779: the float kinds are the only ones whose lane can be a NaN,
         // and an ArrayBuffer lane is arbitrary user bytes — canonicalise so the
         // value cannot alias a NaN-box tag downstream.
@@ -325,13 +327,9 @@ fn lower_checked_typed_array_f64_load(
         )
     };
 
-    // ---- slow: view / detached / wrong-kind / non-TA -> memory-safe helper ---
+    // ---- slow: view / detached / wrong-kind / non-TA -> complete [[Get]] ---
     ctx.current_block = slow_idx;
-    let slow_val = ctx.block().call(
-        DOUBLE,
-        "js_typed_array_read_f64",
-        &[(I64, &raw), (I32, &idx_i32)],
-    );
+    let slow_val = super::u8_buffer_read::emit_boxed_element_read_miss(ctx, &obj_box, &idx_i32);
     let slow_val = if number_context {
         ctx.block()
             .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &slow_val)])

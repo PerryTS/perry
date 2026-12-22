@@ -307,10 +307,10 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | Expr::DateGetTimezoneOffset(v)
         | Expr::DateToJSON(v)
         | Expr::ErrorMessage(v)
-        | Expr::TypeErrorNew(v)
-        | Expr::RangeErrorNew(v)
-        | Expr::ReferenceErrorNew(v)
-        | Expr::SyntaxErrorNew(v)
+        | Expr::TypeErrorNew(v, _)
+        | Expr::RangeErrorNew(v, _)
+        | Expr::ReferenceErrorNew(v, _)
+        | Expr::SyntaxErrorNew(v, _)
         | Expr::UrlGetHref(v)
         | Expr::UrlGetPathname(v)
         | Expr::UrlGetProtocol(v)
@@ -1086,12 +1086,12 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         }
 
         // ─── Error constructors ───────────────────────────────────────────
-        Expr::ErrorNew(opt) => {
+        Expr::ErrorNew(opt, _) => {
             if let Some(v) = opt {
                 f(v);
             }
         }
-        Expr::ErrorNewWithCause { message, cause } => {
+        Expr::ErrorNewWithCause { message, cause, .. } => {
             f(message);
             f(cause);
         }
@@ -1105,6 +1105,7 @@ fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
             errors,
             message,
             options,
+            ..
         } => {
             f(errors);
             f(message);

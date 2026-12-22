@@ -1,0 +1,1 @@
+A loop over a typed-array view that may be shared resolves its receiver once again: whether the buffer is shared is kept beside the view proof's state instead of inside it, where it stopped LLVM from seeing that the proof holds for the whole loop.

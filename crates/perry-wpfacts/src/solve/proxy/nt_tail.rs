@@ -215,24 +215,37 @@ impl Model {
             // `__lookupGetter__` / `__lookupSetter__` its [[GetOwnProperty]] /
             // [[GetPrototypeOf]] loop (B.2.2.2-5: `annexb_define`,
             // `annexb_lookup`, the PXANNEXB arms below).
+            //
+            // Rule PXNT-ARRAY: an `Array.prototype` method on a Proxy `this`
+            // (ECMA-262 23.1.3: each is generic, ToObject( this ) is the
+            // Proxy, 7.1.18) runs its algorithm on the Proxy: every step that
+            // touches `this` is one of its internal methods, each with its PX
+            // arm on the node that holds it (`array_method_on`,
+            // `array_like_model`): LengthOfArrayLike is p.[[Get]]( "length",
+            // p ) (7.3.19, 10.5.8: the get trap, then ToLength of its
+            // answer), an element read p.[[Get]]( ! ToString( 𝔽( k ) ), p ),
+            // an element write p.[[Set]]( ! ToString( 𝔽( k ) ), v, p )
+            // (10.5.9) and the `length` write beside it, `kPresent`
+            // p.[[HasProperty]] (10.5.7), DeletePropertyOrThrow p.[[Delete]]
+            // (10.5.10), ArraySpeciesCreate p.[[Get]]( "constructor" )
+            // (10.4.2.4: IsArray of a Proxy is its target's, 7.2.2),
+            // `toString` Invoke( p, "join" ) (23.1.3.36), `concat` p.[[Get]](
+            // @@isConcatSpreadable ) (23.1.3.2.1). The key each trap gets is
+            // the algorithm's own: "length" or an index String (PX-KEY-NUM),
+            // never another name. The same run as the method called on the
+            // Proxy directly (`native_call`). Negative control
+            // `PERRY_FACTS_SABOTAGE=px_native_this`: the escape again.
             Cons::NativeThis { call, f }
                 if matches!(
                     self.toks[f as usize],
                     TokKind::Builtin(BuiltinNs::ObjectProtoMethod) | TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))
-                ) || builtins::native_model(self, f)
-                    .is_some_and(|(fam, _, name)| Self::proxy_this_model(fam, name)) =>
+                ) || builtins::native_model(self, f).is_some_and(|(fam, what, name)| {
+                    Self::proxy_this_model(fam, name)
+                        || (fam == builtins::Family::Array && what.is_none() && !self.px_native_this_sabotage)
+                }) =>
             {
                 let t = self.tok(TokKind::Proxy(p));
                 self.native_this(call, f, Tokens::Slice(&[t]), 0);
-            }
-            // Rule PXPUSH: `Array.prototype.push` on a Proxy `this`
-            // (`proxy_array_push`).
-            Cons::NativeThis { call, f }
-                if builtins::native_model(self, f)
-                    .is_some_and(|(fam, _, name)| fam == builtins::Family::Array && name == "push")
-                    && self.calls[call as usize].spread.is_empty() =>
-            {
-                self.proxy_array_push(p, call);
             }
             // Rule PXANNEXB: `p.__defineGetter__( k, f )` /
             // `__defineSetter__` (B.2.2.2 / B.2.2.3): DefinePropertyOrThrow(
@@ -389,24 +402,9 @@ impl Model {
                     // via 13.3.3; 7.1.19): a String or a Symbol is itself,
                     // any other value (a Number, an object whose
                     // ToPrimitive runs) some String or Symbol, never the
-                    // Number the program wrote (rule R-NUM-KEY).
-                    let k = self.node_l("proxy-delete-key");
-                    self.cons(
-                        idx,
-                        Cons::TypeIs {
-                            mask: prim::STR | prim::SYMBOL,
-                            dst: k,
-                        },
-                    );
-                    let other = self.proxy_key_arg(Key::any(), idx);
-                    self.cons(
-                        idx,
-                        Cons::Guard {
-                            test: crate::model::guard::NOT_STR,
-                            from: other,
-                            dst: k,
-                        },
-                    );
+                    // Number the program wrote (rule R-NUM-KEY; a Number's
+                    // text, rule PX-KEY-NUM: `proxy_key_arg`).
+                    let k = self.proxy_key_arg(Key::any(), idx);
                     self.proxy_trap(p, "deleteProperty", Some(Key::any()), vec![t, k], ret);
                     self.proxy_inv(p, Some((Key::any(), idx)), true);
                     self.cons(t, Cons::DeleteIdx { idx, reason });
@@ -596,7 +594,7 @@ impl Model {
             // ToObject of an object (7.1.18). None runs a trap: the Proxy is
             // an object token there like any other, and the ordinary rule
             // decides.
-            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
+            Cons::GreaterThan { .. } | Cons::IntegerEqual { .. } | Cons::PrimEqual { .. } | Cons::PrimNoneOf { .. } | Cons::TypeofValue { .. } | Cons::SameObject { .. } | Cons::ProxyArmTarget { .. }
             | Cons::DeclaredArm { .. }
             | Cons::Guard { .. }
             | Cons::Defined { .. }
@@ -908,7 +906,7 @@ impl Model {
             }
             Cons::Implicit {
                 reason,
-                proto: Protocol::Any | Protocol::Callback,
+                proto: Protocol::Any | Protocol::Callback | Protocol::BytesOperand,
                 ..
             } => {
                 let t = self.tok(TokKind::Proxy(p));
@@ -978,6 +976,11 @@ impl Model {
                 }
                 let target = self.proxies[p as usize].target;
                 self.cons(target, *c);
+            }
+            // The merged descriptor reads the Proxy (`OwnDescriptor` above).
+            Cons::OwnDescs { .. } => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.apply_inner(n, c, Tokens::Slice(&[t]), 0);
             }
             // Rule PXOWN: CopyDataProperties( target, p, excluded ) (7.3.25:
             // `{ ...p }`, object rest; Object.assign 20.1.2.1 the same reads):
@@ -1116,6 +1119,23 @@ impl Model {
                     },
                 );
             }
+            // IterSelf: rule PX-ITER-SELF. GetIterator never steps a Proxy
+            // as its own iterator. ECMA-262 7.4.3 / 7.4.2 make the record's
+            // [[Iterator]] the result of Call( GetMethod( p, @@iterator ), p )
+            // and read `next` off that result (7.4.2 step 3), never off the
+            // Proxy; a missing or non-callable method throws a TypeError. The
+            // runtime does the same (`js_get_iterator` sends a Proxy past the
+            // array arm to `get_iterator_from_method` and throws when it finds
+            // no method). The method's [[Get]] (the get trap and the forward)
+            // and its call with `this` = p are the iteration's own model
+            // (`iterate_with`), so this arm adds nothing. The array arm of a
+            // record never sees a Proxy either (`array_arm_may_see`).
+            Cons::IterSelf { dst } => {
+                if self.px_iter_self_sabotage {
+                    let t = self.tok(TokKind::Proxy(p));
+                    self.add_tok(dst, t);
+                }
+            }
             // ProtoKey: `E.prototype.key` with E the Proxy is
             // Get( Get( E, "prototype" ), key ): p.[[Get]]( "prototype", p )
             // (10.5.8), whose values the relay reads `key` on.
@@ -1153,7 +1173,7 @@ impl Model {
             // that finds it calls it (10.1.8.1 step 7, 10.1.9.2 step 7:
             // Call( getter, Receiver ), Call( setter, Receiver, « V » )): the
             // accessor group's call of a non-program function value
-            // (`group_call`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
+            // (`sub_bind`: `call_tok`, the Proxy's [[Call]], `proxy_call`:
             // the apply trap or the forward once its target is callable).
             Cons::Accessor { .. } | Cons::DefineAnyKey { .. } => {
                 let function_operand = match *c {
@@ -1300,6 +1320,9 @@ impl Model {
             | Cons::SuperCtor { .. }
             | Cons::SuperCtorParent { .. }
             | Cons::ThisFrom { .. }
+            // R-MAP-GET-KEY: a Proxy key is compared by identity
+            // (SameValueZero); no internal method of it runs.
+            | Cons::MapKeyed { .. }
             | Cons::ViewedBuffer { .. } => {
                 let t = self.tok(TokKind::Proxy(p));
                 match c.proxy_operand() {

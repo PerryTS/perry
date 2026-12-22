@@ -1,0 +1,3 @@
+catch rethrows wrong 0
+try throws wrong 0
+async gen.throw wrong 0

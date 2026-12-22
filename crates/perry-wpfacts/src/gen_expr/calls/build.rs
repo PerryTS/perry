@@ -53,7 +53,6 @@ impl<'a> Gen<'a> {
             site: id,
             region: self.region(),
             fwd_of: None,
-            top_recv: false,
         });
         self.m
             .call_place

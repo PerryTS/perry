@@ -1403,15 +1403,8 @@ pub(crate) fn throw_reduce_of_empty() -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg_str))
 }
 
-/// `arr.toLocaleString(locales?, options?)` (#2808).
-///
-/// Per the ECMAScript `Array.prototype.toLocaleString` algorithm: walk the
-/// array from `0` to `length - 1`, render `null` / `undefined` elements as the
-/// empty string, and for every other element call its own
-/// `toLocaleString(locales, options)` method, stringify the result, and join
-/// the per-element strings with `","` separators. `locales` / `options` are
-/// forwarded verbatim to each element method (omitted args are passed as
-/// `undefined`).
+/// `arr.toLocaleString(locales?, options?)` (#2808) on a receiver codegen or
+/// the method tower already knows to be an Array.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_to_locale_string(
     arr: *const ArrayHeader,
@@ -1422,44 +1415,65 @@ pub extern "C" fn js_array_to_locale_string(
     if arr.is_null() {
         return crate::string::js_string_from_bytes(b"".as_ptr(), 0);
     }
-    let len = unsafe { (*arr).length as usize };
-    // Forward (locales, options) to each element's toLocaleString. Both are
-    // always passed (undefined when omitted by the caller) so element methods
-    // that branch on `arguments.length` still observe two slots, matching V8.
-    let elem_args: [f64; 2] = [locales, options];
-    let method = b"toLocaleString";
-    let mut out = String::new();
-    for i in 0..len {
-        if i > 0 {
-            out.push(',');
+    let receiver = crate::value::js_nanbox_pointer(arr as i64);
+    let text = array_like_to_locale_string(receiver, locales, options);
+    crate::value::js_nanbox_get_pointer(text) as *mut crate::string::StringHeader
+}
+
+/// `Array.prototype.toLocaleString` (ECMA-262 23.1.3.32, ECMA-402 19.5.1) on
+/// any receiver: ToObject, LengthOfArrayLike, then for each index Get, and for
+/// every element that is not nullish `ToString(Invoke(element,
+/// "toLocaleString", « locales, options »))`, joined by ",". A hole and a
+/// nullish element give an empty field. Both arguments are always passed, so
+/// an element's method sees two.
+///
+/// The element's method, the getters of the receiver and the ToString of the
+/// result are program code and may collect: every value lives in `scope`.
+pub(crate) fn array_like_to_locale_string(receiver: f64, locales: f64, options: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(receiver);
+    let locales = scope.root_nanbox_f64(locales);
+    let options = scope.root_nanbox_f64(options);
+    object.set_nanbox_f64(super::generic::to_object(object.get_nanbox_f64()));
+    let len = super::generic::al_length(object.get_nanbox_f64());
+    let mut out: Vec<u8> = Vec::new();
+    for k in 0..len {
+        if k > 0 {
+            out.push(b',');
         }
-        let elem = js_array_get(arr, i as u32);
-        if elem.is_null() || elem.is_undefined() {
-            // Nullish / hole -> empty field.
+        let step = crate::gc::RuntimeHandleScope::new();
+        let element = step.root_nanbox_f64(super::generic::al_get(object.get_nanbox_f64(), k));
+        if matches!(
+            element.get_nanbox_u64(),
+            crate::value::TAG_NULL | crate::value::TAG_UNDEFINED
+        ) {
             continue;
         }
-        let elem_f64 = f64::from_bits(elem.bits());
         let result = unsafe {
-            crate::object::js_native_call_method(
-                elem_f64,
-                method.as_ptr() as *const i8,
-                method.len(),
-                elem_args.as_ptr(),
-                elem_args.len(),
+            let method = crate::object::method_call::spec_get_value(
+                element.get_nanbox_f64(),
+                b"toLocaleString",
+            );
+            let args = [locales.get_nanbox_f64(), options.get_nanbox_f64()];
+            crate::object::method_call::js_method_call_value(
+                method,
+                element.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
             )
         };
-        let sp = crate::value::js_jsvalue_to_string(result);
-        if !sp.is_null() {
-            unsafe {
-                let header = &*(sp as *const crate::string::StringHeader);
-                let bytes_ptr =
-                    (sp as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
-                let slice = std::slice::from_raw_parts(bytes_ptr, header.byte_len as usize);
-                out.push_str(std::str::from_utf8(slice).unwrap_or(""));
-            }
+        // ToString, which refuses a Symbol.
+        let text = crate::builtins::js_template_string_coerce(result);
+        if !text.is_null() {
+            // Copied out before anything else can allocate.
+            out.extend_from_slice(unsafe {
+                let data = (text as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+                std::slice::from_raw_parts(data, (*text).byte_len as usize)
+            });
         }
     }
-    crate::string::js_string_from_bytes(out.as_ptr(), out.len() as u32)
+    let text = crate::string::js_string_from_builder_bytes(&out);
+    crate::value::js_nanbox_string(text as i64)
 }
 
 #[cfg(feature = "keepalive-anchors")]

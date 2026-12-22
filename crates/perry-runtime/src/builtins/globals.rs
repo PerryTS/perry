@@ -375,13 +375,9 @@ fn hex4_chars(cs: &[char]) -> Option<u16> {
 // structuredClone
 // ============================================================
 
-fn throw_structured_clone_type_error(message: &str) -> ! {
-    let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    crate::exception::throw_core(crate::error::CoreError::type_error(msg))
-}
-
 use crate::messaging::port_transfer::throw_data_clone_error;
 
+#[cfg(test)]
 fn pointer_addr(value: f64) -> Option<usize> {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     if jv.is_pointer() {
@@ -389,62 +385,6 @@ fn pointer_addr(value: f64) -> Option<usize> {
     } else {
         None
     }
-}
-
-fn gc_type_for_pointer(addr: usize) -> Option<u8> {
-    if addr < 0x10000
-        || crate::buffer::is_registered_buffer(addr)
-        || crate::symbol::is_registered_symbol(addr)
-        || crate::set::is_registered_set(addr)
-    {
-        return None;
-    }
-    unsafe { Some(*((addr as *const u8).sub(crate::gc::GC_HEADER_SIZE))) }
-}
-
-fn is_array_value(value: f64) -> bool {
-    pointer_addr(value)
-        .is_some_and(|addr| gc_type_for_pointer(addr) == Some(crate::gc_array_type_pat!()))
-}
-
-fn get_object_property(value: f64, name: &[u8]) -> f64 {
-    let Some(addr) = pointer_addr(value) else {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    };
-    if !matches!(
-        gc_type_for_pointer(addr),
-        Some(crate::gc_object_type_pat!())
-    ) {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val =
-        crate::object::js_object_get_field_by_name(addr as *mut crate::object::ObjectHeader, key);
-    f64::from_bits(val.bits())
-}
-
-fn collect_transfer_list(options: f64) -> f64 {
-    let options_value = crate::value::JSValue::from_bits(options.to_bits());
-    if options_value.is_undefined() || options_value.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    if !options_value.is_pointer() {
-        throw_structured_clone_type_error(
-            "Failed to execute 'structuredClone': Options cannot be converted to a dictionary",
-        );
-    }
-
-    let transfer = get_object_property(options, b"transfer");
-    if crate::value::JSValue::from_bits(transfer.to_bits()).is_undefined() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    if !is_array_value(transfer) {
-        throw_structured_clone_type_error(
-            "Failed to execute 'structuredClone': transfer in Options can not be converted to sequence",
-        );
-    }
-
-    transfer
 }
 
 /// structuredClone and worker messages use one Node-compatible codec.
@@ -459,7 +399,7 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
     let value = scope.root_nanbox_f64(value);
     let options = scope.root_nanbox_f64(options);
     let outcome = crate::exception::catch_thrown(|| {
-        let list = collect_transfer_list(options.get_nanbox_f64());
+        let list = crate::thread::structured_clone_transfer_sequence(options.get_nanbox_f64());
         crate::messaging::port_transfer::serialize(value.get_nanbox_f64(), list, None, |list| list)
             .map(|message| {
                 f64::from_bits(unsafe {
@@ -471,7 +411,6 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
     match outcome {
         Ok(Ok(value)) => value,
         Ok(Err(error)) => throw_data_clone_error(match error.as_str() {
-            "Found invalid value in transferList." => "Found invalid value in transferList",
             "An ArrayBuffer is detached and could not be cloned." => {
                 "ArrayBuffer is already detached"
             }

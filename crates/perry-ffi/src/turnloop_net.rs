@@ -1245,6 +1245,22 @@ unsafe extern "C" {
         link: usize,
         err: *mut RawNetError,
     ) -> i32;
+    fn js_perry_net_accepted_local_address(
+        slot: i64,
+        out: *mut u8,
+        cap: usize,
+        out_len: *mut usize,
+        out_port: *mut u16,
+        out_family: *mut i32,
+    ) -> i32;
+    fn js_perry_net_accepted_peer_address(
+        slot: i64,
+        out: *mut u8,
+        cap: usize,
+        out_len: *mut usize,
+        out_port: *mut u16,
+        out_family: *mut i32,
+    ) -> i32;
     fn js_perry_net_link_local_address(
         core: *mut std::ffi::c_void,
         link: usize,
@@ -1263,6 +1279,25 @@ unsafe extern "C" {
         out_port: *mut u16,
         out_family: *mut i32,
     ) -> i32;
+}
+
+/// The addresses for a server's TCP `drop` event without installing a Socket.
+///
+/// # Safety
+/// `event` must be a live link accept completion, before `link_install_accepted`.
+pub unsafe fn accepted_addresses(event: &NetCompletion) -> Option<(Endpoint, Endpoint)> {
+    runtime_call!(
+        {
+            Some((
+                endpoint(event.conn, js_perry_net_accepted_local_address)?,
+                endpoint(event.conn, js_perry_net_accepted_peer_address)?,
+            ))
+        },
+        {
+            let _ = event;
+            None
+        }
+    )
 }
 
 /// Install a link-routed binding's completion sink (no id allocator: the sink

@@ -489,6 +489,16 @@ pub(crate) unsafe fn set_symbol_property_with_strictness(
             return value_f64;
         }
     }
+    if let Some(owner) = crate::typedarray_props::typed_array_addr_from_value(obj_f64) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let value = scope.root_nanbox_f64(value_f64);
+        if !crate::typedarray_props::set_symbol(owner, sym_f64, value_f64) && strict != 0 {
+            return crate::object::property_ops::throw_type_error(
+                "Cannot assign to symbol property",
+            );
+        }
+        return value.get_nanbox_f64();
+    }
     set_symbol_property(obj_f64, sym_f64, value_f64)
 }
 

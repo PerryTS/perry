@@ -1,10 +1,12 @@
 //! Header-guarded Uint8Array and Buffer reads through the common byte cell.
 //! Owner reads resolve inline/out-of-line data; fixed views resolve their
-//! flattened owner. Bagged, resizable, detached and shared stores use the
-//! runtime arm. Loop parameters hoist data/length and root receiver/owner.
+//! flattened owner. Bagged, resizable and detached stores use the runtime
+//! arm. A fixed SharedArrayBuffer is admitted and its bytes are read and
+//! written `unordered` (`byte_cell::Owners`, R-SAB-VIEW). Loop parameters hoist data/length and root receiver/owner.
 
 use perry_hir::Expr;
 
+use super::byte_cell::{lane_load, lane_store, LaneMem, Owners};
 use super::FnCtx;
 use crate::nanbox::{double_literal, TAG_UNDEFINED};
 use crate::types::{DOUBLE, I1, I32, I64, I8};
@@ -91,6 +93,7 @@ fn emit_u8_header_admission(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         miss,
     )
 }
@@ -153,6 +156,7 @@ pub(crate) fn emit_u8_cached_get_i32(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         &slow_label,
     );
     let hit = "true";
@@ -166,7 +170,7 @@ pub(crate) fn emit_u8_cached_get_i32(
     let ptr = emit_u8_byte_ptr(ctx, &access.data, idx_i32);
     let (fast_val, fast_end) = {
         let blk = ctx.block();
-        let byte = blk.load(I8, &ptr);
+        let byte = lane_load(blk, LaneMem::shared(), I8, &ptr);
         let val = blk.zext(I8, &byte, I32);
         let end = blk.label.clone();
         blk.br(&merge_label);
@@ -174,13 +178,14 @@ pub(crate) fn emit_u8_cached_get_i32(
     };
 
     ctx.current_block = slow_idx;
-    let (slow_val, slow_end) = {
-        let blk = ctx.block();
-        let val = blk.call(I32, slow_fn, &[(I64, &raw), (I32, idx_i32)]);
-        let end = ctx.block().label.clone();
-        ctx.block().br(&merge_label);
-        (val, end)
+    let slow_val = if super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+        ctx.block()
+            .call(I32, slow_fn, &[(I64, &raw), (I32, idx_i32)])
+    } else {
+        emit_boxed_element_read_miss_i32(ctx, obj_box, idx_i32)
     };
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(
@@ -192,11 +197,50 @@ pub(crate) fn emit_u8_cached_get_i32(
     )
 }
 
+/// The miss of an element read whose receiver only a declaration names (a
+/// byte view `ta_element_read::byte_receiver_is_proven` refuses, the checked
+/// typed-array reads of `ta_param_f64_read` and `i32_fast_path`): the complete
+/// dynamic `[[Get]]` with the boxed receiver and the key as a Number. The
+/// receiver keeps its tag, so `null` and `undefined` throw, a string reads its
+/// character and a primitive its prototype; its masked bits are no address.
+pub(super) fn emit_boxed_element_read_miss(
+    ctx: &mut FnCtx<'_>,
+    obj_box: &str,
+    idx_i32: &str,
+) -> String {
+    let _fallback_decision = crate::fallback_diag::decision(
+        "typed element guard declined; complete dynamic indexed semantics required",
+        "receiver brand/index/value admissibility",
+    );
+    let key = ctx.block().sitofp(I32, idx_i32, DOUBLE);
+    ctx.block().call(
+        DOUBLE,
+        "js_dyn_index_get",
+        &[(DOUBLE, obj_box), (DOUBLE, &key)],
+    )
+}
+
+/// [`emit_boxed_element_read_miss`] for an i32 consumer: ToNumber then ToInt32
+/// of the value, exact for any element kind (`4e9 | 0` wraps) and for an
+/// absent element (`undefined` -> 0).
+pub(super) fn emit_boxed_element_read_miss_i32(
+    ctx: &mut FnCtx<'_>,
+    obj_box: &str,
+    idx_i32: &str,
+) -> String {
+    let value = emit_boxed_element_read_miss(ctx, obj_box, idx_i32);
+    let number = ctx
+        .block()
+        .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &value)]);
+    ctx.block().toint32_wrap_branchless(&number)
+}
+
 /// Guarded inline byte read yielding a JS value: the byte as a Number in
 /// bounds, else `slow_fn(handle, idx) -> double` (`js_uint8array_index_get_value`
 /// / `js_buffer_index_get_value`, which answer `undefined` out of range).
 pub(crate) fn emit_u8_cached_get_value(
     ctx: &mut FnCtx<'_>,
+    object: &Expr,
     obj_box: &str,
     idx_i32: &str,
     slow_fn: &str,
@@ -222,7 +266,7 @@ pub(crate) fn emit_u8_cached_get_value(
     let ptr = emit_u8_byte_ptr(ctx, &access.data, idx_i32);
     let (fast_val, fast_end) = {
         let blk = ctx.block();
-        let byte = blk.load(I8, &ptr);
+        let byte = lane_load(blk, LaneMem::shared(), I8, &ptr);
         let val = blk.uitofp(I8, &byte, DOUBLE);
         let end = blk.label.clone();
         blk.br(&merge_label);
@@ -242,13 +286,14 @@ pub(crate) fn emit_u8_cached_get_value(
         None,
     );
     ctx.current_block = fallback_idx;
-    let (slow_val, slow_end) = {
-        let blk = ctx.block();
-        let val = blk.call(DOUBLE, slow_fn, &[(I64, &raw), (I32, idx_i32)]);
-        let end = blk.label.clone();
-        blk.br(&merge_label);
-        (val, end)
+    let slow_val = if super::ta_element_read::byte_receiver_is_proven(ctx, object) {
+        ctx.block()
+            .call(DOUBLE, slow_fn, &[(I64, &raw), (I32, idx_i32)])
+    } else {
+        emit_boxed_element_read_miss(ctx, obj_box, idx_i32)
     };
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
     ctx.block().phi(
@@ -263,13 +308,17 @@ pub(crate) fn emit_u8_cached_get_value(
 
 /// Access uses the common cell header and current owner storage. Any derived
 /// data address is consumed without collection, or retained with its owner.
+///
+/// Returns the assignment's value. `slow` can run program code (a setter, a
+/// `valueOf`) and collect, which moves a heap value: it returns the value its
+/// runtime store kept, never the register it passed in.
 pub(crate) fn emit_u8_cached_dyn_set(
     ctx: &mut FnCtx<'_>,
     obj_box: &str,
     idx_d: &str,
     val_double: &str,
-    slow: impl FnOnce(&mut FnCtx<'_>),
-) {
+    slow: impl FnOnce(&mut FnCtx<'_>) -> String,
+) -> String {
     let chk_idx = ctx.new_block("u8d.set.chk");
     let store_idx = ctx.new_block("u8d.set.store");
     let slow_idx = ctx.new_cold_block("u8d.set.slow");
@@ -285,6 +334,7 @@ pub(crate) fn emit_u8_cached_dyn_set(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         &slow_label,
     );
     let hit = "true";
@@ -326,27 +376,47 @@ pub(crate) fn emit_u8_cached_dyn_set(
     {
         let blk = ctx.block();
         let byte = blk.trunc(I32, &val_i32, I8);
-        blk.store(I8, &byte, &ptr);
-        blk.br(&merge_label);
+        lane_store(blk, LaneMem::shared(), I8, &byte, &ptr);
     }
+    let store_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;
-    slow(ctx);
+    let kept = slow(ctx);
+    let slow_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
+    ctx.block()
+        .phi(DOUBLE, &[(val_double, &store_end), (&kept, &slow_end)])
+}
+
+/// What the miss arm of [`emit_u8_cached_set_i32`] runs.
+pub(crate) enum ByteSetMiss<'a> {
+    /// `helper(handle, idx, value)` (`js_uint8array_set` / `js_buffer_set`):
+    /// only for a receiver proven a byte view
+    /// (`ta_element_read::byte_receiver_is_proven`), whose handle is its value.
+    Helper(&'a str),
+    /// The complete dynamic `[[Set]]` with the boxed receiver and the key and
+    /// value as Numbers: a byte declaration alone does not prove the receiver
+    /// (`null`, `undefined`, another object), so the miss keeps its tag and a
+    /// nullish base throws.
+    Dynamic {
+        idx_d: &'a str,
+        val_d: &'a str,
+        strict: bool,
+    },
 }
 
 /// Guarded inline byte WRITE in the runtime helper's i32 ABI: `val_i32` is
 /// already ToInt32'd by the caller, and the store keeps its low byte exactly
-/// as `js_buffer_set` does (`value & 0xFF`). Misses call
-/// `slow_fn(handle, idx, value)` (`js_uint8array_set` / `js_buffer_set`).
+/// as `js_buffer_set` does (`value & 0xFF`). Misses run `miss`.
 pub(crate) fn emit_u8_cached_set_i32(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     obj_box: &str,
     idx_i32: &str,
     val_i32: &str,
-    slow_fn: &str,
+    miss: ByteSetMiss<'_>,
 ) {
     let chk_idx = ctx.new_block("u8c.set.chk");
     let store_idx = ctx.new_block("u8c.set.store");
@@ -356,7 +426,6 @@ pub(crate) fn emit_u8_cached_set_i32(
     let store_label = ctx.block_label(store_idx);
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
-    let raw = super::unbox_to_i64(ctx.block(), obj_box);
     let access = super::byte_cell::resolve_indexed_write(
         ctx,
         object,
@@ -365,6 +434,7 @@ pub(crate) fn emit_u8_cached_set_i32(
             crate::runtime_abi::GC_TYPE_BUFFER,
             crate::runtime_abi::GC_TYPE_BUFFER_UINT8ARRAY,
         ],
+        Owners::MaybeShared,
         &slow_label,
     );
     let hit = "true";
@@ -379,16 +449,29 @@ pub(crate) fn emit_u8_cached_set_i32(
     {
         let blk = ctx.block();
         let byte = blk.trunc(I32, val_i32, I8);
-        blk.store(I8, &byte, &ptr);
+        lane_store(blk, LaneMem::shared(), I8, &byte, &ptr);
         blk.br(&merge_label);
     }
 
     ctx.current_block = slow_idx;
-    {
-        let blk = ctx.block();
-        blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
-        ctx.block().br(&merge_label);
+    match miss {
+        ByteSetMiss::Helper(slow_fn) => {
+            let blk = ctx.block();
+            let raw = super::unbox_to_i64(blk, obj_box);
+            blk.call_void(slow_fn, &[(I64, &raw), (I32, idx_i32), (I32, val_i32)]);
+        }
+        ByteSetMiss::Dynamic {
+            idx_d,
+            val_d,
+            strict,
+        } => {
+            // The value is a Number: nothing to re-read.
+            super::index_set_typed_array::emit_dyn_index_set_full(
+                ctx, obj_box, idx_d, val_d, strict,
+            );
+        }
     }
+    ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
 }
 
@@ -427,7 +510,7 @@ fn emit_u8_view_get_value(
     let offset = ctx.block().zext(I32, idx, I64);
     let addr = ctx.block().add(I64, &data, &offset);
     let ptr = ctx.block().inttoptr(I64, &addr);
-    let val = super::ta_element_read::emit_element(ctx.block(), &ptr, 1);
+    let val = super::ta_element_read::emit_element(ctx.block(), LaneMem::shared(), &ptr, 1);
     let load_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = oob_idx;
@@ -448,11 +531,16 @@ fn emit_u8_view_get_value(
 /// resolved for another value. Construction-proven module bindings use the
 /// same proof as locals; only the constructed binding is invariant, not storage.
 /// Captured (boxed) locals keep the per-access header resolution.
+///
+/// `owners` is the site's claim about its element accesses
+/// (`byte_cell::Owners`): `valid_i1` is false over a SharedArrayBuffer unless
+/// the site accepts one.
 pub(crate) fn byte_view_param_for(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     boxed: &str,
     brands: &[u8],
+    owners: Owners,
 ) -> Option<crate::collectors::ByteViewParamAccess> {
     if ctx.is_async_fn {
         return None;
@@ -473,8 +561,7 @@ pub(crate) fn byte_view_param_for(
         super::byte_cell::access_for(ctx, *id, brands)?
     };
     super::byte_cell::revalidate(ctx, &access, boxed);
-    let state = ctx.block().load(crate::types::I8, &access.valid_slot);
-    access.valid_i1 = ctx.block().icmp_eq(crate::types::I8, &state, "1");
+    access.valid_i1 = super::byte_cell::proof_admits(ctx.block(), &access, owners);
     access.data_i64 = ctx.block().load(I64, &access.data_slot);
     Some(access)
 }
@@ -499,6 +586,8 @@ pub(crate) fn loop_param_is_accessed(body: &[perry_hir::Stmt], id: u32) -> bool 
                 | Expr::Uint8ArrayGet { array: object, .. } | Expr::Uint8ArraySet { array: object, .. }
                 | Expr::BufferIndexGet { buffer: object, .. } | Expr::BufferIndexSet { buffer: object, .. }
                 if matches!(object.as_ref(), Expr::LocalGet(receiver) if *receiver == id))
+            || crate::lower_call::atomics_inline::element_receiver(expr)
+                .is_some_and(|receiver| matches!(receiver, Expr::LocalGet(r) if *r == id))
     })
 }
 

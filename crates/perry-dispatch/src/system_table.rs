@@ -131,19 +131,19 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "notificationRegisterRemote",
         runtime: "perry_system_notification_register_remote",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "notificationOnReceive",
         runtime: "perry_system_notification_on_receive",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Native])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "notificationOnBackgroundReceive",
         runtime: "perry_system_notification_on_background_receive",
-        args: &[ArgKind::Closure],
+        args: &[Callback::returning(&[CbArg::Native], CbResult::Promise)],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -155,7 +155,10 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "notificationOnTap",
         runtime: "perry_system_notification_on_tap",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[
+            CbArg::Either(&[CbArg::Str, CbArg::Undef]),
+            CbArg::Either(&[CbArg::Str, CbArg::Undef]),
+        ])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -223,7 +226,7 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "audioRegisterCallback",
         runtime: "perry_system_audio_register_callback",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Native, CbArg::Num])],
         ret: ReturnKind::Void,
     },
     MethodRow {
@@ -278,13 +281,21 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "geolocationGetCurrent",
         runtime: "perry_system_geolocation_get_current",
-        args: &[ArgKind::Closure, ArgKind::Closure],
+        args: &[
+            Callback::with(&[CbArg::Num, CbArg::Num, CbArg::Num, CbArg::Num]),
+            Callback::with(&[CbArg::Str]),
+        ],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "geolocationWatch",
         runtime: "perry_system_geolocation_watch",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[
+            CbArg::Num,
+            CbArg::Num,
+            CbArg::Num,
+            CbArg::Num,
+        ])],
         ret: ReturnKind::F64,
     },
     MethodRow {
@@ -296,14 +307,14 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "geolocationRequestPermission",
         runtime: "perry_system_geolocation_request_permission",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Str])],
         ret: ReturnKind::Void,
     },
     // ---- Photo-library image picker (issue #552) ----
     MethodRow {
         method: "imagePickerPick",
         runtime: "perry_system_image_picker_pick",
-        args: &[ArgKind::F64, ArgKind::F64, ArgKind::Closure],
+        args: &[ArgKind::F64, ArgKind::F64, Callback::with(&[CbArg::Native])],
         ret: ReturnKind::Void,
     },
     // ---- In-app screen capture (issue #918) ----
@@ -317,13 +328,13 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "networkGetStatus",
         runtime: "perry_system_network_get_status",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Bool, CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {
         method: "networkOnChange",
         runtime: "perry_system_network_on_change",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Bool, CbArg::Str])],
         ret: ReturnKind::F64,
     },
     MethodRow {
@@ -336,7 +347,7 @@ pub static PERRY_SYSTEM_TABLE: &[MethodRow] = &[
     MethodRow {
         method: "appOnOpenUrl",
         runtime: "perry_system_app_on_open_url",
-        args: &[ArgKind::Closure],
+        args: &[Callback::with(&[CbArg::Str, CbArg::Str])],
         ret: ReturnKind::Void,
     },
     MethodRow {

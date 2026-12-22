@@ -493,11 +493,16 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             };
             let td = site_tmpl(m, call, "descriptor");
             let writers = std::array::from_fn(|_| node(m, call, "b-load"));
-            own_descriptor(m, o, NO_NODE, writers, td);
+            let rest = node(m, call, "descriptors-rest");
+            own_descriptor(m, rest, NO_NODE, writers, td);
             let t = site_tmpl(m, call, "descriptors");
             let fa = m.field_any(t);
             m.add_tok(fa, td);
-            ret_tok(m, call, t);
+            let map = node(m, call, "descriptors-map");
+            m.add_tok(map, t);
+            let dst = node(m, call, "descriptors");
+            m.cons(o, Cons::OwnDescs { map, rest, dst });
+            m.edge(dst, ret);
         }
         (BuiltinNs::Object, "fromEntries") => {
             let Some(x) = arg(m, call, 0) else {

@@ -17,7 +17,7 @@ impl<'a> Gen<'a> {
                 ..
             } => {
                 let t = self.expr(fx, target);
-                let k = self.expr_zs(fx, key);
+                let k = self.key_expr(fx, key, true);
                 self.to_property_key(k);
                 if let (
                     Expr::Array(v, _),

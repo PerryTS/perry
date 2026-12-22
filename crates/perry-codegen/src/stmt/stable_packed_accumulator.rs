@@ -479,8 +479,8 @@ pub(super) fn collect_numeric_accumulators_over(
             // A declaration in the body writes the local too (a `var`
             // declarator stores into the binding the loop carries); such a
             // local is no accumulator.
-            !declared.contains_key(id) &&
-            !array_ids.contains(id)
+            !declared.contains_key(id)
+                && !array_ids.contains(id)
                 && *id != counter_id
                 && ctx.locals.contains_key(id)
                 && !ctx.boxed_vars.contains(id)

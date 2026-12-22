@@ -7,7 +7,7 @@
 //! later evaluations each create a fresh class object, as node does.
 //!
 //! The first evaluation is a fact of the template: one module-private word per
-//! template, `@perry_class_first_eval.<template>`, defined once per module
+//! template, `@perry_class_first_eval.<prefix>__<template>`, defined once per module
 //! ([`emit_flag_globals`]), holds the NaN-boxed shared class once the first
 //! evaluation handed it out and 0 before. An evaluation loads it, compares it
 //! with 0 and branches; a guarded static form (`ClassIsFirstEvaluation`)
@@ -24,15 +24,18 @@ use crate::types::{DOUBLE, I32, I64};
 
 use super::{lower_expr, nanbox_pointer_inline, FnCtx};
 
-/// The flag global of `template` (an LLVM global name, with its `@`).
-pub(crate) fn flag_global_name(template: &str) -> String {
-    crate::symbol_names::class_first_evaluation(template)
+/// The flag global of `template` (an LLVM global name, with its `@`). The
+/// module prefix keeps it unique once codegen units promote it to a linker
+/// symbol (#17299).
+fn flag_global_name(ctx: &FnCtx<'_>, template: &str) -> String {
+    crate::symbol_names::class_first_evaluation(ctx.strings.module_prefix(), template)
 }
 
 /// Define the flag of every template in `templates` (once each). The flag is
 /// per agent when the program starts workers, as a class value is.
 pub(crate) fn emit_flag_globals<'a>(
     llmod: &mut crate::module::LlModule,
+    module_prefix: &str,
     templates: impl IntoIterator<Item = &'a String>,
 ) {
     let tls = if llmod.program_has_worker {
@@ -43,7 +46,7 @@ pub(crate) fn emit_flag_globals<'a>(
     for template in templates {
         llmod.add_raw_global(format!(
             "{} = private {tls}global i64 0, align 8",
-            flag_global_name(template)
+            crate::symbol_names::class_first_evaluation(module_prefix, template)
         ));
     }
 }
@@ -61,7 +64,7 @@ pub(crate) fn lower(
     let Some(&cid) = ctx.class_ids.get(template) else {
         return super::static_field_meta::lower_class_evaluation_object(ctx, evaluation);
     };
-    let flag = flag_global_name(template);
+    let flag = flag_global_name(ctx, template);
     let seen = ctx.block().load(I64, &flag);
     let mut first = ctx.block().icmp_eq(I64, &seen, "0");
     // A runtime heritage (`extends <expr>`) is the template's own: the first
@@ -99,7 +102,8 @@ pub(crate) fn lower(
             .and_then(|c| c.extends_name.clone());
         if let Some(parent_template) = parent_template {
             let parent_value = lower_expr(ctx, parent)?;
-            let parent_first = ctx.block().load(I64, &flag_global_name(&parent_template));
+            let parent_flag = flag_global_name(ctx, &parent_template);
+            let parent_first = ctx.block().load(I64, &parent_flag);
             let parent_bits = ctx.block().bitcast_double_to_i64(&parent_value);
             let parent_is_first = ctx.block().icmp_eq(I64, &parent_bits, &parent_first);
             first = ctx.block().and(crate::types::I1, &first, &parent_is_first);
@@ -226,7 +230,7 @@ pub(crate) fn is_first_i1(ctx: &mut FnCtx<'_>, value: &Expr, template: &str) -> 
     let v = lower_expr(ctx, value);
     ctx.block().call_void("js_tdz_suppress_end", &[]);
     let v = v?;
-    let flag = flag_global_name(template);
+    let flag = flag_global_name(ctx, template);
     let blk = ctx.block();
     let first = blk.load(I64, &flag);
     let bits = blk.bitcast_double_to_i64(&v);

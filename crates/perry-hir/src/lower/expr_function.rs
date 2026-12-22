@@ -1293,6 +1293,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             } else {
                 let mut func_decls = Vec::new();
                 let mut exec_stmts = Vec::new();
+                let items = block.stmts.iter().map(super::dead_zone::Item::Stmt);
+                let zone = super::dead_zone::enter(ctx, items);
                 for stmt in &block.stmts {
                     let lowered = crate::lower_decl::lower_body_stmt(ctx, stmt)?;
                     match stmt {
@@ -1300,6 +1302,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
                         _ => exec_stmts.extend(lowered),
                     }
                 }
+                super::dead_zone::leave(ctx, zone, &mut exec_stmts);
                 let mut combined: Vec<Stmt> = Vec::with_capacity(
                     nested_var_prologue.len() + func_decls.len() + exec_stmts.len(),
                 );
@@ -1951,3 +1954,6 @@ pub(crate) mod closure_type_params_tests;
 #[cfg(test)]
 #[path = "state_param_tests.rs"]
 mod state_param_tests;
+#[cfg(test)]
+#[path = "ui_const_enum_tests.rs"]
+mod ui_const_enum_tests;

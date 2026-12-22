@@ -34,7 +34,13 @@ fn every_declared_runtime_entry_is_classified() {
         assert!(runtime_reach(name).is_some(), "{name} is not classified");
     }
     for (name, _) in RUNTIME_ENTRIES {
-        assert!(declared.contains(*name), "{name} is not declared by perry-ffi");
+        assert!(
+            declared.contains(*name),
+            "{name} is not declared by perry-ffi"
+        );
     }
-    assert!(RUNTIME_ENTRIES.windows(2).all(|w| w[0].0 < w[1].0), "sorted");
+    assert!(
+        RUNTIME_ENTRIES.windows(2).all(|w| w[0].0 < w[1].0),
+        "sorted"
+    );
 }

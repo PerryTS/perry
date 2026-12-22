@@ -205,7 +205,10 @@ impl Model {
                             p.contains_tok(t) || p.contains_tok(TOP)
                         }
                 });
-                if hit && !self.nodes[src as usize].succ.contains(&gate) {
+                if hit
+                    && !self.forin_meet_sabotage
+                    && !self.nodes[src as usize].succ.contains(&gate)
+                {
                     if std::env::var_os("PERRY_FACTS_FORIN_PATH_COUNT").is_some() {
                         eprintln!("forin-path-open: gate {gate} at node {n}");
                     }

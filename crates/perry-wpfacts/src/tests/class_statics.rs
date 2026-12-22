@@ -69,6 +69,38 @@ fn a_static_method_stored_after_its_definition_is_not_constant() {
     assert!(proven(&pf, "x"), "{}", pf.dump_text());
 }
 
+/// A top-level store right after the class, before any code can read it
+/// (`gen::settled`), replaces the declared method all the same: a static call
+/// must not enter the declaration's body.
+#[test]
+fn a_static_method_replaced_before_any_read_is_not_constant() {
+    let pf = facts(
+        "class Pk { static of(n: number) { return n; } }\n\
+         (Pk as any).of = (n: number) => n + 1;\n\
+         console.log(Pk.of(1));",
+    );
+    assert!(
+        !tmpl(&pf, "Pk").statics.iter().any(|k| k == "of"),
+        "{}",
+        pf.dump_text()
+    );
+}
+
+/// 15.7.14: the class body defines its static methods before it runs its
+/// static fields, so a field of the same key replaces the method.
+#[test]
+fn a_static_method_under_a_static_field_of_its_key_is_not_constant() {
+    let pf = facts(
+        "class Pk { static of(n: number) { return n; } static of: any = (n: number) => n + 1; static x = 1; }\n\
+         console.log((Pk as any).of(1), Pk.x);",
+    );
+    assert!(
+        !tmpl(&pf, "Pk").statics.iter().any(|k| k == "of"),
+        "{}",
+        pf.dump_text()
+    );
+}
+
 #[test]
 fn a_class_reaching_unknown_code_or_deleted_from_has_no_constant_statics() {
     for extra in ["external(Pk);", "delete (Pk as any).x;"] {

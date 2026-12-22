@@ -122,6 +122,43 @@ unsafe fn heap_ptr_and_type_from_value_bits(bits: u64) -> Option<(usize, u8)> {
     Some((raw, header.as_ref().obj_type))
 }
 
+/// The boxed form of a view at `addr` whose word may be a raw pointer.
+fn boxed_view(addr: usize, bits: u64) -> f64 {
+    if bits >> 48 == 0x7FFD {
+        f64::from_bits(bits)
+    } else {
+        crate::value::js_nanbox_pointer(addr as i64)
+    }
+}
+
+/// `[[Get]]` of a symbol the view at `addr` does not own, continued on its
+/// [[Prototype]] with the original receiver; `undefined` when that is null.
+///
+/// # Safety
+/// `addr` is a live view cell; the handles root the read's operands.
+unsafe fn view_prototype_symbol(
+    addr: usize,
+    obj_h: &crate::gc::RuntimeHandle,
+    sym_h: &crate::gc::RuntimeHandle,
+    receiver_h: &crate::gc::RuntimeHandle,
+) -> f64 {
+    let object = boxed_view(addr, obj_h.get_nanbox_u64());
+    // Materializing the intrinsic prototype can allocate: the handles keep
+    // the operands rooted, and the receiver is re-read after it.
+    let proto = crate::object::js_object_get_prototype_of(object);
+    if crate::value::JSValue::from_bits(proto.to_bits()).is_null() {
+        f64::from_bits(TAG_UNDEFINED)
+    } else {
+        let receiver_bits = receiver_h.get_nanbox_u64();
+        let receiver = if receiver_bits == obj_h.get_nanbox_u64() {
+            boxed_view(addr, receiver_bits)
+        } else {
+            f64::from_bits(receiver_bits)
+        };
+        js_object_get_symbol_property_with_receiver(proto, sym_h.get_nanbox_f64(), receiver)
+    }
+}
+
 /// `view[@@iterator]` for a typed array, `Uint8Array` byte cell or Node
 /// `Buffer` at `addr`: `None` unless the key is `Symbol.iterator`. The view
 /// owns no symbol member, so the read continues on its [[Prototype]] (its
@@ -148,31 +185,9 @@ unsafe fn byte_view_iterator_symbol(
     if sym_key_from_f64(sym_h.get_nanbox_f64()) != sym_key_from_f64(iter_f64) {
         return None;
     }
-    // A raw-pointer receiver reads (and is passed on) as its boxed form.
-    let boxed = |bits: u64| -> f64 {
-        if bits >> 48 == 0x7FFD {
-            f64::from_bits(bits)
-        } else {
-            f64::from_bits(crate::value::js_nanbox_pointer(addr as i64).to_bits())
-        }
-    };
-    let object = boxed(obj_h.get_nanbox_u64());
-    // Materializing the intrinsic prototype can allocate: the handles keep
-    // the operands rooted, and the receiver is re-read after it.
-    let proto = crate::object::js_object_get_prototype_of(object);
-    let value = if crate::value::JSValue::from_bits(proto.to_bits()).is_null() {
-        f64::from_bits(TAG_UNDEFINED)
-    } else {
-        let receiver_bits = receiver_h.get_nanbox_u64();
-        let receiver = if receiver_bits == obj_h.get_nanbox_u64() {
-            boxed(receiver_bits)
-        } else {
-            f64::from_bits(receiver_bits)
-        };
-        js_object_get_symbol_property_with_receiver(proto, sym_h.get_nanbox_f64(), receiver)
-    };
+    let value = view_prototype_symbol(addr, obj_h, sym_h, receiver_h);
     if value.to_bits() == TAG_UNDEFINED && crate::buffer::is_node_buffer(addr) {
-        let this_f64 = boxed(obj_h.get_nanbox_u64());
+        let this_f64 = boxed_view(addr, obj_h.get_nanbox_u64());
         let mname = b"values";
         return Some(crate::object::js_class_method_bind(
             this_f64,
@@ -1003,19 +1018,17 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
     // `(new Int8Array())[Symbol.toStringTag]` → `"Int8Array"` (and Node
     // `Buffer`/`Uint8Array` → `"Uint8Array"`). The accessor lives on the
     // `%TypedArray%.prototype` intrinsic, not the instance, so the OWN-accessor
-    // lookup above missed it; resolve the constructor name directly off the
-    // receiver here (the intrinsic getter does the same via its `this`). Covers
-    // both the raw-pointer typed-array form and Perry's buffer-backed
-    // `Uint8Array`. `safe-stable-stringify` (a pino dep) relies on this.
+    // lookup above missed it: read it on the receiver's prototype chain, where
+    // a relinked view has another tag or none. `safe-stable-stringify` (a pino
+    // dep) relies on this.
     if raw_addr >= 0x1000 {
         let tag_wk = well_known_symbol("toStringTag");
         if !tag_wk.is_null() {
             let tag_f64 =
                 f64::from_bits(crate::value::JSValue::pointer(tag_wk as *const u8).bits());
             if sym_key_from_f64(sym_f64) == sym_key_from_f64(tag_f64) {
-                if let Some(name) = crate::object::typed_array_to_string_tag_name(obj_f64) {
-                    let s = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-                    return f64::from_bits(crate::js_nanbox_string(s as i64).to_bits());
+                if crate::object::typed_array_to_string_tag_name(obj_f64).is_some() {
+                    return view_prototype_symbol(raw_addr, &obj_h, &sym_h, &receiver_h);
                 }
             }
         }

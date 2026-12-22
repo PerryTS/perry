@@ -16,6 +16,11 @@ class Shape {
   scaled(k: number): number {
     return this.area() * k;
   }
+  // Records frames: an Error built here lists this frame, then its caller's.
+  where(): string {
+    const lines = String(new Error("w").stack).split("\n");
+    return lines[1].includes("where") + "/" + lines[2].includes("traced");
+  }
 }
 
 class Circle extends Shape {
@@ -70,3 +75,14 @@ for (let i = 0; i < 2; i++) {
 }
 console.log(again);
 
+// A closed target that records frames keeps them: the stack names `where`
+// and the function that called it.
+function traced(): string {
+  let seen = "";
+  for (let i = 0; i < 2; i++) {
+    const s = shapes[i];
+    seen += s.where() + ";";
+  }
+  return seen;
+}
+console.log(traced());

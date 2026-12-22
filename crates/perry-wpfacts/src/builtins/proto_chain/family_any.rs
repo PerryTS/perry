@@ -206,6 +206,11 @@ pub(in crate::builtins) fn family_summary(m: &mut Model, mut set: Vec<Native>) -
         Some(&i) => i,
         None => {
             let i = m.family_sets.len() as u32;
+            for n in &set {
+                if let Native::Member { identity, .. } = n {
+                    m.family_by_member.entry(*identity).or_default().push(i);
+                }
+            }
             m.family_sets.push(set.clone());
             m.family_set_ids.insert(set, i);
             i

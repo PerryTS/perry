@@ -510,7 +510,7 @@ mod tests {
     #[test]
     fn spec_abi_symbol_reachability() {
         let src_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let allowed: [&str; 11] = [
+        let allowed: [&str; 12] = [
             "codegen/spec_abi.rs",                   // naming + this test
             "codegen/function.rs",                   // entry emission
             "codegen/mod.rs",                        // eligibility/budget loop
@@ -520,6 +520,7 @@ mod tests {
             "codegen/spec_self_recursion_tests.rs",  // structural assertion only
             "codegen/spec_uint8_ta_ptr_tests.rs",    // structural assertion only
             "expr/hit_path_tests.rs",                // structural assertion only
+            "inprocess/inline_frames_tests.rs",      // inline-chain IR fixtures only
             "lower_call/func_ref.rs",                // direct-call dispatch
             "lower_conditional_truthy_tests.rs",     // structural assertion only
         ];

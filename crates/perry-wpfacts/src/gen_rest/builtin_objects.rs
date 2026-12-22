@@ -219,7 +219,17 @@ impl<'a> Gen<'a> {
                         // A Symbol key (`Symbol.x`, `Symbol.for("s")`):
                         // never the String "__proto__" (R-SYM-DEFINE).
                         let sym = k.known_symbol().is_some();
-                        self.define_property(fx, on, key, dn, r, accessor, own, Some((kn, sym)), hidden);
+                        self.define_property(
+                            fx,
+                            on,
+                            key,
+                            dn,
+                            r,
+                            accessor,
+                            own,
+                            Some((kn, sym)),
+                            hidden,
+                        );
                     }
                 }
                 on
@@ -267,11 +277,16 @@ impl<'a> Gen<'a> {
             }
             Expr::ObjectGetOwnPropertyDescriptors(o) => {
                 let on = self.expr(fx, o);
-                let d = self.descriptor_of(mi, on, NO_NODE);
-                let (t, n) = self.bobj(mi, "descriptors");
+                // Rule R-DESCS-KEYED (`Cons::OwnDescs`): the merged
+                // descriptor is of the values whose names are not known.
+                let rest = self.tmp("descriptors-rest");
+                let d = self.descriptor_of(mi, rest, NO_NODE);
+                let (t, map) = self.bobj(mi, "descriptors");
                 let fa = self.m.field_any(t);
                 self.m.edge(d, fa);
-                n
+                let dst = self.tmp("descriptors");
+                self.m.cons(on, Cons::OwnDescs { map, rest, dst });
+                dst
             }
             Expr::ObjectCreate(proto, props) => {
                 let p = self.expr(fx, proto);
@@ -466,7 +481,10 @@ impl<'a> Gen<'a> {
                 // call, owning `source` (the primitive's source text) when the
                 // value is a primitive, no own key otherwise.
                 let ctx = self.tmp("reviver-context");
-                for (what, source) in [("JsonReviverContext", false), ("JsonReviverSourceContext", true)] {
+                for (what, source) in [
+                    ("JsonReviverContext", false),
+                    ("JsonReviverSourceContext", true),
+                ] {
                     let t = crate::builtins::anon_tmpl(&mut self.m, what);
                     if source {
                         let a = self.m.atom("source");
@@ -635,7 +653,7 @@ impl<'a> Gen<'a> {
                 }
                 let owner = self.begin_indexed_owner(mi, t, e);
                 let mut first = born.is_none();
-                for k in ks {
+                for (i, k) in ks.into_iter().enumerate() {
                     let v = self.expr(fx, k);
                     if std::mem::take(&mut first) {
                         self.m.cons(
@@ -647,7 +665,9 @@ impl<'a> Gen<'a> {
                             },
                         );
                     }
-                    if owner {
+                    // The birth input is `size`, the first operand
+                    // (`fill` and `encoding` only fill the bytes).
+                    if owner && i == 0 {
                         if let TokKind::Obj(tm, _) = self.m.toks[t as usize] {
                             self.m.ta_birth_input.insert(tm, v);
                         }
@@ -728,8 +748,11 @@ impl<'a> Gen<'a> {
                 );
                 let o = self.expr(fx, options);
                 let rb = self.m.reason("B3 transfer list");
-                let tl = self.load(o, Key::any());
-                let items = self.load(tl, Key::any());
+                // Web IDL sequence<object> consumes the transfer iterator,
+                // including a replacement on an Array.
+                let transfer = self.m.atom("transfer");
+                let tl = self.load(o, Key::Named(transfer));
+                let items = self.iterate(tl);
                 self.m.cons(
                     items,
                     Cons::Hard {
@@ -1154,7 +1177,7 @@ impl<'a> Gen<'a> {
                 let _ = self.prim_kids(fx, e, prim::ALL, "Error message", Protocol::ToPrimitive);
                 self.error_obj(mi, None)
             }
-            Expr::ErrorNewWithCause { message, cause } => {
+            Expr::ErrorNewWithCause { message, cause, .. } => {
                 let _ = self.prim_op(
                     fx,
                     &[message],
@@ -1194,6 +1217,7 @@ impl<'a> Gen<'a> {
                 errors,
                 message,
                 options,
+                ..
             } => {
                 let es = self.expr(fx, errors);
                 let it = self.iterate(es);

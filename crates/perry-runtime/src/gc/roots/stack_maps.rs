@@ -1856,6 +1856,7 @@ use decode::parse_gc_map;
 // file for the same reason, and re-exported by name for the same reason.
 #[path = "stack_maps_sections.rs"]
 mod sections;
+pub(crate) use sections::loaded_inline_chain_sections as inline_chain_sections;
 use sections::loaded_stack_map_sections;
 
 // `verify` mode, and the report it prints when the two walkers disagree. Its

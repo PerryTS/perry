@@ -291,6 +291,7 @@ fn dynamic_new_registers_the_property_read_as_a_binding() {
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),
+        0,
     );
     let &[(_, _, callee)] = g.new_callees_at.as_slice() else {
         panic!("expected one dynamic constructor site");

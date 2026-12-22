@@ -430,33 +430,42 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::DateToLocaleString(a0) => Expr::DateToLocaleString(Shallow::shallow(a0, n)),
         Expr::DateGetTimezoneOffset(a0) => Expr::DateGetTimezoneOffset(Shallow::shallow(a0, n)),
         Expr::DateToJSON(a0) => Expr::DateToJSON(Shallow::shallow(a0, n)),
-        Expr::ErrorNew(a0) => Expr::ErrorNew(Shallow::shallow(a0, n)),
+        Expr::ErrorNew(a0, off) => Expr::ErrorNew(Shallow::shallow(a0, n), *off),
         Expr::ErrorMessage(a0) => Expr::ErrorMessage(Shallow::shallow(a0, n)),
-        Expr::ErrorNewWithCause { message, cause } => Expr::ErrorNewWithCause {
+        Expr::ErrorNewWithCause {
+            message,
+            cause,
+            byte_offset,
+        } => Expr::ErrorNewWithCause {
             message: Shallow::shallow(message, n),
             cause: Shallow::shallow(cause, n),
+            byte_offset: *byte_offset,
         },
         Expr::ErrorNewWithOptions {
             kind,
             message,
             options,
+            byte_offset,
         } => Expr::ErrorNewWithOptions {
             kind: kind.clone(),
             message: Shallow::shallow(message, n),
             options: Shallow::shallow(options, n),
+            byte_offset: *byte_offset,
         },
-        Expr::TypeErrorNew(a0) => Expr::TypeErrorNew(Shallow::shallow(a0, n)),
-        Expr::RangeErrorNew(a0) => Expr::RangeErrorNew(Shallow::shallow(a0, n)),
-        Expr::ReferenceErrorNew(a0) => Expr::ReferenceErrorNew(Shallow::shallow(a0, n)),
-        Expr::SyntaxErrorNew(a0) => Expr::SyntaxErrorNew(Shallow::shallow(a0, n)),
+        Expr::TypeErrorNew(a0, off) => Expr::TypeErrorNew(Shallow::shallow(a0, n), *off),
+        Expr::RangeErrorNew(a0, off) => Expr::RangeErrorNew(Shallow::shallow(a0, n), *off),
+        Expr::ReferenceErrorNew(a0, off) => Expr::ReferenceErrorNew(Shallow::shallow(a0, n), *off),
+        Expr::SyntaxErrorNew(a0, off) => Expr::SyntaxErrorNew(Shallow::shallow(a0, n), *off),
         Expr::AggregateErrorNew {
             errors,
             message,
             options,
+            byte_offset,
         } => Expr::AggregateErrorNew {
             errors: Shallow::shallow(errors, n),
             message: Shallow::shallow(message, n),
             options: Shallow::shallow(options, n),
+            byte_offset: *byte_offset,
         },
         Expr::UrlNew { url, base } => Expr::UrlNew {
             url: Shallow::shallow(url, n),

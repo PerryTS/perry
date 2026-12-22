@@ -215,7 +215,10 @@ impl Model {
             return;
         }
         let mut uses = Vec::new();
-        for holder in self.native_holders(t) {
+        // Negative control `isetread`: the members' reads made before the
+        // summary was minted do not join it either.
+        let skip = self.iset_read_sabotage && !builtins::summary_natives(self, t).is_empty();
+        for holder in self.native_holders(t).into_iter().filter(|_| !skip) {
             if let Some(registered) = self.visits.get(&holder) {
                 for &(origin, key, act) in registered {
                     self.charge_work(1);
@@ -287,9 +290,31 @@ impl Model {
                 candidates.push(h);
             }
         }
-        // Rule R-FAM: the family summaries (≤ families × shapes) and, for a
-        // summary, the members it denotes that exist as values.
-        candidates.extend_from_slice(self.tok_index.family_values());
+        // Rule R-FAM: the family summaries `native_may_be` can admit (those
+        // listing `t`, or for a summary those sharing a member with it,
+        // through `family_by_member`) and, for a summary, the members it
+        // denotes that exist as values. (Negative control `isetread`: a
+        // member's read skips the summaries.)
+        if !self.iset_read_sabotage || !builtins::summary_natives(self, t).is_empty() {
+            let own;
+            let natives: &[Native] = match self.toks[t as usize] {
+                TokKind::BuiltinFn(n @ Native::Member { .. }) => {
+                    own = [n];
+                    &own
+                }
+                _ => builtins::summary_natives(self, t),
+            };
+            for n in natives {
+                let Native::Member { identity, .. } = n else {
+                    continue;
+                };
+                for &i in self.family_by_member.get(identity).into_iter().flatten() {
+                    if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(Native::Family(i))) {
+                        candidates.push(h);
+                    }
+                }
+            }
+        }
         for n in builtins::summary_natives(self, t) {
             if let Some(&h) = self.tok_index.get(&TokKind::BuiltinFn(*n)) {
                 candidates.push(h);

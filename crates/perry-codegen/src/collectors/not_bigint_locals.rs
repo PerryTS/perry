@@ -36,8 +36,9 @@ pub fn collect_not_bigint_locals(
     stmts: &[Stmt],
     params: &[Param],
     binding_types: &HashMap<u32, HirType>,
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
-    NotBigIntFacts::collect(stmts, params, binding_types).locals
+    NotBigIntFacts::collect(stmts, params, binding_types, written_elsewhere).locals
 }
 
 /// The non-BigInt proof in a form the `FnCtx`-free collectors can query
@@ -62,6 +63,7 @@ impl NotBigIntFacts {
         stmts: &[Stmt],
         params: &[Param],
         binding_types: &HashMap<u32, HirType>,
+        written_elsewhere: &HashSet<u32>,
     ) -> Self {
         // Declared-type map (params + let bindings). Used to judge a `LocalGet`
         // leaf whose id is not one of the analyzed (written) candidates.
@@ -73,7 +75,7 @@ impl NotBigIntFacts {
         // read (which is never a BigInt) rather than a property read (which
         // can be).
         let numeric_locals = super::collect_numeric_typed_locals(stmts, params, binding_types);
-        let locals = not_bigint_fixpoint(stmts, &types, &numeric_locals);
+        let locals = not_bigint_fixpoint(stmts, &types, &numeric_locals, written_elsewhere);
         Self {
             types,
             numeric_locals,
@@ -124,6 +126,7 @@ fn not_bigint_fixpoint(
     stmts: &[Stmt],
     types: &HashMap<u32, HirType>,
     numeric_locals: &HashSet<u32>,
+    written_elsewhere: &HashSet<u32>,
 ) -> HashSet<u32> {
     // Every write (Let init + `LocalSet` rhs) per candidate local. Descends
     // into closure bodies so a `LocalSet` to an ENCLOSING local inside a
@@ -139,7 +142,9 @@ fn not_bigint_fixpoint(
     // candidate itself (`l = l ^ x`) short-circuits on the non-self operand, so
     // accumulators converge; a genuine BigInt write drops the local (and the
     // taint then propagates to anything defined from it).
+    // A binding another body writes is not judged by this body's writes.
     let mut not_bigint = candidates;
+    not_bigint.retain(|id| !written_elsewhere.contains(id));
     loop {
         let mut remove: Vec<u32> = Vec::new();
         for &id in &not_bigint {
@@ -288,6 +293,34 @@ fn index_receiver_is_numeric(object: &Expr, types: &HashMap<u32, HirType>) -> bo
         }
         _ => false,
     }
+}
+
+/// The initializer of each binding that holds it at every read `stmts` makes:
+/// `stmts` declares the binding, shows one write to it, and nothing outside
+/// `stmts` writes it. THE question "what is `b`'s initializer" for an analysis
+/// of one body; a binding judged by its initializer anywhere else keeps the
+/// type of a value it no longer holds.
+///
+/// - Without a declaration here the one visible write is an assignment. A read
+///   before it, or after a call of another writer, sees another value (a
+///   captured variable, a module variable in a function).
+/// - `written_elsewhere` names the module variables a function or class body
+///   writes (`ModuleDispatchFacts::globals_written_by_functions`).
+///
+/// `writes` and `declared` are the two results of [`collect_writes`].
+pub(super) fn sole_initializers<'w, 'a: 'w>(
+    writes: &'w HashMap<u32, Vec<Option<&'a Expr>>>,
+    declared: &'w HashSet<u32>,
+    written_elsewhere: &'w HashSet<u32>,
+) -> impl Iterator<Item = (u32, &'a Expr)> + 'w {
+    writes
+        .iter()
+        .filter_map(move |(id, writes)| match writes[..] {
+            [Some(init)] if declared.contains(id) && !written_elsewhere.contains(id) => {
+                Some((*id, init))
+            }
+            _ => None,
+        })
 }
 
 /// Record every write (Let init + `LocalSet` rhs) per local, gather the set of
@@ -446,7 +479,7 @@ mod tests {
     }
 
     fn run(stmts: &[Stmt]) -> HashSet<u32> {
-        collect_not_bigint_locals(stmts, &[], &HashMap::new())
+        collect_not_bigint_locals(stmts, &[], &HashMap::new(), &HashSet::new())
     }
 
     #[test]
@@ -511,5 +544,35 @@ mod tests {
             !got.contains(&1) && !got.contains(&2),
             "bigint taint did not propagate through copy: {got:?}"
         );
+    }
+
+    #[test]
+    fn an_initializer_counts_only_where_every_write_shows() {
+        let five = || Some(Expr::Integer(5));
+        let sole = |stmts: &[Stmt], elsewhere: &[u32]| -> Vec<u32> {
+            let (mut writes, mut declared) = (HashMap::new(), HashSet::new());
+            collect_writes(stmts, &mut writes, &mut declared);
+            let elsewhere = elsewhere.iter().copied().collect();
+            let mut ids: Vec<u32> = sole_initializers(&writes, &declared, &elsewhere)
+                .map(|(id, _)| id)
+                .collect();
+            ids.sort_unstable();
+            ids
+        };
+        // let a = 5; const b = a;
+        let copy = [let_stmt(1, five()), let_stmt(2, Some(Expr::LocalGet(1)))];
+        assert_eq!(sole(&copy, &[]), [1, 2]);
+        // A function writes `a`.
+        assert_eq!(sole(&copy, &[1]), [2]);
+        // const b = a; a = 5;  with `a` declared outside this body.
+        let captured = [
+            let_stmt(2, Some(Expr::LocalGet(1))),
+            set(1, Expr::Integer(5)),
+        ];
+        assert_eq!(sole(&captured, &[]), [2]);
+        // let a = 5; a = 5;  and  let a;
+        let twice = [let_stmt(1, five()), set(1, Expr::Integer(5))];
+        assert!(sole(&twice, &[]).is_empty());
+        assert!(sole(&[let_stmt(1, None)], &[]).is_empty());
     }
 }

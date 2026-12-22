@@ -957,7 +957,6 @@ enum	%Global%	clearTimeout
 enum	%Global%	crypto
 enum	%Global%	fetch
 enum	%Global%	global
-enum	%Global%	localStorage
 enum	%Global%	navigator
 enum	%Global%	performance
 enum	%Global%	queueMicrotask
@@ -1188,6 +1187,7 @@ native	%AsyncGeneratorFunctionPrototype%	constructor	%AsyncGeneratorFunctionProt
 native	%AsyncGeneratorPrototype%	next	%AsyncGeneratorPrototype%.next
 native	%AsyncGeneratorPrototype%	return	%AsyncGeneratorPrototype%.return
 native	%AsyncGeneratorPrototype%	throw	%AsyncGeneratorPrototype%.throw
+native	%AsyncIteratorPrototype%	@@asyncDispose	%AsyncIteratorPrototype%["@@asyncDispose"]
 native	%AsyncIteratorPrototype%	@@asyncIterator	%AsyncIteratorPrototype%["@@asyncIterator"]
 native	%BufferSpeciesConstructor%	@@hasInstance	Function.prototype["@@hasInstance"]
 native	%BufferSpeciesConstructor%	__defineGetter__	Object.prototype.__defineGetter__
@@ -1710,6 +1710,7 @@ native	Blob.prototype	constructor	Blob
 native	Blob.prototype	slice	Blob.prototype.slice
 native	Blob.prototype	stream	Blob.prototype.stream
 native	Blob.prototype	text	Blob.prototype.text
+native	Blob.prototype	textStream	Blob.prototype.textStream
 native	Boolean	@@hasInstance	Function.prototype["@@hasInstance"]
 native	Boolean	__defineGetter__	Object.prototype.__defineGetter__
 native	Boolean	__defineSetter__	Object.prototype.__defineSetter__
@@ -2221,12 +2222,7 @@ native	File	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	File	toLocaleString	Object.prototype.toLocaleString
 native	File	toString	Function.prototype.toString
 native	File	valueOf	Object.prototype.valueOf
-native	File.prototype	arrayBuffer	File.prototype.arrayBuffer
-native	File.prototype	bytes	File.prototype.bytes
 native	File.prototype	constructor	File
-native	File.prototype	slice	File.prototype.slice
-native	File.prototype	stream	File.prototype.stream
-native	File.prototype	text	File.prototype.text
 native	FinalizationRegistry	@@hasInstance	Function.prototype["@@hasInstance"]
 native	FinalizationRegistry	__defineGetter__	Object.prototype.__defineGetter__
 native	FinalizationRegistry	__defineSetter__	Object.prototype.__defineSetter__
@@ -2551,6 +2547,8 @@ native	Map.prototype	delete	Map.prototype.delete
 native	Map.prototype	entries	Map.prototype.entries
 native	Map.prototype	forEach	Map.prototype.forEach
 native	Map.prototype	get	Map.prototype.get
+native	Map.prototype	getOrInsert	Map.prototype.getOrInsert
+native	Map.prototype	getOrInsertComputed	Map.prototype.getOrInsertComputed
 native	Map.prototype	has	Map.prototype.has
 native	Map.prototype	keys	Map.prototype.keys
 native	Map.prototype	set	Map.prototype.set
@@ -3871,6 +3869,8 @@ native	WeakMap	valueOf	Object.prototype.valueOf
 native	WeakMap.prototype	constructor	WeakMap
 native	WeakMap.prototype	delete	WeakMap.prototype.delete
 native	WeakMap.prototype	get	WeakMap.prototype.get
+native	WeakMap.prototype	getOrInsert	WeakMap.prototype.getOrInsert
+native	WeakMap.prototype	getOrInsertComputed	WeakMap.prototype.getOrInsertComputed
 native	WeakMap.prototype	has	WeakMap.prototype.has
 native	WeakMap.prototype	set	WeakMap.prototype.set
 native	WeakRef	@@hasInstance	Function.prototype["@@hasInstance"]
@@ -4543,10 +4543,14 @@ native	node:crypto.Certificate.prototype	exportPublicKey	node:crypto.Certificate
 native	node:crypto.Certificate.prototype	verifySpkac	node:crypto.Certificate.verifySpkac
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
+native	node:crypto.Hash.prototype	_flush	node:crypto.Hash.prototype._flush
+native	node:crypto.Hash.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
 native	node:crypto.Hash.prototype	copy	node:crypto.Hash.prototype.copy
 native	node:crypto.Hash.prototype	digest	node:crypto.Hash.prototype.digest
 native	node:crypto.Hash.prototype	update	node:crypto.Hash.prototype.update
+native	node:crypto.Hmac.prototype	_flush	node:crypto.Hmac.prototype._flush
+native	node:crypto.Hmac.prototype	_transform	node:crypto.Hash.prototype._transform
 native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constructor
 native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
 native	node:crypto.Hmac.prototype	update	node:crypto.Hmac.prototype.update
@@ -5599,7 +5603,12 @@ native	node:https	createServer	node:https.createServer
 native	node:https	get	node:https.get
 native	node:https	request	node:https.request
 native	node:https.Agent.prototype	constructor	node:https.Agent
+native	node:https.Server.prototype	@@asyncDispose	node:https.Server.prototype["@@asyncDispose"]
+native	node:https.Server.prototype	close	node:https.Server.prototype.close
+native	node:https.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
+native	node:https.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
 native	node:https.Server.prototype	constructor	node:https.Server
+native	node:https.Server.prototype	setTimeout	node:http.Server.prototype.setTimeout
 native	node:https.default	Agent	node:https.Agent
 native	node:https.default	Server	node:https.Server
 native	node:https.default	__defineGetter__	Object.prototype.__defineGetter__
@@ -5941,6 +5950,9 @@ native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
 native	node:net.Server.prototype	@@asyncDispose	node:net.Server.prototype["@@asyncDispose"]
+native	node:net.Server.prototype	_emitCloseIfDrained	node:net.Server.prototype._emitCloseIfDrained
+native	node:net.Server.prototype	_listen2	node:net.Server.prototype._listen2
+native	node:net.Server.prototype	_setupWorker	node:net.Server.prototype._setupWorker
 native	node:net.Server.prototype	address	node:net.Server.prototype.address
 native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server
@@ -5948,7 +5960,24 @@ native	node:net.Server.prototype	getConnections	node:net.Server.prototype.getCon
 native	node:net.Server.prototype	listen	node:net.Server.prototype.listen
 native	node:net.Server.prototype	ref	node:net.Server.prototype.ref
 native	node:net.Server.prototype	unref	node:net.Server.prototype.unref
+native	node:net.Socket.prototype	addListener	node:net.Socket.prototype.on
+native	node:net.Socket.prototype	connect	node:net.Socket.prototype.connect
 native	node:net.Socket.prototype	constructor	node:net.Socket
+native	node:net.Socket.prototype	destroy	node:net.Socket.prototype.destroy
+native	node:net.Socket.prototype	end	node:net.Socket.prototype.end
+native	node:net.Socket.prototype	on	node:net.Socket.prototype.on
+native	node:net.Socket.prototype	once	node:net.Socket.prototype.once
+native	node:net.Socket.prototype	pause	node:net.Socket.prototype.pause
+native	node:net.Socket.prototype	pipe	node:net.Socket.prototype.pipe
+native	node:net.Socket.prototype	prependListener	node:net.Socket.prototype.prependListener
+native	node:net.Socket.prototype	prependOnceListener	node:net.Socket.prototype.prependOnceListener
+native	node:net.Socket.prototype	read	node:net.Socket.prototype.read
+native	node:net.Socket.prototype	resetAndDestroy	node:net.Socket.prototype.resetAndDestroy
+native	node:net.Socket.prototype	resume	node:net.Socket.prototype.resume
+native	node:net.Socket.prototype	setTimeout	node:net.Socket.prototype.setTimeout
+native	node:net.Socket.prototype	uncork	node:net.Socket.prototype.uncork
+native	node:net.Socket.prototype	unpipe	node:net.Socket.prototype.unpipe
+native	node:net.Socket.prototype	write	node:net.Socket.prototype.write
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server
 native	node:net.default	Socket	node:net.Socket
@@ -9427,6 +9456,7 @@ native	node:tls	getCiphers	node:tls.getCiphers
 native	node:tls	setDefaultCACertificates	node:tls.setDefaultCACertificates
 native	node:tls.SecureContext.prototype	constructor	node:tls.SecureContext
 native	node:tls.Server.prototype	constructor	node:tls.Server
+native	node:tls.Server.prototype	setTicketKeys	node:tls.Server.prototype.setTicketKeys
 native	node:tls.TLSSocket.prototype	constructor	node:tls.TLSSocket
 native	node:tls.TLSSocket.prototype	getPeerX509Certificate	node:tls.TLSSocket.prototype.getPeerX509Certificate
 native	node:tls.TLSSocket.prototype	getSharedSigalgs	node:tls.TLSSocket.prototype.getSharedSigalgs
@@ -13441,7 +13471,9 @@ object	node:dns.default	promises	node:dns.promises
 object	node:dns/promises	default	node:dns.promises
 object	node:domain	_stack	node:domain._stack
 object	node:domain	default	node:domain.default
+object	node:domain._stack	@@unscopables	Array.prototype["@@unscopables"]
 object	node:domain.default	_stack	node:domain.default._stack
+object	node:domain.default._stack	@@unscopables	Array.prototype["@@unscopables"]
 object	node:fs	constants	node:fs.constants
 object	node:fs	default	node:fs.default
 object	node:fs	promises	node:fs.promises
@@ -13453,6 +13485,7 @@ object	node:http	METHODS	node:http.METHODS
 object	node:http	STATUS_CODES	node:http.STATUS_CODES
 object	node:http	default	node:http.default
 object	node:http	globalAgent	node:http.globalAgent
+object	node:http.METHODS	@@unscopables	Array.prototype["@@unscopables"]
 object	node:http.default	METHODS	node:http.METHODS
 object	node:http.default	STATUS_CODES	node:http.STATUS_CODES
 object	node:http.default	globalAgent	node:http.globalAgent
@@ -13485,6 +13518,8 @@ object	node:module	_extensions	node:module._extensions
 object	node:module	_pathCache	node:module._pathCache
 object	node:module	builtinModules	node:module.builtinModules
 object	node:module	constants	node:module.constants
+object	node:module.Module.wrapper	@@unscopables	Array.prototype["@@unscopables"]
+object	node:module.builtinModules	@@unscopables	Array.prototype["@@unscopables"]
 object	node:module.constants	compileCacheStatus	node:module.constants.compileCacheStatus
 object	node:net	default	node:net.default
 object	node:os	constants	node:os.constants
@@ -13520,6 +13555,7 @@ object	node:process	stderr	process.stderr
 object	node:process	stdin	process.stdin
 object	node:process	stdout	process.stdout
 object	node:process	versions	node:process.versions
+object	node:process._preload_modules	@@unscopables	Array.prototype["@@unscopables"]
 object	node:process.config	target_defaults	node:process.config.target_defaults
 object	node:process.config	variables	node:process.config.variables
 object	node:process.config.target_defaults	cflags	node:process.config.target_defaults.cflags
@@ -13528,7 +13564,13 @@ object	node:process.config.target_defaults	configurations	node:process.config.ta
 object	node:process.config.target_defaults	defines	node:process.config.target_defaults.defines
 object	node:process.config.target_defaults	include_dirs	node:process.config.target_defaults.include_dirs
 object	node:process.config.target_defaults	libraries	node:process.config.target_defaults.libraries
+object	node:process.config.target_defaults.cflags	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.config.target_defaults.conditions	@@unscopables	Array.prototype["@@unscopables"]
 object	node:process.config.target_defaults.configurations	Release	node:process.config.target_defaults.configurations.Release
+object	node:process.config.target_defaults.defines	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.config.target_defaults.include_dirs	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.config.target_defaults.libraries	@@unscopables	Array.prototype["@@unscopables"]
+object	node:process.moduleLoadList	@@unscopables	Array.prototype["@@unscopables"]
 object	node:querystring	default	node:querystring.default
 object	node:readline	default	node:readline.default
 object	node:readline	promises	node:readline.promises
@@ -13590,6 +13632,50 @@ object	node:sys.inspect.colors	white	node:sys.inspect.colors.white
 object	node:sys.inspect.colors	whiteBright	node:sys.inspect.colors.whiteBright
 object	node:sys.inspect.colors	yellow	node:sys.inspect.colors.yellow
 object	node:sys.inspect.colors	yellowBright	node:sys.inspect.colors.yellowBright
+object	node:sys.inspect.colors.bgBlack	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgBlue	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgBlueBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgCyan	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgCyanBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgGray	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgGreen	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgGreenBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgMagenta	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgMagentaBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgRed	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgRedBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgWhite	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgWhiteBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgYellow	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bgYellowBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.black	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.blink	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.blue	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.blueBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.bold	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.cyan	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.cyanBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.dim	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.doubleunderline	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.framed	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.gray	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.green	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.greenBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.hidden	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.inverse	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.italic	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.magenta	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.magentaBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.overlined	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.red	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.redBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.reset	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.strikethrough	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.underline	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.white	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.whiteBright	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.yellow	@@unscopables	Array.prototype["@@unscopables"]
+object	node:sys.inspect.colors.yellowBright	@@unscopables	Array.prototype["@@unscopables"]
 object	node:test	assert	node:test.assert
 object	node:test	mock	node:test.mock
 object	node:test	snapshot	node:test.snapshot
@@ -13625,6 +13711,13 @@ object	node:zlib	constants	node:zlib.constants
 object	node:zlib	default	node:zlib.default
 object	node:zlib.default	codes	node:zlib.codes
 object	node:zlib.default	constants	node:zlib.constants
+object	process._preload_modules	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.cflags	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.conditions	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.defines	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.include_dirs	@@unscopables	Array.prototype["@@unscopables"]
+object	process.config.target_defaults.libraries	@@unscopables	Array.prototype["@@unscopables"]
+object	process.moduleLoadList	@@unscopables	Array.prototype["@@unscopables"]
 prim	node:process	arch	string
 prim	node:process	argv0	string
 prim	node:process	execPath	string

@@ -350,7 +350,7 @@ pub(in crate::gc) fn arena_growth_full_escalation_due() -> bool {
     due
 }
 
-fn arena_growth_full_escalation_due_inner() -> bool {
+pub(in crate::gc) fn arena_growth_full_escalation_due_inner() -> bool {
     match major_pacing_escalation_threshold_bytes() {
         // `PERRY_GC_MAJOR_PACING_FLOOR_MB=0` disables the pacing: no reading
         // escalates, so there is no boundary to compare against.

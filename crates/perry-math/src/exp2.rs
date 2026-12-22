@@ -30,7 +30,11 @@ fn top12(x: f64) -> u32 {
 /// A multiply-add that the fused build computes with one rounding.
 #[inline(always)]
 fn fm<const F: bool>(a: f64, b: f64, c: f64) -> f64 {
-    if F { a.mul_add(b, c) } else { a * b + c }
+    if F {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
 }
 
 /// Handles cases that may overflow or underflow when computing the result
@@ -58,7 +62,7 @@ fn specialcase<const F: bool>(tmp: f64, mut sbits: u64, ki: u64) -> f64 {
         // where E is the worst-case ulp error outside the subnormal range.
         let mut lo = fm::<F>(scale, tmp, scale - y);
         let hi = 1.0 + y;
-        lo = 1.0 - hi + y + lo;
+        lo += 1.0 - hi + y;
         y = (hi + lo) - 1.0;
     }
     f64::from_bits(0x0010000000000000) * y // 0x1p-1022

@@ -67,9 +67,17 @@ fn a_map_of_named_and_number_keyed_stores_defines_its_keys() {
     // name never a named one.
     // (`undefined` beside: a defined key may be absent.)
     let sw = receivers(&pf, "sw");
-    assert!(sw.iter().all(|r| r.contains("SwzV") || r.starts_with("primitive:")), "{sw:?}");
+    assert!(
+        sw.iter()
+            .all(|r| r.contains("SwzV") || r.starts_with("primitive:")),
+        "{sw:?}"
+    );
     let ix = receivers(&pf, "ix");
-    assert!(ix.iter().all(|r| r.contains("IdxV") || r.starts_with("primitive:")), "{ix:?}");
+    assert!(
+        ix.iter()
+            .all(|r| r.contains("IdxV") || r.starts_with("primitive:")),
+        "{ix:?}"
+    );
     // The sabotage control: the map defines under a computed key.
     let pf = facts_with(&three("", "", ""), sabotage());
     assert!(!clean(tmpl(&pf, "C")), "{}", pf.dump_text());
@@ -137,7 +145,9 @@ fn object_create_defines_the_map_keys() {
     let sws: Vec<_> = pf.sites.iter().filter(|s| s.key == "sw").collect();
     for s in sws {
         assert!(
-            s.receivers.iter().all(|r| r.contains("SwzV") || r.starts_with("primitive:")),
+            s.receivers
+                .iter()
+                .all(|r| r.contains("SwzV") || r.starts_with("primitive:")),
             "{:?}",
             s.receivers
         );

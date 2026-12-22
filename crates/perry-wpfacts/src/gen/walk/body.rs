@@ -85,7 +85,7 @@ impl<'a> Gen<'a> {
                 _ => return any,
             };
             for f in q {
-                if self.m.aborted {
+                if self.m.past_work_bound() || self.m.aborted {
                     return any;
                 }
                 for w in self.pending_walk.remove(&f).unwrap_or_default() {
@@ -167,6 +167,7 @@ impl<'a> Gen<'a> {
         let mut fx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             module: mi,
             f: fxi,
             this: info.this,
@@ -201,6 +202,10 @@ impl<'a> Gen<'a> {
             fx.module,
             &f.params,
             fwd_body.as_deref().unwrap_or(&f.body[..]),
+            f.is_async
+                || f.is_generator
+                || f.was_plain_async
+                || perry_hir::fn_proto::function_body_returns_generator_object(&f.body),
         );
         self.params(&fx, &f.params);
         if f.is_generator {
@@ -214,29 +219,32 @@ impl<'a> Gen<'a> {
             // `run_ctor_chain` constructs the parent with the `new` call;
             // the rest of the body (capture rebinds and stashes) runs here.
             let body = fwd_body.expect("forwarding body");
+            let total = self.completion_enter(&body);
             self.stmts(&fx, &body);
             self.webs_exit();
             // Its normal completion returns `undefined`, which `new` turns
             // into the this binding (ECMA-262 10.2.2 step 12).
-            if narrow::may_complete(&body) {
-                self.m.add_prim(fx.ret, prim::UNDEF);
-            }
+            self.completion_exit(total, &body, fx.ret);
             return;
         }
         let own = self.own_helper_shape(&f.params, &f.body, f.is_async || f.is_generator);
         self.note_own_stores(f);
-        let scope = self.narrow_enter_body(fx.module, fxi, &f.params, &f.body, &f.captures);
+        let resumable = f.is_async
+            || f.is_generator
+            || f.was_plain_async
+            || perry_hir::fn_proto::function_body_returns_generator_object(&f.body);
+        let scope =
+            self.narrow_enter_body(fx.module, fxi, &f.params, &f.body, &f.captures, resumable);
         // Rule M1: a clause of an enclosing function's switch is not this
         // body's.
         let clause = self.m.clause.take();
+        let total = self.completion_enter(&f.body);
         self.stmts(&fx, &f.body);
         self.m.clause = clause;
-        if narrow::may_complete(&f.body) {
-            // The body's normal completion returns `undefined`; for a
-            // constructor `new` turns it into `this` (ECMA-262 10.2.2 steps
-            // 10-12, `Model::ctor_this_result`).
-            self.m.add_prim(fx.ret, prim::UNDEF);
-        }
+        // The body's normal completion returns `undefined`; for a
+        // constructor `new` turns it into `this` (ECMA-262 10.2.2 steps
+        // 10-12, `Model::ctor_this_result`).
+        self.completion_exit(total, &f.body, fx.ret);
         self.narrow_exit_body(scope);
         self.webs_exit();
         self.own_helper_finish(fxi, own);
@@ -319,6 +327,33 @@ impl<'a> Gen<'a> {
                     },
                 );
             }
+        }
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Before the walk of `body`: rule R-SWITCH-TOTAL's `switch` of it, if
+    /// it has one (`Gen::total_switch`). Returns the enclosing body's.
+    pub(crate) fn completion_enter(&mut self, body: &[Stmt]) -> Option<(usize, bool)> {
+        let w = (!self.m.switch_total_off)
+            .then(|| narrow::completes_only_past_switch(body))
+            .flatten()
+            .map(|w| (w as *const Stmt as usize, false));
+        std::mem::replace(&mut self.total_switch, w)
+    }
+
+    /// After the walk of `body`: its normal completion returns `undefined`
+    /// (ECMA-262 10.2.1.4), into `ret`, unless the walk of its total
+    /// `switch` made that the discriminant's rule (`Cons::PrimNoneOf`).
+    pub(crate) fn completion_exit(
+        &mut self,
+        outer: Option<(usize, bool)>,
+        body: &[Stmt],
+        ret: NodeId,
+    ) {
+        let total = std::mem::replace(&mut self.total_switch, outer);
+        if !total.is_some_and(|(_, by_rule)| by_rule) && narrow::may_complete(body) {
+            self.m.add_prim(ret, prim::UNDEF);
         }
     }
 }

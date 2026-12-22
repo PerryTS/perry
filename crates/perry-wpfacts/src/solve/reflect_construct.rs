@@ -142,7 +142,6 @@ impl Model {
                     site: c.site,
                     region: self.calls[call as usize].region,
                     fwd_of: None,
-                    top_recv: false,
                 },
             ) else {
                 return;

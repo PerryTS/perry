@@ -450,15 +450,10 @@ fn direct_arrow_gets_a_private_body_but_keeps_the_public_validation_path() {
     assert!(public.contains("@js_box_get_bits("), "{public}");
     assert!(public.contains("@js_box_set_bits("), "{public}");
     assert!(!public.contains("@js_box_get_bits_trusted("), "{public}");
-    assert!(
-        !public.contains("@js_box_set_bits_trusted_no_barrier("),
-        "{public}"
-    );
 
     // The exact clone reads its immutable raw-box capture pointer once from
     // the closure entry layout, then directly accesses the non-moving cell.
-    // The trusted getter remains only as the cold TDZ/suppression fallback;
-    // normal writes need no helper at all.
+    // Normal reads and writes need no helper at all.
     assert!(trusted.contains("getelementptr i8, ptr"), "{trusted}");
     // Captures start right after the closure header.
     assert!(
@@ -471,20 +466,23 @@ fn direct_arrow_gets_a_private_body_but_keeps_the_public_validation_path() {
     assert!(trusted.contains("inttoptr i64"), "{trusted}");
     assert!(trusted.contains("load i64, ptr"), "{trusted}");
     assert!(trusted.contains("store i64"), "{trusted}");
-    assert!(trusted.contains(crate::nanbox::TAG_TDZ_I64), "{trusted}");
-    assert!(trusted.contains("trusted_box.tdz"), "{trusted}");
-    assert!(trusted.contains("@js_box_get_bits_trusted("), "{trusted}");
-    assert!(
-        !trusted.contains("@js_box_set_bits_trusted_no_barrier("),
-        "{trusted}"
-    );
+    // No PreallocateTdzBoxes seeds this box, so it never holds the dead-zone
+    // sentinel (R-CONST-CELL): its read is the plain load, with no sentinel
+    // compare and no cold getter. The seeded twin keeps both:
+    // `named_tdz_reads_reach_public_and_trusted_callbacks`.
+    assert!(!trusted.contains(crate::nanbox::TAG_TDZ_I64), "{trusted}");
+    assert!(!trusted.contains("trusted_box.tdz"), "{trusted}");
+    assert!(!trusted.contains("@js_box_get_bits_trusted("), "{trusted}");
     assert!(
         !trusted.contains("@js_closure_get_capture_bits("),
         "{trusted}"
     );
     assert!(!trusted.contains("@js_box_get_bits("));
     assert!(!trusted.contains("@js_box_set_bits("));
-    assert!(trusted.contains("@js_write_barrier("));
+    // The cell write takes the slot barrier before the store (`capture_set`),
+    // never the post-store opaque wrapper, which has no SATB half.
+    assert!(trusted.contains("capture_set.barrier."), "{trusted}");
+    assert!(!trusted.contains("@js_write_barrier("), "{trusted}");
 
     // The body's `JsFunctionInfo` names the trusted clone and its exact
     // one-box capture layout (`crate::fn_info`).
@@ -923,4 +921,15 @@ fn captured_array_and_with_writes_decode_the_box_container() {
             "box setter receives an encoded capture instead of its decoded container:\n{body}"
         );
     }
+}
+
+/// `capture_set` census probe (`expr::barrier_stem_census_tests`): a trusted
+/// clone's captured update, with the versioned clone's cold ToNumeric arm.
+pub(crate) fn capture_update_ir() -> String {
+    emit_versioned_callback_with(versioned_update_callback(100, UpdateOp::Increment, false))
+}
+
+/// `capture_set` probe for an assignment to a trusted captured cell.
+pub(crate) fn capture_assign_ir() -> String {
+    emit_versioned_callback()
 }

@@ -83,7 +83,14 @@ pub(crate) fn bind_inline_constructor_params(
         .zip(values.iter())
         .zip(param_proofs.into_iter())
     {
-        let boxed_param = ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none();
+        let seeded = crate::scope_env::is_seeded_param(ctx.scope_map, param.id);
+        let boxed_param =
+            ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() && !seeded;
+        if seeded {
+            // A fresh value binding: the body's group statement moves it into
+            // this activation's scope object.
+            ctx.prealloc_boxes.remove(&param.id);
+        }
         let slot = ctx
             .func
             .alloca_entry(if boxed_param { I64 } else { DOUBLE });
@@ -100,7 +107,10 @@ pub(crate) fn bind_inline_constructor_params(
 
     crate::expr::root_inlined_ctor_pointer_locals(ctx, params, &[]);
     for param in params {
-        if ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() {
+        if ctx.boxed_vars.contains(&param.id)
+            && param.arguments_object.is_none()
+            && !crate::scope_env::is_seeded_param(ctx.scope_map, param.id)
+        {
             let slot = ctx.locals[&param.id].clone();
             let value = ctx.block().load(DOUBLE, &slot);
             let bits = ctx.block().bitcast_double_to_i64(&value);

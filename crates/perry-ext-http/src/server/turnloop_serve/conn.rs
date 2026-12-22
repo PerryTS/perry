@@ -39,7 +39,7 @@ use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
     alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
 };
-use crate::server::server::{with_base_server, with_base_server_mut, HttpPendingRequest};
+use crate::server::server::{limits, with_base_server, with_base_server_mut, HttpPendingRequest};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -167,16 +167,19 @@ pub(crate) struct Conn {
     /// Present from a streamed dispatch until its body has been pushed.
     feed: Option<BodyFeed>,
     clock: Clock,
+    /// When the receipt limits are read from the server again.
+    next_check: Instant,
     active: Option<Active>,
     seq: u64,
-    /// Requests decoded on this connection, for `maxRequestsPerSocket`.
+    /// Requests that arrived while `maxRequestsPerSocket` was set.
     requests: u64,
-    /// Node's idle close: `keepAliveTimeout + keepAliveTimeoutBuffer`, in ms.
-    /// Zero means "never time out" (Node 26.5.1, measured).
+    /// The idle close the last finished response set, in ms; zero is never.
     idle_close_ms: u64,
-    /// `server.keepAliveTimeout` itself, which is what the `Keep-Alive`
-    /// response header advertises.
+    /// `server.keepAliveTimeout` as the current request arrived, which its
+    /// `Keep-Alive` response header advertises.
     keep_alive_timeout_ms: f64,
+    /// `server.maxRequestsPerSocket` as the current request arrived.
+    max_requests: f64,
     /// Bytes still to decode are held while a response is in flight, so a
     /// pipelined request is not dispatched before the current one finishes.
     paused: bool,
@@ -424,13 +427,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
     let peer_port = net::endpoint(socket.value(), true)
         .map(|endpoint| endpoint.port)
         .unwrap_or(0);
-    let (idle_close_ms, keep_alive_timeout_ms) = with_base_server(server.address(), |server| {
-        (
-            crate::server::server::idle_close_ms(server),
-            server.keep_alive_timeout,
-        )
-    })
-    .unwrap_or((0, 5_000.0));
+    let next_check = Instant::now() + limits::refresh_receipt_limits(server.address());
     let secure = net::tls_installed(socket.value());
     let scope = TransientRootScope::enter();
     let parser = scope.root_nanbox(unsafe {
@@ -445,16 +442,18 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 input: Vec::with_capacity(8 * 1024),
                 building: None,
                 feed: None,
-                clock: if secure {
+                clock: if secure && announce {
                     Clock::Off
                 } else {
                     Clock::Receiving(Instant::now())
                 },
+                next_check,
                 active: None,
                 seq: 0,
                 requests: 0,
-                idle_close_ms,
-                keep_alive_timeout_ms,
+                idle_close_ms: 0,
+                keep_alive_timeout_ms: 0.0,
+                max_requests: 0.0,
                 paused: false,
                 read_eof: false,
                 eof_deferred: false,
@@ -462,7 +461,7 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
                 write_shut: false,
                 destroyed: false,
                 secure,
-                handshaking: secure,
+                handshaking: secure && announce,
                 websocket: false,
             },
             std::mem::size_of::<Conn>() + 8 * 1024,
@@ -597,7 +596,7 @@ struct Turn {
 }
 
 fn turn_of(c: &Conn, step: Step) -> Turn {
-    let (clock, remaining) = conn_deadline(c);
+    let (clock, remaining) = next_wake(c);
     Turn {
         step,
         clock,
@@ -720,7 +719,6 @@ fn decode_step(c: &mut Conn) -> Step {
                         Step::Upgrade(building)
                     }
                     Some(building) => {
-                        c.requests += 1;
                         c.seq += 1;
                         c.paused = true;
                         let (request, message, send_continue) = finish_request(c, building);
@@ -761,7 +759,6 @@ fn dispatch_streamed(c: &mut Conn) -> Step {
     let Some(mut building) = c.building.take() else {
         return Step::Again;
     };
-    c.requests += 1;
     c.seq += 1;
     c.paused = true;
     c.feed = Some(BodyFeed {
@@ -845,12 +842,12 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                         request.route = response_route(id.value(), seq);
                         id.value()
                     }
-                    ServerOwner::Legacy(server) => alloc_http1_server_response_for_turnloop(
-                        id.value(),
-                        seq,
-                        req.get(),
-                        with_base_server(server, |s| s.max_requests_per_socket).unwrap_or(0.0),
-                    ),
+                    ServerOwner::Legacy(server) => {
+                        let limits = limits::request_limits(server);
+                        begin_exchange(id, limits);
+                        let (_, max) = limits;
+                        alloc_http1_server_response_for_turnloop(id.value(), seq, req.get(), max)
+                    }
                 };
                 if streamed {
                     // The socket's traced edge to the request its feed pushes to.
@@ -1045,10 +1042,7 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
             with_base_server(id, |server| !server.listening).unwrap_or(false)
         }
     };
-    let max_requests =
-        with_base_server(c.server.address(), |server| server.max_requests_per_socket)
-            .unwrap_or(0.0);
-    let over_quota = max_requests > 0.0 && c.requests as f64 >= max_requests;
+    let over_quota = c.max_requests > 0.0 && c.requests as f64 >= c.max_requests;
     let default_connection = if server_closing || over_quota {
         Some("close".to_string())
     } else {
@@ -1058,6 +1052,7 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
         version,
         default_connection.as_deref(),
         c.keep_alive_timeout_ms,
+        c.max_requests,
     );
     let keep_alive = shape
         .headers
@@ -1180,7 +1175,7 @@ pub(crate) fn send_response_notified(
 pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> Option<f64> {
     with_conn(conn_id, |c| {
         let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
-        if !listening || !owns(c, seq) {
+        if !listening || c.max_requests > 0.0 || !owns(c, seq) {
             return None;
         }
         let timeout = c.keep_alive_timeout_ms;
@@ -1421,15 +1416,48 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
         // against a decoder that never restarted.
         let reuse = reusable && c.decoder.reset().is_ok();
         Some(reuse.then(|| {
+            c.idle_close_ms = 0;
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
         }))
     });
     match decision {
-        Some(Some(Some(turn))) => decode_after(conn_id, Some(turn)),
+        Some(Some(Some(turn))) => {
+            decode_after(conn_id, Some(turn));
+            arm_idle_close(conn_id);
+        }
         Some(Some(None)) => finish_and_close(conn_id),
         _ => {}
+    }
+}
+
+/// Give the request being answered its [`limits::request_limits`], and count
+/// it against `maxRequestsPerSocket`.
+pub(crate) fn begin_exchange(id: &RootedSocket, (keep_alive_timeout, max): (f64, f64)) {
+    let max_requests = limits::finite(JsValue::from_bits(max.to_bits())).unwrap_or(0.0);
+    with_conn(id, |c| {
+        c.keep_alive_timeout_ms = keep_alive_timeout;
+        c.max_requests = max_requests;
+        // node counts only HTTP/1.1 requests, and only under a limit.
+        if max_requests > 0.0 && c.active.as_ref().is_some_and(|a| a.version == 1) {
+            c.requests += 1;
+        }
+    });
+}
+
+/// Close a connection that became idle after the interval its server has now.
+/// The connection is already reusable, so a throwing accessor leaves it open
+/// without a limit, as in node.
+fn arm_idle_close(id: &RootedSocket) {
+    let server = with_conn(id, |c| {
+        (matches!(c.clock, Clock::KeepAlive(_)) && !c.closing).then(|| c.server.address())
+    });
+    let Some(Some(server)) = server else { return };
+    let idle = limits::idle_limit(server);
+    if idle > 0 {
+        with_conn(id, |c| c.idle_close_ms = idle);
+        refresh_deadline(id);
     }
 }
 
@@ -1594,13 +1622,17 @@ fn end_feed(id: &RootedSocket, state: f64) {
         c.paused = false;
         let reuse = !c.read_eof && c.decoder.reset().is_ok();
         reuse.then(|| {
+            c.idle_close_ms = 0;
             c.clock = Clock::KeepAlive(Instant::now());
             // A pipelined request may already be buffered.
             decode_turn(c)
         })
     });
     match decision {
-        Some(Some(turn)) => decode_after(id, Some(turn)),
+        Some(Some(turn)) => {
+            decode_after(id, Some(turn));
+            arm_idle_close(id);
+        }
         Some(None) => finish_and_close(id),
         None => {}
     }
@@ -1927,6 +1959,13 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
+    // The program may have changed the limits since this deadline was armed.
+    if let Some(Some(server)) = with_conn(id, |c| {
+        matches!(c.clock, Clock::Receiving(_)).then(|| c.server.address())
+    }) {
+        let interval = limits::refresh_receipt_limits(server);
+        with_conn(id, |c| c.next_check = Instant::now() + interval);
+    }
     match with_conn(id, |c| conn_deadline(c)) {
         // node's `socketOnError`: no 408 once the request's response has
         // started or finished; the connection is destroyed instead.
@@ -2021,8 +2060,22 @@ fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
     (c.clock, remaining)
 }
 
+/// [`conn_deadline`], or the next check of the receipt limits if it comes
+/// first. A check that is due is never zero, which means expired.
+fn next_wake(c: &Conn) -> (Clock, Option<Duration>) {
+    let (clock, remaining) = conn_deadline(c);
+    if !matches!(clock, Clock::Receiving(_)) {
+        return (clock, remaining);
+    }
+    let check = c
+        .next_check
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    (clock, Some(remaining.map_or(check, |left| left.min(check))))
+}
+
 fn refresh_deadline(id: &RootedSocket) {
-    if let Some((clock, remaining)) = with_conn(id, |c| conn_deadline(c)) {
+    if let Some((clock, remaining)) = with_conn(id, |c| next_wake(c)) {
         apply_deadline(id, clock, remaining);
     }
 }

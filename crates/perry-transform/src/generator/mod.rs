@@ -33,7 +33,8 @@ pub(crate) use break_continue::{
     body_contains_yield, collect_hoisted_decl_facts, collect_hoisted_vars,
     fix_break_continue_sentinels, fix_break_continue_sentinels_in_catches,
     fix_break_continue_sentinels_in_stmts, fix_placeholder_state, prefix_loop_continues,
-    rewrite_break_continue_in_stmts, stmts_have_continue_inside_try_finally,
+    replayed_header_locals, rewrite_break_continue_in_stmts,
+    stmts_have_continue_inside_try_finally,
 };
 pub(crate) use helpers::{
     alloc_local, initialize_tdz_lets_in_stmts, make_iter_result, rewrite_hoisted_lets_in_stmts,
@@ -52,8 +53,9 @@ pub(crate) use lower::{
     transform_generator_function_with_extra_captures,
 };
 pub(crate) use per_iteration::{
-    collect_per_iteration_ids, collect_written_suspended_loop_captures,
-    rewrite_written_captures_to_cells, snapshot_suspended_loop_captures,
+    bind_catch_params_per_entry, collect_per_iteration_ids,
+    collect_written_suspended_loop_captures, rewrite_written_captures_to_cells,
+    snapshot_suspended_loop_captures,
 };
 pub(crate) use rewrite_returns::{
     body_contains_return, is_iter_result, prepend_done_before_returns,

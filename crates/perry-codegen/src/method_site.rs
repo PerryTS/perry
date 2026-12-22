@@ -69,6 +69,47 @@ pub(crate) fn typed_array_receiver_proven(ctx: &FnCtx<'_>, site: Option<Site>, n
             .is_some_and(|flags| flags & SITE_TYPED_ARRAY != 0)
 }
 
+/// The methods `%TypedArray%.prototype` itself defines, which the typed-array
+/// lowering has a body for. The site flag proves the receiver's KIND and
+/// nothing about the member: a name outside this list (`hasOwnProperty` and
+/// the rest of `Object.prototype`, an Array-only `concat`) is found further up
+/// the chain or not at all, so its call is the ordinary one.
+fn typed_array_owns_method(name: &str) -> bool {
+    matches!(
+        name,
+        "at" | "copyWithin"
+            | "entries"
+            | "every"
+            | "fill"
+            | "filter"
+            | "find"
+            | "findIndex"
+            | "findLast"
+            | "findLastIndex"
+            | "forEach"
+            | "includes"
+            | "indexOf"
+            | "join"
+            | "keys"
+            | "lastIndexOf"
+            | "map"
+            | "reduce"
+            | "reduceRight"
+            | "reverse"
+            | "set"
+            | "slice"
+            | "some"
+            | "sort"
+            | "subarray"
+            | "toLocaleString"
+            | "toReversed"
+            | "toSorted"
+            | "toString"
+            | "values"
+            | "with"
+    )
+}
+
 /// Is the method call `object.name(..)` at `site` one whose receiver is
 /// annotated a typed array and not proven to hold one? Such a call is the
 /// ordinary method call.
@@ -89,10 +130,8 @@ pub(crate) fn unproven_typed_array_call(
     }
     let witnessed =
         !crate::verify_facts::enabled() || matches!(object, Expr::LocalGet(_) | Expr::This);
-    // `%TypedArray%.prototype` has no `concat`: the Array arm would run
-    // `Array.prototype.concat` on a typed array, where the real `Get` finds
-    // nothing and the call throws.
-    let proven = witnessed && name != "concat" && typed_array_receiver_proven(ctx, site, name);
+    let proven =
+        witnessed && typed_array_owns_method(name) && typed_array_receiver_proven(ctx, site, name);
     if std::env::var("PERRY_METHOD_SITE_DIAG").as_deref() == Ok("1") {
         eprintln!(
             "[perry method_site] fn={} kind=typed_array key={name} verdict={}",
@@ -108,7 +147,8 @@ pub(crate) fn unproven_typed_array_call(
 
 /// A site that keeps its typed-array lowering by the facts: the consumption
 /// record, and in check mode the test that the receiver value is a typed
-/// array ("method site").
+/// array, whose `name` is the realm's built-in where the lowering does not look
+/// the member up ("method site").
 fn witness_typed_array(ctx: &mut FnCtx<'_>, object: &Expr, name: &str) -> anyhow::Result<()> {
     use crate::types::{DOUBLE, I32, I64};
     crate::facts_consumed::used();
@@ -120,11 +160,26 @@ fn witness_typed_array(ctx: &mut FnCtx<'_>, object: &Expr, name: &str) -> anyhow
         return Ok(());
     }
     let recv = crate::expr::lower_expr(ctx, object)?;
-    let answer = ctx
-        .block()
-        .call(DOUBLE, "js_util_types_is_typed_array", &[(DOUBLE, &recv)]);
-    let bits = ctx.block().bitcast_double_to_i64(&answer);
-    let holds = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
+    // The lowering of an own method of `%TypedArray%.prototype` looks the
+    // member up itself, so the kind is all it takes from the fact. Any other
+    // name would be answered with the built-in: the member is tested too.
+    let holds = if typed_array_owns_method(name) {
+        let answer = ctx
+            .block()
+            .call(DOUBLE, "js_util_types_is_typed_array", &[(DOUBLE, &recv)]);
+        let bits = ctx.block().bitcast_double_to_i64(&answer);
+        ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
+    } else {
+        let key_index = ctx.strings.intern(name);
+        let key_handle = format!("@{}", ctx.strings.entry(key_index).handle_global);
+        let key = ctx.block().load(DOUBLE, &key_handle);
+        let answer = ctx.block().call(
+            I32,
+            "js_typed_array_member_witness",
+            &[(DOUBLE, &recv), (DOUBLE, &key)],
+        );
+        ctx.block().icmp_ne(I32, &answer, "0")
+    };
     let miss = ctx.new_cold_block("methodsite.verify_miss");
     let next = ctx.new_block("methodsite.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));

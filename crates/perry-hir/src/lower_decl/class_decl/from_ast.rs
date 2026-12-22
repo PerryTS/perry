@@ -82,18 +82,8 @@ pub(crate) fn lower_class_from_ast(
     let (extends, extends_name, native_extends, extends_expr) = if let Some(ref super_class) =
         class.super_class
     {
-        if explicit_inner_name
-            .as_deref()
-            .is_some_and(|inner| is_class_self_heritage(super_class, inner))
-        {
-            (
-                None,
-                None,
-                None,
-                Some(Box::new(crate::lower::throw_reference_error_expr(
-                    "js_throw_reference_error_this_before_super",
-                ))),
-            )
+        if let Some(throws) = dead_zone_heritage(ctx, super_class, explicit_inner_name.as_deref()) {
+            (None, None, None, Some(throws))
         } else if let ast::Expr::Ident(ident) = super_class.as_ref() {
             let parent_name = ident.sym.to_string();
             let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)
@@ -733,7 +723,7 @@ pub(crate) fn lower_class_from_ast(
         !computed_members.is_empty(),
         &mut methods,
     );
-    Ok(Class {
+    let mut result = Class {
         id: class_id,
         name: name.to_string(),
         type_params,
@@ -761,5 +751,7 @@ pub(crate) fn lower_class_from_ast(
         decl_stmt: None,
         alloc_width_hint: 0,
         specialized_from: None,
-    })
+    };
+    install_stream_constructor(ctx, &mut result, class.span.lo.0);
+    Ok(result)
 }
