@@ -342,3 +342,29 @@ fn written_parameter_set_admits_by_shape() {
     pattern.name = format!("{}0", perry_hir::OBJECT_PATTERN_PARAM_PREFIX);
     assert!(written_set(&[pattern, param(2)], &body, &[], false).is_empty());
 }
+
+/// R-NUM-CELL: a defaulted parameter's node holds the value after the default,
+/// so the body that applies the default cannot take it for the raw argument. A
+/// closure that captures it (it is none of the closure's parameters) can.
+#[test]
+fn a_defaulted_parameter_is_no_number_cell_of_its_own_body() {
+    let mut facts = crate::codegen::ElisionFacts::default();
+    facts.undef_number_inputs.extend([1, 2]);
+    let cells = |own_params: &[Param]| {
+        let mut ids: Vec<u32> = crate::codegen::facts_number_locals::facts_number_cells(
+            &facts,
+            [1, 2],
+            own_params,
+            &Default::default(),
+            &Default::default(),
+        )
+        .into_iter()
+        .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let mut defaulted = param(1);
+    defaulted.default = Some(Expr::Integer(42));
+    assert_eq!(cells(&[defaulted, param(2)]), vec![2]);
+    assert_eq!(cells(&[]), vec![1, 2]);
+}
