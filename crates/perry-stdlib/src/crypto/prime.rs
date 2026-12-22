@@ -4,8 +4,124 @@ fn is_undefined(value: f64) -> bool {
     JSValue::from_bits(value.to_bits()).is_undefined()
 }
 
+/// Any object but an array or a function, as in Node.
+fn validate_options(options: f64) {
+    let js = JSValue::from_bits(options.to_bits());
+    let array = JSValue::from_bits(perry_runtime::array::js_array_is_array(options).to_bits());
+    let symbol = unsafe { perry_runtime::symbol::js_is_symbol(options) } != 0;
+    if !js.is_pointer() || symbol || js_is_function(options) || array.as_bool() {
+        perry_runtime::validators::throw_invalid_arg_type("options", "of type object", options);
+    }
+}
+
 fn validate_size(size: f64) -> usize {
     perry_runtime::validators::validate_int32(size, "size", 1, i32::MAX) as usize
+}
+
+const BITS_TOO_SMALL: KeyRefusal = (
+    "error:01800076:bignum routines::bits too small",
+    "ERR_OSSL_BN_BITS_TOO_SMALL",
+);
+const DIV_BY_ZERO: KeyRefusal = (
+    "error:01800067:bignum routines::div by zero",
+    "ERR_OSSL_BN_DIV_BY_ZERO",
+);
+const PRIME_FAILED: KeyRefusal = ("Prime generation failed", "ERR_CRYPTO_OPERATION_FAILED");
+
+/// The checked arguments of `generatePrime`.
+struct PrimeRequest {
+    size: usize,
+    safe: bool,
+    bigint: bool,
+    add: Option<Vec<u8>>,
+    rem: Option<Vec<u8>>,
+}
+
+impl PrimeRequest {
+    fn of_size(size: usize) -> Self {
+        Self {
+            size,
+            safe: false,
+            bigint: false,
+            add: None,
+            rem: None,
+        }
+    }
+
+    unsafe fn read(size: usize, options: f64) -> Self {
+        use perry_runtime::validators::validate_boolean;
+        validate_options(options);
+        // Reading an option can run a getter, which can collect.
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let options = scope.root_nanbox_f64(options);
+        let option = |name: &[u8]| {
+            let value = object_field_value(options.get_nanbox_f64().to_bits(), name);
+            scope.root_nanbox_f64(f64::from_bits(value.bits()))
+        };
+        let [safe, bigint, add, rem] = [&b"safe"[..], b"bigint", b"add", b"rem"].map(option);
+        let flag = |value: f64, name: &str| {
+            if is_undefined(value) {
+                return false;
+            }
+            validate_boolean(value, name);
+            JSValue::from_bits(value.to_bits()).as_bool()
+        };
+        let number =
+            |value: f64, name: &str| (!is_undefined(value)).then(|| unsigned_argument(value, name));
+        let safe = flag(safe.get_nanbox_f64(), "options.safe");
+        let bigint = flag(bigint.get_nanbox_f64(), "options.bigint");
+        // Both are checked before either is kept: a throw does not run drops.
+        for (value, name) in [(&add, "options.add"), (&rem, "options.rem")] {
+            if !is_undefined(value.get_nanbox_f64()) {
+                check_unsigned_argument(value.get_nanbox_f64(), name);
+            }
+        }
+        let request = Self {
+            size,
+            safe,
+            bigint,
+            add: number(add.get_nanbox_f64(), "options.add"),
+            rem: number(rem.get_nanbox_f64(), "options.rem"),
+        };
+        if let Some(message) = request.residue_error() {
+            drop(request);
+            perry_runtime::fs::validate::throw_range_error_named(message, "ERR_OUT_OF_RANGE");
+        }
+        request
+    }
+
+    fn residue_error(&self) -> Option<&'static str> {
+        let add = RsaBigUint::from_bytes_be(self.add.as_deref()?);
+        if bit_length(&add) > self.size {
+            return Some("invalid options.add");
+        }
+        let rem = RsaBigUint::from_bytes_be(self.rem.as_deref()?);
+        (rem >= add).then_some("invalid options.rem")
+    }
+
+    /// The prime at the width of `size`. The size limits are OpenSSL's.
+    fn generate(&self) -> Result<Vec<u8>, KeyRefusal> {
+        let no_safe_prime = self.add.is_none() && self.safe && self.size < 6 && self.size != 3;
+        if self.size < 2 || no_safe_prime {
+            return Err(BITS_TOO_SMALL);
+        }
+        let add = self.add.as_deref();
+        if add.is_some_and(|add| add.iter().all(|&byte| byte == 0)) {
+            return Err(DIV_BY_ZERO);
+        }
+        // OpenSSL ignores `rem` without `add`.
+        let rem = add.and(self.rem.as_deref());
+        super::dh_math::generate_prime(self.size, self.safe, add, rem).ok_or(PRIME_FAILED)
+    }
+}
+
+unsafe fn prime_value(prime: &[u8], bigint: bool) -> f64 {
+    if bigint {
+        biguint_value(&RsaBigUint::from_bytes_be(prime))
+    } else {
+        use perry_runtime::buffer::bytes::{from_slice, Brand};
+        from_slice(Brand::ArrayBuffer, prime)
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -13,51 +129,18 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_prime_sync(
     size_bits: f64,
     options_bits: f64,
 ) -> f64 {
-    use perry_runtime::validators::{validate_boolean, validate_object};
     let size = validate_size(size_bits);
-    if !is_undefined(options_bits) {
-        validate_object(options_bits, "options");
-    }
-    // Reading an option can run a getter, which can collect.
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options_bits);
-    let option = |name: &[u8]| {
-        let value = object_field_value(options.get_nanbox_f64().to_bits(), name);
-        scope.root_nanbox_f64(f64::from_bits(value.bits()))
-    };
-    let [safe, bigint, add, rem] = [&b"safe"[..], b"bigint", b"add", b"rem"].map(option);
-    let flag = |value: f64, name: &str| {
-        if is_undefined(value) {
-            return false;
-        }
-        validate_boolean(value, name);
-        JSValue::from_bits(value.to_bits()).as_bool()
-    };
-    let safe = flag(safe.get_nanbox_f64(), "options.safe");
-    let bigint = flag(bigint.get_nanbox_f64(), "options.bigint");
-    let number = |value: f64, name: &str| {
-        (!is_undefined(value)).then(|| RsaBigUint::from_bytes_be(&unsigned_argument(value, name)))
-    };
-    let add = number(add.get_nanbox_f64(), "options.add");
-    let rem = number(rem.get_nanbox_f64(), "options.rem");
-    if let Some(add) = &add {
-        let refuse = |message| {
-            perry_runtime::fs::validate::throw_range_error_named(message, "ERR_OUT_OF_RANGE")
-        };
-        if bit_length(add) > size {
-            refuse("invalid options.add");
-        }
-        if rem.as_ref().is_some_and(|rem| rem >= add) {
-            refuse("invalid options.rem");
-        }
-    }
-    let Some(prime) = generate_prime_biguint(size, safe, add, rem) else {
-        return buffer_value(&[]);
-    };
-    if bigint {
-        biguint_value(&prime)
+    let request = if is_undefined(options_bits) {
+        PrimeRequest::of_size(size)
     } else {
-        buffer_value(&biguint_to_be_bytes(&prime, size))
+        PrimeRequest::read(size, options_bits)
+    };
+    let bigint = request.bigint;
+    let prime = request.generate();
+    drop(request);
+    match prime {
+        Ok(prime) => prime_value(&prime, bigint),
+        Err(refusal) => throw_key_refusal(refusal),
     }
 }
 
@@ -65,7 +148,7 @@ fn check_prime_options(options: f64) {
     if is_undefined(options) {
         return;
     }
-    perry_runtime::validators::validate_object(options, "options");
+    validate_options(options);
     let checks = unsafe { object_field_value(options.to_bits(), b"checks") };
     if !checks.is_undefined() {
         let checks = f64::from_bits(checks.bits());
@@ -86,16 +169,50 @@ pub unsafe extern "C-unwind" fn js_crypto_check_prime_sync(
     js_bool(super::dh_math::is_prime(&candidate))
 }
 
-/// The options and callback of `(value[, options], callback)`.
-fn options_and_callback(options: f64, callback: f64) -> (f64, f64) {
+/// The options, when given, and the callback of `(value[, options], callback)`.
+fn options_and_callback(options: f64, callback: f64) -> (Option<f64>, f64) {
     let pointer = perry_runtime::value::js_nanbox_get_pointer(options);
     let (options, callback) = if perry_runtime::closure::is_closure_ptr(pointer as usize) {
-        (nanbox_undefined(), options)
+        (None, options)
     } else {
-        (options, callback)
+        (Some(options), callback)
     };
     perry_runtime::validators::validate_function(callback, "callback");
     (options, callback)
+}
+
+/// Runs `work` on the pool and calls `callback(error, value)` with its result.
+fn submit_prime_job<T: Send + 'static>(
+    callback: f64,
+    request: &'static str,
+    work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
+    value: impl FnOnce(T) -> f64 + 'static,
+) {
+    super::kdf::submit_with_callback(callback, work, move |delivery, callback| {
+        use perry_runtime::turnloop_pool::Delivery;
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let callback = scope.root_nanbox_f64(callback);
+        let result = match delivery {
+            Delivery::Done(result) => result,
+            Delivery::Cancelled | Delivery::Failed(_) => Err(PRIME_FAILED),
+        };
+        let (error, value) = match result {
+            Ok(result) => (nanbox_undefined(), value(result)),
+            Err((message, code)) => {
+                let error = unsafe {
+                    perry_runtime::error::js_error_value_with_code(
+                        message.as_ptr(),
+                        message.len(),
+                        code.as_ptr(),
+                        code.len(),
+                        0,
+                    )
+                };
+                (error, nanbox_undefined())
+            }
+        };
+        unsafe { schedule_node_style_callback2(callback.get_nanbox_f64(), error, value, request) };
+    });
 }
 
 #[unsafe(no_mangle)]
@@ -104,18 +221,22 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_prime_async(
     options_bits: f64,
     callback_bits: f64,
 ) -> f64 {
-    validate_size(size_bits);
+    let size = validate_size(size_bits);
     let (options, callback) = options_and_callback(options_bits, callback_bits);
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback);
-    let value = js_crypto_generate_prime_sync(size_bits, options);
-    schedule_node_style_callback2(
+    let request = match options {
+        Some(options) => PrimeRequest::read(size, options),
+        None => PrimeRequest::of_size(size),
+    };
+    let bigint = request.bigint;
+    submit_prime_job(
         callback.get_nanbox_f64(),
-        f64::from_bits(JSValue::undefined().bits()),
-        value,
         "RANDOMPRIMEREQUEST",
+        move || request.generate(),
+        move |prime| unsafe { prime_value(&prime, bigint) },
     );
-    f64::from_bits(JSValue::undefined().bits())
+    nanbox_undefined()
 }
 
 #[unsafe(no_mangle)]
@@ -129,60 +250,21 @@ pub unsafe extern "C-unwind" fn js_crypto_check_prime_async(
     check_unsigned_argument(candidate_bits, "candidate");
     let (options, callback) = options_and_callback(options_bits, callback_bits);
     let callback = scope.root_nanbox_f64(callback);
-    check_prime_options(options);
+    check_prime_options(options.unwrap_or_else(nanbox_undefined));
     let candidate = unsigned_argument(candidate.get_nanbox_f64(), "candidate");
-    super::kdf::submit_with_callback(
+    submit_prime_job(
         callback.get_nanbox_f64(),
-        move || super::dh_math::is_prime(&candidate),
-        |delivery, callback| {
-            use perry_runtime::turnloop_pool::Delivery;
-            let (error, prime) = match delivery {
-                Delivery::Done(prime) => (nanbox_undefined(), js_bool(prime)),
-                Delivery::Cancelled | Delivery::Failed(_) => {
-                    const MESSAGE: &str = "checkPrime failed";
-                    const CODE: &str = "ERR_CRYPTO_OPERATION_FAILED";
-                    let error = perry_runtime::error::js_error_value_with_code(
-                        MESSAGE.as_ptr(),
-                        MESSAGE.len(),
-                        CODE.as_ptr(),
-                        CODE.len(),
-                        0,
-                    );
-                    (error, nanbox_undefined())
-                }
-            };
-            schedule_node_style_callback2(callback, error, prime, "CHECKPRIMEREQUEST");
-        },
+        "CHECKPRIMEREQUEST",
+        move || Ok(super::dh_math::is_prime(&candidate)),
+        js_bool,
     );
     nanbox_undefined()
-}
-
-unsafe fn buffer_value(bytes: &[u8]) -> f64 {
-    let buf = alloc_buffer_from_slice(bytes);
-    if buf.is_null() {
-        f64::from_bits(JSValue::undefined().bits())
-    } else {
-        f64::from_bits(JSValue::pointer(buf as *const u8).bits())
-    }
 }
 
 fn biguint_value(value: &RsaBigUint) -> f64 {
     let decimal = value.to_string();
     let ptr = perry_runtime::bigint::js_bigint_from_string(decimal.as_ptr(), decimal.len() as u32);
     perry_runtime::value::js_nanbox_bigint(ptr as i64)
-}
-
-fn biguint_to_be_bytes(value: &RsaBigUint, bits: usize) -> Vec<u8> {
-    let len = ((bits.max(1) + 7) / 8).max(1);
-    let mut bytes = value.to_bytes_be();
-    if bytes.len() > len {
-        bytes = bytes[bytes.len() - len..].to_vec();
-    } else if bytes.len() < len {
-        let mut padded = vec![0; len - bytes.len()];
-        padded.extend_from_slice(&bytes);
-        bytes = padded;
-    }
-    bytes
 }
 
 /// `None` for a negative value.
@@ -241,6 +323,7 @@ fn is_even_biguint(value: &RsaBigUint) -> bool {
     value.to_bytes_be().last().copied().unwrap_or(0) & 1 == 0
 }
 
+#[cfg(any(target_os = "wasi", test))]
 fn is_prime_biguint(n: &RsaBigUint) -> bool {
     super::dh_math::is_prime(&n.to_bytes_be())
 }
@@ -304,6 +387,7 @@ fn bit_length(value: &RsaBigUint) -> usize {
     (bytes.len() - 1) * 8 + (8 - first.leading_zeros() as usize)
 }
 
+#[cfg(any(target_os = "wasi", test))]
 fn generate_candidate_bytes(bits: usize) -> Vec<u8> {
     let len = ((bits + 7) / 8).max(1);
     let mut bytes = vec![0; len];
@@ -317,50 +401,30 @@ fn generate_candidate_bytes(bits: usize) -> Vec<u8> {
     bytes
 }
 
-fn adjust_congruence(
-    value: RsaBigUint,
+/// [`super::dh_math::generate_prime`] for the platform without OpenSSL. It gives
+/// up after a million candidates.
+#[cfg(any(target_os = "wasi", test))]
+pub(super) fn generate_prime(
     bits: usize,
     safe: bool,
-    add: Option<&RsaBigUint>,
-    rem: Option<&RsaBigUint>,
-) -> Option<RsaBigUint> {
-    let Some(add) = add else {
-        return Some(value);
-    };
-    if add == &RsaBigUint::from(0u32) {
-        return None;
-    }
-    let default = RsaBigUint::from(if safe { 3u32 } else { 1 });
-    let delta = (rem.unwrap_or(&default) + add - &value % add) % add;
-    let adjusted = value + delta;
-    (bit_length(&adjusted) <= bits).then_some(adjusted)
-}
-
-pub(super) fn generate_prime_biguint(
-    bits: usize,
-    safe: bool,
-    add: Option<RsaBigUint>,
-    rem: Option<RsaBigUint>,
-) -> Option<RsaBigUint> {
-    if bits == 0 || bits > perry_runtime::bigint::BIGINT_LIMBS * 64 {
-        return None;
-    }
+    add: Option<&[u8]>,
+    rem: Option<&[u8]>,
+) -> Option<Vec<u8>> {
+    let add = add.map(RsaBigUint::from_bytes_be);
+    let rem = rem.map(RsaBigUint::from_bytes_be);
+    let rem = rem.unwrap_or_else(|| RsaBigUint::from(if safe { 3u32 } else { 1 }));
     for _ in 0..1_000_000 {
-        let candidate = RsaBigUint::from_bytes_be(&generate_candidate_bytes(bits));
-        let Some(candidate) = adjust_congruence(candidate, bits, safe, add.as_ref(), rem.as_ref())
-        else {
-            return None;
-        };
-        if !is_prime_biguint(&candidate) {
-            continue;
+        let mut candidate = RsaBigUint::from_bytes_be(&generate_candidate_bytes(bits));
+        if let Some(add) = &add {
+            candidate = &candidate - &candidate % add + &rem;
         }
-        if safe {
-            let sophie = (&candidate - RsaBigUint::from(1u32)) >> 1;
-            if !is_prime_biguint(&sophie) {
-                continue;
-            }
+        let half = || &candidate >> 1usize;
+        if bit_length(&candidate) == bits
+            && is_prime_biguint(&candidate)
+            && (!safe || is_prime_biguint(&half()))
+        {
+            return Some(super::bigint_to_padded_bytes(&candidate, bits.div_ceil(8)));
         }
-        return Some(candidate);
     }
     None
 }
@@ -382,5 +446,24 @@ mod tests {
         assert!(is_probable_prime(
             &((RsaBigUint::from(1u32) << 521usize) - 1u32)
         ));
+    }
+
+    #[test]
+    fn the_fallback_generator_keeps_the_size_and_the_residue() {
+        for (bits, safe, add, rem) in [
+            (8, false, 200u32, 11u32),
+            (64, true, 12, 11),
+            (2, false, 2, 1),
+        ] {
+            let number = |n: u32| n.to_be_bytes();
+            let prime = generate_prime(bits, safe, Some(&number(add)), Some(&number(rem))).unwrap();
+            assert_eq!(prime.len(), bits.div_ceil(8));
+            let prime = RsaBigUint::from_bytes_be(&prime);
+            assert_eq!(bit_length(&prime), bits);
+            assert!(&prime % add == RsaBigUint::from(rem));
+            assert!(is_prime_biguint(&prime));
+        }
+        // 2 modulo 4 names no prime of this size.
+        assert!(generate_prime(8, false, Some(&[4]), Some(&[2])).is_none());
     }
 }

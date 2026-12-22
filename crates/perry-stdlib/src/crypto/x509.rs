@@ -1190,7 +1190,7 @@ pub(super) fn x509_basic_constraints_ca(cert: &x509_cert::Certificate) -> bool {
     false
 }
 
-#[cfg(target_os = "wasi")]
+#[cfg(any(target_os = "wasi", test))]
 pub(super) fn bigint_to_padded_bytes(n: &RsaBigUint, len: usize) -> Vec<u8> {
     let mut bytes = n.to_bytes_be();
     if bytes.len() > len {

@@ -81,3 +81,79 @@ await new Promise<void>((resolve) =>
     resolve();
   }),
 );
+
+// OpenSSL refuses these; an empty value never stands for a prime.
+for (const size of [1, 2, 3, 4, 5, 6]) {
+  for (const extra of [{}, { safe: true }]) {
+    attempt("size " + size + " " + JSON.stringify(extra), () => {
+      const value = crypto.generatePrimeSync(size, { ...extra, bigint: true } as any) as unknown as bigint;
+      return value.toString(2).length + " " + crypto.checkPrimeSync(value);
+    });
+  }
+}
+attempt("size 1, add", () => crypto.generatePrimeSync(1, { add: 2n }));
+attempt("add 0", () => crypto.generatePrimeSync(32, { add: 0n }));
+attempt("add 0, rem 0", () => crypto.generatePrimeSync(32, { add: 0n, rem: 0n }));
+attempt("size 1, add 0", () => crypto.generatePrimeSync(1, { add: 0n }));
+for (let i = 0; i < 20; i++) {
+  const value = crypto.generatePrimeSync(8, { add: 200n, rem: 11n });
+  if (new Uint8Array(value)[0] !== 211) console.log("wrong prime", value);
+}
+console.log(crypto.generatePrimeSync(32) instanceof ArrayBuffer);
+console.log((crypto.generatePrimeSync(2100, { bigint: true }) as unknown as bigint).toString(2).length);
+const generate = (...args: any[]) =>
+  new Promise<void>((resolve) =>
+    generatePrime(...args, (error: any, value: any) => {
+      console.log(args[0], error?.code, error?.message, value?.byteLength);
+      resolve();
+    }),
+  );
+await generate(1);
+await generate(32, { add: 0n });
+await generate(1200, {});
+attempt("callback, undefined options", () => generatePrime(16, undefined, never));
+attempt("callback, null options", () => generatePrime(16, null, never));
+attempt("callback, wrong option", () => generatePrime(1, { safe: 1 }, never));
+await new Promise<void>((resolve) => checkPrime(7n, undefined, (...result: unknown[]) => resolve(console.log(...result))));
+
+// Any object but an array or a function holds options.
+class Checks { checks = 1; }
+const optionObjects: Record<string, any> = {
+  buffer: Buffer.from("a"), typed: new Float64Array(1), view: new DataView(new ArrayBuffer(2)), arrayBuffer: new ArrayBuffer(1),
+  date: new Date(0), map: new Map(), error: new Error("x"), promise: Promise.resolve(), instance: new Checks(),
+  bare: Object.create(null), proxy: new Proxy({}, {}), hash: crypto.createHash("sha1"), function: () => 1, symbol: Symbol("a"), array: [1], bigint: 1n,
+};
+for (const [name, value] of Object.entries(optionObjects)) {
+  attempt("check options " + name, () => crypto.checkPrimeSync(7n, value));
+  attempt("generate options " + name, () => crypto.generatePrimeSync(8, value).byteLength);
+}
+
+// Direct calls: no argument, and more than the function takes.
+const direct = crypto as any as typeof crypto & Record<string, any>;
+let evaluated = 0;
+const count = (value: any): any => (evaluated++, value);
+// @ts-ignore
+attempt("direct", () => crypto.checkPrimeSync());
+// @ts-ignore
+attempt("direct", () => crypto.generatePrimeSync());
+// @ts-ignore
+attempt("direct", () => crypto.checkPrime());
+// @ts-ignore
+attempt("direct", () => crypto.generatePrime());
+// @ts-ignore
+attempt("direct", () => crypto.checkPrimeSync(count(7n), count({}), count(1), count(2)));
+console.log(evaluated);
+
+// A captured function goes through the runtime's dispatcher, and throws the same.
+const captured: any[] = [direct.checkPrimeSync, direct.generatePrimeSync, direct.checkPrime];
+attempt("captured", () => captured[0](1.1));
+attempt("captured", () => captured[0].call(null, 7n, { checks: "x" }));
+attempt("captured", () => Reflect.apply(captured[1], null, ["x"]));
+attempt("captured", () => captured[2](7n));
+
+// The flags are read before the numbers, and both numbers before their range.
+const order: any[] = [
+  { safe: 1, add: "x" }, { bigint: 1, add: "x" }, { add: -1n, rem: "x" }, { add: 1n << 40n, rem: "x" },
+  { add: 1n << 40n, rem: -1n }, { add: 12n, rem: 12n }, { rem: "x" },
+];
+for (const options of order) attempt("order", () => crypto.generatePrimeSync(16, options));

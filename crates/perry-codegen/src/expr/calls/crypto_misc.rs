@@ -287,17 +287,13 @@ pub(crate) fn arm_crypto_prime(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let property = if let Expr::PropertyGet { property, .. } = callee {
         property.as_str()
     } else {
         unreachable!()
     };
     let is_async = matches!(property, "generatePrime" | "checkPrime");
-    let (mut values, group) =
-        crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+    let (mut values, group) = crate::lower_call::lower_call_args_rooted(ctx, args)?;
     // The callback forms take `(value, callback)` or `(value, options,
     // callback)`; the runtime tells them apart.
     let arity = if is_async { 3 } else { 2 };
