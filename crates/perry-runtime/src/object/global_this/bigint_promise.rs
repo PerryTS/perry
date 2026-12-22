@@ -1022,13 +1022,17 @@ fn typed_array_create_from_values(
         );
     }
     let target_h = scope.root_nanbox_f64(target);
+    let ta_h = scope.root_raw_mut_ptr(ta_ptr);
     for k in 0..len {
         let v = arr_h.with_mut_ptr(|arr| crate::array::js_array_get(arr, k as u32));
-        crate::typedarray_hook_slots::js_typed_array_set(
-            ta_ptr,
-            k as i32,
-            f64::from_bits(v.bits()),
-        );
+        // An element's `valueOf` can move the target too.
+        ta_h.with_mut_ptr(|ta_ptr| {
+            crate::typedarray_hook_slots::js_typed_array_set(
+                ta_ptr,
+                k as i32,
+                f64::from_bits(v.bits()),
+            )
+        });
     }
     target_h.get_nanbox_f64()
 }

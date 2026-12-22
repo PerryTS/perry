@@ -1036,3 +1036,6 @@ test_gap_gc_scalar_ctor_arg_rooting
 # An index append into a full array grows through push's helper and stores into
 # the grown head while collections move it (R-APPEND-GROW).
 test_gap_gc_index_append_grow
+
+# --- #17148: %TypedArray%.of on a custom constructor holds its values and target
+test_gap_gc_typed_array_of_custom_ctor
