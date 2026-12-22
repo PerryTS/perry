@@ -594,8 +594,9 @@ proof rests on a typed-array read coerced with ToInt32 (it may hold
 that also has a specialized-ABI clone, a destructuring pattern, a `for…of`
 head, a later declarator of a list, and an already-annotated binding are left
 as written. A `Ptr<Shape>` local gets its class name when the class is
-declared once, at the start of a line, in the same module and has no type
-parameters, or the object type of its record literal (`{ x: number; s: any; }`,
+declared once, at the start of a line, in the same module, has no type
+parameters, and its name appears nowhere else in the module but after `new` or
+`instanceof` (so no type parameter, alias or local can shadow it), or the object type of its record literal (`{ x: number; s: any; }`,
 `number` only for fields whose every store is proven numeric) when the source
 literal spells out every key itself; a `{}` filled in by later stores keeps no
 annotation. CommonJS
