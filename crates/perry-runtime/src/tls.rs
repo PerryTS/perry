@@ -1445,7 +1445,7 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
 }
 
 /// What a SecureContext keeps of its options, in its `context`.
-const SECURE_CONTEXT_FIELDS: [&str; 8] = [
+const SECURE_CONTEXT_FIELDS: [&str; 9] = [
     "ca",
     "cert",
     "crl",
@@ -1454,6 +1454,7 @@ const SECURE_CONTEXT_FIELDS: [&str; 8] = [
     "maxVersion",
     "secureProtocol",
     "ALPNProtocols",
+    "allowPartialTrustChain",
 ];
 
 /// The object with the `SECURE_CONTEXT_FIELDS` of `value`: the `context` of a
