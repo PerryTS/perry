@@ -2114,6 +2114,10 @@ pub(crate) enum Presence {
     /// constructor. Rule NOT-INSTANCE: the same for `Array` and `Date`
     /// (`ns`).
     NotInstance(crate::model::BuiltinNs),
+    /// Rule R-IDX-MEMBER (`Cons::MemberOf`): `A.indexOf(local)` found an
+    /// index, or `A.includes(local)` (`true`) was true: one of the values
+    /// an index read of the binding `A` gives.
+    Member(std::rc::Rc<Expr>, bool),
     /// Rule RP2: `arrayRecordNeedsIterator(local)` true (`Cons::RecordEntry`):
     /// no Array the runtime takes the array arm for.
     RecordProtocol,
@@ -2129,6 +2133,98 @@ pub(crate) enum Presence {
     /// Rule AND-JOIN (`join_sides`): a value that passes every filter of
     /// the first list or every filter of the second.
     Either(std::rc::Rc<(Vec<Presence>, Vec<Presence>)>),
+}
+
+/// `PERRY_FACTS_IDX_MEMBER=0`: rule R-IDX-MEMBER off.
+fn idx_member_on() -> bool {
+    crate::provenance::env("PERRY_FACTS_IDX_MEMBER").as_deref() != Some("0")
+}
+
+/// The search call `e` is: `A.indexOf(x[, from])` (`includes` when asked),
+/// folded by the HIR or a plain method call: `(A, x, from)`.
+fn search_call(e: &Expr, includes: bool) -> Option<(&Expr, &Expr, Option<&Expr>)> {
+    let name = match includes {
+        true => "includes",
+        false => "indexOf",
+    };
+    match e {
+        Expr::ArrayIndexOf {
+            array,
+            value,
+            from_index,
+        } if !includes => Some((array, value, from_index.as_deref())),
+        Expr::ArrayIncludes {
+            array,
+            value,
+            from_index,
+        } if includes => Some((array, value, from_index.as_deref())),
+        Expr::Call { callee, args, .. } if matches!(args.len(), 1 | 2) => match callee.as_ref() {
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == name => Some((object, &args[0], args.get(1))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Rule R-IDX-MEMBER: `c` decided `positive` says the search found the
+/// value: `(A, x, from, includes)`. `indexOf` returns an integral Number
+/// >= -1 (ECMA-262 23.1.3.17 steps 4, 10.b, 11), so the index is found
+/// exactly where `!== -1` / `!= -1` / `> -1` / `>= 0` is true, `=== -1` /
+/// `== -1` / `<= -1` / `< 0` is false, and `~i` is truthy (13.5.6: `~-1` is
+/// 0, no other index gives 0); `includes` returns the Boolean itself.
+fn member_test(c: &Expr, positive: bool) -> Option<(&Expr, &Expr, Option<&Expr>, bool)> {
+    use perry_hir::UnaryOp;
+    fn num(e: &Expr) -> Option<f64> {
+        match e {
+            Expr::Integer(v) => Some(*v as f64),
+            Expr::Number(v) => Some(*v),
+            Expr::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => num(operand).map(|v| -v),
+            _ => None,
+        }
+    }
+    match c {
+        Expr::Unary {
+            op: UnaryOp::BitNot,
+            operand,
+        } if positive => search_call(operand, false).map(|(a, v, f)| (a, v, f, false)),
+        Expr::Compare {
+            op, left, right, ..
+        } => {
+            let (call, lit, op) = match (search_call(left, false), num(right)) {
+                (Some(s), Some(v)) => (s, v, *op),
+                _ => match (search_call(right, false), num(left)) {
+                    (Some(s), Some(v)) => (
+                        s,
+                        v,
+                        match op {
+                            CompareOp::Lt => CompareOp::Gt,
+                            CompareOp::Gt => CompareOp::Lt,
+                            CompareOp::Le => CompareOp::Ge,
+                            CompareOp::Ge => CompareOp::Le,
+                            o => *o,
+                        },
+                    ),
+                    _ => return None,
+                },
+            };
+            let found = match (op, positive) {
+                (CompareOp::Ne | CompareOp::LooseNe, true)
+                | (CompareOp::Eq | CompareOp::LooseEq, false)
+                | (CompareOp::Gt, true)
+                | (CompareOp::Le, false) => lit == -1.0,
+                (CompareOp::Ge, true) | (CompareOp::Lt, false) => lit == 0.0,
+                _ => false,
+            };
+            found.then_some((call.0, call.1, call.2, false))
+        }
+        _ if positive => search_call(c, true).map(|(a, v, f)| (a, v, f, true)),
+        _ => None,
+    }
 }
 
 /// What `arrayRecordNeedsIterator(t)` decided `needs` tells of `t`: rule
@@ -2238,6 +2334,27 @@ fn implied_w<'p>(
     use crate::model::range::{CLIP_GE, CLIP_GT, CLIP_LE, CLIP_LT};
     use perry_hir::{LogicalOp, UnaryOp};
     match c {
+        // Rule R-IDX-MEMBER: the test says `A.indexOf(x)` found an index
+        // (`A.includes(x)` is true), `A` a binding read and `x` a local
+        // the `fromIndex` argument does not write, nor the array binding (the
+        // filter reads `A` after the test ran).
+        _ if depth == 0 && member_test(c, positive).is_some() => {
+            let Some((array, value, from, includes)) = member_test(c, positive) else {
+                return;
+            };
+            let Expr::LocalGet(id) = value else {
+                return;
+            };
+            let Expr::LocalGet(arr) = array else {
+                return;
+            };
+            if !from.is_some_and(|f| expr_has(f, &mut |e| writes(e, *id) || writes(e, *arr))) {
+                out.push(Implied::Present(
+                    *id,
+                    Presence::Member(std::rc::Rc::new(array.clone()), includes),
+                ));
+            }
+        }
         Expr::Logical {
             op: LogicalOp::And,
             left,
@@ -2975,6 +3092,9 @@ impl<'a> Gen<'a> {
             ctl,
             &mut facts,
         );
+        if !idx_member_on() {
+            facts.retain(|f| !matches!(f, Implied::Present(_, Presence::Member(..))));
+        }
         // Rule RP2 / RP2-false through the record's mode local: `use == b`
         // (or a bare `use`) decides `arrayRecordNeedsIterator(s)` of the
         // source `s` it was computed from. Both locals are the record's
@@ -3241,6 +3361,53 @@ impl<'a> Gen<'a> {
                 }
                 if mask != 0 {
                     self.m.cons(src, Cons::TypeIs { mask, dst });
+                }
+            }
+            // Rule R-IDX-MEMBER: the method the receiver finds, and
+            // what a read of any index of it gives (the Get of
+            // 23.1.3.17 step 10.b.i: elements, getters, the chain).
+            Presence::Member(array, includes) => {
+                let arr = self.expr(fx, array.as_ref());
+                let name = match includes {
+                    true => "includes",
+                    false => "indexOf",
+                };
+                let region = self.region();
+                let callee = self.tmp("member-callee");
+                let key = Key::Named(self.m.atom(name));
+                self.m.cons(
+                    arr,
+                    Cons::Load {
+                        key,
+                        dst: callee,
+                        region,
+                    },
+                );
+                let idx = self.tmp("member-index");
+                self.m.add_prim(idx, prim::NUM);
+                let elems = self.tmp("member-elems");
+                self.m.cons(
+                    arr,
+                    Cons::IdxLoad {
+                        idx,
+                        dst: elems,
+                        shape: 0,
+                        enumerable: false,
+                        kept: false,
+                        conv: false,
+                        region,
+                    },
+                );
+                let rule = Cons::MemberOf {
+                    src,
+                    arr,
+                    callee,
+                    elems,
+                    dst,
+                    includes,
+                };
+                for n in [src, arr, callee, elems] {
+                    self.m.cons(n, rule);
                 }
             }
             Presence::NotBuffer(shared) => {

@@ -239,6 +239,21 @@ pub fn map_cons(
         CallableValues { dst } => CallableValues { dst: n(dst) },
         StackOverride { dst } => StackOverride { dst: n(dst) },
         NotObjectProto { dst } => NotObjectProto { dst: n(dst) },
+        MemberOf {
+            src,
+            arr,
+            callee,
+            elems,
+            dst,
+            includes,
+        } => MemberOf {
+            src: n(src),
+            arr: n(arr),
+            callee: n(callee),
+            elems: n(elems),
+            dst: n(dst),
+            includes,
+        },
         NotInstance { ns, hook, dst } => NotInstance {
             ns,
             hook: n(hook),
@@ -981,6 +996,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | StackOverride { .. }
             | NotObjectProto { .. }
             | NotInstance { .. }
+            | MemberOf { .. }
             | NotRegExp { .. }
             | ProtoObjects { .. }
             | NotNull { .. }

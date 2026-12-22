@@ -625,6 +625,23 @@ pub enum Cons {
         hook: NodeId,
         dst: NodeId,
     },
+    /// Rule R-IDX-MEMBER (ECMA-262 23.1.3.17 Array.prototype.indexOf steps
+    /// 9-10: an index is returned only when IsStrictlyEqual(searchElement,
+    /// Get(O, Pk)); 23.1.3.16 includes: SameValueZero): `dst` holds the
+    /// values of `src` that a read of an index of `arr` (`elems`) may give.
+    /// On `src`, `arr`, `callee` and `elems`: it re-runs from each. Every
+    /// value of `src` passes when `callee` (the `indexOf` / `includes` the
+    /// receiver finds) may be anything but the intrinsic Array method, when
+    /// `arr` may be a primitive (a String searches for a substring), and
+    /// when an element may be any value.
+    MemberOf {
+        src: NodeId,
+        arr: NodeId,
+        callee: NodeId,
+        elems: NodeId,
+        dst: NodeId,
+        includes: bool,
+    },
     /// The pattern operand of the RegExp constructor as ECMA-262 22.2.4.1
     /// steps 4-6 convert it: an object with a [[RegExpMatcher]] slot gives
     /// its [[OriginalSource]] and [[OriginalFlags]] (no `source`/`flags`
@@ -1569,6 +1586,7 @@ impl Cons {
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1650,6 +1668,7 @@ impl Cons {
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1739,6 +1758,7 @@ impl Cons {
             Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotInstance { .. } => "notinstance",
+            Cons::MemberOf { .. } => "memberof",
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
@@ -1914,6 +1934,7 @@ impl Cons {
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
+            | Cons::MemberOf { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

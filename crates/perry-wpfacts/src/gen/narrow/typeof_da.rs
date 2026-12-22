@@ -97,6 +97,10 @@ pub(super) fn typeof_member_test<'e>(
 /// clip, whose bound may name other locals, writes no local at all.
 pub(super) fn holds_past(f: &Implied, right: &Expr) -> bool {
     match f {
+        // Rule R-IDX-MEMBER: the filter also reads the array binding.
+        Implied::Present(id, Presence::Member(array, _)) => !expr_has(right, &mut |e| {
+            writes(e, *id) || matches!(array.as_ref(), Expr::LocalGet(a) if writes(e, *a))
+        }),
         Implied::Present(id, _) => !expr_has(right, &mut |e| writes(e, *id)),
         _ => !expr_has(right, &mut |e| written_local(e).is_some()),
     }
