@@ -176,6 +176,7 @@ pub(crate) fn lower_tool_decl(
     }
 
     let mut parameters = Vec::new();
+    let mut promise = None;
     for param in &method.function.params {
         let (ident, has_default) = match &param.pat {
             ast::Pat::Ident(b) => (b, false),
@@ -199,6 +200,11 @@ pub(crate) fn lower_tool_decl(
             Some(_) => bail!("{what}: `@param` `required` must be a boolean"),
         };
         let ty = extract_param_type_with_ctx(&param.pat, Some(ctx));
+        let is_promise = |ty: &Type| matches!(ty, Type::Promise(_));
+        if is_promise(&ty) || matches!(&ty, Type::Union(members) if members.iter().any(is_promise))
+        {
+            promise = Some(ident.id.sym.to_string());
+        }
         parameters.push(ToolParam {
             name: ident.id.sym.to_string(),
             ty: tool_json_type(&ty),
@@ -225,7 +231,11 @@ pub(crate) fn lower_tool_decl(
         result,
         result_nullable,
     };
-    tool.apple_schema().map_err(|e| anyhow!("{what}: {e}"))?;
+    let schema = tool.apple_schema().map_err(|e| anyhow!("{what}: {e}"))?;
+    // `ToolParam::ty` reports the type a promise resolves to.
+    if let (Some(schema), Some(name)) = (schema, promise) {
+        bail!("{what}: `apple.schema` `{schema}` passes plain values, so parameter `{name}` cannot be a promise");
+    }
     ctx.tools.push(tool);
     Ok(())
 }
@@ -401,6 +411,16 @@ class C { @tool({}) run(@param({}, 1) x: string) {} }
                 r#"schema: "system.search""#,
                 "q: string, n?: number",
                 "takes one required string",
+            ),
+            (
+                r#"schema: "system.search""#,
+                "q: Promise<string>",
+                "parameter `q` cannot be a promise",
+            ),
+            (
+                r#"schema: "camera.switchDevice""#,
+                "id?: Promise<string>",
+                "parameter `id` cannot be a promise",
             ),
             (
                 r#"schema: "camera.switchDevice""#,

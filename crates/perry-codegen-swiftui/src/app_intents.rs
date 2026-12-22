@@ -199,9 +199,11 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         );
     }
     for p in &tool.parameters {
+        // The search schema names its parameter.
+        let property = if search { "criteria" } else { &p.name };
         // `perform` would share its name with the intent's method, and Swift
         // reserves `$` for the property wrapper's projection.
-        if p.name == "perform" || p.name.contains('$') {
+        if property == "perform" || property.contains('$') {
             bail!(
                 "{what}: parameter `{}` cannot be an App Intent property",
                 p.name
@@ -219,12 +221,7 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         if let Some(description) = string_field(&p.config, "description") {
             let _ = write!(args, ", description: {}", literal(description));
         }
-        // The search schema names and types its parameter.
-        let (property, ty) = if search {
-            ("criteria", "StringSearchCriteria")
-        } else {
-            (p.name.as_str(), ty)
-        };
+        let ty = if search { "StringSearchCriteria" } else { ty };
         let optional = if p.required { "" } else { "?" };
         let _ = writeln!(
             out,

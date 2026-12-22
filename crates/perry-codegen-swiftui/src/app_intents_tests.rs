@@ -204,3 +204,25 @@ fn a_schema_replaces_the_app_intent_conformance() {
     );
     assert!(swift.contains("var `id`: String?"), "{swift}");
 }
+
+#[test]
+fn a_search_parameter_of_any_name_becomes_criteria() {
+    for name in ["perform", "$query"] {
+        let search = tool(
+            "A",
+            "b",
+            json!({ "apple": { "schema": "system.search" } }),
+            vec![param(name, "string", true, json!({}))],
+            "void",
+        );
+        let swift = emit_app_intents([&search]).unwrap();
+        assert!(
+            swift.contains("var `criteria`: StringSearchCriteria"),
+            "{swift}"
+        );
+        assert!(
+            swift.contains(&format!("args[\"{name}\"] = self.`criteria`.term")),
+            "{swift}"
+        );
+    }
+}
