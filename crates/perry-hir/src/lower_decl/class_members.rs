@@ -502,6 +502,7 @@ pub fn lower_class_method_with_name(
     // Lower decorators from the method's function. They run when the class is
     // defined, not with the body, so they resolve names as the class's own
     // definition does.
+    crate::lower::lower_tool_decl(ctx, method, &name)?;
     let decorators = lower_decorators(ctx, &method.function.decorators);
     with_pending_forward_class_bindings_hidden(ctx, |ctx| {
         lower_class_method_in_scope(ctx, method, name, decorators)

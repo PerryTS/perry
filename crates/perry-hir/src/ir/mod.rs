@@ -24,6 +24,7 @@ mod object_literal;
 mod ops;
 mod source_text;
 mod stmt;
+mod tool;
 mod widget;
 
 // ---- constants.rs ----
@@ -58,6 +59,9 @@ pub use module::{
     LocalSourceSpan, Module, NativeModuleFacts,
 };
 pub use source_text::SourceText;
+
+// ---- tool.rs ----
+pub use tool::{tool_json_type, tools_manifest, ToolDecl, ToolParam};
 
 // ---- widget.rs ----
 pub use widget::{

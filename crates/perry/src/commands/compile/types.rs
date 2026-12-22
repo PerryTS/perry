@@ -143,6 +143,11 @@ pub struct CompileArgs {
     #[arg(long)]
     pub print_hir: bool,
 
+    /// Write the JSON manifest of the program's `@tool` methods
+    /// (`perry/tools`) to this path
+    #[arg(long, value_name = "PATH")]
+    pub emit_intents: Option<PathBuf>,
+
     /// Don't link, just produce object file
     #[arg(long)]
     pub no_link: bool,
