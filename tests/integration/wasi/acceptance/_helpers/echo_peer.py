@@ -1,6 +1,6 @@
 """Host-side echo peer for the round-trip fixtures (dgram_rtt, tcp_rtt).
 
-Echoes every UDP datagram and every TCP read on loopback, each DELAY after it
+Echoes every UDP datagram and every SIZE bytes of TCP on loopback, each DELAY after it
 arrives (so the guest has gone idle when the reply lands), prints
 "<udp port> <tcp port>" once both are bound, and runs until it is killed.
 A NATIVE request is answered instead with what ROUNDS round trips cost a native
@@ -67,12 +67,16 @@ def tcp_native(address) -> bytes:
 def tcp_conn(conn: socket.socket) -> None:
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     with conn:
+        received = b""
         while data := conn.recv(65536):
-            if data == NATIVE:
-                conn.sendall(tcp_native(conn.getsockname()))
-                continue
-            time.sleep(DELAY)
-            conn.sendall(data)
+            received += data
+            while len(received) >= SIZE:
+                message, received = received[:SIZE], received[SIZE:]
+                if message == NATIVE:
+                    conn.sendall(tcp_native(conn.getsockname()))
+                    continue
+                time.sleep(DELAY)
+                conn.sendall(message)
 
 
 def tcp(listener: socket.socket) -> None:
