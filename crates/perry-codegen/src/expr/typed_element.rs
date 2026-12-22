@@ -1179,13 +1179,9 @@ fn store_lane_mode() -> LaneMode {
     })
 }
 
-/// The store's key is proven a Number (`store_lane_admitted`): a numeric
-/// expression, or `x++` / `--x` of a local whose every value is a Number
-/// (`local_is_number`: the facts' Number-only binding, ...), whose result is
-/// then ToNumeric of a Number, a Number.
+/// The store's key is proven a Number (`store_lane_admitted`).
 fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     crate::type_analysis::is_numeric_expr(ctx, index)
-        || matches!(index, Expr::Update { id, .. } if crate::type_analysis::local_is_number(ctx, *id))
 }
 
 fn proof_note(proven: Proof) -> &'static str {
