@@ -5,7 +5,13 @@ use super::*;
 
 pub(crate) fn formatted_deep_equal(left: f64, right: f64, skip_prototype: bool) -> bool {
     let _guard = DeepEqualSkipPrototypeFormatGuard::new(skip_prototype);
-    // Formatting `left` can run an inspect hook that collects.
+    // The text stands for the values: every level, getters read, no object
+    // hidden behind its inspect hook, and key order ignored.
+    let _depth_guard = InspectDepthLimitGuard::new(usize::MAX);
+    let _custom_guard = InspectCustomInspectGuard::new(false);
+    let _getters_guard = InspectGettersGuard::new(true);
+    let _sorted_guard = InspectSortedGuard::new(true);
+    // Formatting `left` can run a getter that collects.
     let scope = crate::gc::RuntimeHandleScope::new();
     let right = scope.root_nanbox_f64(right);
     format_jsvalue_for_json(left, 0) == format_jsvalue_for_json(right.get_nanbox_f64(), 0)

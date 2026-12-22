@@ -1045,3 +1045,7 @@ test_gap_gc_namespace_inspect_hook
 
 # --- #17604: an inspect hook moves the container whose child it is
 test_gap_gc_inspect_hook_containers
+
+# --- #17625: a table cell or a compared member runs code that moves its container
+test_gap_gc_table_user_code
+test_gap_gc_collections_user_code

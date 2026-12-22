@@ -214,6 +214,18 @@ fn inspect_format_arg(val: f64) -> String {
     }
 }
 
+/// A `console.table` cell: `value` inspected at depth 0, or one level past the
+/// cap when `collapse`, where only its inspect hook or its name shows.
+pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
+    let _depth_guard = InspectDepthLimitGuard::new(0);
+    if collapse {
+        let _run = super::circular::InspectRun::begin(value);
+        format_jsvalue(value, 1)
+    } else {
+        inspect_format_arg(value)
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f64 {
     use crate::value::JSValue;
