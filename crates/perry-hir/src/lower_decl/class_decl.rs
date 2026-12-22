@@ -455,19 +455,10 @@ pub fn lower_class_decl(
     // Handle extends clause
     let (extends, extends_name, native_extends, extends_expr) =
         if let Some(ref super_class) = class_decl.class.super_class {
-            if ctx
-                .current_class_inner_name
-                .as_deref()
-                .is_some_and(|inner| is_class_self_heritage(super_class, inner))
+            if let Some(throws) =
+                dead_zone_heritage(ctx, super_class, ctx.current_class_inner_name.as_deref())
             {
-                (
-                    None,
-                    None,
-                    None,
-                    Some(Box::new(crate::lower::throw_reference_error_expr(
-                        "js_throw_reference_error_this_before_super",
-                    ))),
-                )
+                (None, None, None, Some(throws))
             } else if let ast::Expr::Ident(ident) = super_class.as_ref() {
                 let parent_name = ident.sym.to_string();
                 let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)

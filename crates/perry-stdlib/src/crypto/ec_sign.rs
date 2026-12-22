@@ -10,7 +10,6 @@
 
 use super::*;
 use p256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier, RandomizedPrehashSigner};
-use p256::elliptic_curve::Generate;
 use p256::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePublicKey};
 
 /// `asymmetric_key_meta` type ids for EC keys: 2 keeps its historical P-256
@@ -68,6 +67,36 @@ pub(crate) fn parse_ec_public_key_pem(pem: &str) -> Option<EcPublicKey> {
 }
 
 impl EcSigningKey {
+    pub(crate) fn generate(curve: EcdhCurve) -> Self {
+        Self::from_scalar(curve, &curve.generate_scalar()).expect("a generated scalar is valid")
+    }
+
+    pub(crate) fn from_scalar(curve: EcdhCurve, scalar: &[u8]) -> Option<Self> {
+        Some(match curve {
+            EcdhCurve::P256 => EcSigningKey::P256(p256::SecretKey::from_slice(scalar).ok()?),
+            EcdhCurve::P384 => EcSigningKey::P384(p384::SecretKey::from_slice(scalar).ok()?),
+            EcdhCurve::P521 => EcSigningKey::P521(p521::SecretKey::from_slice(scalar).ok()?),
+        })
+    }
+
+    pub(crate) fn scalar(&self) -> Zeroizing<Vec<u8>> {
+        Zeroizing::new(match self {
+            EcSigningKey::P256(k) => k.to_bytes().to_vec(),
+            EcSigningKey::P384(k) => k.to_bytes().to_vec(),
+            EcSigningKey::P521(k) => k.to_bytes().to_vec(),
+        })
+    }
+
+    pub(crate) fn to_private_key_pem(&self) -> Option<String> {
+        use p256::pkcs8::EncodePrivateKey;
+        let pem = match self {
+            EcSigningKey::P256(k) => k.to_pkcs8_pem(Default::default()),
+            EcSigningKey::P384(k) => k.to_pkcs8_pem(Default::default()),
+            EcSigningKey::P521(k) => k.to_pkcs8_pem(Default::default()),
+        };
+        Some(pem.ok()?.to_string())
+    }
+
     pub(crate) fn asym_type(&self) -> u8 {
         match self {
             EcSigningKey::P256(_) => ASYM_EC_P256,
@@ -145,6 +174,24 @@ fn encode_signature(raw: &[u8], der: &[u8], p1363: bool) -> Vec<u8> {
 }
 
 impl EcPublicKey {
+    /// From a SEC1 point.
+    pub(crate) fn from_point(curve: EcdhCurve, point: &[u8]) -> Option<Self> {
+        Some(match curve {
+            EcdhCurve::P256 => EcPublicKey::P256(p256::PublicKey::from_sec1_bytes(point).ok()?),
+            EcdhCurve::P384 => EcPublicKey::P384(p384::PublicKey::from_sec1_bytes(point).ok()?),
+            EcdhCurve::P521 => EcPublicKey::P521(p521::PublicKey::from_sec1_bytes(point).ok()?),
+        })
+    }
+
+    /// The JWK `crv` and the uncompressed SEC1 point.
+    pub(crate) fn crv_and_point(&self) -> (&'static str, Vec<u8>) {
+        match self {
+            EcPublicKey::P256(k) => ("P-256", k.to_sec1_point(false).as_bytes().to_vec()),
+            EcPublicKey::P384(k) => ("P-384", k.to_sec1_point(false).as_bytes().to_vec()),
+            EcPublicKey::P521(k) => ("P-521", k.to_sec1_point(false).as_bytes().to_vec()),
+        }
+    }
+
     pub(crate) fn to_public_key_pem(&self) -> Option<String> {
         let pem = match self {
             EcPublicKey::P256(k) => k.to_public_key_pem(Default::default()),
@@ -215,44 +262,10 @@ impl EcPublicKey {
     }
 }
 
-/// `asymmetric_key_meta` type id for a Node `namedCurve` spelling.
-pub(crate) fn ec_curve_asym_type(name: &str) -> Option<u8> {
-    match name.to_ascii_lowercase().as_str() {
-        "prime256v1" | "secp256r1" | "p-256" => Some(ASYM_EC_P256),
-        "secp384r1" | "p-384" => Some(ASYM_EC_P384),
-        "secp521r1" | "p-521" => Some(ASYM_EC_P521),
-        _ => None,
-    }
-}
-
-/// A fresh P-384 or P-521 key pair as `(private PKCS#8 PEM, public SPKI PEM)`.
-/// P-256 keeps its existing generator (it also serves the JWK encodings).
-pub(crate) fn generate_ec_pem_pair(asym_type: u8) -> Option<(String, String)> {
-    use p256::pkcs8::EncodePrivateKey;
-    let mut rng = rand::rng();
-    let (private, public) = match asym_type {
-        ASYM_EC_P384 => {
-            let k = p384::SecretKey::generate_from_rng(&mut rng);
-            (
-                k.to_pkcs8_pem(Default::default()).ok()?.to_string(),
-                k.public_key().to_public_key_pem(Default::default()).ok()?,
-            )
-        }
-        ASYM_EC_P521 => {
-            let k = p521::SecretKey::generate_from_rng(&mut rng);
-            (
-                k.to_pkcs8_pem(Default::default()).ok()?.to_string(),
-                k.public_key().to_public_key_pem(Default::default()).ok()?,
-            )
-        }
-        _ => return None,
-    };
-    Some((private, public))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use p256::elliptic_curve::Generate;
 
     const DATA: &[u8] = b"header.payload";
 
@@ -292,14 +305,29 @@ mod tests {
         round_trip(parse_ec_signing_key_pem(&pem256).unwrap(), ASYM_EC_P256);
         round_trip(parse_ec_signing_key_pem(&pem384).unwrap(), ASYM_EC_P384);
         round_trip(parse_ec_signing_key_pem(&pem521).unwrap(), ASYM_EC_P521);
-        for t in [ASYM_EC_P384, ASYM_EC_P521] {
-            let (private, public) = generate_ec_pem_pair(t).unwrap();
-            assert_eq!(parse_ec_signing_key_pem(&private).unwrap().asym_type(), t);
-            assert_eq!(parse_ec_public_key_pem(&public).unwrap().asym_type(), t);
+        for (curve, t) in [
+            (EcdhCurve::P256, ASYM_EC_P256),
+            (EcdhCurve::P384, ASYM_EC_P384),
+            (EcdhCurve::P521, ASYM_EC_P521),
+        ] {
+            let key = EcSigningKey::generate(curve);
+            let (private, public) = (
+                key.to_private_key_pem(),
+                key.public_key().to_public_key_pem(),
+            );
+            assert_eq!(
+                parse_ec_signing_key_pem(&private.unwrap())
+                    .unwrap()
+                    .asym_type(),
+                t
+            );
+            assert_eq!(
+                parse_ec_public_key_pem(&public.unwrap())
+                    .unwrap()
+                    .asym_type(),
+                t
+            );
         }
-        assert_eq!(ec_curve_asym_type("P-384"), Some(ASYM_EC_P384));
-        assert_eq!(ec_curve_asym_type("secp521r1"), Some(ASYM_EC_P521));
-        assert_eq!(ec_curve_asym_type("prime256v1"), Some(ASYM_EC_P256));
     }
 
     #[test]

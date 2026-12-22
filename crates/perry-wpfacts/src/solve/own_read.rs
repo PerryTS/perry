@@ -756,7 +756,15 @@ impl Model {
         }
         let w = self.node_l("enum-key-any");
         self.enum_key_watch.insert(t, w);
-        let fa = self.any_key_node(t);
+        // A JSON object's children under the keys no read names sit in its
+        // any-key field (`json_pos`: the wildcard class), each an own
+        // enumerable data property (ECMA-262 25.5.1 CreateDataProperty);
+        // `any_key_node` is where an unknown-key WRITE lands (`named_any`),
+        // and that flows on into the any-key field.
+        let fa = match self.is_json_obj_pos(t) {
+            true => self.field_any(t),
+            false => self.any_key_node(t),
+        };
         self.edge(fa, w);
         for (_, n, store) in self.shaped_of.get(&t).cloned().unwrap_or_default() {
             if store {

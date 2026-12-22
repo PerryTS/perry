@@ -634,6 +634,8 @@ pub struct LoweringContext {
     pub(crate) uses_fetch: bool,
     /// Issue #76 — set when any `WebAssembly.*` HIR variant is lowered.
     pub(crate) uses_webassembly: bool,
+    /// `@tool` methods lowered so far (perry/tools).
+    pub(crate) tools: Vec<ToolDecl>,
     /// #4950: local binding name of a default import from the npm `react`
     /// package (`import React from 'react'`). When set, JSX lowers to
     /// `<local>.createElement(type, props)` so REACT controls when function
@@ -701,23 +703,15 @@ pub struct LoweringContext {
     /// (one defined inside a function body or expression) counts as defined
     /// at the start.
     pub(crate) class_def_positions: HashMap<String, usize>,
-    /// Names of lexical `let`/`const`/`class` bindings declared in the current
-    /// (or an enclosing, same-function) block scope that are still resolvable as
-    /// forward references — i.e. a bare read of the name before its declarator
-    /// lowers to a throwing get. Used ONLY by the `typeof` lowering (#6062): a
-    /// `typeof <name>` whose operand isn't yet a live local suppresses the throw
-    /// (spec `GetValue`-skips for unresolvable refs → `"undefined"`), but a
-    /// declared-but-uninitialized lexical in its TDZ must throw. Presence here
-    /// distinguishes a forward lexical (→ throw) from a genuinely undeclared
-    /// global name (→ `"undefined"`). Populated per block by
-    /// `lower_stmts_using_aware` (pre-scan of the block's direct lexical decls)
-    /// and cleared across function boundaries in `enter_scope`/`exit_scope`,
-    /// since a `typeof` inside a nested closure is runtime-timing-dependent and
-    /// must not statically throw. A post-declaration `typeof` never consults this
-    /// — by then the name is a live local and never reaches the suppressing arm.
-    pub(crate) forward_lexical_names: HashSet<String>,
-    /// Function-boundary save stack for `forward_lexical_names` (see above).
-    pub(crate) forward_lexical_saves: Vec<HashSet<String>>,
+    /// The visible placeholders of `lower::dead_zone`.
+    pub(crate) dead_bindings: Vec<super::dead_zone::DeadBinding>,
+    /// What each active `enter_scope` hid; `None` for a scope that runs in
+    /// place.
+    pub(crate) dead_binding_saves: Vec<Option<Vec<super::dead_zone::DeadBinding>>>,
+    /// The next `enter_scope` is for code that runs where it stands (a catch
+    /// clause, a synthesized immediately called arrow), so it keeps the
+    /// placeholders visible.
+    pub(crate) next_scope_runs_in_place: bool,
     /// Names bound by an enclosing `catch (e)` parameter that is currently in
     /// scope (a stack, innermost last). Annex B B.3.4: a `var e = init;` whose
     /// name collides with a live catch parameter assigns to that *catch

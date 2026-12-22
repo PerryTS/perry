@@ -637,6 +637,7 @@ impl GcTriggerThresholdTestGuard {
     }
 
     pub(super) fn make_arena_trigger_due(&self) {
+        crate::arena::fill_one_young_block();
         // Just-due against the compared quantity (copying capacity: gross arena
         // bytes minus dedicated-leaf capacity), not zero: with debt-proportional assist pacing
         // (`gc_mutator_assist_scaled_work_units`), trigger=0 would read the

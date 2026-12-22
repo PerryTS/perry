@@ -774,7 +774,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_certificate_export_challenge", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_create_sign", DOUBLE, &[I64]);
     module.declare_function("js_crypto_create_verify", DOUBLE, &[I64]);
-    module.declare_function("js_crypto_create_ecdh", DOUBLE, &[I64]);
+    module.declare_function("js_crypto_create_ecdh", DOUBLE, &[DOUBLE]);
     module.declare_function(
         "js_crypto_create_diffie_hellman",
         DOUBLE,

@@ -3,7 +3,7 @@ pub(super) use std::sync::Mutex;
 
 pub(super) use crate::crypto::util::{
     b64u_decode_uint, b64u_uint, rsa_e, rsa_n, rsa_private_key_from_components, rsa_public_key,
-    rsa_public_key_from_spki_der, RSA_MAX_SIGNATURE_LEN,
+    rsa_public_key_from_spki_der, string_fields_object, RSA_MAX_SIGNATURE_LEN,
 };
 pub(super) use aes::cipher::{
     Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit as AesBlockKeyInit,
@@ -96,8 +96,9 @@ pub(super) unsafe fn buffer_payload_copy(addr: usize) -> Vec<u8> {
 #[allow(dead_code)]
 pub(super) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 pub(super) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
+#[allow(dead_code)]
 pub(super) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
-#[allow(dead_code)] // NaN-box tag kept beside STRING_TAG; no webcrypto path builds a short string
+#[allow(dead_code)]
 pub(super) const SHORT_STRING_TAG: u64 = 0x7FF9_0000_0000_0000;
 pub(super) const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 pub(super) const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;

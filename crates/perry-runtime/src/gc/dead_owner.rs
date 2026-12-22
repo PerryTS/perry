@@ -545,6 +545,13 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
         full_only: false,
         young_prune: None,
     },
+    DeadKeyPrune {
+        table: "SERIALIZERS (v8.Serializer refs)",
+        owner: DeadKeyOwner::Any,
+        prune: crate::child_process::prune_dead_v8_serializer_refs,
+        full_only: false,
+        young_prune: None,
+    },
 ];
 
 fn fan_out(is_dead_owner: &dyn Fn(usize) -> bool, young_only: bool, mut diag: Option<&mut String>) {

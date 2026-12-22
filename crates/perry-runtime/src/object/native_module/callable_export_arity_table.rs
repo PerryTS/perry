@@ -45,7 +45,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
         ("cluster", "listeners" | "rawListeners" | "setMaxListeners") => Some(1),
         ("cluster", "removeAllListeners") => Some(1),
         // #6563: node-pty `spawn(file, args, options)`.
-        ("node-pty", "spawn") => Some(3),
+        ("node-pty" | "bun-pty", "spawn") => Some(3),
         ("events", "EventEmitter") => Some(1),
         ("events", "EventEmitterAsyncResource") => Some(0),
         ("events", "addAbortListener") => Some(2),
@@ -152,7 +152,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
         ("fs", "readFileSync") => Some(2),
         ("util", "isArray") => Some(1),
         ("util", "debug" | "debuglog" | "inherits") => Some(2),
-        ("console", "context") => Some(1),
+        ("console", "Console" | "context") => Some(1),
         ("console", "createTask") => Some(0),
         ("util", "MIMEParams") => Some(0),
         ("util", "MIMEType") => Some(1),
@@ -328,6 +328,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             ("zstdDecompressSync", 1),
         ],
     ),
+    ("bun-pty", &[("spawn", 3)]),
     (
         "bun.ant",
         &[
@@ -377,7 +378,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             ("setupPrimary", realm_native_cluster_setupPrimary_metadata!(length)),
         ],
     ),
-    ("console", &[("context", realm_native_console_context_metadata!(length)), ("createTask", 0)]),
+    ("console", &[("Console", realm_native_console_Console_metadata!(length)), ("context", realm_native_console_context_metadata!(length)), ("createTask", 0)]),
     (
         "crypto",
         &[

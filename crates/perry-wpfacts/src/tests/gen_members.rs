@@ -214,3 +214,16 @@ console.log(s);
         "with the rules the delegate's pulls add their IterResults: {extra:?}"
     );
 }
+
+#[test]
+fn async_dispose_calls_the_generators_own_return() {
+    let src = r#"
+function hit() { return Promise.resolve(7); }
+async function* source() { yield 1; }
+const g: any = source();
+g.return = function () { return hit(); };
+g[Symbol.asyncDispose]();
+"#;
+    assert!(hit_runs(src, true));
+    assert!(!hit_runs(src, false));
+}

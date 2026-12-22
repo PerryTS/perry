@@ -1,0 +1,1 @@
+On macOS, a program that defines no function names its module frame in `Error.stack` and `Error.captureStackTrace` (`at file:///…/main.mts`) instead of printing `at <anonymous>`: codegen keeps the function-record registration on Mach-O, where the runtime cannot read the static record bounds (#17245).

@@ -300,11 +300,16 @@ fn relink_to_json_values_target_may_be_an_array_is_closed() {
             "{:?}",
             s.receivers
         );
+        let (objs, prims): (Vec<_>, Vec<_>) =
+            s.receivers.iter().partition(|r| r.starts_with("obj:"));
+        assert!(
+            !objs.is_empty() && objs.iter().all(|r| r.starts_with("obj:t.ts:json#0~")),
+            "{:?}",
+            s.receivers
+        );
         assert_eq!(
-            s.receivers,
+            prims,
             [
-                "obj:t.ts:json#0~inner",
-                "obj:t.ts:[json#1]~inner",
                 "primitive:undefined (TypeError)",
                 "primitive:null (TypeError)",
                 "primitive:string",

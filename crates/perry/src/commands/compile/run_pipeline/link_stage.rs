@@ -152,6 +152,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         opt_report_format,
         statepoint_report_format,
         &typed_feedback,
+        &ctx,
     )?;
 
     // A WASI link returns below: it reads no atom census, links no stdlib.

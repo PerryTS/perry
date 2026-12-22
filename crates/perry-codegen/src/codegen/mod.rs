@@ -81,6 +81,8 @@ mod deferred_namespace;
 mod fetch_userland_tests;
 #[cfg(test)]
 mod number_local_root_tests;
+#[cfg(test)]
+mod param_cell_root_order_tests;
 mod shared_class_method_bodies;
 pub use constructor_contracts::{ConstructorContracts, ResolvedConstructorContracts};
 mod ctor_arity;
@@ -1129,6 +1131,7 @@ fn lower_module(
         local_generator_funcs,
         fixed_generator_funcs,
         async_step_closures: hir.async_step_closures.iter().copied().collect(),
+        defaulted_params: crate::scope_env::defaulted_params(hir),
         module_global_proven_types: std::collections::HashMap::new(),
         module_global_transfers: std::collections::HashMap::new(),
         funcs_reading_dynamic_this,
@@ -1299,6 +1302,7 @@ fn lower_module(
         option_stable_bindings: Default::default(),
         loop_pushed_arrays: Default::default(),
         definite_init: Default::default(),
+        var_proof_scopes: Default::default(),
         disable_buffer_fast_path,
         flat_const_arrays: {
             // Issue #50: fold module-level `const X: number[][] = [[int, ...], ...]`
@@ -1548,6 +1552,7 @@ fn lower_module(
             &cross_module.wpfacts,
             &cross_module.local_generator_funcs,
             &cross_module.async_step_closures,
+            &cross_module.defaulted_params,
             &|id| i32_controls.contains(&id) || i1_controls.contains(&id),
         );
         cross_module.scope_map.admit_int_cells(cells);
@@ -1559,6 +1564,7 @@ fn lower_module(
     cross_module.capture_type_proofs =
         crate::collectors::typed_locals::capture_proofs(hir, &module_boxed_vars, &module_globals);
     cross_module.definite_init = crate::collectors::definite_init::collect(hir);
+    cross_module.var_proof_scopes = crate::collectors::var_proof_scope::collect(hir);
     // #6369: the *receiver-type oracle* for closure bodies — every module-wide
     // `Stmt::Let` type, with NO representation-driven filtering. `FnCtx.
     // local_types` is what `static_type_of` / `is_array_expr` /

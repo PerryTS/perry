@@ -24,6 +24,7 @@ fn refusal(key_type: &str, format: &str) -> Option<String> {
         scope.root_nanbox_f64(nanbox_str(ptr))
     };
     let (format, cipher, passphrase) = (text(format), text("aes-256-cbc"), text("secret phrase"));
+    let curve = text("prime256v1");
     let encoding = object(&[
         (b"format", format.get_nanbox_f64()),
         (b"cipher", cipher.get_nanbox_f64()),
@@ -31,6 +32,7 @@ fn refusal(key_type: &str, format: &str) -> Option<String> {
     ]);
     let options = scope.root_nanbox_f64(object(&[
         (b"modulusLength", 1024.0),
+        (b"namedCurve", curve.get_nanbox_f64()),
         (b"privateKeyEncoding", encoding),
     ]));
     let name = scope.root_raw_mut_ptr(js_string_from_bytes(

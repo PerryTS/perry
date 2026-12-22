@@ -139,12 +139,13 @@ static uint64_t k6_crc(const uint8_t *page, uint64_t n) {
 }
 
 /* K7: 1,024 batches of 1,024 u32 rows; each op filters one batch and sums the
- * values above 2048. */
+ * values above 2048. The batch sum is 64-bit, as a TypeScript sum of uint32
+ * values is exact and Perry holds it in an i64. */
 static uint64_t k7_filter(const uint32_t *col, uint64_t n) {
     uint64_t s = 0;
     for (uint64_t i = 0; i < n; i++) {
         const uint32_t *b = col + ((i & 1023) << 10);
-        uint32_t acc = 0;
+        uint64_t acc = 0;
         for (int j = 0; j < 1024; j++) {
             uint32_t v = b[j];
             acc += (v > 2048) ? v : 0;

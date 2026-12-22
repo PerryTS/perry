@@ -88,17 +88,6 @@ pub(crate) fn is_native_dispatch_member(module: &str, class: &str, prop: &str) -
                             | "writableFinished"
                     )
             }
-            "HttpsServer" => matches!(
-                prop,
-                "listening"
-                    | "headersTimeout"
-                    | "keepAliveTimeout"
-                    | "keepAliveTimeoutBuffer"
-                    | "requestTimeout"
-                    | "timeout"
-                    | "maxHeadersCount"
-                    | "maxRequestsPerSocket"
-            ),
             "Agent" => matches!(prop, "createConnection" | "createSocket"),
             _ => true,
         },

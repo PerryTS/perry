@@ -1097,6 +1097,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// completion/timer queues on the worker thread and alias the main
     /// thread's heap.
     pub async_step_closures: std::collections::HashSet<u32>,
+    /// `scope_env::defaulted_params` of this module.
+    pub defaulted_params: std::collections::HashSet<u32>,
     /// Module-global runtime kinds proven directly from their initializer and
     /// invalidated by any module-wide write. Used by the worker-thread safety
     /// check; declared module types are intentionally excluded (#7846).
@@ -1467,6 +1469,9 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// Bindings assigned before any reader can run
     /// (`collectors::definite_init`), module-wide.
     pub definite_init: crate::collectors::DefiniteInit,
+    /// `var` bindings whose declarator proves nothing about some later read
+    /// (`collectors::var_proof_scope`), module-wide.
+    pub var_proof_scopes: crate::collectors::var_proof_scope::VarProofScopes,
     /// Debug/benchmark switch that forces Buffer/Uint8Array accesses through
     /// the generic helper path.
     pub disable_buffer_fast_path: bool,

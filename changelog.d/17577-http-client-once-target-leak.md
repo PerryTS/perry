@@ -1,0 +1,1 @@
+A fired `once` listener on a client `IncomingMessage` (`res.once(...)`, `res.prependOnceListener(...)`) no longer leaves its entry in the response's once-target table, so the response stops tracing the fired listener and the table no longer grows with each `once` registration.

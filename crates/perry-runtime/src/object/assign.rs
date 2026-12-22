@@ -590,6 +590,29 @@ unsafe fn object_assign_string_source(
     }
 }
 
+/// Whether `[[GetOwnProperty]](key)` of `source` is an enumerable property. A
+/// Proxy's trap is user code, so the caller roots both across the call.
+pub(crate) unsafe fn own_property_is_enumerable(source: f64, key: f64) -> bool {
+    use super::descriptors::OwnProperty;
+    match super::descriptors::own_property(source, key) {
+        Some(OwnProperty::Data(_, attrs) | OwnProperty::Accessor(_, _, attrs)) => {
+            attrs.enumerable()
+        }
+        Some(OwnProperty::Public(desc)) => {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let desc_h = scope.root_nanbox_f64(desc);
+            let ek = crate::string::static_key_atom(b"enumerable");
+            let desc_ptr = (desc_h.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
+                as *const ObjectHeader;
+            !desc_ptr.is_null()
+                && crate::value::js_is_truthy(crate::object::js_object_get_field_by_name_f64(
+                    desc_ptr, ek,
+                )) != 0
+        }
+        None => false,
+    }
+}
+
 /// Copy own enumerable properties via [[OwnPropertyKeys]], [[GetOwnProperty]]
 /// and [[Get]], in spec order. This handles ordinary and Proxy sources alike;
 /// getters, target setters and traps can change the source between keys.
@@ -628,23 +651,7 @@ unsafe fn object_assign_enumerated_source(
         // Resolve the live descriptor without materializing ordinary property
         // facts. Proxy/exotic descriptors keep their public representation and
         // traps; the subsequent Get must still observe any intervening changes.
-        use super::descriptors::OwnProperty;
-        let enumerable = match super::descriptors::own_property(source_f64, key_f64) {
-            Some(OwnProperty::Data(_, attrs) | OwnProperty::Accessor(_, _, attrs)) => {
-                attrs.enumerable()
-            }
-            Some(OwnProperty::Public(desc)) => {
-                let desc_h = iter_scope.root_nanbox_f64(desc);
-                let ek = crate::string::static_key_atom(b"enumerable");
-                let desc_ptr = (desc_h.get_nanbox_f64().to_bits() & crate::value::POINTER_MASK)
-                    as *const ObjectHeader;
-                !desc_ptr.is_null()
-                    && crate::value::js_is_truthy(crate::object::js_object_get_field_by_name_f64(
-                        desc_ptr, ek,
-                    )) != 0
-            }
-            None => false,
-        };
+        let enumerable = own_property_is_enumerable(source_f64, key_f64);
         if !enumerable {
             continue;
         }

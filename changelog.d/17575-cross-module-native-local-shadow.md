@@ -1,0 +1,1 @@
+A function-local binding no longer makes a same-named imported binding a native instance, or takes an imported binding's native class: the cross-module native-instance pass tracks locals by binding id and keeps its name map for imported bindings only.

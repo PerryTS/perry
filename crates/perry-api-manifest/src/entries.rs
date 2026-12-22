@@ -108,6 +108,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "perry/system",   // OS integration (keychain, notifications, …)
     "perry/plugin",   // compile-time plugin surface
     "perry/widget",   // home-screen widgets (WidgetKit/Glance)
+    "perry/tools",    // agent-callable tools (App Intents / MCP manifest)
     "perry/i18n",     // internationalization runtime
     "worker_threads", // (Node builtin) OS-thread workers
     "perry/thread",   // perry-native threading (parallelMap/spawn)
@@ -234,6 +235,7 @@ pub const RUNTIME_ONLY_MODULES: &[&str] = &[
     "perry/ios",
     "perry/system",
     "perry/widget",
+    "perry/tools",
     "perry/i18n",
     "perry/thread",
     "perry/native",

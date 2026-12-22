@@ -83,11 +83,16 @@ pub const NOT_TYPEOF_FN: u8 = 32;
 /// object but a program function, a native function or a bound function
 /// (a class ref is called through no closure pointer: it is kept too).
 pub const ITER_SELF: u8 = 33;
-/// Rule PX-KEY-NUM: a key value whose ToPropertyKey (ECMA-262 7.1.19) is
-/// neither the value itself (a String, a Symbol) nor a Number's text:
-/// `undefined`, `null`, a Boolean, a BigInt (their ToString, 7.1.17), or an
-/// object (ToPrimitive, 7.1.1, runs its code). Every object token admits it.
+/// Rule PX-KEY-NUM: a primitive key value whose ToPropertyKey (ECMA-262
+/// 7.1.19) is neither the value itself (a String, a Symbol) nor a Number's
+/// text: `undefined`, `null`, a Boolean, a BigInt. ToPrimitive (7.1.1)
+/// returns a primitive as it is, so the key is its ToString (7.1.17):
+/// always a String, never a Symbol. No object token admits it.
 pub const KEY_COERCED: u8 = 34;
+/// Rule PX-KEY-NUM: an object key value. ToPropertyKey (7.1.19) runs its
+/// ToPrimitive (7.1.1), whose code returns any primitive: the key is some
+/// String or Symbol. Every object token admits it, no primitive.
+pub const KEY_OBJECT: u8 = 35;
 
 /// The primitive kinds (`prim` bits) a test admits.
 pub fn prims(test: u8) -> u16 {
@@ -132,6 +137,7 @@ pub fn prims(test: u8) -> u16 {
         NOT_TYPEOF_FN => p::ALL,
         ITER_SELF => p::ALL,
         KEY_COERCED => p::UNDEF | p::NULL | p::BOOL | p::BIGINT,
+        KEY_OBJECT => 0,
         // `0`, `""`, `false`, `0n`, `null`, `undefined`.
         _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
     }
@@ -149,6 +155,6 @@ pub fn objects(test: u8) -> bool {
             | NOT_TRUE
             | NOT_NULL
             | NOT_SYMBOL
-            | KEY_COERCED
+            | KEY_OBJECT
     )
 }

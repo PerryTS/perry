@@ -839,6 +839,13 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let callable = scope.root_nanbox_f64(bound_native_callable_export_value(module_name, "ok"));
+    // The `ok` cell is shared, so its members are installed once: a later read
+    // must not overwrite what the program assigned. `default` is set last.
+    let ok = crate::value::JSValue::from_bits(callable.get_nanbox_f64().to_bits())
+        .as_pointer::<crate::closure::ClosureHeader>() as usize;
+    if crate::closure::closure_has_own_dynamic_prop(ok, "default") {
+        return callable.get_nanbox_f64();
+    }
 
     for method in ASSERT_PROTOTYPE_METHODS {
         let method_value = bound_native_callable_export_value(module_name, method);
@@ -855,7 +862,6 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
     let closure = crate::value::JSValue::from_bits(callable.get_nanbox_f64().to_bits())
         .as_pointer::<crate::closure::ClosureHeader>() as usize;
     crate::closure::closure_set_dynamic_prop(closure, "strict", strict);
-    crate::closure::closure_set_dynamic_prop(closure, "default", callable.get_nanbox_f64());
     // The constructors are the `assert` module's own, shared by `assert/strict`.
     let constructors: [(&str, extern "C" fn(i32) -> f64); 2] = [
         ("AssertionError", super::assert_assertion_error_export),
@@ -867,6 +873,7 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
             .as_pointer::<crate::closure::ClosureHeader>() as usize;
         crate::closure::closure_set_dynamic_prop(closure, constructor, value);
     }
+    crate::closure::closure_set_dynamic_prop(ok, "default", callable.get_nanbox_f64());
     callable.get_nanbox_f64()
 }
 
@@ -1166,9 +1173,60 @@ fn util_inspect_styles() -> f64 {
         "module" => string("underline"); }
 
         let value = native_object_value(obj);
+        // Node's style and color tables are `Object.create(null)`-shaped.
+        crate::object::js_object_set_prototype_of(value, f64::from_bits(crate::value::TAG_NULL));
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let styles = scope.root_nanbox_f64(value);
+        let regexp = scope.root_nanbox_f64(util_inspect_highlight_regexp_value());
+        let key = crate::string::js_string_from_bytes(b"regexp".as_ptr(), 6);
+        unsafe {
+            js_object_set_field_by_name(
+                crate::value::js_nanbox_get_pointer(styles.get_nanbox_f64()) as *mut ObjectHeader,
+                key,
+                regexp.get_nanbox_f64(),
+            );
+        }
+        let value = styles.get_nanbox_f64();
         slot.set(value.to_bits());
         value
     })
+}
+
+/// Node's `styles.regexp`: `highlightRegExp`, whose `colors` lists the
+/// palette it cycles through for nested groups.
+fn util_inspect_highlight_regexp_value() -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(async_hooks_static_method_value(
+        crate::fn_info!(util_inspect_highlight_regexp, 1; with_declared(1)),
+        "highlightRegExp",
+        1,
+    ));
+    let colors = ["green", "red", "yellow", "cyan", "magenta"];
+    let arr = scope.root_raw_mut_ptr(crate::array::js_array_alloc(colors.len() as u32));
+    for color in colors {
+        let string = native_string_value(color);
+        arr.set_raw_mut_ptr(arr.with_mut_ptr(|a| crate::array::js_array_push_f64(a, string)));
+    }
+    let colors = arr.with_mut_ptr(|a: *mut crate::array::ArrayHeader| {
+        crate::value::js_nanbox_pointer(a as i64)
+    });
+    let function = function.get_nanbox_f64();
+    crate::closure::closure_set_dynamic_prop(
+        crate::value::js_nanbox_get_pointer(function) as usize,
+        "colors",
+        colors,
+    );
+    function
+}
+
+/// shortcut: returns the source unstyled, as every Perry inspect is uncolored;
+/// colorize the groups if `colors: true` output lands.
+extern "C" fn util_inspect_highlight_regexp(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    source: f64,
+) -> f64 {
+    source
 }
 
 fn util_inspect_colors() -> f64 {
@@ -1178,7 +1236,7 @@ fn util_inspect_colors() -> f64 {
             return f64::from_bits(bits);
         }
         crate::realm_decl! { "node:sys.inspect.colors", provider = ansi_colors; }
-        let obj = js_object_alloc(0, 0);
+        let obj = crate::object::js_object_alloc_null_proto_ordinary(0);
         for style in crate::util_style_text::INSPECT_COLOR_STYLES {
             native_set_field(obj, style.name, native_color_tuple(style.open, style.close));
         }

@@ -679,7 +679,7 @@ engine tests, 20 runtime component tests and five command acceptance phases.
 The moving run copies six objects, verifies six evacuation cycles and
 protects retired from-space. Dynamic short strings such as `String(exitCode)`
 are covered, along with closed defaults and independent capability grants.
-The [execution receipt](validation/component-commands-20261021.json) records
+The [execution receipt](audits/wasi-component-validation-2026-10-21/component-commands-20261021.json) records
 the source revisions and artifact/log hashes. That historical P2 receipt does
 not establish HTTP, P3 async, other native host platforms or I/O cancellation
 support; see the newer P3 receipt above.
@@ -1195,7 +1195,7 @@ and requires actual copied objects and evacuation verification. Both normal
 and forced-moving runs pass. Wasm execution does not claim native from-space
 memory protection. A second fixture imports and exports the same resource
 interface, rejects cross-type substitutions, and passes nested ownership
-transfer and destruction checks from Rust. The [execution receipt](validation/component-guest-resources-20261021.json)
+transfer and destruction checks from Rust. The [execution receipt](audits/wasi-component-validation-2026-10-21/component-guest-resources-20261021.json)
 records the exact source, artifact hashes and moving-GC witnesses.
 
 The native WASI-provider profile has passed on Linux with freshly built
@@ -1222,7 +1222,7 @@ and moving-GC runs. The fixture verifies separate local-bind and destination
 grants, denied addresses/ports, DNS capability separation and fresh-instance
 isolation. The moving network run copied 178 objects, passed six evacuation
 checks and protected retired from-space. The
-[networking receipt](validation/wasi-network-interop-20261021.json) records
+[networking receipt](audits/wasi-component-validation-2026-10-21/wasi-network-interop-20261021.json) records
 the source, traffic and artifact identities. This does not establish UDP
 support in Perry-authored WASI guests or qualify blocking-I/O cancellation,
 HTTP or P3.
@@ -1233,7 +1233,7 @@ runtime tests pass, together with 21 native and 34 guest acceptance phases.
 The native host-resource fixture covers ownership rollback, aliases, foreign
 types, callback lifetimes, retained owners, explicit disposal and throwing
 destructors. Its moving-GC run copied 1,107 objects, passed 81 evacuation
-checks and protected retired from-space. The [execution receipt](validation/component-host-resources-20261021.json)
+checks and protected retired from-space. The [execution receipt](audits/wasi-component-validation-2026-10-21/component-host-resources-20261021.json)
 records the exact source and artifact/log hashes. That receipt predates
 deferred cleanup and does not qualify the new finalization path.
 
@@ -1249,7 +1249,7 @@ on an earlier revision with byte-identical engine and ABI sources.
 The finalization delivery regression installs production root scanners and
 forces collection from each async init hook. The old implementation delivers
 only one of three jobs; the fixed implementation delivers all three and
-retains their identities. The [cleanup receipt](validation/component-cleanup-20261021.json)
+retains their identities. The [cleanup receipt](audits/wasi-component-validation-2026-10-21/component-cleanup-20261021.json)
 records both source revisions, acceptance reports and artifact/log hashes.
 
 Guest deferred cleanup is qualified on source
@@ -1265,7 +1265,7 @@ The checkpoint regression fails against the old implementation because it
 runs an immediate during the export checkpoint. The fixed implementation runs
 only the microtask, retains the returned value across an observed move during
 that checkpoint, and leaves the immediate for explicit later dispatch. The
-[guest cleanup receipt](validation/component-guest-cleanup-20261021.json)
+[guest cleanup receipt](audits/wasi-component-validation-2026-10-21/component-guest-cleanup-20261021.json)
 records both revisions and the matching artifact/log identities.
 
 The combined profile passed on source
@@ -1281,7 +1281,7 @@ checks explicit exit status and library survival after command traps, then
 runs another command after library disposal. Its moving-GC run copied 53
 objects and passed 15 evacuation checks with retired from-space protected.
 The guest resource run copied 5,225 objects and passed 217 evacuation checks.
-The [combined receipt](validation/component-integration-20261021.json)
+The [combined receipt](audits/wasi-component-validation-2026-10-21/component-integration-20261021.json)
 records exact phase sets, all eight moving-GC witnesses and artifact/log
 identities. The required component gate now also runs the full `weakref::`
 and `finreg` test selections; an earlier narrow filter is not counted as a
@@ -1341,7 +1341,7 @@ on PR head `dfd880f2fae16bba04c99ce354417252331fa8dd`, tested as merge revision
 standalone command cases, 14 native component phases, and 34 guest component
 phases. Native moving runs recorded copied objects and protected from-space;
 the WASI resource run recorded 206 verified collections and 4,579 copied
-objects. The [receipt](validation/component-required-ci-20261021.json) records
+objects. The [receipt](audits/wasi-component-validation-2026-10-21/component-required-ci-20261021.json) records
 source revisions, artifact digest and phase names. This qualifies promotion
 of the existing Linux component profile; host-defined resources and native
 command hosting remain separate changes.

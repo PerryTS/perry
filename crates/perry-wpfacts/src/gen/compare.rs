@@ -21,7 +21,9 @@ impl<'a> Gen<'a> {
             {
                 // `===` / `!==` (IsStrictlyEqual) runs no protocol; it
                 // compares objects by identity. Against a primitive
-                // literal it is a presence test, no identity.
+                // literal it is a presence test, no identity; so it is
+                // against a well-known Symbol (R-PRIM-EQ-SYM): an object
+                // is never a Symbol (7.2.15 step 1).
                 // `-0 === 0`: the compare absorbs the sign (`zero_sign`).
                 let l = self.expr_zs(fx, left);
                 let lo = self
@@ -35,7 +37,9 @@ impl<'a> Gen<'a> {
                     .filter(|_| matches!(right, Expr::TypeOf(_)));
                 self.raise_on(l);
                 self.raise_on(r);
-                if !primitive_literal(left) && !primitive_literal(right) {
+                let no_identity =
+                    |e: &Expr| primitive_literal(e) || matches!(e, Expr::WellKnownSymbol(_));
+                if !no_identity(left) && !no_identity(right) {
                     self.m.identity(l, IdentityRoute::StrictEq);
                     self.m.identity(r, IdentityRoute::StrictEq);
                 }
@@ -120,7 +124,11 @@ impl<'a> Gen<'a> {
 
     /// Rule R-PRIM-EQ: `x === lit` / `x !== lit` (either order) with
     /// `lit` a String, Boolean, `null` or `undefined` literal: the Boolean
-    /// is decided by the values of `x` (`Cons::PrimEqual`). `None`: another
+    /// is decided by the values of `x` (`Cons::PrimEqual`). Rule
+    /// R-PRIM-EQ-SYM: so it is with `lit` a well-known Symbol
+    /// (`Symbol.iterator`, ...): `Symbol.<name>` is non-writable and
+    /// non-configurable (ECMA-262 20.4.2.*) and names one Symbol value
+    /// (6.1.5.1), the one its identity atom stands for. `None`: another
     /// compare (a Number or BigInt literal, two non-literals, two
     /// literals), handled by the strict presence test when applicable.
     fn prim_eq_value(
@@ -131,14 +139,18 @@ impl<'a> Gen<'a> {
         l: NodeId,
         r: NodeId,
     ) -> Option<NodeId> {
-        use crate::model::prim_lit;
+        use crate::model::PrimLit;
         if !matches!(op, CompareOp::Eq | CompareOp::Ne) {
             return None;
         }
         let is_lit = |e: &Expr| {
             matches!(
                 e,
-                Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::String(_)
+                Expr::Undefined
+                    | Expr::Null
+                    | Expr::Bool(_)
+                    | Expr::String(_)
+                    | Expr::WellKnownSymbol(_)
             )
         };
         let (x, lit) = match (is_lit(left), is_lit(right)) {
@@ -147,11 +159,16 @@ impl<'a> Gen<'a> {
             _ => return None,
         };
         let lit = match lit {
-            Expr::Undefined => prim_lit::UNDEF,
-            Expr::Null => prim_lit::NULL,
-            Expr::Bool(true) => prim_lit::TRUE,
-            Expr::Bool(false) => prim_lit::FALSE,
-            Expr::String(s) => prim_lit::STR0 + self.m.str_const_atom(s)?,
+            Expr::Undefined => PrimLit::Undef,
+            Expr::Null => PrimLit::Null,
+            Expr::Bool(true) => PrimLit::True,
+            Expr::Bool(false) => PrimLit::False,
+            Expr::String(s) => PrimLit::Str(self.m.str_const_atom(s)?),
+            // The identity atom `symbol_kids` gives the Symbol's value.
+            Expr::WellKnownSymbol(name) => PrimLit::Sym(
+                self.m
+                    .atom(&format!("{}{name}", crate::builtins::WK_PREFIX)),
+            ),
             _ => return None,
         };
         let out = self.tmp("primeq");

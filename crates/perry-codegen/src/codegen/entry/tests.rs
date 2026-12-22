@@ -118,6 +118,7 @@ fn empty_module() -> Module {
         exported_objects: Vec::new(),
         exported_functions: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),
@@ -1039,6 +1040,22 @@ fn module_stack_identity_is_static_without_startup_registration() {
     assert!(header.contains("section \"perry_js_text\""), "{header}");
     assert!(
         !ir.contains("call void @js_register_function_metadata"),
+        "{ir}"
+    );
+}
+
+/// #17245: the runtime cannot bind the static record bounds on Mach-O, so a
+/// module that publishes no callable keeps its registration there, or its
+/// frame renders as `at <anonymous>`.
+#[test]
+fn module_stack_identity_registers_on_mach_o() {
+    let mut opts = entry_opts("executable");
+    opts.target = Some("aarch64-apple-darwin".into());
+    opts.app_metadata.module_source_path = Some("/app/main.mts".into());
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    assert!(ir.contains("file:///app/main.mts"), "{ir}");
+    assert!(
+        ir.contains("call void @js_register_function_metadata"),
         "{ir}"
     );
 }

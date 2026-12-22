@@ -81,6 +81,9 @@ struct RegistryCursor {
     /// Next record index to scan.
     next: usize,
     restarts: u32,
+    /// False for a registry this minor could not prove live: its dead targets
+    /// are cleared, and its jobs wait for a full.
+    enqueue_callbacks: bool,
 }
 
 /// Resumable full/fallback weak processing. The holder registry is snapshotted
@@ -196,7 +199,6 @@ impl FullWeakProcessingState {
             let finished = advance_registry(
                 &mut cursor,
                 &liveness,
-                enqueue_callbacks,
                 &mut remaining,
                 &mut records_this_step,
             );
@@ -258,8 +260,14 @@ impl FullWeakProcessingState {
                         });
                     }
                 }
-                HolderDisposition::Keep => {}
-                HolderDisposition::Process(current) => {
+                disposition @ (HolderDisposition::Keep | HolderDisposition::Process(_)) => {
+                    // The sweep after a minor frees the dead young targets of
+                    // an unmarked old holder too, so `Keep` clears them here,
+                    // as the copied minor does.
+                    let (current, enqueue_callbacks) = match disposition {
+                        HolderDisposition::Process(current) => (current, enqueue_callbacks),
+                        _ => (addr, false),
+                    };
                     self.revived |= reconsidering;
                     let obj = current as *mut ObjectHeader;
                     if unsafe { (*obj).class_id } == CLASS_ID_FINALIZATION_REGISTRY {
@@ -273,11 +281,11 @@ impl FullWeakProcessingState {
                             identity,
                             next: 0,
                             restarts: 0,
+                            enqueue_callbacks,
                         };
                         let finished = advance_registry(
                             &mut cursor,
                             &liveness,
-                            enqueue_callbacks,
                             &mut remaining,
                             &mut records_this_step,
                         );
@@ -302,7 +310,6 @@ impl FullWeakProcessingState {
 fn advance_registry(
     cursor: &mut RegistryCursor,
     liveness: &FullCycleLiveness<'_>,
-    enqueue_callbacks: bool,
     remaining: &mut usize,
     records_this_step: &mut usize,
 ) -> bool {
@@ -324,7 +331,7 @@ fn advance_registry(
                     super::process_finreg_record_range(
                         registry,
                         liveness,
-                        enqueue_callbacks,
+                        cursor.enqueue_callbacks,
                         0,
                         identity.len,
                     )
@@ -348,7 +355,7 @@ fn advance_registry(
             super::process_finreg_record_range(
                 registry,
                 liveness,
-                enqueue_callbacks,
+                cursor.enqueue_callbacks,
                 cursor.next,
                 take,
             )

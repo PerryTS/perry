@@ -204,6 +204,8 @@ pub struct Module {
     pub exported_functions: Vec<(String, FuncId)>,
     /// Widget extension declarations (perry/widget)
     pub widgets: Vec<WidgetDecl>,
+    /// `@tool` methods (perry/tools)
+    pub tools: Vec<ToolDecl>,
     /// Whether this module uses fetch() — requires perry-stdlib for js_fetch_with_options
     pub uses_fetch: bool,
     /// Whether this module references `WebAssembly.*` (issue #76). Drives
@@ -443,6 +445,7 @@ impl Module {
             exported_objects: Vec::new(),
             exported_functions: Vec::new(),
             widgets: Vec::new(),
+            tools: Vec::new(),
             uses_fetch: false,
             uses_webassembly: false,
             extern_funcs: Vec::new(),

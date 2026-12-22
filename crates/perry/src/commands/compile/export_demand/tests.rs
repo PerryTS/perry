@@ -90,6 +90,21 @@ fn mentions_follow_names_and_namespace_members() {
 }
 
 #[test]
+fn a_solid_directive_mentions_its_binding() {
+    let module = perry_parser::parse_typescript(
+        "import { lazy } from './d'; function focus(n) {} function click() {} const x = <text use:focus={1} use:lazy on:click={1} />;",
+        "fixture.tsx",
+    )
+    .expect("parses");
+    let s = summarize(&module, false);
+    // Only `use:` names a binding; `on:click` is an event name.
+    let x = &s.items[3];
+    assert!(x.mentions.contains("focus"), "{x:?}");
+    assert!(x.mentions.contains("lazy"), "{x:?}");
+    assert!(!x.mentions.contains("click"), "{x:?}");
+}
+
+#[test]
 fn eval_and_with_keep_the_module_whole() {
     assert!(!summarize(&parse("export const a = 1; eval('a');"), false).prunable);
     assert!(summarize(&parse("export const a = 1; (0, eval)('a');"), false).prunable);

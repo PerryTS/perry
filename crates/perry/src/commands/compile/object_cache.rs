@@ -460,6 +460,15 @@ fn compute_object_cache_key_with_env(
     // toggling the flag would serve the previously-cached object and the
     // source locations would silently not appear.
     h.field("dbgloc", if opts.debug_locations { "1" } else { "0" });
+    // #10073: `--platform bun` lets tail calls drop their callers' frames.
+    h.field(
+        "ptc",
+        if perry_codegen::program_proper_tail_calls() {
+            "1"
+        } else {
+            "0"
+        },
+    );
     // `--record-function-order` instruments every function and
     // `--function-order` moves listed ones into ranked sections; both change
     // the emitted object (`perry_codegen::function_order`).

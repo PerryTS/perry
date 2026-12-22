@@ -4,33 +4,46 @@
 //! aliases one. A JSON token stands for the objects at one POSITION CLASS
 //! of the tree of one parse site. Each class has an object token and an
 //! array token (`JsonPos::obj`, `JsonPos::arr`); a step is a name the
-//! program reads (`P.k`), the wildcard under any other key (`P.*`, an
-//! object's `field_any`) or the element class of an array (`A[]`, its
-//! `field_any`).
+//! program text names (`P.k`, rule R-JSON-NAME-TEXT, `crate::json_names`),
+//! the wildcard under any other key (`P.*`, an object's `field_any`) or the
+//! element class of an array (`A[]`, its `field_any`). The wildcard class
+//! also names its parent's last step (`JsonParent`): `nodes.*` and
+//! `extras.*` are two classes.
 //!
 //! The children live in the parent's field nodes and are born when the
 //! node is made (`field_r`, `field_any`), so every reader of the node sees
 //! them. A JSON object's named fields read `named_any` (the values stored
 //! under a key no store named), never its wildcard children: two named
 //! children are distinct objects, while an unknown key reads all of them.
+//! The field of a name the text does not name holds the wildcard class
+//! itself: the object under that key is one of the unnamed children, and
+//! a reader of the unnamed keys holds the same token for it.
 //! Symbol and internal keys birth no child: a JSON object has no own
 //! property under them.
 //!
 //! FOLD: a class is keyed by its parse root and the LAST step of its path
 //! (`Model::json_class`): every object whose path ends in the same step
 //! shares the class's tokens, a merge of copies, never a dropped flow. The
-//! set is finite: steps are the atoms the program names plus `*` and `[]`.
+//! set is finite: steps are the names the program text names plus `*` and
+//! `[]`, whatever names the solver asks for.
 //! (Keyed by the last TWO steps, the three.js skin solve ran out of memory:
 //! BATCHB27 m18.) Fields stay per class: a store into `j.a.x` is not read
 //! from `j.b.x`, while `j.a.c` and `j.b.c` are one class.
 //!
-//! Default OFF (`FactsConfig::json_positions`, `PERRY_FACTS_JSON_POSITIONS=1`),
-//! BATCHB28: on three.js skin an unknown-key store whose receiver and value
-//! both hold the parse's classes fills every class's `named_any` with every
-//! class, so every named field node holds the whole class set (field and
-//! field-truthy-read nodes: 385M of 410M points-to entries at the bound).
-//! A class merge on alias (an alias joins the classes, one token after) is
-//! needed before the rule can be on.
+//! An unknown-key store whose receiver and value both hold the classes of
+//! one parse puts every class into every class's `named_any`, and so into
+//! every named field node (three.js skin, BATCHB28). With the for-in copy
+//! of GLTFLoader read by own key (`forin_copy`) and Object.assign of an
+//! Array stored by index (`spread_fields`) no such store is left on the
+//! three.js loader path. A program that does store that way pays the fill;
+//! one field set per parse is the remedy to measure then, before a class
+//! merge on alias (a merge gives up the disjointness of the classes).
+//!
+//! An object class keeps two any-key nodes: `field_any` holds the wildcard
+//! children and everything written under an unknown key, `named_any` the
+//! unknown-key writes alone (what a named read may also find,
+//! `any_key_node`). A reader of the keys no name lists (a for-in, a copy of
+//! the own keys) reads `field_any`.
 use super::*;
 
 impl Model {
@@ -97,6 +110,21 @@ impl Model {
         self.add_prim(n, prim::JSON);
     }
 
+    /// The step to the children of `t` no name of their own holds: the
+    /// wildcard class of an object position, keyed by the last step of `t`
+    /// (R-JSON-WILD-PARENT), or the element class of an array position.
+    pub(crate) fn json_any_step(&self, t: Tok) -> JsonStep {
+        match self.is_json_obj_pos(t) {
+            true => JsonStep::Any(match self.json_pos[&t].step {
+                _ if self.json_wild_parent_sabotage => JsonParent::Other,
+                JsonStep::Named(a) => JsonParent::Named(a),
+                JsonStep::Root => JsonParent::Root,
+                JsonStep::Any(_) | JsonStep::Elem => JsonParent::Other,
+            }),
+            false => JsonStep::Elem,
+        }
+    }
+
     fn json_birth(&mut self, key: (Tok, JsonStep)) -> (Tok, Tok) {
         let (root, step) = key;
         let JsonPos { obj, arr, .. } = self.json_pos[&root];
@@ -106,7 +134,9 @@ impl Model {
         };
         let label = |m: &Model, s: JsonStep| match s {
             JsonStep::Named(a) => format!(".{}", m.atoms[a as usize]),
-            JsonStep::Any => ".*".to_string(),
+            JsonStep::Any(JsonParent::Named(a)) => format!(".{}.*", m.atoms[a as usize]),
+            JsonStep::Any(JsonParent::Root) => ".^.*".to_string(),
+            JsonStep::Any(JsonParent::Other) => ".*".to_string(),
             JsonStep::Elem => "[]".to_string(),
             JsonStep::Root => String::new(),
         };
