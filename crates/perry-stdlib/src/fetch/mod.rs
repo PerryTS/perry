@@ -363,8 +363,11 @@ struct FetchResponse {
     body_stream: Option<u64>,
     /// A `Bun.file(path)` body whose read failed: the path and OS error
     /// number, raised when the body is sent (`js_bun_http_response_body_error`).
-    file_error: Option<(String, i32)>,
+    file_error: Option<BodyFileError>,
 }
+
+/// The path and OS error number of a `Bun.file` body that could not be read.
+type BodyFileError = (String, i32);
 
 /// Return the one `Headers` registry handle that backs `response.headers`.
 ///
@@ -428,11 +431,9 @@ thread_local! {
     // A binary BodyInit (Buffer / typed array / ArrayBuffer / Blob /
     // IncomingMessage) copied to its raw bytes. Carried here, like a stream
     // body, instead of as a StringHeader: a body may be longer than the
-    // maximum string length, which only `text()` / `json()` refuse.
-    static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Vec<u8>>> =
-        const { std::cell::RefCell::new(None) };
-    // A `Bun.file` BodyInit whose read failed (path, OS error number).
-    static PENDING_FETCH_BODY_FILE_ERROR: std::cell::RefCell<Option<(String, i32)>> =
+    // maximum string length, which only `text()` / `json()` refuse. `Err` is a
+    // `Bun.file` body whose read failed.
+    static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Result<Vec<u8>, BodyFileError>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -447,15 +448,10 @@ pub(super) fn reset_pending_fetch_body_init() {
     PENDING_FETCH_BODY_ITERABLE.with(|pending| pending.set(0));
     PENDING_FETCH_BODY_CONTENT_TYPE.with(|pending| pending.set(None));
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None));
-    PENDING_FETCH_BODY_FILE_ERROR.with(|pending| pending.replace(None));
 }
 
-pub(super) fn set_pending_fetch_body_file_error(error: Option<(String, i32)>) {
-    PENDING_FETCH_BODY_FILE_ERROR.with(|pending| pending.replace(error));
-}
-
-fn take_pending_fetch_body_file_error() -> Option<(String, i32)> {
-    PENDING_FETCH_BODY_FILE_ERROR.with(|pending| pending.replace(None))
+pub(super) fn set_pending_fetch_body_file_error(error: BodyFileError) {
+    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(Some(Err(error))));
 }
 
 /// Consume a response whose `Bun.file` body could not be read and return the
@@ -475,12 +471,17 @@ pub(super) fn take_response_file_error(id: usize) -> Option<f64> {
 }
 
 pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {
-    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(bytes));
+    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(bytes.map(Ok)));
 }
 
 /// The bytes of a binary body classified by `js_response_body_init_ptr`
-/// (which then returned a null body pointer), if any.
+/// (which then returned a null body pointer), if any: none of them for a file
+/// that could not be read.
 fn take_pending_fetch_body_bytes() -> Option<Vec<u8>> {
+    take_pending_fetch_body().map(Result::unwrap_or_default)
+}
+
+fn take_pending_fetch_body() -> Option<Result<Vec<u8>, BodyFileError>> {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None))
 }
 

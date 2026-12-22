@@ -769,6 +769,22 @@ fn a_missing_bun_file_body_raises_enoent_when_it_is_read() {
         assert!(!record.body_used);
     }
 
+    // A failed body nobody consumed does not reach the next Response.
+    js_response_body_init_ptr(file.get_nanbox_f64());
+    let body = js_response_body_init_ptr(rooted_str(&scope, "text"));
+    let next = unsafe {
+        js_response_new(
+            body as *const StringHeader,
+            200.0,
+            std::ptr::null(),
+            undefined,
+        )
+    };
+    assert_eq!(
+        js_bun_http_response_body_error(next).to_bits(),
+        TAG_UNDEFINED
+    );
+
     // Sending it raises the read's error (what Bun.serve passes to `error`)
     // and consumes the body; a second ask finds nothing.
     let error = js_bun_http_response_body_error(response.get_nanbox_f64());

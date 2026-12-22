@@ -128,10 +128,7 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
             Ok(bytes) => set_pending_fetch_body_bytes(Some(bytes)),
             // Bun reads the file when the body is sent, so the read error
             // surfaces there (`js_bun_http_response_body_error`).
-            Err(errno) => {
-                set_pending_fetch_body_bytes(Some(Vec::new()));
-                set_pending_fetch_body_file_error(Some((file.path, errno)));
-            }
+            Err(errno) => set_pending_fetch_body_file_error((file.path, errno)),
         }
         return 0;
     }

@@ -97,12 +97,14 @@ pub unsafe extern "C" fn js_response_new(
     // string argument still read afterwards.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let status_text = (!status_text_ptr.is_null()).then(|| scope.root_string_ptr(status_text_ptr));
-    let pending_bytes = take_pending_fetch_body_bytes();
+    let (pending_bytes, file_error) = match take_pending_fetch_body() {
+        Some(Err(error)) => (Some(Vec::new()), Some(error)),
+        body => (body.and_then(Result::ok), None),
+    };
     let body_stream = take_pending_fetch_body_stream();
     // Consume before validation so a throwing constructor cannot leak body
     // metadata into the next Response construction on this thread.
     let body_content_type = take_pending_fetch_body_content_type();
-    let file_error = take_pending_fetch_body_file_error();
     // Lossless raw-byte read so binary bodies survive byte-for-byte (#5435).
     // A binary body arrives as bytes with a null pointer.
     let body_opt = dispatch::body_bytes_from_header(body_ptr).or(pending_bytes);
