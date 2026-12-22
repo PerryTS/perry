@@ -795,8 +795,14 @@ pub enum Cons {
     /// The node is a copy source's unnamed-key field (`field_any`): once it
     /// holds a value the source has an own key the model does not name, a
     /// [[Set]] of some key on `target` (Object.assign, `spread_into`) at
-    /// the copy's store site `site`.
-    UnnamedSet { target: Tok, site: SiteId },
+    /// the copy's store site `site`. `index`: every key the node's values
+    /// sit under is a canonical numeric name (the elements of an Array or
+    /// a typed array, `Model::elems_apart`).
+    UnnamedSet {
+        target: Tok,
+        site: SiteId,
+        index: bool,
+    },
     /// The node is the prototype closure of `origin`: an unknown (⊤)
     /// prototype may hold a setter, so the stored value and `origin` escape.
     StoreTopProto { origin: Tok, src: NodeId },
