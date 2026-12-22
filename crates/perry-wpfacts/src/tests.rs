@@ -43,6 +43,7 @@ mod array_record;
 mod array_reps;
 mod array_search;
 mod assert_call;
+mod assign_index;
 mod assign_inherited_setter;
 mod assign_pairs;
 mod assign_source_kinds;
