@@ -10,8 +10,11 @@
 #   scripts/check_coff_layout_readers.sh target/x86_64-pc-windows-msvc/prod/perry_stdlib.lib
 set -euo pipefail
 lib="${1:?usage: check_coff_layout_readers.sh <perry_stdlib.lib>}"
-symbols=$(llvm-nm --format=just-symbols "$lib" 2>/dev/null | tr -d '\r' \
-  | grep '^perry_runtime_layout_' || true)
+if ! listing=$(llvm-nm --format=just-symbols "$lib"); then
+  echo "::error::llvm-nm could not read all of $lib"
+  exit 1
+fi
+symbols=$(tr -d '\r' <<<"$listing" | grep '^perry_runtime_layout_' || true)
 if [ -z "$symbols" ]; then
   echo "::error::$lib refers to no perry_runtime_layout_ symbol: nothing was checked"
   exit 1
