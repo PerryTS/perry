@@ -1,9 +1,10 @@
-//! Imported function method spreads must preserve the function receiver.
+//! Imported function method spreads must preserve the function receiver:
+//! call/apply/bind (#11175) and a property the program stores on it (#17139).
 use perry_hir::{types::Type, CallArg, Expr, Module, Stmt};
 
 #[test]
 fn imported_function_method_spreads_use_receiver_dispatch() {
-    for method in ["call", "apply", "bind"] {
+    for method in ["call", "apply", "bind", "prop"] {
         let mut module = Module::new("imported_function_method_spread.ts");
         module.init = vec![Stmt::Expr(Expr::CallSpread {
             byte_end: 0,
