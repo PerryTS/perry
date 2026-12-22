@@ -198,6 +198,11 @@ unsafe fn value_is_null_proto_object(value: f64) -> bool {
     if (obj as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
         return false;
     }
+    // A namespace keeps its `[[Prototype]]` outside its shape (`os.constants`'s is null).
+    if (*obj).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID {
+        return crate::object::js_object_get_prototype_of(value).to_bits()
+            == crate::value::TAG_NULL;
+    }
     crate::object::shapes::cell_prototype_is_null(obj as usize)
 }
 
