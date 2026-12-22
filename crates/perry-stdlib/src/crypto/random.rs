@@ -410,12 +410,10 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // data, key, sig[, cb])` reached through a CommonJS `require('crypto')`
         // receiver or as a detached value. Without these arms both fell to
         // `_ => undefined` while the static-receiver lowering worked.
-        "sign" if args_len >= 4 => js_crypto_sign_async(arg(0), bytes_ptr(1), arg(2), arg(3)),
-        "sign" => pointer_value(js_crypto_sign_rsa_sha256(arg(0), bytes_ptr(1), arg(2)) as *mut u8),
-        "verify" if args_len >= 5 => {
-            js_crypto_verify_async(arg(0), bytes_ptr(1), arg(2), bytes_ptr(3), arg(4))
-        }
-        "verify" => js_crypto_verify_rsa_sha256(arg(0), bytes_ptr(1), arg(2), bytes_ptr(3)),
+        "sign" if args_len >= 4 => js_crypto_sign_async(arg(0), arg(1), arg(2), arg(3)),
+        "sign" => pointer_value(js_crypto_sign_rsa_sha256(arg(0), arg(1), arg(2)) as *mut u8),
+        "verify" if args_len >= 5 => js_crypto_verify_async(arg(0), arg(1), arg(2), arg(3), arg(4)),
+        "verify" => js_crypto_verify_rsa_sha256(arg(0), arg(1), arg(2), arg(3)),
         "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
         "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
@@ -818,15 +816,7 @@ pub(super) fn bytes_to_u128(bytes: &[u8]) -> Option<u128> {
 }
 
 pub(super) unsafe fn object_field_bool(obj_bits: u64, name: &[u8]) -> Option<bool> {
-    if (obj_bits >> 48) as u16 != 0x7FFD {
-        return None;
-    }
-    let obj_ptr = (obj_bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    match js_object_get_field_by_name(obj_ptr, key_ptr).bits() {
+    match object_field_value(obj_bits, name).bits() {
         0x7FFC_0000_0000_0004 => Some(true),
         0x7FFC_0000_0000_0003 => Some(false),
         _ => None,
@@ -863,15 +853,19 @@ mod tests {
         for text in ["a", "abc", "abcde"] {
             let bits = perry_runtime::JSValue::short_string_unchecked(text.as_bytes()).bits();
             unsafe {
-                assert_eq!(crypto_value_bytes(f64::from_bits(bits)), text.as_bytes());
                 assert_eq!(
-                    crypto_key_input_to_private_pem(bits)
+                    bytes_from_value_bits(bits).as_deref(),
+                    Some(text.as_bytes())
+                );
+                let value = f64::from_bits(bits);
+                assert_eq!(
+                    crypto_key_input_to_private_pem(value, KeyArg::PRIVATE)
                         .as_deref()
                         .map(String::as_str),
                     Some(text)
                 );
                 assert_eq!(
-                    crypto_key_input_to_public_pem(bits),
+                    crypto_key_input_to_public_pem(value, KeyArg::PUBLIC),
                     None,
                     "{text} is no public key"
                 );

@@ -625,21 +625,21 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, I64, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, I64, DOUBLE]);
+    module.declare_function("js_crypto_sign_rsa_sha256", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function(
         "js_crypto_sign_async",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_rsa_sha256",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, I64],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_verify_async",
         DOUBLE,
-        &[DOUBLE, I64, DOUBLE, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_public_encrypt", I64, &[I64, I64]);
     module.declare_function("js_crypto_private_decrypt", I64, &[I64, I64]);

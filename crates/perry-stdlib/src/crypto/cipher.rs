@@ -1874,9 +1874,7 @@ unsafe fn cipher_step(
             if state.encrypt || !state.kind.is_aead() {
                 return nanbox_undefined();
             }
-            let ptr = arg_ptr(args[0]);
-            let tag = bytes_from_ptr(ptr);
-            state.auth_tag = Some(tag);
+            state.auth_tag = Some(bytes_argument(args[0], "buffer"));
             this_root.get_nanbox_f64()
         }
         // `.setAAD(buf)` — bind additional authenticated data for GCM.
@@ -1886,8 +1884,7 @@ unsafe fn cipher_step(
             if args.is_empty() {
                 state.aad.clear();
             } else {
-                let ptr = arg_ptr(args[0]);
-                state.aad = bytes_from_ptr(ptr);
+                state.aad = bytes_argument(args[0], "aadbuf");
             }
             this_root.get_nanbox_f64()
         }

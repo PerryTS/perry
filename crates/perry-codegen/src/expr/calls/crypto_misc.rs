@@ -463,14 +463,13 @@ pub(crate) fn arm_crypto_sign(
         None
     };
     let blk = ctx.block();
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
     if let Some(callback_box) = callback_box {
         let result = blk.call(
             DOUBLE,
             "js_crypto_sign_async",
             &[
                 (DOUBLE, &alg_box),
-                (I64, &data_handle),
+                (DOUBLE, &data_box),
                 (DOUBLE, &key_box),
                 (DOUBLE, &callback_box),
             ],
@@ -481,7 +480,7 @@ pub(crate) fn arm_crypto_sign(
     let buf_handle = blk.call(
         I64,
         "js_crypto_sign_rsa_sha256",
-        &[(DOUBLE, &alg_box), (I64, &data_handle), (DOUBLE, &key_box)],
+        &[(DOUBLE, &alg_box), (DOUBLE, &data_box), (DOUBLE, &key_box)],
     );
     let result = nanbox_pointer_inline(blk, &buf_handle);
     arg_group.release(ctx);
@@ -509,17 +508,15 @@ pub(crate) fn arm_crypto_verify(
         None
     };
     let blk = ctx.block();
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
-    let sig_handle = unbox_ffi_str_arg(blk, &sig_box);
     if let Some(callback_box) = callback_box {
         let result = blk.call(
             DOUBLE,
             "js_crypto_verify_async",
             &[
                 (DOUBLE, &alg_box),
-                (I64, &data_handle),
+                (DOUBLE, &data_box),
                 (DOUBLE, &key_box),
-                (I64, &sig_handle),
+                (DOUBLE, &sig_box),
                 (DOUBLE, &callback_box),
             ],
         );
@@ -531,9 +528,9 @@ pub(crate) fn arm_crypto_verify(
         "js_crypto_verify_rsa_sha256",
         &[
             (DOUBLE, &alg_box),
-            (I64, &data_handle),
+            (DOUBLE, &data_box),
             (DOUBLE, &key_box),
-            (I64, &sig_handle),
+            (DOUBLE, &sig_box),
         ],
     );
     arg_group.release(ctx);
