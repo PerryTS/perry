@@ -1484,6 +1484,10 @@ pub(crate) struct FnCtx<'a> {
     /// R-NOPOLL-PRIVATE: while a loop's call-free copy is lowered, where it
     /// leaves to and the inner clones that hold locals in private storage.
     pub nopoll_private: Option<crate::stmt::NopollPrivate>,
+    /// R-NOPOLL-RESUME: while a split loop's generic copy is lowered, the
+    /// address of that loop's init. A cut from the call-free copy enters the
+    /// generic copy mid-loop, where the init's literal is not the counter.
+    pub nopoll_resumed_init: Option<usize>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
     /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
@@ -2119,6 +2123,12 @@ pub(crate) struct FnCtx<'a> {
     pub number_shadow_plan: std::collections::HashSet<u32>,
     /// Local id → the double slot holding its ToNumber (`number_shadow`).
     pub number_shadows: std::collections::HashMap<u32, String>,
+    /// i32 slots of the raw element word a `let` was initialized from
+    /// (`int_twin`).
+    pub int_twins: crate::expr::int_twin::Twins,
+    /// R-REGION-VAR: counters whose `for (var j = a; ...)` head was lowered as
+    /// the declaration in front of the loop.
+    pub var_heads: std::collections::HashSet<u32>,
     /// Scoped local integer ranges derived from loop/while guards.
     pub int_range_facts: Vec<IntRangeFact>,
     /// Monotonic source for loop-local proof scopes. Loop exit removes only
@@ -3568,6 +3578,7 @@ pub(crate) mod int32_shadow;
 pub(crate) mod int64_local;
 pub(crate) mod int_or_miss;
 pub(crate) mod int_product;
+pub(crate) mod int_twin;
 #[cfg(test)]
 mod kind_entry_selection_tests;
 pub(crate) mod literal_strings;

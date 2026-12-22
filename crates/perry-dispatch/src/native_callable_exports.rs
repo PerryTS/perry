@@ -817,7 +817,15 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ("punycode.ucs2", &["decode", "encode"]),
     (
         "querystring",
-        &["escape", "parse", "stringify", "unescape", "unescapeBuffer"],
+        &[
+            "decode",
+            "encode",
+            "escape",
+            "parse",
+            "stringify",
+            "unescape",
+            "unescapeBuffer",
+        ],
     ),
     (
         "readline",
@@ -1245,6 +1253,7 @@ pub fn canonical_native_callable_property<'a>(
         ("querystring", "decode") => "parse",
         ("querystring", "encode") => "stringify",
         ("cluster", "setupMaster") => "setupPrimary",
+        ("util", "debug") => "debuglog",
         _ => property_name,
     }
 }

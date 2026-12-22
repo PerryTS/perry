@@ -8,7 +8,7 @@
 use super::*;
 
 /// One entry of the direct-indexed table: the range last confirmed for this
-/// 1 MiB class, stamped with the invalidation epoch it was confirmed under.
+/// 1 MiB class, or the empty range for a class with none, stamped with the invalidation epoch it was confirmed under.
 #[derive(Clone, Copy)]
 struct PageClassEntry {
     range: PageGenerationRange,
@@ -24,6 +24,15 @@ impl PageClassEntry {
         range: PageGenerationCache::empty().range,
         epoch: 0,
     };
+}
+
+/// What [`PageGenerationCacheSet::lookup`] knows about an address.
+pub(super) enum PageClassLookup {
+    Hit(PageGenerationRange),
+    /// No registered range touches the address's class.
+    KnownAbsent,
+    /// Not cached: ask the map.
+    Unknown,
 }
 
 /// Initial span of the direct table, in 1 MiB classes, and how far below the
@@ -118,9 +127,9 @@ const ARM_WAYS: u8 = 2;
 /// fewer misses, and five further associativity changes measured flat. The
 /// registered classes sit in a span of **1,018-1,021** at ~40 % density, so a
 /// table over the span holds every one of them in ~33 KB and answers a lookup
-/// with one bounds compare and one load. The same bounds check rejects the
-/// ~8,000 candidate addresses per turn that are in no registered block — the
-/// other 22 % of misses — without a separate filter.
+/// with one bounds compare and one load. Candidate addresses in no registered
+/// block mostly fall INSIDE the span (#9852 measured 0.14 % outside), so an
+/// in-span class with no registered range is cached as a negative entry.
 ///
 /// # What it is not
 /// A cache, not the truth. `PageGenerationMap` stays authoritative: every miss
@@ -190,13 +199,14 @@ pub(super) struct PageGenerationCacheSet {
     // ---- cold: written on the miss path or rarer ----
     /// Misses the authoritative map could answer, i.e. misses that cached
     /// something. `misses - inserts` is the population that is in no
-    /// registered block at all — the 22 % the bounds check is supposed to
-    /// reject for free.
+    /// registered block at all and not yet cached as absent.
     inserts: u64,
     /// Rebases performed and inserts refused past the cap — the two paths the
     /// span measurement could not rule out.
     rebases: u64,
     refused: u64,
+    /// Hits answered by a negative entry (also counted in `hits`).
+    absent_hits: u64,
     /// Lookups that missed because the key was OUTSIDE `[base, base + len)`.
     /// See the increment site for why this is the counter that matters.
     oos: u64,
@@ -218,6 +228,7 @@ impl PageGenerationCacheSet {
             inserts: 0,
             rebases: 0,
             refused: 0,
+            absent_hits: 0,
             oos: 0,
             ways: [PageGenerationCache::empty(); PAGE_GENERATION_CACHE_WAYS],
             next: 0,
@@ -225,7 +236,7 @@ impl PageGenerationCacheSet {
     }
 
     #[inline(always)]
-    pub(super) fn lookup(&mut self, key: usize, addr: usize) -> Option<PageGenerationRange> {
+    pub(super) fn lookup(&mut self, key: usize, addr: usize) -> PageClassLookup {
         if self.arm != ARM_WAYS {
             // `wrapping_sub` folds `key < base` into the same out-of-range
             // check as `key >= base + len`: a key below the base wraps to a
@@ -233,9 +244,18 @@ impl PageGenerationCacheSet {
             let idx = key.wrapping_sub(self.base);
             if idx < self.table.len() {
                 let e = &self.table[idx];
-                if e.epoch == self.epoch && e.range.contains(addr) {
-                    self.hits += 1;
-                    return Some(e.range);
+                if e.epoch == self.epoch {
+                    if e.range.contains(addr) {
+                        self.hits += 1;
+                        return PageClassLookup::Hit(e.range);
+                    }
+                    // `end == 0` is the negative entry `insert_absent` writes;
+                    // no registered range ends at address 0.
+                    if e.range.end == 0 {
+                        self.hits += 1;
+                        self.absent_hits += 1;
+                        return PageClassLookup::KnownAbsent;
+                    }
                 }
             } else {
                 // Miss-path only, so it costs nothing on a hit — and it is the
@@ -248,16 +268,35 @@ impl PageGenerationCacheSet {
                 self.oos += 1;
             }
             self.misses += 1;
-            return None;
+            return PageClassLookup::Unknown;
         }
         for way in self.ways.iter() {
             if way.valid && way.key == key && way.range.contains(addr) {
                 self.hits += 1;
-                return Some(way.range);
+                return PageClassLookup::Hit(way.range);
             }
         }
         self.misses += 1;
-        None
+        PageClassLookup::Unknown
+    }
+
+    /// Record that no registered range touches class `key`. Sound only when
+    /// the map has no slot for `key` at all — a slot whose ranges miss the
+    /// address says nothing about the rest of the class. Every map mutation
+    /// invalidates, so the entry dies with the first registration into it.
+    /// Table arm, existing span only: an unregistered key never grows the table.
+    #[inline]
+    pub(super) fn insert_absent(&mut self, key: usize) {
+        if self.arm != ARM_TABLE {
+            return;
+        }
+        let idx = key.wrapping_sub(self.base);
+        if idx < self.table.len() {
+            self.table[idx] = PageClassEntry {
+                range: PageClassEntry::DEAD.range,
+                epoch: self.epoch,
+            };
+        }
     }
 
     #[inline]
@@ -365,6 +404,7 @@ impl PageGenerationCacheSet {
             span: self.table.len(),
             rebases: self.rebases,
             refused: self.refused,
+            absent_hits: self.absent_hits,
             oos: self.oos,
         }
     }
@@ -382,6 +422,7 @@ struct PageClassStats {
     span: usize,
     rebases: u64,
     refused: u64,
+    absent_hits: u64,
     oos: u64,
 }
 
@@ -422,12 +463,13 @@ pub(crate) fn page_class_table_report() {
     };
     eprintln!(
         "[gc-page-class] arm={} lookups={tot} hit={} ({:.3}%) miss={} ({:.3}%) \
-miss_registered={} miss_unregistered={} miss_out_of_span={} span={} rebases={} refused={}",
+hit_absent={} miss_registered={} miss_unregistered={} miss_out_of_span={} span={} rebases={} refused={}",
         arm_name,
         st.hits,
         100.0 * st.hits as f64 / tot as f64,
         st.misses,
         100.0 * st.misses as f64 / tot as f64,
+        st.absent_hits,
         st.inserts,
         unregistered,
         st.oos,
@@ -618,6 +660,52 @@ mod page_class_table_tests {
                 classify_heap_generation(class_base + 8),
                 HeapGeneration::Old
             );
+        });
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    /// An in-span class with no registered range is answered from the table
+    /// after one map miss, and only such a class: a partially registered class
+    /// must keep missing to the map, and a later registration must invalidate
+    /// the negative.
+    ///
+    /// Sabotage: cache the negative whenever `slot.find(addr)` is `None` — the
+    /// registered half of the shared class then classifies as `Unknown`.
+    #[test]
+    fn an_unregistered_class_is_cached_as_absent() {
+        if !page_class_table_enabled() {
+            return;
+        }
+        fresh(|| {
+            let base = 0x9d0_0000_0000usize;
+            register_block_space(base, MB, HeapGeneration::Old, HeapSpace::Old);
+            assert_eq!(classify_heap_generation(base + 8), HeapGeneration::Old);
+            let empty = base + 3 * MB + 8;
+            assert_eq!(classify_heap_generation(empty), HeapGeneration::Unknown);
+            let before = table_stats();
+            assert_eq!(classify_heap_generation(empty), HeapGeneration::Unknown);
+            assert!(classify_heap_space_in_range(empty).is_none());
+            let after = table_stats();
+            assert_eq!(
+                after.misses, before.misses,
+                "an unregistered class must be answered from the table"
+            );
+
+            let half = base + 5 * MB;
+            register_block_space(half, MB / 2, HeapGeneration::Old, HeapSpace::Old);
+            assert_eq!(
+                classify_heap_generation(half + MB / 2 + 8),
+                HeapGeneration::Unknown
+            );
+            assert_eq!(classify_heap_generation(half + 8), HeapGeneration::Old);
+
+            register_block_space(
+                base + 3 * MB,
+                MB,
+                HeapGeneration::Nursery,
+                HeapSpace::NurseryEden,
+            );
+            assert_eq!(classify_heap_generation(empty), HeapGeneration::Nursery);
         });
     }
 

@@ -317,10 +317,7 @@ pub(crate) fn constructor_iter(value: f64) -> ConstructorIter {
         let arr_f64 = crate::array::js_for_of_to_array(value);
         return ConstructorIter::Array(arr_f64);
     }
-    if !is_iterable(value) {
-        throw_not_iterable(value);
-    }
-    let iter = crate::symbol::js_get_iterator(value);
+    let iter = crate::symbol::get_iterator_or_throw(value, throw_not_iterable);
     ConstructorIter::Iterator(iter)
 }
 

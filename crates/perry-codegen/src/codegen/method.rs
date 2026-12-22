@@ -944,6 +944,7 @@ pub(super) fn compile_method(
         branch_test: None,
         nopoll_stride: None,
         nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
@@ -1098,6 +1099,8 @@ pub(super) fn compile_method(
         int32_shadows: std::collections::HashMap::new(),
         number_shadow_plan: std::collections::HashSet::new(),
         number_shadows: std::collections::HashMap::new(),
+        int_twins: crate::expr::int_twin::Twins::of(method_body),
+        var_heads: Default::default(),
         int_range_facts: match sig {
             Some(tm) => super::signature_entry::param_range_facts(method, &tm.plan),
             None => Vec::new(),

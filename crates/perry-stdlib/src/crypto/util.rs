@@ -854,7 +854,9 @@ pub(super) unsafe fn jwk_uint_field(obj_bits: u64, name: &[u8]) -> Option<RsaBig
     b64u_decode_uint(&object_field_string(obj_bits, name)?)
 }
 
-pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
+pub(crate) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
+    #[cfg(test)]
+    let passed = obj as usize;
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let key = scope.root_raw_mut_ptr(js_string_from_bytes(name.as_ptr(), name.len() as u32));
@@ -867,9 +869,13 @@ pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8]
         key.get_raw_mut_ptr(),
         val.get_nanbox_f64(),
     );
+    #[cfg(test)]
+    jwk_rooting_tests::after_member_write(passed, || {
+        obj.get_raw_mut_ptr::<ObjectHeader>() as usize
+    });
 }
 
-pub(super) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
+pub(crate) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let value = scope.root_nanbox_f64(value);
@@ -885,15 +891,26 @@ pub(super) fn nanbox_pointer(ptr: *mut ObjectHeader) -> f64 {
     f64::from_bits(JSValue::pointer(ptr as *const u8).bits())
 }
 
-pub(crate) unsafe fn rsa_public_jwk_object(public_key: &RsaPublicKey) -> Option<*mut ObjectHeader> {
-    let obj = js_object_alloc(0, 3);
+/// A new object with `fields` as its string members, in order. Every member
+/// allocates and an allocation can move the object, so it stays rooted until
+/// it is returned (#17157).
+pub(crate) unsafe fn string_fields_object(fields: &[(&[u8], &str)]) -> Option<*mut ObjectHeader> {
+    let obj = js_object_alloc(0, fields.len() as u32);
     if obj.is_null() {
         return None;
     }
-    set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(public_key)));
-    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(public_key)));
-    Some(obj)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(obj);
+    for (name, value) in fields {
+        set_object_string_field(obj.get_raw_mut_ptr(), name, value);
+    }
+    Some(obj.get_raw_mut_ptr())
+}
+
+pub(crate) unsafe fn rsa_public_jwk_object(public_key: &RsaPublicKey) -> Option<*mut ObjectHeader> {
+    let n = b64u_uint(&rsa_n(public_key));
+    let e = b64u_uint(&rsa_e(public_key));
+    string_fields_object(&[(b"kty", "RSA"), (b"n", &n), (b"e", &e)])
 }
 
 /// The private members of an RSA JWK, as `RsaBigUint` so they encode without
@@ -939,61 +956,60 @@ pub(crate) unsafe fn rsa_private_jwk_object(
     private_key: &RsaPrivateKey,
 ) -> Option<*mut ObjectHeader> {
     let parts = rsa_private_jwk_parts(private_key)?;
-    let obj = js_object_alloc(0, 9);
-    if obj.is_null() {
-        return None;
-    }
-    set_object_string_field(obj, b"kty", "RSA");
-    set_object_string_field(obj, b"n", &b64u_uint(&rsa_n(private_key)));
-    set_object_string_field(obj, b"e", &b64u_uint(&rsa_e(private_key)));
-    set_object_string_field(obj, b"d", &b64u_uint(&parts.d));
-    set_object_string_field(obj, b"p", &b64u_uint(&parts.p));
-    set_object_string_field(obj, b"q", &b64u_uint(&parts.q));
-    set_object_string_field(obj, b"dp", &b64u_uint(&parts.dp));
-    set_object_string_field(obj, b"dq", &b64u_uint(&parts.dq));
-    set_object_string_field(obj, b"qi", &b64u_uint(&parts.qi));
-    Some(obj)
+    let n = b64u_uint(&rsa_n(private_key));
+    let e = b64u_uint(&rsa_e(private_key));
+    let d = b64u_uint(&parts.d);
+    let p = b64u_uint(&parts.p);
+    let q = b64u_uint(&parts.q);
+    let dp = b64u_uint(&parts.dp);
+    let dq = b64u_uint(&parts.dq);
+    let qi = b64u_uint(&parts.qi);
+    string_fields_object(&[
+        (b"kty", "RSA"),
+        (b"n", &n),
+        (b"e", &e),
+        (b"d", &d),
+        (b"p", &p),
+        (b"q", &q),
+        (b"dp", &dp),
+        (b"dq", &dq),
+        (b"qi", &qi),
+    ])
 }
 
 pub(crate) unsafe fn ec_p256_public_jwk_object(
     public_key: &P256PublicKey,
+) -> Option<*mut ObjectHeader> {
+    ec_p256_jwk_object(public_key, None)
+}
+
+pub(crate) unsafe fn ec_p256_private_jwk_object(
+    private_key: &P256SecretKey,
+) -> Option<*mut ObjectHeader> {
+    let d = private_key.to_bytes();
+    ec_p256_jwk_object(&private_key.public_key(), Some(d.as_slice()))
+}
+
+/// node's EC JWK member order: `kty`, `x`, `y`, `crv`, then `d` for a private
+/// key.
+unsafe fn ec_p256_jwk_object(
+    public_key: &P256PublicKey,
+    secret: Option<&[u8]>,
 ) -> Option<*mut ObjectHeader> {
     let point = public_key.to_sec1_point(false);
     let bytes = point.as_bytes();
     if bytes.len() != 65 || bytes[0] != 0x04 {
         return None;
     }
-    let obj = js_object_alloc(0, 4);
-    if obj.is_null() {
-        return None;
+    let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let (x, y) = (b64u(&bytes[1..33]), b64u(&bytes[33..65]));
+    let d = secret.map(b64u);
+    let public: [(&[u8], &str); 4] = [(b"kty", "EC"), (b"x", &x), (b"y", &y), (b"crv", "P-256")];
+    let mut fields = public.to_vec();
+    if let Some(d) = &d {
+        fields.push((b"d", d));
     }
-    set_object_string_field(obj, b"kty", "EC");
-    set_object_string_field(
-        obj,
-        b"x",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes[1..33]),
-    );
-    set_object_string_field(
-        obj,
-        b"y",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes[33..65]),
-    );
-    set_object_string_field(obj, b"crv", "P-256");
-    Some(obj)
-}
-
-pub(crate) unsafe fn ec_p256_private_jwk_object(
-    private_key: &P256SecretKey,
-) -> Option<*mut ObjectHeader> {
-    let public = private_key.public_key();
-    let obj = ec_p256_public_jwk_object(&public)?;
-    let d = private_key.to_bytes();
-    set_object_string_field(
-        obj,
-        b"d",
-        &perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(d.as_slice()),
-    );
-    Some(obj)
+    string_fields_object(&fields)
 }
 
 pub(super) unsafe fn jwk_rsa_private_to_pem(jwk_bits: u64) -> Option<String> {
@@ -1370,11 +1386,17 @@ pub(super) fn rsa_public_unpad_pkcs1_type1(
     Some(em[idx + 1..].to_vec())
 }
 
-pub(super) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {
-    let mut arr = perry_runtime::js_array_alloc(items.len() as u32);
+pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(perry_runtime::js_array_alloc(items.len() as u32));
     for item in items {
         let s = js_string_from_bytes(item.as_ptr(), item.len() as u32);
-        arr = perry_runtime::js_array_push(arr, JSValue::string_ptr(s));
+        let grown = perry_runtime::js_array_push(arr.get_raw_mut_ptr(), JSValue::string_ptr(s));
+        arr.set_raw_mut_ptr(grown);
     }
-    arr
+    arr.get_raw_mut_ptr()
 }
+
+#[cfg(test)]
+#[path = "jwk_rooting_tests.rs"]
+pub(crate) mod jwk_rooting_tests;

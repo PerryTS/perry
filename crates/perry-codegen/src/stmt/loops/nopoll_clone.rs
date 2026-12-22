@@ -195,7 +195,7 @@ pub(super) fn lower_while(
         return rest(ctx, None, Some(condition), None, body);
     }
     let bound = if bisect_enabled() {
-        bisection(condition, body).map(|(lo, hi)| Bound::Bisection(lo, hi))
+        bisection(condition, body).map(|b| Bound::Bisection(b.lo, b.hi))
     } else {
         None
     };
@@ -235,6 +235,15 @@ fn bisect_enabled() -> bool {
     })
 }
 
+/// The bindings of a loop [`bisection`] recognizes.
+pub(in crate::stmt) struct Bisection {
+    pub lo: u32,
+    pub hi: u32,
+    pub mid: u32,
+    /// The `if`'s first arm is `lo = m + 1` (else it is `hi = m`).
+    pub then_raises_lo: bool,
+}
+
 /// R-LOOP-BISECT: `while (lo < hi) { <lets>; if (P) lo = m + 1; else hi = m; }`
 /// (either arm order) where one of the lets is `const m = (lo + hi) >>> 1`
 /// (either operand order), the lets and `P` only read ([`admit_while`]
@@ -247,7 +256,7 @@ fn bisect_enabled() -> bool {
 /// length of `[lo, hi)` and again in `[0, 2^31)`. A length below `2^31`
 /// reaches 0 after at most 31 halvings: at most 32 tests of the condition
 /// per entry, so the copy needs no stride count.
-fn bisection(condition: &Expr, body: &[Stmt]) -> Option<(u32, u32)> {
+pub(in crate::stmt) fn bisection(condition: &Expr, body: &[Stmt]) -> Option<Bisection> {
     let Expr::Compare {
         op: CompareOp::Lt,
         left,
@@ -335,7 +344,12 @@ fn bisection(condition: &Expr, body: &[Stmt]) -> Option<(u32, u32)> {
         }
     };
     match (arm(then_branch)?, arm(else_branch)?) {
-        (a, b) if a != b => Some((lo, hi)),
+        (a, b) if a != b => Some(Bisection {
+            lo,
+            hi,
+            mid: m,
+            then_raises_lo: a == lo,
+        }),
         _ => None,
     }
 }
@@ -448,7 +462,13 @@ fn split(
     ctx.current_block = generic;
     let g_start = ctx.func.num_blocks();
     let tier_loops = ctx.call_free_tier_loops;
-    rest(ctx, init, condition, update, body)?;
+    let saved_resumed = std::mem::replace(
+        &mut ctx.nopoll_resumed_init,
+        init.map(|s| std::ptr::from_ref(s) as usize),
+    );
+    let lowered = rest(ctx, init, condition, update, body);
+    ctx.nopoll_resumed_init = saved_resumed;
+    lowered?;
     // A call-free clone tier already took this loop: its fast clone holds no
     // poll and its slow clone is the only one that polls. A second copy would
     // duplicate the clone and its guards for nothing.
@@ -1414,7 +1434,10 @@ impl Walk {
 /// an initializer, and is not mentioned by anything the iteration evaluates
 /// before it (the condition, an earlier statement, its own initializer). Any
 /// other binding keeps its value between iterations.
-pub(super) fn per_iteration_bindings(condition: Option<&Expr>, body: &[Stmt]) -> HashSet<u32> {
+pub(in crate::stmt) fn per_iteration_bindings(
+    condition: Option<&Expr>,
+    body: &[Stmt],
+) -> HashSet<u32> {
     fn lexical(stmts: &[Stmt], out: &mut HashSet<u32>) {
         for s in stmts {
             match s {

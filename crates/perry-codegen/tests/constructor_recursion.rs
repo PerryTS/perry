@@ -191,6 +191,7 @@ fn module_with_recursive_constructor_return() -> Module {
         exported_objects: Vec::new(),
         exported_functions: Vec::new(),
         widgets: Vec::new(),
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         extern_funcs: Vec::new(),

@@ -176,6 +176,7 @@ pub(crate) fn lower_tool_decl(
     }
 
     let mut parameters = Vec::new();
+    let mut promise = None;
     for param in &method.function.params {
         let (ident, has_default) = match &param.pat {
             ast::Pat::Ident(b) => (b, false),
@@ -199,6 +200,11 @@ pub(crate) fn lower_tool_decl(
             Some(_) => bail!("{what}: `@param` `required` must be a boolean"),
         };
         let ty = extract_param_type_with_ctx(&param.pat, Some(ctx));
+        let is_promise = |ty: &Type| matches!(ty, Type::Promise(_));
+        if is_promise(&ty) || matches!(&ty, Type::Union(members) if members.iter().any(is_promise))
+        {
+            promise = Some(ident.id.sym.to_string());
+        }
         parameters.push(ToolParam {
             name: ident.id.sym.to_string(),
             ty: tool_json_type(&ty),
@@ -208,19 +214,76 @@ pub(crate) fn lower_tool_decl(
             config: param_config,
         });
     }
-    let result = match &method.function.return_type {
-        Some(ann) => tool_json_type(&extract_ts_type_with_ctx(&ann.type_ann, Some(ctx))),
-        None => "any",
+    let (result, result_nullable) = match &method.function.return_type {
+        Some(ann) => {
+            let ty = extract_ts_type_with_ctx(&ann.type_ann, Some(ctx));
+            (tool_json_type(&ty), crate::ir::tool_result_nullable(&ty))
+        }
+        None => ("any", false),
     };
-    ctx.tools.push(ToolDecl {
+    let tool = ToolDecl {
         byte_offset,
+        is_static: method.is_static,
         class,
         method: name.to_string(),
         config,
         parameters,
         result,
-    });
+        result_nullable,
+    };
+    let schema = tool.apple_schema().map_err(|e| anyhow!("{what}: {e}"))?;
+    // `ToolParam::ty` reports the type a promise resolves to.
+    if let (Some(schema), Some(name)) = (schema, promise) {
+        bail!("{what}: `apple.schema` `{schema}` passes plain values, so parameter `{name}` cannot be a promise");
+    }
+    ctx.tools.push(tool);
     Ok(())
+}
+
+/// The statements registering `tools` with the runtime dispatch table, run
+/// right after the module-level statement that defined their classes, as a
+/// decorator would run.
+pub(crate) fn tool_registrations(
+    tools: &[ToolDecl],
+    defined: &[crate::ir::Class],
+) -> Result<Vec<crate::ir::Stmt>> {
+    use crate::ir::{Expr, Stmt};
+    tools
+        .iter()
+        .map(|tool| {
+            if !defined.iter().any(|c| c.name == tool.class) {
+                bail!(
+                    "`@tool` on `{}.{}`: the class must be declared at module level",
+                    tool.class,
+                    tool.method
+                );
+            }
+            let params: Vec<&str> = tool.parameters.iter().map(|p| p.name.as_str()).collect();
+            // A name MCP cannot carry leaves the tool out of `--mcp-server`.
+            let mcp = crate::ir::tools_mcp_schema([tool])
+                .map(|schema| schema["tools"][0].to_string())
+                .unwrap_or_default();
+            Ok(Stmt::Expr(Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::ExternFuncRef {
+                    name: "js_perry_tool_register".to_string(),
+                    param_types: Vec::new(),
+                    return_type: Type::Any,
+                }),
+                args: vec![
+                    Expr::String(format!("{}.{}", tool.class, tool.method)),
+                    Expr::ClassRef(tool.class.clone()),
+                    Expr::String(tool.method.clone()),
+                    Expr::String(params.join(",")),
+                    Expr::Bool(tool.is_static),
+                    Expr::String(mcp),
+                ],
+                type_args: Vec::new(),
+                byte_offset: tool.byte_offset,
+                callee_text: None,
+            }))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -325,6 +388,78 @@ class C { @tool({}) run(@param({}, 1) x: string) {} }
     }
 
     #[test]
+    fn a_schema_its_tool_cannot_fill_is_a_compile_error() {
+        for (config, params, expected) in [
+            (r#"schema: "browser.createTab""#, "", "is not supported"),
+            ("schema: 1", "", "must be a string"),
+            (
+                r#"schema: "system.search""#,
+                "",
+                "takes one required string",
+            ),
+            (
+                r#"schema: "system.search""#,
+                "q: number",
+                "takes one required string",
+            ),
+            (
+                r#"schema: "system.search""#,
+                "q?: string",
+                "takes one required string",
+            ),
+            (
+                r#"schema: "system.search""#,
+                "q: string, n?: number",
+                "takes one required string",
+            ),
+            (
+                r#"schema: "system.search""#,
+                "q: Promise<string>",
+                "parameter `q` cannot be a promise",
+            ),
+            (
+                r#"schema: "camera.switchDevice""#,
+                "id?: Promise<string>",
+                "parameter `id` cannot be a promise",
+            ),
+            (
+                r#"schema: "camera.switchDevice""#,
+                "id: string",
+                "parameter `id` must be optional",
+            ),
+            (
+                r#"schema: "system.search", phrases: ["Search \\(.applicationName)"]"#,
+                "q: string",
+                "cannot have `phrases`",
+            ),
+        ] {
+            let err = lowering_error(&format!(
+                r#"
+import {{ tool }} from "perry/tools";
+class C {{ @tool({{ apple: {{ {config} }} }}) run({params}) {{}} }}
+"#
+            ));
+            assert!(err.contains("`@tool` on `C.run`"), "{err}");
+            assert!(err.contains(expected), "{config} ({params}): {err}");
+        }
+    }
+
+    #[test]
+    fn a_schema_its_tool_fills_is_accepted() {
+        let entries = manifest(
+            r#"
+import { tool } from "perry/tools";
+class C {
+  @tool({ apple: { schema: "system.search" } }) find(query: string) {}
+  @tool({ phrases: ["x"], apple: { schema: "camera.switchDevice", phrases: [] } }) flip(id?: string) {}
+}
+"#,
+        );
+        assert_eq!(entries[0]["apple"]["schema"], "system.search");
+        assert_eq!(entries[1]["apple"]["schema"], "camera.switchDevice");
+    }
+
+    #[test]
     fn a_method_lowered_twice_is_one_tool() {
         let entries = manifest(
             r#"
@@ -385,5 +520,69 @@ class C { @tool({}) run(a: string | null, b: string) {} }
         let params = &module.tools[0].parameters;
         assert_eq!((params[0].ty, params[0].nullable), ("string", true));
         assert_eq!((params[1].ty, params[1].nullable), ("string", false));
+    }
+
+    #[test]
+    fn a_result_that_admits_null_or_undefined_is_nullable() {
+        let module = lower_src(
+            r#"
+import { tool } from "perry/tools";
+class C {
+  @tool({}) a(): string | null { return null; }
+  @tool({}) async b(): Promise<number | undefined> { return undefined; }
+  @tool({}) c(): string { return ""; }
+}
+"#,
+        );
+        let results: Vec<_> = module
+            .tools
+            .iter()
+            .map(|t| (t.result, t.result_nullable))
+            .collect();
+        assert_eq!(
+            results,
+            [("string", true), ("number", true), ("string", false)]
+        );
+    }
+
+    #[test]
+    fn each_tool_registers_right_after_its_class() {
+        let module = lower_src(
+            r#"
+import { tool } from "perry/tools";
+const before = 1;
+class C { @tool({}) run(a: string, b: number) {} @tool({}) static make() {} }
+class Ü { @tool({}) static go() {} }
+const after = 2;
+"#,
+        );
+        let calls: Vec<String> = module
+            .init
+            .iter()
+            .filter_map(|stmt| match stmt {
+                crate::ir::Stmt::Expr(crate::ir::Expr::Call { callee, args, .. })
+                    if matches!(callee.as_ref(), crate::ir::Expr::ExternFuncRef { name, .. }
+                        if name == "js_perry_tool_register") =>
+                {
+                    Some(format!("{args:?}"))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                r#"[String("C.run"), ClassRef("C"), String("run"), String("a,b"), Bool(false), String("{\"inputSchema\":{\"properties\":{\"a\":{\"type\":\"string\"},\"b\":{\"type\":\"number\"}},\"required\":[\"a\",\"b\"],\"type\":\"object\"},\"name\":\"C-run\"}")]"#,
+                r#"[String("C.make"), ClassRef("C"), String("make"), String(""), Bool(true), String("{\"inputSchema\":{\"properties\":{},\"required\":[],\"type\":\"object\"},\"name\":\"C-make\"}")]"#,
+                r#"[String("Ü.go"), ClassRef("Ü"), String("go"), String(""), Bool(true), String("")]"#,
+            ]
+        );
+        let err = lowering_error(
+            r#"
+import { tool } from "perry/tools";
+function f() { class C { @tool({}) run() {} } return C; }
+"#,
+        );
+        assert!(err.contains("must be declared at module level"), "{err}");
     }
 }

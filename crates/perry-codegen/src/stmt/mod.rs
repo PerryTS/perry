@@ -404,6 +404,11 @@ fn lower_stmts_list(
             ctx.numeric_order_ready.note_stored(*id);
             ctx.numeric_order_ready.settle([*id]);
         }
+        if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..] {
+            if indexed_owner_loop::is_var_head(&stmts[i], next) {
+                ctx.var_heads.insert(*id);
+            }
+        }
         region_loop::after_stmt(ctx, &stmts[i]);
         // Representation-selection Phase 2: a TOP-LEVEL `Stmt::Let` of a
         // pre-pass-proven typed-array binding makes the binding "ready" — the
@@ -734,7 +739,9 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
                 0
             };
             let snap_frame = crate::expr::snap_env_site::enter_let(ctx, *id, init.as_ref());
+            crate::expr::int_twin::enter_let(ctx, *id, init.as_ref());
             let lowered = lower_let(ctx, *id, name, init.as_ref(), ty, *mutable);
+            crate::expr::int_twin::exit_let(ctx, *id);
             ctx.snap_lowering = snap_frame;
             ctx.pushed_array_birth = 0;
             lowered?;

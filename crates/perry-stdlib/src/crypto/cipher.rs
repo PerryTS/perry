@@ -812,19 +812,19 @@ unsafe fn openssl_cipher_error(error: (&str, &str, &str)) -> perry_runtime::erro
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let err = perry_runtime::error::CoreError::error(msg).root(&scope);
-    let obj = perry_runtime::value::js_nanbox_get_pointer(err.value()) as *mut ObjectHeader;
+    let obj = || perry_runtime::value::js_nanbox_get_pointer(err.value()) as *mut ObjectHeader;
     let stack = scope.root_raw_mut_ptr(perry_runtime::array::js_array_alloc(1));
     let line = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let grown = perry_runtime::array::js_array_push_f64(stack.get_raw_mut_ptr(), nanbox_str(line));
     stack.set_raw_mut_ptr(grown);
     set_object_value_field(
-        obj,
+        obj(),
         b"opensslErrorStack",
         perry_runtime::value::js_nanbox_pointer(stack.get_raw_mut_ptr::<u8>() as i64),
     );
-    set_object_string_field(obj, b"library", "Provider routines");
-    set_object_string_field(obj, b"reason", reason);
-    set_object_string_field(obj, b"code", code);
+    set_object_string_field(obj(), b"library", "Provider routines");
+    set_object_string_field(obj(), b"reason", reason);
+    set_object_string_field(obj(), b"code", code);
     err.error()
 }
 
