@@ -749,7 +749,7 @@ struct List<'s> {
 impl<'s> List<'s> {
     fn new(scope: &'s RuntimeHandleScope, keys: *const crate::array::ArrayHeader) -> Self {
         let keys = scope.root_raw_const_ptr(keys);
-        let len = keys.with_const_ptr(|keys| crate::array::js_array_length(keys));
+        let len = keys.with_const_ptr(crate::array::js_array_length);
         Self { keys, len }
     }
 
