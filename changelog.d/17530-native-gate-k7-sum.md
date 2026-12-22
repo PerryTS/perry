@@ -1,0 +1,1 @@
+- **K7 of the native gate sums in 64 bits on both sides.** The C kernel added a batch in a `uint32_t`, which wraps, while the TypeScript sum is exact, so the two sides did different work. With a `uint64_t` sum in C, K7 is at 1.00x in instructions and time on Apple M1 (1.23x and 1.33x before). The checksums are unchanged.
