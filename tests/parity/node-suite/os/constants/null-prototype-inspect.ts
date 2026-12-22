@@ -19,3 +19,13 @@ for (const [name, table] of [
     console.log(name, "threw", (e as Error).name);
   }
 }
+// Added string and symbol keys print; an accessor is not run; a custom hook wins.
+const table: any = os.constants.priority;
+table.extra = 42;
+table[Symbol("tag")] = 7;
+console.log(table);
+let runs = 0;
+Object.defineProperty(table, "extra", { get: () => ++runs, enumerable: true, configurable: true });
+console.log(util.inspect(table).includes("extra: [Getter]"), runs);
+table[util.inspect.custom] = () => "custom";
+console.log(util.inspect(table), util.inspect(table, { customInspect: false }).includes("PRIORITY_LOW: 19"));

@@ -105,7 +105,7 @@ pub(crate) use namespace_prototype::{
     native_module_namespace_prototype_bits,
 };
 use vtable_impls::vt_get_own_field;
-pub(crate) use vtable_impls::vt_own_keys_array;
+use vtable_impls::vt_own_keys_array;
 pub(crate) use web_locks::{worker_threads_locks_value, WebLocksState};
 
 crate::perry_thread_local! {
@@ -149,7 +149,7 @@ crate::perry_thread_local! {
     /// subsequent property reads instead of throwing read-only.
     static NATIVE_NAMESPACE_PROP_OVERRIDES: RefCell<HashMap<String, u64>> =
         RefCell::new(HashMap::new());
-    /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in first-store order, the
+    /// The keys of `NATIVE_NAMESPACE_PROP_OVERRIDES` in creation order, the
     /// order `Object.keys` lists a namespace's added properties in.
     static NATIVE_NAMESPACE_OVERRIDE_ORDER: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// EventEmitter-compatible listeners for the two built-in global Agent
@@ -190,13 +190,17 @@ pub(crate) fn native_namespace_prop_override_store(module: &str, prop: &str, val
             }
         });
     }
-    let first_store = NATIVE_NAMESPACE_PROP_OVERRIDES.with(|m| {
-        m.borrow_mut()
-            .insert(key.clone(), value.to_bits())
-            .is_none()
-    });
-    if first_store {
-        NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| order.borrow_mut().push(key));
+    let previous = NATIVE_NAMESPACE_PROP_OVERRIDES
+        .with(|m| m.borrow_mut().insert(key.clone(), value.to_bits()));
+    // A store after a delete creates the property again, as the newest key.
+    if matches!(previous, None | Some(DELETED)) {
+        NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| {
+            let mut order = order.borrow_mut();
+            if previous.is_some() {
+                order.retain(|k| *k != key);
+            }
+            order.push(key);
+        });
     }
     // An override of a `console` member (`console.log = f` through a value,
     // or from interpreted code) replaces a member of the builtin namespace,
@@ -268,8 +272,29 @@ pub(crate) fn native_namespace_prop_stored(module: &str, prop: &str) -> bool {
     native_namespace_prop_override_bits(module, prop).is_some_and(|bits| bits != DELETED)
 }
 
+/// [`native_namespace_added_props`] of `obj` less the ones a definition made
+/// non-enumerable. Does not allocate on the GC heap.
+unsafe fn native_namespace_added_enumerable(
+    obj: *const ObjectHeader,
+    module: &str,
+    members: &[&[u8]],
+) -> Vec<String> {
+    let mut added = native_namespace_added_props(module, members);
+    added.retain(|prop| {
+        super::get_property_attrs(obj as usize, prop).is_none_or(|attrs| attrs.enumerable())
+    });
+    added
+}
+
+/// Is `prop` an own property of namespace `module`: a member its tables
+/// describe, or one the program stored?
+pub(crate) fn native_namespace_has_own(module: &str, prop: &str) -> bool {
+    native_module_vtable().is_some_and(|vt| (vt.has_enumerable_key)(module, prop))
+        || native_namespace_prop_stored(module, prop)
+}
+
 /// The properties a program stored on namespace `module` that are not among
-/// its `members` and were not deleted, in first-store order.
+/// its `members` and were not deleted, in creation order.
 pub(crate) fn native_namespace_added_props(module: &str, members: &[&[u8]]) -> Vec<String> {
     let prefix = [module, ""].join("\0");
     NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| {
@@ -865,7 +890,7 @@ unsafe fn nm_bind_method_ops(obj_value: f64, name_ptr: *const u8, name_len: usiz
 unsafe fn nm_own_keys_array_opt(
     obj: *const super::ObjectHeader,
 ) -> Option<*mut crate::array::ArrayHeader> {
-    vt_own_keys_array(obj)
+    vtable_impls::own_keys_array(obj, false)
 }
 
 /// Make the native-module vtable reachable. Must be called by every code
@@ -1817,11 +1842,13 @@ pub(crate) unsafe fn copy_native_module_exports(
         module_name.as_str(),
         "process" | "process.namespace" | "process.default"
     ) && crate::process::process_permission_enabled();
+    let added = native_namespace_added_enumerable(src, &module_name, keys);
 
     for key_bytes in keys
         .iter()
         .copied()
         .chain(include_permission.then_some(b"permission" as &[u8]))
+        .chain(added.iter().map(|prop| prop.as_bytes()))
     {
         if native_namespace_member_absent(
             &module_name,

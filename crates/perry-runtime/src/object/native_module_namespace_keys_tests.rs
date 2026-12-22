@@ -53,3 +53,51 @@ fn a_null_prototype_namespace_prints_its_members_and_has_no_string_form() {
     assert!(!text.contains("__module__"), "{text}");
     assert!(crate::exception::catch_js_throw(|| crate::value::js_jsvalue_to_string(ns)).is_err());
 }
+
+fn key_value(name: &str) -> f64 {
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    crate::value::js_nanbox_string(key as i64)
+}
+
+fn is_true(value: f64) -> bool {
+    value.to_bits() == crate::value::TAG_TRUE
+}
+
+#[test]
+fn a_stored_property_keeps_property_order_and_its_attributes() {
+    let ns = namespace("querystring");
+    let store = |name: &str, value: f64| {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let obj = crate::value::js_nanbox_get_pointer(ns) as *mut ObjectHeader;
+        js_object_set_field_by_name(obj, key, value);
+    };
+    for name in ["zza", "zzb", "10", "9"] {
+        store(name, 1.0);
+    }
+    unsafe { nm_delete_member(ns, key_value("zza")) };
+    assert!(!is_true(js_object_has_own(ns, key_value("zza"))));
+    store("zza", 2.0);
+    let keys = keys_of(ns);
+    assert_eq!(keys[..2], ["9", "10"]);
+    assert_eq!(keys[keys.len() - 2..], ["zzb", "zza"]);
+
+    let field = |desc: f64, name: &str| {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let desc = crate::value::js_nanbox_get_pointer(desc) as *const ObjectHeader;
+        f64::from_bits(js_object_get_field_by_name(desc, key).bits())
+    };
+    let desc = js_object_get_own_property_descriptor(ns, key_value("zza"));
+    assert_eq!(field(desc, "value"), 2.0);
+    assert!(is_true(field(desc, "enumerable")) && is_true(js_object_has_own(ns, key_value("zza"))));
+
+    let obj = crate::value::js_nanbox_get_pointer(ns) as usize;
+    set_property_attrs(
+        obj,
+        "zza".to_string(),
+        PropertyAttrs::new(true, false, true),
+    );
+    assert_eq!(keys_of(ns).last().map(String::as_str), Some("zzb"));
+    let desc = js_object_get_own_property_descriptor(ns, key_value("zza"));
+    assert!(!is_true(field(desc, "enumerable")));
+    assert!(is_true(js_object_has_own(ns, key_value("zza"))));
+}
