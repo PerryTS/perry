@@ -66,7 +66,7 @@ pub extern "C" fn js_buffer_write(
         let str_data = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
         let str_bytes = std::slice::from_raw_parts(str_data, str_len);
 
-        let bytes_to_write = super::from::buffer_string_bytes_for_encoding(str_bytes, encoding);
+        let bytes_to_write = super::from::string_bytes_in_encoding(str_bytes, encoding);
 
         let available = (buf_len - offset) as usize;
         let write_len = bytes_to_write.len().min(available);
@@ -107,7 +107,7 @@ pub extern "C" fn js_buffer_write_len(
 
         // Share the encoding table with the no-length entry point, including
         // utf16le/ucs2, base64url, and latin1/ascii.
-        let bytes_to_write = super::from::buffer_string_bytes_for_encoding(str_bytes, encoding);
+        let bytes_to_write = super::from::string_bytes_in_encoding(str_bytes, encoding);
 
         let available = (buf_len - offset) as usize;
         let cap = max_len.max(0) as usize;

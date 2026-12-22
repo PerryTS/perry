@@ -94,7 +94,7 @@ pub(super) fn with_write_bytes<R>(chunk: f64, encoding: f64, f: impl FnOnce(&[u8
             };
             return match string_encoding_tag(encoding) {
                 0 => f(text),
-                tag => f(&crate::buffer::buffer_string_bytes_for_encoding(text, tag)),
+                tag => f(&crate::buffer::string_bytes_in_encoding(text, tag)),
             };
         }
     } else if value.is_pointer() {

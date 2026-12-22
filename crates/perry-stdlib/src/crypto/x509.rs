@@ -1227,38 +1227,7 @@ pub(super) fn arg_ptr(arg: f64) -> i64 {
     perry_runtime::value::js_ffi_arg_ptr(arg)
 }
 
-pub(super) unsafe fn arg_bytes(args: &[f64], idx: usize) -> Vec<u8> {
-    args.get(idx)
-        .map(|arg| bytes_from_ptr(arg_ptr(*arg)))
-        .unwrap_or_default()
-}
-
-pub(super) unsafe fn arg_string(args: &[f64], idx: usize) -> String {
-    String::from_utf8(arg_bytes(args, idx)).unwrap_or_default()
-}
-
 pub(super) unsafe fn string_value(bytes: &[u8]) -> f64 {
     let s = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
     nanbox_str(s)
-}
-
-pub(super) unsafe fn decode_hash_update_value(value: f64, encoding: &str) -> Vec<u8> {
-    let bytes = bytes_from_ptr(arg_ptr(value));
-    if encoding.eq_ignore_ascii_case("hex") {
-        // Buffer's hex decode: it stops at the first pair that is not hex.
-        return perry_runtime::buffer::decode_hex(&bytes);
-    }
-    if encoding.eq_ignore_ascii_case("base64") {
-        let s = String::from_utf8(bytes).unwrap_or_default();
-        return perry_base64::engine::general_purpose::STANDARD
-            .decode(s.as_bytes())
-            .unwrap_or_default();
-    }
-    if encoding.eq_ignore_ascii_case("base64url") {
-        let s = String::from_utf8(bytes).unwrap_or_default();
-        return perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(s.as_bytes())
-            .unwrap_or_default();
-    }
-    bytes
 }
