@@ -260,8 +260,11 @@ pub fn certificate_common_name(certificate: &[u8]) -> Option<String> {
 /// two labels follow it.
 fn dns_name_matches(pattern: &str, host: &str) -> bool {
     let labels = |name: &str| -> Vec<String> {
-        let name = name.trim_end_matches('.').to_ascii_lowercase();
-        name.split('.').map(str::to_owned).collect()
+        let name = name.strip_suffix('.').unwrap_or(name);
+        name.to_ascii_lowercase()
+            .split('.')
+            .map(str::to_owned)
+            .collect()
     };
     let (host, pattern) = (labels(host), labels(pattern));
     if host.len() != pattern.len()
@@ -277,10 +280,31 @@ fn dns_name_matches(pattern: &str, host: &str) -> bool {
         Some((start, end)) if !first.contains("xn--") => {
             pattern.len() > 2
                 && !end.contains('*')
+                && !host.is_empty()
                 && host.len() >= start.len() + end.len()
                 && host.starts_with(start)
                 && host.ends_with(end)
         }
         _ => first == host,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dns_name_matches;
+
+    #[test]
+    fn dns_name_matching_limits_wildcards_to_one_label() {
+        assert!(dns_name_matches("*.example.com", "api.example.com"));
+        assert!(!dns_name_matches("*.example.com", "a.b.example.com"));
+        assert!(!dns_name_matches("*.example.com", "example.com"));
+        assert!(!dns_name_matches("*.example.com", ".example.com"));
+    }
+
+    #[test]
+    fn dns_name_matching_drops_one_final_dot() {
+        assert!(dns_name_matches("a.example.com.", "a.example.com"));
+        assert!(!dns_name_matches("a.example.com..", "a.example.com"));
+        assert!(!dns_name_matches("*.example.com..", "a.example.com"));
     }
 }

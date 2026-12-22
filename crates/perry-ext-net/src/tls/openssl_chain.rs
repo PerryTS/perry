@@ -8,13 +8,13 @@
 
 use rustls::pki_types::{TrustAnchor, UnixTime};
 use x509_cert::der::{
-    asn1::{AnyRef, ObjectIdentifier},
+    asn1::{AnyRef, ObjectIdentifier, UintRef},
     oid::AssociatedOid,
     Decode, Encode, Reader, SliceReader, Tag,
 };
 use x509_cert::ext::pkix::{
-    AuthorityKeyIdentifier, BasicConstraints, CrlDistributionPoints, ExtendedKeyUsage, KeyUsage,
-    NameConstraints, SubjectAltName, SubjectKeyIdentifier,
+    AuthorityKeyIdentifier, CrlDistributionPoints, ExtendedKeyUsage, KeyUsage, NameConstraints,
+    SubjectAltName, SubjectKeyIdentifier,
 };
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
 use x509_cert::Version;
@@ -94,6 +94,33 @@ impl std::ops::Deref for Certificate {
 
     fn deref(&self) -> &RawCertificate {
         &self.parsed
+    }
+}
+
+/// The path length is not limited to 255, as it is in x509-cert's type.
+struct BasicConstraints {
+    ca: bool,
+    path_length: Option<usize>,
+}
+
+impl AssociatedOid for BasicConstraints {
+    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.19");
+}
+
+impl<'a> Decode<'a> for BasicConstraints {
+    type Error = x509_cert::der::Error;
+
+    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
+        reader.sequence(|reader| {
+            let ca = Option::<bool>::decode(reader)?.unwrap_or(false);
+            let path_length = Option::<UintRef<'_>>::decode(reader)?.map(|length| {
+                let bytes = length.as_bytes().iter();
+                bytes.fold(0, |sum: usize, byte| {
+                    sum.saturating_mul(256).saturating_add(usize::from(*byte))
+                })
+            });
+            Ok(Self { ca, path_length })
+        })
     }
 }
 
@@ -234,8 +261,8 @@ impl Verdict {
             }
             if is_issuer {
                 let limit = extension::<BasicConstraints>(certificate)
-                    .and_then(|constraints| constraints.path_len_constraint);
-                if limit.is_some_and(|limit| path_length > usize::from(limit)) {
+                    .and_then(|constraints| constraints.path_length);
+                if limit.is_some_and(|limit| path_length > limit) {
                     self.fail(PATH_TOO_LONG);
                 }
                 let names = certificate.tbs_certificate();

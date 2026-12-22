@@ -39,6 +39,12 @@ bundle root root
 bundle middle middle
 bundle leaf leaf
 
+# RFC 5280 does not limit a path length, and nor does OpenSSL.
+root long-path "/CN=Perry Test Long Path CA" -addext "$ca,pathlen:1000" -addext "$signs"
+issue leaf-long-path localhost-key.pem /CN=localhost long-path "$san"
+bundle long-path long-path
+bundle leaf-long-path leaf-long-path
+
 # The same intermediate and the same leaf with an extension OpenSSL cannot read.
 bad() { # name extension
   issue "middle-$1" "$tmp/middle.key" "$middle" root "$2"
@@ -110,7 +116,7 @@ for part in old new rollover; do bundle "$part-rsa" "$part-rsa"; done
 : > "$out/strict-dns-names.pem"
 for name in '*.com' '*.example.com' 'a*.example.com' '*a.example.com' 'a.*.com' '*' '*.' \
   'example.com.' 'A.EXAMPLE.com' '*.EXAMPLE.com' 'xn--*.example.com' '*.*.com' '.example.com' \
-  '*.example.com.' ' a.example.com' 'a..com' '**.example.com'; do
+  '*.example.com.' ' a.example.com' 'a..com' '**.example.com' 'a.example.com..' '*.example.com..'; do
   issue name localhost-key.pem "/CN=$name" root "basicConstraints=CA:FALSE"
   cat "$tmp/name.pem" >> "$out/strict-common-names.pem"
   issue name localhost-key.pem "/CN=unused" root "subjectAltName=DNS:$name"

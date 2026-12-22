@@ -49,7 +49,10 @@ const servers = async (cert: string) => {
 };
 const base = { host: "127.0.0.1", servername: "localhost" };
 
-const shapes: [string, string, any][] = [["readable", leaf + middle, root]];
+const shapes: [string, string, any][] = [
+  ["readable", leaf + middle, root],
+  ["path length over 255", strict("leaf-long-path"), strict("long-path")],
+];
 for (const what of ["key-usage", "constraints", "extended-usage", "key-id", "authority", "names"]) {
   const bad = strict(`middle-${what}`);
   shapes.push(
