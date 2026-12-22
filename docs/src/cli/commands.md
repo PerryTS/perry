@@ -93,6 +93,8 @@ perry main.ts -o app
 | `--target <TARGET>` | Platform target (see [Compiler Flags](flags.md)) |
 | `--output-type <TYPE>` | `executable` (default) or `dylib` (plugin) |
 | `--print-hir` | Print HIR intermediate representation |
+| `--emit-intents <PATH>` | Write the [`@tool`](../tools/overview.md) manifest to `PATH` |
+| `--intents-format json\|markdown\|mcp\|swift` | Format of the `--emit-intents` manifest (default `json`) |
 | `--no-link` | Produce object file(s) only, skip linking; written to `-o` (see [Compiler Flags](flags.md)) |
 | `--keep-intermediates` | Keep `.o` and `.asm` files |
 | `--enable-js-runtime` | Enable V8 JavaScript runtime fallback |

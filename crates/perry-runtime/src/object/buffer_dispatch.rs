@@ -548,30 +548,72 @@ unsafe fn secret_to_crypto_key(addr: usize, algorithm_bits: f64) -> f64 {
 /// `toString(encoding, start, end)` on a Node Buffer: the one decode both
 /// the method call (`buf.toString(..)`, [`dispatch_buffer_method`]) and the
 /// `Buffer.prototype.toString` member
-/// (`callable_exports::buffer_prototype_to_string`) run. A range only when a
-/// `start` is passed; `end` defaults to the length.
+/// (`callable_exports::buffer_prototype_to_string`) run.
 pub(crate) unsafe fn buffer_to_string_call(
     buf_ptr: *mut crate::buffer::BufferHeader,
     args: crate::gc::RootedArgs<'_>,
 ) -> f64 {
-    let enc = if !args.is_empty() {
-        crate::buffer::js_encoding_tag_from_value(args.at(0))
-    } else {
-        0
+    use crate::buffer::{
+        js_buffer_to_string, js_buffer_to_string_range, js_encoding_tag_from_value,
     };
-    let str_ptr = if args.len() >= 2 {
-        let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
-        let start = args.at(1) as i32;
-        let end = if args.len() >= 3 {
-            args.at(2) as i32
-        } else {
+    use crate::builtins::{js_ge, js_gt, js_le, js_to_integer_or_infinity};
+
+    let string = |ptr| f64::from_bits(JSValue::string_ptr(ptr).bits());
+    if args.is_empty() {
+        return string(js_buffer_to_string(buf_ptr, 0));
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let buffer = scope.root_raw_mut_ptr(buf_ptr);
+    let len = crate::buffer::store::raw_length(buf_ptr as usize) as f64;
+    let empty = || string(crate::string::js_get_empty_string().cast_mut());
+    // Each comparison and Math.trunc in lib/buffer.js performs its own
+    // conversion. A valueOf can change the next result, throw, or collect.
+    let at = |i| JSValue::from_bits(args.at(i).to_bits());
+    let start = if args.len() < 2 || js_le(at(1), JSValue::number(0.0)).as_bool() {
+        0.0
+    } else if js_ge(at(1), JSValue::number(len)).as_bool() {
+        return empty();
+    } else {
+        js_to_integer_or_infinity(args.at(1))
+    };
+    let end =
+        if args.len() < 3 || at(2).is_undefined() || js_gt(at(2), JSValue::number(len)).as_bool() {
             len
+        } else {
+            js_to_integer_or_infinity(args.at(2))
         };
-        crate::buffer::js_buffer_to_string_range(buf_ptr, enc, start, end)
+    if end <= start {
+        return empty();
+    }
+    let enc = if at(0).is_undefined() {
+        0
     } else {
-        crate::buffer::js_buffer_to_string(buf_ptr, enc)
+        // getEncodingOps uses encoding + '' only after the empty-range exits.
+        let name = if is_buffer_dispatch_string(args.at(0)) {
+            args.at(0)
+        } else {
+            crate::value::js_dynamic_string_or_number_add(args.at(0), empty())
+        };
+        let name = scope.root_nanbox_f64(name);
+        if crate::buffer::js_buffer_is_encoding(name.get_nanbox_f64()) == 0 {
+            throw_unknown_encoding(string(crate::builtins::js_template_string_coerce(
+                args.at(0),
+            )));
+        }
+        js_encoding_tag_from_value(name.get_nanbox_f64())
     };
-    f64::from_bits(JSValue::string_ptr(str_ptr).bits())
+    // A later conversion can invalidate an earlier bounds check.
+    if start < 0.0 || end > len {
+        crate::validators::received::throw_range_error_with_code("Index out of range");
+    }
+    buffer.with_mut_ptr::<crate::buffer::BufferHeader, _>(|buf| {
+        string(js_buffer_to_string_range(
+            buf,
+            enc,
+            start as i32,
+            end as i32,
+        ))
+    })
 }
 
 /// `ArrayBuffer.prototype.slice` / `SharedArrayBuffer.prototype.slice` on a

@@ -1443,30 +1443,6 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                         object: Box::new(object_expr),
                         property: property_name,
                     });
-                } else if module_name == "https"
-                    && class_name == "HttpsServer"
-                    && matches!(
-                        property_name.as_str(),
-                        "listen"
-                            | "close"
-                            | "closeAllConnections"
-                            | "closeIdleConnections"
-                            | "on"
-                            | "addListener"
-                            | "address"
-                            | "setTimeout"
-                    )
-                {
-                    // Bare reads of HTTP/HTTPS server method values
-                    // (`typeof server.listen`) return a callable bound method
-                    // rather than invoking the native method with zero args.
-                    let object_expr = lower_expr(ctx, &member.obj)?;
-                    return Ok(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: crate::lower::member_token(member),
-                        object: Box::new(object_expr),
-                        property: property_name,
-                    });
                 } else if matches!(module_name.as_str(), "dns" | "dns/promises")
                     && class_name == "Resolver"
                     && is_dns_resolver_method_name(&property_name)
@@ -1748,21 +1724,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                             | ("ServerResponse", "statusCode")
                             | ("ServerResponse", "headersSent")
                             | ("ServerResponse", "writableEnded")
-                            | ("ServerResponse", "writableFinished")
-                            // Issue #2210 — `server.headersTimeout` etc.
-                            // get rewritten to `__get_<name>` so the read
-                            // dispatches through the per-prop FFI in
-                            // perry-ext-http (Phase 1 returns the
-                            // stored numeric default; Phase 2 will reflect
-                            // the live hyper accept-loop state).
-                            | ("HttpsServer", "listening")
-                            | ("HttpsServer", "headersTimeout")
-                            | ("HttpsServer", "keepAliveTimeout")
-                            | ("HttpsServer", "keepAliveTimeoutBuffer")
-                            | ("HttpsServer", "requestTimeout")
-                            | ("HttpsServer", "timeout")
-                            | ("HttpsServer", "maxHeadersCount")
-                            | ("HttpsServer", "maxRequestsPerSocket") => {
+                            | ("ServerResponse", "writableFinished") => {
                                 format!("__get_{}", property_name)
                             }
                             _ => property_name,

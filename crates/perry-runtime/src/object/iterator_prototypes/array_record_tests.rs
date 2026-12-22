@@ -327,7 +327,7 @@ fn array_record_next_member_identity_guard() {
             0,
             other,
         );
-        set_to_string_tag(proto, "Array Iterator");
+        super::super::global_this::set_intrinsic_to_string_tag(proto, "Array Iterator");
         chain_to(
             proto,
             ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) as *mut ObjectHeader,

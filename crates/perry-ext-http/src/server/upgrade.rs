@@ -150,15 +150,6 @@ mod tests {
 pub(crate) fn attached_address(handle: i64) -> Option<(String, u16)> {
     perry_ffi::get_handle::<HttpServer>(handle)
         .and_then(|s| s.listening.then(|| (s.bound_host.clone(), s.bound_port)))
-        .or_else(|| {
-            perry_ffi::get_handle::<crate::server::https_server::HttpsServer>(handle).and_then(
-                |s| {
-                    s.base
-                        .listening
-                        .then(|| (s.base.bound_host.clone(), s.base.bound_port))
-                },
-            )
-        })
 }
 
 /// Copy the upgrade request while keeping the ws → HTTP dependency one-way.

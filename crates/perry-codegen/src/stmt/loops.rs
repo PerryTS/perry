@@ -19,7 +19,7 @@ mod iterator_record;
 mod length_hoist;
 mod local_mutation;
 mod named_len;
-mod nopoll_clone;
+pub(in crate::stmt) mod nopoll_clone;
 pub(in crate::stmt) use nopoll_clone::note_private_clone;
 pub(crate) use nopoll_clone::NopollPrivate;
 mod object_array_write;

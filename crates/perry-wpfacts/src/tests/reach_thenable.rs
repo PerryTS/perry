@@ -116,3 +116,16 @@ fn an_adopted_thenable_was_reached_before() {
         );
     }
 }
+
+/// An async generator's `yield*` awaits its delegate's `next` result
+/// (ECMA-262 27.6.3.8 AsyncGeneratorYield), so the function a `then` getter
+/// returns runs (#15071).
+#[test]
+fn async_yield_star_calls_a_then_returned_by_a_getter() {
+    let src = format!(
+        "{HEAD}const inner: any = {{ [Symbol.asyncIterator]() {{ return {{ next() {{ return {{ get then() {{ return function (resolve: any) {{ hit(); resolve({{ value: 1, done: true }}); }}; }} }}; }} }}; }} }};\n\
+async function* outer() {{ const r = yield* inner; console.log(r); }}\n\
+outer().next().then((v: any) => console.log(v.done));\n"
+    );
+    assert!(hit_runs(&src, true), "then inactive\n{src}");
+}

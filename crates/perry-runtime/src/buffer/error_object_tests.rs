@@ -77,6 +77,12 @@ fn tty_invalid_fd_is_a_range_error_with_own_code() {
         "\"fd\" must be a positive integer: -1",
         "ERR_INVALID_FD",
     );
+    assert_error_object(
+        || crate::tty::throw_invalid_fd(1.5),
+        ERROR_KIND_RANGE_ERROR,
+        "\"fd\" must be a positive integer: 1.5",
+        "ERR_INVALID_FD",
+    );
 }
 
 /// A list element names a buffer by its tag alone: a Number whose bits equal

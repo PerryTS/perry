@@ -228,6 +228,7 @@ pub(super) fn family_member(
             m.add_tok(dst, bf);
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         // An error object's template does not keep its kind (`error_tok`,
         // the runtime's errors): its `constructor` is any Error-family one.
         Some(Mem::Ctor) => {
@@ -599,6 +600,25 @@ fn realm_chain_load(
         }
     }
     true
+}
+
+/// A realm data record is the same ordinary object on every read. Use
+/// the nullrecord model for its fields, writes and absent prototype, and
+/// the realm birth identity so writes through any alias reach every read.
+fn realm_null_record(m: &mut Model, name: &'static str, dst: NodeId) {
+    if let Some((_, tokens)) = m.host_births.iter().find(|(birth, _)| *birth == name) {
+        m.add_tok(dst, tokens[0]);
+        return;
+    }
+    let entry = members::realm_entry(name).expect("declared null-prototype record");
+    let t = anon_tmpl(m, "nullrecord");
+    m.host_births.push((name, vec![t]));
+    for p in entry.own {
+        let a = m.atom(p.key);
+        let field = m.field(t, a);
+        m.add_prim(field, realm_prim(p).expect("primitive record field"));
+    }
+    m.add_tok(dst, t);
 }
 
 /// The primitive kind of the realm's own data property `p`; `None` for
@@ -1419,6 +1439,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
             m.add_tok(dst, bf);
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         // `@@species` is the constructor itself; `constructor` is the
         // chain's (`Function` for a constructor, `Object` for a namespace).
         Some(Mem::Ctor) if name == "@@__perry_wk_species" => m.add_tok(dst, t),
@@ -1577,6 +1598,7 @@ pub fn prim_load(m: &mut Model, prim: u16, key: Key, dst: NodeId) {
             m.len_u32_into(dst)
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         Some(Mem::Ctor) => {
             for fam in members::prim_families(prim) {
                 family_ctor(m, fam, dst);

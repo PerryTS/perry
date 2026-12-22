@@ -608,12 +608,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "TextDecoder" => Some(crate::object::builtin_constructor_value("TextDecoder")),
             _ => None,
         },
-        "assert" => match property {
-            "strict" => Some(create_sub_namespace("assert/strict")),
-            _ => None,
-        },
-        "assert/strict" => match property {
-            "strict" => Some(native_namespace_or_create("assert/strict", namespace_obj)),
+        "assert" | "assert/strict" => match property {
+            "strict" => cjs_default_export_value("assert/strict"),
             _ => None,
         },
         "domain" => match property {

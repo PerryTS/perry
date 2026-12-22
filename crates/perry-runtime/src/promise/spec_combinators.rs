@@ -1067,11 +1067,7 @@ pub(super) fn run_installed_combinator(kind: CombinatorKind, c: f64, iterable: f
         let resolve_fn_h = scope.root_nanbox_f64(promise_resolve);
         let items = match combinator_items_caught(iterable_h.get_nanbox_f64(), true)? {
             CombinatorItems::Listed(elements) => Items::Listed(elements),
-            // GetIterator: `[Symbol.iterator]()`, then its `next`, read once.
-            CombinatorItems::Stepped => {
-                let iter = combinator_catch_js(|| {
-                    crate::symbol::js_get_iterator(iterable_h.get_nanbox_f64())
-                })?;
+            CombinatorItems::Stepped(iter) => {
                 let iter_h = scope.root_nanbox_f64(iter);
                 let next = combinator_catch_js(|| {
                     crate::collection_iter::iterator_next_method(iter_h.get_nanbox_f64())

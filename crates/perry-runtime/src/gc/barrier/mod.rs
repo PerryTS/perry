@@ -528,8 +528,8 @@ pub(super) fn incremental_mark_barrier_disable() {
 ///
 /// The inline store gate skips every untenured arena parent, also while a
 /// cycle marks, so a store into such a parent logs nothing. That is sound only
-/// because their snapshot contents are covered here, once: every untenured
-/// object of the young space and of the longlived arena has its slots traced
+/// because their snapshot contents are covered here, once: every object of the
+/// young space and every untenured one of the longlived arena has its slots traced
 /// one level with the mark's own visitor (heap words shaded and pushed as mark
 /// seeds, handle words offered, weak storage discovered, weak slots left
 /// weak). The objects themselves are not marked: each stays live only if the
@@ -545,7 +545,13 @@ pub(super) fn shade_young_root_region(valid_ptrs: &ValidPointerSet) {
     let mut seeds: Vec<*mut GcHeader> = Vec::new();
     crate::arena::for_each_young_region_header(|header, _| unsafe {
         let flags = (*header).gc_flags;
-        if super::barrier_store::parent_flags_may_need_remembering(flags) {
+        // A tenured header in a young block (promoted in place) is outside the
+        // cycle like its block (R-YOUNG-OUT): the full never traces it, so only
+        // one the full does trace may skip the shade.
+        if super::barrier_store::parent_flags_may_need_remembering(flags)
+            && crate::arena::classify_heap_generation(header as usize)
+                != crate::arena::HeapGeneration::Nursery
+        {
             return;
         }
         if flags & GC_FLAG_FORWARDED != 0 {

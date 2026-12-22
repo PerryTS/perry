@@ -7,9 +7,7 @@ use super::extract_exports::{
 use super::extract_requires::{
     extract_require_aliases_with_ranges, extract_require_specifiers, function_local_specs,
 };
-use super::hoist_classes::{
-    extract_top_level_class_decls, source_has_top_level_return, top_level_class_names,
-};
+use super::hoist_classes::{extract_top_level_class_decls, top_level_class_names};
 use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_body_offset};
 use std::fs;
 use std::path::PathBuf;
@@ -1004,13 +1002,16 @@ fn top_level_return_detection_ignores_returns_inside_bodies_and_regexes() {
                            m() { if (true) { return 1; } return 2; }\n\
                          }\n\
                          module.exports = C;";
+    let path = PathBuf::from("/tmp/test.js");
+    let has = |src| super::flat::has_top_level_return(src, &path);
     assert!(
-        !source_has_top_level_return(no_return),
+        !has(no_return),
         "function-body returns must not count as top-level"
     );
     // A genuine module-top return keeps the IIFE.
     let yes_return = "if (!supported) return;\nmodule.exports = {};";
-    assert!(source_has_top_level_return(yes_return));
+    assert!(has(yes_return));
+    assert!(has("if (x) { return; }\nmodule.exports = 1;"));
 }
 
 #[test]
@@ -1026,6 +1027,23 @@ fn wrap_keeps_iife_for_class_module_exports_with_top_level_return() {
         wrapped.contains("const _cjs = (function()"),
         "module with a top-level return must keep the IIFE, got:\n{}",
         wrapped
+    );
+}
+
+#[test]
+fn a_top_level_return_leaves_only_the_body() {
+    // The factory still publishes `module.exports` after the body returns.
+    let src = "exports.a = 1;\nif (exports.a) { return; }\nexports.b = 2;\n";
+    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let body = wrapped
+        .find("((module, exports, require) => {exports.a = 1;")
+        .expect(&wrapped);
+    let close = wrapped[body..]
+        .find("\n})(module, exports, require);")
+        .expect(&wrapped);
+    assert!(
+        wrapped[body + close..].contains("return __cjs_module.exports;"),
+        "{wrapped}"
     );
 }
 

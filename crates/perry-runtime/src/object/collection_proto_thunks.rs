@@ -188,6 +188,18 @@ pub(super) fn install_collection_proto_methods(
                 crate::fn_info!(#[realm(Map.prototype.values)] export crate::object::collection_proto_thunks::map_proto_values_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
+            f.method(
+                p::GET_OR_INSERT,
+                "getOrInsert",
+                crate::fn_info!(#[realm(Map.prototype.getOrInsert)] export crate::object::collection_proto_thunks::map_proto_get_or_insert_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+                2,
+            );
+            f.method(
+                p::GET_OR_INSERT_COMPUTED,
+                "getOrInsertComputed",
+                crate::fn_info!(#[realm(Map.prototype.getOrInsertComputed)] export crate::object::collection_proto_thunks::map_proto_get_or_insert_computed_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+                2,
+            );
             // `@@iterator` is `entries` itself (ECMA-262 §24.1.3.12).
             f.value(p::ITERATOR, entries_value);
             f.value(p::TO_STRING_TAG, to_string_tag_value("Map"));
@@ -303,6 +315,18 @@ pub(super) fn install_collection_proto_methods(
                 proto_obj,
                 "set",
                 crate::fn_info!(#[realm(WeakMap.prototype.set)] export crate::object::collection_proto_thunks::weakmap_proto_set_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+                2,
+            );
+            ipm(
+                proto_obj,
+                "getOrInsert",
+                crate::fn_info!(#[realm(WeakMap.prototype.getOrInsert)] export crate::object::collection_proto_thunks::weakmap_proto_get_or_insert_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+                2,
+            );
+            ipm(
+                proto_obj,
+                "getOrInsertComputed",
+                crate::fn_info!(#[realm(WeakMap.prototype.getOrInsertComputed)] export crate::object::collection_proto_thunks::weakmap_proto_get_or_insert_computed_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
                 2,
             );
         }
@@ -683,6 +707,53 @@ pub(super) extern "C" fn map_proto_set_thunk(
     receiver.get_nanbox_f64()
 }
 
+fn map_get_or_insert(
+    this: crate::closure::JsThis,
+    key: f64,
+    insert: crate::collection_iter::MapInsert,
+) -> f64 {
+    let map = map_receiver_or_throw(this, insert.name());
+    insert.validate("Map.prototype.getOrInsertComputed is not a function");
+    let key = crate::map::normalize_zero(key);
+    let mut slot = 0;
+    let existing = crate::map::js_map_get_entry(map, key, &mut slot);
+    if slot != 0 {
+        return existing;
+    }
+
+    // The callback can grow the map or add this very key. Set probes again.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let map = scope.root_raw_mut_ptr(map);
+    let key = scope.root_nanbox_f64(key);
+    let value = scope.root_nanbox_f64(insert.resolve(key.get_nanbox_f64()));
+    map.with_mut_ptr::<crate::map::MapHeader, _>(|map| {
+        crate::map::js_map_set(map, key.get_nanbox_f64(), value.get_nanbox_f64());
+    });
+    value.get_nanbox_f64()
+}
+
+pub(super) extern "C" fn map_proto_get_or_insert_thunk(
+    _c: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    key: f64,
+    value: f64,
+) -> f64 {
+    map_get_or_insert(this, key, crate::collection_iter::MapInsert::Value(value))
+}
+
+pub(super) extern "C" fn map_proto_get_or_insert_computed_thunk(
+    _c: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    key: f64,
+    callback: f64,
+) -> f64 {
+    map_get_or_insert(
+        this,
+        key,
+        crate::collection_iter::MapInsert::Computed(callback),
+    )
+}
+
 pub(super) extern "C" fn map_proto_has_thunk(
     _c: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -837,6 +908,32 @@ pub(super) extern "C" fn weakmap_proto_set_thunk(
     )
 }
 
+pub(super) extern "C" fn weakmap_proto_get_or_insert_thunk(
+    _c: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    key: f64,
+    value: f64,
+) -> f64 {
+    crate::weakref::operations::get_or_insert(
+        collection_this_value(this),
+        key,
+        crate::collection_iter::MapInsert::Value(value),
+    )
+}
+
+pub(super) extern "C" fn weakmap_proto_get_or_insert_computed_thunk(
+    _c: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    key: f64,
+    callback: f64,
+) -> f64 {
+    crate::weakref::operations::get_or_insert(
+        collection_this_value(this),
+        key,
+        crate::collection_iter::MapInsert::Computed(callback),
+    )
+}
+
 pub(super) extern "C" fn weakmap_proto_has_thunk(
     _c: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -914,6 +1011,22 @@ pub(crate) fn native_collection_methods() -> impl Iterator<Item = (NativeCollect
                 &*crate::fn_info!(map_proto_get_thunk, 1; with_declared(1), with_flags(FLAGS))
             },
             length: 1,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "getOrInsert",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_get_or_insert_thunk, 2; with_declared(2), with_flags(FLAGS))
+            },
+            length: 2,
+        },
+        NativeCollectionMethod {
+            family: 0,
+            name: "getOrInsertComputed",
+            info: unsafe {
+                &*crate::fn_info!(map_proto_get_or_insert_computed_thunk, 2; with_declared(2), with_flags(FLAGS))
+            },
+            length: 2,
         },
         NativeCollectionMethod {
             family: 0,
@@ -1018,6 +1131,22 @@ pub(crate) fn native_collection_methods() -> impl Iterator<Item = (NativeCollect
                 &*crate::fn_info!(weakmap_proto_get_thunk, 1; with_declared(1), with_flags(FLAGS))
             },
             length: 1,
+        },
+        NativeCollectionMethod {
+            family: 2,
+            name: "getOrInsert",
+            info: unsafe {
+                &*crate::fn_info!(weakmap_proto_get_or_insert_thunk, 2; with_declared(2), with_flags(FLAGS))
+            },
+            length: 2,
+        },
+        NativeCollectionMethod {
+            family: 2,
+            name: "getOrInsertComputed",
+            info: unsafe {
+                &*crate::fn_info!(weakmap_proto_get_or_insert_computed_thunk, 2; with_declared(2), with_flags(FLAGS))
+            },
+            length: 2,
         },
         NativeCollectionMethod {
             family: 2,
