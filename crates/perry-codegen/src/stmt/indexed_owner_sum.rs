@@ -59,7 +59,7 @@ struct Walk<'a> {
     p: &'a Plan,
     sums: BTreeMap<u32, Sum>,
     refused: BTreeSet<u32>,
-    /// `const` locals of the body with their integer ranges.
+    /// Locals of the body that keep one value, with their integer ranges.
     ranges: BTreeMap<u32, (f64, f64)>,
     trips: f64,
 }
@@ -200,13 +200,14 @@ impl Walk<'_> {
                     mutable,
                     ..
                 } => {
-                    if !*mutable {
+                    if !*mutable || self.p.fixed.contains(id) {
                         if let Some(r) = self.range(init) {
                             self.ranges.insert(*id, r);
                         }
                     } else if let Expr::Integer(n) = init {
                         let trips = self.trips;
-                        self.sums.insert(
+                        // A `var` declared twice starts over: not one sum.
+                        let again = self.sums.insert(
                             *id,
                             Sum {
                                 min: *n as f64,
@@ -214,6 +215,11 @@ impl Walk<'_> {
                                 trips,
                             },
                         );
+                        if again.is_some() {
+                            self.refused.insert(*id);
+                        }
+                    } else {
+                        self.refused.insert(*id);
                     }
                 }
                 Stmt::Expr(Expr::Update { id, op, .. }) => {
@@ -280,7 +286,7 @@ pub(super) fn sums(p: &Plan, body: &[Stmt]) -> BTreeMap<u32, (f64, f64)> {
     sums.into_iter()
         .filter(|(id, sum)| {
             p.carried.contains(id)
-                && !p.writes.contains(id)
+                && (!p.writes.contains(id) || (super::nested_vars() && p.vars.contains(id)))
                 && !refused.contains(id)
                 && sum.min > -SAFE
                 && sum.max < SAFE
