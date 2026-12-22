@@ -357,7 +357,26 @@ fn format_function_for_console(
         // user's `toString` while inspecting).
         parts.push(format!("{}: {}", k, format_jsvalue(v, 1)));
     }
-    format!("{} {{ {} }}", label, parts.join(", "))
+    function_props_body(label, parts, depth)
+}
+
+/// Node's `reduceToSingleString` for a function base and its property
+/// entries, at breakLength 80.
+fn function_props_body(base: String, parts: Vec<String>, depth: usize) -> String {
+    if parts.is_empty() {
+        return base;
+    }
+    let start = parts.len() + array_layout::indentation_for_depth(depth) + 1 + base.len() + 10;
+    let total = parts.len() + start + parts.iter().map(String::len).sum::<usize>();
+    if total <= 80 && !parts.iter().any(|p| p.contains('\n')) {
+        return format!("{} {{ {} }}", base, parts.join(", "));
+    }
+    let body = parts
+        .iter()
+        .map(|p| format!("  {}", p.replace('\n', "\n  ")))
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!("{base} {{\n{body}\n}}")
 }
 
 /// `showHidden` lists every own property in key order, the non-enumerable
@@ -428,24 +447,7 @@ fn format_function_show_hidden(
             format!("[{key}]: {rendered}")
         });
     }
-    let body = if parts.is_empty() {
-        base
-    } else {
-        // Node's `reduceToSingleString` at breakLength 80, top indentation.
-        let start = parts.len() + 1 + base.len() + 10;
-        let total = parts.len() + start + parts.iter().map(String::len).sum::<usize>();
-        if total <= 80 && !parts.iter().any(|p| p.contains('\n')) {
-            format!("{} {{ {} }}", base, parts.join(", "))
-        } else {
-            let body = parts
-                .iter()
-                .map(|p| format!("  {}", p.replace('\n', "\n  ")))
-                .collect::<Vec<_>>()
-                .join(",\n");
-            format!("{base} {{\n{body}\n}}")
-        }
-    };
-    inspect_finish_circular(addr, body)
+    inspect_finish_circular(addr, function_props_body(base, parts, depth))
 }
 
 /// Node's own `[util.inspect.custom]` on AbortController and AbortSignal: the
