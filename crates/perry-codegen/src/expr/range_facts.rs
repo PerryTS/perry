@@ -757,6 +757,16 @@ pub(crate) fn record_int_facts_for_local_set(ctx: &mut FnCtx<'_>, id: u32, value
     }
 }
 
+/// Drop everything lowering proved about the value of the `var` `id`.
+pub(crate) fn forget_var_proofs(ctx: &mut FnCtx<'_>, id: u32) {
+    ctx.proven_local_types.remove(&id);
+    ctx.array_length_snapshots.remove(&id);
+    ctx.int_range_aliases.remove(&id);
+    ctx.nonnegative_integer_locals.remove(&id);
+    ctx.int_range_facts.retain(|fact| fact.local_id != id);
+    invalidate_local_write_facts(ctx, id);
+}
+
 pub(crate) fn invalidate_local_write_facts(ctx: &mut FnCtx<'_>, id: u32) {
     ctx.guarded_discriminant_aliases.remove(&id);
     // Drop the forward link AND any alias whose chain passes through `id` —
