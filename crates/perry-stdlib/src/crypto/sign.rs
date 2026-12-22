@@ -69,6 +69,24 @@ pub unsafe extern "C" fn js_crypto_sign_rsa_sha256(
     sign_one_shot(alg_ptr, data_ptr, key_val).unwrap_or_else(|refusal| refusal.throw())
 }
 
+/// The digest names OpenSSL resolves, in lower case: node's `getHashes()` and the
+/// legacy ones it does not list. Perry implements only some of them.
+const OPENSSL_DIGEST_NAMES: &str = "\
+    rsa-md5 rsa-ripemd160 rsa-sha1 rsa-sha1-2 rsa-sha224 rsa-sha256 rsa-sha3-224 rsa-sha3-256 \
+    rsa-sha3-384 rsa-sha3-512 rsa-sha384 rsa-sha512 rsa-sha512/224 rsa-sha512/256 rsa-sm3 \
+    blake2b-512 blake2b512 blake2s-256 blake2s256 id-rsassa-pkcs1-v1_5-with-sha3-224 \
+    id-rsassa-pkcs1-v1_5-with-sha3-256 id-rsassa-pkcs1-v1_5-with-sha3-384 \
+    id-rsassa-pkcs1-v1_5-with-sha3-512 keccak-224 keccak-256 keccak-384 keccak-512 \
+    keccak-kmac-128 keccak-kmac-256 keccak-kmac128 keccak-kmac256 md5 md5-sha1 \
+    md5withrsaencryption ripemd ripemd-160 ripemd160 ripemd160withrsa rmd160 sha-1 sha-224 \
+    sha-256 sha-256/192 sha-384 sha-512 sha-512/224 sha-512/256 sha1 sha1withrsaencryption \
+    sha2-224 sha2-256 sha2-256/192 sha2-384 sha2-512 sha2-512/224 sha2-512/256 sha224 \
+    sha224withrsaencryption sha256 sha256-192 sha256withrsaencryption sha3-224 sha3-256 \
+    sha3-384 sha3-512 sha384 sha384withrsaencryption sha512 sha512-224 \
+    sha512-224withrsaencryption sha512-256 sha512-256withrsaencryption sha512withrsaencryption \
+    shake-128 shake-256 shake128 shake256 sm3 sm3withrsaencryption ssl3-md5 ssl3-sha1 md4 mdc2 \
+    whirlpool dss1";
+
 /// node's refusal of a digest named with an Ed25519 key, which signs the
 /// message itself: a digest OpenSSL knows fails as `invalid digest`, any other
 /// name as `ERR_CRYPTO_INVALID_DIGEST`.
@@ -86,7 +104,11 @@ impl DigestRefusal {
             return None;
         }
         let name = bytes_from_ptr(alg_ptr);
-        Some(if normalize_sign_algorithm(&name).is_some() {
+        let lower = name.to_ascii_lowercase();
+        let known = OPENSSL_DIGEST_NAMES
+            .split(' ')
+            .any(|known| known.as_bytes() == lower);
+        Some(if known {
             Self {
                 type_error: false,
                 code: "ERR_OSSL_INVALID_DIGEST",

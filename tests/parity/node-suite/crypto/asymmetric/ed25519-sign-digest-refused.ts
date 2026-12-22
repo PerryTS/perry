@@ -21,6 +21,10 @@ attempt("sign null", () => crypto.sign(null, data, pair.privateKey));
 attempt("sign undefined", () => crypto.sign(undefined as any, data, pair.privateKey));
 attempt("sign sha256", () => crypto.sign("sha256", data, pair.privateKey));
 attempt("sign SHA512", () => crypto.sign("SHA512", data, pair.privateKey));
+// Digests OpenSSL resolves, whether or not Perry can sign with them.
+for (const name of ["md5", "RSA-MD5", "sha3-256", "SHA2-256", "sha512-256", "ripemd160", "blake2b512", "sha-1", "sm3"]) {
+  attempt(`sign ${name}`, () => crypto.sign(name, data, pair.privateKey));
+}
 attempt("sign unknown", () => crypto.sign("nope", data, pair.privateKey));
 attempt("sign empty", () => crypto.sign("", data, pair.privateKey));
 attempt("verify null", () => crypto.verify(null, data, pair.publicKey, signature));
