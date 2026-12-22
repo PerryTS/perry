@@ -321,6 +321,7 @@ pub(crate) unsafe fn nm_dispatch_node_pty(
     );
     match (module_name, method_name) {
         ("node-pty", "spawn") => crate::pty::js_pty_spawn(arg_bits(0), arg_bits(1), arg_bits(2)),
+        ("bun-pty", "spawn") => crate::pty::js_bun_pty_spawn(arg_bits(0), arg_bits(1), arg_bits(2)),
         _ => f64::from_bits(JSValue::undefined().bits()),
     }
 }

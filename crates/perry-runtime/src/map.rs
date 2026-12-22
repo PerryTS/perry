@@ -1052,7 +1052,7 @@ unsafe fn entries_ptr_mut(map: *mut MapHeader) -> *mut f64 {
 /// as distinct keys. Non-number JSValues have NaN-box tags in the upper bits
 /// so `v == 0.0` stays false for them (NaN-tagged f64 is never equal to 0.0).
 #[inline(always)]
-fn normalize_zero(key: f64) -> f64 {
+pub(crate) fn normalize_zero(key: f64) -> f64 {
     if key.to_bits() == MAP_HOLE_KEY_BITS {
         // An array hole leaking through an untyped path reads as `undefined`
         // at every other boundary; canonicalize here too, so the tombstone

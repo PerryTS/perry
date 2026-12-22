@@ -941,8 +941,10 @@ fn legacy_classify_heap_generation(addr: usize) -> HeapGeneration {
     // attributed samples) precisely because it resolved two distinct
     // thread-locals per call.
     // SAFETY: thread-local, single-threaded, and the borrow ends here.
-    if let Some(range) = unsafe { (*hot_page_generation_cache()).lookup(key, addr) } {
-        return range.generation;
+    match unsafe { (*hot_page_generation_cache()).lookup(key, addr) } {
+        PageClassLookup::Hit(range) => return range.generation,
+        PageClassLookup::KnownAbsent => return HeapGeneration::Unknown,
+        PageClassLookup::Unknown => {}
     }
     classify_heap_generation_uncached(addr, key)
 }
@@ -971,9 +973,14 @@ fn legacy_uniform_heap_generation(base: usize, end: usize) -> Option<HeapGenerat
 #[inline(never)]
 #[cfg(any(not(target_os = "linux"), test))]
 fn classify_heap_generation_uncached(addr: usize, key: usize) -> HeapGeneration {
-    let found = {
-        let pages = hot_page_generations().borrow();
-        pages.get(&key).and_then(|slot| slot.find(addr))
+    let Some(found) = hot_page_generations()
+        .borrow()
+        .get(&key)
+        .map(|slot| slot.find(addr))
+    else {
+        // SAFETY: thread-local, single-threaded, and the borrow ends here.
+        unsafe { (*hot_page_generation_cache()).insert_absent(key) };
+        return HeapGeneration::Unknown;
     };
     if let Some(range) = found {
         // SAFETY: as above.
@@ -1015,8 +1022,10 @@ fn legacy_classify_heap_space_in_range(addr: usize) -> Option<(HeapSpace, usize,
     }
     let key = generation_class_key_for_addr(addr);
     // SAFETY: thread-local, single-threaded, and the borrow ends here.
-    if let Some(range) = unsafe { (*hot_page_generation_cache()).lookup(key, addr) } {
-        return Some((range.space, range.base, range.object_starts));
+    match unsafe { (*hot_page_generation_cache()).lookup(key, addr) } {
+        PageClassLookup::Hit(range) => return Some((range.space, range.base, range.object_starts)),
+        PageClassLookup::KnownAbsent => return None,
+        PageClassLookup::Unknown => {}
     }
     classify_heap_space_in_range_uncached(addr, key)
 }
@@ -1028,9 +1037,14 @@ fn classify_heap_space_in_range_uncached(
     addr: usize,
     key: usize,
 ) -> Option<(HeapSpace, usize, *mut u64)> {
-    let found = {
-        let pages = hot_page_generations().borrow();
-        pages.get(&key).and_then(|slot| slot.find(addr))
+    let Some(found) = hot_page_generations()
+        .borrow()
+        .get(&key)
+        .map(|slot| slot.find(addr))
+    else {
+        // SAFETY: thread-local, single-threaded, and the borrow ends here.
+        unsafe { (*hot_page_generation_cache()).insert_absent(key) };
+        return None;
     };
     let range = found?;
     // SAFETY: thread-local, single-threaded, and the borrow ends here.

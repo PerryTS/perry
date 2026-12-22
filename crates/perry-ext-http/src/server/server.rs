@@ -51,6 +51,7 @@ pub(crate) use turnloop_listen::{
 
 /// Backing struct for an `http.Server` JS-side handle.
 pub struct HttpServer {
+    pub(super) tls: Option<Box<super::https_server::ServerTls>>,
     next_exchange_slot: usize,
     free_exchange_slots: Vec<usize>,
     pub async_id: u64,
@@ -191,6 +192,7 @@ impl HttpServer {
     /// (https / http2 / test fixtures).
     pub fn with_handler(handler: i64) -> Self {
         Self {
+            tls: None,
             next_exchange_slot: 0,
             free_exchange_slots: Vec::new(),
             async_id: 0,
@@ -335,7 +337,6 @@ pub(crate) fn any_owned_server(mut f: impl FnMut(&HttpServer) -> bool) -> bool {
     let mut found = false;
     let mut check = |s: &HttpServer| found |= s.owned_here() && f(s);
     perry_ffi::iter_handles_of::<HttpServer, _>(|s| check(s));
-    perry_ffi::iter_handles_of::<crate::server::https_server::HttpsServer, _>(|s| check(&s.base));
     perry_ffi::iter_handles_of::<crate::server::http2_server::Http2SecureServer, _>(|s| {
         check(&s.base)
     });
@@ -346,7 +347,6 @@ pub(crate) fn any_owned_server(mut f: impl FnMut(&HttpServer) -> bool) -> bool {
 pub(crate) fn owned_server_handles() -> Vec<i64> {
     let mut ids = Vec::new();
     perry_ffi::iter_handle_ids_of::<HttpServer, _>(|id| ids.push(id));
-    perry_ffi::iter_handle_ids_of::<crate::server::https_server::HttpsServer, _>(|id| ids.push(id));
     perry_ffi::iter_handle_ids_of::<crate::server::http2_server::Http2SecureServer, _>(|id| {
         ids.push(id)
     });
@@ -374,19 +374,13 @@ pub struct HttpPendingUpgrade {
 
 /// Read the `HttpServer` behind a JS server handle, whichever flavour it is.
 ///
-/// `https.Server` and `http2.SecureServer` both embed an `HttpServer` as
-/// `base`, and the turnloop connection layer needs the same five fields off
-/// all three (`keepAliveTimeout`, `listening`, `maxRequestsPerSocket`,
-/// `noDelay`, and the listener map) without caring which it has.
+/// HTTP and HTTPS share the ordinary payload. HTTP/2 embeds the same base.
 pub(crate) fn with_base_server<R>(handle: i64, f: impl FnOnce(&HttpServer) -> R) -> Option<R> {
     if let Some(server) = object::state(handle) {
         return Some(f(unsafe { &*server }));
     }
     if let Some(server) = get_handle::<HttpServer>(handle) {
         return Some(f(&server));
-    }
-    if let Some(server) = get_handle::<crate::server::https_server::HttpsServer>(handle) {
-        return Some(f(&server.base));
     }
     get_handle::<crate::server::http2_server::Http2SecureServer>(handle)
         .map(|server| f(&server.base))
@@ -403,9 +397,6 @@ pub(crate) fn with_base_server_mut<R>(
     }
     if let Some(server) = get_handle_mut::<HttpServer>(handle) {
         return Some(f(server));
-    }
-    if let Some(server) = get_handle_mut::<crate::server::https_server::HttpsServer>(handle) {
-        return Some(f(&mut server.base));
     }
     get_handle_mut::<crate::server::http2_server::Http2SecureServer>(handle)
         .map(|server| f(&mut server.base))
@@ -440,7 +431,7 @@ pub extern "C" fn js_node_http_create_server(handler: i64) -> i64 {
     } else {
         handle_to_pointer_f64(handler)
     };
-    object_handle(object::new_server(cb, undefined))
+    object_handle(object::new_server(cb, undefined, false))
 }
 
 perry_ffi::realm_decl! {
@@ -522,7 +513,7 @@ perry_ffi::realm_decl! {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_server_new(first: f64, second: f64) -> f64 {
-    object::new_server(first, second)
+    object::new_server(first, second, false)
 }
 
 /// Largest `requestTimeout` Node accepts, mirroring its
@@ -562,6 +553,7 @@ pub(crate) fn sanitize_request_timeout(ms: f64) -> f64 {
 /// in `types.rs` so we don't introduce a second runtime-object-read API
 /// surface — keeps the crate independent of perry-runtime's internal
 /// ObjectHeader layout.
+#[cfg(test)]
 pub(crate) fn apply_server_options(server: &mut HttpServer, options_f64: f64) {
     use perry_ffi::JsValue;
     let v = JsValue::from_bits(options_f64.to_bits());
@@ -1309,38 +1301,6 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
         count += crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
         crate::server::turnloop_serve::settle_deferred_eofs(object_handle(owner.get()));
         exchanges::finish(owner.get());
-    }
-
-    let mut https_handles: Vec<i64> = Vec::new();
-    perry_ffi::iter_handle_ids_of::<crate::server::https_server::HttpsServer, _>(|id| {
-        https_handles.push(id)
-    });
-    https_handles.retain(|h| {
-        get_handle::<crate::server::https_server::HttpsServer>(*h)
-            .is_some_and(|s| s.base.owned_here())
-    });
-    for h in https_handles {
-        count += drain_deferred_listen_for::<crate::server::https_server::HttpsServer, _>(h, |s| {
-            &mut s.base
-        });
-        count += drain_deferred_close_for::<crate::server::https_server::HttpsServer, _>(h, |s| {
-            &mut s.base
-        });
-        // An HTTPS server's upgrades were never drained at all. It did not show
-        // until the turnloop path started answering an attached
-        // `WebSocketServer` on an `https.createServer()`: the `101` went out
-        // over TLS and the client opened, and then `wss.on('connection')` never
-        // fired, because the record queued against the HTTPS server's handle
-        // had no reader. The queue is keyed by server handle and is transport-
-        // agnostic, so this is the same drain as the HTTP one.
-        count += drain_upgrades(h);
-        count += crate::server::client_error::drain_client_errors(h);
-        while let Some(p) = crate::server::https_server::try_recv_pending_https_nonblocking(h) {
-            crate::server::https_server::process_pending_https(p);
-            count += 1;
-        }
-        count += crate::server::turnloop_serve::flush_bodies(h);
-        crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
     let mut h2_handles: Vec<i64> = Vec::new();

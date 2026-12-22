@@ -3116,6 +3116,11 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeqsym`): rule
+    /// R-PRIM-EQ-SYM never finds a Symbol equal to a well-known Symbol
+    /// literal (`prim_equal`), so an arm such a compare opens is declared
+    /// dead.
+    pub prim_eq_sym_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
     /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
     /// its total `switch` unmatched is said never to return `undefined`.
@@ -4520,6 +4525,10 @@ pub struct Model {
     /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
     /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
     pub px_iter_self_sabotage: bool,
+    /// Negative control `px_native_this` (rule PXNT-ARRAY): an
+    /// `Array.prototype` method on a Proxy `this` it reached through a
+    /// receiver node (`Cons::NativeThis`) is the escape again.
+    pub px_native_this_sabotage: bool,
     /// Negative control `px_key_num` (rule PX-KEY-NUM): a Number-keyed
     /// access passes a Proxy trap any String or Symbol again
     /// (`Model::proxy_key_arg`).

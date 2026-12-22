@@ -233,7 +233,9 @@ fn lower_stmts_from(
     ctx.numeric_order_ready.push_list();
     crate::verify_facts::life::list_begin(ctx, stmts);
     crate::verify_facts::life_measure::list_begin(ctx, stmts);
+    let iom = crate::expr::int_or_miss::list_enter(ctx, stmts);
     let lowered = lower_stmts_list(ctx, stmts, emit_shadow_clears, version_tails);
+    crate::expr::int_or_miss::list_exit(ctx, iom);
     crate::verify_facts::life::list_end(ctx, stmts, lowered.is_ok());
     crate::verify_facts::life_measure::list_end(ctx, stmts, lowered.is_ok());
     // N2: a function-level base installed in this lowering of the list ends
@@ -242,9 +244,23 @@ fn lower_stmts_from(
     // A class-guard run never outlives its statement list.
     crate::expr::class_guard_memo::close(ctx);
     crate::expr::map_entry_fusion::close_list(ctx, stmts);
+    end_var_proofs(ctx, stmts);
     ctx.ready_cell_roots.pop_list();
     ctx.numeric_order_ready.pop_list();
     lowered
+}
+
+/// `stmts` is lowered: what its declarators prove about a `var` that a read
+/// outside the list can see without them ends here.
+fn end_var_proofs(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
+    if ctx.var_proof_scopes.is_empty() {
+        return;
+    }
+    for id in crate::collectors::var_proof_scope::declared_in_list(stmts) {
+        if ctx.var_proof_scopes.contains_key(&id) {
+            crate::expr::forget_var_proofs(ctx, id);
+        }
+    }
 }
 
 fn lower_stmts_list(
@@ -401,6 +417,11 @@ fn lower_stmts_list(
         {
             ctx.numeric_order_ready.note_stored(*id);
             ctx.numeric_order_ready.settle([*id]);
+        }
+        if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..] {
+            if indexed_owner_loop::is_var_head(&stmts[i], next) {
+                ctx.var_heads.insert(*id);
+            }
         }
         region_loop::after_stmt(ctx, &stmts[i]);
         // Representation-selection Phase 2: a TOP-LEVEL `Stmt::Let` of a
@@ -732,7 +753,14 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
                 0
             };
             let snap_frame = crate::expr::snap_env_site::enter_let(ctx, *id, init.as_ref());
+            crate::expr::int_twin::enter_let(ctx, *id, init.as_ref());
             let lowered = lower_let(ctx, *id, name, init.as_ref(), ty, *mutable);
+            if ctx.var_proof_scopes.get(id)
+                == Some(&crate::collectors::var_proof_scope::ProofScope::Nowhere)
+            {
+                crate::expr::forget_var_proofs(ctx, *id);
+            }
+            crate::expr::int_twin::exit_let(ctx, *id);
             ctx.snap_lowering = snap_frame;
             ctx.pushed_array_birth = 0;
             lowered?;

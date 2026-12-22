@@ -145,7 +145,7 @@ pub extern "C" fn js_jsvalue_equals(a: f64, b: f64) -> i32 {
 /// a value whose header is not forwarded (the common case) answers with one
 /// flag load; only a forwarded head walks the admitted chain.
 #[inline]
-fn resolve_value_forwarding(bits: u64) -> usize {
+pub(crate) fn resolve_value_forwarding(bits: u64) -> usize {
     let addr = (bits & crate::value::POINTER_MASK) as usize;
     match crate::value::addr_class::pointer_value_header(bits) {
         Some(header) if header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 => {

@@ -349,7 +349,7 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
                     body,
                     label_prefix,
                     None,
-                    for_init_literal_counter(init, counter_id),
+                    entry_literal_counter(ctx, init, counter_id),
                 )
             })
     } else {

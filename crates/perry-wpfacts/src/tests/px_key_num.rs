@@ -45,14 +45,20 @@ fn lookup(src: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
 }
 
 /// `px` = `new Proxy(t, { h })`, then `op`.
-fn site_with(t: &str, h: &str, op: &str, proven: bool, cfg: FactsConfig) -> Result<(), String> {
+pub(super) fn site_with(
+    t: &str,
+    h: &str,
+    op: &str,
+    proven: bool,
+    cfg: FactsConfig,
+) -> Result<(), String> {
     let src = format!(
         "{PRE}const px: any = new Proxy({t}, {{ {h} }});\n{op}\nconsole.log(payload.n); // LOOKUP_N\n"
     );
     lookup(&src, proven, cfg)
 }
 
-fn site(t: &str, h: &str, op: &str, proven: bool) -> Result<(), String> {
+pub(super) fn site(t: &str, h: &str, op: &str, proven: bool) -> Result<(), String> {
     site_with(t, h, op, proven, FactsConfig::default())
 }
 
@@ -64,7 +70,7 @@ fn sabotage() -> FactsConfig {
 }
 
 /// Every failed case of a test, at once.
-fn all(cases: Vec<(&str, Result<(), String>)>) {
+pub(super) fn all(cases: Vec<(&str, Result<(), String>)>) {
     let bad: Vec<String> = cases
         .into_iter()
         .filter_map(|(name, r)| r.err().map(|e| format!("== {name}: {e}")))
@@ -73,7 +79,7 @@ fn all(cases: Vec<(&str, Result<(), String>)>) {
 }
 
 /// `get( t, k )` that hands `payload` out when `k` passes `test`.
-fn get_if(test: &str) -> String {
+pub(super) fn get_if(test: &str) -> String {
     format!("get(t: any, k: any) {{ if ({test}) {{ external(payload); }} return undefined; }}")
 }
 
@@ -437,20 +443,46 @@ console.log(payload.n); // LOOKUP_N
     )
 }
 
+/// `src` with the trap's `@@iterator` test against a variable that holds
+/// `Symbol.iterator`: a compare of two non-literals, which rule
+/// R-PRIM-EQ-SYM does not decide.
+fn iterator_test_undecided(src: &str) -> String {
+    let s = src.replace(
+        "if (Symbol.iterator === property)",
+        "if (ITER === property)",
+    );
+    assert!(s != src);
+    format!("const ITER: any = Symbol.iterator;\n{s}")
+}
+
+/// The proof of `src` with and without rule PX-KEY-NUM. Rule R-PRIM-EQ-SYM
+/// (ECMA-262 7.2.15 step 1: a String is never strictly equal to a Symbol)
+/// keeps every String key out of the trap's `@@iterator` arm, so the
+/// literal compare proves the site for "any String" keys too: widening the
+/// key (the negative control) claims nothing new, and node passes the trap
+/// `@@iterator` and "0" only, the payload staying inside the program. With
+/// the compare undecided the proof needs the Number key's names: there the
+/// negative control still loses it.
+fn tsl_known(src: &str) {
+    lookup(src, true, FactsConfig::default()).unwrap();
+    lookup(src, true, sabotage()).unwrap();
+    let undecided = iterator_test_undecided(src);
+    lookup(&undecided, true, FactsConfig::default()).unwrap();
+    lookup(&undecided, false, sabotage()).unwrap();
+}
+
 /// Destructuring alone: the array pattern's GetIterator and the
 /// ArrayIterator's index reads through the trap leave the Proxy inside the
 /// program.
 #[test]
 fn tsl_parameter_proxy_array_pattern_stays_known() {
-    let src = tsl("console.log(d(proxyParams([new N()])));");
-    lookup(&src, true, FactsConfig::default()).unwrap();
-    lookup(&src, false, sabotage()).unwrap();
+    tsl_known(&tsl("console.log(d(proxyParams([new N()])));"));
 }
 
 /// The same with an index read `q[0]` of the Proxy.
 #[test]
 fn tsl_parameter_proxy_index_read_stays_known() {
-    let src = tsl("console.log(d(proxyParams([new N()])), i(proxyParams([new N()])));");
-    lookup(&src, true, FactsConfig::default()).unwrap();
-    lookup(&src, false, sabotage()).unwrap();
+    tsl_known(&tsl(
+        "console.log(d(proxyParams([new N()])), i(proxyParams([new N()])));",
+    ));
 }

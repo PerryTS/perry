@@ -133,10 +133,12 @@ fn proven_number_or_undefined_const_adds_with_a_bare_fadd() {
             "no guarded `+` diamond is left:\n{body}"
         );
         // `undefined` (an out-of-bounds read) still becomes NaN: the binding
-        // converts it once, with the plain-number test and the canonical NaN.
+        // converts it once, on a branch the plain-number test takes, to the
+        // canonical NaN.
+        let nan = CANONICAL_NAN.trim_start_matches("double ");
         assert!(
-            body.lines()
-                .any(|l| l.contains("select i1 %") && l.trim_end().ends_with(CANONICAL_NAN)),
+            body.lines().any(|l| l.contains(" = phi double ")
+                && l.contains(&format!("[ {nan}, %facts_num.undef."))),
             "the binding converts `undefined` to the canonical NaN:\n{body}"
         );
     }
@@ -154,9 +156,7 @@ fn unproven_const_read_keeps_the_guarded_add() {
             "an unproven value keeps JavaScript `+` dispatch:\n{body}"
         );
         assert!(
-            !body
-                .lines()
-                .any(|l| l.contains("select i1 %") && l.trim_end().ends_with(CANONICAL_NAN)),
+            !body.contains("facts_num.undef."),
             "no binding conversion without the facts:\n{body}"
         );
     }

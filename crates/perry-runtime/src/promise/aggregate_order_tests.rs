@@ -24,6 +24,57 @@ fn key(name: &[u8]) -> f64 {
     ) as i64)
 }
 
+thread_local! {
+    static ITERATOR_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+extern "C" fn return_receiver(_: *const crate::ClosureHeader, this: crate::closure::JsThis) -> f64 {
+    this.as_f64()
+}
+
+extern "C" fn get_iterator_trap(
+    _: *const crate::ClosureHeader,
+    _: crate::closure::JsThis,
+    _: f64,
+    key: f64,
+    _: f64,
+) -> f64 {
+    if key.to_bits() != crate::symbol::js_symbol_well_known_iterator().to_bits() {
+        return f64::from_bits(crate::value::TAG_UNDEFINED);
+    }
+    ITERATOR_READS.set(ITERATOR_READS.get() + 1);
+    let method = crate::closure::js_closure_alloc(crate::fn_info!(return_receiver, 0), 0);
+    crate::value::js_nanbox_pointer(method as i64)
+}
+
+#[test]
+fn combinators_acquire_a_proxy_iterator_once_with_the_original_receiver() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::gc_init();
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let handler = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+    let trap = crate::closure::js_closure_alloc(crate::fn_info!(get_iterator_trap, 3), 0);
+    crate::object::property_ops::reflect::js_reflect_set(
+        handler,
+        key(b"get"),
+        crate::value::js_nanbox_pointer(trap as i64),
+        handler,
+    );
+    for target in [
+        crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64),
+        crate::value::js_nanbox_pointer(crate::array::js_array_alloc(0) as i64),
+    ] {
+        let proxy = crate::proxy::js_proxy_new(target, handler);
+        ITERATOR_READS.set(0);
+        let Ok(super::CombinatorItems::Stepped(iter)) = super::combinator_items_caught(proxy, true)
+        else {
+            panic!("expected an iterator record");
+        };
+        assert_eq!(ITERATOR_READS.get(), 1);
+        assert_eq!(iter.to_bits(), proxy.to_bits());
+    }
+}
+
 /// `const a = [1]; a[Symbol.iterator] = 1; AggregateError(a)` throws a
 /// TypeError in Node: GetIterator calls the array's own `@@iterator`, so the
 /// array fast path steps it instead of cloning the indexed elements.

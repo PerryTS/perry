@@ -147,6 +147,10 @@
   - [watchOS Complications](widgets/watchos.md)
   - [Wear OS Tiles](widgets/wearos.md)
 
+# Agent Tools
+
+- [Agent Tools (`perry/tools`)](tools/overview.md)
+
 # Plugins
 
 - [Overview](plugins/overview.md)

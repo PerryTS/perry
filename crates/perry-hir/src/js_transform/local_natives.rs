@@ -1293,7 +1293,6 @@ pub fn detect_native_instance_creation_with_context(
                 ("net", "Socket") => "Socket",
                 ("pg", "connect") => "Client",
                 ("http" | "https", "request" | "get") => "ClientRequest",
-                ("https", "createServer") => "HttpsServer",
                 ("http2", "createSecureServer") => "Http2SecureServer",
                 ("readline", "createInterface") => "Interface",
                 ("bun", "Transpiler") => "Transpiler",

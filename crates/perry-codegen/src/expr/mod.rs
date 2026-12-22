@@ -243,7 +243,7 @@ pub(crate) use proven_view_guarded::{
     try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
 };
 pub(crate) use range_facts::{
-    bounds_for_buffer_access_width, effective_alias_state_for_access,
+    bounds_for_buffer_access_width, effective_alias_state_for_access, forget_var_proofs,
     guarded_buffer_indices_for_condition, int_range_expr, invalidate_local_write_facts,
     local_value_alias_root, record_int_facts_for_let, record_int_facts_for_local_set,
     record_int_facts_for_update, record_local_value_alias_for_write, while_condition_range_fact,
@@ -539,6 +539,9 @@ pub(crate) struct FnCtx<'a> {
     /// initializer. Unlike `local_types`, this map never receives a declared
     /// annotation or a type inferred from one.
     pub proven_local_types: std::collections::HashMap<u32, HirType>,
+    /// `var` bindings whose declarator's proofs end before some later read
+    /// (`collectors::var_proof_scope`, applied by `stmt::end_var_proofs`).
+    pub var_proof_scopes: &'a crate::collectors::var_proof_scope::VarProofScopes,
     /// Closed World 5d (`collectors/typed_locals.rs`): body locals whose
     /// every executable write produces this type by construction and whose
     /// every read follows a write. Holds at every read, reassigned or not.
@@ -1484,6 +1487,10 @@ pub(crate) struct FnCtx<'a> {
     /// R-NOPOLL-PRIVATE: while a loop's call-free copy is lowered, where it
     /// leaves to and the inner clones that hold locals in private storage.
     pub nopoll_private: Option<crate::stmt::NopollPrivate>,
+    /// R-NOPOLL-RESUME: while a split loop's generic copy is lowered, the
+    /// address of that loop's init. A cut from the call-free copy enters the
+    /// generic copy mid-loop, where the init's literal is not the counter.
+    pub nopoll_resumed_init: Option<usize>,
     /// R-TA-HOLD: binding -> (kind, length slot, base slot).
     pub ta_held: std::collections::HashMap<u32, (u8, crate::block::TaHold)>,
     /// R-TA-HOLD: the live regions lowered so far (`ta_hold::prove_regions`).
@@ -1539,6 +1546,8 @@ pub(crate) struct FnCtx<'a> {
     /// R-U8-ARITH lane locals (`u8_arith::lower_let`): a `const` whose
     /// initializer is a lane value, held as the pair beside its own slot.
     pub u8_lane_locals: std::collections::HashMap<u32, crate::expr::u8_arith::LaneLocal>,
+    /// R-INT-OR-MISS (`int_or_miss`): the body's walk and its pair locals.
+    pub iom: crate::expr::int_or_miss::State,
     /// The `const` the statement being lowered declares, when every later
     /// read of it stands in a lane (`u8_arith::lane_only_let`).
     pub u8_lane_let: Option<u32>,
@@ -2117,6 +2126,12 @@ pub(crate) struct FnCtx<'a> {
     pub number_shadow_plan: std::collections::HashSet<u32>,
     /// Local id → the double slot holding its ToNumber (`number_shadow`).
     pub number_shadows: std::collections::HashMap<u32, String>,
+    /// i32 slots of the raw element word a `let` was initialized from
+    /// (`int_twin`).
+    pub int_twins: crate::expr::int_twin::Twins,
+    /// R-REGION-VAR: counters whose `for (var j = a; ...)` head was lowered as
+    /// the declaration in front of the loop.
+    pub var_heads: std::collections::HashSet<u32>,
     /// Scoped local integer ranges derived from loop/while guards.
     pub int_range_facts: Vec<IntRangeFact>,
     /// Monotonic source for loop-local proof scopes. Loop exit removes only
@@ -3149,7 +3164,13 @@ impl<'a> FnCtx<'a> {
     /// narrowing that outlives its branch, which is the wrong-code shape this
     /// module exists to prevent. Inventoried by
     /// `scripts/local_binding_type_audit.py` like the other two accessors.
+    ///
+    /// A `var` whose proofs end with a statement list has none to restore: the
+    /// code in between may have ended it.
     pub(crate) fn snapshot_guarded_proof(&self, id: &u32) -> Option<HirType> {
+        if self.var_proof_scopes.contains_key(id) {
+            return None;
+        }
         self.proven_local_types.get(id).cloned()
     }
 
@@ -3564,7 +3585,9 @@ pub(crate) mod int32_key;
 pub(crate) mod int32_operand;
 pub(crate) mod int32_shadow;
 pub(crate) mod int64_local;
+pub(crate) mod int_or_miss;
 pub(crate) mod int_product;
+pub(crate) mod int_twin;
 #[cfg(test)]
 mod kind_entry_selection_tests;
 pub(crate) mod literal_strings;

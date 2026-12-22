@@ -10,7 +10,7 @@
 //!
 //! The flat form is chosen per module at compile time, when the body means
 //! the same at module scope as in the factory:
-//!  E1 no top-level `return` (`source_has_top_level_return`);
+//!  E1 no top-level `return` ([`has_top_level_return`]);
 //!  E2 no top-level `this`, `arguments` or `new.target`
 //!     (`end_exports::top_level_receiver_uses`): the factory's call receiver
 //!     and arguments have no module-scope counterpart;
@@ -29,6 +29,28 @@ fn parse(text: &str, path: &Path, stem: &str) -> Option<ast::Module> {
 /// E2 on the module's source. A source that does not parse stays a factory.
 pub(super) fn reads_top_level_receiver(source: &str, path: &Path) -> bool {
     parse(source, path, "flat").is_none_or(|m| super::end_exports::top_level_receiver_uses(&m))
+}
+
+/// E1 on the module's source: a `return` outside every function body, at
+/// any block depth. A source that does not parse stays a factory.
+pub(super) fn has_top_level_return(source: &str, path: &Path) -> bool {
+    #[derive(Default)]
+    struct TopReturn(bool);
+    impl Visit for TopReturn {
+        fn visit_return_stmt(&mut self, _: &ast::ReturnStmt) {
+            self.0 = true;
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_class(&mut self, _: &ast::Class) {}
+        fn visit_getter_prop(&mut self, _: &ast::GetterProp) {}
+        fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
+    }
+    parse(source, path, "flatret").is_none_or(|m| {
+        let mut v = TopReturn::default();
+        m.visit_with(&mut v);
+        v.0
+    })
 }
 
 /// Names a scope binds: every binding outside functions and class bodies,

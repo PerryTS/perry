@@ -599,3 +599,40 @@ r.m();\n"
         );
     }
 }
+
+/// `%IteratorPrototype%[@@dispose]` does GetMethod(O, "return") and calls it,
+/// so a program `return` on an `Object.create(%IteratorPrototype%)` runs (#15070).
+#[test]
+fn iterator_prototype_dispose_reaches_the_receiver_return() {
+    let src = "function mark() { return 0; }\n\
+const IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));\n\
+const it: any = Object.create(IP);\n\
+it.return = function () { mark(); return { done: true }; };\n\
+it[Symbol.dispose]();\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "return runs\n{}",
+        pf.dump_text()
+    );
+}
+
+/// `Reflect.construct(Foo, [], Base)` makes `new.target` inside `Foo` be
+/// `Base`, so `new.target?.()` runs `Base`'s body (#15073).
+#[test]
+fn reflect_construct_new_target_optional_call_reaches_the_new_target() {
+    let src = "function mark() { return 0; }\n\
+function Base(this: any) { mark(); }\n\
+function Foo(this: any) { new.target?.(); }\n\
+Reflect.construct(Foo as any, [], Base as any);\n\
+console.log(\"ok\");\n";
+    let pf = facts(src);
+    assert!(pf.body_reach.complete);
+    assert!(
+        !pf.body_reach.inactive(&ident(id_of(src, "mark"))),
+        "Base runs\n{}",
+        pf.dump_text()
+    );
+}

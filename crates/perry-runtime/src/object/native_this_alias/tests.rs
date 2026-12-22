@@ -164,24 +164,40 @@ fn armed() -> bool {
     HTTP_ARMED.with(std::cell::Cell::get)
 }
 
-/// Mock of perry-ext-http's export dispatcher: `https.Server` constructs the
-/// test handle. (`http.Server.call(this)` no longer aliases: it constructs on
-/// its receiver, cc514a0bbc; `https.Server` is the aliased native class.) Answers only on the thread that armed it.
+/// The extension receives the actual server as argument zero.
 unsafe extern "C" fn http_dispatch(
     module: *const u8,
     module_len: usize,
     method: *const u8,
     method_len: usize,
-    _args: *const f64,
-    _args_len: usize,
+    args: *const f64,
+    len: usize,
 ) -> f64 {
     if armed()
         && std::slice::from_raw_parts(module, module_len) == b"https"
-        && std::slice::from_raw_parts(method, method_len) == b"Server"
+        && std::slice::from_raw_parts(method, method_len) == b"#Server.call"
+        && len == 3
     {
-        return crate::value::js_nanbox_pointer(HANDLE);
+        return *args;
     }
     f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+#[test]
+fn https_server_call_dispatches_the_receiver_without_aliasing() {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let receiver = scope.root_nanbox_f64(super::super::js_object_coerce(undefined));
+    let prev =
+        crate::value::JS_NATIVE_HTTP_DISPATCH.swap(http_dispatch as *mut (), Ordering::SeqCst);
+    HTTP_ARMED.with(|a| a.set(true));
+    let got = unsafe {
+        js_https_server_construct_with_this(receiver.get_nanbox_f64(), undefined, undefined)
+    };
+    HTTP_ARMED.with(|a| a.set(false));
+    crate::value::JS_NATIVE_HTTP_DISPATCH.store(prev, Ordering::SeqCst);
+    assert_eq!(got.to_bits(), receiver.get_nanbox_f64().to_bits());
+    assert!(alias_handle_for_object(got).is_none());
 }
 
 /// Mock of the stdlib's primary handle property dispatcher: a server's
@@ -193,13 +209,9 @@ unsafe extern "C" fn server_property(handle: i64, name: *const u8, len: usize) -
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-/// The production route of the TypeScript repro: `const r = Object();
-/// https.Server.call(r); r.timeout` reads the server's `timeout` (0), not
-/// undefined.
+/// An unmarked object still supports forwarding for handle-backed classes.
 #[test]
-fn object_coerce_receiver_reads_server_state_after_server_call() {
-    let prev_http =
-        crate::value::JS_NATIVE_HTTP_DISPATCH.swap(http_dispatch as *mut (), Ordering::SeqCst);
+fn object_coerce_receiver_reads_aliased_handle_state() {
     let prev_prop = super::super::class_handles::swap_handle_property_dispatch_for_test(
         server_property as *mut (),
     );
@@ -220,15 +232,16 @@ fn object_coerce_receiver_reads_server_state_after_server_call() {
         read_key(&object, &key).to_bits(),
         crate::value::TAG_UNDEFINED
     );
-    unsafe {
-        js_https_server_construct_with_this(receiver.get_nanbox_f64(), undefined, undefined);
-    }
+    register_this_to_handle_alias(
+        receiver.get_nanbox_f64(),
+        crate::value::js_nanbox_pointer(HANDLE),
+        false,
+    );
     let (_, kind, admitted) = kind_of(&object);
     assert_eq!(kind, Some(ShapeObjectKind::OrdinaryUnmarkedNativeAlias));
     assert!(!admitted);
     let got = read_key(&object, &key);
     HTTP_ARMED.with(|a| a.set(false));
-    crate::value::JS_NATIVE_HTTP_DISPATCH.store(prev_http, Ordering::SeqCst);
     super::super::class_handles::swap_handle_property_dispatch_for_test(prev_prop);
     assert_eq!(
         got.to_bits(),

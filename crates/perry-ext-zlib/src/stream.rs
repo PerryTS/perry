@@ -56,6 +56,9 @@ pub(crate) struct OwnAgent(perry_runtime::agent::AgentId);
 #[cfg(test)]
 impl OwnAgent {
     pub(crate) fn enter() -> Self {
+        // A linked program's installer fills the runtime's feature hooks before
+        // main; without it the payload families find no `zlib` constructors.
+        perry_runtime::feature_hooks::js_runtime_install_compiled();
         Self(perry_runtime::agent::enter_worker_agent())
     }
 }

@@ -808,12 +808,13 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
         // class/elements static-field-declaration & friends).
         if let Some(class_id) = super::super::class_ref_id(obj_value) {
             if let Some(key_name) = super::super::has_own_helpers::str_from_string_header(key_str) {
+                // The built-in `length`/`name`/`prototype` slots read as static
+                // values too, but are not among the enumerable field names.
                 let is_static_field =
                     !super::super::field_get_set::is_internal_runtime_key(key_name)
-                        && super::super::class_registry::class_own_static_field_value(
-                            class_id, key_name,
-                        )
-                        .is_some();
+                        && super::super::class_registry::class_own_enumerable_field_names(class_id)
+                            .iter()
+                            .any(|field| field == key_name);
                 // #10480: a declared static accessor is non-enumerable by
                 // ClassBody default, but a generic descriptor can flip it
                 // (Object.defineProperty(C, "x", { enumerable: true })).
