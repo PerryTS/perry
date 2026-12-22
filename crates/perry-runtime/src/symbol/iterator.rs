@@ -127,12 +127,19 @@ unsafe fn get_own_symbols_ordinary(obj_f64: f64) -> i64 {
             creation_order((*ptr).id)
         }
     });
-    let mut arr = crate::array::js_array_alloc(entries.len() as u32);
-    for (sym_ptr_usize, _val_bits) in entries.iter() {
-        // Re-NaN-box each symbol pointer with POINTER_TAG so the array
-        // contains JSValues that round-trip to user code as Symbols.
-        let boxed = f64::from_bits(POINTER_TAG | (*sym_ptr_usize as u64 & POINTER_MASK));
-        arr = crate::array::js_array_push_f64(arr, boxed);
+    // Re-NaN-box each symbol pointer with POINTER_TAG so the array
+    // contains JSValues that round-trip to user code as Symbols. A symbol
+    // moves like any object, so the list is rooted across the allocation.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let symbols: Vec<_> = entries
+        .iter()
+        .map(|(sym, _)| {
+            scope.root_nanbox_f64(f64::from_bits(POINTER_TAG | (*sym as u64 & POINTER_MASK)))
+        })
+        .collect();
+    let mut arr = crate::array::js_array_alloc(symbols.len() as u32);
+    for symbol in symbols {
+        arr = crate::array::js_array_push_f64(arr, symbol.get_nanbox_f64());
     }
     arr as i64
 }
