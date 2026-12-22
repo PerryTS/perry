@@ -240,7 +240,13 @@ fn repsel_debug_enabled() -> bool {
 /// Compile-time visibility: one stderr line per local that selected a
 /// canonical representation (i32/u32/Str),
 /// plus a process-wide running count. Only under `PERRY_REPSEL_DEBUG=1`.
-pub(crate) fn note_canonical_local(ctx: &FnCtx<'_>, id: u32, name: &str, rep: SlotRep) {
+pub(crate) fn note_canonical_local(
+    ctx: &FnCtx<'_>,
+    id: u32,
+    name: &str,
+    rep: SlotRep,
+    string_proven: bool,
+) {
     // `--opt-report` (#6952) shares this one call site with PERRY_REPSEL_DEBUG
     // so a canonical local can never show up in one mechanism and not the
     // other. `FnCtx` already knows the function and module; the region KIND is
@@ -256,6 +262,7 @@ pub(crate) fn note_canonical_local(ctx: &FnCtx<'_>, id: u32, name: &str, rep: Sl
             Some(id),
             crate::opt_report::Analysis::CanonicalSlot,
             &format!("{rep:?}"),
+            (rep == SlotRep::Str && string_proven).then_some("string"),
         );
     }
     if !repsel_debug_enabled() {

@@ -12,6 +12,7 @@ mod async_generator_return;
 pub mod async_to_generator;
 mod class_field_push;
 mod closure_local_inline;
+mod counted_while;
 mod crypto_hash_chain;
 pub mod deforest;
 pub mod effects;
@@ -86,6 +87,9 @@ pub fn post_inline_cleanups(module: &mut perry_hir::Module) {
     // expressions at `await`).
     crypto_hash_chain::run(module);
     regex_projection::run(module);
+    // Last: the loop spelling codegen's loop tiers match. After the unroller,
+    // which must see the source's own `for` loops only.
+    counted_while::run(module);
 }
 
 mod native_function_provenance;

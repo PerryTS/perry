@@ -673,26 +673,6 @@ pub(crate) unsafe fn call_function_with_explicit_this(
             if static_target {
                 super::static_this_arm(call.this);
             }
-            if !construction_alias {
-                let result = crate::closure::native_call_value_this(
-                    call.target,
-                    crate::closure::JsThis::from_f64(call.this),
-                    args_ptr,
-                    args_len,
-                );
-                if static_target {
-                    super::static_this_disarm();
-                }
-                return result;
-            }
-            // #4973: `http.Server.call(this, handler)` — the inherits pattern
-            // aliases the explicit `this` object to the handle the native class
-            // export constructed, so the callee and the receiver cross the
-            // invocation, and a moving collection inside it relocates them
-            // (#8082).
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let callee_h = scope.root_nanbox_f64(call.target);
-            let this_h = scope.root_nanbox_f64(call.this);
             let result = crate::closure::native_call_value_this(
                 call.target,
                 crate::closure::JsThis::from_f64(call.this),
@@ -702,11 +682,6 @@ pub(crate) unsafe fn call_function_with_explicit_this(
             if static_target {
                 super::static_this_disarm();
             }
-            super::native_this_alias::maybe_alias_explicit_this_construction(
-                callee_h.get_nanbox_f64(),
-                this_h.get_nanbox_f64(),
-                result,
-            );
             result
         },
     )

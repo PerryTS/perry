@@ -38,6 +38,8 @@ pub(super) mod feature_detect;
 mod import_helpers;
 mod import_meta_require;
 mod import_meta_resolve;
+#[cfg(test)]
+mod inline_tests;
 mod json_module;
 mod macros;
 mod native_addon;

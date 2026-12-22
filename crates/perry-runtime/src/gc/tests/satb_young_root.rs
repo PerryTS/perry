@@ -202,3 +202,41 @@ fn a_dropped_native_id_is_logged() {
         assert!(satb_logged_for_tests().is_empty());
     }
 }
+
+/// A tenured object still in a young block (promoted in place by a minor that
+/// moved nothing) is outside the budgeted full like the rest of the young
+/// space, so the full never traces it: the region shade must cover its slots,
+/// or its old referent is swept while it holds it (#17478).
+#[test]
+fn a_tenured_object_in_a_young_block_keeps_its_old_referent() {
+    std::thread::spawn(|| unsafe {
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        let (x, _) = alloc_old_test_object(0);
+        let (y, y_fields) = alloc_nursery_test_object(1);
+        y_fields.write(ptr_bits(x as usize));
+        (*header_from_user_ptr(y as *const u8)).gc_flags |= GC_FLAG_TENURED;
+        let y_root = Box::into_raw(Box::new(ptr_bits(y as usize)));
+        js_gc_register_global_root(y_root as i64);
+
+        let mut state = GcCycleState::new_full(trace_snapshot());
+        state.set_progress_kind(GcProgressKind::NormalIncremental);
+        for _ in 0..100_000 {
+            if state.phase() == GcCyclePhase::Sweep {
+                break;
+            }
+            state.step(GcWorkBudget::bounded(1));
+        }
+        assert_eq!(state.phase(), GcCyclePhase::Sweep);
+        assert!(
+            is_marked(x as usize),
+            "the shade keeps the tenured young `y`'s referent"
+        );
+        let _ = state.run_to_completion();
+        drop(Box::from_raw(y_root));
+    })
+    .join()
+    .expect("tenured-young fixture thread must not panic")
+}

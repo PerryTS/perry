@@ -98,10 +98,17 @@ fn the_exact_classification_answers_only_small_young_blocks_of_this_heap() {
             let _ = done_rx.recv();
         });
         let other = addr_rx.recv().unwrap();
+        // Only Linux publishes regions across heaps; elsewhere the page map is
+        // per-thread, so another heap's cell is outside this one.
+        let other_ownership = if cfg!(target_os = "linux") {
+            crate::arena::RegionOwnership::OtherHeap
+        } else {
+            crate::arena::RegionOwnership::Outside
+        };
         assert_eq!(
             crate::arena::classify_region_ownership(other),
-            crate::arena::RegionOwnership::OtherHeap,
-            "premise: the cell is in a region another heap published"
+            other_ownership,
+            "premise: the cell belongs to another heap"
         );
 
         let before = sabotage::hits();

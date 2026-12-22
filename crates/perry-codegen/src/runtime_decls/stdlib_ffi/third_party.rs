@@ -45,6 +45,10 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     // embeddedFiles() → *mut ArrayHeader (returned as I64 pointer).
     module.declare_function("js_perry_embedded_files", I64, &[]);
 
+    // ========== perry/tools (the @tool dispatch table) ==========
+    module.declare_function("js_perry_tool_register", DOUBLE, &[DOUBLE; 6]);
+    module.declare_function("js_perry_tool_dispatch", DOUBLE, &[DOUBLE, DOUBLE]);
+
     // ========== perry/thread (parallelMap, parallelFilter, spawn) ==========
     module.declare_function("js_thread_parallel_map", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_thread_parallel_filter", DOUBLE, &[DOUBLE, DOUBLE]);
@@ -278,6 +282,7 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     // #6563: node-pty spawn(file, args, options) — all three slots are raw
     // NaN-box bits (NA_JSV); returns the NaN-boxed IPty object.
     module.declare_function("js_pty_spawn", DOUBLE, &[I64, I64, I64]);
+    module.declare_function("js_bun_pty_spawn", DOUBLE, &[I64, I64, I64]);
     // #1933: fork(modulePath, args, options) → NaN-boxed ChildProcess with an
     // IPC channel (send/disconnect/'message'/connected/channel).
     module.declare_function("js_child_process_fork", DOUBLE, &[I64, DOUBLE, DOUBLE]);

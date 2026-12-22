@@ -1019,7 +1019,8 @@ pub(crate) fn normalize_native_module_alias(module_name: &str) -> &str {
         "util/types" => "util.types",
         // #6563: `@lydell/node-pty` is an API-identical fork of node-pty
         // (opencode's import); both names resolve to the one runtime pty.
-        "@lydell/node-pty" | "bun-pty" => "node-pty",
+        // `bun-pty` keeps its own name: its exit payload differs.
+        "@lydell/node-pty" => "node-pty",
         _ => module_name,
     }
 }

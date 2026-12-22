@@ -139,6 +139,34 @@ pub extern "C" fn js_weakmap_set(map: f64, key: f64, value: f64) -> f64 {
     set(map, key, value, Receiver::Folded(CLASS_ID_WEAKMAP))
 }
 
+pub(crate) fn get_or_insert(map: f64, key: f64, insert: crate::collection_iter::MapInsert) -> f64 {
+    let receiver = Receiver::Prototype(CLASS_ID_WEAKMAP);
+    let Some(view) = View::prove(map, receiver.brand()) else {
+        return receiver.reject(map, insert.name(), &[]);
+    };
+    insert.validate("WeakMap.prototype.getOrInsertComputed is not a function");
+    if !is_valid_weak_target(key) {
+        throw_invalid_weakmap_key();
+    }
+    unsafe {
+        if let Some((_, entry)) = view.find(key.to_bits()) {
+            read_barrier::weak_read_barrier((*entry).key);
+            return read_barrier::weak_read_barrier_f64((*entry).value);
+        }
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let map = scope.root_nanbox_f64(map);
+    let key = scope.root_nanbox_f64(key);
+    let value = scope.root_nanbox_f64(insert.resolve(key.get_nanbox_f64()));
+    set(
+        map.get_nanbox_f64(),
+        key.get_nanbox_f64(),
+        value.get_nanbox_f64(),
+        receiver,
+    );
+    value.get_nanbox_f64()
+}
+
 #[inline(never)]
 pub(crate) fn get(map: f64, key: f64, receiver: Receiver) -> f64 {
     let Some(view) = View::prove(map, receiver.brand()) else {

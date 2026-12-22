@@ -641,9 +641,23 @@ impl CoreError {
     /// order, raised from Node's C++ layer: no `[CODE]` header in its stack
     /// (`new URL` failing: `Object.keys(e)` is `["code", "input", "base"]`).
     pub fn type_error_with_own_strings(message: &[u8], props: &[(&str, &str)]) -> Self {
+        Self::with_own_strings(js_typeerror_new, message, props)
+    }
+
+    /// `RangeError(message)` raised from Node's C++ layer, as
+    /// [`Self::type_error_with_own_strings`].
+    pub fn range_error_with_own_strings(message: &[u8], props: &[(&str, &str)]) -> Self {
+        Self::with_own_strings(js_rangeerror_new, message, props)
+    }
+
+    fn with_own_strings(
+        make: extern "C" fn(*mut StringHeader) -> *mut ErrorHeader,
+        message: &[u8],
+        props: &[(&str, &str)],
+    ) -> Self {
         let scope = crate::gc::RuntimeHandleScope::new();
         let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
-        let err = scope.root_raw_mut_ptr(js_typeerror_new(msg));
+        let err = scope.root_raw_mut_ptr(make(msg));
         for &(key, text) in props {
             let text = js_string_from_bytes(text.as_ptr(), text.len() as u32);
             let text = scope.root_nanbox_f64(crate::value::js_nanbox_string(text as i64));

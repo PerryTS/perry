@@ -364,10 +364,11 @@ pub(super) fn gc_finish_arena_trigger_collection(
 /// asserted, not merely available. `direct_malloc_minor_arena_rebaseline_kill_
 /// switch_restores_the_stale_threshold` in `gc/tests/debt_pacer.rs` runs the
 /// same fixture as the ON-state test through the seam below and asserts the
-/// defect returns — trigger left at the pre-collection value, and a second
-/// minor firing on the nursery the first one emptied. That test is
-/// simultaneously the sabotage proof for the ON-state pair: the OFF state IS
-/// the deletion of the call, kept live by CI instead of performed by hand.
+/// trigger is left at the pre-collection value. That test is simultaneously
+/// the sabotage proof for the ON-state pair: the OFF state IS the deletion of
+/// the call, kept live by CI instead of performed by hand. A stale threshold
+/// crossed over an emptied nursery is declined by the base arm's young gate
+/// (#9839); one crossed while the nursery holds a block still fires early.
 ///
 /// The env read is cached, so a test cannot flip it by poking the process
 /// environment (and must not try — the tests run in one process). The

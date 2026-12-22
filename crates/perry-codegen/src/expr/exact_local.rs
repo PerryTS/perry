@@ -204,7 +204,7 @@ pub(crate) fn lower_let(
 /// The declaration of `id` may choose an int32 slot: the canonical i32/u32
 /// slot needs the facts' `I32` or the collectors' integer proof, the
 /// parallel i32 slot the collectors' proof (`stmt::let_stmt::lower_let`).
-fn may_take_int32_slot(ctx: &FnCtx<'_>, id: u32) -> bool {
+pub(crate) fn may_take_int32_slot(ctx: &FnCtx<'_>, id: u32) -> bool {
     matches!(
         crate::codegen::facts_rep::local(ctx, id),
         Some(crate::codegen::FactsRep::I32)

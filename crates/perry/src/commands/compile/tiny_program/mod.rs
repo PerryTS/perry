@@ -243,6 +243,7 @@ fn build_eligibility(
         || args.focus.is_some()
         || args.debug_symbols
         || args.opt_report.is_some()
+        || args.emit_types.is_some()
         || args.statepoint_report.is_some()
         || args.explain_lowering
         || args.verify_native_regions

@@ -367,10 +367,6 @@ pub(crate) fn queue_listen_error_parts(
         queue_deferred_error_emit(s, err);
         return;
     }
-    if let Some(s) = get_handle_mut::<crate::server::https_server::HttpsServer>(server_handle) {
-        queue_deferred_error_emit(&mut s.base, err);
-        return;
-    }
     if let Some(s) = get_handle_mut::<crate::server::http2_server::Http2SecureServer>(server_handle)
     {
         queue_deferred_error_emit(&mut s.base, err);

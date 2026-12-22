@@ -332,6 +332,18 @@ pub fn is_listening(link: OwnerLink) -> bool {
     unsafe { p::server_ptr(link).is_ok_and(|server| (*server).ext.listening) }
 }
 
+/// Read the bound port without invoking a user override of address().
+pub fn server_port(owner: f64) -> Option<u16> {
+    let link = server_link(owner).ok()?;
+    // SAFETY: the family projection and copy run without JS or allocation.
+    unsafe {
+        (*p::server_ptr(link).ok()?)
+            .ext
+            .local
+            .map(|addr| addr.port())
+    }
+}
+
 pub fn server_state(owner: f64) -> f64 {
     crate::payload_server::state(owner)
 }
