@@ -46,22 +46,96 @@ fn is_genuine_node_stream_parent(ctx: &LoweringContext, name: &str) -> bool {
     }
 }
 
-/// `AsyncResource` and `AsyncLocalStorage` are exports of `node:async_hooks`,
-/// not globals. A parent with one of these names is the native class only when
-/// its binding is that export: an import, or a destructuring of
-/// `require("async_hooks")` (recorded even inside a CJS wrapper). Any other
-/// binding with the same name (a program class, a stub) is an ordinary parent.
-fn binds_async_hooks_export(ctx: &LoweringContext, name: &str, export: &str) -> bool {
+/// The node module that exports heritage class `export`, which is no global.
+fn native_parent_module(export: &str) -> Option<&'static str> {
+    match export {
+        "EventEmitter" | "EventEmitterAsyncResource" => Some("events"),
+        "AsyncLocalStorage" | "AsyncResource" => Some("async_hooks"),
+        _ => None,
+    }
+}
+
+/// A parent named like a module's class (`native_parent_module`) is the
+/// native class only when its binding is that export: an import, or a
+/// destructuring of the module's `require` (recorded even inside a CJS
+/// wrapper). Any other binding with the same name (a program class, a stub,
+/// the default import of a package or of the module) is an ordinary parent,
+/// read at the class definition.
+fn binds_native_parent_export(ctx: &LoweringContext, name: &str, export: &str) -> bool {
+    let Some(owner) = native_parent_module(export) else {
+        return false;
+    };
     let imported = matches!(
         ctx.lookup_native_module(name),
         Some((module, Some(e))) if e == export
-            && module.strip_prefix("node:").unwrap_or(module) == "async_hooks"
+            && module.strip_prefix("node:").unwrap_or(module) == owner
     );
     imported
         || ctx
             .require_destructured_native_locals
             .get(name)
             .is_some_and(|key| key == export)
+}
+
+/// `name` is the Web Streams class `export`: the global of that name, or an
+/// import of `stream/web`'s export. (A lexical local wins over every native
+/// parent, `locally_shadowed`.)
+fn binds_web_stream(ctx: &LoweringContext, name: &str, export: &str) -> bool {
+    if let Some((module, imported)) = ctx.lookup_builtin_named_import(name) {
+        return module.strip_prefix("node:").unwrap_or(module) == "stream/web"
+            && imported == export;
+    }
+    canonical_native_parent_name(ctx, name) == Some(export)
+        || name == export
+            && ctx.lookup_native_module(name).is_none()
+            && ctx.lookup_imported_func(name).is_none()
+            && ctx.lookup_class(name).is_none()
+}
+
+/// The `(module, class)` tag of a class whose parent identifier `name` is
+/// the native class `export` (`canonical_native_parent_name`), for the
+/// runtime's subclass initializers (codegen `Expr::SuperCall`). The parent's
+/// name stays in `extends_name` beside it.
+pub(crate) fn native_class_parent(
+    ctx: &LoweringContext,
+    name: &str,
+    export: &str,
+) -> Option<(String, String)> {
+    let module = match export {
+        "EventEmitter" | "EventEmitterAsyncResource" | "AsyncLocalStorage" | "AsyncResource"
+            if binds_native_parent_export(ctx, name, export) =>
+        {
+            native_parent_module(export)?
+        }
+        // The Web Streams classes are globals and exports of `stream/web`.
+        "ReadableStream" | "WritableStream" | "TransformStream"
+            if binds_web_stream(ctx, name, export) =>
+        {
+            match export {
+                "ReadableStream" => "readable_stream",
+                "WritableStream" => "writable_stream",
+                _ => "transform_stream",
+            }
+        }
+        // A classic node:stream class. The dynamic parent registration would
+        // refuse it: the export is callable but no registered class.
+        "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
+            if is_genuine_node_stream_parent(ctx, name) =>
+        {
+            "node_stream"
+        }
+        _ => return None,
+    };
+    Some((module.to_string(), export.to_string()))
+}
+
+/// `name` spells a class of a node module but binds something else: codegen
+/// must not find the native class under it, so the class keeps no static
+/// parent name.
+fn hides_native_parent(ctx: &LoweringContext, name: &str) -> bool {
+    native_parent_module(name).is_some()
+        && !binds_native_parent_export(ctx, name, name)
+        && ctx.lookup_class(name).is_none()
 }
 
 mod class_heritage;
@@ -473,58 +547,7 @@ pub fn lower_class_decl(
                 let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)
                     .unwrap_or(&parent_name)
                     .to_string();
-                // First check if it's a native module class
-                let native_parent = match canonical_parent_name.as_str() {
-                    "EventEmitter" => Some(("events".to_string(), "EventEmitter".to_string())),
-                    "EventEmitterAsyncResource" => Some((
-                        "events".to_string(),
-                        "EventEmitterAsyncResource".to_string(),
-                    )),
-                    export @ ("AsyncLocalStorage" | "AsyncResource")
-                        if binds_async_hooks_export(ctx, &parent_name, export) =>
-                    {
-                        Some(("async_hooks".to_string(), export.to_string()))
-                    }
-                    // Issue #562: user classes extending the Web Streams
-                    // base classes get a runtime-side subclass-init shim
-                    // wired through `Expr::SuperCall` (codegen). The
-                    // `extends_name` is also retained so the existing
-                    // `native_extends.is_some()` branch below still
-                    // populates it for the inheritance walks elsewhere
-                    // (vtable, hasOwn, etc.) that key on the parent name.
-                    "ReadableStream" => {
-                        Some(("readable_stream".to_string(), "ReadableStream".to_string()))
-                    }
-                    "WritableStream" => {
-                        Some(("writable_stream".to_string(), "WritableStream".to_string()))
-                    }
-                    "TransformStream" => Some((
-                        "transform_stream".to_string(),
-                        "TransformStream".to_string(),
-                    )),
-                    // #1545: classic node:stream base classes. Recognising them
-                    // as native parents (rather than letting the unknown-Ident
-                    // arm capture `extends_expr`) avoids the dynamic
-                    // parent-registration throw ("Class extends value is not a
-                    // constructor") — a node:stream export is a callable but not
-                    // a registered class constructor. The `super(opts)` codegen
-                    // arm (`lower_node_stream_super_init`) and the runtime
-                    // `js_node_stream_*_subclass_init` helpers, which install the
-                    // native stream methods directly onto `this`, were already
-                    // built; this is the missing HIR wiring. Keep in lockstep
-                    // with the parallel arm in `lower_class_from_ast` below.
-                    //
-                    // Gate the classic node:stream names on `is_genuine_node_stream_parent`
-                    // so a userland stream-shim binding (readable-stream's
-                    // `Transform`, winston) falls through to the dynamic
-                    // `extends_expr` parent path and runs its real constructor.
-                    "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                        if is_genuine_node_stream_parent(ctx, &parent_name) =>
-                    {
-                        Some(("node_stream".to_string(), canonical_parent_name.clone()))
-                    }
-                    _ => None,
-                };
+                let native_parent = native_class_parent(ctx, &parent_name, &canonical_parent_name);
                 // A lexical local shadowing the parent name must win over the native
                 // parent — the in-scope local IS the real parent value. Check it
                 // BEFORE `native_parent` so `const EventEmitter = …; class X extends
@@ -613,7 +636,11 @@ pub fn lower_class_decl(
                         // but extends_expr takes precedence on the
                         // method-dispatch path.
                         match lower_class_heritage_expr(ctx, super_class) {
-                            Ok(expr) => (None, Some(parent_name), None, Some(Box::new(expr))),
+                            Ok(expr) => {
+                                let name = (!hides_native_parent(ctx, &parent_name))
+                                    .then_some(parent_name);
+                                (None, name, None, Some(Box::new(expr)))
+                            }
                             Err(_) => (None, Some(parent_name), None, None),
                         }
                     } else {

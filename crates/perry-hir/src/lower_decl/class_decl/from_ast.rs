@@ -99,41 +99,7 @@ pub(crate) fn lower_class_from_ast(
             let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)
                 .unwrap_or(&parent_name)
                 .to_string();
-            let native_parent = match canonical_parent_name.as_str() {
-                "EventEmitter" => Some(("events".to_string(), "EventEmitter".to_string())),
-                "EventEmitterAsyncResource" => Some((
-                    "events".to_string(),
-                    "EventEmitterAsyncResource".to_string(),
-                )),
-                export @ ("AsyncLocalStorage" | "AsyncResource")
-                    if binds_async_hooks_export(ctx, &parent_name, export) =>
-                {
-                    Some(("async_hooks".to_string(), export.to_string()))
-                }
-                // Issue #562: keep in lockstep with the parallel arm in
-                // `lower_class_decl` above.
-                "ReadableStream" => {
-                    Some(("readable_stream".to_string(), "ReadableStream".to_string()))
-                }
-                "WritableStream" => {
-                    Some(("writable_stream".to_string(), "WritableStream".to_string()))
-                }
-                "TransformStream" => Some((
-                    "transform_stream".to_string(),
-                    "TransformStream".to_string(),
-                )),
-                // #1545: classic node:stream base classes — keep in lockstep
-                // with the parallel arm in `lower_class_decl` above. Gated on
-                // `is_genuine_node_stream_parent` so a userland stream-shim
-                // binding (readable-stream's `Transform`) falls through to the
-                // dynamic `extends_expr` parent path.
-                "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                    if is_genuine_node_stream_parent(ctx, &parent_name) =>
-                {
-                    Some(("node_stream".to_string(), canonical_parent_name.clone()))
-                }
-                _ => None,
-            };
+            let native_parent = native_class_parent(ctx, &parent_name, &canonical_parent_name);
             // A lexical local binding shadowing the parent name must win over the
             // native/static parent — the in-scope local IS the real parent value.
             // Check it BEFORE `native_parent` so e.g. `const EventEmitter = …;
@@ -206,7 +172,11 @@ pub(crate) fn lower_class_from_ast(
                     // function-with-prototype value can be resolved at
                     // runtime via `function_class_id`.
                     match lower_class_heritage_expr(ctx, super_class) {
-                        Ok(expr) => (None, Some(parent_name), None, Some(Box::new(expr))),
+                        Ok(expr) => {
+                            let name =
+                                (!hides_native_parent(ctx, &parent_name)).then_some(parent_name);
+                            (None, name, None, Some(Box::new(expr)))
+                        }
                         Err(_) => (None, Some(parent_name), None, None),
                     }
                 } else if ctx.scope_depth > 0 && ctx.locals.lookup(ident.sym.as_ref()).is_some() {
