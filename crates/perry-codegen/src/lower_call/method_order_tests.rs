@@ -221,3 +221,38 @@ fn a_spread_array_literal_keeps_the_by_name_call() {
         "a fresh literal has no alias:\n{f}"
     );
 }
+
+/// A proven array element is a property reference: its spread call reads it
+/// through the method lookup, which passes the array as `this`, and names the
+/// callee when the value is not callable.
+#[test]
+fn a_spread_call_of_an_array_element_keeps_the_array_as_this() {
+    let mut m = spread_module(Expr::Array(vec![Expr::Number(1.0)], None));
+    let Some(Stmt::Return(
+        Some(Expr::CallSpread {
+            callee,
+            callee_text,
+            ..
+        }),
+        _,
+    )) = m.functions[0].body.last_mut()
+    else {
+        panic!("the function returns the call");
+    };
+    **callee = Expr::IndexGet {
+        object: Box::new(Expr::LocalGet(G)),
+        index: Box::new(Expr::Integer(0)),
+        byte_offset: 0,
+        byte_end: 0,
+        element_offset: 0,
+    };
+    *callee_text = Some("g[0]".into());
+    let f = ir_for(m);
+    let f = f_body(&f);
+    assert!(f.contains("call double @js_method_prepare("), "{f}");
+    assert!(
+        f.contains("call double @js_method_call_value_apply_text("),
+        "{f}"
+    );
+    assert!(!f.contains("@js_closure_call_apply_with_spread"), "{f}");
+}

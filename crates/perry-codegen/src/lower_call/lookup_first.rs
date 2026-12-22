@@ -201,14 +201,14 @@ fn emit_diamond<'f>(
     ctx.block().br(&merge_l);
     ctx.current_block = value_idx;
     let r_value = if parts.array != "0" {
-        ctx.block().call(
-            DOUBLE,
+        crate::lower_call::call_naming_callee(
+            ctx,
             "js_method_call_value_apply",
             &[(DOUBLE, value), (DOUBLE, &parts.recv), (I64, &parts.array)],
         )
     } else {
-        ctx.block().call(
-            DOUBLE,
+        crate::lower_call::call_naming_callee(
+            ctx,
             "js_method_call_value",
             &[
                 (DOUBLE, value),

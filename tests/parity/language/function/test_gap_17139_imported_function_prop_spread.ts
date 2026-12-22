@@ -11,3 +11,8 @@ console.log("literal", (fn as any).prop(...[4]));
 console.log("computed", (fn as any)["prop"](...args));
 console.log("namespace", (lib.fn as any).prop(...args));
 console.log("direct", helper(...[5]));
+try {
+  (fn as any).missing(...args);
+} catch (e: any) {
+  console.log("missing", e.message);
+}
