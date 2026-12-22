@@ -58,7 +58,7 @@ modules; its profile and host contracts are in
 [WASI_P1_OUTPUT.md](WASI_P1_OUTPUT.md). Everything on this page describes
 `--target wasi`.
 
-The [combined component qualification](validation/component-integration-20261021.json)
+The [combined component qualification](audits/wasi-component-validation-2026-10-21/component-integration-20261021.json)
 records execution of library and command interfaces, resource ownership and
 cleanup, and TCP/UDP/DNS interoperability against matching Linux artifacts.
 The [native host platform receipt](validation/wasi-native-host-platforms-20261021.json)
@@ -160,7 +160,7 @@ runtime, then passed all 36 cases (6 smoke, 20 acceptance and 10 pinned-Node).
 The final release archives were downloaded and checked against GitHub's
 artifact digests and their archive checksum sidecars. Their compiler and WASI
 runtime bytes exactly match the tested installations; every runtime manifest
-names the tested source. The [packaging receipt](validation/wasi-release-artifacts-20261021.json)
+names the tested source. The [packaging receipt](audits/wasi-component-validation-2026-10-21/wasi-release-artifacts-20261021.json)
 records the artifact identities, checksums and per-platform results.
 
 This was a build-only staging run with no tag or publication. Older published
@@ -295,7 +295,7 @@ On macOS ARM64 on 2026-10-21, the Linux-produced repaired artifacts pass
 **6/6 smoke**, **20/20 acceptance**, and **10/10 fresh comparisons with Node
 26.5.1**, using native Wasmtime 48.0.0. SHA256 checks verify all 36 Wasm
 artifacts and 74 fixture/configuration/expected-output inputs against the
-Linux validation snapshot. The [validation receipt](validation/wasi-macos-20261021.json)
+Linux validation snapshot. The [validation receipt](audits/wasi-component-validation-2026-10-21/wasi-macos-20261021.json)
 records the cases, tool versions, and hashes. This qualifies execution on that
 host, not a macOS build of Perry. Logs and the artifact manifest are in the local audit's
 `reports/2026-10-21-wasi-macos` directory.
