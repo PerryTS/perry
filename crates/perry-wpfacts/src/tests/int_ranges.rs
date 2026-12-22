@@ -1072,6 +1072,34 @@ fn a_difference_test_is_gated_and_mirrored() {
     assert!(!covers(&r, "d", 5, 5), "sabotage mirror: d {:?}", r["d"]);
 }
 
+#[test]
+fn a_guarded_parameter_binding_takes_the_clipped_range() {
+    // Rules R-GUARD-BIND and R-DIFF-CLIP together: the parameter keeps
+    // every value a caller passes (past 2^53 here), the binding behind the
+    // guard holds `[0, n - 4]`, through the named difference and directly.
+    let src = "const view = new DataView(new ArrayBuffer(64));\n\
+         function fm(n: number, pos: number): number {\n\
+           const remaining = n - pos;\n\
+           if (remaining < 4) return 0;\n\
+           return view.getUint32(pos) + pos;\n\
+         }\n\
+         function fd(n: number, at: number): number {\n\
+           if (n - at < 4) return 0;\n\
+           return view.getUint32(at) + at;\n\
+         }\n\
+         let t = 0;\n\
+         for (let i = 0; i < 200; i++) t += fm(64, i * 1125899906842624) + fd(64, i * 1125899906842624);\n\
+         console.log(t);";
+    let r = ranges_prepared(src, &Default::default(), perry_transform::post_inline_cleanups);
+    assert!(unbounded(&r, "pos") && unbounded(&r, "at"), "{r:?}");
+    for of in ["pos", "at"] {
+        let prefix = format!("__perry_guard_{of}_");
+        let bound: Vec<_> = r.iter().filter(|(k, _)| k.starts_with(&prefix)).collect();
+        assert_eq!(bound.len(), 1, "one binding of {of}: {r:?}");
+        assert_eq!(*bound[0].1, Some((0, 60)), "{of}: {bound:?}");
+    }
+}
+
 /// The programs of `a_bound_is_read_in_its_own_web`: `D` is narrowed by a
 /// guard, then written again (inside a call's argument, where the write is no
 /// version of its own, `narrow_assigned`); the later test reads the new value.
