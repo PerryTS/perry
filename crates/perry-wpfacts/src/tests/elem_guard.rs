@@ -49,6 +49,69 @@ fn names(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
 }
 
+// ---- G1, the false side ----
+
+fn g1(extra: &str, calls: &str) -> String {
+    format!(
+        "{CLASSES}{extra}
+         function pick(x: any) {{ if (x.isNode === true) {{ return 0; }} return x.hit(); }}
+         pick(new N()); pick(new Q()); {calls}"
+    )
+}
+
+#[test]
+fn failed_true_test_drops_the_object_whose_field_is_only_true() {
+    let pf = facts(&g1("", ""));
+    assert_eq!(hit(&pf).0, names(&["Q"]));
+}
+
+#[test]
+fn failed_true_test_keeps_a_field_that_may_be_missing() {
+    let pf = facts(&g1(
+        "class M { isNode: any; constructor(b: any) { if (b) { this.isNode = true; } } hit() { return 3; } }",
+        "pick(new M(1)); pick(new M(0));",
+    ));
+    assert_eq!(hit(&pf).0, names(&["M", "Q"]));
+}
+
+const TRUTHY: &str =
+    "class T { isNode: any; constructor() { this.isNode = { on: 1 }; } hit() { return 3; } }";
+
+#[test]
+fn failed_true_test_keeps_a_truthy_field_that_is_not_true() {
+    let pf = facts(&g1(TRUTHY, "pick(new T());"));
+    assert_eq!(hit(&pf).0, names(&["Q", "T"]));
+}
+
+#[test]
+fn sabotage_g1true_drops_the_truthy_field() {
+    let pf = facts_with(&g1(TRUTHY, "pick(new T());"), sabotage("g1true"));
+    assert_eq!(
+        hit(&pf).0,
+        names(&["Q"]),
+        "the negative control did not bite"
+    );
+}
+
+#[test]
+fn failed_true_test_keeps_an_object_an_alias_rewrites() {
+    let pf = facts(&g1(
+        "",
+        "const al: any = keep; al.isNode = false; pick(keep);",
+    ));
+    assert_eq!(hit(&pf).0, names(&["N", "Q"]));
+}
+
+#[test]
+fn failed_true_test_keeps_a_getter() {
+    let pf = facts(&g1(
+        "let flip = false;
+         class G { get isNode() { flip = !flip; return flip; } hit() { return 3; } }",
+        "pick(new G());",
+    ));
+    assert_eq!(hit(&pf).0, names(&["G", "Q"]));
+}
+
 // ---- AND-JOIN ----
 
 fn join(test: &str) -> String {
