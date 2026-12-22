@@ -20,6 +20,8 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 
 #[cfg(test)]
 mod bits_tests;
+#[cfg(test)]
+mod missed_read_tests;
 pub(crate) mod clamp_calls;
 pub(crate) mod exact;
 mod native_narrow;
@@ -1882,7 +1884,14 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
                 v.to_string()
             } else {
                 let d = lower_expr(ctx, e)?;
-                ctx.block().fptosi(DOUBLE, &d, I32)
+                if ctx.native_facts.int_valued_ta_locals().contains(id) {
+                    // Every write is an int32 or an element read that may miss,
+                    // so the double slot may hold `undefined`: ToInt32 gives 0
+                    // where a bare `fptosi` is poison.
+                    ctx.toint32_wrap(&d)
+                } else {
+                    ctx.block().fptosi(DOUBLE, &d, I32)
+                }
             }
         }
         // Math.imul(a, b) → single `mul i32` instruction.
