@@ -48,6 +48,8 @@ use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
 mod attempt;
+#[cfg(all(test, windows))]
+mod pipe_ref_tests;
 use attempt::{
     attempt_next_address, connect_addr, connect_failed, disarm_attempt_timer,
     dispatch_attempt_timer,
@@ -1182,9 +1184,12 @@ fn holds_loop(entry: &Entry, backlog: &Backlog, referenced: bool) -> bool {
     owes_request(entry, backlog) || (referenced && (entry.read_op.is_some() || entry.listener))
 }
 
+/// A Windows pipe's drain counts while it is in flight, like libuv's shutdown
+/// request. Its EOF timer is not a request: libuv `uv_unref`s it, so it holds
+/// the loop only through the stream's reading state.
 fn owes_request(entry: &Entry, backlog: &Backlog) -> bool {
     #[cfg(windows)]
-    if entry.pipe_drain.is_some() || entry.pipe_eof_timer.is_some() {
+    if entry.pipe_drain.is_some() {
         return true;
     }
     entry.connecting
@@ -2236,6 +2241,9 @@ unsafe fn dispatch_pipe_drain(
                 let Some(c) = core_of(link) else {
                     return;
                 };
+                if let Some(entry) = c.entry.as_mut() {
+                    entry.pipe_drain = None;
+                }
                 let user = retire(c, OP_SHUTDOWN).first().map_or(0, |r| r.0);
                 sink::emit(route, NetCompletion::shutdown(link.0 as i64, user).linked());
                 let armed = core_of(link)
@@ -2260,6 +2268,9 @@ unsafe fn dispatch_pipe_drain(
                 close_stream(link, name);
             }
             _ => {}
+        }
+        if let Some(c) = core_of(link) {
+            with_driver(|driver| settle_ref(driver, c));
         }
     }
     if terminal {

@@ -1,0 +1,1 @@
+Windows pipe streams follow libuv's loop liveness after `end()`: the completed drain no longer counts as an owed request until close, and the 50 ms EOF timer holds the loop only through the stream's reading state, so an `unref()`'d pipe stream no longer keeps the process alive (#15580).
