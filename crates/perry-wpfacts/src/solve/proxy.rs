@@ -334,7 +334,8 @@ impl Model {
     /// read, not a read of every member of the target's chain. A computed
     /// key node gives its key per value (monotone): a String or a Symbol
     /// is itself (with its entries, its identity), a Number its text, any
-    /// other value (`guard::KEY_COERCED`) some String or Symbol. Negative
+    /// other primitive (`guard::KEY_COERCED`) its ToString, some String,
+    /// and an object (`guard::KEY_OBJECT`) some String or Symbol. Negative
     /// control `PERRY_FACTS_SABOTAGE=px_key_num`: any String or Symbol.
     fn proxy_key_arg(&mut self, key: Key, idx: NodeId) -> NodeId {
         let k = self.node_l("proxy-key");
@@ -361,13 +362,26 @@ impl Model {
                     dst: k,
                 },
             );
-            let other = self.node_l("proxy-key-coerced");
-            self.add_prim(other, prim::STR | prim::SYMBOL);
+            // `undefined`, `null`, a Boolean, a BigInt: the key is the
+            // value's ToString (7.1.19 step 3), a String.
+            let coerced = self.node_l("proxy-key-coerced");
+            self.add_prim(coerced, prim::STR);
             self.cons(
                 idx,
                 Cons::Guard {
                     test: crate::model::guard::KEY_COERCED,
-                    from: other,
+                    from: coerced,
+                    dst: k,
+                },
+            );
+            // An object: what its ToPrimitive returns (7.1.19 step 1).
+            let object = self.node_l("proxy-key-object");
+            self.add_prim(object, prim::STR | prim::SYMBOL);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::KEY_OBJECT,
+                    from: object,
                     dst: k,
                 },
             );

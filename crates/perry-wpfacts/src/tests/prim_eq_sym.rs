@@ -136,7 +136,16 @@ fn a_string_key_never_opens_the_iterator_arm_of_a_get_trap() {
         )
     };
     never(&head("console.log(px.foo);"));
+    // `process.argv[2]` is a String or `undefined`; the key of `undefined`,
+    // `null`, a Boolean or a BigInt is its ToString (7.1.19), a String.
     never(&head("console.log(px.foo, px[process.argv[2]]);"));
+    never(&head(
+        "const u: any = Math.random() < 0.5 ? null : Math.random() < 0.5 ? true : 1n; console.log(px.foo, px[u]);",
+    ));
+    // An object key is what its ToPrimitive returns: any Symbol too.
+    runs(&head(
+        "const o: any = { [Symbol.toPrimitive]() { return Symbol.iterator; } }; console.log(px.foo, px[o]);",
+    ));
     runs(&head("console.log(px.foo, px[Symbol.iterator]);"));
     runs(&head(
         "try { for (const x of px) { console.log(x); } } catch (e) { }",
