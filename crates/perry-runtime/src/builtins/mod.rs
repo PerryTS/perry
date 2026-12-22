@@ -122,8 +122,10 @@ pub(crate) use fn_metadata_owner::function_registries_census;
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
-pub(crate) use formatting::scan_inspect_runs_mut;
-pub(crate) use formatting::{inspect_table_cell, install_json_format, rooted_array};
+pub(crate) use formatting::{
+    inspect_table_cell, install_json_format, retire_inspect_runs, rooted_array,
+    scan_inspect_runs_mut,
+};
 pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
 mod globals;
 mod numbers;

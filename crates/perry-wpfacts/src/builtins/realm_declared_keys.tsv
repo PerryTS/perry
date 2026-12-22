@@ -2509,6 +2509,8 @@ native	Iterator	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	Iterator	toLocaleString	Object.prototype.toLocaleString
 native	Iterator	toString	Function.prototype.toString
 native	Iterator	valueOf	Object.prototype.valueOf
+native	Iterator	zip	Iterator.zip
+native	Iterator	zipKeyed	Iterator.zipKeyed
 native	JSON	__defineGetter__	Object.prototype.__defineGetter__
 native	JSON	__defineSetter__	Object.prototype.__defineSetter__
 native	JSON	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10994,6 +10996,8 @@ ns	Iterator	from
 ns	Iterator	length
 ns	Iterator	name
 ns	Iterator	prototype
+ns	Iterator	zip
+ns	Iterator	zipKeyed
 ns	JSON	isRawJSON
 ns	JSON	parse
 ns	JSON	rawJSON

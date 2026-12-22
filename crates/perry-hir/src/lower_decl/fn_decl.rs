@@ -322,7 +322,7 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     // Prepend defaulted-parameter application (see lower_constructor for the
     // rationale). Without this, cross-module callers that pad missing args
     // with TAG_UNDEFINED read the param as `undefined` instead of its default.
-    let default_stmts = build_default_param_stmts(&params);
+    let default_stmts = build_default_param_stmts(&params, &mut body);
     // Record the param-prologue length for generators so the generator
     // transform can run param binding synchronously at call time (spec
     // FunctionDeclarationInstantiation order). Prologue = default guards +

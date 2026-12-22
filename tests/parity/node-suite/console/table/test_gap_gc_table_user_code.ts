@@ -27,3 +27,10 @@ for (let round = 0; round < 2; round++) {
   console.table(new Map<any, any>([[hook(), "v" + 1], ["k" + 1, hook()], [{ k: 2 }, "v" + 2]]));
   console.table(new Set<any>([hook(), { v: 1 }, "s" + 1]));
 }
+
+// A name whose `toString` adds another one: the table ends.
+let names = 0;
+const properties: any[] = [];
+const naming = { toString: () => { if (names++ < 3) properties.push("b"); return "a"; } };
+properties.push(naming, "b");
+console.table([{ a: 1, b: 2 }], properties);

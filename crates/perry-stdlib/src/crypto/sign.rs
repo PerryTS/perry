@@ -505,6 +505,11 @@ pub unsafe extern "C" fn js_crypto_create_private_key_value(key_bits: f64) -> *m
         _ => pem,
     };
     let asym_type = classify_private_key_surrogate(&pem);
+    // One text per key, whatever encoding it came in: `equals` compares it.
+    let pem = asym_type
+        .filter(|&asym_type| asym_type == 1 || is_ec_asym_type(asym_type))
+        .and_then(|asym_type| key_pem(&pem, KeyKind::Private, asym_type, "pkcs8"))
+        .map_or(pem, Zeroizing::new);
     // Node validates key material: `createPrivateKey("not a pem")` THROWS, it
     // does NOT produce a key with `type === undefined`. jsonwebtoken's sign()
     // relies on this — it `try { createPrivateKey(secret) } catch { createSecretKey(...) }`,
@@ -558,151 +563,40 @@ pub unsafe extern "C" fn js_crypto_create_public_key_value(key_bits: f64) -> *mu
     ptr
 }
 
-/// crypto.generateKeyPairSync("rsa", options) -> { publicKey, privateKey }.
-///
-/// This covers the high-value Node/Bun shape where `publicKeyEncoding` and
-/// `privateKeyEncoding` request PEM output. Perry currently returns PEM
-/// strings unconditionally, which are accepted by the rest of the native RSA
-/// helpers as KeyObject surrogates.
+/// `crypto.generateKeyPairSync("rsa", options)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_rsa(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_rsa(
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    generate_rsa_key_pair(options_bits).unwrap_or_else(|error| error.throw())
+    generate_key_pair("rsa", options_bits).unwrap_or_else(|error| error.throw())
 }
 
-unsafe fn generate_rsa_key_pair(options: f64) -> Result<*mut ObjectHeader, RsaKeygenError> {
-    use rsa::pkcs8::EncodePrivateKey;
-
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let options = scope.root_nanbox_f64(options);
-    let (modulus_bits, public_exponent) = rsa_keygen_options(options.get_nanbox_f64());
-    refuse_unencryptable_keygen(options.get_nanbox_f64());
-    let private_key = generate_rsa_key(modulus_bits, public_exponent)?;
-    let public_key = RsaPublicKey::from(&private_key);
-    let public_pem = rsa_public_key_to_pem(&public_key).unwrap_or_default();
-    let options_bits = || options.get_nanbox_f64().to_bits();
-    let public_as_jwk = keygen_encoding_wants_jwk(options_bits(), b"publicKeyEncoding");
-    let private_as_jwk = keygen_encoding_wants_jwk(options_bits(), b"privateKeyEncoding");
-    let private_pem = if private_as_jwk {
-        String::new()
-    } else {
-        private_key
-            .to_pkcs8_pem(Default::default())
-            .map(|pem| pem.to_string())
-            .unwrap_or_default()
-    };
-
-    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
-
-    if public_as_jwk {
-        if let Some(public_jwk) = rsa_public_jwk_object(&public_key) {
-            set_object_value_field(
-                obj.get_raw_mut_ptr(),
-                b"publicKey",
-                nanbox_pointer(public_jwk),
-            );
-        }
-    } else {
-        let val = keygen_key_string(&public_pem, options_bits(), KeyKind::Public, 1);
-        set_object_value_field(obj.get_raw_mut_ptr(), b"publicKey", nanbox_str(val));
-    }
-
-    if private_as_jwk {
-        if let Some(private_jwk) = rsa_private_jwk_object(&private_key) {
-            set_object_value_field(
-                obj.get_raw_mut_ptr(),
-                b"privateKey",
-                nanbox_pointer(private_jwk),
-            );
-        }
-    } else {
-        let val = keygen_key_string(&private_pem, options_bits(), KeyKind::Private, 1);
-        set_object_value_field(obj.get_raw_mut_ptr(), b"privateKey", nanbox_str(val));
-    }
-
-    Ok(obj.get_raw_mut_ptr())
-}
-
-/// crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1", ...pem }) ->
-/// { publicKey, privateKey }.
+/// `crypto.generateKeyPairSync("ec", options)`, for any curve.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_ec_p256(
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let options_handle = scope.root_nanbox_f64(options_bits);
-    refuse_unencryptable_keygen(options_handle.get_nanbox_f64());
-    let options = || options_handle.get_nanbox_f64().to_bits();
-    let private_key = EcSigningKey::generate(keygen_named_curve(options()));
-    let public_key = private_key.public_key();
-    let asym_type = private_key.asym_type();
-    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
-
-    if keygen_encoding_wants_jwk(options(), b"publicKeyEncoding") {
-        if let Some(jwk) = ec_public_jwk_object(&public_key) {
-            set_object_value_field(obj.get_raw_mut_ptr(), b"publicKey", nanbox_pointer(jwk));
-        }
-    } else {
-        let pem = public_key.to_public_key_pem().unwrap_or_default();
-        let val = keygen_key_string(&pem, options(), KeyKind::Public, asym_type);
-        set_object_value_field(obj.get_raw_mut_ptr(), b"publicKey", nanbox_str(val));
-    }
-
-    if keygen_encoding_wants_jwk(options(), b"privateKeyEncoding") {
-        if let Some(jwk) = ec_private_jwk_object(&private_key) {
-            set_object_value_field(obj.get_raw_mut_ptr(), b"privateKey", nanbox_pointer(jwk));
-        }
-    } else {
-        let pem = private_key.to_private_key_pem().unwrap_or_default();
-        let val = keygen_key_string(&pem, options(), KeyKind::Private, asym_type);
-        set_object_value_field(obj.get_raw_mut_ptr(), b"privateKey", nanbox_str(val));
-    }
-
-    obj.get_raw_mut_ptr()
+    generate_key_pair("ec", options_bits).unwrap_or_else(|error| error.throw())
 }
 
-/// crypto.generateKeyPairSync("ed25519") -> { publicKey, privateKey }.
-///
-/// Perry represents the keys as internal string surrogates that the native
-/// one-shot sign/verify path understands. This covers the Node/Bun Ed25519
-/// keygen + sign/verify compatibility shape without exposing real KeyObjects.
+/// `crypto.generateKeyPairSync("ed25519", options)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_ed25519(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_ed25519(
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    let mut seed = [0u8; 32];
-    rand::rng().fill_bytes(&mut seed);
-    let private_key = ed25519_dalek::SigningKey::from_bytes(&seed);
-    let public_key = private_key.verifying_key();
-    let private_surrogate = ed25519_private_surrogate(&private_key);
-    let public_surrogate = ed25519_public_surrogate(&public_key);
-
-    keygen_pair_object(&public_surrogate, &private_surrogate, options_bits, 3)
+    generate_key_pair("ed25519", options_bits).unwrap_or_else(|error| error.throw())
 }
 
-/// crypto.generateKeyPairSync("x25519") -> { publicKey, privateKey }.
+/// `crypto.generateKeyPairSync("x25519", options)`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_generate_key_pair_sync_x25519(
+pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_x25519(
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    let mut seed = [0u8; 32];
-    rand::rng().fill_bytes(&mut seed);
-    let private_key = x25519_dalek::StaticSecret::from(seed);
-    let public_key = x25519_dalek::PublicKey::from(&private_key);
-    let private_surrogate = x25519_private_surrogate(&private_key.to_bytes());
-    let public_surrogate = x25519_public_surrogate(&public_key.to_bytes());
-
-    keygen_pair_object(&public_surrogate, &private_surrogate, options_bits, 4)
+    generate_key_pair("x25519", options_bits).unwrap_or_else(|error| error.throw())
 }
 
-/// crypto.generateKeyPairSync(type, options) for a `type` only known at run
-/// time: "ec", "ed25519", "x25519", the ML-KEM / ML-DSA parameter sets
-/// ("ml-kem-512" | "ml-kem-768" | "ml-kem-1024" | "ml-dsa-44" | "ml-dsa-65" |
-/// "ml-dsa-87"), else RSA.
-///
-/// An ML-KEM / ML-DSA key is PEM text (SPKI / seed-only PKCS#8), tagged as a
-/// KeyObject.
+/// `crypto.generateKeyPairSync(type, options)` for any other `type`, and for
+/// one only known at run time.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_named(
     alg_ptr: i64,
@@ -711,73 +605,101 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_named(
     generate_named_key_pair(alg_ptr, options_bits).unwrap_or_else(|error| error.throw())
 }
 
-/// Invalid options throw. A failed RSA generation returns, for the callback
-/// form to deliver.
 pub(super) unsafe fn generate_named_key_pair(
     alg_ptr: i64,
     options_bits: f64,
 ) -> Result<*mut ObjectHeader, RsaKeygenError> {
     let name = String::from_utf8(bytes_from_ptr(alg_ptr)).unwrap_or_default();
-    let algorithm = match name.as_str() {
-        "ec" => return Ok(js_crypto_generate_key_pair_sync_ec_p256(options_bits)),
-        "ed25519" => return Ok(js_crypto_generate_key_pair_sync_ed25519(options_bits)),
-        "x25519" => return Ok(js_crypto_generate_key_pair_sync_x25519(options_bits)),
-        _ => match PqAlgorithm::from_node_name(&name) {
-            Some(algorithm) => algorithm,
-            None => return generate_rsa_key_pair(options_bits),
-        },
-    };
-    let Some((private_pem, public_pem)) = algorithm.generate_pem_pair() else {
-        return Ok(std::ptr::null_mut());
-    };
-    Ok(keygen_pair_object(
-        &public_pem,
-        &private_pem,
-        options_bits,
-        algorithm.asym_type(),
-    ))
+    generate_key_pair(&name, options_bits)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_diffie_hellman(
-    options_val: f64,
-) -> *mut perry_runtime::buffer::BufferHeader {
-    let options_bits = options_val.to_bits();
-    let private_bits = match object_field_bits(options_bits, b"privateKey") {
-        Some(bits) => bits,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let public_bits = match object_field_bits(options_bits, b"publicKey") {
-        Some(bits) => bits,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let private_value = match crypto_key_input_to_private_pem(private_bits) {
-        Some(value) => value,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let public_value = match crypto_key_input_to_public_pem(public_bits) {
-        Some(value) => value,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let private = match parse_x25519_private_surrogate(&private_value) {
-        Some(private) => private,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let public = match parse_x25519_public_surrogate(&public_value) {
-        Some(public) => public,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let private = x25519_dalek::StaticSecret::from(private);
-    let public = x25519_dalek::PublicKey::from(public);
-    let secret = private.diffie_hellman(&public);
-    // OpenSSL refuses the all-zero secret a low-order peer point yields.
-    if !secret.was_contributory() {
-        perry_runtime::fs::validate::throw_error_with_code(
-            "error:1C8000A4:Provider routines::failed during derivation",
-            "ERR_OSSL_FAILED_DURING_DERIVATION",
+/// `{ publicKey, privateKey }`, each a KeyObject or the encoding `options` asks
+/// for. Invalid options throw, before any key exists. A failed RSA generation
+/// returns, for the callback form to deliver.
+unsafe fn generate_key_pair(
+    key_type: &str,
+    options: f64,
+) -> Result<*mut ObjectHeader, RsaKeygenError> {
+    let pq = PqAlgorithm::from_node_name(key_type);
+    if pq.is_none() && !matches!(key_type, "rsa" | "rsa-pss" | "ec" | "ed25519" | "x25519") {
+        let received = super::mac::inspected(string_value(key_type.as_bytes()));
+        perry_runtime::validators::throw_invalid_arg_value(
+            "type",
+            "must be a supported key type",
+            &received,
         );
     }
-    alloc_buffer_from_slice(secret.as_bytes())
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options);
+    if !JSValue::from_bits(options.get_nanbox_f64().to_bits()).is_undefined() {
+        perry_runtime::validators::validate_object(options.get_nanbox_f64(), "options");
+    }
+    let public_encoding = keygen_encoding(options.get_nanbox_f64(), KeyKind::Public, key_type);
+    let private_encoding = keygen_encoding(options.get_nanbox_f64(), KeyKind::Private, key_type);
+    let (public, private, asym_type) = match key_type {
+        "ec" => {
+            let key = EcSigningKey::generate(keygen_named_curve(options.get_nanbox_f64()));
+            (
+                key.public_key().to_public_key_pem(),
+                key.to_private_key_pem(),
+                key.asym_type(),
+            )
+        }
+        "ed25519" => {
+            let mut seed = Zeroizing::new([0u8; 32]);
+            rand::rng().fill_bytes(&mut *seed);
+            let key = ed25519_dalek::SigningKey::from_bytes(&seed);
+            let public = ed25519_public_surrogate(&key.verifying_key());
+            (Some(public), Some(ed25519_private_surrogate(&key)), 3)
+        }
+        "x25519" => {
+            let mut seed = Zeroizing::new([0u8; 32]);
+            rand::rng().fill_bytes(&mut *seed);
+            let key = x25519_dalek::StaticSecret::from(*seed);
+            let public = x25519_dalek::PublicKey::from(&key);
+            (
+                Some(x25519_public_surrogate(&public.to_bytes())),
+                Some(x25519_private_surrogate(&key.to_bytes())),
+                4,
+            )
+        }
+        _ => match pq {
+            Some(algorithm) => {
+                let (private, public) = algorithm.generate_pem_pair().unzip();
+                (
+                    public,
+                    private.map(|pem| pem.to_string()),
+                    algorithm.asym_type(),
+                )
+            }
+            None => {
+                let (bits, exponent) = rsa_keygen_options(options.get_nanbox_f64());
+                let key = generate_rsa_key(bits, exponent)?;
+                let public = rsa_public_key_to_pem(&RsaPublicKey::from(&key));
+                let private = rsa::pkcs8::EncodePrivateKey::to_pkcs8_pem(&key, Default::default());
+                (public, private.ok().map(|pem| pem.to_string()), 1)
+            }
+        },
+    };
+    let (Some(public), Some(private)) = (public, private.map(Zeroizing::new)) else {
+        return Ok(std::ptr::null_mut());
+    };
+    let pair = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
+    for (name, text, kind, encoding) in [
+        (&b"publicKey"[..], &public, KeyKind::Public, public_encoding),
+        (b"privateKey", &*private, KeyKind::Private, private_encoding),
+    ] {
+        let key = match encoding {
+            Some(encoding) => encoding.encode(text, kind, asym_type),
+            None => {
+                let key = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+                mark_keyobject_string(key, kind, asym_type);
+                nanbox_str(key)
+            }
+        };
+        set_object_value_field(pair.get_raw_mut_ptr(), name, key);
+    }
+    Ok(pair.get_raw_mut_ptr())
 }
 
 unsafe fn nanbox_buffer_from_slice(bytes: &[u8]) -> f64 {

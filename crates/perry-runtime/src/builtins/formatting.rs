@@ -33,7 +33,7 @@ pub(crate) use boxed_primitives::{
 mod array_layout;
 pub(crate) use array_layout::format_view;
 mod circular;
-pub(crate) use circular::scan_inspect_runs_mut;
+pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
 mod identity_equality;
 mod prototype_equality;
@@ -898,7 +898,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 } else if crate::gc_type_is_array!(gc_type) {
                     format_array_value(ptr, depth, false)
                 } else if crate::gc_type_is_object!(gc_type) {
-                    format_object_value(ptr as *const crate::object::ObjectHeader, depth, false)
+                    format_object_value(ptr as *const crate::object::ObjectHeader, depth)
                 } else if gc_type == crate::gc::GC_TYPE_MAP {
                     collections::format_map_with_cycle(ptr, depth)
                 } else if gc_type == crate::gc::GC_TYPE_SET {
@@ -1010,7 +1010,6 @@ unsafe fn format_array_value(
 unsafe fn format_object_value(
     mut obj_ptr: *const crate::object::ObjectHeader,
     depth: usize,
-    json: bool,
 ) -> String {
     if let Some(body) = format_weak_wrapper(obj_ptr, depth) {
         return body;
@@ -1029,18 +1028,7 @@ unsafe fn format_object_value(
     if depth > inspect_depth_limit() {
         return circular::finish("[Object]".to_string());
     }
-    // A URLSearchParams iterator holds only reserved fields, so it has no keys
-    // array to vet.
-    let body = if json
-        && crate::object::object_keys(obj_ptr).arr().is_null()
-        && (*obj_ptr).class_id
-            != crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID
-    {
-        "[object Object]".to_string()
-    } else {
-        format_object_as_json(obj_ptr, depth)
-    };
-    circular::finish(body)
+    circular::finish(format_object_as_json(obj_ptr, depth))
 }
 
 /// Format a Node.js Buffer as `<Buffer xx yy zz ...>` (lowercase hex bytes
@@ -1275,7 +1263,7 @@ unsafe fn run_inspect_custom_hook(
     let undef_arg = f64::from_bits(crate::value::TAG_UNDEFINED);
     let obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const u8;
     let this_value = this_value.map(|_| this.get_nanbox_f64());
-    let ret = circular::call_user_code(|| match hook {
+    let ret = match hook {
         InspectCustomHook::Own(_) => crate::closure::js_closure_call3(
             crate::value::js_nanbox_get_pointer(closure.unwrap().get_nanbox_f64()) as *const _,
             crate::codegen_abi::JsThis::from_f64(this.get_nanbox_f64()),
@@ -1312,7 +1300,7 @@ unsafe fn run_inspect_custom_hook(
                 ),
             }
         }
-    });
+    };
     let ret_jv = crate::value::JSValue::from_bits(ret.to_bits());
     if ret_jv.is_any_string() {
         return jsvalue_string_content(ret).unwrap_or_default();
@@ -1465,8 +1453,7 @@ unsafe fn symbol_entries(owner: &crate::gc::RuntimeHandle<'_>, depth: usize) -> 
             let acc = crate::object::AccessorDescriptor { get, set };
             format_accessor_property(acc, owner.get_nanbox_f64(), depth)
         } else {
-            let entries = crate::symbol::clone_symbol_entries_for_obj_ptr(addr());
-            let Some(&(_, bits)) = entries.iter().find(|(key, _)| *key == sym()) else {
+            let Some(bits) = crate::symbol::symbol_property_root_bits(addr(), sym()) else {
                 continue;
             };
             format_jsvalue_for_json(f64::from_bits(bits), depth + 1)
@@ -1989,9 +1976,7 @@ fn format_accessor_property(
 
     if inspect_getters_enabled() && has_getter {
         if acc.get & crate::value::POINTER_MASK != 0 {
-            let value = circular::call_user_code(|| unsafe {
-                crate::object::invoke_accessor_getter(acc.get, receiver)
-            });
+            let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
             // Node prints an object result after the label, a primitive inside it.
             let is_object = value.is_pointer()
                 && !value.is_any_string()
@@ -2128,7 +2113,7 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                     } else if crate::gc_type_is_array!(gc_type) {
                         format_array_value(ptr, depth, true)
                     } else if crate::gc_type_is_object!(gc_type) {
-                        format_object_value(ptr as *const crate::object::ObjectHeader, depth, true)
+                        format_object_value(ptr as *const crate::object::ObjectHeader, depth)
                     } else if gc_type == crate::gc::GC_TYPE_MAP {
                         collections::format_map_with_cycle(ptr, depth)
                     } else if gc_type == crate::gc::GC_TYPE_SET {

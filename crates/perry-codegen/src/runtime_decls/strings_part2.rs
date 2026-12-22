@@ -662,7 +662,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[I64, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_crypto_diffie_hellman", I64, &[DOUBLE]);
+    module.declare_function("js_crypto_diffie_hellman", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_get_cipher_info", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_get_curves", I64, &[]);
     module.declare_function("js_crypto_secure_heap_used", I64, &[]);
@@ -782,7 +782,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_create_diffie_hellman",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_get_diffie_hellman", DOUBLE, &[DOUBLE]);
     module.declare_function(

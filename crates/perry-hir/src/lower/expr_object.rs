@@ -397,7 +397,7 @@ fn lower_method_prop(
     // `if (p === undefined) p = <default>` checks itself — otherwise
     // `{ m(a = 23) {} }; obj.m(undefined)` reads `a === undefined`. Defaults
     // must run BEFORE destructuring (`m([x] = [1]) {}`), so prepend them last.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     // Record the param-prologue length for generator methods so the generator
     // transform lifts param binding (default guards + destructuring) into the
     // outer wrapper and runs it synchronously at call time (spec
@@ -680,7 +680,7 @@ fn lower_accessor_prop(
     } else {
         Vec::new()
     };
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);

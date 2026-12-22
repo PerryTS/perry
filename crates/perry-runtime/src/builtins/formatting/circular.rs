@@ -31,12 +31,6 @@ impl InspectRun {
         let handles = crate::gc::runtime_handle_stack_len();
         let index = RUNS.with(|runs| {
             let mut runs = runs.borrow_mut();
-            // A throw skips `drop` but truncates the handle stack. A run still
-            // in progress holds the handle pushed below, so the stack is
-            // higher than it was when that run began.
-            while runs.last().is_some_and(|run| run.handles >= handles) {
-                runs.pop();
-            }
             runs.push(Run {
                 handles,
                 open: Vec::new(),
@@ -56,13 +50,17 @@ impl Drop for InspectRun {
     }
 }
 
-/// Run user code from inside an inspection. A nested inspection that threw
-/// there left its run open.
-pub(super) fn call_user_code<R>(call: impl FnOnce() -> R) -> R {
-    let depth = RUNS.with(|runs| runs.borrow().len());
-    let result = call();
-    RUNS.with(|runs| runs.borrow_mut().truncate(depth));
-    result
+/// Landing pad: close the runs a throw abandoned (their `drop` never runs),
+/// or they would keep their containers alive and take the references of the
+/// inspection that caught it. The pad cuts the handle stack to `height`; a run
+/// still in progress holds the handle `begin` pushed, so it began below that.
+pub(crate) fn retire_inspect_runs(height: usize) {
+    RUNS.with(|runs| {
+        let mut runs = runs.borrow_mut();
+        while runs.last().is_some_and(|run| run.handles >= height) {
+            runs.pop();
+        }
+    });
 }
 
 fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
@@ -117,4 +115,40 @@ pub(crate) fn scan_inspect_runs_mut(visitor: &mut crate::gc::RuntimeRootVisitor<
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn open_containers() -> Vec<usize> {
+        RUNS.with(|runs| runs.borrow().iter().map(|run| run.open.len()).collect())
+    }
+
+    /// A caught throw closes the inspection it left, and only that one.
+    #[test]
+    fn a_landing_pad_retires_the_runs_the_throw_abandoned() {
+        let value = crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64);
+        let addr = crate::value::js_nanbox_get_pointer(value) as usize;
+
+        let outside = crate::gc::runtime_handle_stack_len();
+        let outer = InspectRun::begin(value);
+        assert!(enter(addr).is_ok());
+
+        // The hook of `outer` catches what a nested inspection throws.
+        let in_hook = crate::gc::runtime_handle_stack_len();
+        let nested = std::mem::ManuallyDrop::new(InspectRun::begin(value));
+        assert!(enter(addr).is_ok());
+        assert_eq!(open_containers(), [1, 1]);
+        crate::gc::runtime_handle_stack_restore_to(in_hook);
+        assert_eq!(open_containers(), [1]);
+        assert_eq!(enter(addr), Err("[Circular *1]".to_string()));
+        assert_eq!(finish(String::new()), "<ref *1> ");
+        assert_eq!(nested.index, 1);
+
+        // `outer` throws too.
+        std::mem::forget(outer);
+        crate::gc::runtime_handle_stack_restore_to(outside);
+        assert!(open_containers().is_empty());
+    }
 }

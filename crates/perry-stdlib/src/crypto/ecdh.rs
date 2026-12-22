@@ -46,66 +46,6 @@ pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_diffie_hellman(
-    prime_val: f64,
-    second_val: f64,
-    third_val: f64,
-) -> f64 {
-    let second_string = if second_val.is_finite() {
-        String::new()
-    } else {
-        String::from_utf8(bytes_from_ptr(arg_ptr(second_val))).unwrap_or_default()
-    };
-    let (prime_encoding, generator_value, generator_encoding) = if matches!(
-        second_string.as_str(),
-        "hex" | "base64" | "buffer" | "latin1" | "binary"
-    ) {
-        (
-            second_string.as_str(),
-            if third_val.to_bits() == JSValue::undefined().bits() {
-                None
-            } else {
-                Some(third_val)
-            },
-            second_string.as_str(),
-        )
-    } else {
-        (
-            "",
-            if second_val.to_bits() == JSValue::undefined().bits() {
-                None
-            } else {
-                Some(second_val)
-            },
-            "",
-        )
-    };
-
-    let prime = decode_dh_prime_value(prime_val, prime_encoding);
-    let generator = decode_dh_generator_value(generator_value, generator_encoding);
-    crate::crypto::install_at_birth();
-    let handle: Handle = register_handle(DiffieHellmanHandle {
-        prime,
-        generator,
-        private_key: std::sync::Mutex::new(None),
-        public_key: std::sync::Mutex::new(None),
-    });
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_get_diffie_hellman(_group_val: f64) -> f64 {
-    crate::crypto::install_at_birth();
-    let handle: Handle = register_handle(DiffieHellmanHandle {
-        prime: dh_default_prime(),
-        generator: dh_default_generator(),
-        private_key: std::sync::Mutex::new(None),
-        public_key: std::sync::Mutex::new(None),
-    });
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_ecdh_convert_key(
     key_val: f64,
     curve_val: f64,
@@ -140,8 +80,8 @@ unsafe fn convert_key(args: &[f64]) -> Result<EcdhResult, EcdhError> {
     Ok(EcdhResult::bytes(format.encode(&point), args, 3))
 }
 
-/// What an ECDH operation returns.
-enum EcdhResult {
+/// What an ECDH or DH operation returns.
+pub(super) enum EcdhResult {
     Value(f64),
     /// Key bytes and the output encoding argument, which is read once the
     /// handle's lock is released: its string conversion can run program code.
@@ -149,11 +89,11 @@ enum EcdhResult {
 }
 
 impl EcdhResult {
-    fn bytes(bytes: Vec<u8>, args: &[f64], encoding: usize) -> Self {
+    pub(super) fn bytes(bytes: Vec<u8>, args: &[f64], encoding: usize) -> Self {
         Self::Bytes(Zeroizing::new(bytes), ecdh_arg(args, encoding))
     }
 
-    unsafe fn into_value(self) -> Result<f64, EcdhError> {
+    pub(super) unsafe fn into_value(self) -> Result<f64, EcdhError> {
         match self {
             Self::Value(value) => Ok(value),
             Self::Bytes(bytes, encoding) => {
@@ -164,9 +104,9 @@ impl EcdhResult {
     }
 }
 
-/// What an ECDH operation throws. Returned to the entry point, so that no lock
+/// What an ECDH or DH operation throws. Returned to the entry point, so that no lock
 /// is held and no key bytes are live when it throws.
-enum EcdhError {
+pub(super) enum EcdhError {
     Curve,
     /// The rejected point format.
     Format(f64),
@@ -180,12 +120,16 @@ enum EcdhError {
     PeerKey,
     KeyPair,
     Point,
+    /// `ERR_CRYPTO_INVALID_STATE` with this message.
+    State(&'static str),
+    /// `ERR_CRYPTO_INVALID_KEYLEN` with this message.
+    KeyLength(&'static str),
     /// `ERR_CRYPTO_OPERATION_FAILED` with this message.
     Failed(&'static str),
 }
 
 impl EcdhError {
-    unsafe fn throw(self) -> ! {
+    pub(super) unsafe fn throw(self) -> ! {
         use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
         let range_error = |message: &str, code: &'static str| -> ! {
             let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -221,6 +165,8 @@ impl EcdhError {
                 "Failed to convert Buffer to EC_POINT",
                 "ERR_CRYPTO_OPERATION_FAILED",
             ),
+            Self::State(message) => throw_error_with_code(message, "ERR_CRYPTO_INVALID_STATE"),
+            Self::KeyLength(message) => range_error(message, "ERR_CRYPTO_INVALID_KEYLEN"),
             Self::Failed(message) => throw_error_with_code(message, "ERR_CRYPTO_OPERATION_FAILED"),
         }
     }
@@ -243,7 +189,7 @@ unsafe fn format_argument(value: f64) -> String {
     String::from_utf8_lossy(&decode_string_bytes_with_tag(&text, EncodingTag(0))).into_owned()
 }
 
-fn ecdh_arg(args: &[f64], idx: usize) -> f64 {
+pub(super) fn ecdh_arg(args: &[f64], idx: usize) -> f64 {
     args.get(idx).copied().unwrap_or_else(nanbox_undefined)
 }
 
@@ -279,7 +225,7 @@ unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingTag>, EcdhEr
 
 /// The encoding of a string key. As in Node's `Buffer.from`, anything but a
 /// non-empty string is UTF-8.
-unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
+pub(super) unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
     let Some(name) = js_string_bytes(value.to_bits()) else {
         return Ok(EncodingTag(0));
     };
@@ -306,7 +252,7 @@ unsafe fn ecdh_format_arg(args: &[f64], idx: usize) -> Result<PointFormat, EcdhE
 }
 
 /// The bytes of the `key` argument at `idx`, whose encoding is at `encoding`.
-unsafe fn ecdh_key_arg(
+pub(super) unsafe fn ecdh_key_arg(
     args: &[f64],
     idx: usize,
     encoding: usize,
@@ -523,140 +469,6 @@ pub unsafe fn dispatch_ecdh_property(handle: i64, property: &str) -> f64 {
         // dispatches. (DH's setPublicKey is NOT deprecated — keeps its name.)
         "setPublicKey" => b"deprecated",
         "computeSecret" => b"dhComputeSecret",
-        _ => return nanbox_undefined(),
-    };
-    let this_f64 = nanbox_pointer_f64(handle as usize);
-    unsafe extern "C" {
-        fn js_class_method_bind(
-            instance: f64,
-            method_name_ptr: *const u8,
-            method_name_len: usize,
-        ) -> f64;
-    }
-    js_class_method_bind(this_f64, name_bytes.as_ptr(), name_bytes.len())
-}
-
-pub unsafe fn dispatch_diffie_hellman(handle: i64, method: &str, args: &[f64]) -> f64 {
-    let h = match get_handle_mut::<DiffieHellmanHandle>(handle) {
-        Some(h) => h,
-        None => return f64::from_bits(0x7FFC_0000_0000_0001),
-    };
-
-    match method {
-        "generateKeys" => {
-            let encoding = arg_string(args, 0);
-            let private = {
-                let mut private_guard = h.private_key.lock().unwrap();
-                match private_guard.as_ref() {
-                    Some(private) => private.clone(),
-                    None => {
-                        let private = dh_random_private_key(&h.prime);
-                        *private_guard = Some(private.clone());
-                        private
-                    }
-                }
-            };
-            let public = dh_public_from_private(&h.prime, &h.generator, &private);
-            *h.public_key.lock().unwrap() = Some(public.clone());
-            ecdh_output(&public, (!encoding.is_empty()).then_some(encoding.as_str()))
-        }
-        "computeSecret" | "dhComputeSecret" if !args.is_empty() => {
-            let input_encoding = arg_string(args, 1);
-            let output_encoding = arg_string(args, 2);
-            let other_public = decode_crypto_value(args[0], &input_encoding);
-            let private = {
-                let mut private_guard = h.private_key.lock().unwrap();
-                match private_guard.as_ref() {
-                    Some(private) => private.clone(),
-                    None => {
-                        let private = dh_random_private_key(&h.prime);
-                        let public = dh_public_from_private(&h.prime, &h.generator, &private);
-                        *h.public_key.lock().unwrap() = Some(public);
-                        *private_guard = Some(private.clone());
-                        private
-                    }
-                }
-            };
-            let secret = dh_secret(&h.prime, &private, &other_public);
-            ecdh_output(
-                &secret,
-                (!output_encoding.is_empty()).then_some(output_encoding.as_str()),
-            )
-        }
-        "getPrime" | "dhGetPrime" => {
-            let encoding = arg_string(args, 0);
-            ecdh_output(
-                &h.prime,
-                (!encoding.is_empty()).then_some(encoding.as_str()),
-            )
-        }
-        "getGenerator" | "dhGetGenerator" => {
-            let encoding = arg_string(args, 0);
-            ecdh_output(
-                &h.generator,
-                (!encoding.is_empty()).then_some(encoding.as_str()),
-            )
-        }
-        "getPublicKey" | "dhGetPublicKey" => {
-            let encoding = arg_string(args, 0);
-            let public = {
-                let public_guard = h.public_key.lock().unwrap();
-                public_guard.as_ref().cloned()
-            }
-            .or_else(|| {
-                h.private_key
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|private| dh_public_from_private(&h.prime, &h.generator, private))
-            })
-            .unwrap_or_default();
-            ecdh_output(&public, (!encoding.is_empty()).then_some(encoding.as_str()))
-        }
-        "getPrivateKey" | "dhGetPrivateKey" => {
-            let encoding = arg_string(args, 0);
-            let private = h
-                .private_key
-                .lock()
-                .unwrap()
-                .as_ref()
-                .cloned()
-                .unwrap_or_default();
-            ecdh_output(
-                &private,
-                (!encoding.is_empty()).then_some(encoding.as_str()),
-            )
-        }
-        "setPrivateKey" if !args.is_empty() => {
-            let encoding = arg_string(args, 1);
-            let private = decode_crypto_value(args[0], &encoding);
-            *h.private_key.lock().unwrap() = Some(private);
-            f64::from_bits(JSValue::undefined().bits())
-        }
-        "setPublicKey" if !args.is_empty() => {
-            let encoding = arg_string(args, 1);
-            let public = decode_crypto_value(args[0], &encoding);
-            *h.public_key.lock().unwrap() = Some(public);
-            f64::from_bits(JSValue::undefined().bits())
-        }
-        "verifyError" => 0.0,
-        _ => f64::from_bits(0x7FFC_0000_0000_0001),
-    }
-}
-
-pub unsafe fn dispatch_diffie_hellman_property(handle: i64, property: &str) -> f64 {
-    if property == "verifyError" {
-        return 0.0;
-    }
-    let name_bytes: &'static [u8] = match property {
-        "generateKeys" => b"dhGenerateKeys",
-        "computeSecret" => b"dhComputeSecret",
-        "getPrime" => b"dhGetPrime",
-        "getGenerator" => b"dhGetGenerator",
-        "getPublicKey" => b"dhGetPublicKey",
-        "getPrivateKey" => b"dhGetPrivateKey",
-        "setPublicKey" => b"setPublicKey",
-        "setPrivateKey" => b"setPrivateKey",
         _ => return nanbox_undefined(),
     };
     let this_f64 = nanbox_pointer_f64(handle as usize);

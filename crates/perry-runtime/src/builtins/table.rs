@@ -153,10 +153,9 @@ fn table_properties_from_value(value: f64) -> Option<Vec<String>> {
     let properties = scope.root_nanbox_f64(value);
     let array = || rooted_array(&properties);
     let mut names = Vec::new();
-    let mut i = 0;
-    while i < crate::array::js_array_length(array()) {
+    // The names it began with: a `toString` that adds one would never end it.
+    for i in 0..crate::array::js_array_length(array()) {
         let property = crate::array::js_array_get_f64(array(), i);
-        i += 1;
         let key = unsafe { crate::object::js_to_property_key(property) };
         // A symbol names no column.
         if let Some(name) = jsvalue_string_content(key) {
@@ -250,8 +249,8 @@ fn table_of_rows(data: &crate::gc::RuntimeHandle<'_>, properties: Option<Vec<Str
     render_table(&headers, &rows);
 }
 
-/// A Map's or Set's table: its entries are read before any of them is
-/// formatted, as Node does.
+/// A Map's or Set's table. Its entries are read before any of them is
+/// formatted, so a hook that adds one on each call does not extend it.
 fn table_of_entries(entry_headers: &[&str], entries: &[Vec<crate::gc::RuntimeHandle<'_>>]) {
     let mut headers = vec!["(iteration index)".to_string()];
     headers.extend(entry_headers.iter().map(|header| header.to_string()));

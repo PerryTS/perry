@@ -1202,23 +1202,7 @@ pub(super) fn x509_basic_constraints_ca(cert: &x509_cert::Certificate) -> bool {
     false
 }
 
-pub(super) const DH_DEFAULT_PRIME_HEX: &str = concat!(
-    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD1",
-    "29024E088A67CC74020BBEA63B139B22514A08798E3404DD",
-    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245",
-    "E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED",
-    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381",
-    "FFFFFFFFFFFFFFFF"
-);
-
-pub(super) fn dh_default_prime() -> Vec<u8> {
-    perry_hex::decode(DH_DEFAULT_PRIME_HEX).unwrap_or_else(|_| vec![0xff; 128])
-}
-
-pub(super) fn dh_default_generator() -> Vec<u8> {
-    vec![2]
-}
-
+#[cfg(target_os = "wasi")]
 pub(super) fn bigint_to_padded_bytes(n: &RsaBigUint, len: usize) -> Vec<u8> {
     let mut bytes = n.to_bytes_be();
     if bytes.len() > len {
@@ -1229,41 +1213,6 @@ pub(super) fn bigint_to_padded_bytes(n: &RsaBigUint, len: usize) -> Vec<u8> {
         bytes = padded;
     }
     bytes
-}
-
-pub(super) fn dh_public_from_private(
-    prime: &[u8],
-    generator: &[u8],
-    private_key: &[u8],
-) -> Vec<u8> {
-    let p = RsaBigUint::from_bytes_be(prime);
-    let g = RsaBigUint::from_bytes_be(generator);
-    let x = RsaBigUint::from_bytes_be(private_key);
-    let y = g.modpow(&x, &p);
-    bigint_to_padded_bytes(&y, prime.len())
-}
-
-pub(super) fn dh_secret(prime: &[u8], private_key: &[u8], other_public_key: &[u8]) -> Vec<u8> {
-    let p = RsaBigUint::from_bytes_be(prime);
-    let x = RsaBigUint::from_bytes_be(private_key);
-    let y = RsaBigUint::from_bytes_be(other_public_key);
-    let s = y.modpow(&x, &p);
-    bigint_to_padded_bytes(&s, prime.len())
-}
-
-pub(super) fn dh_random_private_key(prime: &[u8]) -> Vec<u8> {
-    let p = RsaBigUint::from_bytes_be(prime);
-    let two = RsaBigUint::from(2u32);
-    for _ in 0..128 {
-        let mut bytes = vec![0u8; prime.len()];
-        getrandom::fill(&mut bytes).expect("OS RNG");
-        let x = RsaBigUint::from_bytes_be(&bytes);
-        if x > two && x < p {
-            return bigint_to_padded_bytes(&x, prime.len());
-        }
-    }
-    let fallback = RsaBigUint::from(3u32);
-    bigint_to_padded_bytes(&fallback, prime.len())
 }
 
 pub(super) fn nanbox_ptr<T>(ptr: *mut T) -> f64 {
@@ -1293,36 +1242,6 @@ pub(super) unsafe fn string_value(bytes: &[u8]) -> f64 {
     nanbox_str(s)
 }
 
-pub(super) unsafe fn ecdh_output(bytes: &[u8], encoding: Option<&str>) -> f64 {
-    if matches!(encoding, Some(enc) if enc.eq_ignore_ascii_case("hex")) {
-        return string_value(perry_hex::encode(bytes).as_bytes());
-    }
-    if matches!(encoding, Some(enc) if enc.eq_ignore_ascii_case("base64")) {
-        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(bytes);
-        return string_value(encoded.as_bytes());
-    }
-    nanbox_ptr(alloc_buffer_from_slice(bytes))
-}
-
-pub(super) unsafe fn decode_ecdh_input(ptr: i64, encoding: &str) -> Vec<u8> {
-    let bytes = bytes_from_ptr(ptr);
-    if encoding.eq_ignore_ascii_case("hex") {
-        let s = String::from_utf8(bytes).unwrap_or_default();
-        return perry_hex::decode(s).unwrap_or_default();
-    }
-    if encoding.eq_ignore_ascii_case("base64") {
-        let s = String::from_utf8(bytes).unwrap_or_default();
-        return perry_base64::engine::general_purpose::STANDARD
-            .decode(s.as_bytes())
-            .unwrap_or_default();
-    }
-    bytes
-}
-
-pub(super) unsafe fn decode_crypto_value(value: f64, encoding: &str) -> Vec<u8> {
-    decode_ecdh_input(arg_ptr(value), encoding)
-}
-
 pub(super) unsafe fn decode_hash_update_value(value: f64, encoding: &str) -> Vec<u8> {
     let bytes = bytes_from_ptr(arg_ptr(value));
     if encoding.eq_ignore_ascii_case("hex") {
@@ -1342,40 +1261,4 @@ pub(super) unsafe fn decode_hash_update_value(value: f64, encoding: &str) -> Vec
             .unwrap_or_default();
     }
     bytes
-}
-
-pub(super) unsafe fn decode_dh_prime_value(value: f64, encoding: &str) -> Vec<u8> {
-    if value.is_finite() {
-        return dh_default_prime();
-    }
-    let decoded = decode_crypto_value(value, encoding);
-    if decoded.is_empty() {
-        dh_default_prime()
-    } else {
-        decoded
-    }
-}
-
-pub(super) unsafe fn decode_dh_generator_value(value: Option<f64>, encoding: &str) -> Vec<u8> {
-    let Some(value) = value else {
-        return dh_default_generator();
-    };
-    if value.is_finite() {
-        let n = value as u64;
-        if n == 0 {
-            return dh_default_generator();
-        }
-        let bytes = RsaBigUint::from(n).to_bytes_be();
-        return if bytes.is_empty() {
-            dh_default_generator()
-        } else {
-            bytes
-        };
-    }
-    let decoded = decode_crypto_value(value, encoding);
-    if decoded.is_empty() {
-        dh_default_generator()
-    } else {
-        decoded
-    }
 }

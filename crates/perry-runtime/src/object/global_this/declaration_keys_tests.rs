@@ -538,7 +538,12 @@ fn live_iterator_realm_declarations_match_runtime() {
                 && p["value"]["value"] == "%IteratorPrototype%"),
         "Iterator.prototype must reference %IteratorPrototype%"
     );
-    for method in ["Iterator.from", "Iterator.concat"] {
+    for method in [
+        "Iterator.from",
+        "Iterator.concat",
+        "Iterator.zip",
+        "Iterator.zipKeyed",
+    ] {
         assert_eq!(
             decls.get(method).and_then(|d| d["kind"].as_str()),
             Some("method"),
