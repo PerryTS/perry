@@ -178,7 +178,8 @@ pub(crate) fn install_client(
     config: crate::TlsClientConfigData,
 ) -> Result<(), String> {
     let client_config = crate::tls::build_client_config(verify, Some(&config))?;
-    let server_name = crate::turnloop_tls::server_name(&servername)?;
+    let name = config.host_without_sni.as_deref().unwrap_or(&servername);
+    let server_name = crate::turnloop_tls::server_name(name)?;
     let config = if verify { config } else { config.with_audit() };
     install_client_config(
         owner,

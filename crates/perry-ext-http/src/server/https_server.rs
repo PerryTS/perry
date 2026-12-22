@@ -146,7 +146,7 @@ pub(super) fn configure(get: impl Fn(&str) -> f64, set: impl Fn(&str, f64)) -> S
     let chain = tls::parse_cert_chain(&cert);
     let certificate_cn = chain
         .first()
-        .and_then(|c| crate::tls_client::certificate_common_name(c.as_ref()));
+        .and_then(|c| perry_ext_net::certificate_common_name(c.as_ref()));
     let mut config = if tls::has_pem_material(&key, &cert) {
         let private = tls::parse_private_key(&key).unwrap_or_else(|| {
             perry_ffi::throw_with_code(
