@@ -44,6 +44,7 @@ mod emit_types;
 mod render;
 
 pub(crate) use callbacks::scan_module;
+pub(crate) use emit_types::shape_ts_type;
 pub use emit_types::{annotate_sources, AnnotatedModule, TsSignature};
 pub use render::{render_json, render_text};
 
@@ -504,6 +505,10 @@ pub struct Entry {
     /// whole-program signature proves. Not part of the JSON schema.
     #[serde(skip)]
     pub signature: Option<TsSignature>,
+    /// The TypeScript type a selected local's proof establishes, when the
+    /// recorder can name one (`Ptr<Shape>`). Not part of the JSON schema.
+    #[serde(skip)]
+    pub ts: Option<String>,
 }
 
 impl Entry {
@@ -1031,6 +1036,7 @@ fn deny_in_scope(d: Denial<'_>, alloc_context: Option<String>, alloc_ordinal: Op
         alloc_ordinal,
         specialized: false,
         signature: None,
+        ts: None,
     });
 }
 
@@ -1065,6 +1071,7 @@ pub(crate) fn deny_named(function: &str, region: RegionKind, d: Denial<'_>) {
         alloc_ordinal: None,
         specialized: false,
         signature: None,
+        ts: None,
     });
 }
 
@@ -1106,8 +1113,29 @@ pub(crate) fn select(
     loop_depth: u32,
     detail: Option<String>,
 ) {
-    select_with_signature(
-        position, name, local_id, analysis, rep, loop_depth, detail, None,
+    select_typed(
+        position, name, local_id, analysis, rep, loop_depth, detail, None, None,
+    );
+}
+
+/// A shape-proven local, with the TypeScript type its proof names.
+pub(crate) fn select_shape(
+    name: &str,
+    local_id: u32,
+    loop_depth: u32,
+    detail: String,
+    ts: Option<String>,
+) {
+    select_typed(
+        Position::Local,
+        name,
+        Some(local_id),
+        Analysis::PtrShape,
+        "Ptr<Shape>",
+        loop_depth,
+        Some(detail),
+        None,
+        ts,
     );
 }
 
@@ -1118,7 +1146,7 @@ pub(crate) fn select_spec_entry(f: &perry_hir::Function, plan: &crate::codegen::
         return;
     }
     let reps: Vec<String> = plan.reps.iter().map(|r| r.label()).collect();
-    select_with_signature(
+    select_typed(
         Position::Param,
         "(parameters + return)",
         None,
@@ -1127,11 +1155,12 @@ pub(crate) fn select_spec_entry(f: &perry_hir::Function, plan: &crate::codegen::
         0,
         Some(format!("specialized entry for {}", f.name)),
         TsSignature::of(f, plan),
+        None,
     );
 }
 
 #[allow(clippy::too_many_arguments)]
-fn select_with_signature(
+fn select_typed(
     position: Position,
     name: &str,
     local_id: Option<u32>,
@@ -1140,6 +1169,7 @@ fn select_with_signature(
     loop_depth: u32,
     detail: Option<String>,
     signature: Option<TsSignature>,
+    ts: Option<String>,
 ) {
     if !enabled() {
         return;
@@ -1181,6 +1211,7 @@ fn select_with_signature(
         alloc_ordinal: None,
         specialized: false,
         signature,
+        ts,
     });
 }
 
@@ -1221,6 +1252,7 @@ pub(crate) fn select_explicit(
         alloc_ordinal: None,
         specialized: false,
         signature: None,
+        ts: None,
     });
 }
 
@@ -1294,6 +1326,7 @@ pub(crate) fn consume(
         alloc_ordinal: None,
         specialized: false,
         signature: None,
+        ts: None,
     });
 }
 
@@ -1346,6 +1379,7 @@ pub(crate) fn unconsumed(u: Unconsumed<'_>) {
         alloc_ordinal: None,
         specialized: false,
         signature: None,
+        ts: None,
     });
 }
 
@@ -1427,6 +1461,7 @@ mod tests {
             alloc_ordinal: None,
             specialized: false,
             signature: None,
+            ts: None,
         }
     }
 
