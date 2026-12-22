@@ -48,7 +48,8 @@ function run(name: string, { body, silent = true, onDisconnect }: Options): Prom
   });
 }
 
-const CHANNEL_LAST = 'wait_for "$1" <&- >&- 2>&- &\nexit 3\n';
+// 'exec' closes for good; on a function call dash keeps the closed descriptors open to restore them.
+const CHANNEL_LAST = '{ exec <&- >&- 2>&-; wait_for "$1"; } &\nexit 3\n';
 
 async function main() {
   console.log(await run("channel last", { body: CHANNEL_LAST }));
