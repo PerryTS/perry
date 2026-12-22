@@ -359,7 +359,8 @@ impl LoweringContext {
 }
 
 /// Collects the names of `undeclared` that are referenced outside any nested
-/// function, or also inside one when `functions` is set. Over-approximating costs one unused placeholder.
+/// function, or also inside one when `functions` is set. Over-approximating
+/// costs one unused placeholder.
 struct EarlyRefs {
     undeclared: HashSet<String>,
     /// The names each enclosing nested scope declares, innermost last.
