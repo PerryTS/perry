@@ -44,6 +44,18 @@ inputs before submission, so later mutations do not change the key.
 `RangeError` with code `ERR_OUT_OF_RANGE` synchronously, including for
 `crypto.argon2`; Node supports longer inputs.
 
+### Ed25519 and X25519 JWK keys
+
+`crypto.createPrivateKey` and `crypto.createPublicKey` import an OKP JWK
+(`{ key: jwk, format: "jwk" }`) whose `crv` is `Ed25519` or `X25519`. A private
+key needs `d` and `x`, which must belong together; a public key needs `x`, and a
+private JWK also gives its public key. A malformed JWK throws `TypeError` with
+code `ERR_CRYPTO_INVALID_JWK`.
+
+**Compatibility limits:** `Ed448` and `X448` keys are not supported. An Ed25519
+public JWK whose `x` is not a point on the curve throws at import; Node imports
+it and the key fails when it is used.
+
 ### Digest streams
 
 Hash and Hmac instances inherit stream methods such as `write`, `on`, and

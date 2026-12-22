@@ -51,6 +51,22 @@ for (const type of ["ed25519", "x25519"] as const) {
     const x = publicJwk.x.replace(/-/g, "+").replace(/_/g, "/") + "=";
     return (crypto.createPublicKey({ key: { ...publicJwk, x }, format: "jwk" }).export({ format: "jwk" }) as any).x === publicJwk.x;
   });
+  for (const [name, create] of [["private", crypto.createPrivateKey], ["public", crypto.createPublicKey]] as const) {
+    attempt(`${type} ${name} reads each member once`, () => {
+      const reads: string[] = [];
+      const once: any = {};
+      for (const member of ["d", "x", "crv", "kty"]) {
+        Object.defineProperty(once, member, {
+          get() {
+            if (reads.includes(member)) throw new Error(`${member} read twice`);
+            reads.push(member);
+            return privateJwk[member];
+          },
+        });
+      }
+      return [create({ key: once, format: "jwk" }).type, ...reads];
+    });
+  }
   attempt(`${type} wrong crv`, () =>
     crypto.createPublicKey({ key: { ...publicJwk, crv: "P-256" }, format: "jwk" }).type);
 }

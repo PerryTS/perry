@@ -1072,73 +1072,85 @@ fn private_pem_or_surrogate(pem: Zeroizing<String>) -> Zeroizing<String> {
     }
 }
 
-/// An OKP JWK as the surrogate Perry's KeyObjects hold for an Ed25519 /
-/// X25519 key: the private one from `d` when `private`, else the public one
-/// from `x`. `None` when `kty` is not `"OKP"` or the curve is Ed448 / X448,
-/// which Perry has no KeyObject for. Any other malformed OKP JWK throws node's
+/// An OKP JWK, whose `kty` the caller has read, as the surrogate Perry's
+/// KeyObjects hold for an Ed25519 / X25519 key: the private one from `d` when
+/// `private`, else the public one from `x`. `None` for Ed448 / X448, which
+/// Perry has no KeyObject for. Any other malformed JWK throws node's
 /// `ERR_CRYPTO_INVALID_JWK`; a `d` must match `x`, also for a public key.
-pub(super) unsafe fn jwk_okp_surrogate(jwk_bits: u64, private: bool) -> Option<Zeroizing<String>> {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let jwk = scope.root_nanbox_f64(f64::from_bits(jwk_bits));
-    if object_field_string(jwk_bits, b"kty").as_deref() != Some("OKP") {
-        return None;
-    }
-    let invalid = || -> ! {
-        perry_runtime::fs::validate::throw_type_error_with_code(
-            "Invalid JWK OKP key",
-            "ERR_CRYPTO_INVALID_JWK",
-        )
+unsafe fn jwk_okp_surrogate(jwk_bits: u64, private: bool) -> Option<Zeroizing<String>> {
+    let surrogate = {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let jwk = scope.root_nanbox_f64(f64::from_bits(jwk_bits));
+        // Each member is read once, in node's order.
+        let read = |name: &[u8]| object_field_value(jwk.get_nanbox_f64().to_bits(), name);
+        let crv = string_from_jsvalue(read(b"crv").bits());
+        let x = string_from_jsvalue(read(b"x").bits()).unwrap_or_default();
+        let d = Some(read(b"d")).filter(|d| !d.is_undefined());
+        let d = d.map(|d| Zeroizing::new(string_from_jsvalue(d.bits()).unwrap_or_default()));
+        if matches!(crv.as_deref(), Some("Ed448" | "X448")) {
+            return None;
+        }
+        okp_surrogate(crv.as_deref(), &x, d.as_ref().map(|d| d.as_str()), private)
     };
-    let member = |name: &[u8]| -> Zeroizing<[u8; 32]> {
-        let text = object_field_string(jwk.get_nanbox_f64().to_bits(), name);
-        let text = Zeroizing::new(text.unwrap_or_default());
+    // The throw skips destructors, so no key bytes are owned here.
+    Some(surrogate.unwrap_or_else(|message| {
+        perry_runtime::fs::validate::throw_type_error_with_code(message, "ERR_CRYPTO_INVALID_JWK")
+    }))
+}
+
+/// The surrogate of the OKP members, or the message of node's error.
+fn okp_surrogate(
+    crv: Option<&str>,
+    x: &str,
+    d: Option<&str>,
+    private: bool,
+) -> Result<Zeroizing<String>, &'static str> {
+    const INVALID: &str = "Invalid JWK OKP key";
+    let bytes = |text: &str| -> Result<Zeroizing<[u8; 32]>, &'static str> {
         let bytes = Zeroizing::new(perry_runtime::buffer::decode_base64(text.as_bytes()));
-        Zeroizing::new(bytes.as_slice().try_into().unwrap_or_else(|_| invalid()))
+        let bytes = bytes.as_slice().try_into().map_err(|_| INVALID)?;
+        Ok(Zeroizing::new(bytes))
     };
-    let crv = object_field_string(jwk.get_nanbox_f64().to_bits(), b"crv");
-    let ed25519 = match crv.as_deref() {
+    let ed25519 = match crv {
         Some("Ed25519") => true,
         Some("X25519") => false,
-        Some("Ed448" | "X448") => return None,
-        _ => invalid(),
+        _ => return Err(INVALID),
     };
-    let x = member(b"x");
-    let surrogate = |public: &[u8; 32]| {
-        Zeroizing::new(if ed25519 {
-            let key = ed25519_dalek::VerifyingKey::from_bytes(public);
-            ed25519_public_surrogate(&key.unwrap_or_else(|_| invalid()))
-        } else {
-            x25519_public_surrogate(public)
-        })
-    };
-    if object_field_value(jwk.get_nanbox_f64().to_bits(), b"d").is_undefined() {
-        if private {
-            perry_runtime::fs::validate::throw_type_error_with_code(
-                "JWK does not contain private key material",
-                "ERR_CRYPTO_INVALID_JWK",
-            );
+    let x = bytes(x)?;
+    let secret = match d {
+        None if private => return Err("JWK does not contain private key material"),
+        None => None,
+        Some(d) => {
+            let d = bytes(d)?;
+            let (public, secret) = if ed25519 {
+                let key = ed25519_dalek::SigningKey::from_bytes(&d);
+                let public = key.verifying_key().to_bytes();
+                (public, ed25519_private_surrogate(&key))
+            } else {
+                let key = x25519_dalek::StaticSecret::from(*d);
+                let public = x25519_dalek::PublicKey::from(&key).to_bytes();
+                (public, x25519_private_surrogate(&d))
+            };
+            let secret = Zeroizing::new(secret);
+            if public != *x {
+                return Err(INVALID);
+            }
+            Some(secret)
         }
-        return Some(surrogate(&x));
-    }
-    let d = member(b"d");
-    let (public, secret) = if ed25519 {
-        let key = ed25519_dalek::SigningKey::from_bytes(&d);
-        (
-            key.verifying_key().to_bytes(),
-            ed25519_private_surrogate(&key),
-        )
-    } else {
-        let secret = x25519_dalek::StaticSecret::from(*d);
-        (
-            x25519_dalek::PublicKey::from(&secret).to_bytes(),
-            x25519_private_surrogate(&d),
-        )
     };
-    let secret = Zeroizing::new(secret);
-    if public != *x {
-        invalid();
+    if let Some(secret) = secret.filter(|_| private) {
+        return Ok(secret);
     }
-    Some(if private { secret } else { surrogate(&x) })
+    Ok(Zeroizing::new(if ed25519 {
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&x).map_err(|_| INVALID)?;
+        ed25519_public_surrogate(&key)
+    } else {
+        x25519_public_surrogate(&x)
+    }))
+}
+
+unsafe fn jwk_is_okp(jwk_bits: u64) -> bool {
+    object_field_string(jwk_bits, b"kty").as_deref() == Some("OKP")
 }
 
 /// The private key of a JWK of any supported type. Each reader allocates, so
@@ -1147,10 +1159,12 @@ unsafe fn jwk_private_pem(jwk_bits: u64) -> Option<Zeroizing<String>> {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let jwk = scope.root_nanbox_f64(f64::from_bits(jwk_bits));
     let bits = || jwk.get_nanbox_f64().to_bits();
+    if jwk_is_okp(bits()) {
+        return jwk_okp_surrogate(bits(), true);
+    }
     jwk_rsa_private_to_pem(bits())
         .or_else(|| jwk_ec_private_to_pem(bits()))
         .map(Zeroizing::new)
-        .or_else(|| jwk_okp_surrogate(bits(), true))
 }
 
 /// [`jwk_private_pem`] for the public key, which a private JWK also names.
@@ -1158,6 +1172,9 @@ unsafe fn jwk_public_pem(jwk_bits: u64) -> Option<String> {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let jwk = scope.root_nanbox_f64(f64::from_bits(jwk_bits));
     let bits = || jwk.get_nanbox_f64().to_bits();
+    if jwk_is_okp(bits()) {
+        return jwk_okp_surrogate(bits(), false).map(|key| key.to_string());
+    }
     if object_field_string(bits(), b"d").is_some() {
         if let Some(private_pem) = jwk_rsa_private_to_pem(bits()) {
             return parse_rsa_private_key_pem(&private_pem)
@@ -1167,9 +1184,7 @@ unsafe fn jwk_public_pem(jwk_bits: u64) -> Option<String> {
             return parse_ec_public_key_pem(&private_pem)?.to_public_key_pem();
         }
     }
-    jwk_rsa_public_to_pem(bits())
-        .or_else(|| jwk_ec_public_to_pem(bits()))
-        .or_else(|| jwk_okp_surrogate(bits(), false).map(|key| key.to_string()))
+    jwk_rsa_public_to_pem(bits()).or_else(|| jwk_ec_public_to_pem(bits()))
 }
 
 pub(super) unsafe fn crypto_key_input_to_private_pem(value_bits: u64) -> Option<Zeroizing<String>> {
