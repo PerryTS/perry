@@ -796,6 +796,25 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
     Some((r.min, r.max))
 }
 
+/// The loop's start as a compile-time integer in 0..=INT32_MAX. A `-0` has
+/// none: the region counts in integers, which have no -0.
+fn static_start(ctx: &FnCtx<'_>, p: &Plan, e: &Expr) -> Option<i64> {
+    let literal = match e {
+        Expr::Number(n) => Some(n),
+        Expr::LocalGet(id) => ctx
+            .compile_time_constants
+            .get(id)
+            .or_else(|| ctx.const_number_locals.get(id)),
+        _ => None,
+    };
+    if literal.is_some_and(|n| *n == 0.0 && n.is_sign_negative()) {
+        return None;
+    }
+    static_interval(ctx, p, e, 0)
+        .filter(|(a, b)| a == b && *a >= 0 && *b <= i32::MAX as i64)
+        .map(|(n, _)| n)
+}
+
 /// A facts-verification build (`verify_facts`): the input the facts prove a
 /// Number is one, or the witness reports the site.
 pub(crate) fn verify_number_input(ctx: &mut FnCtx<'_>, number: &str, value: &str, id: u32) {
@@ -1654,8 +1673,7 @@ fn proof_only(
     let Some(n) = extent else {
         return false;
     };
-    let start_static = static_interval(ctx, p, start_expr, 0)
-        .is_some_and(|(a, b)| a == b && a >= 0 && b <= i32::MAX as i64);
+    let start_static = static_start(ctx, p, start_expr).is_some();
     let windows_static = indices.iter().all(|(id, index)| {
         static_interval(ctx, p, index, n)
             .is_some_and(|(lo, hi)| lo >= 0 && fact(*id).is_some_and(|o| hi < i64::from(o.min_len)))
@@ -1762,15 +1780,18 @@ pub(super) fn lower(
     if !p.body(ctx, body) || p.indices.is_empty() {
         return Ok(false);
     }
-    // A loop counting down, or without an init, starts at the value the
-    // counter holds.
+    // A loop counting down, without an init, or resumed mid-loop, starts at
+    // the value the counter holds. (An assign-init loop that writes anything
+    // is not split: `nopoll_clone::admit`.)
     let from_counter = Expr::LocalGet(counter);
     let headless = start_expr.is_none();
     let start_expr = start_expr.filter(|_| !down).unwrap_or(&from_counter);
-    let from_slot = down || headless;
-    if !from_slot && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
+    if !(down || headless) && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
         return Ok(false);
     }
+    let resumed = !assigned && super::loops::resumes_mid_loop(ctx, init);
+    let start_expr = if resumed { &from_counter } else { start_expr };
+    let from_slot = down || headless || resumed;
     let length_receiver = match bound_expr {
         // `i <= a.length` reaches one past the last element: no region.
         _ if inclusive || down => None,
@@ -1938,12 +1959,6 @@ pub(super) fn lower(
     }
     if from_slot {
         let start = boxed_binding(ctx, counter);
-        if headless {
-            // The region counts in integers, which have no -0.
-            let bits = ctx.block().bitcast_double_to_i64(&start);
-            let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
-            branch_guard(ctx, &whole, &slow_l);
-        }
         values.insert(counter, Number::F(start));
     }
     let bound = if let Some(id) = length_receiver {
@@ -1983,12 +1998,13 @@ pub(super) fn lower(
         }
     };
     let start = invariant_value(ctx, start_expr, &values);
-    let start_int = if let Some((a, b)) = static_interval(ctx, &p, start_expr, 0)
-        .filter(|(a, b)| a == b && *a >= 0 && *b <= i32::MAX as i64)
-    {
-        let _ = b;
-        a.to_string()
+    let start_int = if let Some(n) = static_start(ctx, &p, start_expr) {
+        n.to_string()
     } else {
+        // The region counts in integers, which have no -0.
+        let bits = ctx.block().bitcast_double_to_i64(&start);
+        let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
+        branch_guard(ctx, &whole, &slow_l);
         match start_expr {
             Expr::LocalGet(id) => extent_of(ctx, *id, &start, &slow_l),
             _ => integer_extent(ctx, &start, &slow_l),

@@ -42,9 +42,42 @@ function counted(n: number): number {
   return seen;
 }
 
+// The copy leaves at the `%`, with every index in bounds, after `h` has
+// become an integer: the ordinary loop then takes its indexed region.
+const v = new Float64Array([1, 2, 3, 4, 5, 6, 7, 8]);
+
+function region(n: number, k: number): number {
+  let h = 0.5;
+  for (let i = 0; i < n; i++) {
+    const t = v[i];
+    if (i < 3) h = (h + t) | 0;
+    else h = (h + (t + 0.5) % k) | 0;
+  }
+  return h;
+}
+
+function regionFromTwo(n: number, k: number): number {
+  let h = 0.5;
+  for (let i = 2; i < n; i++) {
+    if (v[i] < 4) h = (h ^ v[i]) | 0;
+    else h = (h + (i % k)) | 0;
+  }
+  return h;
+}
+
+// The indexed region counts in integers, which have no -0.
+function negativeZeroStart(n: number): number {
+  let s = 0;
+  for (let i = -0; i < n; i++) s = s + 1 / i + v[i];
+  return s;
+}
+
 const [two, three, seven, six] = [2, 3, 7, 6];
+const [eight, five, one] = [8, 5, 1];
 console.log("flip", flip(two), flip(three));
 console.log("fromFive", fromFive(seven));
 console.log("carried", carried(six));
 console.log("counted", counted(six));
 console.log("literal", flip(2), carried(6));
+console.log("region", region(eight, five), regionFromTwo(eight, five));
+console.log("negativeZeroStart", negativeZeroStart(one));

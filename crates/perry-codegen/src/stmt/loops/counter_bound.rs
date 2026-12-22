@@ -119,16 +119,21 @@ pub(in crate::stmt) fn for_init_literal_counter(
     }
 }
 
+/// Whether the loop of `init` is being lowered as the generic copy of a split
+/// loop (`nopoll_clone`). A cut enters that copy mid-loop, so its counter
+/// starts at the value in its slot, not at what `init` stored.
+pub(in crate::stmt) fn resumes_mid_loop(ctx: &FnCtx<'_>, init: Option<&Stmt>) -> bool {
+    init.is_some_and(|s| ctx.nopoll_resumed_init == Some(std::ptr::from_ref(s) as usize))
+}
+
 /// The int32 a private counter may be seeded with at loop entry:
-/// [`for_init_literal_counter`], except in the generic copy of a split loop
-/// (`nopoll_clone`), which a cut enters mid-loop with the counter in its slot.
+/// [`for_init_literal_counter`], unless the copy [`resumes_mid_loop`].
 pub(in crate::stmt) fn entry_literal_counter(
     ctx: &FnCtx<'_>,
     init: Option<&Stmt>,
     counter_id: u32,
 ) -> Option<i32> {
-    let resumed = init.map(|s| std::ptr::from_ref(s) as usize);
-    if resumed.is_some() && resumed == ctx.nopoll_resumed_init {
+    if resumes_mid_loop(ctx, init) {
         return None;
     }
     for_init_literal_counter(init, counter_id)
