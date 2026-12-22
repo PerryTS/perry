@@ -384,6 +384,7 @@ mod promise_adopts_thenable;
 mod promise_all_positions;
 mod promise_all_result_instance;
 mod proof_receivers;
+mod proto_defined_key;
 mod proto_key_read;
 mod proto_lock_keys;
 mod proto_value;

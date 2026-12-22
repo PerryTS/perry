@@ -103,6 +103,7 @@ impl Model {
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
+                                self.note_proto_key_defined(t, key);
                             }
                         }
                         _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
@@ -223,6 +224,7 @@ impl Model {
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
+                                self.note_proto_key_defined(t, key);
                             }
                         }
                         // Defining NAMED `key` on a realm prototype
