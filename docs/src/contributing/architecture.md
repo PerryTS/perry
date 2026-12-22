@@ -101,6 +101,6 @@ program names `DisplayNames` (as a property, a computed key or a string, includi
 `new Function` body). Dynamic code alone does not select it. A program that selects it grows by about 7 MB of data (3.7 MB of `perry-intl-data` names,
 date fields and parent locales, 3.3 MB of ICU4X language, script, variant and currency names); every other
 program links none of it, and `of` then returns its `fallback`.
-The default `intl-datetime` feature adds the CLDR date-time interval patterns `formatRange` uses, for every calendar, and the Gregorian `dateStyle` patterns (about 450 KB), linked only by programs that install `Intl.DateTimeFormat`.
+The default `intl-datetime` feature adds the CLDR date-time interval patterns `formatRange` uses, for every calendar, the Gregorian `dateStyle` patterns, and the flexible day periods and rules a `dayPeriod` option writes (about 530 KB), linked only by programs that install `Intl.DateTimeFormat`.
 All of them select data from the `perry-intl-data` workspace member. Its README describes the
 Unicode data versions and regeneration commands.
