@@ -854,7 +854,7 @@ pub(super) unsafe fn jwk_uint_field(obj_bits: u64, name: &[u8]) -> Option<RsaBig
     b64u_decode_uint(&object_field_string(obj_bits, name)?)
 }
 
-pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
+pub(crate) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8], value: &str) {
     #[cfg(test)]
     let passed = obj as usize;
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -875,7 +875,7 @@ pub(super) unsafe fn set_object_string_field(obj: *mut ObjectHeader, name: &[u8]
     });
 }
 
-pub(super) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
+pub(crate) unsafe fn set_object_value_field(obj: *mut ObjectHeader, name: &[u8], value: f64) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let value = scope.root_nanbox_f64(value);
@@ -894,7 +894,7 @@ pub(super) fn nanbox_pointer(ptr: *mut ObjectHeader) -> f64 {
 /// A new object with `fields` as its string members, in order. Every member
 /// allocates and an allocation can move the object, so it stays rooted until
 /// it is returned (#17157).
-pub(super) unsafe fn string_fields_object(fields: &[(&[u8], &str)]) -> Option<*mut ObjectHeader> {
+pub(crate) unsafe fn string_fields_object(fields: &[(&[u8], &str)]) -> Option<*mut ObjectHeader> {
     let obj = js_object_alloc(0, fields.len() as u32);
     if obj.is_null() {
         return None;
@@ -1386,15 +1386,17 @@ pub(super) fn rsa_public_unpad_pkcs1_type1(
     Some(em[idx + 1..].to_vec())
 }
 
-pub(super) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {
-    let mut arr = perry_runtime::js_array_alloc(items.len() as u32);
+pub(crate) unsafe fn string_array(items: &[&str]) -> *mut perry_runtime::array::ArrayHeader {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(perry_runtime::js_array_alloc(items.len() as u32));
     for item in items {
         let s = js_string_from_bytes(item.as_ptr(), item.len() as u32);
-        arr = perry_runtime::js_array_push(arr, JSValue::string_ptr(s));
+        let grown = perry_runtime::js_array_push(arr.get_raw_mut_ptr(), JSValue::string_ptr(s));
+        arr.set_raw_mut_ptr(grown);
     }
-    arr
+    arr.get_raw_mut_ptr()
 }
 
 #[cfg(test)]
 #[path = "jwk_rooting_tests.rs"]
-mod jwk_rooting_tests;
+pub(crate) mod jwk_rooting_tests;

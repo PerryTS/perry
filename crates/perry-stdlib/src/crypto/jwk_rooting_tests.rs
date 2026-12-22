@@ -40,7 +40,7 @@ pub(super) fn after_member_write(passed: usize, current: impl Fn() -> usize) {
 /// write's collection, and the builder must return the final one: a builder
 /// that keeps a raw pointer hands every later write, and its caller, the
 /// pre-move address. Then every member is read back.
-fn members_survive_moving_collections(
+pub(crate) fn members_survive_moving_collections(
     build: impl FnOnce() -> Option<*mut ObjectHeader> + Send + 'static,
     expected: Vec<(&'static [u8], String)>,
 ) {
@@ -168,4 +168,19 @@ fn p256_private_jwk_members_survive_a_moving_collection() {
         move || unsafe { ec_p256_private_jwk_object(&key) },
         expected,
     );
+}
+
+#[test]
+fn cipher_info_string_members_survive_a_moving_collection() {
+    let expected = vec![
+        (&b"name"[..], "aes-128-cbc".to_string()),
+        (b"mode", "cbc".into()),
+    ];
+    let build = || unsafe {
+        let name = js_string_from_bytes(b"aes-128-cbc".as_ptr(), 11);
+        let undefined = f64::from_bits(JSValue::undefined().bits());
+        let info = crate::crypto::js_crypto_get_cipher_info(nanbox_str(name), undefined);
+        Some(perry_runtime::value::js_nanbox_get_pointer(info) as *mut ObjectHeader)
+    };
+    members_survive_moving_collections(build, expected);
 }
