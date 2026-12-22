@@ -283,11 +283,14 @@ pub(crate) fn js_bun_jsonl_impl() -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bun_deep_equals(left: f64, right: f64, strict: f64) -> f64 {
-    if !is_undefined_or_null(strict) && crate::value::js_is_truthy(strict) != 0 {
-        crate::builtins::js_util_is_deep_strict_equal(left, right)
+    use crate::builtins::DeepEqualMode;
+    let mode = if crate::value::js_is_truthy(strict) != 0 {
+        DeepEqualMode::Strict
     } else {
-        crate::builtins::js_util_is_deep_strict_equal_skip_prototype(left, right)
-    }
+        DeepEqualMode::SkipPrototype
+    };
+    let equal = crate::builtins::deep_equal(left, right, mode);
+    f64::from_bits(crate::value::JSValue::bool(equal).bits())
 }
 
 fn strip_ansi_text(input: &str) -> String {

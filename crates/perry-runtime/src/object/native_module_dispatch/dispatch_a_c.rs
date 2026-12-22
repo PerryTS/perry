@@ -52,12 +52,6 @@ pub(crate) unsafe fn nm_dispatch_assert(ctx: &NmCtx, module_name: &str, method_n
         ("assert", "notStrictEqual")
         | ("assert/strict", "notStrictEqual")
         | ("assert/strict", "notEqual") => js_assert_not_strict_equal(arg(0), arg(1), arg(2)),
-        ("assert", "deepEqual") if assert_skip_prototype => {
-            js_assert_deep_equal_skip_prototype(arg(0), arg(1), arg(2))
-        }
-        ("assert", "notDeepEqual") if assert_skip_prototype => {
-            js_assert_not_deep_equal_skip_prototype(arg(0), arg(1), arg(2))
-        }
         ("assert", "deepStrictEqual")
         | ("assert/strict", "deepStrictEqual")
         | ("assert/strict", "deepEqual")

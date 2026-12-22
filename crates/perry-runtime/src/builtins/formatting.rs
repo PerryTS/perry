@@ -14,7 +14,6 @@ use super::*;
 
 mod array_buffer;
 mod boxed_primitives;
-mod collection_equality;
 mod errors;
 #[cfg(test)]
 pub(crate) use boxed_primitives::test_boxed_primitive_allocation_count;
@@ -35,10 +34,7 @@ pub(crate) use array_layout::format_view;
 mod circular;
 pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
-mod identity_equality;
-mod prototype_equality;
 mod strip_vt;
-mod typed_array_equality;
 mod url_search_params;
 pub(crate) use url_search_params::custom_inspect_params;
 mod util_format;
@@ -648,8 +644,6 @@ thread_local! {
     static INSPECT_GETTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INSPECT_SORTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INSPECT_COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-    static DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
 }
 
 fn inspect_getters_enabled() -> bool {
@@ -662,25 +656,6 @@ fn inspect_sorted_enabled() -> bool {
 
 fn inspect_compact_enabled() -> bool {
     INSPECT_COMPACT.with(|c| c.get())
-}
-
-fn deep_equal_skip_prototype_format_enabled() -> bool {
-    DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT.with(|c| c.get())
-}
-
-struct DeepEqualSkipPrototypeFormatGuard(bool);
-
-impl DeepEqualSkipPrototypeFormatGuard {
-    fn new(enabled: bool) -> Self {
-        let prev = DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT.with(|c| c.replace(enabled));
-        Self(prev)
-    }
-}
-
-impl Drop for DeepEqualSkipPrototypeFormatGuard {
-    fn drop(&mut self) {
-        DEEP_EQUAL_SKIP_PROTOTYPE_FORMAT.with(|c| c.set(self.0));
-    }
 }
 
 pub(crate) struct InspectGettersGuard(bool);
@@ -1535,11 +1510,7 @@ unsafe fn format_object_as_json(
         None
     };
     let has_class_name = class_name.is_some();
-    let class_name_ref = if deep_equal_skip_prototype_format_enabled() {
-        None
-    } else {
-        class_name.as_deref()
-    };
+    let class_name_ref = class_name.as_deref();
     // Node prefixes a null-prototype object with `[Object: null prototype]`
     // (e.g. `Object.create(null)`), since it has no constructor to name.
     // The object's shape (or recorded prototype) says whether it has one.
@@ -2189,9 +2160,6 @@ mod inspect_property_key_tests;
 
 #[cfg(test)]
 mod internal_key_hiding_tests;
-
-mod deep_equal;
-pub use deep_equal::*;
 
 /// Print an array in the format [element1, element2, ...]
 #[unsafe(no_mangle)]
