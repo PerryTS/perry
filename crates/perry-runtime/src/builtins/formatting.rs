@@ -1780,11 +1780,24 @@ unsafe fn array_extra_entries(
     depth: usize,
 ) -> Vec<value_repr::ArrayEntry> {
     let show_hidden = inspect_show_hidden();
-    let addr = arr as usize;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(arr as *mut crate::array::ArrayHeader);
+    let arr_ptr = || arr.with_mut_ptr(|a: *mut crate::array::ArrayHeader| a as usize);
+    let entry = |is_enumerable: bool, key: &str, value: &str| {
+        value_repr::ArrayEntry::new(
+            if is_enumerable {
+                format!("{key}: {value}")
+            } else {
+                format!("[{key}]: {value}")
+            },
+            false,
+        )
+    };
     let mut out = Vec::new();
-    let all = crate::array::named_props::array_named_property_names(arr, false);
+    let all = crate::array::named_props::array_named_property_names(arr_ptr() as *const _, false);
     if !all.is_empty() {
-        let enumerable = crate::array::named_props::array_named_property_names(arr, true);
+        let enumerable =
+            crate::array::named_props::array_named_property_names(arr_ptr() as *const _, true);
         for key in all {
             if key == "length" || crate::object::canonical_array_index(&key).is_some() {
                 continue;
@@ -1793,39 +1806,39 @@ unsafe fn array_extra_entries(
             if !is_enumerable && !show_hidden {
                 continue;
             }
-            let value_str = if let Some(acc) = crate::object::get_accessor_descriptor(addr, &key) {
-                format_accessor_property(acc, depth)
-            } else {
-                match crate::array::named_props::array_named_property_get_by_name(arr, &key) {
-                    Some(v) => format_jsvalue_for_json(v, depth + 1),
-                    None => continue,
-                }
-            };
-            let display_key = format_inspect_property_key(&key);
-            out.push(value_repr::ArrayEntry::new(
-                if is_enumerable {
-                    format!("{display_key}: {value_str}")
+            let value_str =
+                if let Some(acc) = crate::object::get_accessor_descriptor(arr_ptr(), &key) {
+                    format_accessor_property(acc, depth)
                 } else {
-                    format!("[{display_key}]: {value_str}")
-                },
-                false,
+                    match crate::array::named_props::array_named_property_get_by_name(
+                        arr_ptr() as *const _,
+                        &key,
+                    ) {
+                        Some(v) => format_jsvalue_for_json(v, depth + 1),
+                        None => continue,
+                    }
+                };
+            out.push(entry(
+                is_enumerable,
+                &format_inspect_property_key(&key),
+                &value_str,
             ));
         }
     }
-    for (sym_addr, val_bits) in crate::symbol::clone_symbol_entries_for_obj_ptr(addr) {
-        let is_enumerable = crate::symbol::symbol_property_is_enumerable(addr, sym_addr);
+    let symbols: Vec<_> = crate::symbol::clone_symbol_entries_for_obj_ptr(arr_ptr())
+        .into_iter()
+        .map(|(sym_addr, bits)| (sym_addr, scope.root_nanbox_f64(f64::from_bits(bits))))
+        .collect();
+    for (sym_addr, value) in symbols {
+        let is_enumerable = crate::symbol::symbol_property_is_enumerable(arr_ptr(), sym_addr);
         if !is_enumerable && !show_hidden {
             continue;
         }
-        let label = symbol_key_label(sym_addr);
-        let value_str = format_jsvalue_for_json(f64::from_bits(val_bits), depth + 1);
-        out.push(value_repr::ArrayEntry::new(
-            if is_enumerable {
-                format!("{label}: {value_str}")
-            } else {
-                format!("[{label}]: {value_str}")
-            },
-            false,
+        let value_str = format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1);
+        out.push(entry(
+            is_enumerable,
+            &symbol_key_label(sym_addr),
+            &value_str,
         ));
     }
     out
