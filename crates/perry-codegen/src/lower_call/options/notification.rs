@@ -8,7 +8,9 @@
 use anyhow::{bail, Result};
 use perry_hir::Expr;
 
-use super::extract_options_fields;
+use super::{
+    branch_values, config_or, config_reads_of, extract_literal_options, with_config_reads,
+};
 use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I64, VOID};
@@ -34,11 +36,20 @@ pub(in crate::lower_call) fn lower_notification_schedule(
             args.len()
         );
     }
-    let Some(props) = extract_options_fields(ctx, &args[0]) else {
-        bail!(
-            "notificationSchedule(...) requires an inline object literal: \
-             {{ id: ..., title: ..., body: ..., trigger: {{ ... }} }}"
-        );
+    // The options are read when the call compiles only if they are a literal
+    // whose `trigger` is a literal with a string literal `type`; any other
+    // value is read at run time.
+    let literal = extract_literal_options(ctx, &args[0]).filter(|props| {
+        props.iter().any(|(k, v)| {
+            k == "trigger"
+                && extract_literal_options(ctx, v).is_some_and(|t| {
+                    t.iter()
+                        .any(|(k, v)| k == "type" && matches!(v, Expr::String(_)))
+                })
+        })
+    });
+    let Some(props) = literal else {
+        return lower_notification_schedule_runtime(ctx, &args[0]);
     };
 
     // #11789 sweep: `id`, `title` and `body` are unboxed to RAW string
@@ -64,7 +75,7 @@ pub(in crate::lower_call) fn lower_notification_schedule(
                 body_root = Some(note_group.lower(ctx, val, true)?);
             }
             "trigger" => {
-                let Some(tprops) = extract_options_fields(ctx, val) else {
+                let Some(tprops) = extract_literal_options(ctx, val) else {
                     bail!(
                         "notificationSchedule: `trigger` must be an inline object literal \
                          like `{{ type: \"interval\", seconds: 60 }}`"
@@ -236,5 +247,92 @@ pub(in crate::lower_call) fn lower_notification_schedule(
     }
 
     note_group.release(ctx);
+    Ok(double_literal(0.0))
+}
+
+/// `notificationSchedule(options)` with options read at run time ([[Get]]):
+/// `id`, `title`, `body`, `trigger`, then `trigger.type`, then the keys of
+/// that trigger type (absent numbers 0, absent `repeats` false). A trigger
+/// type that is none of the three schedules nothing.
+fn lower_notification_schedule_runtime(ctx: &mut FnCtx<'_>, options: &Expr) -> Result<String> {
+    const TRIGGERS: &[(&str, &str, &[&str])] = &[
+        (
+            "interval",
+            "perry_system_notification_schedule_interval",
+            &["seconds", "repeats"],
+        ),
+        (
+            "calendar",
+            "perry_system_notification_schedule_calendar",
+            &["date"],
+        ),
+        (
+            "location",
+            "perry_system_notification_schedule_location",
+            &["latitude", "longitude", "radius"],
+        ),
+    ];
+    fn schedule(
+        ctx: &mut FnCtx<'_>,
+        note: &[Expr],
+        trigger: &Expr,
+        kind: &Expr,
+        rest: &[(&str, &str, &[&str])],
+    ) -> Result<()> {
+        let Some(((name, symbol, keys), rest)) = rest.split_first() else {
+            return Ok(());
+        };
+        let test = Expr::Compare {
+            op: perry_hir::CompareOp::Eq,
+            left: Box::new(kind.clone()),
+            right: Box::new(Expr::String(name.to_string())),
+            byte_offset: 0,
+        };
+        let is = crate::lower_conditional::lower_expr_with_truthy(ctx, &test)?.1;
+        branch_values(
+            ctx,
+            &is,
+            &[],
+            |ctx| {
+                config_reads_of(ctx, trigger, keys, |ctx, v| {
+                    let mut nums = Vec::with_capacity(v.len());
+                    for (key, value) in keys.iter().zip(v) {
+                        let default = match *key {
+                            "repeats" => double_literal(f64::from_bits(crate::nanbox::TAG_FALSE)),
+                            _ => "0.0".to_string(),
+                        };
+                        nums.push(config_or(ctx, value, &default)?);
+                    }
+                    let mut call_args: Vec<(crate::types::LlvmType, String)> = Vec::new();
+                    for n in note {
+                        let v = lower_expr(ctx, n)?;
+                        call_args.push((I64, unbox_to_i64(ctx.block(), &v)));
+                    }
+                    call_args.extend(nums.into_iter().map(|n| (DOUBLE, n)));
+                    ctx.pending_declares.push((
+                        symbol.to_string(),
+                        VOID,
+                        call_args.iter().map(|(t, _)| *t).collect(),
+                    ));
+                    let refs: Vec<(crate::types::LlvmType, &str)> =
+                        call_args.iter().map(|(t, v)| (*t, v.as_str())).collect();
+                    ctx.block().call_void(symbol, &refs);
+                    Ok(Vec::new())
+                })
+            },
+            |ctx| schedule(ctx, note, trigger, kind, rest).map(|()| Vec::new()),
+        )?;
+        Ok(())
+    }
+    with_config_reads(
+        ctx,
+        options,
+        &["id", "title", "body", "trigger"],
+        |ctx, r| {
+            config_reads_of(ctx, &r[3], &["type"], |ctx, t| {
+                schedule(ctx, &r[..3], &r[3], &t[0], TRIGGERS)
+            })
+        },
+    )?;
     Ok(double_literal(0.0))
 }

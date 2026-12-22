@@ -125,7 +125,9 @@ fn every_hand_lowered_perry_call_is_a_manifest_member() {
         }
         let text = std::fs::read_to_string(&path).unwrap();
         for line in text.lines() {
-            let Some(at) = line.find("module == \"perry/") else { continue };
+            let Some(at) = line.find("module == \"perry/") else {
+                continue;
+            };
             let rest = &line[at + "module == \"".len()..];
             let module = &rest[..rest.find('"').unwrap()];
             let mut tail = rest;
@@ -142,7 +144,10 @@ fn every_hand_lowered_perry_call_is_a_manifest_member() {
             }
         }
     }
-    assert!(seen > 10, "scan found only {seen} hand-lowered calls; did the branch files move?");
+    assert!(
+        seen > 10,
+        "scan found only {seen} hand-lowered calls; did the branch files move?"
+    );
     assert!(
         missing.is_empty(),
         "hand-lowered by codegen but missing from the API manifest: {missing:?}"

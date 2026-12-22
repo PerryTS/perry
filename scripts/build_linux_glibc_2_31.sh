@@ -35,10 +35,10 @@ if [ "$glibc_version" != "2.31" ]; then
   exit 1
 fi
 
-: "${LLVM_SYS_221_PREFIX:=/usr/lib/llvm-22}"
-export LLVM_SYS_221_PREFIX
-"$LLVM_SYS_221_PREFIX/bin/llvm-config" --version | grep -q '^22\.' || {
-  echo "old-sysroot image does not provide LLVM 22 under $LLVM_SYS_221_PREFIX" >&2
+: "${LLVM_SYS_231_PREFIX:=/usr/lib/llvm-23}"
+export LLVM_SYS_231_PREFIX
+"$LLVM_SYS_231_PREFIX/bin/llvm-config" --version | grep -q '^23\.' || {
+  echo "old-sysroot image does not provide LLVM 23 under $LLVM_SYS_231_PREFIX" >&2
   exit 1
 }
 
@@ -70,8 +70,8 @@ if [[ "${PERRY_RELEASE_WASI:-0}" == 1 ]]; then
   # Without these archives perry still builds, and `--target web` would then
   # need a wasm-ld on the user's machine.
   for lld in liblldWasm.a liblldCommon.a; do
-    test -s "$LLVM_SYS_221_PREFIX/lib/$lld" || {
-      echo "static lld is missing: $LLVM_SYS_221_PREFIX/lib/$lld" >&2
+    test -s "$LLVM_SYS_231_PREFIX/lib/$lld" || {
+      echo "static lld is missing: $LLVM_SYS_231_PREFIX/lib/$lld" >&2
       exit 1
     }
   done
@@ -140,7 +140,7 @@ if [ -z "$max_glibc" ] || [ "$(printf '%s\n' "$max_glibc" "2.31" | sort -V | tai
   exit 1
 fi
 
-# Exercise both the compiler (which statically links LLVM 22) and the shipped
+# Exercise both the compiler (which statically links LLVM 23) and the shipped
 # runtime/stdlib archives before the noble-built GTK4 archive is added.
 smoke_dir=$(mktemp -d)
 trap 'rm -rf "$smoke_dir"' EXIT

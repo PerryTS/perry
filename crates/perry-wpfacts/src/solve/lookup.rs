@@ -187,7 +187,15 @@ impl Model {
             if self.iterates_internal(t) {
                 let all = self.all_fields(t);
                 self.edge(all, dst);
-                self.add_prim(dst, prim::UNDEF);
+                // A builtin iterator yields its `#elems`, the values its
+                // `next` gives on a step that is not done
+                // (`builtins::iterator_method`); the done step's `undefined`
+                // is no iterated value (ECMA-262 7.4.8 IteratorStepValue).
+                // A for-of record's payload holds the iterator GetIterator
+                // returned (R-ITER-SELF): its loop value never takes it.
+                if !self.sync_builtin_iterator(t) {
+                    self.add_prim(dst, prim::UNDEF);
+                }
                 return;
             }
             let ek = self.elem_key();
@@ -300,6 +308,9 @@ impl Model {
             self.len_u32_into(dst);
             let g = self.ta_len_gate(t);
             self.edge(g, dst);
+            if let Key::Named(a) = key {
+                builtins::typed_length_written(self, t, a, dst);
+            }
             return;
         }
         // An absent key reads `undefined`: only a definite birth key of a
@@ -310,6 +321,20 @@ impl Model {
         // closedness (`closed_param`): it settles nothing and never turns
         // off, while an argument marker's depends on members that may still
         // join after this load (CHB5).
+        // Rule R-NS-GET (ECMA-262 10.4.6.8): a module namespace's [[Get]] of
+        // a name that resolves to one binding (`derive::ns_binding`) is that
+        // binding's value: no `undefined` (the name is bound; a binding read
+        // before its module runs carries its own `undefined`, R-NS-VAR-EARLY
+        // in `link_exports`), no prototype (null, 10.4.6.1), no accessor.
+        // Every other namespace load (a computed key, an absent, ambiguous
+        // or unknown name) takes the path below.
+        if let Key::Named(a) = key
+            && let Some(b) = crate::derive::ns_binding(self, t, a)
+        {
+            let f = self.field_r(b, a);
+            self.edge(f, dst);
+            return;
+        }
         self.note_chain_miss(t, key);
         let closed = self.closed_param(t);
         let present = closed
@@ -570,11 +595,15 @@ impl Model {
                 self.add_tok(dst, p);
                 return;
             }
-            // A program function born with another intrinsic prototype
-            // (`%AsyncGeneratorFunction.prototype%`) has one the model does
-            // not describe: not `Function.prototype`, whose reads differ.
+            // Rule FN-KIND-PROTO: a program function's [[Prototype]] is the
+            // intrinsic one of its kind (`builtins::fn_kind_proto`). A
+            // function no lowered body gives a kind has an unknown one.
             if !builtins::born_with_function_proto(self, f) {
-                self.add_tok(dst, TOP);
+                let p = match builtins::fn_kind_proto(self, f) {
+                    Some(name) => builtins::realm_proto_tok(self, name),
+                    None => TOP,
+                };
+                self.add_tok(dst, p);
                 return;
             }
         }
@@ -945,6 +974,16 @@ impl Model {
     /// A builtin object whose iteration is not Array iteration: every
     /// builtin object template but the arrays the runtime makes
     /// (`builtins::iterates_indices`).
+    /// A builtin sync iterator (`members::Family::Iterator`, but not the
+    /// async-from-sync wrapper, whose `next` settles a promise).
+    fn sync_builtin_iterator(&self, t: Tok) -> bool {
+        use builtins::members::{bobj_family, Family, ASYNC_FROM_SYNC_ITERATOR};
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind,
+                TmplKind::BObj { what, .. }
+                    if what != ASYNC_FROM_SYNC_ITERATOR && bobj_family(what) == Family::Iterator))
+    }
+
     fn iterates_internal(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,

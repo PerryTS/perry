@@ -620,7 +620,7 @@ pub(crate) fn lower_index_set_fast(
     let grown = if super::array_push::grow_for_push_enabled()
         && !super::typed_feedback_emission_enabled()
     {
-        let grow_idx = ctx.new_block("idxset.grow");
+        let grow_idx = ctx.new_cold_block("idxset.grow");
         let call_idx = ctx.new_block("idxset.grow.call");
         let grown_idx = ctx.new_block("idxset.grown");
         let grow_label = ctx.block_label(grow_idx);

@@ -604,13 +604,18 @@ mod tests {
             let mut index = FactsIndex::new();
             // Four keys share home slot 1 of 16, one more lives at 2.
             for k in [0x11u64, 0x21, 0x31, 0x41, 0x2] {
-                index.entry_or_default(k).push_front_fresh(LayoutWord(k as u32));
+                index
+                    .entry_or_default(k)
+                    .push_front_fresh(LayoutWord(k as u32));
             }
             index
         };
         let mut index = build();
         assert!(index.remove_id(0x11, LayoutWord(0x11)));
-        assert!(!index.remove_id(0x11, LayoutWord(0x11)), "the bucket is gone");
+        assert!(
+            !index.remove_id(0x11, LayoutWord(0x11)),
+            "the bucket is gone"
+        );
         assert_eq!(index.len(), 4, "len counts occupied rows only");
         for k in [0x21u64, 0x31, 0x41, 0x2] {
             assert_eq!(words(index.get(&k)), vec![k as u32], "chain key {k:#x}");

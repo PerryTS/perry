@@ -771,6 +771,7 @@ fn number_facts_from_reads(
         &empty_ids,
         &empty_ids,
         &empty_fields,
+        &ctx.reassigned_locals,
         Some(&assumptions),
     );
     let mut locals: Vec<u32> = numeric

@@ -14,9 +14,7 @@ pub fn blob_bytes_clone(blob_id: usize) -> Option<Vec<u8>> {
         .map(|b| b.body.clone())
 }
 
-/// `blob.stream()` — returns a single-chunk ReadableStream handle (f64,
-/// numeric registry id) over the blob's byte payload. Closes the stream
-/// after the one chunk is delivered.
+/// Each call creates an independent byte stream over the immutable contents.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_blob_stream(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);

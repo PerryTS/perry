@@ -29,9 +29,11 @@ use crate::ShapeObjectKind;
 /// function dictionary's `PROTO_ID_PER_OBJECT`).
 pub const PROTO_ID_UNIQUE: u64 = 3 << 62;
 /// `weakref::CLASS_ID_WEAKMAP` / `CLASS_ID_WEAKSET`: the brands of the two
-/// native birth layouts.
-pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0027;
-pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0028;
+/// native birth layouts. An instance header carries them, so they must differ
+/// from every id `x instanceof Name` compiles to (`Promise` is `0xFFFF_0027`,
+/// `Response` `0xFFFF_0028`).
+pub const CLASS_ID_WEAKMAP: u32 = 0xFFFF_0066;
+pub const CLASS_ID_WEAKSET: u32 = 0xFFFF_0067;
 /// Shape summary bits (`key_attrs::SUMMARY_*`).
 pub const SUMMARY_ACCESSOR: u8 = 0x01;
 pub const SUMMARY_NON_WRITABLE: u8 = 0x02;

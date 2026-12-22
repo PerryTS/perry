@@ -1293,14 +1293,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // evaluated, born with room for `s`'s own keys.
             let empty_literal = match &**target {
                 Expr::Object(props) => props.is_empty(),
+                // A literal class born on its family layout (object model
+                // case 2c) keeps that birth: the fresh object is a plain
+                // class-0 object, not the family the facts' layout (its late
+                // keys, R-LATE-SLOTS) describes.
                 Expr::New {
                     class_name, args, ..
                 } => {
                     args.is_empty()
-                        && ctx
-                            .classes
-                            .get(class_name)
-                            .is_some_and(|c| c.is_literal_shape() && c.fields.is_empty())
+                        && ctx.classes.get(class_name).is_some_and(|c| {
+                            c.is_literal_shape()
+                                && c.fields.is_empty()
+                                && !ctx.class_ids.get(class_name).is_some_and(|&cid| {
+                                    crate::lower_call::new_alloc::class_born_on_family(ctx, c, cid)
+                                })
+                        })
                 }
                 _ => false,
             };

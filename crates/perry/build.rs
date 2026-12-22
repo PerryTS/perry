@@ -35,6 +35,15 @@ fn main() {
         std::env::var("TARGET").expect("cargo sets TARGET for build scripts")
     );
 
+    // Homebrew's LLVM 23 names /opt/homebrew/lib/libz3.dylib in
+    // `llvm-config --system-libs` and llvm-sys passes it to the link, so
+    // `perry` recorded a load command for Homebrew's z3 although no LLVM code
+    // it links calls Z3 (#16548). That binary does not start on a Mac without
+    // Homebrew z3. Drop every dylib nothing references.
+    if std::env::var_os("CARGO_CFG_TARGET_OS").as_deref() == Some(std::ffi::OsStr::new("macos")) {
+        println!("cargo:rustc-link-arg-bin=perry=-Wl,-dead_strip_dylibs");
+    }
+
     if std::env::var_os("CARGO_CFG_TARGET_OS").as_deref() != Some(std::ffi::OsStr::new("windows")) {
         return;
     }

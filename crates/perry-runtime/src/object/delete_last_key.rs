@@ -98,7 +98,9 @@ unsafe fn delete_admitted_last_key(
     record: super::shapes::ShapeRecordRef,
     slot: u32,
 ) -> Option<i32> {
-    if slot + 1 != record.logical_key_count() {
+    // FAM-SLOT: the rollback takes the key out of the layout; an object that
+    // keeps fixed slots takes the hole instead.
+    if slot + 1 != record.logical_key_count() || super::layout_desc::keeps_fixed_slots(record) {
         return None;
     }
     // As `js_object_delete_field`: a delete retires the read plans keyed by
@@ -130,6 +132,7 @@ pub(crate) unsafe fn try_delete_last_added_dynamic(
 /// `obj` is a live `ObjectHeader` whose shape lists `slot + 1` keys, and the
 /// caller has established that the key may be deleted.
 pub(crate) unsafe fn rollback(obj: *mut ObjectHeader, slot: u32) -> bool {
+    super::layout_desc::debug_assert_positional_delete(obj);
     let inline = super::object_inline_capacity(obj) as usize;
     if super::shapes::publish_object_shape_last_key_rollback(obj, slot + 1) == LayoutWord(0) {
         return false;

@@ -521,6 +521,15 @@ pub fn is_secret_key(addr: usize) -> bool {
     buffer_family_type(addr) == Some(GC_TYPE_BUFFER_SECRET_KEY)
 }
 
+/// A KeyObject or CryptoKey kept in a byte cell. Its methods are answered by
+/// name; no prototype chain is modeled for it.
+pub fn is_key_cell(addr: usize) -> bool {
+    matches!(
+        buffer_family_type(addr),
+        Some(GC_TYPE_BUFFER_SECRET_KEY | GC_TYPE_BUFFER_CRYPTO_KEY)
+    )
+}
+
 pub fn set_crypto_key_meta(addr: usize, algo: u8, hash: u8, kind: u8) {
     set_crypto_key_meta_with_flags(
         addr,

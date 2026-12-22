@@ -345,6 +345,9 @@ pub(super) unsafe fn advance_body(id: usize) {
         .as_deref()
         .is_some_and(|s| s.body_consumer.is_some())
     {
+        // Whole-body consumption signals demand just like a reader. A
+        // transform with a zero high-water mark cannot write until then.
+        super::transform::transform_release_writes(held.id());
         maybe_pull_force(held.id());
     }
 }

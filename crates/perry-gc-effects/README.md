@@ -2,14 +2,14 @@
 
 Derives the GC and unwind effects of every exported runtime symbol from the
 machine code of the runtime archives. Reads ELF, Mach-O and COFF archives
-with object and disassembles x86-64/AArch64 with Perry's LLVM 22 C API. Rules
+with object and disassembles x86-64/AArch64 with Perry's LLVM 23 C API. Rules
 are compiled from scripts/gc_call_effects/seeds.txt using include_str!. There
 is no effect cache or alternate classification path. Section decoding and
 independent rule matching use at most eight workers; graph resolution and
 output order follow archive order.
 
-Build with the same LLVM 22 development installation as perry-codegen
-(LLVM_SYS_221_PREFIX when necessary). Windows uses LLVM-C.lib/LLVM-C.dll,
+Build with the same LLVM 23 development installation as perry-codegen
+(LLVM_SYS_231_PREFIX when necessary). Windows uses LLVM-C.lib/LLVM-C.dll,
 matching perry-codegen; other hosts use llvm-sys's normal static linkage.
 
     cargo test -p perry-gc-effects

@@ -176,8 +176,8 @@ pub extern "C" fn js_class_heritage_unborn_global(
     // `identify_global_builtin_constructor` names, without the value.
     let parent_cid = super::super::instanceof::global_builtin_constructor_class_id(name);
     // %N% and %N.prototype% resolve from this edge by name: a family without
-    // an id (`URLSearchParams`) has no edge to resolve from, and `Response`
-    // shares its id with `WeakSet`.
+    // an id (`URLSearchParams`) has no edge to resolve from, nor does an id
+    // that names another family.
     if parent_cid == 0
         || parent_cid == class_id
         || reserved_global_builtin_parent_name(parent_cid) != Some(name)
@@ -187,6 +187,7 @@ pub extern "C" fn js_class_heritage_unborn_global(
     register_class(class_id, parent_cid);
     match name {
         "Request" => super::super::register_fetch_parent_kind(class_id, 1),
+        "Response" => super::super::register_fetch_parent_kind(class_id, 2),
         _ => super::super::data_view_registry::register_builtin_view_parent(class_id, name),
     }
     1
@@ -1358,22 +1359,25 @@ pub(crate) unsafe fn call_registered_static_method(
     has_rest: bool,
 ) -> f64 {
     if has_rest {
+        // The rest array's allocation can collect: the arguments are rooted
+        // first, and the rest and fixed values are read from their roots
+        // after it.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let args = scope.root_args_raw(args_ptr, args_len);
         let fixed = (param_count as usize).saturating_sub(1);
+        // A collection in the rest array allocation happens before the array
+        // exists: the named point stands for it.
+        crate::gc::collection_point("static_method.rest.alloc");
         let arr = crate::array::js_array_alloc(args_len.saturating_sub(fixed) as u32);
-        let mut i = fixed;
-        while i < args_len {
-            crate::array::js_array_push_f64(arr, *args_ptr.add(i));
-            i += 1;
+        // The array is allocated at its full capacity, so no push grows (and
+        // moves) it: `arr` stays valid and the push results are not needed.
+        for i in fixed..args.len() {
+            crate::array::js_array_push_f64(arr, args.at(i));
         }
         let rest_box = crate::value::js_nanbox_pointer(arr as i64);
-        let mut buf: Vec<f64> = Vec::with_capacity(param_count as usize);
-        for j in 0..fixed {
-            buf.push(if j < args_len {
-                *args_ptr.add(j)
-            } else {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            });
-        }
+        // Build the [param_count]-slot effective-args buffer: positional
+        // fixed args (`undefined` past the call's count), then the rest array.
+        let mut buf: Vec<f64> = (0..fixed).map(|j| args.at(j)).collect();
         buf.push(rest_box);
         call_static_method(func_ptr, buf.as_ptr(), buf.len(), param_count)
     } else {
@@ -1521,35 +1525,13 @@ pub unsafe extern "C" fn js_class_static_method_call(
         // (e.g. subclass `D` for an inherited `D.f()`). If an outer
         // call/apply already armed an explicit thisArg, that wins.
         crate::object::static_this_arm_if_unarmed(receiver);
-        let result = if has_rest {
-            // `static foo(a, b, ...rest)` / `static pipe(...args)` (effect's
-            // `pipe`/`dual`): pass the first `param_count-1` positional args
-            // as-is, then bundle the remaining call args into a JS array for
-            // the rest slot — matching JS `arguments`/rest semantics and the
-            // direct-call (#1787 / #915) static-dispatch path.
-            let fixed = (param_count as usize).saturating_sub(1);
-            let arr = crate::array::js_array_alloc(args_len.saturating_sub(fixed) as u32);
-            let mut i = fixed;
-            while i < args_len {
-                crate::array::js_array_push_f64(arr, *args_ptr.add(i));
-                i += 1;
-            }
-            let rest_box = crate::value::js_nanbox_pointer(arr as i64);
-            // Build the [param_count]-slot effective-args buffer:
-            // positional fixed args, then the bundled rest array.
-            let mut buf: Vec<f64> = Vec::with_capacity(param_count as usize);
-            for j in 0..fixed {
-                buf.push(if j < args_len {
-                    *args_ptr.add(j)
-                } else {
-                    f64::from_bits(crate::value::TAG_UNDEFINED)
-                });
-            }
-            buf.push(rest_box);
-            call_static_method(func_ptr, buf.as_ptr(), buf.len(), param_count)
-        } else {
-            call_static_method(func_ptr, args_ptr, args_len, param_count)
-        };
+        // `static foo(a, b, ...rest)` / `static pipe(...args)` (effect's
+        // `pipe`/`dual`): pass the first `param_count-1` positional args
+        // as-is, then bundle the remaining call args into a JS array for the
+        // rest slot — matching JS `arguments`/rest semantics and the
+        // direct-call (#1787 / #915) static-dispatch path.
+        let result =
+            call_registered_static_method(func_ptr, args_ptr, args_len, param_count, has_rest);
         crate::object::static_this_disarm();
         crate::object::static_private_owner_pop();
         return result;

@@ -54,7 +54,6 @@ pub(crate) fn super_collection_adder(m: &mut Model, ns: BuiltinNs, call: CallId,
             site: c.site,
             region: c.region,
             fwd_of: None,
-            top_recv: false,
         },
     );
     let adder = Key::Named(m.atom(if is_map { "set" } else { "add" }));
@@ -105,7 +104,6 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             site: c.site,
             region: c.region,
             fwd_of: None,
-            top_recv: false,
         });
         m.why_mint(c2, None, u32::MAX);
         return new_builtin_ns(m, ns, c2);
@@ -148,6 +146,17 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                         Cons::Load {
                             key: one,
                             dst: mv,
+                            region: m.thrown,
+                        },
+                    );
+                    // R-MAP-GET-KEY: what the constructor stored is under
+                    // every key (`map_common`).
+                    let mc = m.map_common(c);
+                    m.cons(
+                        vals,
+                        Cons::Load {
+                            key: one,
+                            dst: mc,
                             region: m.thrown,
                         },
                     );
@@ -198,7 +207,6 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                         site: call2,
                         region: pr,
                         fwd_of: None,
-                        top_recv: false,
                     },
                     move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
                 );
@@ -368,6 +376,16 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 true => site_tmpl(m, call, what),
                 false => site_view(m, call, what),
             };
+            if ns == BuiltinNs::DataView {
+                if let TokKind::Obj(tm, _) = m.toks[o as usize] {
+                    crate::dv_watch::born(m, call, tm);
+                }
+            }
+            if let BuiltinNs::TypedArrayKind(name) = ns {
+                if let TokKind::Obj(tm, _) = m.toks[o as usize] {
+                    crate::ta_slice::site_kind(m, tm, name);
+                }
+            }
             // A view's buffer: an ArrayBuffer argument (23.2.5.1.3
             // InitializeTypedArrayFromArrayBuffer, 25.3.2.1 DataView), else
             // one AllocateTypedArray allocates (a DataView needs one).
@@ -406,15 +424,7 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             }
             ret_tok(m, call, o);
         }
-        BuiltinNs::Function => {
-            if !function_ctor_runs_code(m, call, 0, true) {
-                return;
-            }
-            if !dynamic_function(m, call, 0, "E14 new Function(...)") {
-                set_dyn_eval(m, "E14 new Function(...)");
-                unknown_method(m, call, "E14 dynamic code");
-            }
-        }
+        BuiltinNs::Function => function_ctor_call(m, call, true),
         // Not a constructor (TypeError).
         BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_) => {}
         // A constructor whose [[Construct]] throws a TypeError before it reads

@@ -426,9 +426,13 @@ pub(crate) unsafe fn native_call_method_at_site(
         && valid_method_name(method_name_ptr, method_name_len)
     {
         let name = std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len);
-        if let Some(value) =
-            crate::object::builtin_proto::redirect_call(object, name, args_ptr, args_len)
-        {
+        if let Some(value) = crate::object::builtin_proto::redirect_call_text(
+            object,
+            name,
+            args_ptr,
+            args_len,
+            callee_text,
+        ) {
             return value;
         }
     }

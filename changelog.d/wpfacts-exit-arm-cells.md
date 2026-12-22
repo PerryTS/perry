@@ -1,0 +1,1 @@
+Whole-program facts no longer narrow a module binding or a captured local by an early-exit test after the completing arm of the `if` may have written it, directly or through a call, a getter or a `valueOf` it ran. Before, `if (next > 100) { return; } else { next = 3000000000 + n; }` left `next` proven at most 100 for the statements that followed.

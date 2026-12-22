@@ -534,6 +534,34 @@ pub extern "C" fn js_array_numeric_get_f64_unboxed(arr: *mut ArrayHeader, index:
     js_array_get_f64(arr, index)
 }
 
+/// One step of an index walk over an array (%ArrayIteratorPrototype%.next):
+/// the element at `index`, or `None` once `index` reaches the length, which is
+/// read again at this step. `value` is the NaN-boxed array. A live dense array
+/// answers both from the one header read [`js_array_get_f64`] takes anyway;
+/// every other receiver goes through [`js_array_length`] and
+/// [`js_array_get_f64`].
+pub(crate) fn array_step_get(value: f64, index: u32) -> Option<f64> {
+    let bits = value.to_bits();
+    if let Some(header) = crate::value::addr_class::pointer_value_header(bits) {
+        let raw = (bits & crate::value::POINTER_MASK) as *const ArrayHeader;
+        if crate::gc_type_is_array!(header.obj_type)
+            && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+            && unsafe { (*raw).length <= (*raw).capacity }
+        {
+            if index >= unsafe { (*raw).length } {
+                return None;
+            }
+            // SAFETY: a live, unforwarded dense array; nothing intervened.
+            return Some(unsafe { array_get_resolved(raw, index) });
+        }
+    }
+    let arr = crate::value::js_nanbox_get_pointer(value) as *const ArrayHeader;
+    if index >= js_array_length(arr) {
+        return None;
+    }
+    Some(js_array_get_f64(arr, index))
+}
+
 /// Get an element from an array by index (returns f64)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
@@ -1220,6 +1248,9 @@ pub(crate) unsafe fn try_strict_dense_number_store(
     {
         return None;
     }
+    // An UNKNOWN (tag-scanned) layout may hold a pointer in this slot: log the
+    // word the store drops (SATB) while a cycle marks; one byte load otherwise.
+    crate::gc::satb_pre_store(slot as *const u64);
     // GC_STORE_AUDIT(POINTER_FREE): a number never holds a heap pointer, and
     // the receiver's layout was proved pointer-free or tag-scanned above.
     ptr::write(slot, store_bits);
@@ -1736,10 +1767,15 @@ unsafe fn js_array_set_f64_extend_resolved(
         }
 
         // Need to extend the array
+        // The gap is measured from the dense store, not from `length`: a
+        // sparse element or a bare `length` store leaves `length` far past
+        // `capacity`, and growing across that span would cover sparse
+        // elements and can exceed `ARRAY_MAX_CAPACITY`.
         let new_length = index + 1;
         if new_length > (*arr).capacity
             && new_length > MAX_DENSE_ARRAY_GROW_LENGTH
-            && index - length > DENSE_ARRAY_GAP_LIMIT
+            && (index - (*arr).capacity > DENSE_ARRAY_GAP_LIMIT
+                || array_has_sparse_index_properties_resolved(arr))
         {
             let value = value_handle.get_nanbox_f64();
             return array_sparse_index_property_set(arr, index, value);

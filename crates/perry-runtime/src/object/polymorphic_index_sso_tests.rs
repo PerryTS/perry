@@ -128,3 +128,20 @@ fn an_out_of_range_index_on_an_sso_receiver_reads_undefined() {
         );
     }
 }
+
+/// A Number receiver arrives with its own bits too, and a positive double's
+/// top bits lie below the NaN-box band, where a raw heap address has none.
+/// Its low 48 bits are no object: `(42.5)[1]` is `undefined`, not a read of
+/// the header at `0x4000_0000_0000 - 8`.
+#[test]
+fn a_number_receiver_reads_undefined() {
+    let _serialized = crate::array::test_serialize();
+    for n in [42.5, 1.0, 1e300, f64::INFINITY, 2.0f64.powi(-1000)] {
+        let got = crate::object::js_object_get_index_polymorphic(n.to_bits() as i64, 1.0);
+        assert_eq!(
+            got.to_bits(),
+            crate::value::TAG_UNDEFINED,
+            "({n})[1] is `undefined`"
+        );
+    }
+}

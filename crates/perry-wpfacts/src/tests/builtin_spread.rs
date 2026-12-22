@@ -177,7 +177,7 @@ console.log(o.b.len());
 #[test]
 fn a_computed_key_write_into_json_data_is_copied() {
     let source = format!(
-        "((x: any) => {{ x[String(Math.random())] = (globalThis as any).g; return x; }})({})",
+        "((x: any) => {{ x[String((globalThis as any).k)] = (globalThis as any).g; return x; }})({})",
         json()
     );
     assert!(!verdicts_unseen(&source, "{ a: obj, ...src }").1);

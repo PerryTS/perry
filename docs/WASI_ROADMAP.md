@@ -92,7 +92,7 @@ repaired the Windows object-buffer defect; its fresh Windows CI run passes.
 PR #12955 promotes the qualified Linux command profile into the required
 execution gate. Matching compiler/runtime packaging is implemented, and the
 final staged archives passed all 36 checks on Linux x86_64 GNU, macOS ARM64
-and Windows x64. See the [packaging receipt](validation/wasi-release-artifacts-20261021.json).
+and Windows x64. See the [packaging receipt](audits/wasi-component-validation-2026-10-21/wasi-release-artifacts-20261021.json).
 That qualification used build-only mode; publication remains a separate
 maintainer release action.
 

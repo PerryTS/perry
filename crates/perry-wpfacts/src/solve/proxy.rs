@@ -28,7 +28,10 @@
 //! runtime helper) runs every trap with unknown operands and escapes the
 //! target (`proxy_escape`); a rule with no Proxy model (each named in
 //! `proxy_apply`) is that escape with the rule in its reason, its result
-//! unknown. Nothing holds the target as E9.
+//! unknown. Nothing holds the target as E9. PXPROTO2: GetIterator( p )
+//! reads `@@iterator` with p.[[Get]] and calls it with `this` = p.
+//! PX-ITER-SELF: the Proxy is never its own iterator (`Cons::IterSelf` adds
+//! nothing for it; ECMA-262 7.4.2 reads `next` off the method's result).
 
 use super::*;
 
@@ -279,61 +282,107 @@ impl Model {
         self.sink_node(t, reason);
     }
 
-    /// Rule PXPUSH: `Array.prototype.push` with `this` = Proxy `p`
-    /// (ECMA-262 23.1.3.23). O = ToObject( this ) is `p` (7.1.18), and the
-    /// method runs only internal methods of O, each its PX arm with
-    /// Receiver `p`: LengthOfArrayLike( O ) is p.[[Get]]( "length", p )
-    /// (10.5.8: the get trap and the forward) and ToLength of what it
-    /// returns (its ToPrimitive); each item is Set( O, ToString( len + i ),
-    /// item, true ), p.[[Set]] under a Number key (10.5.9); then Set( O,
-    /// "length", n, true ). What a trap throws, and the TypeError of a
-    /// false `set` result, completes the call (its region). The result is
-    /// the new length, a Number. `p` reaches no other code.
-    fn proxy_array_push(&mut self, p: u32, call: CallId) {
-        let (args, ret, region) = {
-            let c = &self.calls[call as usize];
-            (c.args.clone(), c.ret, c.region)
-        };
-        let recv = self.tok(TokKind::Proxy(p));
-        let length = Key::Named(self.atom("length"));
-        let len = self.proxy_get_r(p, length, NO_NODE, recv);
-        let r = self.reason("ToPrimitive of the array-like length (ToLength)");
-        self.cons(
-            len,
-            Cons::Implicit {
-                reason: r,
-                proto: Protocol::ToPrimitive,
-                region,
-            },
-        );
-        let site = self.anon_store_site();
-        let index = Key::Any(self.number_key_shape());
-        for a in args {
-            self.proxy_set(p, index, a, site, region, recv);
-        }
-        let n = self.node_l("proxy-push-length");
-        self.add_prim(n, prim::NUM);
-        self.proxy_set(p, length, n, site, region, recv);
-        self.add_prim(ret, prim::NUM);
-    }
-
     /// The key argument a trap receives: ToPropertyKey's result (a String
     /// or a Symbol). Named: that string (or the well-known symbol); else any
     /// string or symbol. A computed key's value is never passed itself: a
     /// Number index reaches the trap as its string (`p[2]` passes `"2"`).
+    ///
+    /// Rule PX-KEY-NUM (ECMA-262 10.5.5-10.5.10: each trap gets P itself;
+    /// 7.1.19 ToPropertyKey of a Number is its ToString, 6.1.6.1.20, a
+    /// canonical numeric String, 7.1.21): the key of a Number-keyed access
+    /// is a String of the Number key's names (`number_key_strs`), never a
+    /// Symbol and never a name such as "join" or "length". A computed read
+    /// under it in the trap (`t[k]`, `Reflect.get( t, k, r )`) is an element
+    /// read, not a read of every member of the target's chain. A computed
+    /// key node gives its key per value (monotone): a String or a Symbol
+    /// is itself (with its entries, its identity), a Number its text, any
+    /// other primitive (`guard::KEY_COERCED`) its ToString, some String,
+    /// and an object (`guard::KEY_OBJECT`) some String or Symbol. Negative
+    /// control `PERRY_FACTS_SABOTAGE=px_key_num`: any String or Symbol.
     fn proxy_key_arg(&mut self, key: Key, idx: NodeId) -> NodeId {
         let k = self.node_l("proxy-key");
         if idx != NO_NODE {
-            self.add_prim(k, prim::STR | prim::SYMBOL);
+            if self.px_key_num_sabotage {
+                self.add_prim(k, prim::STR | prim::SYMBOL);
+                return k;
+            }
+            self.cons(
+                idx,
+                Cons::TypeIs {
+                    mask: prim::STR | prim::SYMBOL,
+                    dst: k,
+                },
+            );
+            let num = self.node_l("proxy-key-number");
+            let names = self.number_key_strs();
+            self.add_s(num, &[], prim::STR, names);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::IS_NUM,
+                    from: num,
+                    dst: k,
+                },
+            );
+            // `undefined`, `null`, a Boolean, a BigInt: the key is the
+            // value's ToString (7.1.19 step 3), a String.
+            let coerced = self.node_l("proxy-key-coerced");
+            self.add_prim(coerced, prim::STR);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::KEY_COERCED,
+                    from: coerced,
+                    dst: k,
+                },
+            );
+            // An object: what its ToPrimitive returns (7.1.19 step 1).
+            let object = self.node_l("proxy-key-object");
+            self.add_prim(object, prim::STR | prim::SYMBOL);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::KEY_OBJECT,
+                    from: object,
+                    dst: k,
+                },
+            );
+            return k;
+        }
+        let number = !self.px_key_num_sabotage
+            && (key == Key::Any(self.number_key_shape())
+                || self.is_elem_key(key)
+                || self.is_digits_key(key));
+        if number {
+            let names = self.number_key_strs();
+            self.add_s(k, &[], prim::STR, names);
             return k;
         }
         match key {
+            // Rule PX-KEY-SYM (ECMA-262 7.1.19: ToPropertyKey keeps a
+            // Symbol; 10.5.8 step 7 passes P itself): a Symbol-keyed access
+            // passes the Symbol, with the identity its key names (rule
+            // SYM-ID, `Node::syms`, as `Gen::symbol_kids` gives
+            // `Symbol.iterator`), never a String. A String entry beside a
+            // Symbol of unknown identity made a computed read under P in
+            // the trap read every member of a builtin chain (`family_any`).
             Key::Named(a)
                 if self.atoms[a as usize].starts_with(builtins::WK_PREFIX)
-                    || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX) =>
+                    || self.atoms[a as usize].starts_with(crate::model::SF_PREFIX)
+                    || self.atoms[a as usize].starts_with(crate::model::SY_PREFIX) =>
             {
-                let names = self.str_set(&[a]);
-                self.add_s(k, &[], prim::STR | prim::SYMBOL, names);
+                let syms = self.str_set(&[a]);
+                self.add_sy(k, &[], prim::SYMBOL, STRS_NONE, syms);
+            }
+            // A constant index (`[[Index i]]`, rule R-NUM-KEY: the store or
+            // read of the one Number `i`) is the key ToString( i ), its
+            // decimal digits (7.1.19, 6.1.6.1.20): the trap gets that
+            // String, never the internal name of the slot.
+            Key::Named(a) if self.index_slot_atom(a).is_some() => {
+                let i = self.index_slot_atom(a).unwrap_or(0);
+                let digits = self.atom(&i.to_string());
+                let s = self.str_set(&[digits]);
+                self.add_s(k, &[], prim::STR, s);
             }
             // The String and its one entry arrive together, as at a string
             // literal (`Gen::str_literal`): a String added without an entry
@@ -392,7 +441,6 @@ impl Model {
             site: 0,
             region,
             fwd_of: None,
-            top_recv: false,
         });
         if let Some(k) = key {
             let sh = match k {
@@ -844,7 +892,6 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
-            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -894,7 +941,6 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
-            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1467,7 +1513,6 @@ impl Model {
             site: 0,
             region: throw,
             fwd_of: None,
-            top_recv: false,
         });
         self.protocol_calls.insert(call);
         self.why_mint(call, Some(t), reason);
@@ -1621,7 +1666,6 @@ impl Model {
             site: c.site,
             region: c.region,
             fwd_of: Some(c.fwd_of.unwrap_or(call)),
-            top_recv: false,
         });
         self.why_mint(call2, None, u32::MAX);
         call2

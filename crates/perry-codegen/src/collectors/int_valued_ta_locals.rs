@@ -284,6 +284,12 @@ fn write_establishes_exact_i32(
                     (Some(len), Some((lo, hi))) if lo >= 0 && hi < *len
                 ))
         }
+        // `>>> 0` and a variable shift yield a u32 the signed slot cannot hold.
+        Expr::Binary {
+            op: BinaryOp::UShr,
+            right,
+            ..
+        } => matches!(right.as_ref(), Expr::Integer(k) if k & 31 != 0),
         Expr::Binary { op, .. } if is_bitwise_binop(*op) => true,
         Expr::Unary {
             op: UnaryOp::BitNot,
@@ -715,6 +721,7 @@ pub fn collect_int_valued_ta_locals(
     binding_types: &HashMap<u32, HirType>,
     extra_ta_lens: &HashMap<u32, i64>,
     guarded_number_array_params: &HashSet<u32>,
+    numeric_store_keys: &std::collections::BTreeSet<u32>,
     // #10418: which bitwise writes are Numbers rather than possible BigInts.
     not_bigint: &NotBigIntFacts,
 ) -> HashSet<u32> {
@@ -840,7 +847,11 @@ pub fn collect_int_valued_ta_locals(
                 let (Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }) = seed else {
                     return false;
                 };
-                receiver_is_guarded_number_array(object, guarded_number_array_params)
+                // The seed may be undefined. Once a dominating bitwise
+                // write normalizes it, even an ordinary property sees the
+                // exact value. All subsequent writes must stay exact.
+                (receiver_is_guarded_number_array(object, guarded_number_array_params)
+                    || receiver_is_int_kind_ta(object, &types))
                     && !writes[1..].is_empty()
                     && writes[1..].iter().all(|(write, _)| {
                         write_establishes_exact_i32(write, &types, &ta_lens, &numeric_locals)
@@ -848,6 +859,7 @@ pub fn collect_int_valued_ta_locals(
             })
             .collect();
         let additive_ctx = AdditiveCtx {
+            numeric_store_keys,
             ta_lens: &ta_lens,
             pool: &candidates,
             exact_after_root_normalization: &exact_after_root_normalization,
@@ -906,6 +918,7 @@ pub fn collect_int_valued_ta_locals(
 
 /// Context for the additive-operand blessing in the observation walk.
 struct AdditiveCtx<'a> {
+    numeric_store_keys: &'a std::collections::BTreeSet<u32>,
     ta_lens: &'a HashMap<u32, i64>,
     pool: &'a HashSet<u32>,
     /// Guarded-array candidates whose first write is the possibly-undefined
@@ -1354,6 +1367,10 @@ fn collect_closure_refs_stmt(s: &Stmt, out: &mut HashSet<u32>) {
 // THIS position is fed through `ToInt32` (so an OOB `undefined` reads as `0`).
 // ---------------------------------------------------------------------------
 
+fn numeric_store(e: &Expr, key: &Expr, ctx: &AdditiveCtx<'_>) -> bool {
+    super::index_uses::numeric_store(e, key, ctx.numeric_store_keys)
+}
+
 fn observe_stmts(
     stmts: &[Stmt],
     cands: &HashSet<u32>,
@@ -1387,7 +1404,7 @@ fn observe_stmts(
             }
             Stmt::Expr(e) => {
                 observe(e, false, cands, types, additive, exact_i32, disq);
-                // Deliberately narrow dominance proof for guarded `number[]`
+                // Deliberately narrow dominance proof for indexed
                 // seeds.  A direct statement in the function's root body
                 // executes before every later statement.  Nested writes do
                 // not establish this fact: break/continue/throw could bypass
@@ -1544,8 +1561,8 @@ fn observe(
                 disq,
             );
         }
-        // Store into a typed-array element: the value is coerced (`ToInt32` /
-        // `ToUint8` / …) iff the receiver is an int-kind typed array. The index
+        // An ordinary name passes the original value to a setter or data
+        // property. Only a numeric key on an integer view coerces it. The index
         // is NOT a coercing position (`S[l]` with `l == undefined` differs from
         // `S[0]`).
         Expr::PutValueSet {
@@ -1558,8 +1575,9 @@ fn observe(
             observe(target, false, cands, types, additive, exact_i32, disq);
             observe(key, false, cands, types, additive, exact_i32, disq);
             observe(receiver, false, cands, types, additive, exact_i32, disq);
-            let store_coercing =
-                receiver_is_int_kind_ta(receiver, types) || receiver_is_int_kind_ta(target, types);
+            let store_coercing = (receiver_is_int_kind_ta(receiver, types)
+                || receiver_is_int_kind_ta(target, types))
+                && numeric_store(e, key, additive);
             observe(
                 value,
                 store_coercing,
@@ -1580,7 +1598,7 @@ fn observe(
             observe(index, false, cands, types, additive, exact_i32, disq);
             observe(
                 value,
-                receiver_is_int_kind_ta(object, types),
+                receiver_is_int_kind_ta(object, types) && numeric_store(e, index, additive),
                 cands,
                 types,
                 additive,
@@ -1588,8 +1606,7 @@ fn observe(
                 disq,
             );
         }
-        // Byte stores clamp/mask the value through `ToUint8` (`undefined` → 0),
-        // so the stored value position is coercing.
+        // Byte elements apply ToUint8, ordinary properties preserve undefined.
         Expr::Uint8ArraySet {
             array,
             index,
@@ -1598,7 +1615,15 @@ fn observe(
         } => {
             observe(array, false, cands, types, additive, exact_i32, disq);
             observe(index, false, cands, types, additive, exact_i32, disq);
-            observe(value, true, cands, types, additive, exact_i32, disq);
+            observe(
+                value,
+                numeric_store(e, index, additive),
+                cands,
+                types,
+                additive,
+                exact_i32,
+                disq,
+            );
         }
         Expr::BufferIndexSet {
             buffer,
@@ -1608,7 +1633,15 @@ fn observe(
         } => {
             observe(buffer, false, cands, types, additive, exact_i32, disq);
             observe(index, false, cands, types, additive, exact_i32, disq);
-            observe(value, true, cands, types, additive, exact_i32, disq);
+            observe(
+                value,
+                numeric_store(e, index, additive),
+                cands,
+                types,
+                additive,
+                exact_i32,
+                disq,
+            );
         }
         // Assignment rhs: a bare `LocalGet(cand)` here is a copy (not modeled),
         // so it is non-coercing. Nested bitwise sub-expressions re-establish

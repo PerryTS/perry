@@ -14,7 +14,7 @@
 
 use super::stringify::{
     arm_to_json_result_guard, is_closure_value, is_symbol_value, object_get_to_json,
-    stringify_value_depth,
+    stringify_value_depth, ToJson,
 };
 use super::*;
 use crate::{JSValue, StringHeader};
@@ -583,7 +583,10 @@ pub(crate) unsafe fn try_emit_shape_element(
         // Through the handle: the pre-scan above is allocation-free today, but
         // `elem_ptr` is the pre-collection address and there is no reason for a
         // second name for this object to exist (#7268).
-        if let Some(to_json_val) =
+        // `Absent`: the fields below are read through `elem_handle`, which
+        // the collector updates as it does the lookup's own root, and the
+        // keys are checked again (the lookup can run a getter).
+        if let ToJson::Called(to_json_val) =
             elem_handle.with_const_ptr::<crate::ObjectHeader, _>(|elem_handle_ptr| {
                 object_get_to_json(elem_handle_ptr as *const u8)
             })
@@ -593,6 +596,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
             return true;
         }
+        moved = moved_now();
     }
     for f in 0..shape_fields as usize {
         let Some(at) = position(f, moved) else {

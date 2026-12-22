@@ -53,6 +53,7 @@ mod harmonyos_objects;
 mod hot_data_order;
 mod hot_text_order;
 mod hot_text_order_macho;
+mod hot_text_start;
 pub(crate) mod lazy_imports;
 mod link_cache;
 mod linux_dylib_libs;
@@ -174,10 +175,12 @@ fn add_node_api_host_link_args(
     is_harmonyos: bool,
     is_cross_macos: bool,
 ) -> Result<()> {
-    // Export the addons' Node-API imports and Perry's supplemental C surface.
+    // Export the addons' Node-API imports, Perry's supplemental C surface and
+    // the `@tool` entry points.
     // An open addon can still reach the full Node-API host.
     let mut exports = ctx.node_api_host_exports();
     exports.extend(ctx.perry_c_host_exports());
+    exports.extend(ctx.tool_host_exports());
     if exports.is_empty() {
         return Ok(());
     }
@@ -196,7 +199,18 @@ fn add_node_api_host_link_args(
         if let Some(parent) = exports_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let list = exports
+        // An exported-symbols list hides every name it omits, `-u` included,
+        // so a plugin host lists its API here too.
+        let mut listed: Vec<&str> = exports.clone();
+        if ctx.needs_plugins {
+            listed.extend(PLUGIN_HOST_SYMBOLS);
+            for native_lib in &ctx.native_libraries {
+                if native_lib.module.contains("plugin") {
+                    listed.extend(native_lib.functions.iter().map(|f| f.name.as_str()));
+                }
+            }
+        }
+        let list = listed
             .iter()
             .map(|symbol| format!("_{symbol}\n"))
             .collect::<String>();
@@ -217,6 +231,31 @@ fn add_node_api_host_link_args(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod host_export_list_tests {
+    use super::*;
+
+    #[test]
+    fn a_macos_plugin_host_with_tools_lists_both_apis() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ctx = CompilationContext::new(dir.path().to_path_buf());
+        ctx.cache_dir = dir.path().join("cache");
+        ctx.declares_tools = true;
+        ctx.needs_plugins = true;
+        let mut cmd = Command::new("cc");
+        add_node_api_host_link_args(&mut cmd, &ctx, false, false, false, false, false).unwrap();
+        let list = fs::read_to_string(ctx.cache_dir.join("node-api-host-exports.txt")).unwrap();
+        let listed: Vec<&str> = list.lines().collect();
+        for symbol in [
+            "_perry_intent_dispatch",
+            "_perry_intent_free",
+            "_perry_plugin_load",
+        ] {
+            assert!(listed.contains(&symbol), "{symbol} missing from {listed:?}");
+        }
+    }
 }
 
 #[cfg(test)]

@@ -221,7 +221,7 @@ find_opt() {
   local candidate
   for candidate in \
       "${PERRY_LLVM_OPT:-}" \
-      "${LLVM_SYS_221_PREFIX:-}/bin/opt" \
+      "${LLVM_SYS_231_PREFIX:-}/bin/opt" \
       /opt/homebrew/opt/llvm/bin/opt \
       /usr/local/opt/llvm/bin/opt; do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
@@ -244,7 +244,7 @@ if [ "$LOWERING" = "native" ]; then
     echo "::error::no LLVM \`opt\` found. The native corpus needs it: codegen" >&2
     echo "emits pre-statepoint IR and \`rewrite-statepoints-for-gc\` is what" >&2
     echo "turns it into the lowering that ships. Set PERRY_LLVM_OPT or" >&2
-    echo "LLVM_SYS_221_PREFIX, or install Homebrew LLVM." >&2
+    echo "LLVM_SYS_231_PREFIX, or install Homebrew LLVM." >&2
     exit 2
   fi
   echo "native lowering: $OPT_BIN  -passes='$RS4GC_PASSES'"

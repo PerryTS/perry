@@ -660,6 +660,7 @@ static ENGINE: crate::object::WasmEngine = crate::object::WasmEngine {
     table_grow: js_webassembly_table_grow,
     table_length: js_webassembly_table_length,
     global_new: js_webassembly_global_new,
+    global_value: webassembly_global_value,
     memory_new: js_webassembly_memory_new,
     memory_grow: js_webassembly_memory_grow,
     module_exports: js_webassembly_module_exports,
@@ -1049,15 +1050,16 @@ extern "C" fn js_wasm_global_get(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    let Some(handle) = global_handle_from_receiver(this) else {
-        return nanbox_undefined();
-    };
+    webassembly_global_value(this.as_f64()).unwrap_or_else(nanbox_undefined)
+}
+
+/// The value of the global `receiver` wraps; `None` when it wraps none.
+fn webassembly_global_value(receiver: f64) -> Option<f64> {
+    let handle = global_handle_from_receiver(crate::closure::JsThis::from_f64(receiver))?;
     let mut kind = WASM_VAL_KIND_NONE;
     let mut bits = 0u64;
-    if unsafe { perry_wasm_host_global_get(handle, &mut kind, &mut bits) } == 0 {
-        return nanbox_undefined();
-    }
-    decode_wasm_value(kind, bits)
+    let read = unsafe { perry_wasm_host_global_get(handle, &mut kind, &mut bits) };
+    (read != 0).then(|| decode_wasm_value(kind, bits))
 }
 
 extern "C" fn js_wasm_global_set(

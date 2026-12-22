@@ -65,13 +65,10 @@ pub(crate) use namespace_override::{namespace_override_check_marks, namespace_ov
 pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
-    js_object_default_value_of, js_object_is_prototype_of_value,
-    js_object_prototype_to_locale_string,
+    call_object_proto_name, cell_method_get, js_object_default_value_of,
+    js_object_is_prototype_of_value, js_object_prototype_to_locale_string, named_method_cell,
 };
-pub(crate) use proto_dispatch::{
-    is_self_redispatching_proto_method, try_dispatch_instance_method_value,
-    try_dispatch_value_called_proto_method,
-};
+pub(crate) use proto_dispatch::try_dispatch_instance_method_value;
 pub(crate) use typed_array::typed_array_method_tower;
 
 /// The receiver predicate of a class instance's fast method call
@@ -448,9 +445,8 @@ unsafe fn builtin_proto_accessor_method(
 /// A *user-installed* method on a builtin's prototype object (e.g.
 /// `Number.prototype.toLocaleString = function () { … }`). Returns the resolved
 /// value even when it is not callable: callers implementing `Invoke` must
-/// distinguish a present non-callable property (TypeError) from the
-/// no-op-backed builtin placeholder (`None`, meaning native behavior still
-/// applies).
+/// distinguish a present non-callable property (TypeError) from a builtin that
+/// does not exist (`None`, meaning native behavior still applies).
 unsafe fn builtin_proto_user_value(
     builtin_name: &[u8],
     method_name: &str,
@@ -465,24 +461,18 @@ unsafe fn builtin_proto_user_value(
     if proto_ptr.is_null() {
         return None;
     }
-    let value = match builtin_proto_accessor_method(proto_ptr, method_name, receiver) {
-        Some(value) => value,
-        None => {
-            let key =
-                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
-            js_object_get_field_by_name(proto_ptr, key)
-        }
-    };
-    if (value.bits() & crate::value::TAG_MASK) == crate::value::POINTER_TAG {
-        let ptr = (value.bits() & crate::value::POINTER_MASK) as usize;
-        if crate::closure::is_closure_ptr(ptr)
-            && (*(ptr as *const crate::closure::ClosureHeader)).code()
-                == super::global_this::global_this_builtin_noop_thunk as *const u8
-        {
-            return None;
-        }
-    }
-    Some(value)
+    Some(
+        match builtin_proto_accessor_method(proto_ptr, method_name, receiver) {
+            Some(value) => value,
+            None => {
+                let key = crate::string::js_string_from_bytes(
+                    method_name.as_ptr(),
+                    method_name.len() as u32,
+                );
+                js_object_get_field_by_name(proto_ptr, key)
+            }
+        },
+    )
 }
 
 /// Call a method on an object with dynamic dispatch
@@ -1412,6 +1402,12 @@ unsafe fn native_call_method_tower_keyed(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if let Some(result) =
+        crate::web_ffi::members::call_method(object, key.bytes, args_ptr, args_len)
+    {
+        return result;
+    }
     // #9675: a LEGACY BARE managed receiver — a real GC pointer that was never
     // NaN-boxed — must be reboxed under its true tag HERE, before the root
     // below and before the first probe. See `bare_receiver` for why the tail
@@ -1441,6 +1437,22 @@ unsafe fn native_call_method_tower_keyed(
         {
             return result;
         }
+    }
+    // R-DECL-CALL: a builtin method of a typed array on its declared chain
+    // (`typed_array_chain::try_declared_chain_call`): as for the plain Buffer
+    // above, no probe below claims such a receiver.
+    if let Some(name) = key.text() {
+        if let Some(result) =
+            super::typed_array_chain::try_declared_chain_call(object, name, args_ptr, args_len)
+        {
+            return result;
+        }
+    }
+    // A name of `%Object.prototype%` on a Promise, an Error, a typed array or a
+    // byte view: one lookup on the receiver's real chain, then the call. Every
+    // probe below would repeat a part of that lookup.
+    if let Some(result) = object_proto::call_object_proto_name(object, &key, args_ptr, args_len) {
+        return result;
     }
     if key.text.is_none() {
         if let Some(result) = call_invalid_utf8_method_exact(
@@ -1576,12 +1588,17 @@ unsafe fn native_call_method_tower_keyed(
     let mut method_name: &str = &method_name_cow;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
-    let original_args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
-        std::slice::from_raw_parts(args_ptr, args_len).to_vec()
-    } else {
-        Vec::new()
-    };
-    let arg_handles = root_scope.root_nanbox_f64_slice(&original_args);
+    // The caller's buffer is a plain stack slot that no collection rewrites, so
+    // it is read once, here. From this line on `args_ptr` names cells that are
+    // themselves roots: an arm that reads an argument through it reads where
+    // the argument is now, as one that reads `arg_handles` does.
+    // Declared after `root_scope` on purpose: locals drop in reverse order, so the cells are
+    // dropped first and their root slots are truncated right after, with no collection in
+    // between (a throw truncates them in the landing pad). Do not move it above `root_scope`,
+    // shadow it, or drop it early.
+    let arg_cells = super::arg_cells::ArgCells::copy(args_ptr, args_len);
+    let arg_handles = root_scope.root_arg_cells(arg_cells.cells()).handles();
+    let (args_ptr, args_len) = (arg_cells.as_ptr(), arg_cells.len());
     let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
     // #7528: these are CLOSURES, not values, and that is the entire fix.
     //
@@ -2019,13 +2036,18 @@ unsafe fn native_call_method_tower_keyed(
             // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
             // throws. Only a miss asks the links; the intrinsic names proved
             // theirs above. The read can collect: the links are asked of the
-            // rooted receiver, not of `raw_addr`.
+            // rooted receiver, not of `raw_addr`. A getter or a trap on the chain
+            // that answered `undefined` has run: the callee is that value, and
+            // the arms below would run the code a second time.
             let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
                 || override_read
                 || (!intrinsic_name
-                    && crate::closure::closure_chain_ends_in_null(
+                    && (crate::closure::closure_chain_ends_in_null(
                         crate::value::js_nanbox_get_pointer(object()) as usize,
-                    ));
+                    ) || super::method_call::lookup_is_observable(
+                        object(),
+                        method_name.as_bytes(),
+                    )));
             if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for
@@ -2267,6 +2289,9 @@ unsafe fn native_call_method_tower_keyed(
         return result;
     }
 
+    // (The Object.prototype names of a Promise, an Error, a typed array and a
+    // byte view were answered by `call_object_proto_name`.)
+    //
     // `hasOwnProperty` / `propertyIsEnumerable` on a receiver that is not an
     // ordinary object (a primitive, function, class, array, collection, typed
     // array, …): the kind dispatchers below answer by name, and for these two
@@ -2604,15 +2629,7 @@ unsafe fn native_call_method_tower_keyed(
                         )
                     });
             if let Some(field_val) = inherited {
-                // #11700: an inherited no-op-backed built-in method re-enters
-                // this tower by name; fall through to the native arms below.
-                if !field_val.is_undefined()
-                    && !field_val.is_null()
-                    && !is_self_redispatching_proto_method(
-                        f64::from_bits(field_val.bits()),
-                        method_name,
-                    )
-                {
+                if !field_val.is_undefined() && !field_val.is_null() {
                     let bound = crate::closure::clone_closure_rebind_this(
                         field_val.bits(),
                         f64::from_bits(jsval().bits()),
@@ -2788,8 +2805,6 @@ unsafe fn native_call_method_tower_keyed(
     // subclass, an inherits-pattern alias): every user-defined layer (own
     // fields, vtable, prototype walk) has missed, so only an inherited
     // built-in reaches here, and it runs on the instance's native backing.
-    // The same forward serves the built-in prototype method VALUE the
-    // instance's holder chain answers (`try_dispatch_value_called_proto_method`).
     {
         let args = refreshed_args();
         if let Some(result) = proto_dispatch::call_on_native_backing(object(), method_name, &args) {

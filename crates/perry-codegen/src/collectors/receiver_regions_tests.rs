@@ -31,6 +31,18 @@ fn stub_inert(e: &Expr) -> bool {
     match e {
         Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::Number(_) | Expr::Integer(_) => true,
         Expr::LocalGet(id) | Expr::Update { id, .. } => *id == NUM || *id == NUM2,
+        // Mirror quiet::inert_operation for a store proven to have
+        // a Number key and primitive value on the fixture's byte view.
+        Expr::BufferIndexSet {
+            buffer,
+            index,
+            value,
+            ..
+        } => {
+            matches!(buffer.as_ref(), Expr::LocalGet(OBJ))
+                && matches!(index.as_ref(), Expr::LocalGet(NUM | NUM2))
+                && stub_inert(value)
+        }
         Expr::Unary { operand, .. } => stub_inert(operand),
         Expr::Compare { left, right, .. } | Expr::Binary { left, right, .. } => {
             stub_inert(left) && stub_inert(right)
@@ -612,6 +624,13 @@ fn constants_reads_and_non_coercing_operators_are_not_enders() {
 
 #[test]
 fn typed_array_element_access_is_not_an_ender() {
+    let named = [Stmt::Expr(Expr::BufferIndexSet {
+        element_offset: 0,
+        buffer: Box::new(num(OBJ)),
+        index: Box::new(Expr::Undefined),
+        value: Box::new(Expr::Number(0.0)),
+    })];
+    assert_eq!(enders(&named), vec![RegionEnder::Unmodelled]);
     // A fixed-layout numeric load, and a store into a buffer that never grows.
     let body = vec![
         Stmt::Expr(Expr::Uint8ArrayGet {

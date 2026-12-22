@@ -615,9 +615,9 @@ crate::fn_info!(export static pub BOUND_NATIVE_CONSTRUCTOR_INFO = sentinel crate
 crate::fn_info!(export static pub BOUND_FUNCTION_INFO = sentinel crate::closure::BOUND_FUNCTION_FUNC_PTR, 0);
 
 /// Flag stored in the high bit of capture_count: the closure's LAST capture
-/// slot (index `real_capture_count - 1`) holds its `this` — an arrow's lexical
-/// receiver, or the object an object-literal method was created on (patched
-/// by `lower_object_literal`). `clone_closure_rebind_this` rewrites that slot
+/// slot (index `real_capture_count - 1`) holds a `this` that a call with
+/// another receiver rebinds. An arrow that reads `this` has the same slot but
+/// NOT the flag: its `this` is lexical. `clone_closure_rebind_this` rewrites that slot
 /// for `call`/`apply`/borrowed-method dispatch unless `NO_THIS_REBIND_FLAG` is
 /// also set.
 pub const CAPTURES_THIS_FLAG: u32 = 0x8000_0000;

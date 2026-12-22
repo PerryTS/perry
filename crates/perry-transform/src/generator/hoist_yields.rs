@@ -204,6 +204,13 @@ fn hoist_yields_in_expr_full(expr: &mut Expr, next_id: &mut LocalId, hoisted: &m
 
     // Recurse into children first so inner yields are hoisted before the outer
     // expression's own yield (innermost-first, left-to-right).
+    crate::suspension_order::spill_before_suspension(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_yield,
+        hoist_yields_in_expr_full,
+    );
     perry_hir::walker::walk_expr_children_mut(expr, &mut |child| {
         hoist_yields_in_expr_full(child, next_id, hoisted);
     });
@@ -271,6 +278,13 @@ fn hoist_yields_avoiding_top_level(
 
     // Outer is not a yield: children may hold yields, which are nested — fully
     // hoist them.
+    crate::suspension_order::spill_before_suspension(
+        expr,
+        next_id,
+        hoisted,
+        expr_contains_yield,
+        hoist_yields_in_expr_full,
+    );
     perry_hir::walker::walk_expr_children_mut(expr, &mut |child| {
         hoist_yields_in_expr_full(child, next_id, hoisted);
     });

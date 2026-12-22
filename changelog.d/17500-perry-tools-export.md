@@ -1,0 +1,1 @@
+A program that declares a `@tool` method now exports `perry_intent_dispatch` and `perry_intent_free` from its executable on macOS and Linux, so a host can resolve them by name; the default link no longer strips them. Programs without a `@tool` export neither. Part of #3888.

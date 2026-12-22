@@ -94,6 +94,8 @@ pub(crate) fn run_feature_installer() {
 pub extern "C" fn js_stdlib_install_compiled() {
     #[cfg(feature = "bundled-streams")]
     js_stdlib_install_bundled_streams();
+    #[cfg(feature = "streams-compression")]
+    js_stdlib_install_streams_compression();
     #[cfg(feature = "bundled-events")]
     js_stdlib_install_events();
     #[cfg(feature = "database-sqlite")]
@@ -115,6 +117,18 @@ pub extern "C" fn js_stdlib_install_compiled() {
 pub extern "C" fn js_stdlib_install_bundled_streams() {
     install_once!({
         super::dispatch::install_streams();
+    });
+}
+
+/// The by-value `CompressionStream` / `DecompressionStream` constructors.
+/// Apart from `bundled-streams` because they reach every codec, the Brotli
+/// encoder included: a stream program that cannot name either class links
+/// none of them.
+#[cfg(feature = "streams-compression")]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_stdlib_install_streams_compression() {
+    install_once!({
+        super::dispatch::install_stream_compression();
     });
 }
 

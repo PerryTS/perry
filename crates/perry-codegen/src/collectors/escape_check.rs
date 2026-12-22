@@ -769,7 +769,7 @@ pub fn check_escapes_in_expr(
                 check_escapes_in_expr(v, candidates, classes, escaped);
             }
         }
-        Expr::ErrorNew(opt) => {
+        Expr::ErrorNew(opt, _) => {
             if let Some(o) = opt {
                 check_escapes_in_expr(o, candidates, classes, escaped);
             }

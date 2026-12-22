@@ -241,6 +241,8 @@ fn bigint_alloc_i128(value: i128) -> *mut BigIntHeader {
     let ptr = bigint_alloc_uninit(BIGINT_LIMBS);
     let mut limbs = ZERO_LIMBS;
     write_i128(value, &mut limbs);
+    // GC_STORE_AUDIT(POINTER_FREE): integer limbs into a BigInt nothing has
+    // seen yet; a BigInt payload holds no heap reference.
     unsafe { std::ptr::addr_of_mut!((*ptr).limbs).write(limbs) };
     ptr
 }

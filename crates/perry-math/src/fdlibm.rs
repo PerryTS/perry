@@ -28,7 +28,8 @@
 // is preserved.
 // ====================================================
 
-#![allow(clippy::excessive_precision, clippy::approx_constant)]
+// `x - x` is the C's NaN for an infinite or NaN `x`, kept as written.
+#![allow(clippy::excessive_precision, clippy::approx_constant, clippy::eq_op)]
 
 use crate::{from_words, hi, lo, madd, with_hi, with_lo};
 
@@ -52,11 +53,10 @@ static TWO_OVER_PI: [i32; 66] = [
 ];
 
 static NPIO2_HW: [i32; 32] = [
-    0x3FF921FB, 0x400921FB, 0x4012D97C, 0x401921FB, 0x401F6A7A, 0x4022D97C, 0x4025FDBB,
-    0x402921FB, 0x402C463A, 0x402F6A7A, 0x4031475C, 0x4032D97C, 0x40346B9C, 0x4035FDBB,
-    0x40378FDB, 0x403921FB, 0x403AB41B, 0x403C463A, 0x403DD85A, 0x403F6A7A, 0x40407E4C,
-    0x4041475C, 0x4042106C, 0x4042D97C, 0x4043A28C, 0x40446B9C, 0x404534AC, 0x4045FDBB,
-    0x4046C6CB, 0x40478FDB, 0x404858EB, 0x404921FB,
+    0x3FF921FB, 0x400921FB, 0x4012D97C, 0x401921FB, 0x401F6A7A, 0x4022D97C, 0x4025FDBB, 0x402921FB,
+    0x402C463A, 0x402F6A7A, 0x4031475C, 0x4032D97C, 0x40346B9C, 0x4035FDBB, 0x40378FDB, 0x403921FB,
+    0x403AB41B, 0x403C463A, 0x403DD85A, 0x403F6A7A, 0x40407E4C, 0x4041475C, 0x4042106C, 0x4042D97C,
+    0x4043A28C, 0x40446B9C, 0x404534AC, 0x4045FDBB, 0x4046C6CB, 0x40478FDB, 0x404858EB, 0x404921FB,
 ];
 
 fn ieee754_rem_pio2(x: f64, y: &mut [f64; 2]) -> i32 {
@@ -218,7 +218,11 @@ fn kernel_rem_pio2(x: &[f64; 3], y: &mut [f64; 2], e0: i32, nx: i32, ipio2: &[i3
     let m = jx + jk;
     let mut i = 0;
     while i <= m {
-        f[i as usize] = if j < 0 { ZERO } else { ipio2[j as usize] as f64 };
+        f[i as usize] = if j < 0 {
+            ZERO
+        } else {
+            ipio2[j as usize] as f64
+        };
         i += 1;
         j += 1;
     }
@@ -407,7 +411,11 @@ fn kernel_cos(x: f64, y: f64) -> f64 {
         }
     }
     let z = x * x;
-    let r = z * madd(z, madd(z, madd(z, madd(z, madd(z, C6, C5), C4), C3), C2), C1);
+    let r = z * madd(
+        z,
+        madd(z, madd(z, madd(z, madd(z, C6, C5), C4), C3), C2),
+        C1,
+    );
     if ix < 0x3FD33333 {
         // if |x| < 0.3
         ONE - madd(0.5, z, -madd(z, r, -(x * y)))
@@ -508,8 +516,16 @@ fn kernel_tan(mut x: f64, mut y: f64, iy: i32) -> f64 {
     // Break x^5*(T[1]+x^2*T[2]+...) into
     // x^5(T[1]+x^4*T[3]+...+x^20*T[11]) +
     // x^5(x^2*(T[2]+x^4*T[4]+...+x^22*[T12]))
-    let mut r = madd(w, madd(w, madd(w, madd(w, madd(w, T[11], T[9]), T[7]), T[5]), T[3]), T[1]);
-    let mut v = z * madd(w, madd(w, madd(w, madd(w, madd(w, T[12], T[10]), T[8]), T[6]), T[4]), T[2]);
+    let mut r = madd(
+        w,
+        madd(w, madd(w, madd(w, madd(w, T[11], T[9]), T[7]), T[5]), T[3]),
+        T[1],
+    );
+    let mut v = z * madd(
+        w,
+        madd(w, madd(w, madd(w, madd(w, T[12], T[10]), T[8]), T[6]), T[4]),
+        T[2],
+    );
     let mut s = z * x;
     r = madd(z, madd(s, r + v, y), y);
     r = madd(T[0], s, r);
@@ -572,14 +588,22 @@ pub fn acos(x: f64) -> f64 {
             return PIO2_HI + PIO2_LO; // if|x|<2**-57
         }
         let z = x * x;
-        let p = z * madd(z, madd(z, madd(z, madd(z, madd(z, PS5, PS4), PS3), PS2), PS1), PS0);
+        let p = z * madd(
+            z,
+            madd(z, madd(z, madd(z, madd(z, PS5, PS4), PS3), PS2), PS1),
+            PS0,
+        );
         let q = madd(z, madd(z, madd(z, madd(z, QS4, QS3), QS2), QS1), ONE);
         let r = p / q;
         PIO2_HI - (x - madd(-x, r, PIO2_LO))
     } else if hx < 0 {
         // x < -0.5
         let z = (ONE + x) * 0.5;
-        let p = z * madd(z, madd(z, madd(z, madd(z, madd(z, PS5, PS4), PS3), PS2), PS1), PS0);
+        let p = z * madd(
+            z,
+            madd(z, madd(z, madd(z, madd(z, PS5, PS4), PS3), PS2), PS1),
+            PS0,
+        );
         let q = madd(z, madd(z, madd(z, madd(z, QS4, QS3), QS2), QS1), ONE);
         let s = z.sqrt();
         let r = p / q;
@@ -591,7 +615,11 @@ pub fn acos(x: f64) -> f64 {
         let s = z.sqrt();
         let df = with_lo(s, 0);
         let c = madd(-df, df, z) / (s + df);
-        let p = z * madd(z, madd(z, madd(z, madd(z, madd(z, PS5, PS4), PS3), PS2), PS1), PS0);
+        let p = z * madd(
+            z,
+            madd(z, madd(z, madd(z, madd(z, PS5, PS4), PS3), PS2), PS1),
+            PS0,
+        );
         let q = madd(z, madd(z, madd(z, madd(z, QS4, QS3), QS2), QS1), ONE);
         let r = p / q;
         let w = madd(r, s, c);
@@ -668,7 +696,11 @@ pub fn asin(x: f64) -> f64 {
         } else {
             t = x * x;
         }
-        let p = t * madd(t, madd(t, madd(t, madd(t, madd(t, PS5, PS4), PS3), PS2), PS1), PS0);
+        let p = t * madd(
+            t,
+            madd(t, madd(t, madd(t, madd(t, PS5, PS4), PS3), PS2), PS1),
+            PS0,
+        );
         let q = madd(t, madd(t, madd(t, madd(t, QS4, QS3), QS2), QS1), ONE);
         let w = p / q;
         return madd(x, w, x);
@@ -676,7 +708,11 @@ pub fn asin(x: f64) -> f64 {
     // 1> |x|>= 0.5
     let mut w = ONE - fabs(x);
     t = w * 0.5;
-    let mut p = t * madd(t, madd(t, madd(t, madd(t, madd(t, PS5, PS4), PS3), PS2), PS1), PS0);
+    let mut p = t * madd(
+        t,
+        madd(t, madd(t, madd(t, madd(t, PS5, PS4), PS3), PS2), PS1),
+        PS0,
+    );
     let mut q = madd(t, madd(t, madd(t, madd(t, QS4, QS3), QS2), QS1), ONE);
     let s = t.sqrt();
     if ix >= 0x3FEF3333 {
@@ -691,7 +727,11 @@ pub fn asin(x: f64) -> f64 {
         q = madd(-2.0, w, PIO4_HI);
         t = PIO4_HI - (p - q);
     }
-    if hx > 0 { t } else { -t }
+    if hx > 0 {
+        t
+    } else {
+        -t
+    }
 }
 
 /// `Math.asinh`.
@@ -710,20 +750,23 @@ pub fn asinh(x: f64) -> f64 {
             return x; // return x inexact except 0
         }
     }
-    let w;
-    if ix > 0x41B0_0000 {
+    let w = if ix > 0x41B0_0000 {
         // |x| > 2**28
-        w = log(fabs(x)) + LN2;
+        log(fabs(x)) + LN2
     } else if ix > 0x4000_0000 {
         // 2**28 > |x| > 2.0
         let t = fabs(x);
-        w = log(madd(2.0, t, ONE / (madd(x, x, ONE).sqrt() + t)));
+        log(madd(2.0, t, ONE / (madd(x, x, ONE).sqrt() + t)))
     } else {
         // 2.0 > |x| > 2**-28
         let t = x * x;
-        w = log1p(fabs(x) + t / (ONE + (ONE + t).sqrt()));
+        log1p(fabs(x) + t / (ONE + (ONE + t).sqrt()))
+    };
+    if hx > 0 {
+        w
+    } else {
+        -w
     }
-    if hx > 0 { w } else { -w }
 }
 
 /// `Math.atan`.
@@ -807,13 +850,29 @@ pub fn atan(mut x: f64) -> f64 {
     let mut z = x * x;
     let w = z * z;
     // break sum from i=0 to 10 aT[i]z**(i+1) into odd and even poly
-    let s1 = z * madd(w, madd(w, madd(w, madd(w, madd(w, AT[10], AT[8]), AT[6]), AT[4]), AT[2]), AT[0]);
-    let s2 = w * madd(w, madd(w, madd(w, madd(w, AT[9], AT[7]), AT[5]), AT[3]), AT[1]);
+    let s1 = z * madd(
+        w,
+        madd(
+            w,
+            madd(w, madd(w, madd(w, AT[10], AT[8]), AT[6]), AT[4]),
+            AT[2],
+        ),
+        AT[0],
+    );
+    let s2 = w * madd(
+        w,
+        madd(w, madd(w, madd(w, AT[9], AT[7]), AT[5]), AT[3]),
+        AT[1],
+    );
     if id < 0 {
         madd(-x, s1 + s2, x)
     } else {
         z = ATANHI[id as usize] - (madd(x, s1 + s2, -ATANLO[id as usize]) - x);
-        if hx < 0 { -z } else { z }
+        if hx < 0 {
+            -z
+        } else {
+            z
+        }
     }
 }
 
@@ -846,37 +905,45 @@ pub fn atan2(y: f64, x: f64) -> f64 {
     // when y = 0
     if (iy as u32 | ly) == 0 {
         match m {
-            0 | 1 => return y, // atan(+-0,+anything)=+-0
-            2 => return PI + TINY, // atan(+0,-anything) = pi
+            0 | 1 => return y,      // atan(+-0,+anything)=+-0
+            2 => return PI + TINY,  // atan(+0,-anything) = pi
             _ => return -PI - TINY, // atan(-0,-anything) =-pi
         }
     }
     // when x = 0
     if (ix as u32 | lx) == 0 {
-        return if hy < 0 { -PI_O_2 - TINY } else { PI_O_2 + TINY };
+        return if hy < 0 {
+            -PI_O_2 - TINY
+        } else {
+            PI_O_2 + TINY
+        };
     }
 
     // when x is INF
     if ix == 0x7FF0_0000 {
         if iy == 0x7FF0_0000 {
             match m {
-                0 => return PI_O_4 + TINY, // atan(+INF,+INF)
-                1 => return -PI_O_4 - TINY, // atan(-INF,+INF)
-                2 => return 3.0 * PI_O_4 + TINY, // atan(+INF,-INF)
+                0 => return PI_O_4 + TINY,        // atan(+INF,+INF)
+                1 => return -PI_O_4 - TINY,       // atan(-INF,+INF)
+                2 => return 3.0 * PI_O_4 + TINY,  // atan(+INF,-INF)
                 _ => return -3.0 * PI_O_4 - TINY, // atan(-INF,-INF)
             }
         } else {
             match m {
-                0 => return ZERO, // atan(+...,+INF)
-                1 => return -ZERO, // atan(-...,+INF)
-                2 => return PI + TINY, // atan(+...,-INF)
+                0 => return ZERO,       // atan(+...,+INF)
+                1 => return -ZERO,      // atan(-...,+INF)
+                2 => return PI + TINY,  // atan(+...,-INF)
                 _ => return -PI - TINY, // atan(-...,-INF)
             }
         }
     }
     // when y is INF
     if iy == 0x7FF0_0000 {
-        return if hy < 0 { -PI_O_2 - TINY } else { PI_O_2 + TINY };
+        return if hy < 0 {
+            -PI_O_2 - TINY
+        } else {
+            PI_O_2 + TINY
+        };
     }
 
     // compute y/x
@@ -892,8 +959,8 @@ pub fn atan2(y: f64, x: f64) -> f64 {
         z = atan(fabs(y / x)); // safe to do y/x
     }
     match m {
-        0 => z, // atan(+,+)
-        1 => -z, // atan(-,+)
+        0 => z,                // atan(+,+)
+        1 => -z,               // atan(-,+)
         2 => PI - (z - PI_LO), // atan(+,-)
         _ => (z - PI_LO) - PI, // atan(-,-)
     }
@@ -1006,13 +1073,15 @@ pub fn exp(x: f64) -> f64 {
     } else {
         from_words(0x3FF0_0000u32.wrapping_add(((k + 1000) as u32) << 20), 0)
     };
-    let c = madd(-t, madd(t, madd(t, madd(t, madd(t, P5, P4), P3), P2), P1), x);
-    let y;
+    let c = madd(
+        -t,
+        madd(t, madd(t, madd(t, madd(t, P5, P4), P3), P2), P1),
+        x,
+    );
     if k == 0 {
         return ONE - ((x * c) / (c - 2.0) - x);
-    } else {
-        y = ONE - ((lo_ - (x * c) / (2.0 - c)) - hi_);
     }
+    let y = ONE - ((lo_ - (x * c) / (2.0 - c)) - hi_);
     if k >= -1021 {
         if k == 1024 {
             return y * 2.0 * TWO1023;
@@ -1037,21 +1106,28 @@ pub fn atanh(x: f64) -> f64 {
         return f64::NAN;
     }
     if ix == 0x3FF0_0000 {
-        return if x > 0.0 { f64::INFINITY } else { f64::NEG_INFINITY };
+        return if x > 0.0 {
+            f64::INFINITY
+        } else {
+            f64::NEG_INFINITY
+        };
     }
     if ix < 0x3E30_0000 && (HUGE + x) > ZERO {
         return x; // x<2**-28
     }
     x = with_hi(x, ix as u32);
-    let t;
-    if ix < 0x3FE0_0000 {
+    let t = if ix < 0x3FE0_0000 {
         // x < 0.5
         let t2 = x + x;
-        t = 0.5 * log1p(t2 + t2 * x / (ONE - x));
+        0.5 * log1p(t2 + t2 * x / (ONE - x))
     } else {
-        t = 0.5 * log1p((x + x) / (ONE - x));
+        0.5 * log1p((x + x) / (ONE - x))
+    };
+    if hx >= 0 {
+        t
+    } else {
+        -t
     }
-    if hx >= 0 { t } else { -t }
 }
 
 /// `Math.log`.
@@ -1236,7 +1312,15 @@ pub fn log1p(x: f64) -> f64 {
     }
     let s = f / (2.0 + f);
     let z = s * s;
-    let r = z * madd(z, madd(z, madd(z, madd(z, madd(z, madd(z, LP7, LP6), LP5), LP4), LP3), LP2), LP1);
+    let r = z * madd(
+        z,
+        madd(
+            z,
+            madd(z, madd(z, madd(z, madd(z, LP7, LP6), LP5), LP4), LP3),
+            LP2,
+        ),
+        LP1,
+    );
     if k == 0 {
         f - madd(-s, hfsq + r, hfsq)
     } else {
@@ -1371,7 +1455,7 @@ pub fn expm1(x: f64) -> f64 {
     const LN2_HI: f64 = 6.93147180369123816490e-01; // 0x3fe62e42 fee00000
     const LN2_LO: f64 = 1.90821492927058770002e-10; // 0x3dea39ef 35793c76
     const INVLN2: f64 = 1.44269504088896338700e+00; // 0x3ff71547 652b82fe
-    // Scaled Q's: Qn_here = 2**n * Qn_above, for R(2*z) where z = hxs = x*x/2:
+                                                    // Scaled Q's: Qn_here = 2**n * Qn_above, for R(2*z) where z = hxs = x*x/2:
     const Q1: f64 = -3.33333333333331316428e-02; // BFA11111 111110F4
     const Q2: f64 = 1.58730158725481460165e-03; // 3F5A01A0 19FE5585
     const Q3: f64 = -7.93650757867487942473e-05; // BF14CE19 9EAADBB7
@@ -1447,7 +1531,11 @@ pub fn expm1(x: f64) -> f64 {
     // x is now in primary range
     let hfx = 0.5 * x;
     let hxs = x * hfx;
-    let r1 = madd(hxs, madd(hxs, madd(hxs, madd(hxs, madd(hxs, Q5, Q4), Q3), Q2), Q1), ONE);
+    let r1 = madd(
+        hxs,
+        madd(hxs, madd(hxs, madd(hxs, madd(hxs, Q5, Q4), Q3), Q2), Q1),
+        ONE,
+    );
     let mut t = madd(-r1, hfx, 3.0);
     let mut e = hxs * ((r1 - t) / madd(-x, t, 6.0));
     let mut y;
@@ -1497,7 +1585,7 @@ pub fn expm1(x: f64) -> f64 {
 pub fn cbrt(x: f64) -> f64 {
     const B1: u32 = 715094163; // B1 = (1023-1023/3-0.03306235651)*2**20
     const B2: u32 = 696219795; // B2 = (1023-1023/3-54/3-0.03306235651)*2**20
-    // |1/cbrt(x) - p(x)| < 2**-23.5 (~[-7.93e-8, 7.929e-8]).
+                               // |1/cbrt(x) - p(x)| < 2**-23.5 (~[-7.93e-8, 7.929e-8]).
     const P0: f64 = 1.87595182427177009643; // 0x3ffe03e6, 0x0f61e692
     const P1: f64 = -1.88497979543377169875; // 0xbffe28e0, 0x92f02420
     const P2: f64 = 1.621429720105354466140; // 0x3ff9f160, 0x4a49d6c2
@@ -1709,5 +1797,9 @@ pub fn tanh(x: f64) -> f64 {
         // |x| >= 22, return +-1
         z = ONE - TINY; // raise inexact flag
     }
-    if jx >= 0 { z } else { -z }
+    if jx >= 0 {
+        z
+    } else {
+        -z
+    }
 }

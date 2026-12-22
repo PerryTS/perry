@@ -41,8 +41,14 @@ pub(crate) fn throw_construct_required() -> ! {
     )
 }
 
+/// Node raises these from C++: an own `code`, but no `[CODE]` in the headline.
 pub(crate) fn throw_range(message: &str) -> ! {
-    perry_runtime::fs::validate::throw_range_error_with_code(message)
+    perry_runtime::exception::throw_core(
+        perry_runtime::error::CoreError::range_error_with_own_strings(
+            message.as_bytes(),
+            &[("code", "ERR_OUT_OF_RANGE")],
+        ),
+    )
 }
 
 pub(crate) fn throw_invalid_state(message: &str) -> ! {

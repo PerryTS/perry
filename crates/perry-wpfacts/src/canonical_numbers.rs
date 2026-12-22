@@ -67,17 +67,9 @@ pub(crate) fn collect(
     let mut sites: std::collections::BTreeMap<(u32, u32), Option<bool>> = Default::default();
     // (module, offset) -> (copies that hold a value, empty copies skipped).
     let mut held: std::collections::BTreeMap<(u32, u32), (u32, u32)> = Default::default();
-    // A summarized body's value node has one copy per instance
-    // (`Inst::fresh`); the fact must hold for each of them too.
-    let mut copies: std::collections::HashMap<u32, Vec<u32>> = Default::default();
-    for inst in 0..g.m.sum.insts.len() as u32 {
-        g.m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     let nodes = g.element_values.iter().flat_map(|&(mi, offset, n)| {
         std::iter::once(n)
-            .chain(copies.get(&n).into_iter().flatten().copied())
+            .chain(g.copies.of(n).iter().copied())
             .map(move |c| (mi, offset, c))
     });
     for (mi, offset, n) in nodes {

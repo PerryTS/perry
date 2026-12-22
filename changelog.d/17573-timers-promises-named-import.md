@@ -1,0 +1,1 @@
+`timers.promises` is the `node:timers/promises` object under every import form: `import * as timers from "node:timers"` no longer reads it as `undefined`, and `import { promises } from "node:timers"` binds it instead of the `node:timers` module itself.

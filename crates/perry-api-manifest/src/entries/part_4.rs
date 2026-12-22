@@ -583,6 +583,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "widgetSetOnMouseUp", false, None),
     method("perry/ui", "widgetSetOnMouseMove", false, None),
     method("perry/ui", "widgetSetOnWheel", false, None),
+    method("perry/ui", "widgetSetOnResize", false, None),
     method("perry/ui", "widgetLockPointer", false, None),
     method("perry/ui", "unlockPointer", false, None),
     method("perry/ui", "onPointerDelta", false, None),
@@ -683,6 +684,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
         TypeSpec::Void,
     ),
     method("perry/system", "notificationSend", false, None),
+    method("perry/system", "notificationSchedule", false, None),
     method("perry/system", "notificationCancel", false, None),
     method("perry/system", "notificationOnTap", false, None),
     method("perry/system", "notificationOnReceive", false, None),
@@ -777,6 +779,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ios", "destroyLanguageModelSession", false, None),
     // --- perry/audio (issue #1867) — auto-derivable from PERRY_AUDIO_TABLE. ---
     method("perry/audio", "loadSound", false, None),
+    method("perry/audio", "loadSoundPcm", false, None),
+    method("perry/audio", "setLowpass", false, None),
     method("perry/audio", "unload", false, None),
     method("perry/audio", "play", false, None),
     method("perry/audio", "stop", false, None),
@@ -885,6 +889,12 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     //     export `Widget(config)` produces a WidgetDecl in HIR; see
     //     try_lower_widget_decl in perry-hir/src/lower.rs. ---
     method("perry/widget", "Widget", false, None),
+    // --- perry/tools — compile-time `@tool` / `@param` annotations that
+    //     expose class methods to agents; see lower/tool_decl.rs. ---
+    method("perry/tools", "tool", false, None),
+    method("perry/tools", "param", false, None),
+    method("perry/tools", "appIntent", false, None),
+    method("perry/tools", "dispatch", false, None),
     // --- fetch — well-known alias for perry-ext-fetch. Same surface
     //     as node-fetch (the more common alias above). ---
     method("fetch", "default", false, None),

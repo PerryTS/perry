@@ -17,13 +17,37 @@ mod indices;
 pub(crate) struct ComparatorCall {
     comparator: *const ClosureHeader,
     direct: crate::closure::DirectCall2,
+    method: ArraySortMethod,
+}
+
+/// The Array method a comparator sort runs for. V8 takes different steps
+/// for short arrays in each (measured on Node 26.12.1): `sort` inserts every
+/// element from the second one on when there are at most seven, `toSorted`
+/// counts the first natural run at every length. Typed arrays ignore it.
+#[derive(Clone, Copy)]
+enum ArraySortMethod {
+    Sort,
+    ToSorted,
+}
+
+impl ArraySortMethod {
+    /// Longest Array that V8 sorts by binary insertion alone, without first
+    /// counting its natural run.
+    fn insertion_only_up_to(self) -> usize {
+        match self {
+            ArraySortMethod::Sort => 7,
+            ArraySortMethod::ToSorted => 1,
+        }
+    }
 }
 
 impl ComparatorCall {
+    /// The comparator of `sort` (typed arrays ignore the method).
     pub(crate) fn new(comparator: *const ClosureHeader) -> Self {
         ComparatorCall {
             comparator,
             direct: crate::closure::DirectCall2::resolve(comparator),
+            method: ArraySortMethod::Sort,
         }
     }
 
@@ -33,29 +57,51 @@ impl ComparatorCall {
         handle.with_const_ptr(|comparator| Self { comparator, ..self })
     }
 
-    /// Stable merge predicate for `CompareArrayElements`: ToNumber of the
-    /// callback result, with NaN treated as equality. Ordered comparisons
-    /// classify every ordinary number using one set of floating-point flags;
-    /// only an unordered (NaN or boxed) result needs coercion.
+    /// `CompareArrayElements` as one number: ToNumber of the callback
+    /// result, with NaN read as 0. Ordered comparisons classify every
+    /// ordinary number using one set of floating-point flags; only an
+    /// unordered (NaN or boxed) result needs coercion.
     ///
     /// The closure address is re-read from its root before each callback;
     /// `direct` is a static code address and remains valid across relocation.
     #[inline(always)]
-    pub(crate) fn less_equal_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> bool {
+    pub(crate) fn order_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> f64 {
         let r = self
             .direct
             .call(comparator, crate::closure::plain_call_receiver(), a, b);
-        if r <= 0.0 {
-            return true;
+        // One predictable branch for every number. The answer itself must
+        // stay data: when both outcomes were separate returns, LLVM turned
+        // the sort's branch-free choice into a branch on the answer, which
+        // random input mispredicts every other time.
+        if r.is_nan() {
+            order_of_non_number(r)
+        } else {
+            r
         }
-        if r > 0.0 {
-            return false;
-        }
-        // Unary plus implements abstract ToNumber, including rejection of
-        // BigInt returned directly or by an object's coercion hook. Number()
-        // deliberately accepts BigInt and is not the sort coercion contract.
-        let n = unsafe { crate::value::js_dynamic_pos(r) };
-        n <= 0.0 || n.is_nan()
+    }
+
+    /// Stable merge predicate: the comparator's answer for (a, b) is not
+    /// above 0.
+    #[inline(always)]
+    pub(crate) fn less_equal_at(&self, comparator: *const ClosureHeader, a: f64, b: f64) -> bool {
+        self.order_at(comparator, a, b) <= 0.0
+    }
+}
+
+/// -1, 0 or 1 for a comparator result that is not an ordered number. Unary
+/// plus implements abstract ToNumber, including rejection of BigInt returned
+/// directly or by an object's coercion hook. Number() deliberately accepts
+/// BigInt and is not the sort coercion contract. NaN counts as equal.
+#[cold]
+#[inline(never)]
+fn order_of_non_number(r: f64) -> f64 {
+    let n = unsafe { crate::value::js_dynamic_pos(r) };
+    if n > 0.0 {
+        1.0
+    } else if n < 0.0 {
+        -1.0
+    } else {
+        0.0
     }
 }
 
@@ -128,22 +174,17 @@ impl<'s> RootedArrayElems<'s> {
 /// without the family claim.
 pub(crate) struct ScratchWorkspace(());
 
-/// Sort indices into the rooted source instead of moving GC values during
-/// comparisons. The source is private to this sort, so callbacks can move its
-/// objects but cannot mutate its slots. No copied heap value survives a call.
-unsafe fn with_sorted_indices<R>(
-    data: &RootedArrayElems<'_>,
+/// Two private `n`-word buffers, the first to sort and the second as scratch
+/// (both zeroed). `f` may run user code while it uses them.
+unsafe fn with_sort_workspace<T: indices::SortWord, R>(
     n: usize,
-    c: &ComparatorCall,
-    cmp_handle: &crate::gc::RuntimeHandle<'_>,
-    apply: impl FnOnce(&mut [u32]) -> R,
+    f: impl FnOnce(&mut [T], &mut [T]) -> R,
 ) -> R {
-    const STACK_INDICES: usize = 64;
-    if n <= STACK_INDICES {
-        let mut order = [0u32; STACK_INDICES];
-        let mut scratch = [0u32; STACK_INDICES];
-        sort_permutation(data, &mut order[..n], &mut scratch[..n], c, cmp_handle);
-        return apply(&mut order[..n]);
+    const STACK_WORDS: usize = 64;
+    if n <= STACK_WORDS {
+        let mut words = [T::default(); STACK_WORDS];
+        let mut scratch = [T::default(); STACK_WORDS];
+        return f(&mut words[..n], &mut scratch[..n]);
     }
 
     // JS throws bypass Rust destructors. GC-owned workspaces are reclaimed
@@ -154,28 +195,92 @@ unsafe fn with_sorted_indices<R>(
     let scope = crate::gc::RuntimeHandleScope::new();
     #[cfg(perry_gc_instruments)]
     let scratch_cells = crate::wpfacts_check::family::Scratch::enter();
-    let order_handle = scope.root_raw_mut_ptr(crate::buffer::store::store_alloc_scratch(
+    let words_handle = scope.root_raw_mut_ptr(crate::buffer::store::store_alloc_scratch(
         ScratchWorkspace(()),
-        crate::typedarray_hook_slots::KIND_UINT32,
+        T::KIND,
         n as u32,
     ));
     let scratch_handle = scope.root_raw_mut_ptr(crate::buffer::store::store_alloc_scratch(
         ScratchWorkspace(()),
-        crate::typedarray_hook_slots::KIND_UINT32,
+        T::KIND,
         n as u32,
     ));
     #[cfg(perry_gc_instruments)]
     drop(scratch_cells);
-    let order = std::slice::from_raw_parts_mut(
-        order_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut u32,
+    let words = std::slice::from_raw_parts_mut(
+        words_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut T,
         n,
     );
     let scratch = std::slice::from_raw_parts_mut(
-        scratch_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut u32,
+        scratch_handle.with_mut_ptr(crate::typedarray_hook_slots::data_ptr_mut) as *mut T,
         n,
     );
-    sort_permutation(data, order, scratch, c, cmp_handle);
-    apply(order)
+    f(words, scratch)
+}
+
+/// Sort `n` plain numbers with a JS comparator. `fill` writes the input and
+/// `apply` consumes the sorted numbers; neither runs user code. The buffers
+/// are allocated before `fill`, so a caller reads its array through a root.
+///
+/// Only numbers are held across the callback. The comparator itself can move,
+/// so its address is re-read from a root before every call.
+#[inline(never)]
+pub(crate) unsafe fn sort_numbers(
+    comparator: *const ClosureHeader,
+    n: usize,
+    fill: &mut dyn FnMut(&mut [f64]),
+    apply: &mut dyn FnMut(&[f64]),
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cmp_handle = scope.root_raw_const_ptr(comparator);
+    let c = ComparatorCall::new(comparator);
+    with_sort_workspace(n, |values: &mut [f64], scratch| {
+        fill(values);
+        crate::gc::with_stack_roots(
+            [cmp_handle.get_raw_const_ptr::<ClosureHeader>() as *mut u8],
+            |roots| {
+                indices::sort_words(
+                    values,
+                    scratch,
+                    #[inline(always)]
+                    |a, b| roots.with_const_ptr(0, |cmp| c.less_equal_at(cmp, a, b)),
+                );
+            },
+        );
+        apply(values);
+    })
+}
+
+/// [`sort_numbers`] for raw 64-bit lanes and a caller-supplied `a <= b`. The
+/// words are not scanned by the collector: never pass boxed values.
+#[inline(never)]
+pub(crate) unsafe fn sort_lanes(
+    n: usize,
+    fill: &mut dyn FnMut(&mut [u64]),
+    le: &mut dyn FnMut(u64, u64) -> bool,
+    apply: &mut dyn FnMut(&[u64]),
+) {
+    with_sort_workspace(n, |lanes: &mut [u64], scratch| {
+        fill(lanes);
+        indices::sort_words(lanes, scratch, le);
+        apply(lanes);
+    })
+}
+
+/// Sort indices into the rooted source instead of moving GC values during
+/// comparisons. The source is private to this sort, so callbacks can move its
+/// objects but cannot mutate its slots. No copied heap value survives a call.
+unsafe fn with_sorted_indices<R>(
+    data: &RootedArrayElems<'_>,
+    n: usize,
+    c: &ComparatorCall,
+    cmp_handle: &crate::gc::RuntimeHandle<'_>,
+    apply: impl FnOnce(&mut [u32]) -> R,
+) -> R {
+    with_sort_workspace(n, |order, scratch| {
+        sort_permutation(data, order, scratch, c, cmp_handle);
+        apply(order)
+    })
 }
 
 unsafe fn sort_permutation(
@@ -194,9 +299,10 @@ unsafe fn sort_permutation(
             cmp_handle.get_raw_const_ptr::<ClosureHeader>() as *mut u8,
         ],
         |roots| {
-            indices::sort_indices(
+            indices::sort_array_words(
                 order,
                 scratch,
+                c.method.insertion_only_up_to(),
                 #[inline(always)]
                 |a, b| {
                     // Each slot is bound to the shadow stack and rewritten by
@@ -205,7 +311,7 @@ unsafe fn sort_permutation(
                     roots.with_const_ptr(0, |arr: *const ArrayHeader| {
                         roots.with_const_ptr(1, |comparator: *const ClosureHeader| {
                             let elements = crate::array::array_elements_ptr(arr) as *const f64;
-                            c.less_equal_at(
+                            c.order_at(
                                 comparator,
                                 *elements.add(a as usize),
                                 *elements.add(b as usize),
@@ -774,6 +880,23 @@ pub extern "C" fn js_array_sort_with_comparator(
     arr: *mut ArrayHeader,
     comparator: *const ClosureHeader,
 ) -> *mut ArrayHeader {
+    sort_with_comparator(arr, comparator, ArraySortMethod::Sort)
+}
+
+/// `toSorted`'s sort of its fresh copy: the steps of `sort` except for the
+/// order of comparator calls on short arrays (see [`ArraySortMethod`]).
+pub(crate) fn sort_copy_with_comparator(
+    arr: *mut ArrayHeader,
+    comparator: *const ClosureHeader,
+) -> *mut ArrayHeader {
+    sort_with_comparator(arr, comparator, ArraySortMethod::ToSorted)
+}
+
+fn sort_with_comparator(
+    arr: *mut ArrayHeader,
+    comparator: *const ClosureHeader,
+    method: ArraySortMethod,
+) -> *mut ArrayHeader {
     // #2796: a null comparator (validated `undefined`, or absent) means
     // "use the default sort path".
     if comparator.is_null() {
@@ -799,7 +922,13 @@ pub extern "C" fn js_array_sort_with_comparator(
         if arr.is_null() {
             return arr;
         }
-        sort_array_receiver(arr, Some(ComparatorCall::new(comparator)))
+        sort_array_receiver(
+            arr,
+            Some(ComparatorCall {
+                method,
+                ..ComparatorCall::new(comparator)
+            }),
+        )
     }
 }
 

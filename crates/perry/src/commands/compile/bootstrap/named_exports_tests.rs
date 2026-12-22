@@ -1,6 +1,8 @@
 use super::*;
 use perry_hir::types::Type;
-use perry_hir::{Export, Expr, Import, ImportSpecifier, Module, ModuleKind, Stmt};
+use perry_hir::{
+    Export, Expr, Import, ImportSpecifier, Module, ModuleKind, Stmt, TypeAugmentation, TypeExport,
+};
 
 fn fixture(source: &str, name: &str) -> CompilationContext {
     let mut ctx = CompilationContext::new(PathBuf::from("/repo"));
@@ -290,4 +292,272 @@ fn native_manifest_exports_reach_the_ffi_router() {
         }];
         assert!(enforce_static_import_exports(&mut ctx).is_err());
     }
+}
+
+/// Module linking on the first walk's graph (`named_exports::enforce_link`).
+fn link(ctx: &mut CompilationContext) -> anyhow::Result<()> {
+    named_exports::enforce_link(ctx)
+}
+
+fn unused_fixture(name: &str) -> CompilationContext {
+    let mut ctx = fixture("./target.ts", name);
+    ctx.native_modules
+        .get_mut(Path::new("/repo/main.ts"))
+        .unwrap()
+        .init
+        .clear();
+    ctx
+}
+
+/// UNUSEDIMP1: a TypeScript specifier never read as a value is still held to
+/// tsc's rule (TS2305): it must name an export, in value or type space. A
+/// misspelled unused import used to compile silently.
+#[test]
+fn typescript_unused_specifier_must_name_an_export() {
+    let mut ctx = unused_fixture("nosuch");
+    let error = link(&mut ctx).unwrap_err().to_string();
+    assert!(
+        error.contains("does not provide an export named 'nosuch'"),
+        "{error}"
+    );
+    // A value export, or one TypeScript erases, satisfies it.
+    for name in ["existing", "Erased"] {
+        let mut ctx = unused_fixture(name);
+        ctx.native_modules
+            .get_mut(Path::new("/repo/target.ts"))
+            .unwrap()
+            .type_exports
+            .push(TypeExport::Name {
+                exported: "Erased".into(),
+            });
+        link(&mut ctx).unwrap();
+    }
+}
+
+/// `import type` / `import { type X }` edges carry no run-time binding but
+/// still name an export for tsc.
+#[test]
+fn type_only_imports_resolve_in_type_space() {
+    for flag in 0..2 {
+        let mut ctx = fixture("./target.ts", "missing");
+        let import = &mut ctx
+            .native_modules
+            .get_mut(Path::new("/repo/main.ts"))
+            .unwrap()
+            .imports[0];
+        match flag {
+            0 => import.type_only = true,
+            _ => import.runtime_erased = true,
+        }
+        assert!(link(&mut ctx).is_err());
+        add_module(&mut ctx, "types", vec![]);
+        ctx.native_modules
+            .get_mut(Path::new("/repo/types.ts"))
+            .unwrap()
+            .type_exports
+            .push(TypeExport::Name {
+                exported: "Leaf".into(),
+            });
+        ctx.native_modules
+            .get_mut(Path::new("/repo/target.ts"))
+            .unwrap()
+            .type_exports
+            .push(TypeExport::From {
+                source: "./types.ts".into(),
+                imported: "Leaf".into(),
+                exported: "missing".into(),
+            });
+        link(&mut ctx).unwrap();
+    }
+}
+
+/// Type space perry cannot read is not a missing export: a JavaScript target
+/// (typed by a `.d.ts` sidecar), a declaration file, `export =`.
+#[test]
+fn unreadable_type_space_is_not_a_missing_export() {
+    for target in ["/repo/target.js", "/repo/target.d.ts"] {
+        let mut ctx = unused_fixture("nosuch");
+        let module = ctx
+            .native_modules
+            .remove(Path::new("/repo/target.ts"))
+            .unwrap();
+        ctx.native_modules.insert(PathBuf::from(target), module);
+        ctx.native_modules
+            .get_mut(Path::new("/repo/main.ts"))
+            .unwrap()
+            .imports[0]
+            .resolved_path = Some(target.into());
+        link(&mut ctx).unwrap();
+    }
+    let mut ctx = unused_fixture("nosuch");
+    ctx.native_modules
+        .get_mut(Path::new("/repo/target.ts"))
+        .unwrap()
+        .type_exports
+        .push(TypeExport::Assignment);
+    link(&mut ctx).unwrap();
+}
+
+/// A module augmentation (`declare module "./target" { interface Augmented
+/// {} }` in another module of the program) adds its names to the target's
+/// exports for tsc: importing one is valid, other names still fail.
+#[test]
+fn module_augmentation_names_are_type_exports_of_their_target() {
+    for (augmented, ok) in [("Augmented", true), ("Other", false)] {
+        let mut ctx = unused_fixture("Augmented");
+        let mut module = Module::new("augment");
+        module.type_augmentations.push(TypeAugmentation {
+            source: "./target".into(),
+            names: vec![augmented.into()],
+        });
+        ctx.native_modules
+            .insert(PathBuf::from("/repo/augment.ts"), module);
+        ctx.resolve_cache.insert(
+            ("./target".into(), PathBuf::from("/repo")),
+            Some((PathBuf::from("/repo/target.ts"), ModuleKind::NativeCompiled)),
+        );
+        assert_eq!(link(&mut ctx).is_ok(), ok, "{augmented}");
+    }
+}
+
+fn star_fixture(name: &str, used: bool) -> CompilationContext {
+    let mut ctx = fixture("./target.ts", name);
+    if !used {
+        ctx.native_modules
+            .get_mut(Path::new("/repo/main.ts"))
+            .unwrap()
+            .init
+            .clear();
+    }
+    add_module(
+        &mut ctx,
+        "target",
+        vec![
+            Export::ExportAll {
+                source: "./s1.ts".into(),
+            },
+            Export::ExportAll {
+                source: "./s2.ts".into(),
+            },
+        ],
+    );
+    for (module, only) in [("s1", "p"), ("s2", "q")] {
+        add_module(
+            &mut ctx,
+            module,
+            vec![
+                Export::Named {
+                    local: "amb".into(),
+                    exported: "amb".into(),
+                },
+                Export::Named {
+                    local: only.into(),
+                    exported: only.into(),
+                },
+            ],
+        );
+    }
+    ctx
+}
+
+/// ResolveExport: two `export *` entries naming different bindings make the
+/// name ambiguous, a SyntaxError for an importer of it (used or not), and
+/// nothing for importers of the other names.
+#[test]
+fn conflicting_star_exports_fail_only_when_imported() {
+    for used in [true, false] {
+        let error = link(&mut star_fixture("amb", used))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("conflicting star exports for name 'amb'"),
+            "{error}"
+        );
+        for name in ["p", "q"] {
+            link(&mut star_fixture(name, used)).unwrap();
+        }
+    }
+    // A used ambiguous name also fails the final graph's check.
+    let error = enforce_static_import_exports(&mut star_fixture("amb", true))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("conflicting star exports"), "{error}");
+}
+
+/// The final (demand-pruned) graph keeps checking only what code reads; the
+/// unused names were linked on the first walk.
+#[test]
+fn final_graph_check_still_skips_names_typescript_elides() {
+    enforce_static_import_exports(&mut unused_fixture("nosuch")).unwrap();
+}
+
+/// A JavaScript importer links every specifier against the value exports, and
+/// a CommonJS target (no static export list) is not held to a name.
+#[test]
+fn javascript_importer_links_every_specifier_except_against_commonjs() {
+    let mut ctx = unused_fixture("nosuch");
+    let importer = ctx
+        .native_modules
+        .remove(Path::new("/repo/main.ts"))
+        .unwrap();
+    ctx.native_modules
+        .insert(PathBuf::from("/repo/main.js"), importer);
+    assert!(link(&mut ctx).unwrap_err().to_string().contains("main.js"));
+    ctx.native_modules
+        .get_mut(Path::new("/repo/target.ts"))
+        .unwrap()
+        .imports
+        .push(Import {
+            source: "perry:cjs".into(),
+            specifiers: vec![ImportSpecifier::Named {
+                imported: "cache".into(),
+                local: "__perry_cjs_cache".into(),
+            }],
+            is_native: false,
+            module_kind: ModuleKind::NativeCompiled,
+            resolved_path: None,
+            type_only: false,
+            runtime_erased: false,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+    link(&mut ctx).unwrap();
+}
+
+/// Two stars reaching the same declaration export one binding (a diamond),
+/// and an explicit export shadows the stars.
+#[test]
+fn agreeing_or_shadowed_star_exports_are_not_ambiguous() {
+    let mut ctx = star_fixture("amb", true);
+    add_module(
+        &mut ctx,
+        "leaf",
+        vec![Export::Named {
+            local: "amb".into(),
+            exported: "amb".into(),
+        }],
+    );
+    for module in ["s1", "s2"] {
+        ctx.native_modules
+            .get_mut(Path::new(&format!("/repo/{module}.ts")))
+            .unwrap()
+            .exports = vec![Export::ExportAll {
+            source: "./leaf.ts".into(),
+        }];
+    }
+    link(&mut ctx).unwrap();
+
+    let mut ctx = star_fixture("amb", true);
+    ctx.native_modules
+        .get_mut(Path::new("/repo/target.ts"))
+        .unwrap()
+        .exports
+        .push(Export::Named {
+            local: "own".into(),
+            exported: "amb".into(),
+        });
+    link(&mut ctx).unwrap();
 }

@@ -49,22 +49,17 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
     }
 
-    println!("cargo:rerun-if-env-changed=LLVM_SYS_221_PREFIX");
     println!("cargo:rerun-if-env-changed=LLVM_SYS_231_PREFIX");
     println!("cargo:rerun-if-changed=src/wasm32/target_options.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/unique_sections.cpp");
-    println!("cargo::rustc-check-cfg=cfg(perry_llvm23)");
-    let (llvm_major, llvm_config) = linked_llvm();
-    if llvm_major == 23 {
-        println!("cargo:rustc-cfg=perry_llvm23");
-    }
-    let prefix_var = format!("LLVM_SYS_{llvm_major}1_PREFIX");
+    let llvm_config = linked_llvm();
+    let prefix_var = "LLVM_SYS_231_PREFIX";
     let wasi = std::env::var_os("CARGO_FEATURE_TARGET_WASI").is_some();
     let inprocess = std::env::var_os("CARGO_FEATURE_LLVM_INPROCESS").is_some();
     if wasi || inprocess {
         let include = if let Some(config) = &llvm_config {
             std::path::PathBuf::from(llvm_config_output(config, "--includedir"))
-        } else if let Some(prefix) = std::env::var_os(&prefix_var) {
+        } else if let Some(prefix) = std::env::var_os(prefix_var) {
             std::path::PathBuf::from(prefix).join("include")
         } else {
             let output = std::process::Command::new("llvm-config")
@@ -102,8 +97,8 @@ fn main() {
         return;
     }
 
-    let prefix = std::env::var_os(&prefix_var).unwrap_or_else(|| {
-        panic!("{prefix_var} must point to the LLVM {llvm_major} development archive on Windows")
+    let prefix = std::env::var_os(prefix_var).unwrap_or_else(|| {
+        panic!("{prefix_var} must point to the LLVM 23 development archive on Windows")
     });
     let lib_dir = std::path::PathBuf::from(prefix).join("lib");
     if !lib_dir.join("LLVM-C.lib").is_file() {
@@ -122,38 +117,28 @@ fn main() {
         .compile("perry_windows_llvm_init");
 }
 
-/// The LLVM major the `llvm-sys` dependency binds, and the `llvm-config` it
-/// resolved. Each llvm-sys major declares its own `links` key, so exactly one
-/// `DEP_LLVM_<major>_*` set is present.
-/// llvm-sys accepts any NEWER LLVM than it binds; its Rust enums then
-/// mis-type values that LLVM renumbered (LLVM 23 replaced opcode `LLVMBr`
-/// with `LLVMUncondBr`/`LLVMCondBr`), so a mismatch is refused here.
-fn linked_llvm() -> (u32, Option<String>) {
-    for major in [23u32, 22] {
-        if let Ok(config) = std::env::var(format!("DEP_LLVM_{major}_CONFIG_PATH")) {
-            let version = llvm_config_output(&config, "--version");
-            let found: u32 = version
-                .split('.')
-                .next()
-                .and_then(|m| m.parse().ok())
-                .unwrap_or(0);
-            assert_eq!(
-                found, major,
-                "llvm-sys binds LLVM {major} but resolved {config} (LLVM {version}); \
-                 set LLVM_SYS_{major}1_PREFIX to an LLVM {major} install"
-            );
-            return (major, Some(config));
-        }
-    }
-    // `no-llvm-linking` (Windows) exports nothing; the pinned prefix decides.
-    let major = if std::env::var_os("LLVM_SYS_231_PREFIX").is_some()
-        && std::env::var_os("LLVM_SYS_221_PREFIX").is_none()
-    {
-        23
-    } else {
-        22
-    };
-    (major, None)
+/// The `llvm-config` llvm-sys 231 resolved, checked to be LLVM 23.
+/// llvm-sys itself never picks an older LLVM, which keeps out release/22.x and
+/// its miscompile of integer SUB reductions that LoopUnroll splits into
+/// parallel accumulators (LLVM #210957, fixed in every 23.1 release). It
+/// accepts any NEWER LLVM, whose renumbered enums its Rust types would then
+/// mis-type (as 23 did to 22's `LLVMBr`), so a newer major is refused here.
+/// `no-llvm-linking` (Windows) exports no `DEP_LLVM_23_*`; there
+/// `LLVM_SYS_231_PREFIX` names the install.
+fn linked_llvm() -> Option<String> {
+    let config = std::env::var("DEP_LLVM_23_CONFIG_PATH").ok()?;
+    let version = llvm_config_output(&config, "--version");
+    let found: u32 = version
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .unwrap_or(0);
+    assert_eq!(
+        found, 23,
+        "llvm-sys binds LLVM 23 but resolved {config} (LLVM {version}); \
+         set LLVM_SYS_231_PREFIX to an LLVM 23 install"
+    );
+    Some(config)
 }
 
 fn llvm_config_output(config: &str, arg: &str) -> String {

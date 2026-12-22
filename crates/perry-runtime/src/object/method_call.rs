@@ -493,11 +493,67 @@ pub unsafe extern "C-unwind" fn js_method_call_split_text(
                 callee_text,
             )
         }
+        _ => js_method_call_value_text(value, recv, args_ptr, argc, callee_text),
+    }
+}
+
+/// [`js_method_call_value`] for a call site that names its callee:
+/// `callee_text` is null or a static NUL-terminated string the not-a-function
+/// TypeError prints.
+///
+/// # Safety
+/// As [`js_method_call_value`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_method_call_value_text(
+    value: f64,
+    recv: f64,
+    args_ptr: *const f64,
+    argc: usize,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
+    match value.to_bits() {
         // Without a text, `js_method_call_value` keeps the untexted entry's message.
         crate::value::TAG_UNDEFINED | crate::value::TAG_NULL | 0 if !callee_text.is_null() => {
             crate::closure::throw_not_callable_named(callee_text)
         }
-        _ => js_method_call_value(value, recv, args_ptr, argc),
+        // A primitive the read answered (`Object.name` is a string) is not
+        // callable either (13.3.6.2 step 4): the site's text names it.
+        bits if !callee_text.is_null() && crate::closure::is_primitive_never_callable(bits) => {
+            crate::closure::throw_not_callable_named(callee_text)
+        }
+        _ => {
+            if !callee_text.is_null() {
+                throw_unless_object_callable(value, callee_text);
+            }
+            js_method_call_value(value, recv, args_ptr, argc)
+        }
+    }
+}
+
+/// An object, an array, a Symbol or a Proxy of no function is not callable
+/// (ECMA-262 7.2.3): the site's text names it. A function value leaves on its
+/// header word; `%Function.prototype%` and a class object keep the value
+/// call's own arms.
+#[inline(always)]
+pub(crate) unsafe fn throw_unless_object_callable(
+    value: f64,
+    callee_text: *const std::ffi::c_char,
+) {
+    if value.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+        && !super::value_is_callable(value)
+    {
+        throw_unless_proxy_or_class_callable(value, callee_text);
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn throw_unless_proxy_or_class_callable(value: f64, callee_text: *const std::ffi::c_char) {
+    if !crate::proxy_hooks::proxy_wraps_callable(value)
+        && !super::is_function_prototype_object_value(value)
+        && !super::is_class_object_value(value)
+    {
+        crate::closure::throw_not_callable_named(callee_text);
     }
 }
 
@@ -776,6 +832,21 @@ pub unsafe extern "C-unwind" fn js_method_call_value(
 /// `args` is null or a live array.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_call_value_apply(func: f64, recv: f64, args: i64) -> f64 {
+    js_method_call_value_apply_text(func, recv, args, std::ptr::null())
+}
+
+/// [`js_method_call_value_apply`] for a call site that names its callee, as
+/// [`js_method_call_value_text`] does.
+///
+/// # Safety
+/// As [`js_method_call_value_apply`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_method_call_value_apply_text(
+    func: f64,
+    recv: f64,
+    args: i64,
+    callee_text: *const std::ffi::c_char,
+) -> f64 {
     let arr = args as *const crate::array::ArrayHeader;
     let len = if arr.is_null() {
         0
@@ -785,7 +856,7 @@ pub unsafe extern "C-unwind" fn js_method_call_value_apply(func: f64, recv: f64,
     let buf: Vec<f64> = (0..len)
         .map(|i| crate::array::js_array_get_f64(arr, i as u32))
         .collect();
-    js_method_call_value(func, recv, buf.as_ptr(), buf.len())
+    js_method_call_value_text(func, recv, buf.as_ptr(), buf.len(), callee_text)
 }
 
 /// Can reading `name` off `recv` run code or throw? A nullish receiver throws,
@@ -870,7 +941,9 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
     if value.to_bits() == METHOD_SITE_BY_NAME || value.to_bits() == METHOD_SITE_BY_NAME_DIRECT {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    if value.to_bits() == crate::value::TAG_UNDEFINED {
+    if value.to_bits() == crate::value::TAG_UNDEFINED
+        && !undefined_was_read(recv_h.get_nanbox_f64(), name, key_h.get_nanbox_f64())
+    {
         // Each read may have collected: re-read the rooted receiver and key.
         let key = || {
             (key_h.get_nanbox_u64() & crate::value::POINTER_MASK)
@@ -882,8 +955,36 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
         if let Some(inherited) = weak_receiver_inherited_get(recv_h.get_nanbox_f64(), key()) {
             return inherited;
         }
+        if let Some(inherited) = native_receiver_inherited_get(recv_h.get_nanbox_f64(), key()) {
+            return inherited;
+        }
     }
     value
+}
+
+/// Is the `undefined` that the generic get answered for the function or weak
+/// wrapper `recv` the property's VALUE rather than its absence? It is when
+/// `recv` owns `name` (`f.call = undefined`: [[Get]] ends at an own key,
+/// ECMA-262 10.1.8.1 step 2), and when a getter or a trap on the chain
+/// produced it: the inherited reads below would run that code a second time.
+/// `false` for any other receiver; those reads decline it.
+unsafe fn undefined_was_read(recv: f64, name: &[u8], key: f64) -> bool {
+    if recv.to_bits() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+        return false;
+    }
+    let addr = addr_of(recv);
+    let owned = if crate::closure::is_closure_ptr(addr) {
+        std::str::from_utf8(name)
+            .is_ok_and(|name| super::has_own_helpers::closure_own_key_present(addr, name))
+    } else if crate::object::weak_wrapper_class_id(recv).is_some() {
+        super::object_ops::own_property_present(
+            addr as *mut ObjectHeader,
+            addr_of(key) as *const crate::StringHeader,
+        )
+    } else {
+        return false;
+    };
+    owned || lookup_is_observable(recv, name)
 }
 
 /// The generic field get answers a NaN-boxed WeakMap / WeakSet / WeakRef /
@@ -902,6 +1003,30 @@ unsafe fn weak_receiver_inherited_get(
     key: *const crate::string::StringHeader,
 ) -> Option<f64> {
     crate::object::weak_wrapper_class_id(recv)?;
+    prototype_get(recv, key)
+}
+
+/// The generic field get answers a Symbol, a Promise and a native handle (a
+/// `Response`, a `FormData`) with their family's own members only: what
+/// `%Object.prototype%` gives them (`toLocaleString`, `hasOwnProperty`) reads
+/// as absent. `None` for any other receiver.
+unsafe fn native_receiver_inherited_get(
+    recv: f64,
+    key: *const crate::string::StringHeader,
+) -> Option<f64> {
+    let value = crate::value::JSValue::from_bits(recv.to_bits());
+    if !value.is_handle()
+        && crate::symbol::js_is_symbol(recv) == 0
+        && crate::promise::js_value_is_promise(recv) == 0
+    {
+        return None;
+    }
+    prototype_get(recv, key)
+}
+
+/// [[Get]] of `key` on the prototype of `recv`, with `recv` as the getter's
+/// `this`. `None` when there is no prototype.
+unsafe fn prototype_get(recv: f64, key: *const crate::string::StringHeader) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = scope.root_nanbox_f64(recv);
     let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));

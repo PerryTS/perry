@@ -148,7 +148,16 @@ pub(crate) unsafe fn key_at(t: *const Table, i: u32) -> *mut u64 {
 
 /// Tombstone entry `i`. Its index bucket keeps the probe chain; the next
 /// growth compacts dynamic entries (the fixed prefix stays in place).
+///
+/// Both words it drops are logged first (SATB): a marking cycle may reach the
+/// key (a heap string or symbol) and an overflow-only value through no other
+/// word. A `SLOT_REF` entry's value word is a slot number; its fixed slot was
+/// written, and logged, by `write_fixed`.
 pub(crate) unsafe fn tombstone(t: *mut Table, i: u32) {
+    crate::gc::satb_pre_store(key_at(t, i));
+    if *attrs_at(t, i) & SLOT_REF == 0 {
+        crate::gc::satb_pre_store(value_at(t, i));
+    }
     *key_at(t, i) = TAG_HOLE;
     *value_at(t, i) = crate::value::TAG_UNDEFINED;
     *attrs_at(t, i) = 0;
@@ -977,6 +986,7 @@ pub(crate) unsafe fn delete_untabled(obj: *mut ObjectHeader, key: &[u8]) -> Opti
                     slot,
                 );
             if hole && super::layout_desc::is_family_object(obj) {
+                super::layout_desc::debug_assert_fixed_slots(obj);
                 return Some(true);
             }
             // A refused delete changes nothing, so it establishes no
@@ -1001,6 +1011,7 @@ pub(crate) unsafe fn delete_untabled(obj: *mut ObjectHeader, key: &[u8]) -> Opti
             }
             if super::layout_desc::is_family_object(obj) {
                 // An absent family spelling has no order entry to retire.
+                super::layout_desc::debug_assert_fixed_slots(obj);
                 return Some(true);
             }
         }

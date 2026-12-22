@@ -38,6 +38,8 @@ pub(crate) use static_exports::{
     js_native_export_646e73_5265736f6c766572 as dns_resolver_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
+    js_native_export_696e73706563746f722f70726f6d69736573_53657373696f6e as inspector_promises_session_export,
+    js_native_export_696e73706563746f72_53657373696f6e as inspector_session_export,
     stream_export_value,
 };
 pub(crate) mod constants;
@@ -1017,7 +1019,8 @@ pub(crate) fn normalize_native_module_alias(module_name: &str) -> &str {
         "util/types" => "util.types",
         // #6563: `@lydell/node-pty` is an API-identical fork of node-pty
         // (opencode's import); both names resolve to the one runtime pty.
-        "@lydell/node-pty" | "bun-pty" => "node-pty",
+        // `bun-pty` keeps its own name: its exit payload differs.
+        "@lydell/node-pty" => "node-pty",
         _ => module_name,
     }
 }
@@ -1189,6 +1192,13 @@ unsafe fn installed_property_by_name(
     // `readline.promises` is the `readline/promises` submodule namespace.
     if module_name == "readline" && property_name == "promises" {
         return crate::node_submodules::commonjs_value("readline_promises");
+    }
+    // `timers.promises` is the `timers/promises` object. A named read of it
+    // (`import { promises } from "node:timers"`, and the `import * as`
+    // namespace that re-exports it) installs only the `timers/promises`
+    // registry, never the `timers` constant getter, so resolve it here.
+    if module_name == "timers" && property_name == "promises" {
+        return crate::node_submodules::commonjs_value("timers_promises");
     }
     if module_name == "dns" && property_name == "promises" {
         crate::dns::dns_promises_init_servers_from_callback_if_unset();

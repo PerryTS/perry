@@ -629,10 +629,20 @@
                 return Ok(result);
             }
             "opendirSync" if !args.is_empty() => {
-                let p = lower_expr(ctx, &args[0])?;
-                return Ok(ctx
-                    .block()
-                    .call(DOUBLE, "js_fs_opendir_sync", &[(DOUBLE, &p)]));
+                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let p = arg_values[0].clone();
+                let options = if args.len() >= 2 {
+                    arg_values[1].clone()
+                } else {
+                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+                };
+                let result = ctx.block().call(
+                    DOUBLE,
+                    "js_fs_opendir_sync",
+                    &[(DOUBLE, &p), (DOUBLE, &options)],
+                );
+                arg_group.release(ctx);
+                return Ok(result);
             }
             "globSync" if !args.is_empty() => {
                 let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;

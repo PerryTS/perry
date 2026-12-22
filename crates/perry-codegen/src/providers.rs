@@ -104,6 +104,15 @@ pub fn program_providers<'a>(
                 }
             }
         }
+        // A stream subclass's super() emits a stdlib call even when all
+        // uses of the instance are dynamic and there is no direct new.
+        if module
+            .classes
+            .iter()
+            .any(|class| class.web_stream_base().is_some())
+        {
+            walk.set.insert(STREAMS);
+        }
         for_each_expr(module, &mut |expr| walk.visit(expr));
     }
     let Walk {
@@ -250,9 +259,7 @@ impl Walk {
             } if property == "WebSocket" && matches!(object.as_ref(), Expr::GlobalGet(_)) => {
                 hand_lowered(set, Surface::Global(property))
             }
-            // `new globalThis.X()`, `new net.BlockList()`: `expr/new_dynamic.rs`
-            // reroutes a member callee to the constructor arms by its property
-            // name (`lower_new`, `lower_global_intrinsic_new`).
+            // The runtime constructor read from a member still needs its provider.
             Expr::NewDynamic { callee, .. } => {
                 // Host construction always reads the actual property value;
                 // it never takes the standalone global-intrinsic shortcuts.

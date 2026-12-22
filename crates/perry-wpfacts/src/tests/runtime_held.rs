@@ -54,7 +54,11 @@ fn remove_listener_listener_runs() {
         r.removeAllListeners("q1");
     "#
     ));
-    assert!(runs(&pf), "removeListener listener judged never run\n{}", pf.dump_text());
+    assert!(
+        runs(&pf),
+        "removeListener listener judged never run\n{}",
+        pf.dump_text()
+    );
 }
 
 /// events/test_gap_10508_event_emitter_helpers.ts: with captureRejections the
@@ -74,7 +78,11 @@ fn capture_rejections_error_listener_runs() {
         o.on("w", () => {{}});
     "#
     ));
-    assert!(runs(&pf), "error listener judged never run\n{}", pf.dump_text());
+    assert!(
+        runs(&pf),
+        "error listener judged never run\n{}",
+        pf.dump_text()
+    );
 }
 
 /// capture-rejections-held.ts: with a `Symbol.for("nodejs.rejection")`
@@ -90,7 +98,11 @@ fn capture_rejections_rejection_method_runs() {
         cr.emit("ev");
     "#
     ));
-    assert!(runs(&pf), "nodejs.rejection method judged never run\n{}", pf.dump_text());
+    assert!(
+        runs(&pf),
+        "nodejs.rejection method judged never run\n{}",
+        pf.dump_text()
+    );
 }
 
 /// cluster/cluster_4962.ts: the primary's `listening` listener, which the
@@ -104,7 +116,11 @@ fn cluster_listening_listener_runs() {
         for (let i = 0; i < 2; i++) cluster.fork();
     "#
     ));
-    assert!(runs(&pf), "listening listener judged never run\n{}", pf.dump_text());
+    assert!(
+        runs(&pf),
+        "listening listener judged never run\n{}",
+        pf.dump_text()
+    );
 }
 
 /// Control: a function no runtime body keeps stays never run (the rule
@@ -119,5 +135,9 @@ fn function_no_runtime_body_keeps_stays_inactive() {
         console.log("x", typeof box);
     "#
     ));
-    assert!(!runs(&pf), "a function nothing calls runs\n{}", pf.dump_text());
+    assert!(
+        !runs(&pf),
+        "a function nothing calls runs\n{}",
+        pf.dump_text()
+    );
 }

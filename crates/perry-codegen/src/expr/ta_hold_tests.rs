@@ -13,11 +13,13 @@ use perry_hir::{
 
 const READ_A: u32 = 31;
 const READ_B: u32 = 33;
+const STORE: u32 = 35;
 
 fn ir(module: &Module) -> String {
     let mut elision = ElisionFacts::default();
     elision.ta_elements.insert(READ_A, 1);
     elision.ta_elements.insert(READ_B, 1);
+    elision.ta_elements.insert(STORE, 1);
     let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
     opts.program_facts = ProgramFactsView {
         elision: std::sync::Arc::new(elision),
@@ -179,9 +181,12 @@ fn a_raw_call_in_a_live_region_fails_the_region_proof() {
 }
 
 /// A binding with a proven VIEW site (R-TA-VIEW: the receiver may be a
-/// `subarray` view) is not held: the owner compute gives a view length 0.
+/// `subarray` view) is held as a view hold (R-TA-VIEW-HOLD): the entry
+/// computation is inline, and every refresh after a collecting call is one
+/// call of the shape's out-of-line helper (a GC leaf with no call in it)
+/// whose pair the caller stores (the region proof accepted the function).
 #[test]
-fn a_binding_with_a_proven_view_site_is_not_held() {
+fn a_view_hold_refreshes_through_its_shape_helper() {
     let module = scan(Vec::new(), &[READ_A, READ_B], params(), |_| {});
     let mut elision = ElisionFacts::default();
     elision.ta_elements.insert(READ_A, 1);
@@ -196,9 +201,66 @@ fn a_binding_with_a_proven_view_site_is_not_held() {
         .expect("LLVM IR should be UTF-8");
     let f = body(&ir, "scan");
     assert!(
-        !f.contains("; ta.hold.entry"),
-        "a view binding is held:\n{f}"
+        f.contains("; ta.hold.entry"),
+        "a view binding is not held:\n{f}"
     );
+    let lines: Vec<&str> = f.lines().collect();
+    let mut refreshes = 0;
+    for (i, line) in lines.iter().enumerate() {
+        if !line.contains("; ta.hold.refresh") {
+            continue;
+        }
+        refreshes += 1;
+        let call = lines[i + 1..]
+            .iter()
+            .take(6)
+            .find(|l| l.contains("call ") && !l.contains(" asm "))
+            .unwrap_or_else(|| panic!("a view refresh without its helper call:\n{f}"));
+        assert!(
+            call.contains("call preserve_mostcc <2 x i64> @perry_ta_view_hold_")
+                && call.contains("\"gc-leaf-function\""),
+            "a view refresh is not the leaf helper call: {call}\n{f}"
+        );
+    }
+    assert!(
+        refreshes >= 2,
+        "expected the poll and the slow exits refreshed:\n{f}"
+    );
+    let defs: Vec<&str> = ir
+        .lines()
+        .filter(|l| l.starts_with("define") && l.contains("@perry_ta_view_hold_"))
+        .collect();
+    assert_eq!(defs.len(), 1, "one helper per shape:\n{defs:?}");
+    let helper = &ir[ir.find(defs[0]).expect("helper")..];
+    let helper = &helper[..helper.find("\n}").expect("helper end")];
+    assert!(
+        !helper.contains("call "),
+        "the refresh helper calls:\n{helper}"
+    );
+    // A module split into codegen units builds the helper from its lines
+    // (the native construction path): its `<2 x i64>` return type and the
+    // pair it builds must come out as LLVM's own reader makes them.
+    let helper = format!("{helper}\n}}\n");
+    let ctx = inkwell::context::Context::create();
+    let text = crate::inprocess::parse_ir_text(&ctx, &helper, "view_helper_text")
+        .unwrap_or_else(|e| panic!("the helper does not parse alone: {e}\n{helper}"));
+    let native = crate::inprocess::parse_ir_text(&ctx, "", "view_helper_native")
+        .expect("empty module parses");
+    crate::dialect::predeclare_function_from_text(&ctx, &native, &helper).expect("predeclare");
+    crate::dialect::add_function_from_text(&ctx, &native, &helper)
+        .unwrap_or_else(|e| panic!("{e:#}\n{helper}"));
+    native.verify().expect("native helper verifies");
+    let printed = |m: &inkwell::module::Module<'_>| {
+        let all = m.print_to_string().to_string();
+        let at = all.find("define ").expect("helper define");
+        all[at..].to_string()
+    };
+    assert!(
+        printed(&native).contains("<2 x i64> @perry_ta_view_hold_"),
+        "{}",
+        printed(&native)
+    );
+    assert_eq!(printed(&native), printed(&text));
 }
 
 #[test]
@@ -248,8 +310,8 @@ fn a_body_with_try_holds_nothing() {
 }
 
 #[test]
-fn one_access_per_iteration_does_not_repay_the_entry() {
-    assert!(!held(&scan(Vec::new(), &[READ_A], params(), |_| {})));
+fn one_access_per_iteration_is_held() {
+    assert!(held(&scan(Vec::new(), &[READ_A], params(), |_| {})));
 }
 
 #[test]
@@ -277,4 +339,69 @@ fn a_parameter_mapped_by_sloppy_arguments_is_not_held() {
     assert!(!held(&scan(Vec::new(), &[READ_A, READ_B], ps, |f| {
         f.is_strict = false;
     })));
+}
+
+/// R-TA-HOLD-LOCAL: `b` is a body local, `var b = src` (a hoisted `Let` of
+/// `undefined`, then the declarator's `Let`), with `extra` statements at the
+/// start of the loop body.
+fn scan_local(extra: Vec<Stmt>, reads: &[u32]) -> Module {
+    let ps = vec![
+        param(7, "src", Type::Named("Uint8Array".to_string())),
+        param(2, "n", Type::Number),
+    ];
+    scan(extra, reads, ps, |f| {
+        let var = |init: Expr| Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 1,
+            name: "b".to_string(),
+            ty: Type::Any,
+            mutable: true,
+            init: Some(init),
+        };
+        f.body.insert(0, var(Expr::Undefined));
+        f.body.insert(1, var(Expr::LocalGet(7)));
+    })
+}
+
+#[test]
+fn a_local_bound_outside_every_loop_is_held() {
+    assert!(held(&scan_local(Vec::new(), &[READ_A, READ_B])));
+}
+
+#[test]
+fn a_local_written_inside_the_loop_is_not_held() {
+    let write = Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::LocalGet(7))));
+    assert!(!held(&scan_local(vec![write], &[READ_A, READ_B])));
+}
+
+#[test]
+fn a_local_declared_inside_the_loop_is_not_held() {
+    let redeclare = Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id: 1,
+        name: "b".to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::LocalGet(7)),
+    };
+    assert!(!held(&scan_local(vec![redeclare], &[READ_A, READ_B])));
+}
+
+/// An untyped `b[i] = v` keeps its `PutValueSet` form; a proven one is a
+/// site of the hold like a read (one read + one store = two sites).
+#[test]
+fn a_proven_put_value_store_is_a_site() {
+    let store = Stmt::Expr(Expr::PutValueSet {
+        target: Box::new(Expr::LocalGet(1)),
+        key: Box::new(Expr::LocalGet(4)),
+        value: Box::new(Expr::Number(1.0)),
+        receiver: Box::new(Expr::LocalGet(1)),
+        strict: true,
+        element_offset: STORE,
+        byte_offset: 0,
+        byte_end: 0,
+    });
+    assert!(held(&scan_local(vec![store], &[READ_A])));
 }

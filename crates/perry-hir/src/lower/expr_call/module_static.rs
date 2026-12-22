@@ -1336,6 +1336,7 @@ pub(super) fn try_module_static_methods(
                     let method_name = method_ident.sym.as_ref();
                     if matches!(method_name, "timeout" | "abort" | "any") {
                         return Ok(Ok(Expr::StaticMethodCall {
+                            callee_text: None,
                             byte_offset: crate::lower::call_token(call),
                             class_name: "AbortSignal".to_string(),
                             method_name: method_name.to_string(),

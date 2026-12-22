@@ -46,8 +46,13 @@ const INSTALLS: &[(&str, &[&str])] = &[
             "full",
             "http-client",
             "streams-brotli",
+            "streams-compression",
             "web-fetch",
         ],
+    ),
+    (
+        "js_stdlib_install_streams_compression",
+        &["default", "full", "streams-brotli", "streams-compression"],
     ),
     (
         "js_stdlib_install_events",

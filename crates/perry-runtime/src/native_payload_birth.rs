@@ -180,6 +180,67 @@ pub(super) fn alloc_payload_only<T: 'static>(
     value.get_nanbox_f64()
 }
 
+/// [`alloc_payload_only`] for a family whose instances are exotic read
+/// receivers (`proto_validity::mark_exotic_read_receiver`). The memo's low
+/// half records the shape that mark reaches from the recorded birth shape, so
+/// a later birth is stamped with it instead of transitioning to it.
+pub(super) fn alloc_payload_only_exotic_read<T: 'static>(
+    family: &'static NativePayloadFamily,
+    payload: T,
+    external_bytes: usize,
+    memo: &'static BirthMemo,
+) -> f64 {
+    let value = alloc_payload_only(family, payload, external_bytes, memo);
+    let js = crate::JSValue::from_bits(value.to_bits());
+    if !js.is_pointer() {
+        return value;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let restamp = |obj: *mut ObjectHeader| {
+        let recorded = memo.with(std::cell::Cell::get);
+        let born = unsafe { crate::object::shapes::object_shape_stamp(obj) };
+        if born.0 != (recorded >> 32) as u32 {
+            unsafe { crate::object::shapes::restamp_object_proto_id(obj) };
+            return;
+        }
+        let marked = LayoutWord(recorded as u32);
+        if unsafe { marked_shape_replays(obj, born, marked) } {
+            unsafe { stamp(obj, marked) };
+        } else {
+            let reached = unsafe { crate::object::shapes::restamp_object_proto_id(obj) };
+            memo.with(|m| m.set(recorded & !0xFFFF_FFFF | u64::from(reached)));
+        }
+    };
+    unsafe {
+        crate::object::proto_validity::mark_exotic_read_receiver_then(
+            js.as_pointer::<ObjectHeader>() as usize,
+            restamp,
+        )
+    };
+    value.get_nanbox_f64()
+}
+
+/// Whether `marked` is still the shape the exotic mark takes a receiver in the
+/// birth shape `born` to: the same keys, a per-object prototype identity.
+unsafe fn marked_shape_replays(
+    obj: *mut ObjectHeader,
+    born: LayoutWord,
+    marked: LayoutWord,
+) -> bool {
+    use crate::object::shapes::{self, PROTO_ID_PER_OBJECT};
+    marked.0 != 0
+        && shapes::shape_is_attributed_filled_birth(
+            marked,
+            PROTO_ID_PER_OBJECT,
+            1,
+            shapes::store_kind::receiver_ordinary_kind(obj),
+        )
+        && any_lanes(marked, 1)
+        && shapes::shape_keys_and_proto_for_word(marked).map(|(keys, ..)| keys)
+            == shapes::shape_keys_and_proto_for_word(born).map(|(keys, ..)| keys)
+}
+
 /// The payload-only instance in the recorded shape `instance_id`, or `None`
 /// when the record no longer names a one-slot birth on the family prototype.
 unsafe fn born_payload_only(

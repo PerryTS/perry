@@ -141,7 +141,7 @@ mod tests {
         let cp = scope.root_nanbox_f64(cp_box_ptr(crate::object::js_object_alloc(0, 4).cast()));
         let err = cp_make_error(
             "spawn /missing ENOENT",
-            &[("code", cp_box_string("ENOENT"))],
+            &[("code", CpErrField::Str("ENOENT"))],
         );
         cp_set_field(cp.get_nanbox_f64(), b"__cpError", err);
         cp

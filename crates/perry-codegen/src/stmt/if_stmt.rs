@@ -182,9 +182,6 @@ pub(crate) fn lower_if(
         .as_ref()
         .and_then(|(id, _, _)| ctx.snapshot_guarded_proof(id));
 
-    let i1 = lower_if_condition_i1(ctx, condition)?;
-    let alias_entry_snapshot = NativeArenaOwnerAliasSnapshot::capture(ctx);
-
     let then_idx = ctx.new_block("if.then");
     let else_idx = ctx.new_block("if.else");
     let merge_idx = ctx.new_block("if.merge");
@@ -193,8 +190,22 @@ pub(crate) fn lower_if(
     let else_label = ctx.block_label(else_idx);
     let merge_label = ctx.block_label(merge_idx);
 
-    // Emit the branch in the incoming current block.
-    ctx.block().cond_br(&i1, &then_label, &else_label);
+    // R-TA-INT-CMP-BRANCH: an integer element compare may branch from each
+    // of its arms itself (`typed_element::try_branch_int_compare`).
+    let saved_test = ctx.branch_test.replace((
+        condition as *const perry_hir::Expr as usize,
+        then_label.clone(),
+        else_label.clone(),
+    ));
+    let lowered = lower_if_condition_i1(ctx, condition);
+    ctx.branch_test = saved_test;
+    let i1 = lowered?;
+    let alias_entry_snapshot = NativeArenaOwnerAliasSnapshot::capture(ctx);
+
+    // Emit the branch in the incoming current block (unless the test did).
+    if !ctx.block().is_terminated() {
+        ctx.block().cond_br(&i1, &then_label, &else_label);
+    }
 
     // Compile then branch.
     ctx.current_block = then_idx;

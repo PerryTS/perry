@@ -34,10 +34,11 @@ pub(crate) mod unobservable_private_statics;
 // this list in sync with each sibling's `pub fn` declarations.
 pub(crate) use block::{
     cic_function, collect_annexb_block_fn_decl_names, collect_lexical_decl_names,
-    collect_var_binding_names_from_pat, collect_var_binding_names_from_stmt,
-    compute_prealloc_for_hoisted_closures, enter_class_rename_scope, enter_forward_class_scope,
-    exit_class_rename_scope, exit_forward_class_scope, is_hidden_pending_binding, lower_block_stmt,
-    lower_block_stmt_scoped, lower_fn_body_block_stmt, lower_stmts_using_aware,
+    collect_pat_forward_idents, collect_var_binding_names_from_pat,
+    collect_var_binding_names_from_stmt, compute_prealloc_for_hoisted_closures,
+    direct_lexical_idents, enter_class_rename_scope, enter_forward_class_scope,
+    exit_class_rename_scope, exit_forward_class_scope, hidden_name, is_hidden_pending_binding,
+    lower_block_stmt, lower_block_stmt_scoped, lower_fn_body_block_stmt, lower_stmts_using_aware,
     pre_register_forward_captured_lets, rebind_nested_forward_scope_lets,
     register_switch_case_tdz_lets, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,

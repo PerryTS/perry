@@ -77,7 +77,9 @@ mod string_trim;
 mod symbol_description;
 mod thenable_assimilation;
 mod transient_handles;
+mod typed_array_setter_hop;
 mod utf16_index;
+mod v8_serde;
 
 /// The address a handle currently holds, as an integer: what a movement
 /// witness compares before and after a collection. Never dereferenced.

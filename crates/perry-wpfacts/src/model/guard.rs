@@ -77,6 +77,22 @@ pub const TYPEOF_OBJ: u8 = 29;
 pub const NOT_TYPEOF_OBJ: u8 = 30;
 pub const TYPEOF_FN: u8 = 31;
 pub const NOT_TYPEOF_FN: u8 = 32;
+/// R-ITER-SELF (`Cons::IterSelf`): an `@@iterator` read with which the
+/// runtime's GetIterator returns the value itself (`undefined`) or throws
+/// (any other primitive, a non-function object): every primitive, and any
+/// object but a program function, a native function or a bound function
+/// (a class ref is called through no closure pointer: it is kept too).
+pub const ITER_SELF: u8 = 33;
+/// Rule PX-KEY-NUM: a primitive key value whose ToPropertyKey (ECMA-262
+/// 7.1.19) is neither the value itself (a String, a Symbol) nor a Number's
+/// text: `undefined`, `null`, a Boolean, a BigInt. ToPrimitive (7.1.1)
+/// returns a primitive as it is, so the key is its ToString (7.1.17):
+/// always a String, never a Symbol. No object token admits it.
+pub const KEY_COERCED: u8 = 34;
+/// Rule PX-KEY-NUM: an object key value. ToPropertyKey (7.1.19) runs its
+/// ToPrimitive (7.1.1), whose code returns any primitive: the key is some
+/// String or Symbol. Every object token admits it, no primitive.
+pub const KEY_OBJECT: u8 = 35;
 
 /// The primitive kinds (`prim` bits) a test admits.
 pub fn prims(test: u8) -> u16 {
@@ -119,6 +135,9 @@ pub fn prims(test: u8) -> u16 {
         NOT_TYPEOF_OBJ => p::ALL & !p::NULL,
         TYPEOF_FN => 0,
         NOT_TYPEOF_FN => p::ALL,
+        ITER_SELF => p::ALL,
+        KEY_COERCED => p::UNDEF | p::NULL | p::BOOL | p::BIGINT,
+        KEY_OBJECT => 0,
         // `0`, `""`, `false`, `0n`, `null`, `undefined`.
         _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
     }
@@ -128,6 +147,14 @@ pub fn prims(test: u8) -> u16 {
 pub fn objects(test: u8) -> bool {
     matches!(
         test,
-        NOT_UNDEF | NOT_NULLISH | TRUTHY | NOT_STR | NOT_FALSE | NOT_TRUE | NOT_NULL | NOT_SYMBOL
+        NOT_UNDEF
+            | NOT_NULLISH
+            | TRUTHY
+            | NOT_STR
+            | NOT_FALSE
+            | NOT_TRUE
+            | NOT_NULL
+            | NOT_SYMBOL
+            | KEY_OBJECT
     )
 }

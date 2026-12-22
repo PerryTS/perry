@@ -67,6 +67,7 @@ impl Model {
                 reason,
                 enum_subject,
             } => self.delete_keyed(n, o, reason, enum_subject),
+            Cons::MapKeyed { t, node, get } => self.map_keyed(n, t, node, get),
             Cons::DeleteEnum { reason } => {
                 for &t in toks {
                     if t != TOP && builtins::global_object(self, t) && !self.unit_mode {

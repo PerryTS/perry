@@ -10,7 +10,8 @@ use crate::ir::{Expr, Function, Module, Stmt};
 use crate::walker::{walk_expr_children, walk_expr_children_mut};
 
 /// Walk every expression in `module` (init statements, top-level functions,
-/// class constructors/methods/getters/setters, field initializers, etc.)
+/// class constructors/methods/getters/setters, computed-key member bodies,
+/// field initializers, etc.)
 /// and invoke `f` with each `&mut Expr::DynamicImport` node found.
 ///
 /// Used by the driver to run [`resolve_import_path`] over every dynamic
@@ -38,6 +39,9 @@ pub fn for_each_dynamic_import_mut<F: FnMut(&mut Expr)>(module: &mut Module, f: 
         }
         for m in &mut cls.static_methods {
             visit_function_for_dyn_imports(m, f);
+        }
+        for member in &mut cls.computed_members {
+            visit_function_for_dyn_imports(&mut member.function, f);
         }
         for field in &mut cls.fields {
             if let Some(init) = &mut field.init {
@@ -81,6 +85,9 @@ pub fn for_each_dynamic_import<F: FnMut(&Expr)>(module: &Module, f: &mut F) {
         }
         for m in &cls.static_methods {
             visit_function_for_dyn_imports_ref(m, f);
+        }
+        for member in &cls.computed_members {
+            visit_function_for_dyn_imports_ref(&member.function, f);
         }
         for field in &cls.fields {
             if let Some(init) = &field.init {
@@ -126,6 +133,9 @@ pub fn for_each_worker_new_mut<F: FnMut(&mut Expr)>(module: &mut Module, f: &mut
         }
         for m in &mut cls.static_methods {
             visit_function_for_worker_new(m, f);
+        }
+        for member in &mut cls.computed_members {
+            visit_function_for_worker_new(&mut member.function, f);
         }
         for field in &mut cls.fields {
             if let Some(init) = &mut field.init {
@@ -177,6 +187,10 @@ pub fn for_each_module_expr<F: FnMut(&Expr)>(module: &Module, f: &mut F) {
         }
         for m in &cls.static_methods {
             visit_function_for_worker_new_ref(m, f);
+        }
+        // Each key is also an `init` registration expression, so only the body is visited here.
+        for member in &cls.computed_members {
+            visit_function_for_worker_new_ref(&member.function, f);
         }
         for field in &cls.fields {
             if let Some(init) = &field.init {

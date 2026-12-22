@@ -656,7 +656,7 @@ pub(super) fn compile_function(
     enums: &HashMap<(String, String), perry_hir::EnumValue>,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool, bool)>,
+    func_signatures: &HashMap<u32, (usize, bool, bool)>,
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     module_boxed_vars: &std::collections::HashSet<u32>,
     closure_rest_params: &HashMap<u32, usize>,
@@ -948,6 +948,18 @@ pub(super) fn compile_function(
         &f.body,
         &boxed_vars,
     );
+    // The ones the body also writes: proven `let`s, added to that set below.
+    let facts_number_written_params = super::facts_number_locals::facts_number_written_params(
+        &cross_module.wpfacts,
+        &f.params,
+        &f.body,
+        &boxed_vars,
+        f.is_async
+            || f.is_generator
+            || f.was_plain_async
+            || cross_module.local_generator_funcs.contains(&f.id)
+            || cross_module.async_step_closures.contains(&f.id),
+    );
     let mut spec_i32_param_slots: HashMap<u32, String> = HashMap::new();
     let mut bound_param_slots: HashSet<u32> = HashSet::new();
     // Each parameter's alloca, bound as a root below once the Number-local
@@ -1005,7 +1017,13 @@ pub(super) fn compile_function(
                 }
                 _ => {}
             }
-            let slot = super::arguments::store_param_slot(blk, p, &boxed_vars, &arg_name);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             param_roots.push((p.id, slot.clone()));
             map.insert(p.id, slot);
         }
@@ -1035,10 +1053,6 @@ pub(super) fn compile_function(
     } else {
         Vec::new()
     };
-    // A parameter cell allocation can collect. Root the receiver before the
-    // first such allocation so a moving collection rewrites its entry slot.
-    let entry_param_cells =
-        super::arguments::box_rooted_parameter_slots(lf, &f.params, &boxed_vars, &locals);
 
     // Param types feed local_types so type-aware dispatch (e.g. string
     // concat detection on a `: string` parameter) works inside the body.
@@ -1230,6 +1244,9 @@ pub(super) fn compile_function(
             .return_shape_class(f.id)
             .is_some(),
     );
+    // A typed function's `$sig` body is its only body; any other spec entry
+    // is a clone beside the generic body.
+    crate::opt_report::mark_specialized(spec_entry.is_some_and(|p| p.signature.is_none()));
     // Lets the whole-program interval proof shows hold only int32 values.
     let facts_int32_lets = super::facts_int32_locals::lets(
         &cross_module.wpfacts,
@@ -1260,6 +1277,12 @@ pub(super) fn compile_function(
         // Number-or-`undefined` exactly as a body-local `const` view is.
         &cross_module.module_global_proven_types,
         &facts_int32_lets,
+    );
+    crate::collectors::bigint64_locals::refine(
+        &mut native_facts,
+        &f.body,
+        &f.params,
+        &cross_module.wpfacts,
     );
 
     // Closed World 5d: the body's typed locals under this variant's entry
@@ -1300,12 +1323,15 @@ pub(super) fn compile_function(
         &mut native_facts.representation.number_by_construction_locals,
         &mut code_unit_locals,
     );
-    let facts_number_lets = super::facts_number_locals::facts_number_lets(
+    let mut facts_number_lets = super::facts_number_locals::facts_number_lets(
         &cross_module.wpfacts,
         &f.body,
         &boxed_vars,
         module_globals,
     );
+    // A written Number parameter is a proven `let`; the parameters are bound
+    // as roots only after the drop below, so it never owns a root slot.
+    facts_number_lets.extend(facts_number_written_params.iter().copied());
     // A Number-by-construction local cannot ever hold a GC pointer, so it
     // must not pay the root-slot protocol on every assignment.  The shadow
     // map is initially conservative because it is built before the
@@ -1322,6 +1348,14 @@ pub(super) fn compile_function(
     });
     // A facts-proven Number `let` never holds a pointer either.
     shadow_slot_map.retain(|id, _| !facts_number_lets.contains(id));
+    // R-NUM-UNDEF-LOCAL: nor does a Number-or-`undefined` `let`.
+    let number_or_undefined_lets = super::facts_number_locals::number_or_undefined_lets(
+        &cross_module.wpfacts,
+        &f.body,
+        &boxed_vars,
+        module_globals,
+    );
+    shadow_slot_map.retain(|id, _| !number_or_undefined_lets.contains(id));
     // A parameter the entry contract proved Number holds a plain double for
     // the whole body when the body never rebinds or mutates it, exactly as in
     // a typed closure body (`codegen/closure.rs`, Closed World 5d): it owns no
@@ -1352,6 +1386,15 @@ pub(super) fn compile_function(
             }
         }
     }
+    // A parameter cell allocation can collect, and after a tail call nothing
+    // but these bound slots roots the arguments (`inprocess::tail_calls`).
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        &f.params,
+        &boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
     let shadow_slot_clears_after_stmt = crate::collectors::collect_shadow_slot_clear_points(
         &f.body,
         &shadow_slot_map,
@@ -1361,22 +1404,7 @@ pub(super) fn compile_function(
     if let Some(plan) = spec_entry {
         // `--opt-report` (#6952): the spec-ABI win, recorded at the same site
         // as the PERRY_REPSEL_DEBUG line so the two cannot diverge.
-        if crate::opt_report::enabled() {
-            crate::opt_report::select(
-                crate::opt_report::Position::Param,
-                "(parameters + return)",
-                None,
-                crate::opt_report::Analysis::SpecAbi,
-                &plan
-                    .reps
-                    .iter()
-                    .map(|r| r.label().to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
-                0,
-                Some(format!("specialized entry for {}", f.name)),
-            );
-        }
+        crate::opt_report::select_spec_entry(f, plan);
         if std::env::var("PERRY_REPSEL_DEBUG").as_deref() == Ok("1") {
             eprintln!(
                 "repsel: spec entry '{}' tuple=[{}] [{}]",
@@ -1424,6 +1452,18 @@ pub(super) fn compile_function(
         None
     };
 
+    // R-NUM-CELL: generator and async bodies keep their cells generic
+    // (their locals may live in resumable state).
+    let facts_number_cells = if f.is_async || f.is_generator {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            boxed_vars.iter().copied(),
+            module_globals,
+            &cross_module.scope_map,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -1439,7 +1479,7 @@ pub(super) fn compile_function(
         performance_now_is_clock: cross_module.performance_now_is_clock,
         process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
-        func: lf,
+        func: lf.owning_js_frame(),
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
         source_function: f.name.clone(),
         source_function_slug: crate::expr::native_region_slug(&f.name),
@@ -1452,13 +1492,23 @@ pub(super) fn compile_function(
         typed_locals,
         code_unit_locals,
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
         module_global_transfers: &cross_module.module_global_transfers,
-        reassigned_locals: crate::collectors::reassigned_locals(&f.body),
+        reassigned_locals: crate::collectors::reassigned_locals_and_globals(
+            &f.body,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
+        ),
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
-            &f.body, &f.params,
+            &f.body,
+            &f.params,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
         ),
         const_string_locals: std::collections::HashMap::new(),
         const_number_locals: std::collections::HashMap::new(),
@@ -1541,6 +1591,7 @@ pub(super) fn compile_function(
         scope_map: &cross_module.scope_map,
         string_accumulator_locals: &cross_module.string_accumulator_locals,
         contents_stable_bindings: &cross_module.contents_stable_bindings,
+        option_stable_bindings: &cross_module.option_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
@@ -1557,6 +1608,7 @@ pub(super) fn compile_function(
         resume_locals: None,
         versioned_loop_deopt_context: None,
         trusted_box_capture_ptrs: HashMap::new(),
+        scope_capture_bases: HashMap::new(),
         ready_cell_roots: crate::stmt::binding_cell::ReadyCellRoots::with_entry_cells(
             entry_param_cells,
         ),
@@ -1604,6 +1656,7 @@ pub(super) fn compile_function(
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
         facts_number_locals: &facts_number_lets,
+        facts_number_cells: &facts_number_cells,
         facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         shadow_slot_map,
@@ -1627,6 +1680,12 @@ pub(super) fn compile_function(
         element_shape_loop_facts: Vec::new(),
         // Specialized entries seed the canonical-i32 registry with their raw
         // i32 params (empty otherwise — identical to the pre-phase behavior).
+        i64_local_slots: std::collections::HashMap::new(),
+        u8_lane_locals: std::collections::HashMap::new(),
+        iom: Default::default(),
+        u8_lane_let: None,
+        u8_miss_arm: None,
+        exact_lane_locals: std::collections::HashMap::new(),
         local_slot_reps: spec_i32_param_slots
             .keys()
             .map(|id| (*id, crate::expr::SlotRep::I32))
@@ -1643,6 +1702,10 @@ pub(super) fn compile_function(
         nopoll_clone_depth: 0,
         leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
+        branch_test: None,
+        nopoll_stride: None,
+        nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
@@ -1753,6 +1816,7 @@ pub(super) fn compile_function(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
         typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -1778,6 +1842,8 @@ pub(super) fn compile_function(
         int32_shadows: std::collections::HashMap::new(),
         number_shadow_plan: crate::expr::number_shadow::plan(&f.body),
         number_shadows: std::collections::HashMap::new(),
+        int_twins: crate::expr::int_twin::Twins::of(&f.body),
+        var_heads: Default::default(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
@@ -1878,13 +1944,8 @@ pub(super) fn compile_function(
             ctx.receiver_descriptors
                 .retain_byte_owner(param_slot.clone(), param_slot.clone());
             ctx.block().retain_byte_owner_root_slot(&param_slot);
-            let blk = ctx.block();
-            let arg_val = blk.load(DOUBLE, &param_slot);
-            let handle = crate::expr::unbox_to_i64(blk, &arg_val);
-            let handle_ptr = blk.inttoptr(I64, &handle);
-            // TypedArrayHeader layout: length at +0, data at +16.
-            let length = blk.load(I32, &handle_ptr);
-            let data_ptr = blk.call(PTR, "js_native_buffer_data_ptr", &[(DOUBLE, &arg_val)]);
+            let arg_val = ctx.block().load(DOUBLE, &param_slot);
+            let (length, data_ptr) = crate::expr::byte_cell::spec_param_storage(&mut ctx, &arg_val);
             let data_slot = ctx.func.alloca_entry(PTR);
             ctx.block().store(PTR, &data_ptr, &data_slot);
             // The sealed call-site/body proof excludes detach, resize and
@@ -1895,7 +1956,8 @@ pub(super) fn compile_function(
             #[cfg(test)]
             let length_slot =
                 if std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("spec_extent") {
-                    handle_ptr
+                    let raw = crate::expr::unbox_to_i64(ctx.block(), &arg_val);
+                    ctx.block().inttoptr(I64, &raw)
                 } else {
                     length_slot
                 };
@@ -1999,8 +2061,12 @@ pub(super) fn compile_function(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &f.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
-    super::facts_number_locals::emit_param_witnesses(&mut ctx, &facts_number_params);
-    super::facts_rep::bind_params(&mut ctx, &facts_number_params);
+    super::facts_number_locals::emit_param_witnesses(
+        &mut ctx,
+        &facts_number_params,
+        &facts_number_written_params,
+    );
+    super::facts_rep::bind_params(&mut ctx, &facts_number_params, &facts_number_written_params);
     if let Some(module) = finish_module {
         super::static_fields::init_static_fields_late(&mut ctx, module)?;
     }

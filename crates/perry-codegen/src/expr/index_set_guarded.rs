@@ -118,7 +118,7 @@ pub(super) fn emit_array_store_kind_value(
 ) -> String {
     let f64_idx = ctx.new_block(&format!("{}.kind.f64", block_prefix));
     let canon_idx = ctx.new_block(&format!("{}.kind.canon", block_prefix));
-    let cold_idx = ctx.new_block(&format!("{}.kind.cold", block_prefix));
+    let cold_idx = ctx.new_cold_block(&format!("{}.kind.cold", block_prefix));
     let done_idx = ctx.new_block(&format!("{}.kind.done", block_prefix));
     let f64_label = ctx.block_label(f64_idx);
     let canon_label = ctx.block_label(canon_idx);
@@ -390,7 +390,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
 
     let deref_idx = ctx.new_block(&format!("{}.deref", block_prefix));
     let fast_idx = ctx.new_block(&format!("{}.fast", block_prefix));
-    let slow_idx = ctx.new_block(&format!("{}.slow", block_prefix));
+    let slow_idx = ctx.new_cold_block(&format!("{}.slow", block_prefix));
     let merge_idx = ctx.new_block(&format!("{}.merge", block_prefix));
     let deref_label = ctx.block_label(deref_idx);
     let fast_label = ctx.block_label(fast_idx);

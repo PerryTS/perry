@@ -1,5 +1,6 @@
 export declare function bytes(n: number): Uint8Array;
 export declare function echo(v: any): any;
+export declare function second(a: any, b: any): any;
 export declare function call(f: (x: number) => number, v: number): number;
 export declare function later(f: (x: number) => number): void;
 export declare function fire(v: number): number;

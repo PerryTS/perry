@@ -222,7 +222,7 @@ fn arrow_default_parameter_self_reference_throws_reference_error() {
     };
 
     let throws_reference_error = match then_branch.as_slice() {
-        [Stmt::Throw(Expr::ReferenceErrorNew(_))] => true,
+        [Stmt::Throw(Expr::ReferenceErrorNew(_, _))] => true,
         [Stmt::Throw(Expr::Call { callee, .. })] => matches!(
             callee.as_ref(),
             Expr::ExternFuncRef { name, .. } if name.starts_with("js_throw_")
@@ -312,7 +312,7 @@ fn arrow_default_parameter_eval_var_conflict_throws_syntax_error() {
     // call (verified against Node: `((a = eval("var a = 42")) => 1)()` throws
     // SyntaxError with exactly that message). Accept both shapes.
     let throws_syntax_error = match then_branch.as_slice() {
-        [Stmt::Throw(Expr::SyntaxErrorNew(_))] => true,
+        [Stmt::Throw(Expr::SyntaxErrorNew(_, _))] => true,
         [Stmt::Throw(Expr::Call { callee, args, .. })] => {
             matches!(
                 callee.as_ref(),

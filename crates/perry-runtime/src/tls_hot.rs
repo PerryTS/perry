@@ -185,6 +185,22 @@ pub(crate) struct HotTls {
     /// `gc::roots::RUNTIME_HANDLE_STACK`. Appended after the generic slots so
     /// none of the offsets consumed by generated code move (#9183).
     pub(crate) runtime_handle_stack: Cell<*mut u8>,
+    // ------------------------------------------------------------------
+    // NATIVE statics. The addresses of the const-initialised, non-dropping
+    // `#[thread_local]` statics that per-operation runtime paths read (the
+    // agent's shape, commit, layout-image and identity-word directories).
+    // On ELF such a static is one thread-pointer-relative load and needs no
+    // cache; on Darwin it is a `_tlv_get_addr` call per function that names
+    // it (2026-12-19: 20% of the remaining `_tlv_get_addr` samples of a
+    // three.js frame, from the method-call and own-key probes). Read through
+    // [`crate::native_tls_addr`], which takes this cache only where it is
+    // published and the static itself everywhere else. Appended last, so no
+    // offset generated code consumes moves.
+    // ------------------------------------------------------------------
+    pub(crate) agent_shape_dir: *mut u8,
+    pub(crate) agent_commit: *mut u8,
+    pub(crate) agent_layout_image: *mut u8,
+    pub(crate) agent_word_dir: *mut u8,
 }
 
 /// Byte offsets generated code hard-codes into its inline hot-cache access
@@ -247,6 +263,10 @@ impl HotTls {
         slots: [const { Cell::new(std::ptr::null_mut()) }; HOT_SLOT_CAPACITY],
         runtime_handle_stack: Cell::new(std::ptr::null_mut()),
         agent_ptrs: Cell::new(std::ptr::null_mut()),
+        agent_shape_dir: std::ptr::null_mut(),
+        agent_commit: std::ptr::null_mut(),
+        agent_layout_image: std::ptr::null_mut(),
+        agent_word_dir: std::ptr::null_mut(),
     };
 }
 
@@ -295,6 +315,10 @@ fn fill(slots: *mut HotTls) {
             .runtime_handle_stack
             .set(crate::gc::runtime_handle_stack_hot_addr());
         (*slots).agent_ptrs.set(crate::agent_ptrs::hot_addr());
+        (*slots).agent_shape_dir = crate::object::shapes::agent_shape_dir_hot_addr();
+        (*slots).agent_commit = crate::object::shapes::agent_commit_hot_addr();
+        (*slots).agent_layout_image = crate::object::class_image::agent_layout_image_hot_addr();
+        (*slots).agent_word_dir = crate::object::shapes::agent_word_dir_hot_addr();
         // Last, and the field `hot()` tests: every other slot is already
         // written by the time this one is non-null, so a re-entrant call from
         // inside one of the providers above cannot observe a half-filled cache
@@ -608,6 +632,62 @@ pub(crate) fn hot() -> &'static HotTls {
 #[inline(always)]
 pub(crate) fn hot() -> &'static HotTls {
     hot_via_tls()
+}
+
+/// The address of a const-initialised, non-dropping `#[thread_local]` static
+/// of the runtime, as `*const T`, without a TLV call on Darwin.
+///
+/// `$static` is the static, `$ty` its type and `|hot| $read` names the field of
+/// this thread's [`HotTls`] that `fill` wrote the static's address into. It is
+/// spelled like a closure but expanded in place: a function-pointer call here
+/// would be an indirect call in every reader, which the GC-effect call graph
+/// must treat as reaching any address-taken function.
+///
+/// * Apple aarch64: the published cache (`mrs` + loads, no call) once this
+///   thread has filled and published it; before that, after a failed direct-TSD
+///   self-check, and inside `fill` itself, the static through an out-of-line
+///   resolver. Out of line on purpose: a TLV address computation is `readnone`
+///   to LLVM, so an inlined fallback is hoisted out of the guard above it and
+///   runs on every call (`gc::roots::runtime_handles` measured exactly that).
+/// * Everywhere else: the static itself, which ELF's initial-exec/local-exec
+///   models already reach with one thread-pointer-relative address.
+///
+/// Both arms answer the same address: the cache holds this thread's address
+/// of the very same static (`tests::cached_addresses_match_thread_locals`), and
+/// a const-initialised static with no destructor lives as long as the thread,
+/// exactly as `HOT` does. So the static stays per thread, and every agent
+/// thread reads its own.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! native_tls_addr {
+    ($static:path, $ty:ty, |$hot:ident| $read:expr) => {{
+        #[cfg(all(
+            target_vendor = "apple",
+            target_arch = "aarch64",
+            target_pointer_width = "64"
+        ))]
+        let addr: *const $ty = {
+            #[cold]
+            #[inline(never)]
+            fn unpublished() -> *const $ty {
+                ::core::ptr::addr_of!($static)
+            }
+            match $crate::tls_hot::hot_if_published() {
+                Some($hot) => {
+                    let field: *mut u8 = $read;
+                    field as *const $ty
+                }
+                None => unpublished(),
+            }
+        };
+        #[cfg(not(all(
+            target_vendor = "apple",
+            target_arch = "aarch64",
+            target_pointer_width = "64"
+        )))]
+        let addr: *const $ty = ::core::ptr::addr_of!($static);
+        addr
+    }};
 }
 
 // ---------------------------------------------------------------------------
@@ -1594,6 +1674,31 @@ mod tests {
             crate::gc::runtime_handle_stack_hot_addr(),
             "runtime_handle_stack"
         );
+        assert_eq!(
+            hot.agent_ptrs.get(),
+            crate::agent_ptrs::hot_addr(),
+            "agent_ptrs"
+        );
+        assert_eq!(
+            hot.agent_shape_dir,
+            crate::object::shapes::agent_shape_dir_hot_addr(),
+            "agent_shape_dir"
+        );
+        assert_eq!(
+            hot.agent_commit,
+            crate::object::shapes::agent_commit_hot_addr(),
+            "agent_commit"
+        );
+        assert_eq!(
+            hot.agent_layout_image,
+            crate::object::class_image::agent_layout_image_hot_addr(),
+            "agent_layout_image"
+        );
+        assert_eq!(
+            hot.agent_word_dir,
+            crate::object::shapes::agent_word_dir_hot_addr(),
+            "agent_word_dir"
+        );
     }
 
     /// No slot may be null after `hot()` — a null would mean `fill` skipped a
@@ -1621,6 +1726,10 @@ mod tests {
             ("temp_roots", hot.temp_roots),
             ("runtime_handle_stack", hot.runtime_handle_stack.get()),
             ("agent_ptrs", hot.agent_ptrs.get()),
+            ("agent_shape_dir", hot.agent_shape_dir),
+            ("agent_commit", hot.agent_commit),
+            ("agent_layout_image", hot.agent_layout_image),
+            ("agent_word_dir", hot.agent_word_dir),
         ] {
             assert!(!ptr.is_null(), "{name} slot was left null by fill()");
         }

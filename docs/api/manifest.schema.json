@@ -112,6 +112,9 @@
             "number",
             "ptr",
             "buffer_len",
+            "bytes",
+            "number?",
+            "f64?",
             "buffer+len",
             "handle",
             "promise"
@@ -148,6 +151,7 @@
             "number",
             "ptr",
             "buffer_len",
+            "bytes",
             "handle",
             "promise",
             "void"
@@ -184,6 +188,9 @@
             "number",
             "ptr",
             "buffer_len",
+            "bytes",
+            "number?",
+            "f64?",
             "buffer+len",
             "handle",
             "promise",
@@ -363,6 +370,11 @@
           "enum": ["any", "main"],
           "default": "any",
           "description": "Thread policy for native async completion requests."
+        },
+        "rejects": {
+          "enum": ["any", "error"],
+          "default": "any",
+          "description": "What the promise can be rejected with. `error`: an Error made from a message, with own `message` and `stack` only; another reason becomes a TypeError. Returns only."
         }
       }
     },

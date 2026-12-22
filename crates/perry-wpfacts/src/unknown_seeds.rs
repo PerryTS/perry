@@ -11,6 +11,11 @@
 //! `PERRY_FACTS_STOP_ON_TOP`) and none of this runs; nothing here is read by
 //! a fact.
 //!
+//! `perry compile --facts dev` (`--facts-stop-at N`, `--facts-list-unknown`,
+//! `PERRY_FACTS_MODE=dev`) is this same mechanism: the driver sets these two
+//! variables (`program_facts::configure`), and a run with either variable
+//! set gets the rest of dev mode too (no budget, no cache).
+//!
 //! A seed is a rule or a model that makes ⊤ from nothing unknown: the result
 //! of a builtin or import the solver has no model for, a value handed to
 //! code it does not model, a rule whose input holds no ⊤ yet, a marker, or

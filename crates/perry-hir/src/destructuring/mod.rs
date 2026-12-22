@@ -10,7 +10,6 @@
 //!   across the other sub-modules (e.g. `useState` tuple rewrite,
 //!   recursive AST scans).
 //! - [`assignment_stmt`] — `[a, b] = expr;` lowered as a statement.
-//! - [`assignment_expr`] — `[a, b] = expr` lowered as an expression.
 //! - [`pattern_binding`] — recursive binding-pattern walker
 //!   (`let { a, b } = expr`).
 //! - [`var_decl`] — full variable-declaration lowering, including the
@@ -27,14 +26,12 @@ use crate::lower_types::*;
 
 mod array_fast;
 pub(crate) use array_fast::{plan_for_unproven_source, spread_free_array_literal};
-mod assignment_expr;
 mod assignment_stmt;
 mod helpers;
 mod pattern_binding;
 pub(crate) mod var_decl;
 mod var_decl_sources;
 
-pub(crate) use assignment_expr::lower_destructuring_assignment;
 pub(crate) use assignment_stmt::{
     lower_destructuring_assignment_stmt, lower_destructuring_assignment_stmt_from_local,
 };

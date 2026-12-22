@@ -490,3 +490,289 @@ fn an_async_or_generator_callee_key_exposes_the_receiver() {
     assert!(exposed.contains(&10));
     assert!(exposed.contains(&11));
 }
+
+#[test]
+fn typed_store_of_a_missing_element_can_expose_the_view() {
+    let stmt = Stmt::Expr(Expr::IndexSet {
+        object: Box::new(Expr::LocalGet(10)),
+        index: Box::new(get(11, Expr::Integer(100))),
+        value: Box::new(Expr::Integer(2)),
+        element_offset: 42,
+        byte_offset: 0,
+        byte_end: 0,
+    });
+    let m = module(vec![fresh(10), fresh(11), stmt], vec![]);
+    assert!(buffer_exposure(&m).exposed.contains(&10));
+    assert!(stmt_may_expose(&m.init[2], 10));
+    let safe = BTreeSet::from([42]);
+    assert!(
+        !super::buffer_exposure_with_keys(&m, &BTreeSet::new(), &safe)
+            .exposed
+            .contains(&10)
+    );
+}
+
+#[test]
+fn typed_store_of_a_local_index_needs_an_initialized_number_or_an_in_bounds_seed() {
+    let store = || {
+        Stmt::Expr(Expr::IndexSet {
+            object: Box::new(Expr::LocalGet(10)),
+            index: Box::new(Expr::LocalGet(11)),
+            value: Box::new(Expr::Integer(1)),
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        })
+    };
+    let exposed = |stmts| {
+        buffer_exposure(&module(stmts, vec![]))
+            .exposed
+            .contains(&10)
+    };
+    for seed in [Expr::Integer(0), get(10, Expr::Integer(7))] {
+        assert!(!exposed(vec![fresh(10), let_stmt(11, seed), store()]));
+    }
+    for seed in [
+        Expr::Bool(false),
+        Expr::Undefined,
+        get(10, Expr::Integer(8)),
+    ] {
+        assert!(exposed(vec![fresh(10), let_stmt(11, seed), store()]));
+    }
+    assert!(exposed(vec![
+        fresh(10),
+        store(),
+        let_stmt(11, Expr::Integer(0))
+    ]));
+}
+
+#[test]
+fn a_store_key_read_from_another_view_needs_that_view_sealed_and_in_bounds() {
+    let store = |key: Expr| {
+        Stmt::Expr(Expr::IndexSet {
+            object: Box::new(Expr::LocalGet(10)),
+            index: Box::new(key),
+            value: Box::new(Expr::Integer(1)),
+            element_offset: 0,
+            byte_offset: 0,
+            byte_end: 0,
+        })
+    };
+    let exposed = |rest: Vec<Stmt>| {
+        let mut stmts = vec![fresh(10), fresh(11), fresh(12)];
+        stmts.extend(rest);
+        buffer_exposure(&module(stmts, vec![])).exposed
+    };
+    assert!(!exposed(vec![store(get(11, Expr::Integer(7)))]).contains(&10));
+    assert!(exposed(vec![store(get(11, Expr::Integer(8)))]).contains(&10));
+    // The key's view hands out its buffer: it can be detached, and the read
+    // is then undefined.
+    let leak = |id| Stmt::Expr(prop(id, "buffer"));
+    assert!(exposed(vec![store(get(11, Expr::Integer(7))), leak(11)]).contains(&10));
+    // The same through a chain: 12 leaks, so a store to 11 can run a setter
+    // that receives 11, so the key read from 11 is no longer a Number.
+    let chain = Stmt::Expr(Expr::IndexSet {
+        object: Box::new(Expr::LocalGet(11)),
+        index: Box::new(get(12, Expr::Integer(0))),
+        value: Box::new(Expr::Integer(1)),
+        element_offset: 0,
+        byte_offset: 0,
+        byte_end: 0,
+    });
+    let sealed = exposed(vec![store(get(11, Expr::Integer(0))), chain.clone()]);
+    assert!(!sealed.contains(&10) && !sealed.contains(&11));
+    let open = exposed(vec![store(get(11, Expr::Integer(0))), chain, leak(12)]);
+    assert!(open.contains(&10) && open.contains(&11));
+}
+
+fn store_to(view: u32, key: Expr) -> Stmt {
+    Stmt::Expr(Expr::IndexSet {
+        object: Box::new(Expr::LocalGet(view)),
+        index: Box::new(key),
+        value: Box::new(Expr::Integer(1)),
+        element_offset: 0,
+        byte_offset: 0,
+        byte_end: 0,
+    })
+}
+
+/// `function f1(key) { <body>; v10[key] = 1 }`, `v10` and `v11` fresh views
+/// of eight elements, `init` after them. Is `v10` exposed?
+fn key_param_exposes(init: Vec<Stmt>, body: Vec<Stmt>, adjust: impl Fn(&mut Function)) -> bool {
+    let mut stmts = vec![fresh(10), fresh(11)];
+    stmts.extend(init);
+    let mut body = body;
+    body.push(store_to(10, Expr::LocalGet(20)));
+    let mut f = func(1, vec![param(20)], body);
+    adjust(&mut f);
+    buffer_exposure(&module(stmts, vec![f]))
+        .exposed
+        .contains(&10)
+}
+
+#[test]
+fn a_parameter_store_key_needs_a_number_from_every_way_to_call_the_function() {
+    let in_bounds = || Stmt::Expr(call(1, vec![get(11, Expr::Integer(0))]));
+    let none = |_: &mut Function| {};
+    let func_ref = || Box::new(Expr::FuncRef(1));
+    assert!(!key_param_exposes(vec![in_bounds()], vec![], none));
+
+    // Another way to reach the function.
+    let method = |name: &str| Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: func_ref(),
+            property: name.to_string(),
+        }),
+        args: vec![],
+        type_args: vec![],
+        byte_offset: 0,
+        callee_text: None,
+    };
+    let new_f = Expr::NewDynamic {
+        callee: func_ref(),
+        args: vec![],
+        byte_offset: 0,
+        byte_end: 0,
+        callee_text: None,
+        cjs_class_ref: None,
+    };
+    let spread = Expr::CallSpread {
+        callee: func_ref(),
+        args: vec![perry_hir::CallArg::Spread(Expr::Array(vec![], None))],
+        type_args: vec![],
+        byte_offset: 0,
+        byte_end: 0,
+        callee_text: None,
+    };
+    for escape in [
+        Expr::FuncRef(1),
+        method("call"),
+        method("apply"),
+        method("bind"),
+        new_f,
+        spread,
+        call(2, vec![Expr::FuncRef(1)]),
+    ] {
+        let label = format!("{escape:?}");
+        assert!(
+            key_param_exposes(vec![in_bounds(), Stmt::Expr(escape)], vec![], none),
+            "{label}"
+        );
+    }
+    assert!(key_param_exposes(vec![in_bounds()], vec![], |f| {
+        f.is_exported = true
+    }));
+
+    // A missing argument, or one that is no Number.
+    for args in [
+        vec![],
+        vec![Expr::Undefined],
+        vec![get(11, Expr::Integer(8))],
+    ] {
+        let init = vec![in_bounds(), Stmt::Expr(call(1, args))];
+        assert!(key_param_exposes(init, vec![], none));
+    }
+}
+
+#[test]
+fn a_written_parameter_is_no_store_key_proof() {
+    let init = || vec![Stmt::Expr(call(1, vec![Expr::Integer(0)]))];
+    let write = |v: Expr| Stmt::Expr(Expr::LocalSet(20, Box::new(v)));
+    let none = |_: &mut Function| {};
+    assert!(!key_param_exposes(
+        init(),
+        vec![write(Expr::Integer(3))],
+        none
+    ));
+    assert!(key_param_exposes(
+        init(),
+        vec![write(Expr::Undefined)],
+        none
+    ));
+    // Written in an inner function: the write counts wherever it stands.
+    let inner = func(3, vec![], vec![write(Expr::Undefined)]);
+    let mut writer = func(1, vec![param(20)], vec![store_to(10, Expr::LocalGet(20))]);
+    let m = module(
+        vec![fresh(10), init().remove(0)],
+        vec![writer.clone(), inner],
+    );
+    assert!(buffer_exposure(&m).exposed.contains(&10));
+    // `arguments[0] = undefined` writes a sloppy parameter.
+    let mut arguments = param(21);
+    arguments.arguments_object = Some(perry_hir::ArgumentsObjectMeta {
+        strict: false,
+        simple_parameters: true,
+        mapped_parameter_ids: vec![(0, 20)],
+        restricted_callee: false,
+    });
+    writer.params.push(arguments);
+    let m = module(vec![fresh(10), init().remove(0)], vec![writer]);
+    assert!(buffer_exposure(&m).exposed.contains(&10));
+}
+
+#[test]
+fn a_parameter_loses_its_proof_with_the_view_its_argument_was_read_from() {
+    let init = |rest: Vec<Stmt>| {
+        let mut v = vec![Stmt::Expr(call(1, vec![get(11, Expr::Integer(0))]))];
+        v.extend(rest);
+        v
+    };
+    let none = |_: &mut Function| {};
+    assert!(!key_param_exposes(init(vec![]), vec![], none));
+    let leak = Stmt::Expr(prop(11, "buffer"));
+    assert!(key_param_exposes(init(vec![leak]), vec![], none));
+    // Exposed only in a later round: a store to 11 under an out-of-bounds key.
+    let late = store_to(11, get(11, Expr::Integer(8)));
+    assert!(key_param_exposes(init(vec![late]), vec![], none));
+}
+
+#[test]
+fn a_store_key_view_needs_a_known_length_a_number_kind_and_one_value() {
+    let exposed = |view: Vec<Stmt>, index: Expr| {
+        let mut stmts = vec![fresh(10), fresh(12)];
+        stmts.extend(view);
+        stmts.push(store_to(10, get(11, index)));
+        buffer_exposure(&module(stmts, vec![]))
+            .exposed
+            .contains(&10)
+    };
+    let view = |kind, arg: Expr| {
+        let_stmt(
+            11,
+            Expr::TypedArrayNew {
+                kind,
+                arg: Some(Box::new(arg)),
+            },
+        )
+    };
+    let f64s = |arg| view(TYPED_ARRAY_KIND_FLOAT64, arg);
+    let zero = || Expr::Integer(0);
+    assert!(!exposed(vec![f64s(Expr::Integer(1))], zero()));
+    for index in [
+        Expr::Number(-0.0),
+        Expr::Number(1.5),
+        Expr::Integer(-1),
+        Expr::Integer(1),
+    ] {
+        assert!(exposed(vec![f64s(Expr::Integer(1))], index));
+    }
+    for arg in [
+        Expr::Array(vec![Expr::Integer(1)], None),
+        Expr::LocalGet(12),
+        prop(12, "buffer"),
+        Expr::Integer(0),
+    ] {
+        assert!(exposed(vec![f64s(arg)], zero()));
+    }
+    for kind in [
+        perry_hir::TYPED_ARRAY_KIND_BIGINT64,
+        perry_hir::TYPED_ARRAY_KIND_BIGUINT64,
+    ] {
+        assert!(exposed(vec![view(kind, Expr::Integer(1))], zero()));
+    }
+    let set = Stmt::Expr(Expr::LocalSet(11, Box::new(Expr::Undefined)));
+    assert!(exposed(vec![f64s(Expr::Integer(1)), set], zero()));
+}

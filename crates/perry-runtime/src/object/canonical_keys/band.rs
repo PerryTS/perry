@@ -209,6 +209,8 @@ impl<T: Copy> BandColumn<T> {
         debug_assert!(self.heap.is_empty() || self.band_len == self.band_cap);
         if self.band_len < self.band_cap {
             // SAFETY: below the band array's length; the heap chunk is empty.
+            // GC_STORE_AUDIT(POINTER_FREE): a band row is static data that holds
+            // no GC heap object (module doc, "GC view").
             unsafe { self.band.add(self.band_len).write(value) };
             self.band_len += 1;
         } else {

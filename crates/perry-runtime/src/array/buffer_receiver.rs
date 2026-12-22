@@ -105,7 +105,11 @@ pub(crate) fn buffer_receiver_dispatch(
         });
     }
     unsafe {
-        crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(addr, method, args)
+        crate::object::typed_array_proto_thunks::dispatch_uint8_buffer_method(
+            addr,
+            method,
+            scope.root_args(args),
+        )
     }
 }
 

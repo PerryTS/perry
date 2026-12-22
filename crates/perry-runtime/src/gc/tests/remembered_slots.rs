@@ -730,3 +730,144 @@ fn sabotaged_in_walk_drain_is_seen() {
          the fixture sees the rule"
     );
 }
+
+/// An old growth stub whose forwarding word names a young object: an
+/// in-place promotion leaves exactly this when the stub's block goes old and
+/// its target stays young (an untraced promotion leaves young-large cells
+/// young). The promotion rebuild remembers the forwarding word
+/// (`remember_promoted_large_container`, as `repair_promoted_leaf_edges`
+/// does), the post-collection verifier accepts that bit (VERIFY503: it
+/// skipped forwarded headers and called the bit stray), and the next minor
+/// rewrites the word to the moved target. Returns (recorded, rewritten).
+fn old_stub_forwarding_word_after_minor(remember: bool) -> (bool, bool) {
+    isolated_minor_fixture(move || unsafe {
+        // Without the bit the stale word is the subject: nothing to verify.
+        let _verify_off = (!remember).then(crate::gc::verify::PostCollectionVerifyOff::new);
+        let (stub, _) = alloc_old_test_array(4);
+        let header = (stub as usize - GC_HEADER_SIZE) as *mut GcHeader;
+        let child = young_leaf();
+        let expected = string_bytes(child);
+        crate::gc::set_forwarding_address(header, child as *mut u8);
+        if remember {
+            crate::gc::remember_promoted_large_container(header);
+        }
+        let recorded = crate::arena::remembered_slot_is_set(stub as usize);
+        crate::gc::verify::verify_remembered_set_after_collection(false);
+        let _ = gc_collect_minor();
+        let word = *(stub as *const u64);
+        (
+            recorded,
+            word != child as u64 && string_bytes(word as usize) == expected,
+        )
+    })
+    .expect("old stub fixture must not panic")
+}
+
+#[test]
+fn an_old_stubs_forwarding_word_is_a_remembered_slot() {
+    let (recorded, rewritten) = old_stub_forwarding_word_after_minor(true);
+    assert!(
+        recorded,
+        "the promotion rebuild records the stub's forwarding word"
+    );
+    assert!(
+        rewritten,
+        "the minor rewrites the recorded forwarding word to the moved target"
+    );
+}
+
+#[test]
+fn an_unremembered_stub_keeps_a_from_space_forwarding_word() {
+    let (recorded, rewritten) = old_stub_forwarding_word_after_minor(false);
+    assert!(!recorded, "fixture: nothing recorded the forwarding word");
+    assert!(
+        !rewritten,
+        "LIVE SUBJECT: without the bit no minor rewrites the stub's forwarding word"
+    );
+}
+
+/// R-STUB-SLOT, forward direction: the old-to-young verifier lists an old
+/// stub's one slot, its forwarding word. Without a bit an old stub naming a
+/// young object is a missing edge; with the promotion rebuild's bit it is
+/// covered. Returns the missing-edge count.
+fn old_stub_missing_edges(remember: bool) -> usize {
+    isolated_minor_fixture(move || unsafe {
+        let (stub, _) = alloc_old_test_array(4);
+        let header = (stub as usize - GC_HEADER_SIZE) as *mut GcHeader;
+        let child = young_leaf();
+        crate::gc::set_forwarding_address(header, child as *mut u8);
+        if remember {
+            crate::gc::remember_promoted_large_container(header);
+        }
+        let missing = crate::gc::verify::verify_old_to_young_edges_collect().missing_edges;
+        // The fixture leaves no unremembered young edge behind.
+        crate::gc::set_forwarding_address(header, stub as *mut u8);
+        missing
+    })
+    .expect("verifier fixture must not panic")
+}
+
+#[test]
+fn the_forward_verifier_sees_an_unremembered_old_stub() {
+    assert_eq!(
+        old_stub_missing_edges(true),
+        0,
+        "a remembered stub word is covered"
+    );
+    assert_eq!(
+        old_stub_missing_edges(false),
+        1,
+        "an old stub naming a young object without a bit is a missing edge"
+    );
+}
+
+/// Chain compression (`array::forwarding`): an old first stub, an old second
+/// stub and a young head, the chain an in-place promotion leaves (the second
+/// stub's word carries the promotion rebuild's bit). Resolving through the
+/// first stub rewrites its word to the head; that word must be remembered,
+/// and the next minor rewrites it to the moved head as it does the second
+/// stub's. Returns (recorded, rewritten).
+fn compressed_old_stub_after_minor() -> (bool, bool) {
+    isolated_minor_fixture(|| unsafe {
+        let (stub1, _) = alloc_old_test_array(4);
+        let (stub2, _) = alloc_old_test_array(4);
+        let head = crate::array::js_array_alloc(4);
+        assert!(
+            crate::arena::pointer_in_nursery(head as usize),
+            "fixture: a young head"
+        );
+        let h1 = (stub1 as usize - GC_HEADER_SIZE) as *mut GcHeader;
+        let h2 = (stub2 as usize - GC_HEADER_SIZE) as *mut GcHeader;
+        crate::gc::set_forwarding_address(h1, stub2 as *mut u8);
+        crate::gc::set_forwarding_address(h2, head as *mut u8);
+        crate::gc::remember_promoted_large_container(h2);
+        let live = crate::array::clean_owned_arr_ptr(stub1);
+        assert_eq!(
+            live as usize, head as usize,
+            "the chain resolves to the head"
+        );
+        assert_eq!(
+            *(stub1 as *const u64),
+            head as u64,
+            "the walk compressed it"
+        );
+        let recorded = crate::arena::remembered_slot_is_set(stub1 as usize);
+        let _ = gc_collect_minor();
+        let (w1, w2) = (*(stub1 as *const u64), *(stub2 as *const u64));
+        (recorded, w1 == w2 && w1 != head as u64)
+    })
+    .expect("compression fixture must not panic")
+}
+
+#[test]
+fn a_compressed_old_stub_remembers_its_young_head() {
+    let (recorded, rewritten) = compressed_old_stub_after_minor();
+    assert!(
+        recorded,
+        "the rewrite records the old stub's forwarding word"
+    );
+    assert!(
+        rewritten,
+        "the minor rewrites the compressed word to the moved head"
+    );
+}

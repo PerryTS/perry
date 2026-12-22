@@ -80,10 +80,17 @@ fn native_executable_needs_no_libm() {
         .map(|sym| sym.split('@').next().unwrap_or(sym))
         .filter(|sym| LIBM_NAMES.contains(sym))
         .collect();
-    assert!(libm_imports.is_empty(), "libm symbols imported: {libm_imports:?}");
+    assert!(
+        libm_imports.is_empty(),
+        "libm symbols imported: {libm_imports:?}"
+    );
 
     let run = Command::new(&output).output().expect("run binary");
-    assert!(run.status.success(), "binary failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "binary failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&run.stdout), NODE_OUTPUT);
     let _ = std::fs::remove_dir_all(&dir);
 }

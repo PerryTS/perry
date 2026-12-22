@@ -485,8 +485,15 @@ pub(crate) fn json_reviver_walk(m: &mut Model, vals: NodeId, revived: NodeId) ->
     );
     let prop = m.node_l("json-walked-key");
     m.add_prim(prop, prim::STR);
-    let dr = m.reason("delete of an undefined revived value on its holder (InternalizeJSONProperty)");
-    m.cons(walked, Cons::DeleteIdx { idx: prop, reason: dr });
+    let dr =
+        m.reason("delete of an undefined revived value on its holder (InternalizeJSONProperty)");
+    m.cons(
+        walked,
+        Cons::DeleteIdx {
+            idx: prop,
+            reason: dr,
+        },
+    );
     m.cons(
         walked,
         Cons::DefineOwn {

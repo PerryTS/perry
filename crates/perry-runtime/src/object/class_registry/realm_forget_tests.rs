@@ -86,11 +86,13 @@ fn a_forgotten_class_range_is_minted_afresh() {
     // Two class objects, one capture snapshot, one parent value.
     assert!(forgotten >= 4, "forgotten {forgotten}");
 
-    // The range has no class object, prototype link or identity word.
+    // The range has no class object or prototype link, and its identity
+    // word is the class's birth word again (R-CLASS-DECL-IMAGE): the unbuilt
+    // holder of a declared class.
     assert!(crate::object::class_value::class_value_if_minted(a).is_none());
     assert!(crate::object::class_value::class_value_if_minted(b).is_none());
     assert!(class_decl_prototype_object(a).is_null());
-    assert_eq!(identity_word(a), 0);
+    assert_eq!(identity_word(a), crate::value::TAG_UNDEFINED);
     assert!(stashed_dynamic_parent_value(a).is_none());
     assert_eq!(
         crate::object::js_class_capture_value(b, 0).to_bits(),

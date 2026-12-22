@@ -162,6 +162,39 @@ mod tests {
             }
         }
     }
+
+    /// A named read of `timers.promises` arms only the `timers/promises`
+    /// registry (the namespace re-export of `import * as timers`), never the
+    /// `timers` getter, and must still read the submodule object.
+    #[test]
+    fn timers_promises_reads_without_the_timers_getter() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                super::super::super::native_module_registry::NM_TEST_DISABLE_LAZY_INSTALL
+                    .store(false, Ordering::Relaxed);
+            }
+        }
+        super::super::super::native_module_registry::NM_TEST_DISABLE_LAZY_INSTALL
+            .store(true, Ordering::Relaxed);
+        let _restore = Restore;
+        TIMERS.store(std::ptr::null_mut(), Ordering::Release);
+        crate::node_submodules::js_node_submod_install_timers_promises();
+        let (module, property) = ("timers", "promises");
+        let value = unsafe {
+            super::super::native_module_property_by_name_impl(
+                module.as_ptr(),
+                module.len(),
+                property.as_ptr(),
+                property.len(),
+                false,
+            )
+        };
+        assert_eq!(
+            value.to_bits(),
+            crate::node_submodules::commonjs_value("timers_promises").to_bits()
+        );
+    }
 }
 
 /// Selected when compiled code exposes a loader capability to computed reads.

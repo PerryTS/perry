@@ -664,3 +664,21 @@ pub(crate) fn only_fill(m: &Model, n: NodeId, cand: &FxHashSet<TmplId>, fill: u3
                 .is_some_and(|tm| cand.contains(&tm) && m.push_fill_tmpls.get(&tm) == Some(&fill))
     })
 }
+
+/// Node `n` holds only Arrays of `cand` filled by pushes to the length of
+/// `fill` (or nothing): what codegen takes from a push at their offset holds
+/// of every one.
+pub(crate) fn only_len(m: &Model, n: NodeId, cand: &FxHashSet<TmplId>, fill: u32) -> bool {
+    let len = |fill: u32| m.push_fill_lens.get(fill as usize);
+    let node = &m.nodes[n as usize];
+    node.prim == 0
+        && node.pts.to_sorted().into_iter().all(|t| {
+            t != crate::model::TOP
+                && m.tmpl_of(t).is_some_and(|tm| {
+                    cand.contains(&tm)
+                        && m.push_fill_tmpls
+                            .get(&tm)
+                            .is_some_and(|&f| len(f) == len(fill))
+                })
+        })
+}

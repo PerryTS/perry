@@ -8,12 +8,10 @@
 
 use std::sync::Arc;
 
+use perry_tls_session::client::{self, WebPkiVerifier};
 use turnloop_tls::rustls::{
     self,
-    client::{
-        danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        WebPkiServerVerifier,
-    },
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
     pki_types::{pem::PemObject, CertificateDer, ServerName, UnixTime},
     server::ParsedCertificate,
     DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
@@ -21,7 +19,7 @@ use turnloop_tls::rustls::{
 
 #[derive(Debug)]
 struct CaLeafVerifier {
-    inner: Arc<WebPkiServerVerifier>,
+    inner: WebPkiVerifier,
     anchors: Vec<CertificateDer<'static>>,
 }
 
@@ -92,23 +90,21 @@ impl ServerCertVerifier for CaLeafVerifier {
 /// own certificate.
 fn ca_leaf_verifier(
     anchors: Vec<CertificateDer<'static>>,
-    provider: Arc<rustls::crypto::CryptoProvider>,
+    provider: &rustls::crypto::CryptoProvider,
 ) -> Result<CaLeafVerifier, Error> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for anchor in &anchors {
         roots.add(anchor.clone())?;
     }
-    let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
-        .build()
-        .map_err(|error| Error::General(error.to_string()))?;
+    let inner = WebPkiVerifier::new(roots, provider);
     Ok(CaLeafVerifier { inner, anchors })
 }
 
-/// [`turnloop_tls::ClientConfig::new`], with the PEM certificates in
+/// [`perry_tls_session::client::client_config`], with the PEM certificates in
 /// `options.extra_ca_pem` also accepted as a server's own certificate. An
 /// unverified configuration, an explicit `ca`, or no extra CA is
-/// `ClientConfig::new` unchanged.
+/// `client_config` unchanged.
 pub(super) fn client_config(
     options: turnloop_tls::ClientOptions,
     unix_seconds: u64,
@@ -117,11 +113,11 @@ pub(super) fn client_config(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| Error::General(error.to_string()))?;
     if anchors.is_empty() || options.ca.is_some() || !options.reject_unauthorized {
-        return turnloop_tls::ClientConfig::new(options, unix_seconds);
+        return client::client_config(options, unix_seconds);
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(client::client_provider());
     let time = turnloop_tls::HostTime::new(unix_seconds);
-    let verifier = ca_leaf_verifier(anchors, provider.clone())?;
+    let verifier = ca_leaf_verifier(anchors, &provider)?;
     let mut config = rustls::ClientConfig::builder_with_details(provider, time.time_provider())
         .with_safe_default_protocol_versions()?
         .dangerous()
@@ -176,8 +172,7 @@ kNf6ZqL0Nnj0/lsfWpm7n0iAr9NWaQhrAq02F22DCCk=
     }
 
     fn verify(anchor: &str, leaf: &str, host: &str, unix_seconds: u64) -> Result<(), Error> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let verifier = ca_leaf_verifier(vec![der(anchor)], provider)?;
+        let verifier = ca_leaf_verifier(vec![der(anchor)], &client::client_provider())?;
         let name = ServerName::try_from(host.to_string()).unwrap();
         let now = UnixTime::since_unix_epoch(Duration::from_secs(unix_seconds));
         verifier

@@ -1,0 +1,31 @@
+constructor 00000000
+function 00000000
+object 00000000
+array-like 00000000
+array 00000000
+singleton 17171717
+true 01010101
+false 00000000
+undefined 00000000
+null 00000000
+number fefefefe
+huge 00000000
+NaN 00000000
+Infinity 00000000
+symbol true undefined ffffffff
+bigint true undefined ffffffff
+string 34323432
+empty string 00000000
+buffer 01020301
+empty buffer true ERR_INVALID_ARG_VALUE ffffffff
+uint8 05060506
+uint16 01010202
+data view 04050405
+array buffer 00000000
+valueOf 02020202
+toString 0d0d0d0d
+number
+primitive 04040404
+throws true undefined ffffffff
+calls 1
+overlap 02030203 1

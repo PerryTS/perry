@@ -492,6 +492,7 @@ impl<'a> Gen<'a> {
         let bfx = Fx {
             guard: None,
             live: None,
+            ret_live: None,
             f: g,
             this,
             ret,

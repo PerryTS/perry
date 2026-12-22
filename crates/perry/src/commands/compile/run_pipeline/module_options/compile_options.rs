@@ -252,6 +252,7 @@ pub(super) fn build(
         // JSON reports only need the offset already carried by HIR.
         module_source: if args.debug_symbols
             || opt_report_format == Some(OptReportFormat::Text)
+            || args.emit_types.is_some()
             || perry_codegen::fallback_diag::enabled()
             || perry_codegen::verify_facts::enabled()
         {
@@ -270,6 +271,7 @@ pub(super) fn build(
         debug_source_line_offset: if args.debug_symbols
             || perry_codegen::fallback_diag::enabled()
             || opt_report_format == Some(OptReportFormat::Text)
+            || args.emit_types.is_some()
         {
             ctx.cjs_wrap_debug_sources
                 .get(path)

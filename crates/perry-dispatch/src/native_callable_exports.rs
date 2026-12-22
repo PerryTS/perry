@@ -68,7 +68,14 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ),
     (
         "buffer",
-        &["atob", "btoa", "isAscii", "isUtf8", "resolveObjectURL"],
+        &[
+            "atob",
+            "btoa",
+            "isAscii",
+            "isUtf8",
+            "resolveObjectURL",
+            "transcode",
+        ],
     ),
     (
         "buffer.Buffer",
@@ -116,6 +123,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "zstdDecompressSync",
         ],
     ),
+    ("bun-pty", &["spawn"]),
     (
         "bun.ant",
         &["getPeerPid", "getPeerUid", "memoryPressureLevel"],
@@ -809,7 +817,15 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ("punycode.ucs2", &["decode", "encode"]),
     (
         "querystring",
-        &["escape", "parse", "stringify", "unescape", "unescapeBuffer"],
+        &[
+            "decode",
+            "encode",
+            "escape",
+            "parse",
+            "stringify",
+            "unescape",
+            "unescapeBuffer",
+        ],
     ),
     (
         "readline",
@@ -1237,6 +1253,7 @@ pub fn canonical_native_callable_property<'a>(
         ("querystring", "decode") => "parse",
         ("querystring", "encode") => "stringify",
         ("cluster", "setupMaster") => "setupPrimary",
+        ("util", "debug") => "debuglog",
         _ => property_name,
     }
 }

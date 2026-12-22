@@ -170,13 +170,6 @@ pub(crate) fn probe(g: &Gen<'_>) -> Vec<String> {
 /// the key node's own interval does, so a key that is the string `"3"` at
 /// run time has none.
 fn hulls(g: &Gen<'_>, admit: impl Fn(crate::derive::ElementOp) -> bool, named: bool) -> Hulls {
-    // A summarized body's key node has one copy per instance (`Inst::fresh`).
-    let mut copies: std::collections::HashMap<NodeId, Vec<NodeId>> = Default::default();
-    for inst in 0..g.m.sum.insts.len() as u32 {
-        g.m.inst_copies(inst, |orig, copy| {
-            copies.entry(orig).or_default().push(copy)
-        });
-    }
     // (module, offset) -> Some(hull), or None once a copy has no interval.
     let mut sites: Hulls = Default::default();
     let hull = |a: Option<(i64, i64)>, b: Option<(i64, i64)>| match (a, b) {
@@ -193,7 +186,7 @@ fn hulls(g: &Gen<'_>, admit: impl Fn(crate::derive::ElementOp) -> bool, named: b
             number_range(&g.m, site.idx)
         };
         if !named || matches!(site.key, Key::Any(_)) {
-            for &c in copies.get(&site.idx).into_iter().flatten() {
+            for &c in g.copies.of(site.idx) {
                 k = hull(k, number_range(&g.m, c));
             }
         }

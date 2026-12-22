@@ -69,6 +69,8 @@ pub(super) unsafe fn follow_array_forwarding(
                 crate::gc::image_cells::install_image_forwarding(first_forwarded_header, head);
             } else {
                 crate::gc::set_forwarding_address(first_forwarded_header, head);
+                // An old stub can now name a young head (R-STUB-SLOT).
+                crate::gc::remember_rewritten_growth_stub(first_forwarded_header);
             }
         }
     }

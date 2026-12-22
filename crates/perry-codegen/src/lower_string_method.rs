@@ -1481,16 +1481,17 @@ fn lower_string_method_dispatch(
         }
         // `.toString()` on a union-typed receiver (string | number) may
         // arrive here when `is_string_expr` returned true because the
-        // union contains String. Dispatch through js_jsvalue_to_string
-        // which inspects the NaN tag at runtime — correct for both a
-        // real string and a narrowed number/bool/etc.
+        // union contains String, and an element read past the end of a
+        // `string[]` is `undefined`. js_jsvalue_to_string_method inspects the
+        // NaN tag at runtime: correct for a real string and a narrowed
+        // number/bool/etc., and it throws for `undefined` and `null`.
         "toString" => {
             for a in args {
                 let _ = lower_expr(ctx, a)?;
             }
             let recv_box = reread_recv(ctx, group, recv);
             let blk = ctx.block();
-            let handle = blk.call(I64, "js_jsvalue_to_string", &[(DOUBLE, &recv_box)]);
+            let handle = blk.call(I64, "js_jsvalue_to_string_method", &[(DOUBLE, &recv_box)]);
             Ok(nanbox_string_inline(blk, &handle))
         }
         // Issue #510: an unknown method on a string-typed receiver

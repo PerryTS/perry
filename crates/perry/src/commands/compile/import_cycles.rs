@@ -10,7 +10,11 @@
 //!   code, over any edge that can hold a binding of it: a static import, a
 //!   re-export, `import()`, `import defer` or a compiled `require`. So every
 //!   edge counts, the entry module is a module like any other, and a module
-//!   with an import that was not resolved may reach every module.
+//!   with an import perry may load from outside the program (an interpreted
+//!   module) may reach every module. An import that names no file or package
+//!   of the program and no builtin throws `MODULE_NOT_FOUND` when it runs (an
+//!   optional `require('pg-native')` in a `try`): it loads no code, so it
+//!   closes no cycle.
 //! - A load that runs at once: `import defer`, `import()` (which starts its
 //!   target at once here), a `require` in a function, or a loader that takes a
 //!   run-time name (`loader_sites`). The function around it can be called
@@ -40,8 +44,9 @@ struct Edges {
     first: BTreeSet<PathBuf>,
     /// Those a load that runs at once names.
     at_once: BTreeSet<PathBuf>,
-    /// An import that was not resolved: it may lead to any module.
-    unresolved: bool,
+    /// An import of a module outside the program that perry may load at run
+    /// time (`Target::Unknown`): it may lead to any module.
+    open: bool,
     /// The loader this module shows, which can load any module at once.
     loader: Option<&'static str>,
 }
@@ -64,7 +69,7 @@ impl ImportGraph {
                         edges.all.insert(target);
                     }
                     Target::Outside => {}
-                    Target::Unknown => edges.unresolved = true,
+                    Target::Unknown => edges.open = true,
                 }
             }
             for export in &module.exports {
@@ -77,7 +82,7 @@ impl ImportGraph {
                         edges.all.insert(target);
                     }
                     Target::Outside => {}
-                    Target::Unknown => edges.unresolved = true,
+                    Target::Unknown => edges.open = true,
                 }
             }
             // The support module's loader serves the wrapped modules'
@@ -104,12 +109,12 @@ impl ImportGraph {
             paths.iter().filter_map(index).collect()
         };
         // One node more than modules: "any module", which a module with an
-        // unresolved import reaches and which reaches every module.
+        // import of an outside module reaches and which reaches every module.
         let any = nodes.len();
         let mut all: Vec<Vec<usize>> = Vec::with_capacity(any + 1);
         for edges in self.modules.values() {
             let mut next = indices(&edges.all);
-            next.extend(edges.unresolved.then_some(any));
+            next.extend(edges.open.then_some(any));
             all.push(next);
         }
         all.push((0..any).collect());
@@ -310,9 +315,12 @@ fn components(next: &[Vec<usize>]) -> Vec<usize> {
 pub(super) enum Target {
     /// A module of the program.
     Module(PathBuf),
-    /// No code that could import a module of the program: a builtin, or a
-    /// compiled module that tree shaking dropped.
+    /// No code that could import a module of the program: a builtin, a
+    /// compiled module that tree shaking dropped, or a specifier that resolves
+    /// to nothing (loading it throws `MODULE_NOT_FOUND`).
     Outside,
+    /// A module outside the program that perry may load at run time (an
+    /// interpreted one): it may import any module of the program.
     Unknown,
 }
 
@@ -320,21 +328,19 @@ pub(super) fn import_target(ctx: &CompilationContext, import: &Import) -> Target
     if import.type_only || import.runtime_erased {
         return Target::Outside;
     }
-    if let Some(path) = &import.resolved_path {
-        return module_target(ctx, PathBuf::from(path), import.module_kind);
+    match &import.resolved_path {
+        Some(path) => module_target(ctx, PathBuf::from(path), import.module_kind),
+        // A builtin, a native binding, or nothing at all: none loads code
+        // that imports a module of the program.
+        None => Target::Outside,
     }
-    if import.has_native_value_bindings() || is_builtin(&import.source) {
-        return Target::Outside;
-    }
-    Target::Unknown
 }
 
 /// The module a re-export's `source` names in `importer`.
 pub(super) fn source_target(ctx: &CompilationContext, importer: &Path, source: &str) -> Target {
     match resolve_import_with_context(source, importer, ctx) {
         Some((path, kind)) => module_target(ctx, path, kind),
-        None if is_builtin(source) => Target::Outside,
-        None => Target::Unknown,
+        None => Target::Outside,
     }
 }
 
@@ -353,11 +359,6 @@ fn module_target(ctx: &CompilationContext, path: PathBuf, kind: ModuleKind) -> T
     }
 }
 
-fn is_builtin(source: &str) -> bool {
-    perry_hir::is_native_module(source)
-        || perry_hir::is_node_builtin_module(source.strip_prefix("node:").unwrap_or(source))
-}
-
 pub(super) fn export_source(export: &perry_hir::Export) -> Option<&str> {
     match export {
         perry_hir::Export::ExportAll { source }
@@ -372,7 +373,7 @@ mod tests {
     use super::*;
     use perry_hir::Module;
 
-    /// A graph of static imports; `open` modules have an unresolved one.
+    /// A graph of static imports; `open` modules import an outside module.
     fn graph(edges: &[(&str, &[&str])], open: &[&str]) -> ImportGraph {
         let mut graph = ImportGraph::default();
         for (from, to) in edges {
@@ -380,7 +381,7 @@ mod tests {
             let edges = Edges {
                 all: targets.clone(),
                 first: targets,
-                unresolved: open.contains(from),
+                open: open.contains(from),
                 ..Edges::default()
             };
             graph.modules.insert(from.into(), edges);
@@ -431,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn a_module_that_reaches_an_unresolved_import_is_refused() {
+    fn a_module_that_reaches_an_outside_module_is_refused() {
         let g = graph(
             &[
                 ("entry", &["a", "pure"]),
@@ -533,6 +534,35 @@ mod tests {
             let found = cyclic(&g);
             let expected = if cycle { 2 } else { 0 };
             assert_eq!(found.len(), expected, "{kind}: {found:?}");
+        }
+    }
+
+    /// An import that resolves to nothing throws when it runs and closes no
+    /// cycle; an interpreted module outside the program may import any
+    /// module, so it closes one through every module that imports it.
+    #[test]
+    fn only_an_outside_module_perry_may_load_closes_a_cycle() {
+        for (kind, set, cycle) in [
+            (
+                "unresolved",
+                (|i: &mut Import| i.resolved_path = None) as fn(&mut Import),
+                false,
+            ),
+            (
+                "interpreted",
+                |i| i.module_kind = ModuleKind::Interpreted,
+                true,
+            ),
+        ] {
+            let mut outside = import_of("/impconst/pg-native.js");
+            outside.source = "pg-native".into();
+            set(&mut outside);
+            let g = program(&[
+                ("/impconst/entry.ts", vec![import_of("/impconst/m.ts")]),
+                ("/impconst/m.ts", vec![outside]),
+            ]);
+            let expected = if cycle { 2 } else { 0 };
+            assert_eq!(cyclic(&g).len(), expected, "{kind}");
         }
     }
 

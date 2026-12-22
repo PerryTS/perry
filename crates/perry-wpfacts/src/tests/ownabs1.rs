@@ -38,6 +38,14 @@ fn own_or_absent(v: &[String]) -> bool {
     !v.is_empty() && v.iter().all(|v| v.starts_with("OwnDataOrAbsent"))
 }
 
+/// DEL-KEY on laid-out literals: named deletes of keys the `{}` map's layout
+/// holds (its late keys, R-LATE-SLOTS) are no HARD mark, so the map keeps its
+/// layout and each read is a slot read of a reserved slot: the hole (absent,
+/// [[Get]] climbs the chain) or the key's own data value.
+fn reserved_slot(v: &[String]) -> bool {
+    !v.is_empty() && v.iter().all(|v| v.starts_with("T0Mono"))
+}
+
 /// A `{}` map filled by named stores in a function the program calls
 /// (the WebGLProperties template), two named deletes in another.
 const MAP: &str = "function props(): any { return {}; }\nconst p: any = props();\nfunction fill(q: any): void { q.__webglFramebuffer = 1; q.__version = 2; q.__boundDepthTexture = 3; q.__depthDisposeCallback = 4; }\nfill(p);\nfunction dispose(q: any): void { delete q.__boundDepthTexture; delete q.__depthDisposeCallback; }\ndispose(p);\n";
@@ -49,7 +57,7 @@ fn ownabs1_read_of_another_key_after_named_deletes_is_own_data_or_absent() {
     let pf = one(&src);
     for k in ["__webglFramebuffer", "__version"] {
         let v = reads(&pf, k);
-        assert!(own_or_absent(&v), "{k}: own data or absent: {v:?}");
+        assert!(reserved_slot(&v), "{k}: reserved slot read: {v:?}");
     }
 }
 
@@ -60,7 +68,7 @@ fn ownabs1_read_of_a_deleted_key_is_own_data_or_absent() {
     let pf = one(&src);
     for k in ["__boundDepthTexture", "__depthDisposeCallback"] {
         let v = reads(&pf, k);
-        assert!(own_or_absent(&v), "{k}: own data or absent: {v:?}");
+        assert!(reserved_slot(&v), "{k}: reserved slot read: {v:?}");
     }
 }
 

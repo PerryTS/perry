@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[cfg(test)]
 thread_local! {
     static OUTPUT: RefCell<String> = const { RefCell::new(String::new()) };
-    static EXITS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    static EXITS: RefCell<Vec<(f64, Option<u64>)>> = const { RefCell::new(Vec::new()) };
     static REMOVED_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -36,7 +36,13 @@ extern "C" fn exited(
     _this: crate::closure::JsThis,
     event: f64,
 ) -> f64 {
-    EXITS.with(|e| e.borrow_mut().push(cp_get_field(event, b"exitCode")));
+    let has_signal = crate::object::js_object_has_own(event, cp_box_string("signal")).to_bits()
+        == crate::child_process::TAG_TRUE_F64.to_bits();
+    let signal = has_signal.then(|| cp_get_field(event, b"signal").to_bits());
+    EXITS.with(|e| {
+        e.borrow_mut()
+            .push((cp_get_field(event, b"exitCode"), signal))
+    });
     cp_undefined()
 }
 
@@ -155,7 +161,17 @@ fn aliases_share_native_spawn_and_paused_output_precedes_exit() {
             reactor::pty_live_kill(handle, 9);
         }
         assert_eq!(reactor::pty_live_count_for_test(), 0, "{alias}: leaked PTY");
-        assert_eq!(EXITS.with(|e| e.borrow().clone()), vec![0.0], "{alias}");
+        // node-pty: `signal: 0` on unix, `undefined` on Windows; bun-pty: no key.
+        let signal = match alias {
+            "bun-pty" => None,
+            _ if cfg!(windows) => Some(cp_undefined().to_bits()),
+            _ => Some(0.0f64.to_bits()),
+        };
+        assert_eq!(
+            EXITS.with(|e| e.borrow().clone()),
+            vec![(0.0, signal)],
+            "{alias}"
+        );
         let output = OUTPUT.with(|o| o.borrow().clone());
         assert!(output.contains("native_alias_8512"), "{alias}: {output:?}");
         assert_eq!(

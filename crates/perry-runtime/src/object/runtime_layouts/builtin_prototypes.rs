@@ -150,16 +150,42 @@ mod collection_prototype_atoms {
     runtime_atom!(reuse CP_ATOM_GET, "get", "676574");
     runtime_atom!(reuse CP_ATOM_HAS, "has", "686173");
     runtime_atom!(reuse CP_ATOM_SET, "set", "736574");
+    runtime_atom!(
+        CP_ATOM_GET_OR_INSERT,
+        "getOrInsert",
+        "6765744f72496e73657274"
+    );
+    runtime_atom!(
+        CP_ATOM_GET_OR_INSERT_COMPUTED,
+        "getOrInsertComputed",
+        "6765744f72496e73657274436f6d7075746564"
+    );
     runtime_atom!(CP_ATOM_CLEAR, "clear", "636c656172");
     runtime_atom!(CP_ATOM_DELETE, "delete", "64656c657465");
     runtime_atom!(CP_ATOM_ADD, "add", "616464");
     runtime_atom!(CP_ATOM_UNION, "union", "756e696f6e");
-    runtime_atom!(CP_ATOM_INTERSECTION, "intersection", "696e74657273656374696f6e");
+    runtime_atom!(
+        CP_ATOM_INTERSECTION,
+        "intersection",
+        "696e74657273656374696f6e"
+    );
     runtime_atom!(CP_ATOM_DIFFERENCE, "difference", "646966666572656e6365");
-    runtime_atom!(CP_ATOM_SYMMETRIC_DIFFERENCE, "symmetricDifference", "73796d6d6574726963446966666572656e6365");
+    runtime_atom!(
+        CP_ATOM_SYMMETRIC_DIFFERENCE,
+        "symmetricDifference",
+        "73796d6d6574726963446966666572656e6365"
+    );
     runtime_atom!(CP_ATOM_IS_SUBSET_OF, "isSubsetOf", "69735375627365744f66");
-    runtime_atom!(CP_ATOM_IS_SUPERSET_OF, "isSupersetOf", "697353757065727365744f66");
-    runtime_atom!(CP_ATOM_IS_DISJOINT_FROM, "isDisjointFrom", "69734469736a6f696e7446726f6d");
+    runtime_atom!(
+        CP_ATOM_IS_SUPERSET_OF,
+        "isSupersetOf",
+        "697353757065727365744f66"
+    );
+    runtime_atom!(
+        CP_ATOM_IS_DISJOINT_FROM,
+        "isDisjointFrom",
+        "69734469736a6f696e7446726f6d"
+    );
 }
 use collection_prototype_atoms::*;
 pub(crate) use native_constructor_atoms::NC_ATOM_PROTOTYPE as BP_ATOM_PROTOTYPE;
@@ -206,6 +232,30 @@ const WELL_KNOWN_SYMBOL_TO_STRING_TAG: u32 = 4;
 const _: () = assert!(
     crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_TO_STRING_TAG as usize].len() == 11,
     "`toStringTag` is well-known symbol 4"
+);
+
+/// `Symbol.unscopables` as a layout key (a well-known symbol atom).
+#[used(linker)]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
+    unsafe(link_section = "perry_atoms")
+)]
+#[linkage = "weak_odr"]
+#[unsafe(export_name = "perry_atom_well_known_unscopables")]
+static ATOM_SYMBOL_UNSCOPABLES: StaticAtom = StaticAtom {
+    hash: crate::codegen_abi::well_known_symbol_atom_hash(WELL_KNOWN_SYMBOL_UNSCOPABLES),
+    string: std::ptr::null(),
+    kind: crate::codegen_abi::ATOM_KIND_WELL_KNOWN_SYMBOL,
+    _pad: [0; 3],
+    index: WELL_KNOWN_SYMBOL_UNSCOPABLES,
+};
+wasm_atom!(ATOM_SYMBOL_UNSCOPABLES);
+const WELL_KNOWN_SYMBOL_UNSCOPABLES: u32 = 12;
+const _: () = assert!(
+    crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_UNSCOPABLES as usize].len() == 11,
+    "`unscopables` is well-known symbol 12"
 );
 
 /// A getter-only accessor (`Map.prototype.size`): not enumerable,
@@ -302,6 +352,7 @@ runtime_layout!(ARRAY_PROTOTYPE_NAMED, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5
     BP_ATOM_AT => BUILTIN_METHOD,
     BP_ATOM_JOIN => BUILTIN_METHOD,
     BP_ATOM_CONCAT => BUILTIN_METHOD,
+    ATOM_SYMBOL_UNSCOPABLES => BUILTIN_READ_ONLY,
 ], realm = ["Array.prototype"], chain_image = ARRAY_PROTOTYPE_NAMED);
 // `%Map.prototype%` (ECMA-262 §24.1.3), in the realm's own-key order (the
 // order its population defines them). `@@iterator` is `entries` itself.
@@ -318,8 +369,10 @@ runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013
     BP_ATOM_KEYS => BUILTIN_METHOD,
     CP_ATOM_SET => BUILTIN_METHOD,
     BP_ATOM_VALUES => BUILTIN_METHOD,
-    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
+    CP_ATOM_GET_OR_INSERT => BUILTIN_METHOD,
+    CP_ATOM_GET_OR_INSERT_COMPUTED => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
 ], realm = ["Map.prototype"], chain_image = MAP_PROTOTYPE);
 
 // `%Set.prototype%` (ECMA-262 §24.2.4 and the set-methods proposal), in the
@@ -343,8 +396,8 @@ runtime_layout!(SET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0014
     CP_ATOM_HAS => BUILTIN_METHOD,
     BP_ATOM_KEYS => BUILTIN_METHOD,
     BP_ATOM_VALUES => BUILTIN_METHOD,
-    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
 ], realm = ["Set.prototype"], chain_image = SET_PROTOTYPE);
 
 /// The fixed slot of `Symbol.iterator` in [`ARRAY_PROTOTYPE_NAMED`].
@@ -382,7 +435,9 @@ pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::Obj
 /// the last fill, not at birth. A compare against the fixed words.
 #[inline]
 pub(crate) fn declared_fill_layout(id: u32) -> bool {
-    id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD || id == REGEXP_PROTOTYPE::WORD
+    id == MAP_PROTOTYPE::WORD
+        || id == SET_PROTOTYPE::WORD
+        || id == REGEXP_PROTOTYPE::WORD
         || id == TEXT_DECODER_PROTOTYPE::WORD
         || id == EVENT_TARGET_PROTOTYPE::WORD
         || id == ERROR_PROTOTYPE::WORD
@@ -418,7 +473,9 @@ pub(crate) unsafe fn decl_fill_of(
 ///
 /// # Safety
 /// `obj` is null or a live `ObjectHeader`.
-pub(crate) unsafe fn decl_fill_tag_position(obj: *const crate::object::ObjectHeader) -> Option<u32> {
+pub(crate) unsafe fn decl_fill_tag_position(
+    obj: *const crate::object::ObjectHeader,
+) -> Option<u32> {
     if obj.is_null() {
         return None;
     }
@@ -449,8 +506,10 @@ pub(crate) mod map_proto_pos {
     pub(crate) const KEYS: u32 = 8;
     pub(crate) const SET: u32 = 9;
     pub(crate) const VALUES: u32 = 10;
-    pub(crate) const ITERATOR: u32 = 11;
-    pub(crate) const TO_STRING_TAG: u32 = 12;
+    pub(crate) const GET_OR_INSERT: u32 = 11;
+    pub(crate) const GET_OR_INSERT_COMPUTED: u32 = 12;
+    pub(crate) const TO_STRING_TAG: u32 = 13;
+    pub(crate) const ITERATOR: u32 = 14;
 }
 
 /// R-DECL-FILL: the key positions of [`SET_PROTOTYPE`] (its key order). The
@@ -468,8 +527,8 @@ pub(crate) mod set_proto_pos {
     pub(crate) const HAS: u32 = 14;
     pub(crate) const KEYS: u32 = 15;
     pub(crate) const VALUES: u32 = 16;
-    pub(crate) const ITERATOR: u32 = 17;
-    pub(crate) const TO_STRING_TAG: u32 = 18;
+    pub(crate) const TO_STRING_TAG: u32 = 17;
+    pub(crate) const ITERATOR: u32 = 18;
 }
 
 #[cfg(test)]
@@ -487,7 +546,7 @@ mod decl_fill_positions {
         let s = SET_PROTOTYPE::desc();
         use map_proto_pos as mp;
         use set_proto_pos as sp;
-        let map_rows: [(u32, &StaticAtom); 13] = [
+        let map_rows: [(u32, &StaticAtom); 15] = [
             (mp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
             (mp::SIZE, &CP_ATOM_SIZE),
             (mp::CLEAR, &CP_ATOM_CLEAR),
@@ -499,8 +558,10 @@ mod decl_fill_positions {
             (mp::KEYS, &BP_ATOM_KEYS),
             (mp::SET, &CP_ATOM_SET),
             (mp::VALUES, &BP_ATOM_VALUES),
-            (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
+            (mp::GET_OR_INSERT, &CP_ATOM_GET_OR_INSERT),
+            (mp::GET_OR_INSERT_COMPUTED, &CP_ATOM_GET_OR_INSERT_COMPUTED),
             (mp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+            (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
         ];
         let set_rows: [(u32, &StaticAtom); 19] = [
             (sp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
@@ -520,17 +581,23 @@ mod decl_fill_positions {
             (sp::HAS, &CP_ATOM_HAS),
             (sp::KEYS, &BP_ATOM_KEYS),
             (sp::VALUES, &BP_ATOM_VALUES),
-            (sp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
             (sp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+            (sp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
         ];
         unsafe {
             assert_eq!((*m).key_count as usize, map_rows.len());
             assert_eq!((*s).key_count as usize, set_rows.len());
             for (pos, atom) in map_rows {
-                assert!(std::ptr::eq(at(m, pos), atom), "Map.prototype position {pos}");
+                assert!(
+                    std::ptr::eq(at(m, pos), atom),
+                    "Map.prototype position {pos}"
+                );
             }
             for (pos, atom) in set_rows {
-                assert!(std::ptr::eq(at(s, pos), atom), "Set.prototype position {pos}");
+                assert!(
+                    std::ptr::eq(at(s, pos), atom),
+                    "Set.prototype position {pos}"
+                );
             }
         }
         let names: Vec<&str> = crate::object::collection_proto_thunks::set_methods::methods()
@@ -539,7 +606,15 @@ mod decl_fill_positions {
             .collect();
         assert_eq!(
             names,
-            ["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"]
+            [
+                "union",
+                "intersection",
+                "difference",
+                "symmetricDifference",
+                "isSubsetOf",
+                "isSupersetOf",
+                "isDisjointFrom"
+            ]
         );
     }
 }

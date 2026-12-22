@@ -13,6 +13,11 @@ impl JsEmitter {
         args: &[Expr],
     ) {
         let normalized_module = module.strip_prefix("node:").unwrap_or(module);
+        if normalized_module == "__perry_runtime" {
+            if let Some((helper, _)) = RUNTIME_HELPERS.iter().find(|(h, _)| *h == method) {
+                self.used_helpers.insert(helper);
+            }
+        }
 
         match normalized_module {
             // This backend has no native layout words: retain the complete

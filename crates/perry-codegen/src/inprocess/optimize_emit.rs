@@ -57,7 +57,17 @@ pub(super) fn optimize_and_emit(
     let target = Target::from_triple(&triple)
         .map_err(|e| anyhow!("no LLVM target for `{effective_target}`: {e}"))?;
     let (cpu, features) = if effective_target.starts_with("wasm32") {
-        ("generic".to_string(), "+exception-handling".to_string())
+        // #10073: `return_call` only where proper tail calls are on, so the
+        // default build's tail calls stay calls.
+        let tail_call = if crate::function::program_proper_tail_calls() {
+            ",+tail-call"
+        } else {
+            ""
+        };
+        (
+            "generic".to_string(),
+            format!("+exception-handling{tail_call}"),
+        )
     } else if mcpu_native {
         (
             TargetMachine::get_host_cpu_name()
@@ -148,6 +158,7 @@ pub(super) fn optimize_and_emit(
     // backend that can root an `invoke`, and since #7302 every call inside a
     // `try` is one — 26% of the gap suite (128 of 479 files) contains a `try`,
     // which the explicit bridge refuses outright (#7327/#7330).
+    let mut inline_chains = String::new();
     if native_roots {
         // Remove unused pure reload chains before deciding which memory homes
         // survive. DCE does not promote an alloca or forward a live root load.
@@ -190,12 +201,33 @@ pub(super) fn optimize_and_emit(
                     )
                 })
         };
+        // The same passes as `STATEPOINT_REWRITE_PASSES`, always in parts:
+        // around the dominated stack checks (`stack_checks`, after the
+        // inlining that duplicates them, before the rewrite turns their
+        // overflow arms into statepoints), and around the inline-chain
+        // stamps (`inline_frames`: the forwarders inlined first, scopes
+        // before the inlining of the bodies, the stamp directly before the
+        // rewrite).
+        let scopes = super::inline_frames::inline_forwarders(module, &|| {
+            rewrite(crate::linker::STATEPOINT_INLINE_PASS)
+        })?;
+        let frames = super::inline_frames::prepare(module, scopes);
+        rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
         if super::stack_checks::prologue_cost_enabled() {
-            rewrite(crate::linker::STATEPOINT_INLINE_PASS)?;
             super::stack_checks::apply(module);
-            rewrite(crate::linker::STATEPOINT_REWRITE_AFTER_INLINE)?;
-        } else {
-            rewrite(STATEPOINT_REWRITE_PASSES)?;
+        }
+        rewrite(crate::linker::STATEPOINT_PRE_REWRITE_CLEANUP)?;
+        // Before `stamp`: a gc-leaf call records no frame.
+        super::tail_calls::apply(
+            module,
+            super::loop_interrupt::polls_enabled_for(effective_target),
+        )?;
+        if let Some(frames) = frames.as_ref() {
+            inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
+        }
+        rewrite(crate::linker::STATEPOINT_REWRITE_ONLY)?;
+        if let Some(frames) = frames {
+            super::inline_frames::finish(module, frames);
         }
         // Verify the rewritten module before it reaches the backend. RS4GC
         // has produced verifier-invalid IR in the wild (#8121: it wrapped an
@@ -231,6 +263,21 @@ pub(super) fn optimize_and_emit(
         enforce_rs4gc_instruction_budget(module, budget, &pre_sizes, &rewritten_functions)?;
     }
 
+    // Shadow frames: no statepoint rewrite, so the frame pops move instead.
+    // ARM64 Windows also roots through shadow frames and keeps its calls.
+    let wasm32 = effective_target.starts_with("wasm32");
+    if wasm32 {
+        super::tail_calls::apply(
+            module,
+            super::loop_interrupt::polls_enabled_for(effective_target),
+        )?;
+    }
+    let opt = if super::loop_speed::applies(opt, effective_target) {
+        super::loop_speed::apply(module);
+        '2'
+    } else {
+        opt
+    };
     let pipeline = optimization_pipeline(opt);
     let optimize_started = std::time::Instant::now();
     module
@@ -240,6 +287,11 @@ pub(super) fn optimize_and_emit(
         stats.optimize_secs = optimize_started.elapsed().as_secs_f64();
     }
     super::equivalent_shape_bodies::apply(module);
+    // After every pass that rewrites branches: the slow arms' weights.
+    super::cold_paths::reassert(module);
+    if wasm32 {
+        super::tail_calls::return_in_place(module);
+    }
     if native_roots {
         // After the optimizer, which is what shows the last constants.
         super::constant_relocates::fold(module);
@@ -304,7 +356,16 @@ pub(super) fn optimize_and_emit(
             .map(copy_emission_bytes)
             .map_err(|e| anyhow!("{kind:?} emission failed:\n{}", e.to_string()))
     };
-    let pieces = vec![emit(&tm, module)?];
+    let mut piece = emit(&tm, module)?;
+    // The chain table rides on the assembly to the compact-map rewrite
+    // (`gc_map::INLINE_CHAIN_LINE`), which removes it.
+    if !inline_chains.is_empty() {
+        if piece.last().is_some_and(|b| *b != b'\n') {
+            piece.push(b'\n');
+        }
+        piece.extend_from_slice(inline_chains.as_bytes());
+    }
+    let pieces = vec![piece];
     if let Some(stats) = stats {
         stats.emit_secs = emit_started.elapsed().as_secs_f64();
     }
@@ -315,16 +376,14 @@ pub(super) fn optimize_and_emit(
 /// plus the `optsize`/`minsize` function attributes, which
 /// `linker::application_size_function_attrs` already writes on every
 /// definition the size levels apply to.
+///
+/// A native `-Os` unit does not come here as `'s'`: it runs `O2` with the
+/// attribute deciding per function ([`super::loop_speed`]).
 pub(super) fn optimization_pipeline(opt: char) -> &'static str {
     match opt {
         '0' => "default<O0>",
         '1' => "default<O1>",
         '2' => "default<O2>",
-        #[cfg(not(perry_llvm23))]
-        's' => "default<Os>",
-        #[cfg(not(perry_llvm23))]
-        'z' => "default<Oz>",
-        #[cfg(perry_llvm23)]
         's' | 'z' => "default<O2>",
         _ => "default<O3>",
     }
@@ -361,14 +420,7 @@ mod tests {
             )
             .unwrap_or_else(|e| panic!("{level}: {e}"));
         }
-        assert_eq!(
-            optimization_pipeline('s'),
-            if cfg!(perry_llvm23) {
-                "default<O2>"
-            } else {
-                "default<Os>"
-            }
-        );
+        assert_eq!(optimization_pipeline('s'), "default<O2>");
     }
 
     /// A thread-local the module names, emitted for `triple` (assembly).

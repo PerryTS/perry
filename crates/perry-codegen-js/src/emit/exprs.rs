@@ -273,7 +273,23 @@ impl JsEmitter {
                 }
             }
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
+                // `(callee)(args)` keeps a member callee's receiver, and any other
+                // callee form (an arrow, a conditional) needs the parentheses.
+                let bare = matches!(
+                    callee.as_ref(),
+                    Expr::LocalGet(_)
+                        | Expr::GlobalGet(_)
+                        | Expr::FuncRef(_)
+                        | Expr::ExternFuncRef { .. }
+                        | Expr::PropertyGet { .. }
+                );
+                if !bare {
+                    self.output.push('(');
+                }
                 self.emit_expr(callee);
+                if !bare {
+                    self.output.push(')');
+                }
                 self.output.push('(');
                 for (i, arg) in args.iter().enumerate() {
                     if i > 0 { self.output.push_str(", "); }
@@ -305,6 +321,9 @@ impl JsEmitter {
             }
 
             Expr::ExternFuncRef { name, .. } => {
+                if let Some((helper, _)) = RUNTIME_HELPERS.iter().find(|(h, _)| h == name) {
+                    self.used_helpers.insert(helper);
+                }
                 self.output.push_str(name);
             }
 

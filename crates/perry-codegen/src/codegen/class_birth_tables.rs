@@ -342,15 +342,16 @@ fn laid_out_add(
     {
         return None;
     }
-    let (at, key, slot) = family
-        .keys
-        .iter()
-        .enumerate()
-        .skip(own)
-        .find_map(|(at, (key, slot))| match key {
-            FamilyKey::Name(k) if added.contains(k) => Some((at, k.clone(), *slot)),
-            _ => None,
-        })?;
+    let (at, key, slot) =
+        family
+            .keys
+            .iter()
+            .enumerate()
+            .skip(own)
+            .find_map(|(at, (key, slot))| match key {
+                FamilyKey::Name(k) if added.contains(k) => Some((at, k.clone(), *slot)),
+                _ => None,
+            })?;
     Some(crate::layout_desc::FamilyAdd {
         key,
         slot,

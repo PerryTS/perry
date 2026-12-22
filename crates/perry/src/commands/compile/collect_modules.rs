@@ -38,6 +38,8 @@ pub(super) mod feature_detect;
 mod import_helpers;
 mod import_meta_require;
 mod import_meta_resolve;
+#[cfg(test)]
+mod inline_tests;
 mod json_module;
 mod macros;
 mod native_addon;
@@ -52,6 +54,7 @@ pub(super) mod static_require_transform;
 #[cfg(test)]
 mod tests;
 mod unresolved;
+pub(super) use unresolved::import_line;
 mod walk;
 mod wasm_asset;
 mod worker;
@@ -1768,9 +1771,9 @@ fn collect_module_one(
                                     parse_native_library_manifest(dir, module_name, target)?
                                 {
                                     // #466 Phase 2: refuse to load a wrapper whose
-                                    // declared abiVersion is incompatible with the
-                                    // bundled perry-ffi. Missing field warns but
-                                    // continues during the v0.5.x cycle.
+                                    // declared abiVersion admits no manifest ABI this
+                                    // build implements, or that uses a descriptor newer
+                                    // than the ABI it declares.
                                     if let Err(msg) =
                                         super::resolve::validate_abi_version(&manifest)
                                     {
@@ -1869,9 +1872,9 @@ fn collect_module_one(
                                     parse_native_library_manifest(dir, module_name, target)?
                                 {
                                     // #466 Phase 2: refuse to load a wrapper whose
-                                    // declared abiVersion is incompatible with the
-                                    // bundled perry-ffi. Missing field warns but
-                                    // continues during the v0.5.x cycle.
+                                    // declared abiVersion admits no manifest ABI this
+                                    // build implements, or that uses a descriptor newer
+                                    // than the ABI it declares.
                                     if let Err(msg) =
                                         super::resolve::validate_abi_version(&manifest)
                                     {

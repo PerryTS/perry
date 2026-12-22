@@ -711,6 +711,7 @@ pub fn lower_module_full_with_browser_context(
     }
     let mut module = Module::new(name);
     module.browser_code_type = browser_code_type;
+    module_decl::record_type_augmentations(ast_module, &mut module);
     #[cfg(feature = "native-frontend-host")]
     if let Some(tracked) = &tracked_script {
         for private_name in &tracked.locals {
@@ -1352,6 +1353,7 @@ pub fn lower_module_full_with_browser_context(
     for item in &ast_module.body {
         let init_start = module.init.len();
         let classes_before = module.classes.len();
+        let tools_before = ctx.tools.len();
         match item {
             ast::ModuleItem::Stmt(stmt) => {
                 lower_stmt(&mut ctx, &mut module, stmt)?;
@@ -1384,6 +1386,13 @@ pub fn lower_module_full_with_browser_context(
                     .or_insert(init_start);
             }
         }
+        let defined = if defines_function {
+            &[][..]
+        } else {
+            &module.classes[classes_before..]
+        };
+        let registrations = super::tool_registrations(&ctx.tools[tools_before..], defined)?;
+        module.init.extend(registrations);
         // Flush any pending functions created during expression lowering
         // (e.g., inline methods in object literals)
         for func in ctx.pending_functions.drain(..) {
@@ -1684,6 +1693,7 @@ pub fn lower_module_full_with_browser_context(
 
     module.uses_fetch = ctx.uses_fetch;
     module.uses_webassembly = ctx.uses_webassembly;
+    module.tools = std::mem::take(&mut ctx.tools);
     module.extern_funcs = ctx.extern_func_types.clone();
 
     // Pre-pass (#5951): a class capture that is MUTATED and shared between the
@@ -1833,6 +1843,7 @@ pub fn lower_module_full_with_browser_context(
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
     module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
+    module.module_lexical_ids = ctx.module_lexical_ids.clone();
 
     Ok((module, ctx.next_class_id))
 }

@@ -171,7 +171,7 @@ pub(super) fn parse_order(text: &str) -> (HashMap<&str, u32>, Vec<u32>) {
 }
 
 /// A section name may enter a linker pattern only as a literal.
-fn literal_section(name: &str) -> bool {
+pub(super) fn literal_section(name: &str) -> bool {
     name.starts_with(".text.")
         && name
             .bytes()

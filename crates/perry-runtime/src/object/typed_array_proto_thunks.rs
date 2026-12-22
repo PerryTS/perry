@@ -294,8 +294,8 @@ fn pointer_value(addr: usize) -> f64 {
 }
 
 #[inline]
-fn arg_or_undefined(args: &[f64], index: usize) -> f64 {
-    args.get(index).copied().unwrap_or_else(undefined)
+fn arg_or_undefined(args: crate::gc::RootedArgs<'_>, index: usize) -> f64 {
+    args.at(index)
 }
 
 #[inline]
@@ -323,8 +323,13 @@ fn to_integer_or_infinity(value: f64) -> f64 {
 }
 
 #[inline]
-fn uint8_relative_index_arg(args: &[f64], index: usize, len: usize, default: usize) -> usize {
-    let Some(value) = args.get(index).copied() else {
+fn uint8_relative_index_arg(
+    args: crate::gc::RootedArgs<'_>,
+    index: usize,
+    len: usize,
+    default: usize,
+) -> usize {
+    let Some(value) = args.get(index) else {
         return default;
     };
     if is_undefined_arg(value) {
@@ -501,7 +506,7 @@ unsafe fn uint8_iterator(addr: usize, method: &str) -> f64 {
     crate::array::typed_view_iter(cell, which)
 }
 
-fn uint8_at_index(args: &[f64], len: usize) -> Option<usize> {
+fn uint8_at_index(args: crate::gc::RootedArgs<'_>, len: usize) -> Option<usize> {
     let index = to_integer_or_infinity(arg_or_undefined(args, 0));
     if !index.is_finite() {
         return None;
@@ -529,8 +534,8 @@ fn uint8_search_needle(value: f64) -> Option<u8> {
     Some(number as u8)
 }
 
-fn uint8_from_index(args: &[f64], len: usize) -> usize {
-    let Some(value) = args.get(1).copied() else {
+fn uint8_from_index(args: crate::gc::RootedArgs<'_>, len: usize) -> usize {
+    let Some(value) = args.get(1) else {
         return 0;
     };
     if is_undefined_arg(value) {
@@ -554,11 +559,11 @@ fn uint8_from_index(args: &[f64], len: usize) -> usize {
 /// `%TypedArray%.prototype.lastIndexOf` steps 5-8: an ABSENT `fromIndex`
 /// starts at the last element; a present one is ToIntegerOrInfinity, so an
 /// explicit `undefined` or `NaN` is index 0.
-fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
+fn uint8_last_from_index(args: crate::gc::RootedArgs<'_>, len: usize) -> Option<usize> {
     if len == 0 {
         return None;
     }
-    let Some(value) = args.get(1).copied() else {
+    let Some(value) = args.get(1) else {
         return Some(len - 1);
     };
     let n = to_integer_or_infinity(value);
@@ -582,7 +587,10 @@ fn uint8_last_from_index(args: &[f64], len: usize) -> Option<usize> {
 /// `valueOf` on the offset runs even when no byte can match. That `valueOf`
 /// can shrink or detach the buffer: `end` is the length after it, while
 /// `len` stays the length read first, which bounds the spec's loop.
-unsafe fn uint8_forward_range(addr: usize, args: &[f64]) -> Option<(usize, usize, usize)> {
+unsafe fn uint8_forward_range(
+    addr: usize,
+    args: crate::gc::RootedArgs<'_>,
+) -> Option<(usize, usize, usize)> {
     let len = uint8_len(addr);
     if len == 0 {
         return None;
@@ -591,12 +599,12 @@ unsafe fn uint8_forward_range(addr: usize, args: &[f64]) -> Option<(usize, usize
     Some((start, len.min(uint8_len(addr)), len))
 }
 
-unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
+unsafe fn uint8_index_of(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     // An index past `end` fails HasProperty, so it never matches.
     let Some((start, end, _)) = uint8_forward_range(addr, args) else {
         return -1.0;
     };
-    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+    let Some(needle) = args.first().and_then(uint8_search_needle) else {
         return -1.0;
     };
     (start..end)
@@ -604,14 +612,14 @@ unsafe fn uint8_index_of(addr: usize, args: &[f64]) -> f64 {
         .map_or(-1.0, |i| i as f64)
 }
 
-unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
+unsafe fn uint8_last_index_of(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     // `uint8_last_from_index` short-circuits on `len == 0` and converts
     // `fromIndex` before the needle is checked; the scan starts below the
     // length that conversion may have shrunk.
     let Some(start) = uint8_last_from_index(args, uint8_len(addr)) else {
         return -1.0;
     };
-    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+    let Some(needle) = args.first().and_then(uint8_search_needle) else {
         return -1.0;
     };
     let Some(last) = uint8_len(addr).checked_sub(1) else {
@@ -623,14 +631,14 @@ unsafe fn uint8_last_index_of(addr: usize, args: &[f64]) -> f64 {
         .map_or(-1.0, |i| i as f64)
 }
 
-unsafe fn uint8_includes(addr: usize, args: &[f64]) -> f64 {
+unsafe fn uint8_includes(addr: usize, args: crate::gc::RootedArgs<'_>) -> f64 {
     let Some((start, end, len)) = uint8_forward_range(addr, args) else {
         return bool_value(false);
     };
-    let Some(needle) = args.first().copied().and_then(uint8_search_needle) else {
+    let Some(needle) = args.first().and_then(uint8_search_needle) else {
         // `includes` reads with [[Get]], so an index the buffer lost reads
         // `undefined` and matches an `undefined` needle.
-        let undefined_needle = args.first().is_none_or(|&v| is_undefined_arg(v));
+        let undefined_needle = args.first().is_none_or(|v| is_undefined_arg(v));
         return bool_value(undefined_needle && start.max(end) < len);
     };
     bool_value((start..end).any(|i| uint8_get(addr, i) == needle))
@@ -698,16 +706,17 @@ unsafe fn first_arg_with_rest(first: f64, rest: f64) -> Vec<f64> {
     args
 }
 
-fn validate_callback(args: &[f64]) -> *const crate::closure::ClosureHeader {
+fn validate_callback(args: crate::gc::RootedArgs<'_>) -> *const crate::closure::ClosureHeader {
     crate::array::js_validate_array_callback(arg_or_undefined(args, 0))
         as *const crate::closure::ClosureHeader
 }
 
-fn validate_comparator(args: &[f64]) -> *const crate::closure::ClosureHeader {
+fn validate_comparator(args: crate::gc::RootedArgs<'_>) -> *const crate::closure::ClosureHeader {
     if args.is_empty() {
         std::ptr::null()
     } else {
-        crate::array::js_validate_array_comparator(args[0]) as *const crate::closure::ClosureHeader
+        crate::array::js_validate_array_comparator(args.at(0))
+            as *const crate::closure::ClosureHeader
     }
 }
 
@@ -866,7 +875,6 @@ macro_rules! rooted_callback {
     };
 }
 
-rooted_callback!(RootedCallback2, DirectCall2, arg0, arg1);
 rooted_callback!(RootedCallback3, DirectCall3, arg0, arg1, arg2);
 rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 
@@ -880,7 +888,7 @@ rooted_callback!(RootedCallback4, DirectCall4, arg0, arg1, arg2, arg3);
 pub(crate) unsafe fn uint8_slice_method(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
     cell_plain: bool,
 ) -> f64 {
     uint8_slice_body(addr, method, args, true, Some(cell_plain))
@@ -890,11 +898,15 @@ pub(crate) unsafe fn uint8_slice_method(
 /// caller's own-key answer while neither operand could have run program code
 /// (each is a number or undefined), else a fresh walk of the cell's keys.
 #[inline(always)]
-unsafe fn uint8_cell_plain_after(addr: usize, args: &[f64], cell_plain: Option<bool>) -> bool {
+unsafe fn uint8_cell_plain_after(
+    addr: usize,
+    args: crate::gc::RootedArgs<'_>,
+    cell_plain: Option<bool>,
+) -> bool {
     match cell_plain {
         Some(plain)
-            if args.iter().take(2).all(|arg| {
-                let v = crate::value::JSValue::from_bits(arg.to_bits());
+            if (0..args.len().min(2)).all(|i| {
+                let v = crate::value::JSValue::from_bits(args.at(i).to_bits());
                 v.is_number() || v.is_undefined()
             }) =>
         {
@@ -912,7 +924,7 @@ unsafe fn uint8_cell_plain_after(addr: usize, args: &[f64], cell_plain: Option<b
 unsafe fn uint8_slice_body(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
     uint8_brand: bool,
     cell_plain: Option<bool>,
 ) -> f64 {
@@ -925,7 +937,7 @@ unsafe fn uint8_slice_body(
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = RootedUint8Buffer::new(&scope, addr);
     let start = uint8_relative_index_arg(args, 0, len, 0);
-    let end_absent = args.get(1).is_none_or(|end| is_undefined_arg(*end));
+    let end_absent = args.get(1).is_none_or(is_undefined_arg);
     let end = uint8_relative_index_arg(args, 1, len, len);
     if uint8_brand
         && !(uint8_cell_plain_after(recv.live().0, args, cell_plain)
@@ -958,7 +970,7 @@ unsafe fn uint8_slice_body(
 pub(crate) unsafe fn dispatch_uint8_buffer_method(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
     crate::typedarray_hook_slots::uint8_dispatch()(addr, method, args)
 }
@@ -967,7 +979,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
 pub(crate) unsafe fn dispatch_installed_uint8_method(
     addr: usize,
     method: &str,
-    args: &[f64],
+    args: crate::gc::RootedArgs<'_>,
 ) -> Option<f64> {
     // These methods validate at their own spec steps.
     match method {
@@ -976,12 +988,11 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             return Some(uint8_slice_body(addr, method, args, uint8_brand, None));
         }
         "set" => {
-            return Some(super::dispatch_buffer_method(
-                addr,
-                method,
-                args.as_ptr(),
-                args.len(),
-            ))
+            // The body itself: a lookup of `set` on the receiver would find
+            // this very function when the receiver owns a copy of it.
+            return Some(super::buffer_dispatch::dispatch_builtin_buffer_body(
+                addr, method, args, false,
+            ));
         }
         "entries" | "keys" | "values" => return Some(uint8_iterator(addr, method)),
         _ => {}
@@ -1221,7 +1232,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 } else {
                     Box::new(0..len)
                 };
-                (args[1], iter)
+                (args.at(1), iter)
             } else if reverse {
                 (
                     uint8_get(addr, len - 1) as f64,
@@ -1266,25 +1277,33 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             // comparator runs. The receiver root covers in-place `sort`.
             let out = (method == "toSorted")
                 .then(|| RootedUint8Buffer::new(&scope, uint8_copy_to_new(addr) as usize));
-            let out_addr = out.as_ref().map_or(addr, |root| root.live().0);
-            let mut values: Vec<u8> = (0..len).map(|i| uint8_get(out_addr, i)).collect();
+            // Read and written through the roots: the sort's buffers and the
+            // comparator can trigger a GC.
+            let at = || {
+                out.as_ref()
+                    .map_or_else(|| recv.live().0, |root| root.live().0)
+            };
             if cmp.is_null() {
+                let mut values: Vec<u8> = (0..len).map(|i| uint8_get(at(), i)).collect();
                 values.sort_unstable();
+                for (i, value) in values.into_iter().enumerate() {
+                    uint8_set(at(), i, value);
+                }
             } else {
-                let cmp = RootedCallback2::new(&scope, cmp);
-                crate::cold_sort::sort_by_dyn(&mut values, &mut |a, b| {
-                    let r = cmp.call(*a as f64, *b as f64);
-                    if r < 0.0 {
-                        std::cmp::Ordering::Less
-                    } else if r > 0.0 {
-                        std::cmp::Ordering::Greater
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                });
-            }
-            for (i, value) in values.into_iter().enumerate() {
-                uint8_set(out_addr, i, value);
+                crate::array::sort_numbers(
+                    cmp,
+                    len,
+                    &mut |values| {
+                        for (i, value) in values.iter_mut().enumerate() {
+                            *value = f64::from(uint8_get(at(), i));
+                        }
+                    },
+                    &mut |sorted| {
+                        for (i, &value) in sorted.iter().enumerate() {
+                            uint8_set(at(), i, value as u8);
+                        }
+                    },
+                );
             }
             if method == "sort" {
                 receiver
@@ -1336,19 +1355,17 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
 #[inline]
 unsafe fn brand_then_dispatch(this: crate::closure::JsThis, method: &str, args: &[f64]) -> f64 {
     let receiver = ta_receiver_or_throw(this, method);
-    let args_ptr = if args.is_empty() {
-        std::ptr::null()
-    } else {
-        args.as_ptr()
-    };
+    // The thunk's arguments are register values: the entry roots them, and the
+    // receiver with them (a temporary has no other root).
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let args = scope.root_args(args);
+    scope.root_nanbox_f64(pointer_value(match receiver {
+        TypedArrayProtoReceiver::TypedArray(ta) => ta as usize,
+        TypedArrayProtoReceiver::Uint8Buffer(addr) => addr,
+    }));
     match receiver {
         TypedArrayProtoReceiver::TypedArray(ta) => {
-            match super::native_call_method::dispatch_typed_array_method(
-                ta,
-                method,
-                args_ptr,
-                args.len(),
-            ) {
+            match super::native_call_method::dispatch_typed_array_method(ta, method, args) {
                 // Brand check passed and the tower handled the method.
                 Some(r) => r,
                 // The only `TYPED_ARRAY_PROTO_METHODS` entry the tower doesn't yet
@@ -1403,23 +1420,23 @@ macro_rules! ta_thunk {
 ta_thunk!(ta_at_thunk, "at", 1);
 ta_thunk!(ta_copy_within_thunk, "copyWithin", 3);
 ta_thunk!(ta_entries_thunk, "entries", 0);
-ta_thunk!(ta_every_thunk, "every", 1);
+ta_thunk!(ta_every_thunk, "every", 2);
 ta_thunk!(ta_fill_thunk, "fill", 3);
-ta_thunk!(ta_filter_thunk, "filter", 1);
-ta_thunk!(ta_find_thunk, "find", 1);
-ta_thunk!(ta_find_index_thunk, "findIndex", 1);
-ta_thunk!(ta_find_last_thunk, "findLast", 1);
-ta_thunk!(ta_find_last_index_thunk, "findLastIndex", 1);
-ta_thunk!(ta_for_each_thunk, "forEach", 1);
+ta_thunk!(ta_filter_thunk, "filter", 2);
+ta_thunk!(ta_find_thunk, "find", 2);
+ta_thunk!(ta_find_index_thunk, "findIndex", 2);
+ta_thunk!(ta_find_last_thunk, "findLast", 2);
+ta_thunk!(ta_find_last_index_thunk, "findLastIndex", 2);
+ta_thunk!(ta_for_each_thunk, "forEach", 2);
 ta_thunk!(ta_includes_thunk, "includes", 2);
 ta_thunk!(ta_index_of_thunk, "indexOf", 2);
 ta_thunk!(ta_join_thunk, "join", 1);
 ta_thunk!(ta_keys_thunk, "keys", 0);
-ta_thunk!(ta_map_thunk, "map", 1);
+ta_thunk!(ta_map_thunk, "map", 2);
 ta_thunk!(ta_reverse_thunk, "reverse", 0);
 ta_thunk!(ta_set_thunk, "set", 2);
 ta_thunk!(ta_slice_thunk, "slice", 2);
-ta_thunk!(ta_some_thunk, "some", 1);
+ta_thunk!(ta_some_thunk, "some", 2);
 ta_thunk!(ta_sort_thunk, "sort", 1);
 ta_thunk!(ta_subarray_thunk, "subarray", 2);
 ta_thunk!(ta_to_locale_string_thunk, "toLocaleString", 0);
@@ -1561,6 +1578,20 @@ unsafe fn uint8_receiver_or_throw(this: crate::closure::JsThis, method: &str) ->
     }
 }
 
+/// The body of a base64/hex method, on the receiver and arguments rooted at
+/// the entry: reading an option can run program code and collect.
+unsafe fn uint8_codec_body(
+    this: crate::closure::JsThis,
+    method: &'static str,
+    args: &[f64],
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(f64::from_bits(this.bits()));
+    let args = scope.root_args(args);
+    let addr = uint8_receiver_or_throw(this, method);
+    super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+}
+
 pub(super) extern "C" fn u8_to_base64_thunk(
     _c: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -1577,11 +1608,7 @@ pub(super) extern "C" fn u8_to_base64_thunk(
         );
     }
 
-    unsafe {
-        let addr = uint8_receiver_or_throw(this, "toBase64");
-        let args = [opts];
-        super::dispatch_buffer_method(addr, "toBase64", args.as_ptr(), args.len())
-    }
+    unsafe { uint8_codec_body(this, "toBase64", &[opts]) }
 }
 
 pub(super) extern "C" fn u8_to_hex_thunk(
@@ -1600,10 +1627,7 @@ pub(super) extern "C" fn u8_to_hex_thunk(
         );
     }
 
-    unsafe {
-        let addr = uint8_receiver_or_throw(this, "toHex");
-        super::dispatch_buffer_method(addr, "toHex", std::ptr::null(), 0)
-    }
+    unsafe { uint8_codec_body(this, "toHex", &[]) }
 }
 
 pub(super) extern "C" fn u8_set_from_base64_thunk(
@@ -1622,11 +1646,7 @@ pub(super) extern "C" fn u8_set_from_base64_thunk(
         );
     }
 
-    unsafe {
-        let addr = uint8_receiver_or_throw(this, "setFromBase64");
-        let args = [str_arg, opts];
-        super::dispatch_buffer_method(addr, "setFromBase64", args.as_ptr(), args.len())
-    }
+    unsafe { uint8_codec_body(this, "setFromBase64", &[str_arg, opts]) }
 }
 
 pub(super) extern "C" fn u8_set_from_hex_thunk(
@@ -1645,11 +1665,7 @@ pub(super) extern "C" fn u8_set_from_hex_thunk(
         );
     }
 
-    unsafe {
-        let addr = uint8_receiver_or_throw(this, "setFromHex");
-        let args = [str_arg];
-        super::dispatch_buffer_method(addr, "setFromHex", args.as_ptr(), args.len())
-    }
+    unsafe { uint8_codec_body(this, "setFromHex", &[str_arg]) }
 }
 
 /// Install the Uint8Array-only base64/hex methods as readable own methods on the
@@ -1658,6 +1674,9 @@ pub(super) extern "C" fn u8_set_from_hex_thunk(
 /// arity is widened to 3 (the uniform native thunk signature) so omitted trailing
 /// arguments are padded with `undefined` instead of reading unset register slots
 /// — the same convention `install_typed_array_proto_methods` uses.
+/// The rows: an option is a [[Get]] (a getter runs) whose value is compared or
+/// tested for truth, never converted; the text argument is a string or a
+/// TypeError.
 /// `fill`: the prototype is born on `UINT8_ARRAY_PROTOTYPE` (R-DECL-FILL), and
 /// each method is filled into its declared slot (`ta_kind_pos`) instead.
 pub(super) fn install_uint8array_base64_hex_proto_methods(
@@ -1670,22 +1689,22 @@ pub(super) fn install_uint8array_base64_hex_proto_methods(
     let methods: &[(&str, *const crate::closure::JsFunctionInfo, u32)] = &[
         (
             "toBase64",
-            fn_info!(#[realm(Uint8Array.prototype.toBase64, spec = {length = 0}, emit = metadata(realm_uint8array_prototype_tobase64_metadata))] export crate::object::typed_array_proto_thunks::u8_to_base64_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
+            fn_info!(#[realm(Uint8Array.prototype.toBase64, effects = { reads(field(arg(0), alphabet)); reads(field(arg(0), omitPadding)); returns(prim(str)) }, spec = {length = 0}, emit = metadata(realm_uint8array_prototype_tobase64_metadata))] export crate::object::typed_array_proto_thunks::u8_to_base64_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
             realm_uint8array_prototype_tobase64_metadata!(length),
         ),
         (
             "setFromBase64",
-            fn_info!(#[realm(Uint8Array.prototype.setFromBase64, spec = {length = 1}, emit = metadata(realm_uint8array_prototype_setfrombase64_metadata))] export crate::object::typed_array_proto_thunks::u8_set_from_base64_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
+            fn_info!(#[realm(Uint8Array.prototype.setFromBase64, effects = { reads(field(arg(1), alphabet)); reads(field(arg(1), lastChunkHandling)); stores_bytes(this); stores(fresh); returns(fresh(Object.prototype, fields = {read: prim(num), written: prim(num)})) }, spec = {length = 1}, emit = metadata(realm_uint8array_prototype_setfrombase64_metadata))] export crate::object::typed_array_proto_thunks::u8_set_from_base64_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
             realm_uint8array_prototype_setfrombase64_metadata!(length),
         ),
         (
             "toHex",
-            fn_info!(#[realm(Uint8Array.prototype.toHex, spec = {length = 0}, emit = metadata(realm_uint8array_prototype_tohex_metadata))] export crate::object::typed_array_proto_thunks::u8_to_hex_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
+            fn_info!(#[realm(Uint8Array.prototype.toHex, effects = { returns(prim(str)) }, spec = {length = 0}, emit = metadata(realm_uint8array_prototype_tohex_metadata))] export crate::object::typed_array_proto_thunks::u8_to_hex_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
             realm_uint8array_prototype_tohex_metadata!(length),
         ),
         (
             "setFromHex",
-            fn_info!(#[realm(Uint8Array.prototype.setFromHex, spec = {length = 1}, emit = metadata(realm_uint8array_prototype_setfromhex_metadata))] export crate::object::typed_array_proto_thunks::u8_set_from_hex_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
+            fn_info!(#[realm(Uint8Array.prototype.setFromHex, effects = { stores_bytes(this); stores(fresh); returns(fresh(Object.prototype, fields = {read: prim(num), written: prim(num)})) }, spec = {length = 1}, emit = metadata(realm_uint8array_prototype_setfromhex_metadata))] export crate::object::typed_array_proto_thunks::u8_set_from_hex_thunk, 3; with_declared(3), with_flags(FN_BUILTIN)),
             realm_uint8array_prototype_setfromhex_metadata!(length),
         ),
     ];

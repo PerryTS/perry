@@ -769,7 +769,7 @@ pub(crate) fn lower_property_site_tail(
     let sso_arm = inline_string_length.then(|| {
         let sso_idx = ctx.new_block("pget.recv_sso");
         let sso_label = ctx.block_label(sso_idx);
-        let nonptr_idx = ctx.new_block("pget.recv_nonptr");
+        let nonptr_idx = ctx.new_cold_block("pget.recv_nonptr");
         let nonptr_label = ctx.block_label(nonptr_idx);
         let is_sso = ctx.block().icmp_eq(I64, &obj_tag, "32761"); // 0x7FF9
         ctx.block().cond_br(&is_sso, &sso_label, &nonptr_label);
@@ -1024,7 +1024,7 @@ pub(crate) fn lower_property_site_tail(
     let typed_named_arm = super::typed_named::TypedNamed::of(property)
         .filter(|_| !global_binding && !crate::expr::typed_feedback_emission_enabled())
         .map(|which| {
-            let other_idx = ctx.new_block("pget.typed_other");
+            let other_idx = ctx.new_cold_block("pget.typed_other");
             let other_label = ctx.block_label(other_idx);
             let handle = recv_handle(ctx, fused_recv.as_ref(), &entry_handle);
             let arm = super::typed_named::emit_typed_named_arm(

@@ -493,8 +493,9 @@ pub(crate) extern "C" fn thunk_fs_promises_opendir(
     _closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     path: f64,
+    options: f64,
 ) -> f64 {
-    match crate::fs::js_fs_opendir_value_with_path(path) {
+    match crate::fs::js_fs_opendir_value_with_path(path, options) {
         Ok(directory) => {
             let scope = crate::gc::RuntimeHandleScope::new();
             let directory = scope.root_nanbox_f64(directory);

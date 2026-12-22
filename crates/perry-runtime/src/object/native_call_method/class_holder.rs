@@ -846,8 +846,8 @@ unsafe fn compiled_user_method(
     let raw_count = (*closure).capture_count;
     if raw_count & crate::closure::CAPTURES_THIS_FLAG != 0
         && raw_count & crate::closure::NO_THIS_REBIND_FLAG == 0
-        && !crate::closure::closure_is_arrow(closure)
     {
+        crate::closure::debug_assert_flagged_is_no_arrow(closure);
         return None;
     }
     Some((closure, info))
@@ -961,10 +961,7 @@ pub(crate) unsafe fn class_instance_method_value(
     key: &MethodKey<'_>,
 ) -> Option<u64> {
     let value = class_instance_property_value(recv, key)?;
-    let name = key.text()?;
-    if super::is_self_redispatching_proto_method(f64::from_bits(value), name) {
-        return None;
-    }
+    key.text()?;
     is_user_function_value(value, key).then_some(value)
 }
 

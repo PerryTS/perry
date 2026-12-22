@@ -144,7 +144,7 @@ pub(super) fn compile_method(
     enums: &HashMap<(String, String), perry_hir::EnumValue>,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
-    func_signatures: &HashMap<u32, (usize, bool, bool, bool)>,
+    func_signatures: &HashMap<u32, (usize, bool, bool)>,
     func_synthetic_arguments: &std::collections::HashSet<u32>,
     module_boxed_vars: &std::collections::HashSet<u32>,
     closure_rest_params: &HashMap<u32, usize>,
@@ -483,6 +483,14 @@ pub(super) fn compile_method(
         method_body,
         &method_boxed_vars,
     );
+    // The ones the body also writes: proven `let`s, added to that set below.
+    let facts_number_written_params = super::facts_number_locals::facts_number_written_params(
+        &cross_module.wpfacts,
+        &method.params,
+        method_body,
+        &method_boxed_vars,
+        method.is_async || method.is_generator || method.was_plain_async || generator_owner,
+    );
     let (this_slot, locals): (String, HashMap<u32, String>) = {
         let blk = lf.block_mut(0).unwrap();
         let this_slot = blk.alloca(DOUBLE);
@@ -503,8 +511,15 @@ pub(super) fn compile_method(
             } else {
                 format!("%arg{}", p.id)
             };
-            let number = facts_number_params.contains(&p.id);
-            let slot = super::arguments::store_param_slot(blk, p, &method_boxed_vars, &arg_name);
+            let number =
+                facts_number_params.contains(&p.id) || facts_number_written_params.contains(&p.id);
+            let slot = super::arguments::store_param_slot(
+                blk,
+                p,
+                &method_boxed_vars,
+                &cross_module.scope_map,
+                &arg_name,
+            );
             if number {
                 shadow_slot_map.remove(&p.id);
             } else if let Some(slot_idx) = shadow_slot_map.get(&p.id).copied() {
@@ -535,6 +550,7 @@ pub(super) fn compile_method(
         lf,
         &method.params,
         &method_boxed_vars,
+        &cross_module.scope_map,
         &locals,
     );
 
@@ -597,6 +613,12 @@ pub(super) fn compile_method(
         &cross_module.module_global_proven_types,
         &facts_int32_lets,
     );
+    crate::collectors::bigint64_locals::refine(
+        &mut native_facts,
+        method_body,
+        &[],
+        &cross_module.wpfacts,
+    );
     // Closed World 5d: the body's typed locals; the only entry proofs are the
     // facts-proven Number parameters.
     let mut code_unit_locals = std::collections::HashSet::new();
@@ -613,12 +635,14 @@ pub(super) fn compile_method(
         &mut native_facts.representation.number_by_construction_locals,
         &mut code_unit_locals,
     );
-    let facts_number_lets = super::facts_number_locals::facts_number_lets(
+    let mut facts_number_lets = super::facts_number_locals::facts_number_lets(
         &cross_module.wpfacts,
         method_body,
         &method_boxed_vars,
         module_globals,
     );
+    // A written Number parameter is a proven `let` (its root was never bound).
+    facts_number_lets.extend(facts_number_written_params.iter().copied());
     super::helpers::drop_number_local_root_slots(&mut shadow_slot_map, &facts_number_lets);
     super::helpers::drop_number_local_root_slots(
         &mut shadow_slot_map,
@@ -684,6 +708,17 @@ pub(super) fn compile_method(
         // invalidate the wrapper's exact-value proof.
         reassigned_locals.remove(&method.params[index].id);
     }
+    // R-NUM-CELL (`codegen/facts_number_locals.rs`).
+    let facts_number_cells = if method.is_async || method.is_generator {
+        HashSet::new()
+    } else {
+        super::facts_number_locals::facts_number_cells(
+            &cross_module.wpfacts,
+            method_boxed_vars.iter().copied(),
+            module_globals,
+            &cross_module.scope_map,
+        )
+    };
     let mut ctx = FnCtx {
         compound_get: None,
         for_in_facts: Default::default(),
@@ -699,7 +734,7 @@ pub(super) fn compile_method(
         performance_now_is_clock: cross_module.performance_now_is_clock,
         process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
-        func: lf,
+        func: lf.owning_js_frame(),
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
         source_function: format!("{}.{}", class.name, method.name),
         source_function_slug: crate::expr::native_region_slug(&format!(
@@ -715,6 +750,7 @@ pub(super) fn compile_method(
         typed_locals,
         code_unit_locals,
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: std::collections::HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
@@ -723,6 +759,9 @@ pub(super) fn compile_method(
         index_alias_writers: crate::collectors::spec_abi_sites::index_alias_writers(
             &method.body,
             &method.params,
+            cross_module
+                .module_dispatch
+                .globals_written_by_functions(module_globals),
         ),
         const_string_locals: std::collections::HashMap::new(),
         const_number_locals: std::collections::HashMap::new(),
@@ -802,6 +841,7 @@ pub(super) fn compile_method(
         scope_map: &cross_module.scope_map,
         string_accumulator_locals: &cross_module.string_accumulator_locals,
         contents_stable_bindings: &cross_module.contents_stable_bindings,
+        option_stable_bindings: &cross_module.option_stable_bindings,
         loop_pushed_arrays: &cross_module.loop_pushed_arrays,
         pushed_array_birth: 0,
         non_escaping_read_of: None,
@@ -818,6 +858,7 @@ pub(super) fn compile_method(
         resume_locals: None,
         versioned_loop_deopt_context: None,
         trusted_box_capture_ptrs: HashMap::new(),
+        scope_capture_bases: HashMap::new(),
         ready_cell_roots: crate::stmt::binding_cell::ReadyCellRoots::with_entry_cells(
             entry_param_cells,
         ),
@@ -865,6 +906,7 @@ pub(super) fn compile_method(
         not_bigint_locals: native_facts.not_bigint_locals(),
         number_by_construction_locals: native_facts.number_by_construction_locals(),
         facts_number_locals: &facts_number_lets,
+        facts_number_cells: &facts_number_cells,
         facts_int32_locals: &facts_int32_lets,
         unsigned_i32_locals: native_facts.unsigned_i32_locals(),
         // Conservative: treat every slot as possibly-bound (param binds are
@@ -900,6 +942,10 @@ pub(super) fn compile_method(
         nopoll_clone_depth: 0,
         leaf_checked_copy_depth: 0,
         nopoll_typed: Default::default(),
+        branch_test: None,
+        nopoll_stride: None,
+        nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
@@ -907,6 +953,12 @@ pub(super) fn compile_method(
         nopoll_region_sites: Default::default(),
         call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
+        i64_local_slots: std::collections::HashMap::new(),
+        u8_lane_locals: std::collections::HashMap::new(),
+        iom: Default::default(),
+        u8_lane_let: None,
+        u8_miss_arm: None,
+        exact_lane_locals: std::collections::HashMap::new(),
         local_slot_reps: HashMap::new(),
         repsel_context_allows_canonical_i32: repsel_allows,
         // #7109 split the FIELD out of `repsel_context_allows_canonical_i32`;
@@ -1022,6 +1074,7 @@ pub(super) fn compile_method(
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
         typed_f64_closures: &cross_module.typed_f64_closures,
+        closure_signatures: &cross_module.closure_signatures,
         typed_i32_closures: &cross_module.typed_i32_closures,
         typed_i1_closures: &cross_module.typed_i1_closures,
         typed_i1_closure_param_reps: &cross_module.typed_i1_closure_param_reps,
@@ -1047,6 +1100,8 @@ pub(super) fn compile_method(
         int32_shadows: std::collections::HashMap::new(),
         number_shadow_plan: std::collections::HashSet::new(),
         number_shadows: std::collections::HashMap::new(),
+        int_twins: crate::expr::int_twin::Twins::of(method_body),
+        var_heads: Default::default(),
         int_range_facts: match sig {
             Some(tm) => super::signature_entry::param_range_facts(method, &tm.plan),
             None => Vec::new(),
@@ -1327,8 +1382,13 @@ pub(super) fn compile_method(
                             super::facts_number_locals::emit_param_witnesses(
                                 &mut ctx,
                                 &facts_number_params,
+                                &facts_number_written_params,
                             );
-                            super::facts_rep::bind_params(&mut ctx, &facts_number_params);
+                            super::facts_rep::bind_params(
+                                &mut ctx,
+                                &facts_number_params,
+                                &facts_number_written_params,
+                            );
                             stmt::lower_stmts(&mut ctx, method_body).with_context(|| {
                                 format!("lowering body of method '{}::{}'", class.name, method.name)
                             })?;
@@ -1803,8 +1863,12 @@ pub(super) fn compile_method(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &method.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
-    super::facts_number_locals::emit_param_witnesses(&mut ctx, &facts_number_params);
-    super::facts_rep::bind_params(&mut ctx, &facts_number_params);
+    super::facts_number_locals::emit_param_witnesses(
+        &mut ctx,
+        &facts_number_params,
+        &facts_number_written_params,
+    );
+    super::facts_rep::bind_params(&mut ctx, &facts_number_params, &facts_number_written_params);
     if !method.is_async && !method.is_generator {
         ctx.method_home_local = crate::expr::super_method::elided_method_home(&ctx, method_body);
     }

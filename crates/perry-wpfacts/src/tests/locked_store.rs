@@ -87,7 +87,11 @@ fn a_store_on_object_prototype_is_not_a_chain_member_of_object() {
 
 /// Soundness: `constructor` is exempt from the lock, so a computed store
 /// may replace it: `o.constructor` reads the stored function too, and
-/// calling it with `p` deletes `p.x`.
+/// calling it with `p` deletes a key of `p` the program does not name.
+/// (The stored function deletes under a computed key: a named `delete z.x`
+/// of a laid-out literal's key is no HARD mark since R-DEL-HOLE, the read
+/// of `p.x` would be a proven slot read with the hole test whether or not
+/// the function reaches `p`, and this test could not tell.)
 #[test]
 fn a_computed_store_may_still_write_constructor() {
     let body = "const o: any = { y: 1 }; const p: any = { x: 1 }; const K: any = o.constructor; \
@@ -96,7 +100,7 @@ fn a_computed_store_may_still_write_constructor() {
         format!(
             "function C(this: any) {{ this.c = 1; }}\n\
              const ctor: any = process.argv.length > 3 ? C : {store};\n\
-             ctor.prototype[process.argv[2]] = function (z: any) {{ delete z.x; }};\n\
+             ctor.prototype[process.argv[2]] = function (z: any) {{ delete z[process.argv[3]]; }};\n\
              function main() {{ {body} }}\nconsole.log(main());"
         )
     };
@@ -109,7 +113,8 @@ fn a_computed_store_may_still_write_constructor() {
 
 /// Soundness: `Array.prototype` is add-open (`add_locked` is false): a key
 /// the program adds there under a computed key is what an array's method
-/// call of an absent key runs.
+/// call of an absent key runs. (A computed-key delete in the stored
+/// function, as above: the HARD mark that shows the function reached `p`.)
 #[test]
 fn a_computed_store_on_an_add_open_prototype_reaches_its_reads() {
     let body = "const a: any = []; const p: any = { x: 1 }; a.zz(p); return p.x;";
@@ -117,7 +122,7 @@ fn a_computed_store_on_an_add_open_prototype_reaches_its_reads() {
         format!(
             "function C(this: any) {{ this.c = 1; }}\n\
              const ctor: any = process.argv.length > 3 ? C : {store};\n\
-             ctor.prototype[process.argv[2]] = function (z: any) {{ delete z.x; }};\n\
+             ctor.prototype[process.argv[2]] = function (z: any) {{ delete z[process.argv[3]]; }};\n\
              function main() {{ {body} }}\nconsole.log(main());"
         )
     };

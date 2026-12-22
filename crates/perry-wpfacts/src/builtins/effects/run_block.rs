@@ -234,6 +234,12 @@ pub(super) fn run_block(
                     );
                 }
             }
+            // Indexed Array entries and non-Array yields, as for Worker.
+            RealmEffect::TransferList(s) => {
+                if let Some(n) = run.node(m, s) {
+                    super::collections::transfer_list(m, call, n);
+                }
+            }
             // The body compares the slot's values by identity:
             // recorded for the value-record derive only.
             RealmEffect::Identity(s) if m.value_records => {
@@ -626,7 +632,12 @@ pub(super) fn run_block(
                     (RealmSlotRoot::This, [RealmSlotStep::Elems], Some(t)) => {
                         Some(m.array_like_put(t))
                     }
-                    _ => run.node(m, dst),
+                    _ => {
+                        let writing = std::mem::replace(&mut run.writing, true);
+                        let d = run.node(m, dst);
+                        run.writing = writing;
+                        d
+                    }
                 };
                 held(m, run, dst, &v);
                 if let Some(d) = d {

@@ -20,6 +20,7 @@ mod builtin_objects;
 mod collections;
 mod nodes;
 mod reflection;
+mod ui_row;
 mod web;
 
 /// `PERRY_PUSH_METHOD_TIERS=0` (`off`, `false`): the native array push
@@ -153,13 +154,6 @@ impl<'a> Gen<'a> {
                     let n = self.tmp("iterout");
                     self.step_out.replace(n)
                 });
-                // An iterator record's source: the GetIterator among this
-                // payload's arguments is the record's payload.
-                if module == "__perry_runtime" && method == "arrayRecordPayload" {
-                    if let Some(Expr::LocalGet(s)) = args.first() {
-                        self.record_sources.insert((mi, *s));
-                    }
-                }
                 let a: Vec<NodeId> = args.iter().map(|x| self.expr(fx, x)).collect();
                 let m0 = module.strip_prefix("node:").unwrap_or(module);
                 // R-HOSTREPORT: `process.on(event, listener)` lowers here (the
@@ -414,6 +408,11 @@ impl<'a> Gen<'a> {
                 } else {
                     if module == "vm" || module == "node:vm" {
                         self.interp_site("E14 node:vm");
+                    }
+                    if module == "perry/ui" {
+                        if let Some(r) = self.ui_row_call(fx, o, method, args, &a) {
+                            return r;
+                        }
                     }
                     let why = format!("argument of native module {module}.{method}");
                     for n in o.into_iter().chain(a.iter().copied()) {
@@ -858,6 +857,21 @@ impl<'a> Gen<'a> {
                 self.m.add_prim(out, prim::STR);
                 out
             }
+            // R-BYTES-OPERAND: the path is `Any`'s; the data is a
+            // `BytesOperand` (a byte view's bytes copied natively).
+            Expr::FsWriteFileSync(path, data) | Expr::FsAppendFileSync(path, data) => {
+                let data_proto = if self.m.bytes_operand_off {
+                    Protocol::Any
+                } else {
+                    Protocol::BytesOperand
+                };
+                self.prim_op_each(
+                    fx,
+                    &[(&**path, Protocol::Any), (&**data, data_proto)],
+                    prim::ALL,
+                    "primitive builtin operand",
+                )
+            }
             // A spread `fromCharCode` iterates its operand: a String.
             Expr::StringFromCharCodeSpread(..) => {
                 self.prim_kids(fx, e, prim::STR, "primitive builtin operand", Protocol::Any)
@@ -865,8 +879,6 @@ impl<'a> Gen<'a> {
             Expr::PathFormat(..)
             | Expr::PathWin32 { .. }
             | Expr::FsReadFileSync(..)
-            | Expr::FsWriteFileSync(..)
-            | Expr::FsAppendFileSync(..)
             | Expr::FileURLToPath(..)
             | Expr::BufferIsBuffer(..)
             | Expr::BufferByteLength { .. }
@@ -1078,7 +1090,12 @@ impl<'a> Gen<'a> {
             // valueOf / toString the program does not write). So
             // `x '${ key }'` over constant keys is constants.
             Expr::TemplateStringCoerce(x) => {
+                // R-KEY-CONCAT: a template part of a key sum is one too
+                // (`"" + x`), and so is its direct sum operand.
+                let key = self.take_key_sum(e);
+                self.key_sum = Self::key_sum_of(key, x);
                 let v = self.expr(fx, x);
+                self.key_sum = 0;
                 let r = self.m.reason("primitive builtin operand");
                 let ext = self.sync_region();
                 self.m.cons(
@@ -1096,6 +1113,7 @@ impl<'a> Gen<'a> {
                     empty,
                     Cons::Plus {
                         nested: [false, Self::concat_operand(x)],
+                        key,
                         str: out,
                         num: nl,
                         other: v,
@@ -1106,6 +1124,7 @@ impl<'a> Gen<'a> {
                     v,
                     Cons::Plus {
                         nested: [false, Self::concat_operand(x)],
+                        key,
                         str: out,
                         num: nr,
                         other: empty,
@@ -1140,6 +1159,7 @@ impl<'a> Gen<'a> {
                     empty,
                     Cons::Plus {
                         nested: [false; 2],
+                        key: false,
                         str: out,
                         num: nl,
                         other: v,
@@ -1150,6 +1170,7 @@ impl<'a> Gen<'a> {
                     v,
                     Cons::Plus {
                         nested: [false; 2],
+                        key: false,
                         str: out,
                         num: nr,
                         other: empty,

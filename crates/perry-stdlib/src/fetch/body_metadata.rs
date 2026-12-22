@@ -299,8 +299,9 @@ pub(super) fn form_data_from_body(
     }
 }
 
+/// ToString, which refuses a Symbol.
 unsafe fn form_data_value_string(value: f64) -> String {
-    let ptr = perry_runtime::value::js_jsvalue_to_string(value);
+    let ptr = perry_runtime::builtins::js_template_string_coerce(value);
     string_from_header(ptr as *const StringHeader).unwrap_or_default()
 }
 
@@ -617,10 +618,10 @@ pub unsafe extern "C" fn js_form_data_set(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_delete(handle: f64, name_ptr: *const StringHeader) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+pub unsafe extern "C" fn js_form_data_delete(handle: f64, name: f64) -> f64 {
+    let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
-    let name = string_from_header(name_ptr).unwrap_or_default();
+    let name = form_data_value_string(name);
     if let Some(form) = FORM_DATA_REGISTRY.lock().unwrap().get_mut(&id) {
         form.delete(&name);
     }
@@ -628,12 +629,10 @@ pub unsafe extern "C" fn js_form_data_delete(handle: f64, name_ptr: *const Strin
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_has(handle: f64, name_ptr: *const StringHeader) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+pub unsafe extern "C" fn js_form_data_has(handle: f64, name: f64) -> f64 {
+    let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
-    let Some(name) = string_from_header(name_ptr) else {
-        return f64::from_bits(TAG_FALSE);
-    };
+    let name = form_data_value_string(name);
     let has = FORM_DATA_REGISTRY
         .lock()
         .unwrap()
@@ -644,12 +643,10 @@ pub unsafe extern "C" fn js_form_data_has(handle: f64, name_ptr: *const StringHe
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_get(handle: f64, name_ptr: *const StringHeader) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+pub unsafe extern "C" fn js_form_data_get(handle: f64, name: f64) -> f64 {
+    let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
-    let Some(name) = string_from_header(name_ptr) else {
-        return f64::from_bits(TAG_NULL);
-    };
+    let name = form_data_value_string(name);
     let value = FORM_DATA_REGISTRY
         .lock()
         .unwrap()
@@ -667,10 +664,10 @@ fn nanbox_array_pointer(arr: *mut perry_runtime::ArrayHeader) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_form_data_get_all(handle: f64, name_ptr: *const StringHeader) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+pub unsafe extern "C" fn js_form_data_get_all(handle: f64, name: f64) -> f64 {
+    let _fetch_roots = lifecycle::pin_handles(&[handle, name]);
     let id = handle_id(handle);
-    let name = string_from_header(name_ptr).unwrap_or_default();
+    let name = form_data_value_string(name);
     let values = FORM_DATA_REGISTRY
         .lock()
         .unwrap()
@@ -746,7 +743,14 @@ pub extern "C" fn js_form_data_values(handle: f64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_form_data_for_each(handle: f64, callback: f64) -> f64 {
+pub extern "C" fn js_form_data_for_each(handle: f64, callback: f64, this_arg: f64) -> f64 {
+    form_data_for_each_with(handle, handle, callback, this_arg)
+}
+
+/// `form.forEach(callback, thisArg)`: `callback.call(thisArg, value, name,
+/// form)` per entry. `handle` is the native form, `form` the object the
+/// program called it on (a subclass instance carries its native form).
+pub(super) fn form_data_for_each_with(handle: f64, form: f64, callback: f64, this_arg: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle, callback]);
     let id = handle_id(handle);
     let entries = FORM_DATA_REGISTRY
@@ -755,14 +759,19 @@ pub extern "C" fn js_form_data_for_each(handle: f64, callback: f64) -> f64 {
         .get(&id)
         .map(|form| form.entries.clone())
         .unwrap_or_default();
-    let cb_ptr = (callback.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64;
-    if cb_ptr == 0 {
-        return f64::from_bits(TAG_UNDEFINED);
+    if !perry_runtime::closure::is_closure_bits(callback.to_bits()) {
+        unsafe {
+            throw_fetch_type_error(
+                "Failed to execute 'forEach' on 'FormData': parameter 1 is not of type 'Function'.",
+            )
+        };
     }
     // #8163: the raw `ClosureHeader*` and the first of the two strings are held
     // across an allocation and across user JS. See `js_headers_for_each`.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let cb_handle = scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(cb_ptr));
+    let cb_handle = scope.root_nanbox_f64(callback);
+    let form = scope.root_nanbox_f64(form);
+    let this_arg = scope.root_nanbox_f64(this_arg);
     // A callback can delete entries and collect. Keep every File in this
     // native snapshot alive until its turn, even after the form drops it.
     for (_, value) in &entries {
@@ -779,10 +788,14 @@ pub extern "C" fn js_form_data_for_each(handle: f64, callback: f64) -> f64 {
             as *const perry_runtime::ClosureHeader;
         perry_runtime::js_closure_call3(
             closure,
-            perry_runtime::closure::plain_call_receiver(),
+            if this_arg.get_nanbox_u64() == TAG_UNDEFINED {
+                perry_runtime::closure::plain_call_receiver()
+            } else {
+                perry_runtime::closure::JsThis::from_f64(this_arg.get_nanbox_f64())
+            },
             value_handle.get_nanbox_f64(),
             name_handle.get_nanbox_f64(),
-            handle,
+            form.get_nanbox_f64(),
         );
     }
     f64::from_bits(TAG_UNDEFINED)

@@ -211,7 +211,7 @@ pub unsafe extern "C" fn perry_typed_array_proto_get(
 pub(crate) unsafe fn get(receiver: u64, key: *const crate::StringHeader) -> Option<f64> {
     let bytes =
         std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
-    if !is_metadata_name(bytes) {
+    if !withdraws_proof(bytes) {
         return None;
     }
     let value = match receiver >> 48 {
@@ -245,6 +245,7 @@ pub(crate) unsafe fn get(receiver: u64, key: *const crate::StringHeader) -> Opti
     let name = match bytes {
         b"length" => "length",
         b"byteLength" => "byteLength",
+        b"buffer" => "buffer",
         _ => "byteOffset",
     };
     let scope = crate::gc::RuntimeHandleScope::new();

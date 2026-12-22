@@ -4,7 +4,7 @@
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Param, Stmt};
 
-use super::contents_stable::contents_stable_bindings;
+use super::contents_stable::{contents_stable_bindings, option_stable_bindings};
 
 fn literal() -> Expr {
     Expr::Object(vec![
@@ -248,4 +248,63 @@ fn a_callee_returning_an_object_child_hands_it_out() {
     );
     assert!(!ids.contains(&1), "an object child handed back");
     assert!(ids.contains(&2), "a number child handed back");
+}
+
+fn ui_call(method: &str, args: Vec<Expr>) -> Stmt {
+    Stmt::Expr(Expr::NativeMethodCall {
+        module: "perry/ui".to_string(),
+        class_name: None,
+        object: None,
+        method: method.to_string(),
+        args,
+        byte_offset: 0,
+    })
+}
+
+fn option_stable(init: Vec<Stmt>, functions: Vec<Function>) -> std::collections::HashSet<u32> {
+    let mut module = Module::new("option_stable.ts");
+    module.init = init;
+    module.functions = functions;
+    option_stable_bindings(&module)
+}
+
+/// An options argument of a native options call is read, not handed over:
+/// the literal stays option-stable (it is no contents-stable binding: a call
+/// argument escapes).
+#[test]
+fn an_options_argument_is_read() {
+    let init = vec![let_(1, literal()), ui_call("App", vec![Expr::LocalGet(1)])];
+    assert!(option_stable(init.clone(), Vec::new()).contains(&1));
+    assert!(!stable(init, Vec::new()).contains(&1));
+}
+
+/// A store to the bound literal, directly or through an alias, before or
+/// after the call: no longer option-stable.
+#[test]
+fn a_store_ends_option_stability() {
+    let direct = vec![
+        let_(1, literal()),
+        set(1, "x", Expr::Number(3.0)),
+        ui_call("App", vec![Expr::LocalGet(1)]),
+    ];
+    assert!(!option_stable(direct, Vec::new()).contains(&1));
+    let alias = vec![
+        let_(1, literal()),
+        let_(2, Expr::LocalGet(1)),
+        ui_call("App", vec![Expr::LocalGet(1)]),
+        set(2, "x", Expr::Number(3.0)),
+    ];
+    let ids = option_stable(alias, Vec::new());
+    assert!(!ids.contains(&1) && !ids.contains(&2));
+}
+
+/// An argument of program code may be written there: an escape.
+#[test]
+fn a_program_call_argument_escapes() {
+    let init = vec![
+        let_(1, literal()),
+        Stmt::Expr(call(Expr::LocalGet(9), vec![Expr::LocalGet(1)])),
+        ui_call("App", vec![Expr::LocalGet(1)]),
+    ];
+    assert!(!option_stable(init, Vec::new()).contains(&1));
 }

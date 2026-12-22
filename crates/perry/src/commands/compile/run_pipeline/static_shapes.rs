@@ -224,6 +224,36 @@ pub(super) fn assign<'a>(
             .filter(|cid| *cid < 1 << 16 && !specialized.contains(cid))
             .collect()
     };
+    // R-CLASS-DECL-IMAGE: every compiled class below 2^16 has a declaration
+    // constant its module defines; the program table names them all, and an
+    // id two modules define is an error naming both (two definitions of the
+    // hidden `__perry_class_decl_{cid}` would not link). A catalog-only image
+    // keeps the registration call (it has no program table of its own).
+    let (class_decls, surfaced_classes) = if dynamic_layouts {
+        (Vec::new(), Vec::new())
+    } else {
+        let mut definer: std::collections::BTreeMap<u32, (&std::path::Path, bool)> =
+            std::collections::BTreeMap::new();
+        for (path, hir) in &ctx.native_modules {
+            for class in hir.classes.iter().filter(|c| c.id != 0 && c.id < 1 << 16) {
+                let surfaced = perry_codegen::layout_ordinals::declaration_surfaced(class);
+                if let Some((other, _)) = definer.insert(class.id, (path.as_path(), surfaced)) {
+                    return Err(anyhow!(
+                        "Perry class descriptor registration error: class id {} is defined by both {} and {}",
+                        class.id,
+                        other.display(),
+                        path.display()
+                    ));
+                }
+            }
+        }
+        let surfaced = definer
+            .iter()
+            .filter(|(_, (_, s))| *s)
+            .map(|(id, _)| *id)
+            .collect();
+        (definer.into_keys().collect(), surfaced)
+    };
     let program_layout_ordinals = std::sync::Arc::new({
         use super::super::layout_bands::Mode;
         let native = perry_codegen::layout_ordinals::native_inputs();
@@ -245,6 +275,8 @@ pub(super) fn assign<'a>(
         .map_err(|error| anyhow!("layout rows: {error}"))?;
         plan.dynamic_layouts = dynamic_layouts;
         plan.class_rows = class_rows;
+        plan.class_decls = class_decls;
+        plan.surfaced_classes = surfaced_classes;
         let triple = target.and_then(perry_codegen::resolve_target_triple);
         if std::env::var_os("PERRY_LAYOUT_REPORT").is_some() {
             eprintln!("perry: layout {}", plan.row_report());

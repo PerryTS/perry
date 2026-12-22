@@ -209,9 +209,9 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> anyhow::Result<Opti
     // slot (`expr/family_slot.rs`), so the literal itself is born on the
     // layout; the records inside it keep the table.
     if let Expr::New { class_name, .. } = expr {
-        if crate::layout_desc::family_add_of(class_name).is_some_and(|add| {
-            matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. })
-        }) {
+        if crate::layout_desc::family_add_of(class_name)
+            .is_some_and(|add| matches!(add.presence, crate::layout_desc::AddPresence::Hole { .. }))
+        {
             return Ok(None);
         }
     }

@@ -485,6 +485,24 @@ impl BundleFunctionNames<'_> {
             })
             .max_by_key(|(code, _)| *code)
     }
+    /// Whether the permanent record at `code` is a function object's own info
+    /// (it has a `.length`), not a body-only frame record.
+    pub(crate) fn is_callable_record(&self, code: usize) -> bool {
+        let images = self.0.iter().filter_map(|image| match image {
+            ImageRecords::Image(bounds) => Some(*bounds),
+            ImageRecords::Copied(_) => None,
+        });
+        static_record_bounds()
+            .into_iter()
+            .chain(images)
+            .any(|bounds| {
+                // SAFETY: a permanent image's records stay mapped.
+                unsafe { image_infos(bounds) }.any(|info| {
+                    info.code as usize == code
+                        && info.flags & crate::codegen_abi::FN_HAS_LENGTH != 0
+                })
+            })
+    }
     /// Scan only these entries: the local static image is handled separately.
     fn scan_image_predecessor(&self, ip: usize) -> Option<(usize, &'static [u8])> {
         let mut best = None;

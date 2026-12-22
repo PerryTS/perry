@@ -812,19 +812,19 @@ unsafe fn openssl_cipher_error(error: (&str, &str, &str)) -> perry_runtime::erro
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let err = perry_runtime::error::CoreError::error(msg).root(&scope);
-    let obj = perry_runtime::value::js_nanbox_get_pointer(err.value()) as *mut ObjectHeader;
+    let obj = || perry_runtime::value::js_nanbox_get_pointer(err.value()) as *mut ObjectHeader;
     let stack = scope.root_raw_mut_ptr(perry_runtime::array::js_array_alloc(1));
     let line = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let grown = perry_runtime::array::js_array_push_f64(stack.get_raw_mut_ptr(), nanbox_str(line));
     stack.set_raw_mut_ptr(grown);
     set_object_value_field(
-        obj,
+        obj(),
         b"opensslErrorStack",
         perry_runtime::value::js_nanbox_pointer(stack.get_raw_mut_ptr::<u8>() as i64),
     );
-    set_object_string_field(obj, b"library", "Provider routines");
-    set_object_string_field(obj, b"reason", reason);
-    set_object_string_field(obj, b"code", code);
+    set_object_string_field(obj(), b"library", "Provider routines");
+    set_object_string_field(obj(), b"reason", reason);
+    set_object_string_field(obj(), b"code", code);
     err.error()
 }
 
@@ -1803,18 +1803,13 @@ unsafe fn cipher_step(
                     }
                 };
             }
-            // If `data` is a string and an input encoding is supplied, decode
-            // it with Buffer semantics; otherwise treat `data` as raw bytes
-            // (Buffer input, or a utf8 string with no/utf8 encoding).
-            let bytes = match encoding_tag_from_arg(args.get(1).copied()) {
-                Some(in_tag) => {
-                    let str_bytes = string_bytes_from_arg(args[0]);
-                    decode_string_bytes_with_tag(&str_bytes, in_tag)
+            // `inputEncoding` applies to a string only, as in Node.
+            let bytes = match js_string_bytes(args[0].to_bits()) {
+                Some(text) => {
+                    let tag = encoding_tag_from_arg(args.get(1).copied());
+                    decode_string_bytes_with_tag(&text, tag.unwrap_or(EncodingTag(0)))
                 }
-                None => {
-                    let ptr = arg_ptr(args[0]);
-                    bytes_from_ptr(ptr)
-                }
+                None => bytes_from_ptr(arg_ptr(args[0])),
             };
             let Some(output) = update_output(state, &bytes) else {
                 drop(bytes);

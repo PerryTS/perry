@@ -1,0 +1,1 @@
+Fix loops over typed arrays that gave wrong results when their call-free copy left for the ordinary loop partway: a Number accumulator held in an `any` binding resumed with the value it had when the loop started (`h = u[i] == "7" ? h ^ 1 : h + 3`), and `const b = u[i]` read past the end of the array gave an undefined integer to `h ^ b` instead of 0.

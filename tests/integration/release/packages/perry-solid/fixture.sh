@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 source ../_fixture_lib.sh
 fixture_dir="$PWD"
-package_dir="$(cd ../../../../packages/perry-solid && pwd)"
+package_dir="$(cd ../../../../../packages/perry-solid && pwd)"
 mkdir -p work
 cp "$package_dir/package.json" "$package_dir/package-lock.json" work/
 cp -R "$package_dir/src" "$package_dir/test" work/

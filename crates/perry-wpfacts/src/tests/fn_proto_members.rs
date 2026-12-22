@@ -86,6 +86,26 @@ fn an_own_call_stored_on_the_function_stays_unproven() {
     assert!(!proven(&sites(&pf, "call")));
 }
 
+/// KEEP: a stored `undefined` is an own `call` too: the read ends at it
+/// (10.1.8.1 step 2) and is not Function.prototype's. Node throws a TypeError
+/// for each of these calls.
+#[test]
+fn an_own_call_that_is_undefined_is_not_the_intrinsic() {
+    let define = "Object.defineProperty(f, \"call\", { get() { return undefined; } });";
+    for own in ["(f as any).call = undefined;", define] {
+        let pf = facts(&format!("{F}{own}\nconsole.log(f.call(null, 2));\n"));
+        let v = sites(&pf, "call");
+        assert!(
+            !v.is_empty() && v.iter().all(|x| !x.starts_with("NativeMember")),
+            "{own} {v:?}"
+        );
+    }
+    let pf = facts(
+        "const h: any = Object.prototype.hasOwnProperty;\nh.call = undefined;\nconsole.log(h.call({ a: 1 }, \"a\"));\n",
+    );
+    assert!(crate::has_own_calls_of(&pf, 0).is_empty());
+}
+
 /// KEEP: a program store of `call` onto Function.prototype.
 #[test]
 fn a_store_onto_function_prototype_stays_unproven() {

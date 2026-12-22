@@ -385,3 +385,39 @@ fn a_push_filled_double_array_has_its_final_length() {
         other => panic!("tab is {other:?}"),
     }
 }
+
+/// A function that bears an Array, inlined twice: two births at one offset,
+/// which codegen encodes alike. One of them is read by a generic reader.
+#[test]
+fn two_births_at_one_offset_are_both_at_rest_or_neither() {
+    let src = program("const b = new Array(8).fill(0); console.log(JSON.stringify(b));");
+    let module = perry_parser::parse_typescript(&src, "t.ts").expect("parses");
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let births = |hir: &perry_hir::Module| {
+        let pf = crate::compute(&[("t.ts".to_string(), hir)], &FactsConfig::default());
+        let mb = pf.bindings_for("t.ts").expect("module bindings");
+        (mb.rest_births.clone(), mb.rest_writes.len())
+    };
+    let member = |text: &str| (src.find(text).unwrap() + text.rfind('.').unwrap() + 2) as u32;
+    let first = member("const a = new Array(8).fill");
+    let second = member("const b = new Array(8).fill");
+    assert_eq!(births(&hir), (vec![first], 1));
+    let mut moved = 0;
+    for stmt in &mut hir.init {
+        let perry_hir::Stmt::Let {
+            init: Some(perry_hir::Expr::Call { callee, .. }),
+            ..
+        } = stmt
+        else {
+            continue;
+        };
+        if let perry_hir::Expr::PropertyGet { byte_offset, .. } = callee.as_mut() {
+            if *byte_offset == second {
+                *byte_offset = first;
+                moved += 1;
+            }
+        }
+    }
+    assert_eq!(moved, 1);
+    assert_eq!(births(&hir), (Vec::new(), 0));
+}

@@ -6,6 +6,11 @@
 use super::*;
 
 fn value_to_string_bytes(value: f64) -> &'static [u8] {
+    if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
+        let msg = b"Cannot convert a Symbol value to a string";
+        let msg = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
+        crate::exception::throw_core(crate::error::CoreError::type_error(msg));
+    }
     let str_ptr = crate::value::js_jsvalue_to_string(value) as *const StringHeader;
     if !is_valid_string_ptr(str_ptr) {
         return &[];

@@ -130,6 +130,35 @@ pub(crate) fn test_clear_timer_scanner_roots(promise_before: usize, promise_afte
     });
 }
 
+#[test]
+fn nested_turn_dispatches_a_due_sibling_once_and_restores_the_guard() {
+    use crate::closure::{js_closure_alloc, ClosureHeader, JsThis};
+
+    extern "C" fn sibling(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
+        assert!(in_timer_callback_dispatch());
+        0.0
+    }
+
+    extern "C" fn outer(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
+        assert_eq!(js_callback_timer_tick(), 0);
+        assert_eq!(js_await_loop_tick_timers(), 1);
+        assert!(in_timer_callback_dispatch());
+        assert_eq!(js_await_loop_tick_timers(), 0);
+        0.0
+    }
+
+    let _serial = crate::gc::global_side_table_test_lock();
+    test_clear_all_timer_scanner_roots();
+    let callback = js_closure_alloc(crate::fn_info!(outer, 0), 0);
+    js_set_timeout_callback(callback as i64, 0.0);
+    let callback = js_closure_alloc(crate::fn_info!(sibling, 0), 0);
+    js_set_timeout_callback(callback as i64, 0.0);
+    std::thread::sleep(Duration::from_millis(2));
+    assert_eq!(js_event_loop_timers_phase(), 1);
+    assert!(!in_timer_callback_dispatch());
+    assert_eq!(js_timer_has_pending(), 0);
+}
+
 #[cfg(test)]
 mod mock_dispatch_own_pin_tests {
     use super::*;

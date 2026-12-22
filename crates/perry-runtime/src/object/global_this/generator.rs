@@ -694,6 +694,58 @@ extern "C" fn async_generator_proto_async_iterator_thunk(
     this.as_f64()
 }
 
+/// %AsyncIteratorPrototype% [ @@asyncDispose ] awaits return(undefined)
+/// and ignores its fulfillment value. Abrupt completions reject the promise.
+extern "C" fn async_iterator_dispose(
+    _: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(this.as_f64());
+    let result = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+        crate::promise::js_promise_new() as i64,
+    ));
+    let promise = || {
+        crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as *mut crate::promise::Promise
+    };
+    let outcome = crate::exception::catch_js_throw(|| {
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        if crate::collection_iter::is_null_or_undefined(receiver.get_nanbox_f64()) {
+            let key =
+                crate::value::js_nanbox_string(crate::string::static_key_atom(b"return") as i64);
+            crate::object::property_ops::put_value::throw_nullish_base_access(
+                receiver.get_nanbox_u64(),
+                key,
+                false,
+            );
+        }
+        let method = scope.root_nanbox_f64(unsafe {
+            crate::value::js_dynamic_object_get_property(
+                receiver.get_nanbox_f64(),
+                b"return".as_ptr().cast(),
+                6,
+            )
+        });
+        if crate::collection_iter::is_null_or_undefined(method.get_nanbox_f64()) {
+            crate::promise::js_promise_resolve(promise(), undefined);
+        } else {
+            if !crate::promise::spec_combinators::is_callable_value(method.get_nanbox_f64()) {
+                crate::collection_iter::throw_type_error("return is not a function");
+            }
+            crate::messaging::settle_with_call(
+                result.get_nanbox_f64(),
+                method.get_nanbox_f64(),
+                receiver.get_nanbox_f64(),
+                &[undefined],
+            );
+        }
+    });
+    if let Err(reason) = outcome {
+        crate::promise::js_promise_reject(promise(), reason);
+    }
+    result.get_nanbox_f64()
+}
+
 /// Install a well-known-symbol-keyed method (returning `this`) on a
 /// generator/async-generator prototype, with the spec descriptor shape
 /// (`name`/`length` own props, non-enumerable value).
@@ -1093,7 +1145,7 @@ pub extern "C" fn js_generator_attach_closure_prototype(
     if is_async {
         // Reflection reaches this parent with two `Object.getPrototypeOf`
         // calls from an async generator function's `.prototype`.
-        let async_iterator_proto = crate::realm_decl! { birth crate::object::object_alloc_prototype_old(0, 0); realm { "%AsyncIteratorPrototype%", members = { [Symbol.asyncIterator]; }, births = [Promise]; } };
+        let async_iterator_proto = crate::realm_decl! { birth crate::object::object_alloc_prototype_old(0, 0); realm { "%AsyncIteratorPrototype%", members = { [Symbol.asyncIterator]; [Symbol.asyncDispose]; }, births = [Promise]; } };
         // SAFETY: the keyless newborn, unexposed, in this no-move window.
         unsafe { crate::object::shapes::stamp_born_prototype_root(async_iterator_proto) };
         install_proto_symbol_self_method(
@@ -1101,6 +1153,12 @@ pub extern "C" fn js_generator_attach_closure_prototype(
             "asyncIterator",
             "[Symbol.asyncIterator]",
             crate::fn_info!(#[realm("%AsyncIteratorPrototype%[\"@@asyncIterator\"]")] export crate::object::global_this::generator::async_generator_proto_async_iterator_thunk, 1; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+        );
+        crate::symbol::install_async_dispose(
+            crate::value::js_nanbox_pointer(async_iterator_proto as i64),
+            crate::fn_info!(#[realm("%AsyncIteratorPrototype%[\"@@asyncDispose\"]")] export crate::object::global_this::generator::async_iterator_dispose, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+            "[Symbol.asyncDispose]",
+            false,
         );
         let parent_bits = crate::value::js_nanbox_pointer(async_iterator_proto as i64).to_bits();
         super::super::prototype_chain::object_set_static_prototype(gen_proto as usize, parent_bits);

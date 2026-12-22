@@ -589,6 +589,25 @@ unsafe extern "C" fn ns_emit_args(
     }
 }
 
+/// Recognize the actual body after ordinary method resolution. A bound
+/// function or any other override keeps the general call path.
+fn emitter_body(value: JSValue) -> Option<*const ClosureHeader> {
+    if !value.is_pointer() {
+        return None;
+    }
+    let closure = value.as_pointer::<ClosureHeader>();
+    let info = crate::closure::closure_info(closure)?;
+    (info.code == ns_emit_args as *const u8).then_some(closure)
+}
+
+pub(crate) fn emitter_target(method: f64, receiver: f64) -> Option<f64> {
+    let closure = emitter_body(JSValue::from_bits(method.to_bits()))?;
+    Some(emitter_this_value(
+        closure,
+        crate::closure::JsThis::from_f64(receiver),
+    ))
+}
+
 /// Test witness for argument-list emit dispatch: when `recv`'s shapes
 /// resolve the requested name to an ordinary data property holding
 /// the emitter `emit` body (every emitter prototype and stream table installs
@@ -613,19 +632,7 @@ pub(crate) unsafe fn emitter_emit_call(
             crate::object::native_get::try_data_get_bytes(JSValue::from_bits(recv.to_bits()), name)?
         }
     };
-    let bits = value.bits();
-    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
-        return None;
-    }
-    let addr = (bits & crate::value::POINTER_MASK) as usize;
-    if !crate::closure::is_closure_ptr(addr) {
-        return None;
-    }
-    let closure = addr as *const ClosureHeader;
-    let info = (*closure).info.as_ref()?;
-    if info.code != ns_emit_args as *const u8 {
-        return None;
-    }
+    let closure = emitter_body(value)?;
     let args: &[f64] = if args_ptr.is_null() || argc == 0 {
         &[]
     } else {
@@ -946,10 +953,17 @@ extern "C" fn ns_push1(
     chunk: f64,
 ) -> f64 {
     let stream = readable_push_receiver(this, closure);
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
+        return push_chunk(stream, chunk);
+    }
+    // A direct _flush can push the digest before the first read or write.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    let stream = constructors::ensure_lazy_stream(stream);
     if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
         throw_readable_push_invalid_receiver();
     }
-    push_chunk(stream, chunk)
+    push_chunk(stream, chunk.get_nanbox_f64())
 }
 
 fn readable_push_receiver(this: crate::closure::JsThis, closure: *const ClosureHeader) -> f64 {

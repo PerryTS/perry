@@ -637,10 +637,26 @@ pub(super) fn dispatch(
             if comparator.get_nanbox_u64() == TAG_UNDEFINED {
                 values.sort_by(crate::typedarray::typed_array_default_number_cmp);
             } else {
-                crate::cold_sort::sort_by_dyn(&mut values, &mut |a, b| {
-                    let order = number(invoke(comparator.get_nanbox_f64(), undefined(), &[*a, *b]));
-                    order.partial_cmp(&0.0).unwrap_or(std::cmp::Ordering::Equal)
-                });
+                // Uint8 elements: every word is a number, never a reference.
+                let mut sorted = Vec::new();
+                unsafe {
+                    crate::array::sort_lanes(
+                        len,
+                        &mut |lanes| {
+                            for (lane, value) in lanes.iter_mut().zip(&values) {
+                                *lane = value.to_bits();
+                            }
+                        },
+                        &mut |a, b| {
+                            let args = [f64::from_bits(a), f64::from_bits(b)];
+                            let order =
+                                number(invoke(comparator.get_nanbox_f64(), undefined(), &args));
+                            order <= 0.0 || order.is_nan()
+                        },
+                        &mut |lanes| sorted.extend(lanes.iter().map(|&bits| f64::from_bits(bits))),
+                    );
+                }
+                values = sorted;
             }
             let out = if method == "sort" {
                 owner.get_nanbox_f64()

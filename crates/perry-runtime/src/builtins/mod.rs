@@ -141,9 +141,9 @@ pub use console::{
     js_console_assert, js_console_assert_spread, js_console_clear, js_console_context,
     js_console_count, js_console_count_reset, js_console_count_reset_value, js_console_count_value,
     js_console_create_task, js_console_debug_spread, js_console_dir_with_options,
-    js_console_dirxml_spread, js_console_error_dynamic, js_console_info_spread,
-    js_console_error_i32, js_console_error_number, js_console_error_spread, js_console_group,
-    js_console_group_begin, js_console_group_end, js_console_log, js_console_log_as_closure,
+    js_console_dirxml_spread, js_console_error_dynamic, js_console_error_i32,
+    js_console_error_number, js_console_error_spread, js_console_group, js_console_group_begin,
+    js_console_group_end, js_console_info_spread, js_console_log, js_console_log_as_closure,
     js_console_log_dynamic, js_console_log_i32, js_console_log_i64, js_console_log_number,
     js_console_log_spread, js_console_method_by_value, js_console_new, js_console_new2,
     js_console_noop, js_console_time, js_console_time_end, js_console_time_end_value,
@@ -186,10 +186,10 @@ pub use formatting::{
 pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
-    boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, is_array_hole,
-    is_negative_zero, jsvalue_string_content, InspectCompactGuard, InspectCustomInspectGuard,
-    InspectDepthLimitGuard, InspectGettersGuard, InspectShowHiddenGuard, InspectSortedGuard,
-    INT_EXACT_FASTPATH_LIMIT,
+    boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
+    is_array_hole, is_negative_zero, jsvalue_string_content, InspectCompactGuard,
+    InspectCustomInspectGuard, InspectDepthLimitGuard, InspectGettersGuard, InspectShowHiddenGuard,
+    InspectSortedGuard, INT_EXACT_FASTPATH_LIMIT,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};
@@ -239,7 +239,7 @@ pub(crate) use globals::{
     test_seed_queued_microtask, test_seed_queued_microtask_previous_context,
 };
 
-pub(crate) use globals::clone_with_transfers;
+pub(crate) use globals::{clone_with_transfers, js_structured_clone_with_options};
 
 mod number_locale;
 pub use number_locale::js_number_to_locale_string;

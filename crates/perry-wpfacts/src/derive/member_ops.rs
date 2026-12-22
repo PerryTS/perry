@@ -26,7 +26,7 @@ pub(crate) fn member_op_facts(
     bindings: &[crate::bindings::ModuleBindings],
 ) -> Vec<crate::MemberOpFacts> {
     let m = &g.m;
-    let copies = element::run_copies(m);
+    let copies = &g.copies;
     let elisions = !m.aborted
         && !m.unit_mode
         && !matches!(
@@ -39,7 +39,7 @@ pub(crate) fn member_op_facts(
             let key = m.atoms[o.key as usize].clone();
             let (receiver_values, receiver_prims, redispatch) = match o.recv {
                 Some(r) => {
-                    let all = element::with_copies(&copies, &[r]);
+                    let all = element::with_copies(copies, &[r]);
                     let set = receiver_set(m, &all);
                     let array_only = o.op.starts_with("Array")
                         && set.prims == 0

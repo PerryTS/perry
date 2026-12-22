@@ -72,16 +72,42 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
             if let Ok(window) = np::project::<p::SocketPayload>(original.get(), &p::SOCKET) {
                 let payload = &mut *window.payload;
                 if payload.ext.tls.is_none() && !payload.ext.tls_parent {
-                    if let Some(listeners) = events::listener_count_fast(original.get(), "data") {
-                        let bytes = event.bytes();
-                        payload.ext.bytes_read =
-                            payload.ext.bytes_read.saturating_add(bytes.len() as u64);
-                        socket::refresh_timeout_proven(payload, window.link);
-                        super::payload_delivery::data_proven(
-                            &scope, &original, window, bytes, listeners,
-                        );
-                        return;
-                    }
+                    let bytes = event.bytes();
+                    payload.ext.bytes_read =
+                        payload.ext.bytes_read.saturating_add(bytes.len() as u64);
+                    socket::refresh_timeout_proven(payload, window.link);
+                    let (window, listeners) =
+                        match events::listener_count_fast(original.get(), "data") {
+                            Some(count) => (window, count),
+                            None => {
+                                // Only the listener read was inconclusive. Keep the
+                                // plain transport route, but end the native window
+                                // across Get and reject a close or reconnect.
+                                let Some(snapshot) =
+                                    tl::link_snapshot_handle(&mut payload.core, link)
+                                else {
+                                    return;
+                                };
+                                let count = events::listener_count(original.get(), "data");
+                                let Ok(fresh) =
+                                    np::project::<p::SocketPayload>(original.get(), &p::SOCKET)
+                                else {
+                                    return;
+                                };
+                                if !tl::link_handle_matches(
+                                    &mut (*fresh.payload).core,
+                                    fresh.link,
+                                    &snapshot,
+                                ) {
+                                    return;
+                                }
+                                (fresh, count)
+                            }
+                        };
+                    super::payload_delivery::data_proven(
+                        &scope, &original, window, bytes, listeners,
+                    );
+                    return;
                 }
             }
         }
@@ -173,7 +199,13 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                     unsafe { event.code() }.unwrap_or("EIO"),
                     &error_message(event, None),
                 );
-                events::emit(owner.get(), "error", &[error]);
+                let error = scope.root_nanbox(error);
+                let name = events::string("error");
+                events::server_emit_in(
+                    provider::resource(owner.get()),
+                    owner.get(),
+                    &[name, error.get()],
+                );
                 // SAFETY: The retained link belongs to this agent; projection checks family/open
                 // lifecycle, and field/core access ends before allocation or JS.
                 if snapshot.as_ref().is_some_and(|snapshot| unsafe {
@@ -462,13 +494,25 @@ pub(crate) fn eof(owner: f64) {
             return;
         };
         let fields = &mut (*payload).ext;
+        if fields.read_ended {
+            return;
+        }
         fields.read_ended = true;
         std::mem::take(&mut fields.undecoded)
     };
-    if undecoded.is_empty() {
-        socket::queue_read_end(owner.get());
-    } else {
+    let Some(snapshot) = snapshot(link) else {
+        return;
+    };
+    if !undecoded.is_empty() {
         super::payload_delivery::flush_undecoded(owner.get(), undecoded);
+        if !eof_owner_matches(owner.get(), link, &snapshot) {
+            return;
+        }
+    }
+    // Readable.onEofChunk notifies even a flowing socket before endReadableNT.
+    events::emit(owner.get(), "readable", &[]);
+    if eof_owner_matches(owner.get(), link, &snapshot) {
+        socket::queue_read_end(owner.get());
     }
 }
 

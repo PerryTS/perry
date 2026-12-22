@@ -1445,7 +1445,7 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 // and every other arrival take the complete runtime push.
                 ctx.current_block = realloc_idx;
                 let full_idx = if grow_for_push_enabled() {
-                    let grow_idx = ctx.new_block("apush.grow");
+                    let grow_idx = ctx.new_cold_block("apush.grow");
                     let grown_idx = ctx.new_block("apush.grown");
                     let full_idx = ctx.new_block("apush.full");
                     let grow_label = ctx.block_label(grow_idx);

@@ -1170,7 +1170,7 @@ pub(super) fn attach_rs_to(this: f64, data: ReadableStreamData, algorithms: [i64
     let algorithms = root_algorithms(&scope, algorithms);
     // Initialising the slots allocates: `this` is read back from its root.
     let this = scope.root_nanbox_f64(this);
-    if !objects::attach_rs(this.get_nanbox_f64(), data, 0) {
+    if !objects::attach_rs(this, data, 0) {
         return RsRef(0);
     }
     born_rs(this.get_nanbox_f64(), controller, &algorithms)
