@@ -2231,17 +2231,16 @@ jobs:
             export OPENSSL_SRC_PERL
             echo "OPENSSL_SRC_PERL=$OPENSSL_SRC_PERL"
           fi
-          ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
-          ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
           # UI crate is matrix-driven. perry-ui-android needs the NDK env
           # we wired above; perry-ui-windows builds against the MSVC SDK
-          # already on windows-latest. Both go through plain `cargo build`.
-          # lto=false: see "Build UI library (macOS)" in the build job.
-          # Windows takes the UI crate in the stdlib's invocation: see
-          # scripts/check_ui_runtime_build.sh.
+          # already on windows-latest.
           if [ "$RUNNER_OS" = "Windows" ]; then
+            # One invocation: see scripts/check_ui_runtime_build.sh.
             cargo build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static -p ${{ matrix.ui_crate }}
           else
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
+            # lto=false: see "Build UI library (macOS)" in the build job.
             CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
           fi
 
@@ -2259,6 +2258,9 @@ jobs:
           fi
           time ./scripts/gc_call_effects/sidecars.sh "target/${{ matrix.target }}/prod"
           if [ "$RUNNER_OS" = "Windows" ]; then
+            # Built under the profile's thin LTO, the UI archive carries bitcode
+            # no native link reads: about 60% of the file.
+            python scripts/strip-archive-members.py "target/${{ matrix.target }}/prod/${{ matrix.ui_lib }}"
             ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
           fi
 
