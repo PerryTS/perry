@@ -369,7 +369,7 @@ pub(super) fn try_emit_data_view_accessor(
 /// logical-not operators over such operands when both are proven Numbers (no
 /// ToPrimitive, no BigInt mix). Converting the value (ToIndex, ToBoolean,
 /// ToNumber) is GetViewValue's / SetViewValue's work after the receiver test.
-fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+pub(crate) fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     use perry_hir::{BinaryOp, UnaryOp};
     let numeric = |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
     match e {

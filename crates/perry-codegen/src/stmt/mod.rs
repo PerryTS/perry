@@ -244,9 +244,23 @@ fn lower_stmts_from(
     // A class-guard run never outlives its statement list.
     crate::expr::class_guard_memo::close(ctx);
     crate::expr::map_entry_fusion::close_list(ctx, stmts);
+    end_var_proofs(ctx, stmts);
     ctx.ready_cell_roots.pop_list();
     ctx.numeric_order_ready.pop_list();
     lowered
+}
+
+/// `stmts` is lowered: what its declarators prove about a `var` that a read
+/// outside the list can see without them ends here.
+fn end_var_proofs(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
+    if ctx.var_proof_scopes.is_empty() {
+        return;
+    }
+    for id in crate::collectors::var_proof_scope::declared_in_list(stmts) {
+        if ctx.var_proof_scopes.contains_key(&id) {
+            crate::expr::forget_var_proofs(ctx, id);
+        }
+    }
 }
 
 fn lower_stmts_list(
@@ -741,6 +755,11 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             let snap_frame = crate::expr::snap_env_site::enter_let(ctx, *id, init.as_ref());
             crate::expr::int_twin::enter_let(ctx, *id, init.as_ref());
             let lowered = lower_let(ctx, *id, name, init.as_ref(), ty, *mutable);
+            if ctx.var_proof_scopes.get(id)
+                == Some(&crate::collectors::var_proof_scope::ProofScope::Nowhere)
+            {
+                crate::expr::forget_var_proofs(ctx, *id);
+            }
             crate::expr::int_twin::exit_let(ctx, *id);
             ctx.snap_lowering = snap_frame;
             ctx.pushed_array_birth = 0;

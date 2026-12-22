@@ -57,6 +57,35 @@ pub(super) fn reusable(owner: f64, key: &PoolKey) -> bool {
     .unwrap_or(false)
 }
 
+/// The request brought its own `checkServerIdentity`, which has to judge the
+/// peer of a connection opened for it, as in Node.
+fn has_own_identity_check(request: Handle) -> bool {
+    perry_ffi::get_handle::<ClientRequestHandle>(request).is_some_and(|req| {
+        req.tls.check_server_identity_callback != 0 && !req.tls.check_server_identity_from_agent
+    })
+}
+
+/// Hand the request's `checkServerIdentity` to the socket, whose handshake
+/// runs it.
+fn arm_identity_check(socket: &RootedSocket, plan: &super::tls::TlsPlan) {
+    let request = with_conn(socket, |conn| conn.request()).flatten();
+    let Some(req) = request.and_then(perry_ffi::get_handle::<ClientRequestHandle>) else {
+        return;
+    };
+    let callback = req.tls.check_server_identity_callback;
+    if callback == 0 {
+        return;
+    }
+    let accepted = req.tls.check_server_identity_from_agent
+        && crate::agent::tls_session_authorized(req.agent_handle, &req.agent_key);
+    net::set_identity_check(
+        socket.value(),
+        f64::from_bits(JsValue::from_object_ptr(callback as *mut u8).bits()),
+        &plan.verified_host(),
+        accepted,
+    );
+}
+
 fn mark_request(request: Handle) {
     crate::CLIENT_REQUESTS_INFLIGHT
         .lock()
@@ -86,9 +115,18 @@ unsafe fn close_parser(owner: f64) {
         with_conn(&socket, |conn| protocol::on_destroy(conn, &code, &message)).unwrap_or_default();
     let parser = scope.root_nanbox(net::record_get(state.get(), PARSER_EDGE));
     np::close(parser.get(), &PARSER);
+    let refused = net::record_get(state.get(), "identityRefused").to_bits() == JsValue::TRUE.bits();
     for effect in effects {
         match effect {
             Effect::RetireRequest(request) => retire_request(request),
+            // The request's 'error' listeners get the callback's own value.
+            Effect::Push(PendingHttpEvent::CodedError { request_handle, .. }) if refused => {
+                if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request_handle)
+                {
+                    req.refused_identity_bits = error.get().to_bits();
+                }
+                push_event(PendingHttpEvent::RefusedIdentity { request_handle });
+            }
             Effect::Push(event) => push_event(event),
             _ => {} // The caller already closes/cancels all transport operations.
         }
@@ -120,7 +158,7 @@ pub(super) fn start_on_socket(
     let supplied = supplied_head.is_some();
     let request = outbound.request_handle;
     mark_request(request);
-    if !supplied && reusable(socket.value(), &outbound.key) {
+    if !supplied && !has_own_identity_check(request) && reusable(socket.value(), &outbound.key) {
         net::deadline_cancel(socket.value());
         net::set_ref(socket.value(), true);
         super::REUSED.fetch_add(1, Ordering::Relaxed);
@@ -339,11 +377,19 @@ fn run(socket: &RootedSocket, effects: Vec<Effect>) {
                 }
             }
             Effect::InstallTls(plan) => {
+                arm_identity_check(socket, &plan);
                 let scope = TransientRootScope::enter();
                 let callback = scope.root_addr(perry_ffi::alloc_closure(
                     perry_ffi::js_function_info!(handshaken, 0; with_flags(perry_ffi::FN_BUILTIN)),
-                    0,
+                    1,
                 ) as i64);
+                unsafe {
+                    perry_ffi::set_closure_capture_f64(
+                        callback.get() as *mut perry_ffi::RawClosureHeader,
+                        0,
+                        socket.value(),
+                    );
+                }
                 net::once(
                     socket.value(),
                     "secureConnect",
@@ -527,10 +573,17 @@ fn attach_http_errors(socket: &RootedSocket) {
 }
 
 unsafe extern "C" fn handshaken(
-    _: *const perry_ffi::RawClosureHeader,
+    closure: *const perry_ffi::RawClosureHeader,
     _: perry_ffi::JsThis,
 ) -> f64 {
     super::HANDSHAKES.fetch_add(1, Ordering::Relaxed);
+    let socket = RootedSocket::new(unsafe { perry_ffi::closure_capture_f64(closure, 0) });
+    let authorized =
+        net::record_get(net::state(socket.value()), "authorized").to_bits() == JsValue::TRUE.bits();
+    let request = with_conn(&socket, |conn| conn.request()).flatten();
+    if let Some(req) = request.and_then(perry_ffi::get_handle::<ClientRequestHandle>) {
+        crate::agent::set_tls_session_authorized(req.agent_handle, &req.agent_key, authorized);
+    }
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 

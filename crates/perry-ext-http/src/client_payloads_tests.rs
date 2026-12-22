@@ -67,7 +67,6 @@ fn request(closed: bool) -> Handle {
         connect_options_bits: 0,
         tls: crate::tls_client::TlsOptions::default(),
         refused_identity_bits: 0,
-        refused_identity_threw: false,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
