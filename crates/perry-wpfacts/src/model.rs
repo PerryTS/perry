@@ -2948,6 +2948,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
     /// subject's own for-in key reads through the whole chain again.
     pub forin_own_get_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
+    /// the elements of an Array source under any key of the target.
+    pub assign_index_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
