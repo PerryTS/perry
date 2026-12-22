@@ -394,12 +394,10 @@ fn format_function_show_hidden(
             key,
         );
         let key_value = crate::array::js_array_get_f64(names_ptr(), i);
-        let enumerable = crate::object::js_object_property_is_enumerable(
-            function.get_nanbox_f64(),
-            key_value,
-        )
-        .to_bits()
-            == crate::value::TAG_TRUE;
+        let enumerable =
+            crate::object::js_object_property_is_enumerable(function.get_nanbox_f64(), key_value)
+                .to_bits()
+                == crate::value::TAG_TRUE;
         let rendered = format_jsvalue_for_json(value, 1);
         let key = format_inspect_property_key(&name);
         parts.push(if enumerable {
@@ -441,13 +439,16 @@ unsafe fn format_abort_object(obj_ptr: *mut crate::object::ObjectHeader) -> Opti
     };
     let signal = format!(
         "AbortSignal {{ aborted: {} }}",
-        !signal.is_null() && crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0
+        !signal.is_null()
+            && crate::event_target_hook_slots::js_abort_signal_is_aborted(signal) != 0
     );
-    Some(if (*obj_ptr).class_id == crate::native_class_ids::ABORT_CONTROLLER {
-        format!("AbortController {{ signal: {signal} }}")
-    } else {
-        signal
-    })
+    Some(
+        if (*obj_ptr).class_id == crate::native_class_ids::ABORT_CONTROLLER {
+            format!("AbortController {{ signal: {signal} }}")
+        } else {
+            signal
+        },
+    )
 }
 
 /// Node's `util.inspect` of a class constructor: `[class A extends B]`, then
