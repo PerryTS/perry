@@ -102,7 +102,14 @@ fn call(id: &str, args: &str) -> Result<f64, f64> {
     };
     let mut argv = Vec::with_capacity(params.len());
     for param in &params {
-        let value = get(parsed.get_nanbox_f64(), param)?;
+        let own =
+            crate::object::object_ops::js_object_has_own(parsed.get_nanbox_f64(), js_string(param));
+        // Inherited names (`toString`, `__proto__`) are no arguments.
+        let value = if own.to_bits() == TAG_TRUE {
+            get(parsed.get_nanbox_f64(), param)?
+        } else {
+            f64::from_bits(TAG_UNDEFINED)
+        };
         argv.push(scope.root_nanbox_f64(value));
     }
     let receiver = if is_static {

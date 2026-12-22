@@ -55,8 +55,8 @@ const out = await dispatch("GitTools.runGit", '{"command":"status"}');
 
 - An instance tool runs on a new instance, constructed with no arguments, for
   every call; a static tool runs on its class.
-- Each parameter takes the argument of the same name; a missing one is
-  `undefined`. Values are not checked against the parameter types.
+- Each parameter takes the own property of the same name; a missing one is
+  `undefined`, including names an object inherits such as `toString`. Values are not checked against the parameter types.
 - The promise rejects with the error the method throws or rejects with, an
   `Error` for an unknown id or for arguments that are not a JSON object, and a
   `SyntaxError` for malformed JSON.
@@ -68,10 +68,21 @@ char *perry_intent_dispatch(const char *id, const char *args_json);
 void perry_intent_free(char *json);
 ```
 
-`perry_intent_dispatch` runs on the thread that runs the program, drives the
-event loop until an async result settles, and returns `{"result": <JSON>}` or
+`perry_intent_dispatch` returns `{"result": <JSON>}` or
 `{"error": "<String(error)>"}`; a result JSON cannot represent (`undefined`)
 is `null`. Free the string with `perry_intent_free`.
+
+- The host must call it on the thread that runs the program: the heap and the
+  event loop belong to that thread, and a call from any other thread is
+  undefined behavior.
+- It drives the event loop until an async result settles. When nothing is
+  left that could settle it (no timers, I/O or other pending work), it returns
+  `{"error": "Error: the tool's promise can never settle"}`; while other work
+  stays pending, such as an interval timer, it keeps waiting and does not
+  return.
+- These symbols are not yet guaranteed to be exported from the final binary:
+  a default macOS link strips them because nothing in the program calls them.
+  Exporting them is the next part of #3888.
 
 ## The manifest
 

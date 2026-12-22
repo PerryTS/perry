@@ -20,6 +20,20 @@ extern "C" fn later(
     js_nanbox_pointer(crate::promise::js_promise_resolved(a * 10.0) as i64)
 }
 
+extern "C" fn count_undefined(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    a: f64,
+    b: f64,
+    c: f64,
+    d: f64,
+) -> f64 {
+    [a, b, c, d]
+        .iter()
+        .filter(|v| v.to_bits() == crate::value::TAG_UNDEFINED)
+        .count() as f64
+}
+
 fn dispatch(id: &str, args: &str) -> String {
     let id = CString::new(id).unwrap();
     let args = CString::new(args).unwrap();
@@ -31,12 +45,16 @@ fn dispatch(id: &str, args: &str) -> String {
     }
 }
 
-/// Registers `Calc.add` and `Calc.later` as static tools of a fresh object
+/// Registers `Calc.add`, `Calc.later` and `Calc.probe` as static tools of a fresh object
 /// that only the table keeps alive.
 fn register_calc() {
     let scope = RuntimeHandleScope::new();
-    let calc = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 2));
+    let calc = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 3));
     for (name, method) in [
+        (
+            "probe",
+            crate::closure::js_closure_alloc(crate::fn_info!(count_undefined, 4), 0),
+        ),
         (
             "add",
             crate::closure::js_closure_alloc(crate::fn_info!(add, 2), 0),
@@ -66,6 +84,13 @@ fn register_calc() {
         js_string("n"),
         f64::from_bits(TAG_TRUE),
     );
+    js_perry_tool_register(
+        js_string("Calc.probe"),
+        class,
+        js_string("probe"),
+        js_string("toString,constructor,valueOf,__proto__"),
+        f64::from_bits(TAG_TRUE),
+    );
 }
 
 #[test]
@@ -88,4 +113,14 @@ fn the_c_entry_reports_errors_as_json() {
         r#"{"error":"Error: tool arguments must be a JSON object"}"#
     );
     assert!(dispatch("Calc.add", "{bad").starts_with(r#"{"error":"SyntaxError: "#));
+}
+
+#[test]
+fn arguments_come_only_from_own_properties() {
+    register_calc();
+    assert_eq!(dispatch("Calc.probe", "{}"), r#"{"result":4}"#);
+    assert_eq!(
+        dispatch("Calc.probe", r#"{"valueOf":1,"__proto__":2}"#),
+        r#"{"result":2}"#
+    );
 }
