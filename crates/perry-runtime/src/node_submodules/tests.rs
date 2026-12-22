@@ -290,6 +290,20 @@ fn fs_parent_promises_property_exposes_namespace() {
 }
 
 #[test]
+fn a_required_stream_promises_is_the_streams_own_object() {
+    let of_stream = unsafe {
+        crate::object::js_native_module_property_by_name(
+            b"stream".as_ptr(),
+            "stream".len(),
+            b"promises".as_ptr(),
+            "promises".len(),
+        )
+    };
+    let required = crate::process::builtin_module_value("stream/promises");
+    assert_eq!(required.to_bits(), of_stream.to_bits());
+}
+
+#[test]
 fn fs_promises_direct_namespace_exposes_runtime_exports() {
     let value =
         unsafe { js_node_submodule_namespace(b"fs_promises".as_ptr(), "fs_promises".len() as u32) };
