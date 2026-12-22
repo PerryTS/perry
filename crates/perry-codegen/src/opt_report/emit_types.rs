@@ -39,12 +39,14 @@ fn ts_type(e: &Entry) -> Option<Cow<'_, str>> {
     }
 }
 
+/// An ASCII identifier. Unicode identifiers are valid TypeScript only for
+/// some letter classes (`x²` is not), so anything else is quoted or skipped.
 fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()
-        .is_some_and(|c| c.is_alphabetic() || c == '_' || c == '$')
-        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
 /// The TypeScript type a `Ptr<Shape>` proof of `class` names: the class itself
@@ -121,7 +123,16 @@ fn literal_entries(source: &str, at: usize) -> Option<usize> {
     let mut quote: Option<u8> = None;
     let mut escaped = false;
     let bytes = source.as_bytes();
-    for (i, &b) in bytes[open..].iter().enumerate() {
+    for (i, c) in source[open..].char_indices() {
+        // ECMAScript whitespace: Unicode White_Space plus U+FEFF.
+        let blank = c.is_whitespace() || c == '\u{FEFF}';
+        if depth == 1 && quote.is_none() && !blank && !matches!(c, ',' | '}') {
+            pending = true;
+        }
+        if !c.is_ascii() {
+            continue;
+        }
+        let b = c as u8;
         if let Some(q) = quote {
             match b {
                 _ if escaped => escaped = false,
@@ -130,9 +141,6 @@ fn literal_entries(source: &str, at: usize) -> Option<usize> {
                 _ => {}
             }
             continue;
-        }
-        if depth == 1 && !b.is_ascii_whitespace() && !matches!(b, b',' | b'}') {
-            pending = true;
         }
         match b {
             b'\'' | b'"' => quote = Some(b),
@@ -156,8 +164,10 @@ fn literal_entries(source: &str, at: usize) -> Option<usize> {
 }
 
 /// `name` is declared once in `source`, by a `class` statement at the start
-/// of a line (optionally `export`ed), so it is in scope module-wide. An
-/// imported, nested or repeated class name fails and is not emitted.
+/// of a line (optionally `export`ed), and every other whole-word mention is a
+/// `new name` or `instanceof name` reference. Any other mention, such as a type
+/// parameter, a type alias, an import or a local binding that could shadow the
+/// class where the annotation lands, makes the name ineligible.
 fn class_in_module_scope(source: &str, name: &str) -> bool {
     let declared = |line: &str| {
         let rest = line.strip_prefix("export ").unwrap_or(line);
@@ -166,12 +176,20 @@ fn class_in_module_scope(source: &str, name: &str) -> bool {
             .and_then(|r| r.trim_start().strip_prefix(name))
             .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$'))
     };
-    let pattern = format!("class {name}");
-    let mentions = source.match_indices(&pattern).filter(|(i, _)| {
-        !source[i + pattern.len()..]
-            .starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
-    });
-    mentions.count() == 1 && source.lines().any(declared)
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut declarations = 0;
+    for (i, _) in source.match_indices(name) {
+        let before = &source[..i];
+        if before.ends_with(word) || source[i + name.len()..].starts_with(word) {
+            continue;
+        }
+        match before.trim_end().rsplit(|c: char| !word(c)).next() {
+            Some("class") => declarations += 1,
+            Some("new" | "instanceof") => {}
+            _ => return false,
+        }
+    }
+    declarations == 1 && source.lines().any(declared)
 }
 
 /// The TypeScript types a typed function's whole-program signature proves:
@@ -636,6 +654,23 @@ mod tests {
                  const w = { ...o };\n}"
             )
         );
+    }
+
+    #[test]
+    fn a_shadowed_class_name_or_a_blank_literal_is_not_annotated() {
+        let shape = |src: &str, name: &str, ts: &str| {
+            let mut e = selected(name, 1, Analysis::PtrShape, "Ptr<Shape>", src);
+            e.ts = Some(ts.to_string());
+            e
+        };
+        let generic = "class Point { }\nfunction f<Point>() {\n  const p = new Point();\n}";
+        assert_eq!(annotate(generic, &[shape(generic, "p", "Point")]), None);
+        let alias = "class Point { }\ntype Q = Point;\nconst p = new Point();";
+        assert_eq!(annotate(alias, &[shape(alias, "p", "Point")]), None);
+        for blank in ['\u{a0}', '\u{feff}', '\u{2028}'] {
+            let src = format!("function f() {{\n  const b = {{{blank}}};\n}}");
+            assert_eq!(annotate(&src, &[shape(&src, "b", "{ k: number; }")]), None);
+        }
     }
 
     #[test]

@@ -1193,3 +1193,13 @@ fn a_promoted_local_names_its_typescript_type() {
     );
     assert_eq!(ts("bag").flatten(), None);
 }
+
+/// Keys TypeScript cannot spell bare (`x²`) are quoted in the record type.
+#[test]
+fn a_record_key_outside_ascii_identifiers_is_quoted() {
+    let record = class_with_fields("__AnonShape_2b3c", &["x²", "y"]);
+    assert_eq!(
+        crate::opt_report::shape_ts_type(&record, &HashSet::new(), false).as_deref(),
+        Some("{ \"x²\": any; y: any; }")
+    );
+}
