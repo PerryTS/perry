@@ -26,7 +26,10 @@
 //! load from it or a store into it) keeps its calls: the callee could reach
 //! the freed frame.
 
+use anyhow::{anyhow, Result};
+use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::Module;
+use inkwell::values::AsValueRef;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use llvm_sys::{LLVMAttributeFunctionIndex, LLVMTailCallKind};
@@ -34,20 +37,84 @@ use llvm_sys::{LLVMAttributeFunctionIndex, LLVMTailCallKind};
 const GC_LEAF: &str = "gc-leaf-function";
 
 /// Returns the number of calls marked.
-pub(super) fn apply(module: &Module<'_>) -> usize {
-    let mut made = 0;
+pub(super) fn apply(module: &Module<'_>) -> Result<usize> {
+    let mut marked = Vec::new();
     unsafe {
         let mut f = LLVMGetFirstFunction(module.as_mut_ptr());
         while !f.is_null() {
             if LLVMIsDeclaration(f) == 0
                 && has_fn_string_attr(f, crate::function::PROPER_TAIL_CALLS_ATTR)
             {
-                made += apply_function(f);
+                marked.extend(apply_function(f));
             }
             f = LLVMGetNextFunction(f);
         }
     }
-    made
+    // A cycle of jumps has no back-edge for the loop interrupt polls and no
+    // longer reaches the stack limit, so each jump polls: `worker.terminate()`
+    // must still stop it. Not needed where no Worker can exist (`loop_interrupt`).
+    if !marked.is_empty() && module.get_global_metadata_size("perry.no_workers") == 0 {
+        insert_polls(module, &marked)?;
+    }
+    Ok(marked.len())
+}
+
+/// The loop interrupt poll body, inlined before each marked call.
+fn insert_polls(module: &Module<'_>, calls: &[LLVMValueRef]) -> Result<()> {
+    let ir = super::loop_interrupt::POLL_IR
+        .to_str()
+        .expect("poll IR is UTF-8")
+        .replace(
+            "define void @gc.safepoint_poll()",
+            "define void @perry.tail_call_poll() alwaysinline",
+        );
+    let buffer = MemoryBuffer::create_from_memory_range_copy(ir.as_bytes(), "perry_tail_call_poll");
+    let poll = module
+        .get_context()
+        .create_module_from_ir(buffer)
+        .map_err(|e| anyhow!("tail call poll IR: {e}"))?;
+    poll.set_triple(&module.get_triple());
+    poll.set_data_layout(&module.get_data_layout());
+    module
+        .link_in_module(poll)
+        .map_err(|e| anyhow!("linking the tail call poll: {e}"))?;
+    let poll = module
+        .get_function("perry.tail_call_poll")
+        .ok_or_else(|| anyhow!("the tail call poll did not survive the module link"))?
+        .as_value_ref();
+    unsafe {
+        let ctx = LLVMGetModuleContext(module.as_mut_ptr());
+        let builder = LLVMCreateBuilderInContext(ctx);
+        for &call in calls {
+            LLVMPositionBuilderBefore(builder, call);
+            let site = LLVMBuildCall2(
+                builder,
+                LLVMGlobalGetValueType(poll),
+                poll,
+                std::ptr::null_mut(),
+                0,
+                c"".as_ptr(),
+            );
+            add_gc_leaf(ctx, site);
+        }
+        LLVMDisposeBuilder(builder);
+        // External only through the link, which drops an unreferenced local.
+        LLVMSetLinkage(poll, llvm_sys::LLVMLinkage::LLVMInternalLinkage);
+    }
+    Ok(())
+}
+
+unsafe fn add_gc_leaf(ctx: LLVMContextRef, call: LLVMValueRef) {
+    unsafe {
+        let leaf = LLVMCreateStringAttribute(
+            ctx,
+            GC_LEAF.as_ptr().cast(),
+            GC_LEAF.len() as u32,
+            std::ptr::null(),
+            0,
+        );
+        LLVMAddCallSiteAttribute(call, LLVMAttributeFunctionIndex, leaf);
+    }
 }
 
 struct Site {
@@ -56,7 +123,7 @@ struct Site {
     dead_stores: Option<Vec<LLVMValueRef>>,
 }
 
-unsafe fn apply_function(f: LLVMValueRef) -> usize {
+unsafe fn apply_function(f: LLVMValueRef) -> Vec<LLVMValueRef> {
     let mut sites = Vec::new();
     unsafe {
         let mut block = LLVMGetFirstBasicBlock(f);
@@ -76,7 +143,7 @@ unsafe fn apply_function(f: LLVMValueRef) -> usize {
             block = LLVMGetNextBasicBlock(block);
         }
         if sites.is_empty() || frame_escapes(f) {
-            return 0;
+            return Vec::new();
         }
         let ctx = LLVMGetModuleContext(LLVMGetGlobalParent(f));
         for site in &sites {
@@ -96,17 +163,10 @@ unsafe fn apply_function(f: LLVMValueRef) -> usize {
                 None => LLVMTailCallKind::LLVMTailCallKindTail,
             };
             LLVMSetTailCallKind(site.call, kind);
-            let leaf = LLVMCreateStringAttribute(
-                ctx,
-                GC_LEAF.as_ptr().cast(),
-                GC_LEAF.len() as u32,
-                std::ptr::null(),
-                0,
-            );
-            LLVMAddCallSiteAttribute(site.call, LLVMAttributeFunctionIndex, leaf);
+            add_gc_leaf(ctx, site.call);
         }
     }
-    sites.len()
+    sites.into_iter().map(|site| site.call).collect()
 }
 
 /// A call to a JS body with the caller's convention.

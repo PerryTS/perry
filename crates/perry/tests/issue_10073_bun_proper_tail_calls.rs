@@ -53,6 +53,21 @@ for (const run of [
 "#;
 
 fn compile_and_run(dir: &Path, platform: Option<&str>) -> String {
+    let output = compile(dir, platform);
+    let run = Command::new(&output)
+        .current_dir(dir)
+        .output()
+        .expect("run compiled binary");
+    assert!(
+        run.status.success(),
+        "compiled binary failed: {:?}\nstderr:\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    String::from_utf8_lossy(&run.stdout).into_owned()
+}
+
+fn compile(dir: &Path, platform: Option<&str>) -> PathBuf {
     let output = dir.join(format!("main_{}", platform.unwrap_or("node")));
     let mut command = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_perry")));
     command
@@ -70,18 +85,12 @@ fn compile_and_run(dir: &Path, platform: Option<&str>) -> String {
         "perry compile failed\nstderr:\n{}",
         String::from_utf8_lossy(&compile.stderr)
     );
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed: {:?}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
+    output
 }
+
+/// Frames are reused only where the in-process backend roots natively
+/// (`helpers::set_native_roots_for_target`): not on ARM64 Windows.
+const REUSES_FRAMES: bool = !cfg!(all(windows, target_arch = "aarch64"));
 
 // One test, both platforms in order: the second compile of the same source
 // must not be served the first one's cached objects.
@@ -93,8 +102,61 @@ fn bun_platform_reuses_frames_and_node_overflows() {
         compile_and_run(dir.path(), None),
         "RangeError\nRangeError\nRangeError\n"
     );
-    assert_eq!(
-        compile_and_run(dir.path(), Some("bun")),
-        "true,true\n20000000\n1000000037\n"
-    );
+    if REUSES_FRAMES {
+        assert_eq!(
+            compile_and_run(dir.path(), Some("bun")),
+            "true,true\n20000000\n1000000037\n"
+        );
+    }
+}
+
+// An endless cycle of tail calls reaches neither a loop back-edge nor the
+// stack limit: only the poll before each jump lets `terminate()` stop it.
+#[test]
+fn bun_platform_worker_in_endless_tail_recursion_terminates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("worker.ts"),
+        r#"
+import { parentPort } from "node:worker_threads";
+function ping(n: number): number {
+  return n < 0 ? n : pong(n + 1);
+}
+function pong(n: number): number {
+  return n < 0 ? n : ping(n + 1);
+}
+parentPort!.postMessage("ready");
+ping(0);
+"#,
+    )
+    .expect("write worker");
+    std::fs::write(
+        dir.path().join("main.ts"),
+        r#"
+import { Worker } from "node:worker_threads";
+const worker = new Worker(new URL("./worker.ts", import.meta.url));
+worker.on("message", () => {
+  setTimeout(() => {
+    worker.terminate().then((code: number) => console.log("terminated", code));
+  }, 50);
+});
+"#,
+    )
+    .expect("write entry");
+    let output = compile(dir.path(), Some("bun"));
+    let mut child = Command::new(&output)
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("run compiled binary");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while child.try_wait().expect("wait").is_none() {
+        if std::time::Instant::now() > deadline {
+            child.kill().ok();
+            panic!("the worker was not terminated within 60 s");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let out = child.wait_with_output().expect("collect output");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "terminated 1\n");
 }

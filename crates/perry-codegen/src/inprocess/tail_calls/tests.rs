@@ -64,8 +64,8 @@ fn emit(ir: &str, target: &str) -> String {
     String::from_utf8(crate::inprocess::single_piece(pieces)).unwrap()
 }
 
-/// The first word of each line of `function`'s body that names a sibling.
-fn calls_in<'a>(asm: &'a str, function: &str) -> Vec<&'a str> {
+/// The lines of `function`'s body.
+fn body_of<'a>(asm: &'a str, function: &str) -> Vec<&'a str> {
     let start = asm
         .lines()
         .position(|l| {
@@ -77,23 +77,40 @@ fn calls_in<'a>(asm: &'a str, function: &str) -> Vec<&'a str> {
         .skip(start + 1)
         .take_while(|l| !l.contains(".cfi_endproc"))
         .map(str::trim)
-        .filter(|l| !l.starts_with('.') && (l.contains("is_even") || l.contains("is_odd")))
+        .filter(|l| !l.starts_with('.'))
+        .collect()
+}
+
+/// The first word of each line of `function`'s body that names a sibling.
+fn calls_in<'a>(asm: &'a str, function: &str) -> Vec<&'a str> {
+    body_of(asm, function)
+        .into_iter()
+        .filter(|l| l.contains("is_even") || l.contains("is_odd"))
         .filter_map(|l| l.split_whitespace().next())
         .collect()
 }
 
 #[test]
 fn mutual_recursion_jumps_instead_of_calling() {
-    for (target, jump) in [
-        ("aarch64-apple-darwin", "b"),
-        ("x86_64-unknown-linux-gnu", "jmp"),
+    // Any jump, conditional or not, but no call.
+    for (target, calls_insn) in [
+        ("aarch64-apple-darwin", &["bl", "blr"][..]),
+        ("x86_64-unknown-linux-gnu", &["call", "callq"][..]),
     ] {
         let asm = emit(MUTUAL, target);
         for f in ["is_even", "is_odd", "is_even_num"] {
             let calls = calls_in(&asm, f);
             assert!(
-                !calls.is_empty() && calls.iter().all(|c| *c == jump),
+                !calls.is_empty() && !calls.iter().any(|c| calls_insn.contains(c)),
                 "{target}: `{f}` must jump to its sibling, got {calls:?}:\n{asm}"
+            );
+            // A cycle of jumps never reaches a loop back-edge or the stack
+            // limit; only this poll lets `worker.terminate()` end it.
+            assert!(
+                body_of(&asm, f)
+                    .iter()
+                    .any(|l| l.contains("PERRY_LOOP_INTERRUPT_ARMED")),
+                "{target}: `{f}` must poll the interrupt word before jumping:\n{asm}"
             );
         }
     }
@@ -137,6 +154,11 @@ entry:
     for ir in [escaping, runtime, convention, node] {
         let context = inkwell::context::Context::create();
         let module = crate::inprocess::parse_ir_text(&context, ir, "tail_calls").unwrap();
-        assert_eq!(super::apply(&module), 0, "{}", module.print_to_string());
+        assert_eq!(
+            super::apply(&module).unwrap(),
+            0,
+            "{}",
+            module.print_to_string()
+        );
     }
 }
