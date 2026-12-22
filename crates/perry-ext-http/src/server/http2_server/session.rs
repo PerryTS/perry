@@ -728,7 +728,7 @@ pub(crate) mod tests {
         assert_eq!(
             queued,
             vec![(
-                "invalid peer certificate: UnknownIssuer".to_string(),
+                "self-signed certificate".to_string(),
                 Some("DEPTH_ZERO_SELF_SIGNED_CERT".to_string())
             )]
         );

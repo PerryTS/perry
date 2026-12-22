@@ -66,7 +66,14 @@ impl<'a> Gen<'a> {
             &mut self.set_checked,
             perry_hir::proto_key::checked_set_key(e).is_some(),
         );
+        let conv_read = self.conv_here;
         let n = self.expr_inner(fx, e);
+        // Rule R-ELEM-GUARD (`gen/narrow.rs`): a guarded element read of a
+        // rest array.
+        let n = match conv_read {
+            true => n,
+            false => self.elem_read(fx, e, n),
+        };
         // Rule R-CELL-GUARD (`gen/narrow.rs`): an interleaving point ends
         // the live cell narrowings.
         self.cell_step(e);

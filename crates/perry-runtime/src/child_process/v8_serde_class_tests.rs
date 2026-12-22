@@ -48,3 +48,14 @@ fn reads_past_the_end_report_failure() {
         Some(Vec::new())
     );
 }
+
+#[test]
+fn a_deserializer_drops_its_values_once_it_read_everything() {
+    let _gc = GcSuppressGuard::new();
+    let held = |id: usize| DESERIALIZERS.with(|d| d.borrow()[id].id_table.len());
+    let de = v8_class_deserializer_new(vec![TAG_BEGIN_JS_OBJECT, TAG_END_JS_OBJECT, 0, b'^', 0]);
+    assert!(v8_class_deserializer_read_value(de).is_some());
+    assert_eq!(held(de), 1);
+    assert!(v8_class_deserializer_read_value(de).is_some());
+    assert_eq!(held(de), 0);
+}

@@ -2214,6 +2214,13 @@ pub struct Model {
     /// `__proto__` and a unit's stores included, and over HARD and escapes
     /// (`seal_setter_sabotage`): the seal kept although a setter exists.
     pub seal_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protodef`): no object of the
+    /// prototype chain takes a store (`chain_takes_set`), and a key a
+    /// definition put on a program prototype while solving does not count
+    /// as a key of the chain (`proto_defined_key`), so a store on an
+    /// instance is taken to make an own data property (the claim before
+    /// the 10.1.9.2 chain check).
+    pub protodef_sabotage: bool,
     /// Rule R-SEAL-NAME (TASEAL1): the typed array templates a named store
     /// wrote under a kept name (`Model::seal_name`). Their owner entry says
     /// so (`IndexedOwner::named`): an inherited setter of that name may run.
@@ -2716,6 +2723,9 @@ pub struct Model {
     pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
+    /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
+    /// a string product past the prefix limit keeps no head, as before the rule.
+    pub pfx_head_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,

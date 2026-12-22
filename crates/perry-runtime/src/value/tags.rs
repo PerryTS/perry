@@ -189,6 +189,9 @@ pub(crate) type JsHandleTypeofFn = unsafe extern "C" fn(f64) -> i32;
 /// `(method_name_ptr, method_name_len, args_ptr, args_len)` and returns the
 /// NaN-boxed result. Lets a captured-then-called crypto method reach the
 /// stdlib crypto impls, which this crate can't call directly. (#1577)
+///
+/// The impls throw, yet the pointer is `extern "C"`: under `panic = "abort"` a
+/// call through a `C-unwind` pointer gets a pad that aborts on the throw.
 pub(crate) type JsNativeCryptoDispatchFn =
     unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64;
 /// WebCrypto `crypto.subtle` namespace-method dispatcher (registered by

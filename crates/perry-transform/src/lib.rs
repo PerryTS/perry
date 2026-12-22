@@ -34,6 +34,7 @@ mod scoped_copies;
 mod source_spans;
 pub mod state_desugar;
 mod suspending_iife;
+mod suspension_order;
 pub mod unroll;
 
 // Re-export main transformation functions

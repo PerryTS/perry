@@ -1687,7 +1687,13 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
             return f64::from_bits((result as u64) | 0x7FFD_0000_0000_0000);
         }
 
-        let result = crate::array::js_array_alloc(len as u32);
+        // The one allocation of the copy: its pushes fit the capacity.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj_value = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+        let (result, keys) = scope
+            .root_raw_const_ptr(keys)
+            .across_const::<ArrayHeader, _>(|| crate::array::js_array_alloc(len as u32));
+        let obj = extract_obj_ptr(obj_value.get_nanbox_f64());
         let mut sso_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         for i in 0..len {
             let key_val = crate::array::js_array_get(keys, pos(i));
