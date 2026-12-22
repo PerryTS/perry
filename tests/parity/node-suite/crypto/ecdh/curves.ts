@@ -10,10 +10,11 @@ for (const curve of ["prime256v1", "secp384r1", "secp521r1"]) {
   const aliceSecret = alice.computeSecret(bobPublic, "hex");
   const bobSecret = bob.computeSecret(alicePublic);
   console.log(curve, "public", alicePublic.length, "compressed hex", bobPublic.length);
-  console.log(curve, "private", alice.getPrivateKey().length);
+  const private_ = alice.getPrivateKey();
+  console.log(curve, "private has no leading zero", private_[0] !== 0);
   console.log(curve, "secret", aliceSecret.length, aliceSecret.equals(bobSecret));
   const copy = crypto.createECDH(curve);
-  copy.setPrivateKey(alice.getPrivateKey());
+  copy.setPrivateKey(private_);
   console.log(curve, "restored public", copy.getPublicKey().equals(alicePublic));
 }
 

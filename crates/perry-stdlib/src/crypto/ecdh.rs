@@ -302,8 +302,10 @@ pub unsafe fn dispatch_ecdh(handle: i64, method: &str, args: &[f64]) -> f64 {
                 None => return f64::from_bits(0x7FFC_0000_0000_0001),
             };
             let encoding = arg_string(args, 0);
+            // Node returns the scalar without leading zero bytes.
+            let start = key.iter().position(|&b| b != 0).unwrap_or(key.len());
             ecdh_output(
-                key.as_slice(),
+                &key[start..],
                 (!encoding.is_empty()).then_some(encoding.as_str()),
             )
         }
