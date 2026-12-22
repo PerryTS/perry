@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use super::native;
-use crate::child_process::{cp_set_field, cp_undefined, make_two_field_object};
+use crate::child_process::{cp_get_field, cp_set_field, cp_undefined, make_two_field_object};
 
 /// Monotonic registry key for live ptys.
 static PTY_NEXT_LIVE_ID: AtomicU64 = AtomicU64::new(1);
@@ -561,17 +561,32 @@ fn pty_reactor_pump_inner() {
             let chunk = crate::child_process::cp_box_string(&String::from_utf8_lossy(&item.tail));
             super::pty_emit(ipty.get_nanbox_f64(), "data", &[chunk]);
         }
-        // node-pty's exit payload: `{ exitCode: number, signal?: number }` —
-        // signal is the numeric signo for a signal death, undefined otherwise.
+        // node-pty's unix binding reports `signal: 0` for a normal exit; its
+        // Windows terminal never passes a signal, and bun-pty's normal exit
+        // payload has no `signal` key at all.
         let exit_code = item.code.unwrap_or(0) as f64;
+        let bun_pty = cp_get_field(ipty.get_nanbox_f64(), b"__ptyBun").to_bits()
+            == crate::child_process::TAG_TRUE_F64.to_bits();
         let signal_val = match item.signal {
-            Some(s) => s as f64,
-            None => cp_undefined(),
+            Some(s) => Some(s as f64),
+            None if bun_pty => None,
+            None if cfg!(windows) => Some(cp_undefined()),
+            None => Some(0.0),
         };
         let payload = unsafe {
-            crate::value::js_nanbox_pointer(make_two_field_object(
-                "exitCode", exit_code, "signal", signal_val,
-            ) as i64)
+            let obj = match signal_val {
+                Some(signal) => make_two_field_object("exitCode", exit_code, "signal", signal),
+                None => {
+                    let obj = crate::object::js_object_alloc(0, 1);
+                    cp_set_field(
+                        crate::value::js_nanbox_pointer(obj as i64),
+                        b"exitCode",
+                        exit_code,
+                    );
+                    obj
+                }
+            };
+            crate::value::js_nanbox_pointer(obj as i64)
         };
         let payload = scope.root_nanbox_f64(payload);
         // Mirror the terminal state onto the IPty object before emitting so

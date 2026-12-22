@@ -123,6 +123,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "zstdDecompressSync",
         ],
     ),
+    ("bun-pty", &["spawn"]),
     (
         "bun.ant",
         &["getPeerPid", "getPeerUid", "memoryPressureLevel"],

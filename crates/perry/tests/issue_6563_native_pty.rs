@@ -72,7 +72,7 @@ setTimeout(() => {
     assert!(out.contains("RESIZED:100x40"), "output: {out}");
     assert!(out.contains("SAW_MARKER:true"), "output: {out}");
     assert!(out.contains("EXIT_CODE:0"), "output: {out}");
-    assert!(out.contains("EXIT_SIGNAL:none"), "output: {out}");
+    assert!(out.contains("EXIT_SIGNAL:0"), "output: {out}");
 }
 
 #[test]

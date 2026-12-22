@@ -45,7 +45,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
         ("cluster", "listeners" | "rawListeners" | "setMaxListeners") => Some(1),
         ("cluster", "removeAllListeners") => Some(1),
         // #6563: node-pty `spawn(file, args, options)`.
-        ("node-pty", "spawn") => Some(3),
+        ("node-pty" | "bun-pty", "spawn") => Some(3),
         ("events", "EventEmitter") => Some(1),
         ("events", "EventEmitterAsyncResource") => Some(0),
         ("events", "addAbortListener") => Some(2),
@@ -328,6 +328,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             ("zstdDecompressSync", 1),
         ],
     ),
+    ("bun-pty", &[("spawn", 3)]),
     (
         "bun.ant",
         &[
