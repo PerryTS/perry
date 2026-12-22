@@ -591,7 +591,8 @@
    ],
    "verdict": "thread_exit_invalidated",
    "why": "Per-handle listener lists with raw closure addresses and symbol event names from whichever thread called .on()/.once(); release_listeners drops the freed ones at thread exit.",
-   "hook": "release_listeners"
+   "hook": "release_tls_tables_in_freed_ranges",
+   "hook_file": "crates/perry-stdlib/src/tls.rs"
   },
   {
    "file": "crates/perry-stdlib/src/tls.rs",
