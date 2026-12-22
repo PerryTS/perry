@@ -269,6 +269,12 @@ fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader
         return "[Function (anonymous)]".to_string();
     }
     if let Some(class_id) = crate::object::class_value::class_closure_id(closure_ptr as usize) {
+        if inspect_show_hidden() {
+            return format_function_show_hidden(
+                closure_ptr,
+                value_repr::class_label_for_id(class_id),
+            );
+        }
         return format_class_for_console(class_id, closure_ptr);
     }
 
@@ -324,6 +330,9 @@ fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader
         Some(name) => format!("[Function: {name}]"),
         None => "[Function (anonymous)]".to_string(),
     };
+    if inspect_show_hidden() {
+        return format_function_show_hidden(closure_ptr, label);
+    }
 
     let user_props: Vec<(String, f64)> = props
         .into_iter()
@@ -345,6 +354,78 @@ fn format_function_for_console(closure_ptr: *const crate::closure::ClosureHeader
         parts.push(format!("{}: {}", k, format_jsvalue(v, 1)));
     }
     format!("{} {{ {} }}", label, parts.join(", "))
+}
+
+/// `showHidden` lists every own property in key order, the non-enumerable
+/// ones (`length`, `name`, `prototype`) bracketed; `prototype.constructor`
+/// is the cycle back to the function.
+fn format_function_show_hidden(
+    closure_ptr: *const crate::closure::ClosureHeader,
+    base: String,
+) -> String {
+    let addr = closure_ptr as usize;
+    if let Err(id) = inspect_enter_circular(addr) {
+        return format!("[Circular *{id}]");
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let function = scope.root_nanbox_f64(f64::from_bits(crate::value::POINTER_TAG | addr as u64));
+    let names = scope.root_nanbox_f64(crate::object::js_object_get_own_property_names(
+        function.get_nanbox_f64(),
+    ));
+    let names_ptr = || {
+        crate::value::js_nanbox_get_pointer(names.get_nanbox_f64())
+            as *const crate::array::ArrayHeader
+    };
+    let count = if names_ptr().is_null() {
+        0
+    } else {
+        crate::array::js_array_length(names_ptr())
+    };
+    let mut parts: Vec<String> = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let key_value = crate::array::js_array_get_f64(names_ptr(), i);
+        let Some(name) = jsvalue_string_content(key_value) else {
+            continue;
+        };
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let value = crate::object::js_object_get_field_by_name_f64(
+            crate::value::js_nanbox_get_pointer(function.get_nanbox_f64())
+                as *const crate::object::ObjectHeader,
+            key,
+        );
+        let key_value = crate::array::js_array_get_f64(names_ptr(), i);
+        let enumerable = crate::object::js_object_property_is_enumerable(
+            function.get_nanbox_f64(),
+            key_value,
+        )
+        .to_bits()
+            == crate::value::TAG_TRUE;
+        let rendered = format_jsvalue_for_json(value, 1);
+        let key = format_inspect_property_key(&name);
+        parts.push(if enumerable {
+            format!("{key}: {rendered}")
+        } else {
+            format!("[{key}]: {rendered}")
+        });
+    }
+    let body = if parts.is_empty() {
+        base
+    } else {
+        // Node's `reduceToSingleString` at breakLength 80, top indentation.
+        let start = parts.len() + 1 + base.len() + 10;
+        let total = parts.len() + start + parts.iter().map(String::len).sum::<usize>();
+        if total <= 80 && !parts.iter().any(|p| p.contains('\n')) {
+            format!("{} {{ {} }}", base, parts.join(", "))
+        } else {
+            let body = parts
+                .iter()
+                .map(|p| format!("  {}", p.replace('\n', "\n  ")))
+                .collect::<Vec<_>>()
+                .join(",\n");
+            format!("{base} {{\n{body}\n}}")
+        }
+    };
+    inspect_finish_circular(addr, body)
 }
 
 /// Node's `util.inspect` of a class constructor: `[class A extends B]`, then
