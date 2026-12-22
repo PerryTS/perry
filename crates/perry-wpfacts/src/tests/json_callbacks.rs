@@ -302,6 +302,10 @@ console.log(seen);
         recv.iter().any(|r| chain(r)),
         "the deleted key's [[Get]] reads the chain: {recv:?}"
     );
+    assert!(
+        !recv.iter().any(|r| r.contains("@@unscopables")),
+        "InternalizeJSONProperty only visits string keys: {recv:?}"
+    );
     let kept = r#"
 let seen = "";
 JSON.parse('{"a":1,"toString":2}', function (this: any, k: string, v: any) {
@@ -332,4 +336,16 @@ JSON.parse('{"a":1,"b":2}', function (this: any, k: string, v: any) {
 console.log(seen);
 "#;
     assert!(hit_runs(src), "the getter's body is active");
+}
+
+#[test]
+fn a_reviver_reads_an_accessor_on_a_later_decimal_index() {
+    let src = r#"
+function hit() { return 7; }
+JSON.parse("[3,5]", function (this: any, k: string, v: any) {
+  if (k === "0") Object.defineProperty(this, "1", { get() { return hit(); }, configurable: true });
+  return v;
+});
+"#;
+    assert!(hit_runs(src), "the decimal key reaches the getter");
 }

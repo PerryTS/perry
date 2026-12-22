@@ -30,7 +30,11 @@ fn is_backed_collection_method(
     );
     match backing {
         super::super::map_set_subclass::CollectionBacking::Map(_) => {
-            shared || matches!(method, "get" | "set")
+            shared
+                || matches!(
+                    method,
+                    "get" | "set" | "getOrInsert" | "getOrInsertComputed"
+                )
         }
         super::super::map_set_subclass::CollectionBacking::Set(_) => shared || method == "add",
     }

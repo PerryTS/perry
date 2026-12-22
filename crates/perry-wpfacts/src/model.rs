@@ -2214,6 +2214,13 @@ pub struct Model {
     /// `__proto__` and a unit's stores included, and over HARD and escapes
     /// (`seal_setter_sabotage`): the seal kept although a setter exists.
     pub seal_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protodef`): no object of the
+    /// prototype chain takes a store (`chain_takes_set`), and a key a
+    /// definition put on a program prototype while solving does not count
+    /// as a key of the chain (`proto_defined_key`), so a store on an
+    /// instance is taken to make an own data property (the claim before
+    /// the 10.1.9.2 chain check).
+    pub protodef_sabotage: bool,
     /// Rule R-SEAL-NAME (TASEAL1): the typed array templates a named store
     /// wrote under a kept name (`Model::seal_name`). Their owner entry says
     /// so (`IndexedOwner::named`): an inherited setter of that name may run.
@@ -2716,6 +2723,9 @@ pub struct Model {
     pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
+    /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
+    /// a string product past the prefix limit keeps no head, as before the rule.
+    pub pfx_head_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
@@ -3116,6 +3126,11 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeqsym`): rule
+    /// R-PRIM-EQ-SYM never finds a Symbol equal to a well-known Symbol
+    /// literal (`prim_equal`), so an arm such a compare opens is declared
+    /// dead.
+    pub prim_eq_sym_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
     /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
     /// its total `switch` unmatched is said never to return `undefined`.
@@ -4520,6 +4535,10 @@ pub struct Model {
     /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
     /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
     pub px_iter_self_sabotage: bool,
+    /// Negative control `px_native_this` (rule PXNT-ARRAY): an
+    /// `Array.prototype` method on a Proxy `this` it reached through a
+    /// receiver node (`Cons::NativeThis`) is the escape again.
+    pub px_native_this_sabotage: bool,
     /// Negative control `px_key_num` (rule PX-KEY-NUM): a Number-keyed
     /// access passes a Proxy trap any String or Symbol again
     /// (`Model::proxy_key_arg`).

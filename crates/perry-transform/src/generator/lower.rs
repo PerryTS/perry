@@ -539,6 +539,7 @@ pub fn transform_generator_function_with_extra_captures(
         body: current,
         exit: StateExit::Done,
     });
+    extra_local_ids.extend(replayed_header_locals(&func.body, &states, local_id_before));
 
     if func.was_plain_async {
         super::linearize::pair_await_sites(&mut states, sent_id, next_local_id);

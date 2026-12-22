@@ -138,7 +138,10 @@ def rows(realm):
                 value = prop.get("value", {}).get("value")
                 if prop.get("value", {}).get("kind") == "reference" and value in callable_names:
                     out.add(("native", name, prop["key"], value))
-                if (node_module(name, kind) and prop.get("value", {}).get("kind") == "reference"
+                # Host namespaces inherit symbol-valued keys on their declared
+                # chains, including the bare process arrays and their node: aliases.
+                if ((node_module(name, kind) or (host_object(name, kind) and prop.get("symbol")))
+                        and prop.get("value", {}).get("kind") == "reference"
                         and host_object(value, declarations.get(value, {}).get("kind"))):
                     out.add(("object", name, prop["key"], value))
                 # A host array of strings, held directly (`argv = runtime(process.argv)`)

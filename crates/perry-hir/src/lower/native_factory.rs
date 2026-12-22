@@ -32,7 +32,6 @@ pub(crate) fn native_factory_result_class(
         // `http.request(...).on(...)` (#2208): the ClientRequest's methods
         // live under module "http" for both schemes.
         ("http" | "https", "request" | "get") => return Some(("http", "ClientRequest")),
-        ("https", "createServer") => "HttpsServer",
         ("tls", "createServer" | "Server") => "Server",
         ("http2", "createSecureServer") => "Http2SecureServer",
         // readline.createInterface() returns a handle whose .question/.on/
@@ -156,6 +155,7 @@ mod tests {
             Some(("async_hooks", "AsyncHook"))
         );
         assert_eq!(f("http", "createServer"), None);
+        assert_eq!(f("https", "createServer"), None);
         assert_eq!(f("https", "get"), Some(("http", "ClientRequest")));
         assert_eq!(
             f("readline", "createInterface"),

@@ -1,0 +1,7 @@
+GitTools.runGit -> "git status in /repo"
+GitTools.runGit -> "git log in ."
+GitTools.add -> {"sum":5}
+GitTools.fail -> error: Error: boom
+GitTools.nope -> error: Error: unknown tool `GitTools.nope`
+GitTools.add -> error: Error: tool arguments must be a JSON object
+GitTools.add -> error: SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)

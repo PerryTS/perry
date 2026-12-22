@@ -443,48 +443,38 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 object, property, ..
             } = callee.as_ref()
             {
-                // #7191: imported values and classes need method dispatch, while
-                // imported namespace/function exports use the value path below.
-                // #11175: call/apply/bind are shared, unbound prototype methods.
-                // Their spread calls must retain the function receiver, including
-                // an imported function.
+                // #7191: imported values, classes and functions need method
+                // dispatch, which keeps the receiver as `this` (#17139); an
+                // imported namespace uses the namespace path below.
+                // #11175: call/apply/bind always keep their function receiver.
                 let function_method = matches!(property.as_str(), "call" | "apply" | "bind");
-                let mut skip = matches!(
+                let skip = matches!(
                     object.as_ref(),
                     Expr::GlobalGet(_) | Expr::NativeModuleRef(_)
                 ) || (!function_method
                     && matches!(object.as_ref(), Expr::ExternFuncRef { name, .. }
                             if !ctx.imported_vars.contains(name.as_str())
-                                && (ctx.namespace_imports.contains(name)
-                                    || !ctx.class_ids.contains_key(name))));
+                                && ctx.namespace_imports.contains(name)));
                 // `recv.prop(...args)` where `prop` is an instance ACCESSOR
-                // (`get prop()`) is NOT a method call: it must READ the accessor
-                // (running the getter, which yields a function) and CALL that
-                // function with the spread args. The method-apply path below
-                // dispatches `prop` by name via `js_native_call_method`, which
-                // looks up a same-named METHOD and throws "prop is not a
-                // function" for an accessor. Skip it so the closure-callee path
-                // lowers the callee `PropertyGet{recv, prop}` (invoking the
-                // getter) and applies the spread to its result. Refs test262
-                // language/arguments-object cls-*-spread-operator getter calls.
+                // (`get prop()`) runs the getter and calls the function it
+                // answers with `this = recv`. A class dispatch by name would
+                // look for a same-named METHOD, so the read-first call below
+                // is the only one that applies.
+                let mut accessor = false;
                 if !skip {
-                    if let Some(cls) = receiver_class_name(ctx, object) {
-                        let mut cur = Some(cls);
-                        while let Some(c) = cur {
-                            let Some(ci) = ctx.classes.get(&c) else {
-                                break;
-                            };
-                            if ci.getters.iter().any(|(n, _)| n == property) {
-                                skip = true;
-                                break;
-                            }
-                            cur = ci.extends_name.clone();
+                    let mut cur = receiver_class_name(ctx, object);
+                    while let Some(ci) = cur.and_then(|c| ctx.classes.get(&c)) {
+                        if ci.getters.iter().any(|(n, _)| n == property) {
+                            accessor = true;
+                            break;
                         }
+                        cur = ci.extends_name.clone();
                     }
                 }
                 // #11394: a method the program writes onto a builtin
                 // prototype is looked up before the short/native forms bind it.
                 if !skip
+                    && !accessor
                     && crate::lower_call::property_get::patched_proto::guards(ctx, object, property)
                 {
                     return crate::lower_call::property_get::patched_proto::lower_spread(
@@ -494,17 +484,19 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 if !skip {
                     // THR2: the plain call's dispatch, method selected before
                     // the arguments, with the spread argument producer.
-                    if let Some(result) =
-                        crate::lower_call::property_get::try_lower_instance_method_spread_call(
-                            ctx,
-                            object,
-                            property,
-                            args,
-                            *byte_offset,
-                            callee,
-                        )?
-                    {
-                        return Ok(result);
+                    if !accessor {
+                        if let Some(result) =
+                            crate::lower_call::property_get::try_lower_instance_method_spread_call(
+                                ctx,
+                                object,
+                                property,
+                                args,
+                                *byte_offset,
+                                callee,
+                            )?
+                        {
+                            return Ok(result);
+                        }
                     }
                     // #11910: the method is read before arguments that can
                     // observe it. A static getter can write the spread array.
@@ -514,7 +506,8 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         }
                         _ => false,
                     };
-                    let observes = static_getter
+                    let observes = accessor
+                        || static_getter
                         || crate::lower_call::lookup_first::spread_args_may_observe_lookup(
                             ctx, args,
                         );
@@ -566,56 +559,28 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // (missing instance data fields AND inherited methods). This is the
             // spread counterpart of the non-spread `js_native_call_method_{str_key,
             // value}` routing in `lower_call/early_branches.rs`. Bundle every
-            // regular + spread arg into one array, then dispatch through
-            // `js_native_call_method_value_apply`, which resolves the method by
-            // the runtime key and binds `this = recv`. Skip a numeric index on a
-            // non-class receiver (`arr[i](...)` array-element call), mirroring
-            // the non-spread path, so element-call semantics are unchanged.
+            // regular + spread arg into one array below the method read, which
+            // binds `this = recv`; a receiver whose read nothing can observe
+            // takes `js_native_call_method_value_apply`. An array element
+            // (`fns[i](...args)`) is a property reference too.
             if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } =
                 callee.as_ref()
             {
-                let object_is_class_ref = matches!(object.as_ref(), Expr::ClassRef(_))
-                    || matches!(object.as_ref(), Expr::ExternFuncRef { name, .. }
-                        if !ctx.imported_vars.contains(name) && !ctx.namespace_imports.contains(name)
-                            && ctx.class_ids.contains_key(name));
-                if !(crate::type_analysis::is_numeric_expr(ctx, index) && !object_is_class_ref) {
-                    // #11910: the method is read before arguments that can
-                    // observe it.
-                    if crate::lower_call::lookup_first::spread_args_may_observe_lookup(ctx, args) {
-                        use crate::lower_call::lookup_first::{lower, Args, Key};
-                        return lower(
-                            ctx,
-                            object,
-                            Key::Value(index),
-                            Args::Spread(args),
-                            |ctx, p| {
-                                let key = p.key.as_deref().expect("computed key");
-                                ctx.block().call(
-                                    DOUBLE,
-                                    "js_native_call_method_value_apply",
-                                    &[(DOUBLE, &p.recv), (DOUBLE, key), (I64, &p.array)],
-                                )
-                            },
-                        );
-                    }
-                    let rooted_operands: [&perry_hir::Expr; 2] = [object, index];
-                    let (rooted_values, rooted_group) =
-                        crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
-                    let recv_box = rooted_values[0].clone();
-                    let key_box = rooted_values[1].clone();
-                    // Same second window as the `PropertyGet` arm above:
-                    // `recv_box` and `key_box` are unrooted across the bundle.
-                    // #7640, not this change.
-                    let rooted_result = bundle_args_rooted(ctx, args, false, |ctx, acc| {
-                        Ok(ctx.block().call(
+                use crate::lower_call::lookup_first::{lower, Args, Key};
+                return lower(
+                    ctx,
+                    object,
+                    Key::Value(index),
+                    Args::Spread(args),
+                    |ctx, p| {
+                        let key = p.key.as_deref().expect("computed key");
+                        ctx.block().call(
                             DOUBLE,
                             "js_native_call_method_value_apply",
-                            &[(DOUBLE, &recv_box), (DOUBLE, &key_box), (I64, acc)],
-                        ))
-                    });
-                    rooted_group.release(ctx);
-                    return rooted_result;
-                }
+                            &[(DOUBLE, &p.recv), (DOUBLE, key), (I64, &p.array)],
+                        )
+                    },
+                );
             }
 
             // `ns.f(...xs)` on a compiled module's namespace: a method call, so

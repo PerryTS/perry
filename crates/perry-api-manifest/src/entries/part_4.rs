@@ -889,6 +889,12 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     //     export `Widget(config)` produces a WidgetDecl in HIR; see
     //     try_lower_widget_decl in perry-hir/src/lower.rs. ---
     method("perry/widget", "Widget", false, None),
+    // --- perry/tools — compile-time `@tool` / `@param` annotations that
+    //     expose class methods to agents; see lower/tool_decl.rs. ---
+    method("perry/tools", "tool", false, None),
+    method("perry/tools", "param", false, None),
+    method("perry/tools", "appIntent", false, None),
+    method("perry/tools", "dispatch", false, None),
     // --- fetch — well-known alias for perry-ext-fetch. Same surface
     //     as node-fetch (the more common alias above). ---
     method("fetch", "default", false, None),

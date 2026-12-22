@@ -1,6 +1,6 @@
 // Auto-generated from Perry's API manifest (#465). Do not edit by hand.
 // Source: perry-api-manifest::API_MANIFEST
-// Coverage: 2193 entries across 105 modules
+// Coverage: 2197 entries across 106 modules
 
 type PerryI8 = number & { readonly __perryI8?: never };
 type PerryI16 = number & { readonly __perryI16?: never };
@@ -2782,6 +2782,17 @@ declare module "perry/thread" {
   export function parallelMap(p0: any, p1: any): any;
   /** stdlib */
   export function spawn(p0: any): Promise<any>;
+}
+
+declare module "perry/tools" {
+  /** stdlib */
+  export function appIntent(...args: any[]): any;
+  /** stdlib */
+  export function dispatch(...args: any[]): any;
+  /** stdlib */
+  export function param(...args: any[]): any;
+  /** stdlib */
+  export function tool(...args: any[]): any;
 }
 
 declare module "perry/tui" {

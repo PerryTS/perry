@@ -634,6 +634,8 @@ pub struct LoweringContext {
     pub(crate) uses_fetch: bool,
     /// Issue #76 — set when any `WebAssembly.*` HIR variant is lowered.
     pub(crate) uses_webassembly: bool,
+    /// `@tool` methods lowered so far (perry/tools).
+    pub(crate) tools: Vec<ToolDecl>,
     /// #4950: local binding name of a default import from the npm `react`
     /// package (`import React from 'react'`). When set, JSX lowers to
     /// `<local>.createElement(type, props)` so REACT controls when function

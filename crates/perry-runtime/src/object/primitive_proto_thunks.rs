@@ -117,6 +117,7 @@ pub(super) fn install_primitive_proto_methods(
             }
         }
         "BigInt" => {
+            super::global_this::set_intrinsic_to_string_tag(proto_obj, builtin_name);
             let to_string = ipm(
                 proto_obj,
                 "toString",

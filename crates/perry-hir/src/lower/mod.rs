@@ -98,8 +98,8 @@ pub(crate) fn native_host_builds_web_object(
 }
 
 pub(crate) use expr_member::{
-    is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ,
-    PRIV_OP_WRITE,
+    is_fetch_response_getter_name, private_storage_property, unwrap_transparent,
+    wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
 };
 mod expr_misc;
 /// The Web constructors exported by node:buffer and the argument index
@@ -156,6 +156,10 @@ pub(crate) use decorators::*;
 pub use decorators::{installs_reflect_metadata, prepend_reflect_metadata_install};
 mod template;
 pub(crate) use template::*;
+mod tool_decl;
+pub(crate) use tool_decl::{
+    is_tools_annotation, lower_tool_decl, pre_register_tools_import, tool_registrations,
+};
 mod widget_decl;
 pub(crate) use widget_decl::*;
 
@@ -235,6 +239,8 @@ mod proxy_binding_tests;
 mod reflect_metadata_install_tests;
 #[cfg(test)]
 mod shim_named_import_tests;
+#[cfg(test)]
+mod suspending_destructuring_tests;
 #[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]

@@ -58,6 +58,7 @@ fn empty_module() -> Module {
         exported_objects: vec![],
         exported_functions: vec![],
         widgets: vec![],
+        tools: Vec::new(),
         uses_fetch: false,
         uses_webassembly: false,
         init_was_unrolled: false,

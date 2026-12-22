@@ -296,6 +296,7 @@ js_array_sort_key_order	ptr	ptr,ptr,i32s,f64
 js_array_sort_numeric_order	ptr	ptr,ptr,i32s
 js_array_sort_with_comparator	ptr	ptr,ptr
 js_array_splice	ptr	ptr,i32s,i32s,ptr,i32u,ptr
+js_array_splice_delete_count	i32s	f64
 js_array_splice_values	ptr	ptr,f64,f64,ptr,i32u,ptr
 js_array_spread_append	ptr	ptr,f64
 js_array_spread_append_iterator	ptr	ptr,f64
@@ -2005,6 +2006,7 @@ js_https_global_agent_sync_maps	void	f64,f64,f64
 js_https_request	i64	f64,i64
 js_https_request_overload	i64	i64
 js_https_server_construct_with_this	f64	f64,f64,f64
+js_https_server_install_async_dispose	void	f64
 js_i32_box_alloc	ptr	i32s
 js_i32_box_get	i32s	ptr
 js_i32_box_release	void	ptr
@@ -2189,6 +2191,8 @@ js_method_call_split	f64	f64,i64,f64,i64,ptr,usize
 js_method_call_split_text	f64	f64,i64,f64,i64,ptr,usize,ptr
 js_method_call_value	f64	f64,f64,ptr,usize
 js_method_call_value_apply	f64	f64,f64,i64
+js_method_call_value_apply_text	f64	f64,f64,i64,ptr
+js_method_call_value_text	f64	f64,f64,ptr,usize,ptr
 js_method_direct_shape_class	i32u	f64,ptr
 js_method_direct_shape_guard	i32s	f64,i32u,i32u
 js_method_key	f64	f64,f64
@@ -2275,8 +2279,6 @@ js_native_abi_materialize_i64	f64	i64
 js_native_abi_materialize_u64	f64	i64
 js_native_abi_promise_rejects_error	void	f64,ptr,i64
 js_native_access_bounds_failed	void	i32s,i32s
-js_native_alias_call_method	i32s	f64,ptr,usize,ptr,usize,ptr
-js_native_alias_get_property	i32s	f64,ptr,usize,ptr
 js_native_arena_alloc	ptr	i64
 js_native_arena_dispose	void	i64
 js_native_arena_view	ptr	i64,i32s,i64,i64
@@ -2561,7 +2563,7 @@ js_node_http_incoming_message_parser_fields	f64	f64,f64,f64,f64,f64,f64,f64
 js_node_http_incoming_message_set_complete	void	f64
 js_node_http_incoming_message_set_dumped	void	f64
 js_node_http_incoming_message_standalone_new	i64	f64
-js_node_http_is_server_instance	f64	f64
+js_node_http_is_server_instance	f64	f64,bool
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
@@ -2628,7 +2630,7 @@ js_node_http_response_state_get	f64	f64
 js_node_http_response_state_set	void	f64,f64
 js_node_http_response_store_header	void	f64,f64
 js_node_http_server_address_json	ptr	i64
-js_node_http_server_birth	f64	
+js_node_http_server_birth	f64	bool
 js_node_http_server_close	void	i64,i64
 js_node_http_server_close_all_connections	void	i64
 js_node_http_server_close_idle_connections	void	i64
@@ -2663,31 +2665,8 @@ js_node_http_server_set_timeout_method	i64	i64,f64,i64
 js_node_http_server_state_create	f64	f64
 js_node_http_server_state_get	f64	f64
 js_node_http_server_unref	i64	i64
-js_node_https_create_server	i64	f64,i64
-js_node_https_server_address_json	ptr	i64
-js_node_https_server_close	void	i64,i64
-js_node_https_server_close_all_connections	void	i64
-js_node_https_server_close_idle_connections	void	i64
-js_node_https_server_headers_timeout	f64	i64
-js_node_https_server_idle_timeout	f64	i64
-js_node_https_server_keep_alive_timeout	f64	i64
-js_node_https_server_keep_alive_timeout_buffer	f64	i64
-js_node_https_server_listen	i64	i64,i64
-js_node_https_server_listening_value	f64	i64
-js_node_https_server_max_headers_count	f64	i64
-js_node_https_server_max_requests_per_socket	f64	i64
-js_node_https_server_on	f64	i64,ptr,i64
-js_node_https_server_ref	i64	i64
-js_node_https_server_request_timeout	f64	i64
-js_node_https_server_set_headers_timeout	f64	i64,f64
-js_node_https_server_set_idle_timeout	f64	i64,f64
-js_node_https_server_set_keep_alive_timeout	f64	i64,f64
-js_node_https_server_set_keep_alive_timeout_buffer	f64	i64,f64
-js_node_https_server_set_max_headers_count	f64	i64,f64
-js_node_https_server_set_max_requests_per_socket	f64	i64,f64
-js_node_https_server_set_request_timeout	f64	i64,f64
-js_node_https_server_set_timeout_method	i64	i64,f64,i64
-js_node_https_server_unref	i64	i64
+js_node_https_create_server	f64	f64,f64
+js_node_https_server_new	f64	f64,f64
 js_node_inspector_close	f64	
 js_node_inspector_console_debug	f64	f64,f64,f64
 js_node_inspector_console_error	f64	f64,f64,f64
@@ -3133,6 +3112,7 @@ js_perry_event_call	f64	f64,f64,ptr,usize
 js_perry_event_call_in_resource	f64	f64,f64,f64,ptr,usize
 js_perry_event_emit	f64	f64,f64,f64
 js_perry_event_emit_in_resource	f64	f64,f64,f64,f64
+js_perry_event_emit_method_in_resource	f64	f64,f64,ptr,usize
 js_perry_event_emit_span_in_resource	f64	f64,f64,ptr,usize,ptr,usize
 js_perry_event_emit_span_rooted	f64	usize,usize,usize,ptr,usize,ptr,usize
 js_perry_event_get	f64	f64,f64
@@ -3152,6 +3132,8 @@ js_perry_native_u8	f64	f64
 js_perry_native_usize	f64	f64
 js_perry_net_abi_layout	i64	
 js_perry_net_accept_start	i32s	i64,ptr
+js_perry_net_accepted_local_address	i32s	i64,ptr,usize,ptr,ptr,ptr
+js_perry_net_accepted_peer_address	i32s	i64,ptr,usize,ptr,ptr,ptr
 js_perry_net_adopt_stream	i32s	i64,i32s,i64,ptr
 js_perry_net_available	i32s	
 js_perry_net_close	i32s	i64,ptr

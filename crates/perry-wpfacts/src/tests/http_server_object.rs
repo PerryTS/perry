@@ -151,25 +151,24 @@ fn a_failed_close_reports_the_error_fields() {
     }
 }
 
-/// HTTPSSERVER: an object from `https.Server.call(this)` forwards to a hidden
-/// server, which runs the `listen` and `close` callbacks with itself as
-/// `this` and no argument. The rows are shared by every server, so each
-/// server's callback has that second receiver. (Shown on an http server: a
-/// net or https server is an unknown value today, which hides receivers.)
 #[test]
-fn a_server_callback_may_run_on_a_hidden_https_server() {
+fn server_callback_receivers() {
     for call in ["server.listen(0, cb);", "server.close(cb);"] {
         let pf = facts(&format!(
             r#"
             import * as http from "node:http";
             class Marker {{ value = 1; }}
-            class Result {{ first: any = 0; }}
+            class Result {{ first: any = 0; receiver: any = 0; }}
             const result = new Result();
             const server: any = http.createServer();
             server.marker = new Marker();
-            function cb(this: any, first: any) {{ console.log(this.marker); result.first = first; }}
+            function cb(this: any, first: any) {{
+                result.receiver = this;
+                console.log(this.marker);
+                result.first = first;
+            }}
             {call}
-            console.log(result.first);
+            console.log(result.first, result.receiver);
         "#
         ));
         let read = pf
@@ -180,12 +179,21 @@ fn a_server_callback_may_run_on_a_hidden_https_server() {
         let on = |name: &str| read.receivers.iter().any(|r| r.contains(name));
         assert!(
             !read.top
-                && read.receivers.len() == 2
+                && read.receivers.len() == 1
                 && on("node:http.Server.prototype")
-                && on("node:https.Server.prototype"),
+                && !on("node:https.Server.prototype"),
             "{call} {read:?}"
         );
-        let first = &field(tmpl(&pf, "Result"), "first").kind;
+        let result = tmpl(&pf, "Result");
+        let receiver = &field(result, "receiver").kind;
+        let undefined = crate::model::prim::UNDEF;
+        assert!(!receiver.top, "{call} {receiver:?}");
+        assert_eq!(
+            receiver.prims & undefined != 0,
+            call == "server.close(cb);",
+            "{call} {receiver:?}"
+        );
+        let first = &field(result, "first").kind;
         assert!(
             !first.top && first.prims & crate::model::prim::UNDEF != 0,
             "{call} {first:?}"
@@ -193,7 +201,7 @@ fn a_server_callback_may_run_on_a_hidden_https_server() {
     }
 }
 
-/// The second receiver costs a callback that does not use `this` nothing.
+/// Callback effects preserve independent field proofs.
 #[test]
 fn a_net_server_callback_keeps_its_proven_fields() {
     for call in ["server.listen(0, cb);", "server.close(cb);"] {

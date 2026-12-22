@@ -17,6 +17,7 @@
 use super::collections::{iter_over, iterator_method, WK_ITERATOR};
 use super::*;
 
+const WK_ASYNC_DISPOSE: &str = "@@__perry_wk_asyncDispose";
 const WK_ASYNC_ITERATOR: &str = "@@__perry_wk_asyncIterator";
 
 /// The step closure's function when `t` is a generator object and the
@@ -77,6 +78,61 @@ pub(crate) fn iterator_helper_call(m: &mut Model, r: Tok, name: &str, call: Call
     }
 }
 
+fn protocol_step(
+    m: &mut Model,
+    call: CallId,
+    recv: NodeId,
+    name: &str,
+    args: Vec<NodeId>,
+    region: NodeId,
+) -> NodeId {
+    let site = m.calls[call as usize].site;
+    let run = m.call_run(call);
+    let ret = m.node_l("generator-helper-step");
+    m.set_native_frame(ret, run);
+    let c2 = m.solver_call(
+        call,
+        CallSite {
+            arg_list: crate::model::ArgList::Complete,
+            ordered_spreads: Vec::new(),
+            first_arg_fixed: false,
+            spread_pos: None,
+            this: ThisArg::Node(recv),
+            args,
+            spread: vec![],
+            ret,
+            site,
+            region,
+            fwd_of: None,
+        },
+    );
+    m.protocol_calls.insert(c2);
+    let key = Key::Named(m.atom(name));
+    m.cons(recv, Cons::MCall { key, call: c2 });
+    ret
+}
+
+/// AsyncIterator.prototype[Symbol.asyncDispose] calls the current return
+/// method with one undefined argument. Await adopts its result, but only
+/// the rejection reaches the outer promise.
+fn async_dispose(m: &mut Model, t: Tok, call: CallId) {
+    let p = site_tmpl(m, call, "Promise");
+    let reason = promise_reason(m, p);
+    let value = promise_value(m, p);
+    m.add_prim(value, prim::UNDEF);
+    let error = m.runtime_error();
+    m.add_tok(reason, error);
+    let recv = m.node_l("async-dispose-this");
+    m.set_native_frame(recv, m.call_run(call));
+    m.add_tok(recv, t);
+    let arg = m.prim_src(prim::UNDEF, "undefined");
+    let result = protocol_step(m, call, recv, "return", vec![arg], reason);
+    let ignored = m.node_l("async-dispose-fulfilled");
+    m.set_native_frame(ignored, m.call_run(call));
+    adopt_r(m, call, result, ignored, reason);
+    ret_tok(m, call, p);
+}
+
 /// The values the generator object `t` yields to a helper called at
 /// `call`: the helper reads `next` off the generator (GetIteratorDirect:
 /// a `next` the program stored on the chain is the one found) and calls it
@@ -84,35 +140,12 @@ pub(crate) fn iterator_helper_call(m: &mut Model, r: Tok, name: &str, call: Call
 /// consumer does. A helper that stops early closes the generator the same
 /// way (`return`).
 fn pulled(m: &mut Model, t: Tok, call: CallId) -> NodeId {
-    let site = m.calls[call as usize].site;
     let run = m.call_run(call);
     let recv = m.node_l("generator-helper-this");
     m.set_native_frame(recv, run);
     m.add_tok(recv, t);
-    let sub = |m: &mut Model, name: &str| -> NodeId {
-        let ret = m.node_l("generator-helper-step");
-        m.set_native_frame(ret, run);
-        let c2 = m.solver_call(
-            call,
-            CallSite {
-                arg_list: crate::model::ArgList::Complete,
-                ordered_spreads: Vec::new(),
-                first_arg_fixed: false,
-                spread_pos: None,
-                this: ThisArg::Node(recv),
-                args: vec![],
-                spread: vec![],
-                ret,
-                site,
-                region: m.calls[call as usize].region,
-                fwd_of: None,
-            },
-        );
-        m.protocol_calls.insert(c2);
-        let key = Key::Named(m.atom(name));
-        m.cons(recv, Cons::MCall { key, call: c2 });
-        ret
-    };
+    let region = m.calls[call as usize].region;
+    let sub = |m: &mut Model, name: &str| protocol_step(m, call, recv, name, vec![], region);
     let step = sub(m, "next");
     // Unconditional: conservative for a helper that always runs to the
     // end (`toArray`, `forEach`, `reduce`); the others may stop early.
@@ -142,6 +175,10 @@ pub(super) fn call(m: &mut Model, t: Tok, name: Option<&str>, call: CallId) -> b
         return false;
     };
     match name {
+        Some(WK_ASYNC_DISPOSE) if asynchronous => {
+            async_dispose(m, t, call);
+            true
+        }
         Some(n) if is_self_iterator(asynchronous, n) => {
             ret_tok(m, call, t);
             true
@@ -158,7 +195,9 @@ pub(super) fn call(m: &mut Model, t: Tok, name: Option<&str>, call: CallId) -> b
         None if m.protocol_calls.contains(&call) => false,
         None => {
             ret_tok(m, call, t);
-            if !asynchronous {
+            if asynchronous {
+                async_dispose(m, t, call);
+            } else {
                 let _ = pulled(m, t, call);
                 unknown_method(m, call, "computed method of a generator object");
             }
@@ -243,6 +282,7 @@ pub(super) fn load(m: &mut Model, t: Tok, name: &str, dst: NodeId) -> bool {
         return false;
     };
     if !(matches!(name, "next" | "return" | "throw")
+        || (asynchronous && name == WK_ASYNC_DISPOSE)
         || is_self_iterator(asynchronous, name)
         || is_helper(asynchronous, name))
     {

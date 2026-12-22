@@ -153,9 +153,15 @@ fn kind_for_v8_index(idx: u64) -> Option<u8> {
 struct Serializer {
     out: Vec<u8>,
     depth: u32,
+    /// Written objects by address, held weakly: see [`Serializer::rekey_refs`].
     refs: std::collections::HashMap<usize, u64>,
+    /// The next reference id. Not `refs.len()`: a dead object leaves `refs`,
+    /// but its id stays taken on the wire.
+    next_ref: u64,
+    /// [`crate::array::array_growth_epoch`] when `refs` last held live heads.
+    array_epoch: u64,
     /// `transferArrayBuffer(id, buffer)` registrations: the NaN-boxed buffer
-    /// (a GC root, see [`scan_v8_serde_transfer_roots`]) and its transfer id.
+    /// (a GC root, see [`scan_v8_serde_roots`]) and its transfer id.
     transfers: Vec<(u64, u32)>,
 }
 
@@ -167,6 +173,8 @@ impl Serializer {
             out: Vec::with_capacity(64),
             depth: 0,
             refs: std::collections::HashMap::new(),
+            next_ref: 0,
+            array_epoch: crate::array::array_growth_epoch(),
             transfers: Vec::new(),
         }
     }
@@ -205,10 +213,36 @@ impl Serializer {
             self.write_varint(id);
             true
         } else {
-            let id = self.refs.len() as u64;
-            self.refs.insert(raw, id);
+            self.refs.insert(raw, self.next_ref);
+            self.next_ref += 1;
             false
         }
+    }
+
+    /// Re-key each object `new_addr` gives another address. A class serializer
+    /// keeps `refs` across JS calls, where an array can grow and a collection
+    /// can move or free any object.
+    fn rekey_refs(&mut self, mut new_addr: impl FnMut(usize) -> usize) {
+        let moved: Vec<(usize, usize)> = self
+            .refs
+            .keys()
+            .map(|&old| (old, new_addr(old)))
+            .filter(|(old, new)| old != new)
+            .collect();
+        // All out before any goes in: one object's new address can be
+        // another's old one.
+        let moved: Vec<(usize, u64)> = moved
+            .into_iter()
+            .filter_map(|(old, new)| Some((new, self.refs.remove(&old)?)))
+            .collect();
+        self.refs.extend(moved);
+    }
+
+    /// Key every array that grew since it was written by its live head.
+    fn resolve_grown_refs(&mut self) {
+        self.rekey_refs(|addr| {
+            crate::value::resolve_value_forwarding(crate::value::POINTER_TAG | addr as u64)
+        });
     }
 
     fn write_value(&mut self, value: f64) {
@@ -254,6 +288,10 @@ impl Serializer {
         if crate::value::addr_class::is_handle_band(raw) {
             return false;
         }
+        // A slot written before an array grew (`a.push(a)`) still names the old
+        // head. Identity (`refs`) and the length read need the live one.
+        let raw = crate::value::resolve_value_forwarding(value.to_bits());
+        let value = crate::value::js_nanbox_pointer(raw as i64);
         if crate::buffer::is_registered_buffer(raw) {
             if self.write_reference_or_register(raw) {
                 return true;
@@ -1159,12 +1197,14 @@ thread_local! {
 struct OwnedDeserializer {
     buf: Vec<u8>,
     pos: usize,
+    /// GC roots (see [`scan_v8_serde_roots`]): a later `readValue()` can refer
+    /// back to a value the program already dropped.
     id_table: Vec<f64>,
     /// The version `readHeader()` read; `0` before it (Node's
     /// `getWireFormatVersion()`).
     version: u32,
     /// `transferArrayBuffer(id, buffer)` registrations: the transfer id and
-    /// the NaN-boxed buffer (a GC root, see [`scan_v8_serde_transfer_roots`]).
+    /// the NaN-boxed buffer (a GC root, see [`scan_v8_serde_roots`]).
     transfers: Vec<(u32, u64)>,
 }
 
@@ -1181,17 +1221,27 @@ impl OwnedDeserializer {
         let id_table = std::mem::take(&mut de.id_table);
         self.pos = pos;
         self.id_table = id_table;
+        // Nothing is left to refer back, so stop keeping the values alive.
+        if self.pos >= self.buf.len() {
+            self.id_table.clear();
+        }
         r
     }
 }
 
-/// Keeps the buffers handed to `transferArrayBuffer` alive and current across
-/// collections, for as long as their serializer or deserializer lives.
-fn scan_v8_serde_transfer_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+/// Keeps the transferred buffers and the values a deserializer can still refer
+/// back to alive and current, and the serializers' weak `refs` keys current.
+fn scan_v8_serde_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     SERIALIZERS.with(|s| {
         for ser in s.borrow_mut().iter_mut() {
             for (bits, _) in ser.transfers.iter_mut() {
                 visitor.visit_nanbox_u64_slot(bits);
+            }
+            if visitor.is_metadata_rewrite_phase() {
+                ser.rekey_refs(|mut addr| {
+                    visitor.visit_metadata_usize_slot(&mut addr);
+                    addr
+                });
             }
         }
     });
@@ -1200,21 +1250,31 @@ fn scan_v8_serde_transfer_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>)
             for (_, bits) in de.transfers.iter_mut() {
                 visitor.visit_nanbox_u64_slot(bits);
             }
+            for value in de.id_table.iter_mut() {
+                visitor.visit_nanbox_f64_slot(value);
+            }
         }
     });
 }
 
-fn note_transfer_root() {
-    crate::gc::gc_register_mutable_root_scanner_named_once(
-        "v8_serde_transfers",
-        scan_v8_serde_transfer_roots,
-    );
+/// Forget the written objects that died, before their addresses are reused.
+pub(crate) fn prune_dead_v8_serializer_refs(is_dead: &dyn Fn(usize) -> bool) {
+    SERIALIZERS.with(|s| {
+        for ser in s.borrow_mut().iter_mut().filter(|s| !s.refs.is_empty()) {
+            // A growth stub is never dead itself: judge its live head.
+            ser.resolve_grown_refs();
+            ser.refs.retain(|&addr, _| !is_dead(addr));
+        }
+    });
+}
+
+fn register_root_scanner() {
+    crate::gc::gc_register_mutable_root_scanner_named_once("v8_serde", scan_v8_serde_roots);
 }
 
 /// `serializer.transferArrayBuffer(id, buffer)`: later writes of `buffer`
 /// emit `id` instead of its contents.
 pub(crate) fn v8_class_serializer_transfer_array_buffer(id: usize, transfer_id: u32, buffer: f64) {
-    note_transfer_root();
     SERIALIZERS.with(|s| {
         if let Some(ser) = s.borrow_mut().get_mut(id) {
             let bits = buffer.to_bits();
@@ -1233,7 +1293,6 @@ pub(crate) fn v8_class_deserializer_transfer_array_buffer(
     transfer_id: u32,
     buffer: f64,
 ) {
-    note_transfer_root();
     DESERIALIZERS.with(|d| {
         if let Some(de) = d.borrow_mut().get_mut(id) {
             match de.transfers.iter_mut().find(|(t, _)| *t == transfer_id) {
@@ -1250,6 +1309,7 @@ pub(crate) fn v8_class_deserializer_wire_format_version(id: usize) -> u32 {
 
 /// Allocate a fresh `Serializer` and return its registry id.
 pub(crate) fn v8_class_serializer_new() -> usize {
+    register_root_scanner();
     SERIALIZERS.with(|s| {
         let mut s = s.borrow_mut();
         s.push(Serializer::new());
@@ -1269,6 +1329,13 @@ pub(crate) fn v8_class_serializer_write_value(id: usize, value: f64) {
     let _gc = GcSuppressGuard::new();
     SERIALIZERS.with(|s| {
         if let Some(ser) = s.borrow_mut().get_mut(id) {
+            // shortcut: every array growth between two writes re-reads all of
+            // `refs`; index arrays by `array_identity_token` if that shows up.
+            let epoch = crate::array::array_growth_epoch();
+            if ser.array_epoch != epoch {
+                ser.resolve_grown_refs();
+                ser.array_epoch = epoch;
+            }
             ser.write_value(value);
         }
     });
@@ -1320,6 +1387,7 @@ pub(crate) fn v8_class_serializer_release(id: usize) -> Vec<u8> {
 
 /// Allocate a fresh `Deserializer` over a copy of `bytes`; returns its id.
 pub(crate) fn v8_class_deserializer_new(bytes: Vec<u8>) -> usize {
+    register_root_scanner();
     DESERIALIZERS.with(|d| {
         let mut d = d.borrow_mut();
         d.push(OwnedDeserializer {
@@ -1460,6 +1528,10 @@ mod canonical_tests;
 #[cfg(test)]
 #[path = "v8_serde_class_tests.rs"]
 mod class_tests;
+
+#[cfg(test)]
+#[path = "v8_serde_forwarding_tests.rs"]
+mod forwarding_tests;
 
 /// The plain Array `arr` resolves to when it has a hole or is sparse
 /// (`length > capacity`): the arrays the serializer writes as a sparse record.
