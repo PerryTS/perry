@@ -629,9 +629,11 @@ pub(crate) fn lower_stmt(
     let Some(kind) = crate::lower::jump_frame_kind(stmt) else {
         return lower_stmt_inner(ctx, module, stmt);
     };
+    let head = dead_zone::enter_loop_head(ctx, stmt);
     let depth = ctx.push_jump_frame(kind, Some(stmt));
     let start = module.init.len();
     let lowered = lower_stmt_inner(ctx, module, stmt);
+    dead_zone::leave(ctx, head, &mut module.init[start..]);
     if let Some(label) = ctx.pop_jump_frame(depth) {
         crate::lower::label_lowered_loop(&mut module.init[start..], label);
     }
@@ -1835,6 +1837,7 @@ fn lower_stmt_inner(
                 saved_forward_classes.extend(enter_forward_class_scope(ctx, &case.cons));
             }
 
+            let zone = dead_zone::enter(ctx, dead_zone::case_items(&switch_stmt.cases));
             for case in &switch_stmt.cases {
                 let test = case.test.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
 
@@ -1846,6 +1849,7 @@ fn lower_stmt_inner(
                 cases.push(SwitchCase { test, body });
             }
 
+            dead_zone::leave_switch(ctx, zone, &mut cases);
             exit_forward_class_scope(ctx, saved_forward_classes);
             exit_class_rename_scope(ctx, saved_class_renames);
             exit_interface_scope(ctx, interfaces);

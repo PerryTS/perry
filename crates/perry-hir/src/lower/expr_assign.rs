@@ -100,7 +100,7 @@ fn throw_restricted_function_property_assignment(byte_offset: u32) -> Expr {
     }
 }
 
-fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -> Expr {
+pub(crate) fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -> Expr {
     Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::ExternFuncRef {
@@ -1241,6 +1241,7 @@ fn assignment_iife(
         })),
         ..Default::default()
     };
+    ctx.next_scope_runs_in_place = true;
     Ok(Expr::Call {
         callee: Box::new(super::expr_function::lower_arrow(ctx, &arrow)?),
         args: vec![*value],
