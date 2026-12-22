@@ -1,0 +1,1 @@
+A program with `@tool` methods now serves them over MCP when launched with `--mcp-server`: after its event loop drains, it answers newline-delimited JSON-RPC on stdin/stdout (`initialize`, `ping`, `tools/list` from the compiled MCP schema, `tools/call` through the dispatch table) until stdin closes, and the program's own stdout writes go to stderr. Part of #3888.
