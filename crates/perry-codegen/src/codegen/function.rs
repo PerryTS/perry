@@ -1841,6 +1841,7 @@ pub(super) fn compile_function(
         number_shadow_plan: crate::expr::number_shadow::plan(&f.body),
         number_shadows: std::collections::HashMap::new(),
         int_twins: crate::expr::int_twin::Twins::of(&f.body),
+        var_heads: Default::default(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),

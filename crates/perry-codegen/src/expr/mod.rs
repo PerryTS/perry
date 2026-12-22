@@ -2122,6 +2122,9 @@ pub(crate) struct FnCtx<'a> {
     /// i32 slots of the raw element word a `let` was initialized from
     /// (`int_twin`).
     pub int_twins: crate::expr::int_twin::Twins,
+    /// R-REGION-VAR: counters whose `for (var j = a; ...)` head was lowered as
+    /// the declaration in front of the loop.
+    pub var_heads: std::collections::HashSet<u32>,
     /// Scoped local integer ranges derived from loop/while guards.
     pub int_range_facts: Vec<IntRangeFact>,
     /// Monotonic source for loop-local proof scopes. Loop exit removes only

@@ -404,6 +404,11 @@ fn lower_stmts_list(
             ctx.numeric_order_ready.note_stored(*id);
             ctx.numeric_order_ready.settle([*id]);
         }
+        if let [Stmt::Let { id, .. }, next, ..] = &stmts[i..] {
+            if indexed_owner_loop::is_var_head(&stmts[i], next) {
+                ctx.var_heads.insert(*id);
+            }
+        }
         region_loop::after_stmt(ctx, &stmts[i]);
         // Representation-selection Phase 2: a TOP-LEVEL `Stmt::Let` of a
         // pre-pass-proven typed-array binding makes the binding "ready" — the

@@ -14,6 +14,10 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "indexed_owner_binding.rs"]
+mod binding;
+pub(super) use binding::is_var_head;
+use binding::*;
 #[path = "indexed_owner_string.rs"]
 mod string;
 const STRING_KIND: u8 = 12;
@@ -70,6 +74,14 @@ struct Plan {
     /// `var` bindings the body declares: the loop leaves their last value
     /// ([`Plan::body`]).
     vars: BTreeSet<u32>,
+    /// R-REGION-VAR: nested `var` counters the function already declared,
+    /// with the bound they hold once the region exits.
+    var_counters: BTreeMap<u32, i64>,
+    /// R-REGION-VAR: the body's `let` and `var` bindings that one declaration
+    /// writes and nothing else: constants of an iteration.
+    fixed: BTreeSet<u32>,
+    /// The statement being admitted sits in a nested loop that never runs.
+    unreached: bool,
     /// R-REGION-SUM: scalars held as exact i64 sums, with their interval.
     sums: BTreeMap<u32, (f64, f64)>,
     /// R-REGION-BISECT: the body has one step, so no two accesses of an
@@ -394,12 +406,21 @@ impl Plan {
                     // needs every iteration to write it before anything reads
                     // it (`vars`, from `per_iteration_bindings`).
                     if !*lexical && already_bound(ctx, *id) {
-                        if !self.vars.contains(id)
+                        // In a nested loop, the last iteration's last step
+                        // writes it.
+                        let nested = self.depth > 0 && nested_vars() && !self.unreached;
+                        if !(self.vars.contains(id) || nested)
+                            || *id == self.counter
+                            || self.nested.contains_key(id)
                             || !plain_binding(ctx, *id)
                             || ctx.module_globals.contains_key(id)
                             || !self.numeric(ctx, init)
                         {
                             return false;
+                        }
+                        self.vars.insert(*id);
+                        if self.fixed.contains(id) {
+                            self.defs.insert(*id, init.clone());
                         }
                         self.int_writes.insert(*id, Lane::F64);
                         self.writes.insert(*id);
@@ -422,7 +443,7 @@ impl Plan {
                         if !self.numeric(ctx, init) {
                             return false;
                         }
-                        if !*mutable {
+                        if !*mutable || self.fixed.contains(id) {
                             self.defs.insert(*id, init.clone());
                         }
                     }
@@ -489,8 +510,17 @@ impl Plan {
                     else {
                         return false;
                     };
-                    // A nested `var` counter outlives the loop.
-                    if (!*lexical && already_bound(ctx, *id))
+                    // R-REGION-VAR: a nested `var` counter outlives its loop.
+                    // Every iteration of the region runs the loop to its end,
+                    // so the region leaves the counter at the bound.
+                    let outlives = !*lexical && already_bound(ctx, *id);
+                    if (outlives
+                        && (!nested_vars()
+                            || self.unreached
+                            || !plain_binding(ctx, *id)
+                            || ctx.module_globals.contains_key(id)))
+                        || *id == self.counter
+                        || self.writes.contains(id)
                         || id != updated
                         || !matches!(left.as_ref(), Expr::LocalGet(i) if i == id)
                         || self.locals.contains(id)
@@ -505,11 +535,24 @@ impl Plan {
                     if lo != hi || lo < 0 || hi > i32::MAX as i64 {
                         return false;
                     }
-                    self.nested.insert(*id, hi);
+                    // Two loops may share a `var` counter, not two bounds.
+                    if self.nested.insert(*id, hi).is_some_and(|n| n != hi) {
+                        return false;
+                    }
+                    if outlives {
+                        self.var_counters.insert(*id, hi);
+                    }
+                    let outside = self.locals.clone();
                     self.locals.insert(*id);
                     self.depth += 1;
+                    let unreached = self.unreached;
+                    self.unreached |= hi == 0;
                     let accepted = self.body(ctx, body);
+                    self.unreached = unreached;
                     self.depth -= 1;
+                    // What the loop declares has no value in the region after
+                    // it: a `var` read there runs the original loop.
+                    self.locals = outside;
                     if !accepted {
                         return false;
                     }
@@ -751,29 +794,6 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
     }
     let r = crate::expr::int_range_expr(ctx, e)?;
     Some((r.min, r.max))
-}
-
-fn boxed_binding(ctx: &mut FnCtx<'_>, id: u32) -> String {
-    if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(&id).cloned() {
-        return ctx.block().load(DOUBLE, &slot);
-    }
-    if let Some(slot) = ctx
-        .receiver_descriptors
-        .rooted_box_slot(id)
-        .map(str::to_owned)
-    {
-        return ctx.block().load(DOUBLE, &slot);
-    }
-
-    if let Some(v) = crate::expr::load_canonical_local_boxed(ctx, id) {
-        return v;
-    }
-    let slot = ctx
-        .locals
-        .get(&id)
-        .cloned()
-        .unwrap_or_else(|| format!("@{}", ctx.module_globals[&id]));
-    ctx.block().load(DOUBLE, &slot)
 }
 
 /// A facts-verification build (`verify_facts`): the input the facts prove a
@@ -1577,44 +1597,6 @@ fn admit_inputs(ctx: &mut FnCtx<'_>, p: &Plan, slow: &str) -> BTreeMap<u32, Numb
     values
 }
 
-/// Store the scalar `id`'s last value `v` in its ordinary slot.
-fn write_back(ctx: &mut FnCtx<'_>, id: u32, v: &str) {
-    if let Some(slot) = ctx.numeric_accumulator_f64_slots.get(&id).cloned() {
-        ctx.block().store(DOUBLE, v, &slot);
-        return;
-    }
-    let v = crate::expr::nanbox_inline::canonicalize_lane_f64(ctx.block(), v);
-    if !crate::expr::store_canonical_local_from_double(ctx, id, &v, None) {
-        let slot = ctx.locals[&id].clone();
-        ctx.block().store(DOUBLE, &v, &slot);
-        if let Some(shadow) = ctx.i32_counter_slots.get(&id).cloned() {
-            let i = ctx.toint32_wrap(&v);
-            ctx.block().store(I32, &i, &shadow);
-        }
-    }
-}
-
-/// Every binding a `let`, `const` or `var` in `body` declares.
-fn declared(body: &[Stmt]) -> BTreeSet<u32> {
-    let mut ids = BTreeSet::new();
-    perry_hir::tdz_check::for_each_stmt_deep(body, &mut |s| {
-        if let Stmt::Let { id, .. } = s {
-            ids.insert(*id);
-        }
-    });
-    ids
-}
-
-/// The function has already declared `id` where the loop starts: a `var`
-/// (its hoisted declaration runs at function entry), or a body binding a
-/// first lowering of the same loop declared.
-fn already_bound(ctx: &FnCtx<'_>, id: u32) -> bool {
-    ctx.locals.contains_key(&id)
-        || ctx.local_slot_reps.contains_key(&id)
-        || ctx.module_globals.contains_key(&id)
-        || ctx.boxed_vars.contains(&id)
-}
-
 /// R-REGION-ASSIGN: true when every entry check `lower` would emit folds at
 /// compile time, so the region has no reachable original copy: the number
 /// inputs, owner kinds, separation, metadata, start, extent and index windows
@@ -1706,11 +1688,18 @@ pub(super) fn lower(
     // mapped parameter (`arguments[k]` aliases it, ECMA-262 10.4.4.7) and any
     // binding a direct eval can reach live in cells or closure captures, which
     // `plain_binding` refuses; a module binding is refused here.
-    let (counter, start_expr, assigned) = match init {
-        Some(Stmt::Let {
-            id, init: Some(e), ..
-        }) => (*id, e, false),
-        Some(Stmt::Expr(Expr::LocalSet(id, e))) => (*id, e.as_ref(), true),
+    let (counter, start_expr, assigned) = match (init, update) {
+        (
+            Some(Stmt::Let {
+                id, init: Some(e), ..
+            }),
+            _,
+        ) => (*id, Some(e), false),
+        (Some(Stmt::Expr(Expr::LocalSet(id, e))), _) => (*id, Some(e.as_ref()), true),
+        // R-REGION-VAR: the head's `var j = a` ran before the loop.
+        (None, Some(Expr::Update { id, .. })) if nested_vars() && ctx.var_heads.contains(id) => {
+            (*id, None, false)
+        }
         _ => return Ok(false),
     };
     // R-REGION-DOWN: `for (let j = a; j > b; j--)` counts down from the value
@@ -1751,9 +1740,16 @@ pub(super) fn lower(
         }
         _ => return Ok(false),
     };
+    let (ordinary, folded) = (body, nested_vars().then(|| with_var_heads(body)).flatten());
+    let body = folded.as_deref().unwrap_or(body);
     let mut p = Plan {
         counter,
         body_bindings: declared(body),
+        fixed: if nested_vars() {
+            fixed(body)
+        } else {
+            BTreeSet::new()
+        },
         vars: super::loops::nopoll_clone::per_iteration_bindings(condition, body)
             .into_iter()
             .filter(|id| {
@@ -1766,10 +1762,13 @@ pub(super) fn lower(
     if !p.body(ctx, body) || p.indices.is_empty() {
         return Ok(false);
     }
-    // A loop counting down starts at the value its init left in the counter.
+    // A loop counting down, or without an init, starts at the value the
+    // counter holds.
     let from_counter = Expr::LocalGet(counter);
-    let start_expr = if down { &from_counter } else { start_expr };
-    if !down && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
+    let headless = start_expr.is_none();
+    let start_expr = start_expr.filter(|_| !down).unwrap_or(&from_counter);
+    let from_slot = down || headless;
+    if !from_slot && (!p.numeric(ctx, start_expr) || !p.invariant(start_expr)) {
         return Ok(false);
     }
     let length_receiver = match bound_expr {
@@ -1937,8 +1936,14 @@ pub(super) fn lower(
             branch_guard(ctx, &metadata_ok, &slow_l);
         }
     }
-    if down {
+    if from_slot {
         let start = boxed_binding(ctx, counter);
+        if headless {
+            // The region counts in integers, which have no -0.
+            let bits = ctx.block().bitcast_double_to_i64(&start);
+            let whole = ctx.block().icmp_ne(I64, &bits, &i64::MIN.to_string());
+            branch_guard(ctx, &whole, &slow_l);
+        }
         values.insert(counter, Number::F(start));
     }
     let bound = if let Some(id) = length_receiver {
@@ -2038,7 +2043,11 @@ pub(super) fn lower(
     // it. Preserve integer bitwise results as i32 across iterations.
     let mut slots = BTreeMap::new();
     for id in &p.writes {
-        let lane = p.int_writes.get(id).copied().unwrap_or(Lane::F64);
+        let lane = if p.vars.contains(id) {
+            Lane::of_sum(&p, *id)
+        } else {
+            p.int_writes.get(id).copied().unwrap_or(Lane::F64)
+        };
         if lane == Lane::U32 {
             // The bits an integer slot holds, not a round trip through the
             // double the entry read of it made.
@@ -2210,6 +2219,10 @@ pub(super) fn lower(
         };
         write_back(ctx, *id, &v);
     }
+    for (id, bound) in &p.var_counters {
+        let v = crate::nanbox::double_literal(*bound as f64);
+        write_back(ctx, *id, &v);
+    }
     ctx.block().br(&done_l);
     let scan_end = ctx.func.num_blocks();
     // Verify the emitted revocation proof as well as the source grammar.
@@ -2276,7 +2289,7 @@ pub(super) fn lower(
         init,
         condition,
         update,
-        body,
+        ordinary,
         "for.indexed_owner_slow",
     )?;
     let made = made..ctx.func.num_blocks();

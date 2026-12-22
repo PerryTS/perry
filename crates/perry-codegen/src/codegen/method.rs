@@ -1099,6 +1099,7 @@ pub(super) fn compile_method(
         number_shadow_plan: std::collections::HashSet::new(),
         number_shadows: std::collections::HashMap::new(),
         int_twins: crate::expr::int_twin::Twins::of(method_body),
+        var_heads: Default::default(),
         int_range_facts: match sig {
             Some(tm) => super::signature_entry::param_range_facts(method, &tm.plan),
             None => Vec::new(),
