@@ -160,19 +160,7 @@ pub(crate) fn private_member_get_by_name(
             1 => {
                 if hint.is_static {
                     let _ = take_private_method_owner_hint(&name);
-                    let brand = current_private_lexical_brand(hint.class_id)
-                        .map(f64::from_bits)
-                        .or_else(|| {
-                            private_evaluation_brand(receiver, hint.class_id).map(f64::from_bits)
-                        })
-                        .unwrap_or(receiver);
-                    return Some(
-                        super::super::native_module::class_private_static_method_value_for_name(
-                            hint.class_id,
-                            &name,
-                            brand,
-                        ),
-                    );
+                    return Some(private_static_method_value(hint.class_id, &name, receiver));
                 }
                 let stable_name =
                     super::super::native_module::intern_class_method_name(hint.class_id, &name);
@@ -197,6 +185,15 @@ pub(crate) fn private_member_get_by_name(
             _ => None,
         }
     }
+}
+
+/// The function object `receiver.#name` reads for private static method `name`
+/// of `class_id`, in the evaluation the running code belongs to.
+pub(crate) fn private_static_method_value(class_id: u32, name: &str, receiver: f64) -> f64 {
+    let brand = current_private_lexical_brand(class_id)
+        .or_else(|| private_evaluation_brand(receiver, class_id))
+        .map_or(receiver, f64::from_bits);
+    super::super::native_module::class_private_static_method_value_for_name(class_id, name, brand)
 }
 
 /// Invoke a guarded private method from the fused `receiver.#method(args)`
