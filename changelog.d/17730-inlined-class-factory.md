@@ -1,0 +1,1 @@
+- Two calls of an inlined class factory (`const A = make(); const B = make()`) construct instances of their own class. `new B()` built an instance of `A`.
