@@ -163,7 +163,10 @@ mod data {
             let part = match ch {
                 'h' | 'K' | 'H' | 'k' => {
                     let width = if hour_style == "2-digit" { 2 } else { width };
-                    ("hour", number(super::super::cycle_hour(hour, hour_cycle), width))
+                    (
+                        "hour",
+                        number(super::super::cycle_hour(hour, hour_cycle), width),
+                    )
                 }
                 'm' => ("minute", number(minute, 2)),
                 's' => ("second", number(second, 2)),
