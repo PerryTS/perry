@@ -834,7 +834,7 @@ unsafe fn x509_verify_value(handle: &X509Handle, args: &[f64]) -> f64 {
         Some(alg) => alg,
         None => return js_bool(false),
     };
-    let pem = match crypto_key_input_to_public_pem(key_value.to_bits()) {
+    let pem = match crypto_key_input_to_public_pem(key_value, KeyArg::PUBLIC) {
         Some(pem) => pem,
         None => return js_bool(false),
     };
@@ -871,7 +871,7 @@ unsafe fn x509_check_private_key_value(handle: &X509Handle, args: &[f64]) -> f64
         return js_bool(x509_public_key_matches(handle, key_value));
     }
 
-    let pem = match crypto_key_input_to_private_pem(key_value.to_bits()) {
+    let pem = match crypto_key_input_to_private_pem(key_value, KeyArg::PRIVATE) {
         Some(pem) => pem,
         None => return js_bool(false),
     };
@@ -906,12 +906,13 @@ unsafe fn x509_public_key_matches(handle: &X509Handle, private_key: f64) -> bool
     };
     let cert_pem = x509_public_key_pem(&spki_der);
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let private_key = scope.root_nanbox_f64(private_key);
     let cert_value = scope.root_nanbox_f64(nanbox_str(js_string_from_bytes(
         cert_pem.as_ptr(),
         cert_pem.len() as u32,
     )));
-    let from_key = crypto_key_input_to_public_pem(private_key.to_bits());
-    let from_cert = crypto_key_input_to_public_pem(cert_value.get_nanbox_f64().to_bits());
+    let from_key = crypto_key_input_to_public_pem(private_key.get_nanbox_f64(), KeyArg::PUBLIC);
+    let from_cert = crypto_key_input_to_public_pem(cert_value.get_nanbox_f64(), KeyArg::PUBLIC);
     matches!((from_key, from_cert), (Some(a), Some(b)) if a == b)
 }
 
@@ -1005,7 +1006,7 @@ pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
         Err(_) => throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long"),
     };
     crate::crypto::install_at_birth();
-    let handle: Handle = register_handle(X509Handle {
+    let handle: Handle = crate::common::register_reclaimable_handle(X509Handle {
         der,
         cert,
         issuer_certificate: None,
@@ -1217,14 +1218,6 @@ pub(super) fn bigint_to_padded_bytes(n: &RsaBigUint, len: usize) -> Vec<u8> {
 
 pub(super) fn nanbox_ptr<T>(ptr: *mut T) -> f64 {
     perry_runtime::value::js_nanbox_pointer(ptr as i64)
-}
-
-pub(super) fn arg_ptr(arg: f64) -> i64 {
-    // #11430: an SSO short string (`String(7)`, `` `${n}` ``) carries its
-    // characters inline in the NaN-box — masking it yields a garbage address
-    // that `bytes_from_ptr` then dereferences. `js_ffi_arg_ptr` copies it into
-    // a non-GC scratch header and masks every other value as before.
-    perry_runtime::value::js_ffi_arg_ptr(arg)
 }
 
 pub(super) unsafe fn string_value(bytes: &[u8]) -> f64 {

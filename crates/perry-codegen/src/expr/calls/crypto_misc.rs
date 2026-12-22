@@ -297,70 +297,27 @@ pub(crate) fn arm_crypto_prime(
         unreachable!()
     };
     let is_async = matches!(property, "generatePrime" | "checkPrime");
-    // The callback forms are `(value, callback)` or
-    // `(value, options, callback)`.  Treating the second argument as options
-    // unconditionally accidentally routed the common two-argument form to
-    // the synchronous implementation and returned the generated value.
-    //
-    // #11789 sweep: the value, the options and the callback are each held
-    // across the ones after them.
-    let has_options = args.len() >= 2 && (!is_async || args.len() >= 3);
-    let has_callback = is_async && args.len() >= 2;
-    let mut operands: Vec<&Expr> = vec![&args[0]];
-    if has_options {
-        operands.push(&args[1]);
-    }
-    if has_callback {
-        operands.push(&args[args.len().min(3) - 1]);
-    }
-    let (operand_values, operand_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
-    let mut operand_values = operand_values.into_iter();
-    let first_box = operand_values.next().expect("value operand");
-    let options_box = if has_options {
-        operand_values.next().expect("options operand")
-    } else {
-        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+    let (mut values, group) =
+        crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+    // The callback forms take `(value, callback)` or `(value, options,
+    // callback)`; the runtime tells them apart.
+    let arity = if is_async { 3 } else { 2 };
+    values.resize(
+        arity,
+        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    );
+    let fname = match property {
+        "generatePrime" => "js_crypto_generate_prime_async",
+        "generatePrimeSync" => "js_crypto_generate_prime_sync",
+        "checkPrime" => "js_crypto_check_prime_async",
+        _ => "js_crypto_check_prime_sync",
     };
-    let callback_box = if has_callback {
-        operand_values.next()
-    } else {
-        None
-    };
-    let blk = ctx.block();
-    let is_generate = property == "generatePrime" || property == "generatePrimeSync";
-    if let Some(callback_box) = callback_box {
-        let fname = if is_generate {
-            "js_crypto_generate_prime_async"
-        } else {
-            "js_crypto_check_prime_async"
-        };
-        let result = blk.call(
-            DOUBLE,
-            fname,
-            &[
-                (DOUBLE, &first_box),
-                (DOUBLE, &options_box),
-                (DOUBLE, &callback_box),
-            ],
-        );
-        operand_group.release(ctx);
-        return Ok(result);
-    }
-    let result = if is_generate {
-        blk.call(
-            DOUBLE,
-            "js_crypto_generate_prime_sync",
-            &[(DOUBLE, &first_box), (DOUBLE, &options_box)],
-        )
-    } else {
-        blk.call(
-            DOUBLE,
-            "js_crypto_check_prime_sync",
-            &[(DOUBLE, &first_box), (DOUBLE, &options_box)],
-        )
-    };
-    operand_group.release(ctx);
+    let operands: Vec<_> = values
+        .iter()
+        .map(|value| (DOUBLE, value.as_str()))
+        .collect();
+    let result = ctx.block().call(DOUBLE, fname, &operands);
+    group.release(ctx);
     Ok(result)
 }
 
@@ -463,14 +420,13 @@ pub(crate) fn arm_crypto_sign(
         None
     };
     let blk = ctx.block();
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
     if let Some(callback_box) = callback_box {
         let result = blk.call(
             DOUBLE,
             "js_crypto_sign_async",
             &[
                 (DOUBLE, &alg_box),
-                (I64, &data_handle),
+                (DOUBLE, &data_box),
                 (DOUBLE, &key_box),
                 (DOUBLE, &callback_box),
             ],
@@ -481,7 +437,7 @@ pub(crate) fn arm_crypto_sign(
     let buf_handle = blk.call(
         I64,
         "js_crypto_sign_rsa_sha256",
-        &[(DOUBLE, &alg_box), (I64, &data_handle), (DOUBLE, &key_box)],
+        &[(DOUBLE, &alg_box), (DOUBLE, &data_box), (DOUBLE, &key_box)],
     );
     let result = nanbox_pointer_inline(blk, &buf_handle);
     arg_group.release(ctx);
@@ -509,17 +465,15 @@ pub(crate) fn arm_crypto_verify(
         None
     };
     let blk = ctx.block();
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
-    let sig_handle = unbox_ffi_str_arg(blk, &sig_box);
     if let Some(callback_box) = callback_box {
         let result = blk.call(
             DOUBLE,
             "js_crypto_verify_async",
             &[
                 (DOUBLE, &alg_box),
-                (I64, &data_handle),
+                (DOUBLE, &data_box),
                 (DOUBLE, &key_box),
-                (I64, &sig_handle),
+                (DOUBLE, &sig_box),
                 (DOUBLE, &callback_box),
             ],
         );
@@ -531,9 +485,9 @@ pub(crate) fn arm_crypto_verify(
         "js_crypto_verify_rsa_sha256",
         &[
             (DOUBLE, &alg_box),
-            (I64, &data_handle),
+            (DOUBLE, &data_box),
             (DOUBLE, &key_box),
-            (I64, &sig_handle),
+            (DOUBLE, &sig_box),
         ],
     );
     arg_group.release(ctx);

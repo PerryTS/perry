@@ -93,7 +93,7 @@ fn is_usable(prime: &[u8]) -> bool {
 
 unsafe fn register(prime: Vec<u8>, generator: Vec<u8>, is_group: bool) -> f64 {
     crate::crypto::install_at_birth();
-    let handle: Handle = register_handle(DiffieHellmanHandle {
+    let handle: Handle = crate::common::register_reclaimable_handle(DiffieHellmanHandle {
         prime,
         generator,
         is_group,

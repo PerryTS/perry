@@ -1,9 +1,7 @@
 //! `crypto.diffieHellman(options[, callback])`.
 use super::*;
 use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
-use perry_runtime::validators::{
-    throw_invalid_arg_type, throw_invalid_arg_value, validate_function, validate_object,
-};
+use perry_runtime::validators::{throw_invalid_arg_value, validate_function, validate_object};
 
 /// The message and code of a derivation OpenSSL refuses.
 type Refused = (&'static str, &'static str);
@@ -31,10 +29,7 @@ impl KeyError {
                 "Invalid key object type secret, expected private or public.",
                 KIND,
             ),
-            Self::Unsupported => throw_error_with_code(
-                "error:1E08010C:DECODER routines::unsupported",
-                "ERR_OSSL_UNSUPPORTED",
-            ),
+            Self::Unsupported => throw_key_refusal(UNSUPPORTED_KEY),
             Self::Incompatible(private, public) => throw_error_with_code(
                 &format!("Incompatible key types for Diffie-Hellman: {private} and {public}"),
                 "ERR_CRYPTO_INCOMPATIBLE_KEY",
@@ -69,11 +64,14 @@ unsafe fn is_secret(value: f64) -> bool {
     value.is_pointer() && perry_runtime::buffer::is_secret_key(value.as_pointer::<u8>() as usize)
 }
 
+const PRIVATE_KEY: KeyArg = KeyArg::PRIVATE.named("options.privateKey");
+const PUBLIC_KEY: KeyArg = KeyArg::PUBLIC.named("options.publicKey");
+
 /// Rejects a value that no key can be read from.
-unsafe fn check_key_value(value: f64, name: &str, expected: &str) {
+unsafe fn check_key_value(value: f64, arg: KeyArg) {
     let js = JSValue::from_bits(value.to_bits());
     if !js.is_any_string() && !js.is_pointer() {
-        throw_invalid_arg_type(name, expected, value);
+        arg.refuse("", value);
     }
 }
 
@@ -89,7 +87,7 @@ unsafe fn key_pair(private: f64, public: f64) -> Result<KeyPair, KeyError> {
     ) {
         return Err(KeyError::PrivateKind("public"));
     }
-    let private = crypto_key_input_to_private_pem(private.to_bits());
+    let private = crypto_key_input_to_private_pem(private, PRIVATE_KEY);
     let private_type = private
         .as_deref()
         .and_then(|pem| classify_private_key_surrogate(pem));
@@ -100,7 +98,7 @@ unsafe fn key_pair(private: f64, public: f64) -> Result<KeyPair, KeyError> {
     if is_secret(public) {
         return Err(KeyError::SecretAsPublic);
     }
-    let public = crypto_key_input_to_public_pem(public.to_bits());
+    let public = crypto_key_input_to_public_pem(public, PUBLIC_KEY);
     let public_type = public.as_deref().and_then(classify_public_key_surrogate);
     let (Some(public), Some(public_type)) = (public, public_type) else {
         return Err(KeyError::Unsupported);
@@ -169,28 +167,15 @@ pub unsafe extern "C-unwind" fn js_crypto_diffie_hellman(options: f64, callback:
     let read = |name: &[u8]| object_field_value(options.get_nanbox_f64().to_bits(), name);
     let private = scope.root_nanbox_f64(f64::from_bits(read(b"privateKey").bits()));
     let public = scope.root_nanbox_f64(f64::from_bits(read(b"publicKey").bits()));
-    for (key, name) in [
-        (&private, "options.privateKey"),
-        (&public, "options.publicKey"),
-    ] {
+    for (key, name) in [(&private, PRIVATE_KEY.name), (&public, PUBLIC_KEY.name)] {
         let key = JSValue::from_bits(key.get_nanbox_f64().to_bits());
         if key.is_undefined() || key.is_null() {
             let received = if key.is_null() { "null" } else { "undefined" };
             throw_invalid_arg_value(name, "is invalid", received);
         }
     }
-    check_key_value(
-        private.get_nanbox_f64(),
-        "options.privateKey",
-        "of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, \
-         CryptoKey, or URL",
-    );
-    check_key_value(
-        public.get_nanbox_f64(),
-        "options.publicKey",
-        "of type string or an instance of ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, \
-         or CryptoKey",
-    );
+    check_key_value(private.get_nanbox_f64(), PRIVATE_KEY);
+    check_key_value(public.get_nanbox_f64(), PUBLIC_KEY);
     // The keys drop here: a throw runs no destructor.
     let secret = key_pair(private.get_nanbox_f64(), public.get_nanbox_f64())
         .map(|pair| pair.secret())

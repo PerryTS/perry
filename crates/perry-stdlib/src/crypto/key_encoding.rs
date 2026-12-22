@@ -27,7 +27,7 @@ fn throw_incompatible(encoding: &str, reason: &str) -> ! {
     )
 }
 
-unsafe fn throw_invalid(name: &str, value: f64) -> ! {
+pub(super) unsafe fn throw_invalid(name: &str, value: f64) -> ! {
     let received = super::mac::inspected(value);
     perry_runtime::validators::throw_invalid_arg_value(name, "is invalid", &received)
 }
@@ -189,18 +189,16 @@ pub(super) fn key_pem(
     })
 }
 
-/// A key given as `{ key, format: "der", type }`, as PEM text; `None` when the
-/// input is not DER bytes. `private` is whether a private key is asked for.
-pub(super) unsafe fn der_input_pem(input: u64, private: bool) -> Option<Zeroizing<String>> {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let input = scope.root_nanbox_f64(f64::from_bits(input));
-    let read = |field: &[u8]| object_field_value(input.get_nanbox_f64().to_bits(), field);
-    if string_from_jsvalue(read(b"format").bits()).as_deref() != Some("der") {
-        return None;
-    }
-    let der = super::mac::buffer_source_bytes(f64::from_bits(read(b"key").bits()));
-    let der = Zeroizing::new(der?);
-    let type_value = f64::from_bits(read(b"type").bits());
+/// The key in `der`, given as `format: "der"`, as PEM text or a surrogate.
+/// `private` is whether a private key is asked for. Bytes that are no such key
+/// throw.
+pub(super) unsafe fn der_input_pem(
+    der: Zeroizing<Vec<u8>>,
+    type_value: f64,
+    passphrase: Option<Zeroizing<Vec<u8>>>,
+    private: bool,
+    arg: KeyArg,
+) -> Option<Zeroizing<String>> {
     let labels: &[&str] = match string_from_jsvalue(type_value.to_bits()).as_deref() {
         Some("pkcs8") => &[PRIVATE_KEY_LABEL],
         Some("spki") if !private => &["PUBLIC KEY"],
@@ -208,14 +206,13 @@ pub(super) unsafe fn der_input_pem(input: u64, private: bool) -> Option<Zeroizin
         // OpenSSL reads either traditional form under either name.
         Some("pkcs1" | "sec1") => &["RSA PRIVATE KEY", "EC PRIVATE KEY", PRIVATE_KEY_LABEL],
         _ => {
-            drop(der);
-            throw_invalid("key.type", type_value)
+            drop((der, passphrase));
+            throw_invalid(&format!("{}.type", arg.name), type_value)
         }
     };
     let encrypted = labels[0] == PRIVATE_KEY_LABEL
         && rsa::pkcs8::EncryptedPrivateKeyInfoRef::try_from(der.as_slice()).is_ok();
     let pem = if encrypted {
-        let passphrase = bytes_from_value_bits(read(b"passphrase").bits()).map(Zeroizing::new);
         let Some(passphrase) = passphrase else {
             drop(der);
             perry_runtime::fs::validate::throw_type_error_with_code(
@@ -238,18 +235,11 @@ pub(super) unsafe fn der_input_pem(input: u64, private: bool) -> Option<Zeroizin
     };
     drop(der);
     if pem.is_none() {
-        let (message, code) = if encrypted {
-            (
-                "error:1C800064:Provider routines::bad decrypt",
-                "ERR_OSSL_BAD_DECRYPT",
-            )
+        throw_key_refusal(if encrypted {
+            BAD_DECRYPT
         } else {
-            (
-                "error:1E08010C:DECODER routines::unsupported",
-                "ERR_OSSL_UNSUPPORTED",
-            )
-        };
-        perry_runtime::fs::validate::throw_error_with_code(message, code);
+            UNSUPPORTED_KEY
+        });
     }
     pem.map(private_pem_or_surrogate)
 }

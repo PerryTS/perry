@@ -414,12 +414,7 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
         }
         ("buffer.Buffer", "alloc") => {
             let buf = if args_len >= 2 {
-                let enc = if args_len >= 3 {
-                    crate::buffer::js_encoding_tag_from_value(arg(2))
-                } else {
-                    0
-                };
-                crate::buffer::js_buffer_alloc_fill_value(i32_arg(0), arg(1), enc)
+                crate::buffer::js_buffer_alloc_fill_value(i32_arg(0), arg(1), arg(2))
             } else {
                 crate::buffer::js_buffer_alloc(i32_arg(0), 0)
             };
