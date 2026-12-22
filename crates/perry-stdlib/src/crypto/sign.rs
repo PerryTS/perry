@@ -702,48 +702,6 @@ unsafe fn generate_key_pair(
     Ok(pair.get_raw_mut_ptr())
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_diffie_hellman(
-    options_val: f64,
-) -> *mut perry_runtime::buffer::BufferHeader {
-    let options_bits = options_val.to_bits();
-    let private_bits = match object_field_bits(options_bits, b"privateKey") {
-        Some(bits) => bits,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let public_bits = match object_field_bits(options_bits, b"publicKey") {
-        Some(bits) => bits,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let private_value = match crypto_key_input_to_private_pem(private_bits) {
-        Some(value) => value,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let public_value = match crypto_key_input_to_public_pem(public_bits) {
-        Some(value) => value,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let private = match parse_x25519_private_surrogate(&private_value) {
-        Some(private) => private,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let public = match parse_x25519_public_surrogate(&public_value) {
-        Some(public) => public,
-        None => return alloc_buffer_from_slice(&[]),
-    };
-    let private = x25519_dalek::StaticSecret::from(private);
-    let public = x25519_dalek::PublicKey::from(public);
-    let secret = private.diffie_hellman(&public);
-    // OpenSSL refuses the all-zero secret a low-order peer point yields.
-    if !secret.was_contributory() {
-        perry_runtime::fs::validate::throw_error_with_code(
-            "error:1C8000A4:Provider routines::failed during derivation",
-            "ERR_OSSL_FAILED_DURING_DERIVATION",
-        );
-    }
-    alloc_buffer_from_slice(secret.as_bytes())
-}
-
 unsafe fn nanbox_buffer_from_slice(bytes: &[u8]) -> f64 {
     let buf = alloc_buffer_from_slice(bytes);
     if buf.is_null() {

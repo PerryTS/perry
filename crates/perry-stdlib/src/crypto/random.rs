@@ -425,7 +425,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "createDiffieHellmanGroup" | "getDiffieHellman" | "DiffieHellmanGroup" => {
             js_crypto_get_diffie_hellman(arg(0))
         }
-        "diffieHellman" => pointer_value(js_crypto_diffie_hellman(arg(0)) as *mut u8),
+        "diffieHellman" => js_crypto_diffie_hellman(arg(0), arg(1)),
         "encapsulate" if args_len >= 2 => js_crypto_encapsulate_async(arg(0), arg(1)),
         "encapsulate" => pointer_value(js_crypto_encapsulate(arg(0)) as *mut u8),
         "decapsulate" if args_len >= 3 => js_crypto_decapsulate_async(arg(0), arg(1), arg(2)),

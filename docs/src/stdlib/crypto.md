@@ -56,8 +56,22 @@ arguments and options, and throw Node's errors for invalid ones.
 
 **Compatibility limits:** `paramEncoding: "explicit"` is accepted, but the
 exported key still names its curve instead of carrying its parameters.
-`createDiffieHellman(size)` and `getDiffieHellman(name)` always use the same
-1024-bit prime.
+
+### Diffie-Hellman
+
+`getDiffieHellman(name)` serves the groups `modp1`, `modp2`, `modp5` and
+`modp14` to `modp18`, and throws `ERR_CRYPTO_UNKNOWN_DH_GROUP` for any other
+name. `createDiffieHellman(size)` generates a new safe prime of `size` bits,
+from 512 to 10000, on the calling thread. As in Node, that takes seconds from
+1536 bits up, so prefer a named group. A size that cannot be served throws;
+no smaller group replaces it.
+
+`verifyError` reports what OpenSSL finds wrong with the prime and the
+generator. `diffieHellman({ privateKey, publicKey }[, callback])` takes X25519
+keys and EC keys on the same curve.
+
+**Compatibility limits:** `diffieHellman` does not take X448 or `dh` keys. On
+WASI, primes come from a slower pure Rust search.
 
 ### Ed25519 and X25519 JWK keys
 

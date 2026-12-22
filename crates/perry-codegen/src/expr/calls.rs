@@ -279,8 +279,7 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             arm_crypto_generate_key_pair_sync_alg(ctx, callee.as_ref(), args)
         }
 
-        // `crypto.diffieHellman({ privateKey, publicKey })` — currently
-        // covers the high-value X25519 stateless DH path from Node/Bun.
+        // `crypto.diffieHellman({ privateKey, publicKey }[, callback])`.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),

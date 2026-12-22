@@ -1134,7 +1134,7 @@ js_crypto_create_sign	f64	i64
 js_crypto_create_verify	f64	i64
 js_crypto_decapsulate	ptr	f64,f64
 js_crypto_decapsulate_async	f64	f64,f64,f64
-js_crypto_diffie_hellman	ptr	f64
+js_crypto_diffie_hellman	f64	f64,f64
 js_crypto_ecdh_convert_key	f64	f64,f64,f64,f64,f64
 js_crypto_ed25519_verify	i32s	i64,i64,i64
 js_crypto_encapsulate	ptr	f64

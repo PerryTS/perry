@@ -202,19 +202,24 @@ pub(crate) fn arm_crypto_generate_key_pair_sync_alg(
     Ok(nanbox_pointer_inline(blk, &pair))
 }
 
-/// `crypto.diffieHellman({ privateKey, publicKey })` — stateless DH.
+/// `crypto.diffieHellman(options[, callback])` — stateless DH.
 pub(crate) fn arm_crypto_diffie_hellman_stateless(
     ctx: &mut FnCtx<'_>,
     _callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
-    let options = lower_expr(ctx, &args[0])?;
-    let blk = ctx.block();
-    let secret = blk.call(I64, "js_crypto_diffie_hellman", &[(DOUBLE, &options)]);
-    Ok(nanbox_pointer_inline(blk, &secret))
+    let (mut values, arg_group) =
+        crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+    values.resize_with(2, || {
+        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+    });
+    let result = ctx.block().call(
+        DOUBLE,
+        "js_crypto_diffie_hellman",
+        &[(DOUBLE, &values[0]), (DOUBLE, &values[1])],
+    );
+    arg_group.release(ctx);
+    Ok(result)
 }
 
 /// `crypto.encapsulate(publicKey[, callback])` — X25519 KEM.

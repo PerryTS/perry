@@ -460,19 +460,10 @@ unsafe fn prop_crypto(handle: i64, property_name: &str) -> Option<f64> {
         return Some(crate::crypto::dispatch_ecdh_property(handle, property_name));
     }
 
-    if matches!(
-        property_name,
-        "generateKeys"
-            | "computeSecret"
-            | "getPrime"
-            | "getGenerator"
-            | "getPublicKey"
-            | "getPrivateKey"
-            | "setPublicKey"
-            | "setPrivateKey"
-            | "verifyError"
-    ) && with_handle::<crate::crypto::DiffieHellmanHandle, bool, _>(handle, |_| true)
-        .unwrap_or(false)
+    if crate::crypto::diffie_hellman_method(handle, property_name) == Some(true)
+        || property_name == "verifyError"
+            && with_handle::<crate::crypto::DiffieHellmanHandle, bool, _>(handle, |_| true)
+                .unwrap_or(false)
     {
         return Some(crate::crypto::dispatch_diffie_hellman_property(
             handle,
