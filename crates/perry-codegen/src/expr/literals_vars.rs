@@ -807,6 +807,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
             ))
         }
         Expr::LocalSet(id, value) => {
+            if crate::opt_report::enabled()
+                && super::local_is_canonical_str(ctx, *id)
+                && !crate::type_analysis::string_value_is_runtime_guaranteed(ctx, value)
+            {
+                crate::opt_report::unprove_local(*id);
+            }
             super::invalidate_local_write_facts(ctx, *id);
             super::record_local_value_alias_for_write(ctx, *id, value.as_ref());
             // INT64D: an i64-slot local takes the integer, or one exact

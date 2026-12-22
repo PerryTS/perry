@@ -83,8 +83,17 @@ impl<'a> Gen<'a> {
             {
                 let else_exits = else_branch.as_deref().is_some_and(narrow::always_exits);
                 // Rule ALIAS-GUARD: what the test implies of `v` it implies
-                // of `x` for a `let v = x` right before it.
-                self.guard_aliases = narrow::guard_aliases(ss, i);
+                // of `x` for a `let v = x` right before it, `v` a binding
+                // only this body's text writes (`narrow_scope_covers`).
+                let scope = match &self.narrow_scope {
+                    Some((_, ls)) if self.narrow_scope_covers(cur.f) => Some(ls),
+                    _ => None,
+                };
+                let sabotage = self.alias_write_sabotage;
+                let aliases = narrow::guard_aliases(ss, i, &|v| {
+                    sabotage || scope.is_some_and(|ls| ls.contains(&v))
+                });
+                self.guard_aliases = aliases;
                 // Rule EXIT-ARM: the arm that does not leave has run by
                 // now; a local it may write holds the test's value or one
                 // of its writes (`exit_arm_begin`).

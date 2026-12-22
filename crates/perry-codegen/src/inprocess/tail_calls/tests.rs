@@ -155,10 +155,213 @@ entry:
         let context = inkwell::context::Context::create();
         let module = crate::inprocess::parse_ir_text(&context, ir, "tail_calls").unwrap();
         assert_eq!(
-            super::apply(&module).unwrap(),
+            super::apply(&module, true).unwrap(),
             0,
             "{}",
             module.print_to_string()
+        );
+    }
+}
+
+#[test]
+fn slots_lent_to_borrowing_helpers_keep_the_tail_call() {
+    let ir = r#"
+declare i64 @js_array_push_f64_spec_or_method(ptr, double, ptr)
+declare void @js_literal_shape_initialize(double, ptr, ptr, i32)
+@keys = global i64 0
+define preserve_nonecc double @f(ptr %arr, double %v) noinline "perry-js-frame" "perry-proper-tail-calls" gc "statepoint-example" {
+entry:
+  %own = alloca i32
+  %values = alloca [2 x double]
+  %pushed = call i64 @js_array_push_f64_spec_or_method(ptr %arr, double %v, ptr %own)
+  %first = getelementptr double, ptr %values, i64 0
+  store double %v, ptr %first
+  call void @js_literal_shape_initialize(double %v, ptr @keys, ptr %values, i32 2)
+  %r = call preserve_nonecc double @f(ptr %arr, double %v)
+  ret double %r
+}
+"#;
+    let context = inkwell::context::Context::create();
+    let module = crate::inprocess::parse_ir_text(&context, ir, "tail_calls").unwrap();
+    assert_eq!(
+        super::apply(&module, true).unwrap(),
+        1,
+        "{}",
+        module.print_to_string()
+    );
+    let marked = module.print_to_string().to_string();
+    assert!(
+        marked.contains("musttail call preserve_nonecc double @f("),
+        "{marked}"
+    );
+
+    // One slot lent to a borrowing helper does not excuse another one that
+    // escapes to any other callee.
+    let mixed = r#"
+declare i64 @js_array_push_f64_spec_or_method(ptr, double, ptr)
+declare void @take(ptr)
+define preserve_nonecc double @f(ptr %arr, double %v) noinline "perry-js-frame" "perry-proper-tail-calls" gc "statepoint-example" {
+entry:
+  %own = alloca i32
+  %kept = alloca double
+  %pushed = call i64 @js_array_push_f64_spec_or_method(ptr %arr, double %v, ptr %own)
+  call void @take(ptr %kept)
+  %r = call preserve_nonecc double @f(ptr %arr, double %v)
+  ret double %r
+}
+"#;
+    let module = crate::inprocess::parse_ir_text(&context, mixed, "tail_calls_mixed").unwrap();
+    assert_eq!(
+        super::apply(&module, true).unwrap(),
+        0,
+        "{}",
+        module.print_to_string()
+    );
+
+    // wasm32 reaches the helper through its ABI adapter; an adapter for any
+    // other callee still lets the slot escape.
+    for (adapted, marked) in [("js_array_push_f64_spec_or_method", 1), ("take", 0)] {
+        let ir = format!(
+            r#"
+declare i64 @{adapted}(ptr, double, ptr)
+define internal i64 @__perry_wabi.{adapted}.3(i64 %a, double %v, ptr %own) {{
+  %p = inttoptr i64 %a to ptr
+  %r = call i64 @{adapted}(ptr %p, double %v, ptr %own)
+  ret i64 %r
+}}
+define double @f(i64 %arr, double %v) noinline "perry-js-frame" "perry-proper-tail-calls" {{
+entry:
+  %own = alloca i32
+  %pushed = call i64 @__perry_wabi.{adapted}.3(i64 %arr, double %v, ptr %own)
+  %r = call double @f(i64 %arr, double %v)
+  ret double %r
+}}
+"#
+        );
+        let module = crate::inprocess::parse_ir_text(&context, &ir, "tail_calls_wabi").unwrap();
+        assert_eq!(
+            super::apply(&module, false).unwrap(),
+            marked,
+            "{}",
+            module.print_to_string()
+        );
+    }
+}
+
+// The wasm32 shapes: shadow frames instead of statepoints. `is_even` clears a
+// frame slot after its call; `is_odd` returns through a phi, which the
+// optimizer merges into a shared `ret`.
+#[cfg(feature = "target-wasi")]
+const SHADOW: &str = r#"
+declare ptr @__perry_shadow_frame_enter(i32)
+declare void @__perry_shadow_frame_pop(i64)
+declare void @js_shadow_slot_bind(i32, ptr)
+declare void @js_shadow_slot_set(i32, i64)
+declare void @may_collect()
+
+define double @is_even(i32 %n) noinline "perry-js-frame" "perry-proper-tail-calls" {
+entry:
+  %handle = alloca i64
+  %slot = alloca double
+  %frame = call ptr @__perry_shadow_frame_enter(i32 1)
+  store i64 7, ptr %handle
+  call void @js_shadow_slot_bind(i32 0, ptr %slot)
+  call void @may_collect()
+  %z = icmp eq i32 %n, 0
+  br i1 %z, label %done, label %next
+done:
+  %h0 = load i64, ptr %handle
+  call void @__perry_shadow_frame_pop(i64 %h0)
+  ret double 1.0
+next:
+  %m = sub i32 %n, 1
+  %r = call double @is_odd(i32 %m)
+  store double 0.0, ptr %slot
+  call void @js_shadow_slot_set(i32 0, i64 0)
+  %h1 = load i64, ptr %handle
+  call void @__perry_shadow_frame_pop(i64 %h1)
+  ret double %r
+}
+
+define double @is_odd(i32 %n) noinline "perry-js-frame" "perry-proper-tail-calls" {
+entry:
+  %handle = alloca i64
+  %frame = call ptr @__perry_shadow_frame_enter(i32 0)
+  store i64 7, ptr %handle
+  call void @may_collect()
+  %z = icmp eq i32 %n, 0
+  br i1 %z, label %merge, label %next
+next:
+  %m = sub i32 %n, 1
+  %d = sitofp i32 %m to double
+  %r = call double @is_even_num(double %d)
+  br label %merge
+merge:
+  %v = phi double [ 0.0, %entry ], [ %r, %next ]
+  %h = load i64, ptr %handle
+  call void @__perry_shadow_frame_pop(i64 %h)
+  ret double %v
+}
+
+define double @is_even_num(double %x) noinline "perry-js-frame" "perry-proper-tail-calls" {
+entry:
+  %z = fcmp oeq double %x, 0.0
+  br i1 %z, label %done, label %next
+done:
+  ret double 1.0
+next:
+  %y = fsub double %x, 1.0
+  %m = fptosi double %y to i32
+  %r = call double @is_odd(i32 %m)
+  ret double %r
+}
+"#;
+
+#[cfg(feature = "target-wasi")]
+#[test]
+fn wasm_shadow_frames_pop_before_a_return_call() {
+    crate::function::set_program_proper_tail_calls(true);
+    let context = inkwell::context::Context::create();
+    let module = crate::inprocess::parse_ir_text(&context, SHADOW, "tail_calls").unwrap();
+    // wasm32 roots through shadow frames, not statepoints.
+    let pieces = crate::inprocess::optimize_and_emit_module(
+        &module,
+        "wasm32-unknown-wasip1",
+        &["-O3".into(), "-S".into()],
+        false,
+    )
+    .unwrap();
+    let asm = String::from_utf8(crate::inprocess::single_piece(pieces)).unwrap();
+    for f in ["is_even", "is_odd", "is_even_num"] {
+        let start = asm
+            .lines()
+            .position(|l| l.starts_with(&format!("{f}:")))
+            .unwrap_or_else(|| panic!("no `{f}` in:\n{asm}"));
+        let body: Vec<&str> = asm
+            .lines()
+            .skip(start + 1)
+            .take_while(|l| !l.contains("end_function"))
+            .map(str::trim)
+            .filter(|l| !l.starts_with('.'))
+            .collect();
+        let sibling = body
+            .iter()
+            .position(|l| l.contains("is_even") || l.contains("is_odd"))
+            .unwrap_or_else(|| panic!("`{f}` calls no sibling:\n{asm}"));
+        assert!(
+            body[sibling].starts_with("return_call"),
+            "`{f}` must leave its frame for the sibling:\n{asm}"
+        );
+        // The shadow frame is gone before the jump that reuses the wasm frame.
+        let pops: Vec<_> = body
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains("__perry_shadow_frame_pop"))
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            f == "is_even_num" || pops.iter().any(|&i| i < sibling),
+            "`{f}` must pop its shadow frame before the jump:\n{asm}"
         );
     }
 }

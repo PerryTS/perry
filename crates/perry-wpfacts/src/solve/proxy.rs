@@ -282,44 +282,6 @@ impl Model {
         self.sink_node(t, reason);
     }
 
-    /// Rule PXPUSH: `Array.prototype.push` with `this` = Proxy `p`
-    /// (ECMA-262 23.1.3.23). O = ToObject( this ) is `p` (7.1.18), and the
-    /// method runs only internal methods of O, each its PX arm with
-    /// Receiver `p`: LengthOfArrayLike( O ) is p.[[Get]]( "length", p )
-    /// (10.5.8: the get trap and the forward) and ToLength of what it
-    /// returns (its ToPrimitive); each item is Set( O, ToString( len + i ),
-    /// item, true ), p.[[Set]] under a Number key (10.5.9); then Set( O,
-    /// "length", n, true ). What a trap throws, and the TypeError of a
-    /// false `set` result, completes the call (its region). The result is
-    /// the new length, a Number. `p` reaches no other code.
-    fn proxy_array_push(&mut self, p: u32, call: CallId) {
-        let (args, ret, region) = {
-            let c = &self.calls[call as usize];
-            (c.args.clone(), c.ret, c.region)
-        };
-        let recv = self.tok(TokKind::Proxy(p));
-        let length = Key::Named(self.atom("length"));
-        let len = self.proxy_get_r(p, length, NO_NODE, recv);
-        let r = self.reason("ToPrimitive of the array-like length (ToLength)");
-        self.cons(
-            len,
-            Cons::Implicit {
-                reason: r,
-                proto: Protocol::ToPrimitive,
-                region,
-            },
-        );
-        let site = self.anon_store_site();
-        let index = Key::Any(self.number_key_shape());
-        for a in args {
-            self.proxy_set(p, index, a, site, region, recv);
-        }
-        let n = self.node_l("proxy-push-length");
-        self.add_prim(n, prim::NUM);
-        self.proxy_set(p, length, n, site, region, recv);
-        self.add_prim(ret, prim::NUM);
-    }
-
     /// The key argument a trap receives: ToPropertyKey's result (a String
     /// or a Symbol). Named: that string (or the well-known symbol); else any
     /// string or symbol. A computed key's value is never passed itself: a
@@ -334,7 +296,8 @@ impl Model {
     /// read, not a read of every member of the target's chain. A computed
     /// key node gives its key per value (monotone): a String or a Symbol
     /// is itself (with its entries, its identity), a Number its text, any
-    /// other value (`guard::KEY_COERCED`) some String or Symbol. Negative
+    /// other primitive (`guard::KEY_COERCED`) its ToString, some String,
+    /// and an object (`guard::KEY_OBJECT`) some String or Symbol. Negative
     /// control `PERRY_FACTS_SABOTAGE=px_key_num`: any String or Symbol.
     fn proxy_key_arg(&mut self, key: Key, idx: NodeId) -> NodeId {
         let k = self.node_l("proxy-key");
@@ -361,13 +324,26 @@ impl Model {
                     dst: k,
                 },
             );
-            let other = self.node_l("proxy-key-coerced");
-            self.add_prim(other, prim::STR | prim::SYMBOL);
+            // `undefined`, `null`, a Boolean, a BigInt: the key is the
+            // value's ToString (7.1.19 step 3), a String.
+            let coerced = self.node_l("proxy-key-coerced");
+            self.add_prim(coerced, prim::STR);
             self.cons(
                 idx,
                 Cons::Guard {
                     test: crate::model::guard::KEY_COERCED,
-                    from: other,
+                    from: coerced,
+                    dst: k,
+                },
+            );
+            // An object: what its ToPrimitive returns (7.1.19 step 1).
+            let object = self.node_l("proxy-key-object");
+            self.add_prim(object, prim::STR | prim::SYMBOL);
+            self.cons(
+                idx,
+                Cons::Guard {
+                    test: crate::model::guard::KEY_OBJECT,
+                    from: object,
                     dst: k,
                 },
             );

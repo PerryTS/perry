@@ -395,6 +395,23 @@ pub struct Gen<'a> {
     /// Negative control (`PERRY_FACTS_SABOTAGE=cellguard`): a cell
     /// narrowing never ends (it narrows past calls).
     pub cell_guard_sabotage: bool,
+    /// Negative control of rule AND-JOIN (`gen/narrow.rs`,
+    /// `PERRY_FACTS_SABOTAGE=andjoin`): the right operand's side alone.
+    pub and_join_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=g1true`): a failed
+    /// `x.f === true` is taken for a falsy `x.f`.
+    pub g1_sabotage: bool,
+    /// Negative control of rule R-ELEM-GUARD (`gen/narrow.rs`,
+    /// `PERRY_FACTS_SABOTAGE=elemguard`): every element
+    /// read of a rest array is taken for one no use of the array precedes.
+    pub elem_guard_sabotage: bool,
+    /// Rule R-ELEM-GUARD: the reads `p[c]` of the bodies being walked that
+    /// run before any use of the rest array `p` (`clean_stmts`), by address.
+    pub(crate) elem_clean: crate::pts::FxHashSet<usize>,
+    /// Rule R-ELEM-GUARD: the narrowing id of element `(module, p, c)`.
+    pub(crate) elem_ids: crate::pts::FxHashMap<(u32, u32, u32), u32>,
+    /// Rule R-ELEM-GUARD: the node of the last such read walked.
+    pub(crate) elem_nodes: crate::pts::FxHashMap<(u32, u32, u32), NodeId>,
     /// The parameters of the body being walked that a sloppy mapped
     /// `arguments` aliases (ECMA-262 10.4.4.7): a write of `arguments[i]`
     /// writes one at no write of it in the text (rule FOR-ASSIGN).
@@ -662,6 +679,10 @@ pub struct Gen<'a> {
     /// predicate call narrows a local its own argument list wrote (rule
     /// ARG-WRITE, `narrow::holds_past_args`).
     pub arg_write_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=aliaswrite`): rule
+    /// ALIAS-GUARD carries a fact over from a copy other code can write
+    /// (`narrow::guard_aliases`).
+    pub alias_write_sabotage: bool,
     /// The loops and `switch`es (`jumps`) and `try` statements (`tries`)
     /// the walk is inside: where an unlabeled `break`/`continue` lands, and
     /// whether a `throw` or a `finally` stays inside a narrowing's code.
@@ -1119,6 +1140,12 @@ impl<'a> Gen<'a> {
             sum_guard_on: false,
             module_lets: Default::default(),
             cell_guard_sabotage: false,
+            and_join_sabotage: false,
+            g1_sabotage: false,
+            elem_guard_sabotage: false,
+            elem_clean: Default::default(),
+            elem_ids: Default::default(),
+            elem_nodes: Default::default(),
             mapped_params: None,
             webs: webs::WebsCount::from_env(),
             narrow_consts: Default::default(),
@@ -1209,6 +1236,7 @@ impl<'a> Gen<'a> {
             narrow_else_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
+            alias_write_sabotage: false,
             jumps: 0,
             total_switch: None,
             tries: 0,

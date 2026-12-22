@@ -36,9 +36,9 @@ now. The table lists what else each kernel's compilers can see.
 | K2 | region filled with `i * 0x85EBCA6B ^ seed` | was the fixed pattern `i & 4095`; now seeded on both sides. C addresses the word by byte offset, as Perry does (see below) |
 | K3 | FNV state starts at `offset_basis ^ seed` | was a constant start on both sides; now seeded |
 | K4 | 1,024 words `i * 2654435761 ^ seed` | seq_cst load on both sides (`atomic_load_explicit`, `Atomics.load`) |
-| K5 | 1 MB row buffer and LCG row choice from the seed | C reads with `memcpy`, TS with little-endian `DataView` reads; both are plain loads on arm64 |
+| K5 | 1 MB row buffer and LCG row choice from the seed | C reads with `memcpy`, TS with little-endian `DataView` reads; both are plain loads on arm64. C never tests its bounds; Perry tests the window of all rows once per call |
 | K6 | 16 KB page from the seed; table built at run time on both sides | C uses the CRC32C instruction (`-DFORCE_SOFT_CRC` selects the table). Perry has no CRC intrinsic, so part of this gap is the instruction, not the compiler |
-| K7 | column values from the seed | C vectorizes the inner loop; nothing in the source prevents Perry from doing the same |
+| K7 | column values from the seed | both sides sum a batch in 64 bits: a TypeScript sum of uint32 values is exact, so C uses `uint64_t`. Both vectorize the inner loop |
 | K8 | thread id and index; C only | no TypeScript version (see below) |
 | K9 | keys from an LCG started at the seed | page pool and tree state are heap data on both sides. In C, page stores may alias the `tree_root` and `tree_next_page` globals; in TS they live in a separate `Uint32Array`. Neither compiler is told they are distinct |
 
@@ -136,21 +136,34 @@ K2 and K3 above were recorded with the earlier C loop of K2 and lower counts. On
 1.25 against 1.25 ns (1.00x both).
 
 K7 and K9 above were recorded before column loops ran in call-free regions. On Apple M1, with both
-sides built by LLVM 23.1.8 and K7 at 400,000 batches:
+sides built by LLVM 23.1.8 and K7 at 400,000 batches (K7's C sum was still 32-bit in its first row):
 
 | Kernel | C instr/op | C ns/op | Perry instr/op | Perry ns/op | instr ratio | time ratio |
 |---|---|---|---|---|---|---|
-| K7, main before | 1,040.9 | 60.02 | 8,232.8 | 1,534.60 | 7.91x | 25.57x |
-| K7 | 1,040.9 | 60.73 | 1,304.5 | 80.74 | 1.25x | 1.33x |
+| K7, main before, 32-bit C sum | 1,040.9 | 60.02 | 8,232.8 | 1,534.60 | 7.91x | 25.57x |
+| K7 | 1,305.1 | 80.74 | 1,305.1 | 80.84 | 1.00x | 1.00x |
 | K9, main before | 1,569.7 | 253.53 | 47,360.3 | 3,029.57 | 30.17x | 11.95x |
 | K9 | 1,569.8 | 253.86 | 2,180.4 | 329.10 | 1.39x | 1.30x |
 
-Neither is inside the gate yet. In K7 the two sides do not compute the same thing: C adds a row in
-a `uint32_t`, which wraps, and the TypeScript sum is exact, so Perry adds it in 64-bit lanes. With
-`uint64_t acc` the C loop takes 1,304.4 instructions and 80.69 ns against 1,284.5 and 80.80 for
-Perry in the same run (0.98x and 1.00x). `kernels.c` keeps `uint32_t`. In K9 what remains is on the chain of loads from
-one page to the next: page offsets such as `p * PAGE_WORDS` are Numbers and are converted to an
-integer at each access.
+K7 is inside the gate and K9 is not. K7's C kernel used to add a row in a `uint32_t`, which
+wraps, while the TypeScript sum is exact, so Perry added it in 64-bit lanes and did more work
+than C: with `uint32_t acc` C takes 1,040.5 instructions and 60.70 ns in the same session (1.23x
+and 1.33x). Both sums are 64-bit now. The values are below 4,096, so a batch never wrapped and
+the checksums are the same. In K9 what remains is on the chain of loads from one page to the
+next: page offsets such as `p * PAGE_WORDS` are Numbers and are converted to an integer at each
+access.
+
+K5 above was recorded before a DataView could be a receiver of a call-free region. On a loaded Apple
+M1, with both sides built by LLVM 23.1.4 and both builds interleaved in one run at 100,000,000 rows:
+
+| Kernel | C instr/op | C ns/op | Perry instr/op | Perry ns/op | instr ratio | time ratio |
+|---|---|---|---|---|---|---|
+| K5, main before | 7.5 | 1.12 | 32.0 | 1.42 | 4.25x | 1.27x |
+| K5 | 7.5 | 1.11 | 7.5 | 1.11 | 1.00x | 0.99x |
+
+Of the 32 instructions, 13 tested or carried the state of the hoisted receiver proof, 5 compared
+the two offsets with the view's length, 2 polled for a collection and 3 stepped two counters. The
+region tests all of that once at its entry, and its loop is the one clang emits.
 
 No kernel is faster than C. Iteration counts are in `results.json`. K8's time is CPU
 time summed over its 8 threads (its best wall time is 19.5 ns/op).

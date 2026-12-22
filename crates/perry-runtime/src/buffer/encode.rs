@@ -278,6 +278,7 @@ pub extern "C" fn js_value_to_string_with_encoding_or_radix(
     if ptr_addr != 0 && encodes_on_to_string(ptr_addr) {
         return js_buffer_to_string(ptr_addr as *const BufferHeader, enc_tag);
     }
+    crate::value::reject_nullish_receiver(value, "toString");
     // Non-buffer: a Number or BigInt receiver treats the string arg as a radix.
     let jsval = crate::value::JSValue::from_bits(bits);
     if jsval.is_number() || jsval.is_bigint() {
@@ -369,5 +370,20 @@ pub fn buffer_to_array(buf_ptr: *const BufferHeader) -> *mut ArrayHeader {
         }
         (*array).length = len as u32;
         array
+    }
+}
+
+#[cfg(test)]
+mod nullish_receiver_tests {
+    use super::js_value_to_string_with_encoding_or_radix;
+
+    #[test]
+    fn a_nullish_receiver_throws() {
+        for tag in [crate::value::TAG_UNDEFINED, crate::value::TAG_NULL] {
+            let thrown = crate::exception::catch_js_throw(|| {
+                js_value_to_string_with_encoding_or_radix(f64::from_bits(tag), 0, 16.0)
+            });
+            assert!(thrown.is_err(), "receiver {tag:#x} gave a string");
+        }
     }
 }

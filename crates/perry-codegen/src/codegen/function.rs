@@ -1053,15 +1053,6 @@ pub(super) fn compile_function(
     } else {
         Vec::new()
     };
-    // A parameter cell allocation can collect. Root the receiver before the
-    // first such allocation so a moving collection rewrites its entry slot.
-    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
-        lf,
-        &f.params,
-        &boxed_vars,
-        &cross_module.scope_map,
-        &locals,
-    );
 
     // Param types feed local_types so type-aware dispatch (e.g. string
     // concat detection on a `: string` parameter) works inside the body.
@@ -1395,6 +1386,15 @@ pub(super) fn compile_function(
             }
         }
     }
+    // A parameter cell allocation can collect, and after a tail call nothing
+    // but these bound slots roots the arguments (`inprocess::tail_calls`).
+    let entry_param_cells = super::arguments::box_rooted_parameter_slots(
+        lf,
+        &f.params,
+        &boxed_vars,
+        &cross_module.scope_map,
+        &locals,
+    );
     let shadow_slot_clears_after_stmt = crate::collectors::collect_shadow_slot_clear_points(
         &f.body,
         &shadow_slot_map,
@@ -1492,6 +1492,7 @@ pub(super) fn compile_function(
         typed_locals,
         code_unit_locals,
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
@@ -1704,6 +1705,7 @@ pub(super) fn compile_function(
         branch_test: None,
         nopoll_stride: None,
         nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
@@ -1841,6 +1843,7 @@ pub(super) fn compile_function(
         number_shadow_plan: crate::expr::number_shadow::plan(&f.body),
         number_shadows: std::collections::HashMap::new(),
         int_twins: crate::expr::int_twin::Twins::of(&f.body),
+        var_heads: Default::default(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),

@@ -6,7 +6,7 @@
 //! it must fail.
 use crate::{compile_module, CompileOptions};
 
-fn ir(source: &str) -> String {
+pub(super) fn ir(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "column.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "column", "column.ts").unwrap();
     // A target that emits stack checks (a Windows host emits none).
@@ -19,7 +19,7 @@ fn ir(source: &str) -> String {
 
 /// The body of the typed entry (`$sig`, else `$spec`, else `$generic`) of
 /// the source function `name`.
-fn func<'a>(ir: &'a str, name: &str) -> &'a str {
+pub(super) fn func<'a>(ir: &'a str, name: &str) -> &'a str {
     let at = ["$sig", "$spec", "$generic", "("]
         .iter()
         .map(|s| format!("@perry_fn_column__{name}{s}"))
@@ -37,7 +37,7 @@ fn func<'a>(ir: &'a str, name: &str) -> &'a str {
 }
 
 /// Labels defined in `f` that are `prefix.` followed by a number.
-fn labels(f: &str, prefix: &str) -> usize {
+pub(super) fn labels(f: &str, prefix: &str) -> usize {
     f.lines()
         .filter(|l| {
             l.strip_prefix(prefix)
@@ -49,7 +49,7 @@ fn labels(f: &str, prefix: &str) -> usize {
 }
 
 /// The lines of every block whose label is `prefix.<number>`.
-fn blocks(f: &str, prefix: &str) -> String {
+pub(super) fn blocks(f: &str, prefix: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
     for l in f.lines() {
@@ -68,10 +68,15 @@ fn blocks(f: &str, prefix: &str) -> String {
 }
 
 fn rerun_with(test: &str, var: &str, value: &str) {
+    rerun_in("column_tests", test, var, value);
+}
+
+/// `test` of the region's test module `module` must fail under `var=value`.
+pub(super) fn rerun_in(module: &str, test: &str, var: &str, value: &str) {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            &format!("stmt::indexed_owner_loop::column_tests::{test}"),
+            &format!("stmt::indexed_owner_loop::{module}::{test}"),
             "--nocapture",
         ])
         .env(var, value)
@@ -365,4 +370,126 @@ export function last(a: Uint32Array, n: number): any {
         3,
         "s, v and i are stored:\n{exit}"
     );
+}
+
+const VAR_NEST: &str = r#"
+export function nest(a: Uint32Array, n: number): any {
+  let s = 0;
+  for (var i = 0; i < n; i++) {
+    const base = (i & 7) << 3;
+    for (var j = 0; j < 8; j++) { var v = a[base + j]; s += v; }
+  }
+  return s + ":" + i + ":" + j + ":" + v;
+}
+"#;
+
+/// A nested loop whose counter and row are `var`s read after the nest runs in
+/// the region of the outer loop, whose exit stores them.
+#[test]
+fn a_nested_var_loop_runs_in_the_outer_region() {
+    let ir = ir(VAR_NEST);
+    let f = func(&ir, "nest");
+    assert!(
+        labels(f, "indexed.owner.nested") >= 1,
+        "a nested copy:\n{f}"
+    );
+    // The first exit is the outer region's; the ordinary loop behind it has a
+    // region of its own over the inner loop.
+    let exit = blocks(f, "indexed.owner.exit");
+    let exit = exit.split("\n\n").next().unwrap();
+    assert_eq!(
+        exit.matches("fcmp uno double").count(),
+        4,
+        "s, v, i and j are stored:\n{exit}"
+    );
+}
+
+/// The filter written with `var` or `let` for every binding is the filter
+/// written with `const`: a binding nothing else writes has one value.
+#[test]
+fn a_filter_of_vars_sums_in_integers() {
+    for keyword in ["var ", "let "] {
+        let mut source = FILTER.replace("return s;", "return s + base + acc + v + j;");
+        for (from, name) in [
+            ("const ", "base"),
+            ("const ", "v"),
+            ("let ", "acc"),
+            ("let ", "j"),
+        ] {
+            source = source.replace(&format!("{from}{name} ="), &format!("{keyword}{name} ="));
+        }
+        if keyword == "let " {
+            source = source.replace(" + base + acc + v + j", "");
+        }
+        let ir = ir(&source);
+        let f = func(&ir, "filter");
+        let body = blocks(f, "indexed.owner.if");
+        let body = body.split("\n\n").next().unwrap();
+        assert!(
+            body.contains("= add i64 ") && !body.contains("fadd double"),
+            "{keyword}: the row is added to an i64:\n{f}"
+        );
+    }
+}
+
+/// Under a bound the region cannot nest, the inner `var` loop has a region of
+/// its own, which starts at the value the head left in the counter.
+#[test]
+fn a_var_loop_of_a_function_runs_in_a_region() {
+    let source = VAR_NEST.replace("j < 8", "j < n");
+    let ir = ir(&source);
+    let f = func(&ir, "nest");
+    assert_eq!(labels(f, "indexed.owner.nested"), 0, "{f}");
+    assert!(labels(f, "indexed.owner.fast") >= 1, "a region:\n{f}");
+}
+
+#[test]
+fn the_var_switch_restores_the_ordinary_loops() {
+    for test in [
+        "a_nested_var_loop_runs_in_the_outer_region",
+        "a_var_loop_of_a_function_runs_in_a_region",
+        "a_filter_of_vars_sums_in_integers",
+    ] {
+        rerun_with(test, "PERRY_REGION_VAR", "0");
+    }
+}
+
+/// A `var` read where the region has no value for it keeps the outer loop
+/// ordinary.
+#[test]
+fn a_nested_var_the_body_reads_elsewhere_stays_ordinary() {
+    for (what, from, to) in [
+        ("after its loop", "s += v; }\n", "s += v; }\n    s += j;\n"),
+        (
+            "before its loop",
+            "    for (var j",
+            "    s += j;\n    for (var j",
+        ),
+        (
+            "as another loop's row",
+            "s += v; }\n",
+            "s += v; }\n    for (var k = 0; k < 4; k++) { var j = a[k]; s += j; }\n",
+        ),
+        (
+            "under another bound",
+            "s += v; }\n",
+            "s += v; }\n    for (var j = 0; j < 4; j++) s += a[j];\n",
+        ),
+        (
+            "in a closure",
+            "  return s",
+            "  const g = () => j; if (n > 5) return g;\n  return s",
+        ),
+        (
+            "as the outer counter",
+            "var j = 0; j < 8; j++",
+            "var i = 0; i < 8; i++",
+        ),
+    ] {
+        let source = VAR_NEST.replacen(from, to, 1);
+        assert_ne!(source, VAR_NEST);
+        let ir = ir(&source);
+        let f = func(&ir, "nest");
+        assert_eq!(labels(f, "indexed.owner.nested"), 0, "{what}:\n{f}");
+    }
 }

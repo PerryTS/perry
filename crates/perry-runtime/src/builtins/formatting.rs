@@ -306,6 +306,7 @@ fn format_function_for_console(
             registered_name_string(&*(*closure_ptr).info).filter(|n| !n.is_empty())
         }
     };
+    let kind = function_kind_name(closure_ptr);
     let label = match registry_name
         .or_else(|| {
             props
@@ -331,8 +332,8 @@ fn format_function_for_console(
             }
             .flatten()
         }) {
-        Some(name) => format!("[Function: {name}]"),
-        None => "[Function (anonymous)]".to_string(),
+        Some(name) => format!("[{kind}: {name}]"),
+        None => format!("[{kind} (anonymous)]"),
     };
     if inspect_show_hidden() {
         return format_function_show_hidden(closure_ptr, label, depth);
@@ -357,7 +358,107 @@ fn format_function_for_console(
         // user's `toString` while inspecting).
         parts.push(format!("{}: {}", k, format_jsvalue(v, 1)));
     }
-    format!("{} {{ {} }}", label, parts.join(", "))
+    function_props_body(label, parts, depth)
+}
+
+/// A generator function's `prototype` while it still inherits from the
+/// intrinsic `%GeneratorPrototype%` (or the async one): Node names it
+/// `Object [Generator]` and lists the inherited `Symbol.toStringTag` after
+/// its own keys. `None` for any other value.
+fn generator_prototype_object(value: f64, tag: &str, depth: usize) -> Option<String> {
+    if !JSValue::from_bits(value.to_bits()).is_pointer() {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(value);
+    let proto = crate::object::js_object_get_prototype_of(value).to_bits();
+    let intrinsic = if tag == "AsyncGenerator" {
+        crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.load(std::sync::atomic::Ordering::Acquire)
+    } else {
+        crate::object::GENERATOR_PROTOTYPE_PTR.load(std::sync::atomic::Ordering::Acquire)
+    } as u64;
+    if intrinsic == 0 || proto & crate::value::POINTER_MASK != intrinsic {
+        return None;
+    }
+    let names = scope.root_nanbox_f64(crate::object::js_object_get_own_property_names(
+        object.get_nanbox_f64(),
+    ));
+    let names_ptr = || {
+        crate::value::js_nanbox_get_pointer(names.get_nanbox_f64())
+            as *const crate::array::ArrayHeader
+    };
+    let count = if names_ptr().is_null() {
+        0
+    } else {
+        crate::array::js_array_length(names_ptr())
+    };
+    let mut parts = Vec::with_capacity(count as usize + 1);
+    for i in 0..count {
+        let Some(name) = jsvalue_string_content(crate::array::js_array_get_f64(names_ptr(), i))
+        else {
+            continue;
+        };
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let field = crate::object::js_object_get_field_by_name_f64(
+            crate::value::js_nanbox_get_pointer(object.get_nanbox_f64())
+                as *const crate::object::ObjectHeader,
+            key,
+        );
+        let enumerable = crate::object::js_object_property_is_enumerable(
+            object.get_nanbox_f64(),
+            crate::array::js_array_get_f64(names_ptr(), i),
+        )
+        .to_bits()
+            == crate::value::TAG_TRUE;
+        let key = format_inspect_property_key(&name);
+        let rendered = format_jsvalue_for_json(field, depth + 1);
+        parts.push(if enumerable {
+            format!("{key}: {rendered}")
+        } else {
+            format!("[{key}]: {rendered}")
+        });
+    }
+    parts.push(format!("[Symbol(Symbol.toStringTag)]: '{tag}'"));
+    Some(props_body(format!("Object [{tag}]"), parts, depth, 2))
+}
+
+/// Node's `getFunctionBase` type word: `Function`, or its generator/async kind.
+fn function_kind_name(closure_ptr: *const crate::closure::ClosureHeader) -> &'static str {
+    use perry_abi::FunctionProtoKind;
+    match crate::closure::closure_info(closure_ptr)
+        .map(|info| FunctionProtoKind::of_flags(info.flags))
+    {
+        Some(FunctionProtoKind::AsyncFunction) => "AsyncFunction",
+        Some(FunctionProtoKind::Generator) => "GeneratorFunction",
+        Some(FunctionProtoKind::AsyncGenerator) => "AsyncGeneratorFunction",
+        _ => "Function",
+    }
+}
+
+/// Node's `reduceToSingleString` for a function base and its property
+/// entries, at breakLength 80.
+fn function_props_body(base: String, parts: Vec<String>, depth: usize) -> String {
+    props_body(base, parts, depth, 1)
+}
+
+/// `brace_len` is Node's `braces[0].length` beyond `base`: 1 for a function's
+/// separate `{`, 2 for an object whose prefix shares the brace (`Object [X] {`).
+fn props_body(base: String, parts: Vec<String>, depth: usize, brace_len: usize) -> String {
+    if parts.is_empty() {
+        return base;
+    }
+    let start =
+        parts.len() + array_layout::indentation_for_depth(depth) + brace_len + base.len() + 10;
+    let total = parts.len() + start + parts.iter().map(String::len).sum::<usize>();
+    if total <= 80 && !parts.iter().any(|p| p.contains('\n')) {
+        return format!("{} {{ {} }}", base, parts.join(", "));
+    }
+    let body = parts
+        .iter()
+        .map(|p| format!("  {}", p.replace('\n', "\n  ")))
+        .collect::<Vec<_>>()
+        .join(",\n");
+    format!("{base} {{\n{body}\n}}")
 }
 
 /// `showHidden` lists every own property in key order, the non-enumerable
@@ -368,14 +469,14 @@ fn format_function_show_hidden(
     base: String,
     depth: usize,
 ) -> String {
-    // Past the depth limit Node names only the constructor: its own keys are
-    // what would be expanded.
-    if depth > inspect_depth_limit() {
-        return "[Function]".to_string();
-    }
+    // A back-reference wins over the depth limit, past which Node names only
+    // the constructor: its own keys are what would be expanded.
     let addr = closure_ptr as usize;
     if let Err(id) = inspect_enter_circular(addr) {
         return format!("[Circular *{id}]");
+    }
+    if depth > inspect_depth_limit() {
+        return inspect_finish_circular(addr, "[Function]".to_string());
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let function = scope.root_nanbox_f64(f64::from_bits(crate::value::POINTER_TAG | addr as u64));
@@ -391,7 +492,13 @@ fn format_function_show_hidden(
     } else {
         crate::array::js_array_length(names_ptr())
     };
-    let mut parts: Vec<String> = Vec::with_capacity(count as usize);
+    let kind = function_kind_name(closure_ptr);
+    let generator_tag = match kind {
+        "GeneratorFunction" => Some("Generator"),
+        "AsyncGeneratorFunction" => Some("AsyncGenerator"),
+        _ => None,
+    };
+    let mut parts: Vec<String> = Vec::with_capacity(count as usize + 1);
     for i in 0..count {
         let key_value = crate::array::js_array_get_f64(names_ptr(), i);
         let Some(name) = jsvalue_string_content(key_value) else {
@@ -417,9 +524,15 @@ fn format_function_show_hidden(
             crate::object::js_object_property_is_enumerable(function.get_nanbox_f64(), key_value)
                 .to_bits()
                 == crate::value::TAG_TRUE;
-        let rendered = match accessor {
-            Some(accessor) => format_accessor_property(accessor, depth),
-            None => format_jsvalue_for_json(value, depth + 1),
+        let rendered = match (accessor, generator_tag) {
+            (Some(accessor), _) => {
+                format_accessor_property(accessor, function.get_nanbox_f64(), depth)
+            }
+            (None, Some(tag)) if name == "prototype" => {
+                generator_prototype_object(value, tag, depth + 1)
+                    .unwrap_or_else(|| format_jsvalue_for_json(value, depth + 1))
+            }
+            (None, _) => format_jsvalue_for_json(value, depth + 1),
         };
         let key = format_inspect_property_key(&name);
         parts.push(if enumerable {
@@ -428,24 +541,11 @@ fn format_function_show_hidden(
             format!("[{key}]: {rendered}")
         });
     }
-    let body = if parts.is_empty() {
-        base
-    } else {
-        // Node's `reduceToSingleString` at breakLength 80, top indentation.
-        let start = parts.len() + 1 + base.len() + 10;
-        let total = parts.len() + start + parts.iter().map(String::len).sum::<usize>();
-        if total <= 80 && !parts.iter().any(|p| p.contains('\n')) {
-            format!("{} {{ {} }}", base, parts.join(", "))
-        } else {
-            let body = parts
-                .iter()
-                .map(|p| format!("  {}", p.replace('\n', "\n  ")))
-                .collect::<Vec<_>>()
-                .join(",\n");
-            format!("{base} {{\n{body}\n}}")
-        }
-    };
-    inspect_finish_circular(addr, body)
+    if kind != "Function" {
+        // Inherited from the kind's intrinsic prototype (`addPrototypeProperties`).
+        parts.push(format!("[Symbol(Symbol.toStringTag)]: '{kind}'"));
+    }
+    inspect_finish_circular(addr, function_props_body(base, parts, depth))
 }
 
 /// Node's own `[util.inspect.custom]` on AbortController and AbortSignal: the
@@ -877,7 +977,10 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                     }
                     let maybe_arr = ptr;
                     let length = (*maybe_arr).length as usize;
-                    if length == 0 {
+                    if length == 0 && {
+                        let (named, symbols) = array_extra_keys(maybe_arr);
+                        named.is_empty() && symbols.is_empty()
+                    } {
                         // #9463: under `showHidden` even an empty array carries
                         // its own non-enumerable `length` — node's `%o` on `[]`
                         // is `[ [length]: 0 ]`, not `[]`.
@@ -915,6 +1018,7 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                         // surface.
                         parts.push(value_repr::hidden_length_entry(length));
                     }
+                    parts.extend(array_extra_entries(maybe_arr, depth));
                     let body_str = value_repr::array_body(parts, depth, inspect_compact_enabled());
                     inspect_finish_circular(ptr as usize, body_str)
                 } else if crate::gc_type_is_object!(gc_type) {
@@ -1564,7 +1668,7 @@ unsafe fn format_object_as_json(
         let value_str = if let Some(acc) =
             crate::object::get_accessor_descriptor(obj_addr, &key_str)
         {
-            format_accessor_property(acc, depth)
+            format_accessor_property(acc, crate::value::js_nanbox_pointer(obj_addr as i64), depth)
         } else {
             let value =
                 f64::from_bits(crate::object::js_object_get_key_field(obj_ptr, i as u32).bits());
@@ -1585,6 +1689,12 @@ unsafe fn format_object_as_json(
         crate::cold_sort::sort_by(&mut string_parts, |(left, _), (right, _)| left.cmp(right));
     }
 
+    let proto_parts = if show_hidden && has_class_name {
+        let own: Vec<&str> = string_parts.iter().map(|(key, _)| key.as_str()).collect();
+        class_prototype_accessor_parts(obj_ptr, &own, depth)
+    } else {
+        Vec::new()
+    };
     let mut parts: Vec<String> = string_parts
         .into_iter()
         .map(|(_, rendered)| rendered)
@@ -1600,20 +1710,7 @@ unsafe fn format_object_as_json(
         if !is_enumerable && !show_hidden {
             continue;
         }
-        let sym_f64 = f64::from_bits(
-            0x7FFD_0000_0000_0000u64 | (sym_ptr_usize as u64 & 0x0000_FFFF_FFFF_FFFFu64),
-        );
-        let sym_label = {
-            let s_ptr = crate::symbol::js_symbol_to_string(sym_f64) as *const StringHeader;
-            if s_ptr.is_null() {
-                "Symbol()".to_string()
-            } else {
-                let len = (*s_ptr).byte_len as usize;
-                let data = (s_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-                let bytes = std::slice::from_raw_parts(data, len);
-                std::str::from_utf8(bytes).unwrap_or("Symbol()").to_string()
-            }
-        };
+        let sym_label = symbol_key_label(sym_ptr_usize);
         let value = f64::from_bits(val_bits);
         let value_str = format_jsvalue_for_json(value, depth + 1);
         parts.push(if is_enumerable {
@@ -1622,6 +1719,8 @@ unsafe fn format_object_as_json(
             format!("[{}]: {}", sym_label, value_str)
         });
     }
+
+    parts.extend(proto_parts);
 
     if parts.is_empty() {
         return empty_object();
@@ -1660,7 +1759,194 @@ unsafe fn format_object_as_json(
     }
 }
 
-fn format_accessor_property(acc: crate::object::AccessorDescriptor, depth: usize) -> String {
+/// Node's `showHidden` lists the accessors a class instance inherits from up
+/// to three user-class prototypes (`addPrototypeProperties`), after its own
+/// keys and skipping names it owns or a nearer prototype already listed.
+/// shortcut: walks the declared class chain and lists accessors only, not
+/// non-function data on a prototype or a prototype replaced at runtime.
+unsafe fn class_prototype_accessor_parts(
+    obj: *const crate::object::ObjectHeader,
+    own: &[&str],
+    depth: usize,
+) -> Vec<String> {
+    let mut class_id = (*obj).class_id;
+    if crate::object::class_decl_prototype_object(class_id) as usize == obj as usize {
+        // A prototype object lists what it inherits, not its own keys again.
+        match crate::object::get_parent_class_id(class_id) {
+            Some(parent) if parent != 0 => class_id = parent,
+            _ => return Vec::new(),
+        }
+    }
+    let mut found: Vec<(String, crate::object::AccessorDescriptor)> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        for _ in 0..3 {
+            let proto =
+                JSValue::from_bits(crate::object::class_decl_prototype_value(class_id).to_bits());
+            if !proto.is_pointer() {
+                break;
+            }
+            let proto_addr = proto.as_pointer::<crate::object::ObjectHeader>() as usize;
+            let names = JSValue::from_bits(
+                crate::object::js_object_get_own_property_names(f64::from_bits(proto.bits()))
+                    .to_bits(),
+            );
+            let mut level = Vec::new();
+            if names.is_pointer() {
+                let arr = names.as_pointer::<crate::array::ArrayHeader>();
+                for i in 0..(*arr).length {
+                    let Some(name) = jsvalue_string_content(crate::array::js_array_get_f64(arr, i))
+                    else {
+                        continue;
+                    };
+                    if name == "constructor" || own.contains(&name.as_str()) || seen.contains(&name)
+                    {
+                        continue;
+                    }
+                    if let Some(acc) = crate::object::get_accessor_descriptor(proto_addr, &name) {
+                        found.push((name.clone(), acc));
+                    }
+                    level.push(name);
+                }
+            }
+            seen.extend(level);
+            match crate::object::get_parent_class_id(class_id) {
+                Some(parent) if parent != 0 => class_id = parent,
+                _ => break,
+            }
+        }
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
+    found
+        .into_iter()
+        .map(|(name, acc)| {
+            format!(
+                "[{}]: {}",
+                format_inspect_property_key(&name),
+                format_accessor_property(acc, receiver.get_nanbox_f64(), depth)
+            )
+        })
+        .collect()
+}
+
+unsafe fn symbol_key_label(sym_addr: usize) -> String {
+    let sym_f64 =
+        f64::from_bits(0x7FFD_0000_0000_0000u64 | (sym_addr as u64 & 0x0000_FFFF_FFFF_FFFFu64));
+    let s_ptr = crate::symbol::js_symbol_to_string(sym_f64) as *const StringHeader;
+    if s_ptr.is_null() {
+        return "Symbol()".to_string();
+    }
+    let len = (*s_ptr).byte_len as usize;
+    let data = (s_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
+    let bytes = std::slice::from_raw_parts(data, len);
+    std::str::from_utf8(bytes).unwrap_or("Symbol()").to_string()
+}
+
+/// An array's own non-index properties as Node prints them after the
+/// elements: named keys in insertion order, then symbol keys; non-enumerable
+/// ones only under `showHidden`, in brackets.
+unsafe fn array_extra_entries(
+    arr: *const crate::array::ArrayHeader,
+    depth: usize,
+) -> Vec<value_repr::ArrayEntry> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let (named, symbols) = array_extra_keys(arr);
+    let arr = scope.root_raw_mut_ptr(arr as *mut crate::array::ArrayHeader);
+    let arr_ptr = || arr.with_mut_ptr(|a: *mut crate::array::ArrayHeader| a as usize);
+    let entry = |is_enumerable: bool, key: &str, value: &str| {
+        value_repr::ArrayEntry::new(
+            if is_enumerable {
+                format!("{key}: {value}")
+            } else {
+                format!("[{key}]: {value}")
+            },
+            false,
+        )
+    };
+    let symbols: Vec<_> = symbols
+        .into_iter()
+        .map(|(sym_addr, bits, is_enumerable)| {
+            (
+                sym_addr,
+                scope.root_nanbox_f64(f64::from_bits(bits)),
+                is_enumerable,
+            )
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (key, is_enumerable) in named {
+        let value_str = if let Some(acc) = crate::object::get_accessor_descriptor(arr_ptr(), &key) {
+            format_accessor_property(
+                acc,
+                crate::value::js_nanbox_pointer(arr_ptr() as i64),
+                depth,
+            )
+        } else {
+            match crate::array::named_props::array_named_property_get_by_name(
+                arr_ptr() as *const _,
+                &key,
+            ) {
+                Some(v) => format_jsvalue_for_json(v, depth + 1),
+                None => continue,
+            }
+        };
+        out.push(entry(
+            is_enumerable,
+            &format_inspect_property_key(&key),
+            &value_str,
+        ));
+    }
+    for (sym_addr, value, is_enumerable) in symbols {
+        let value_str = format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1);
+        out.push(entry(
+            is_enumerable,
+            &symbol_key_label(sym_addr),
+            &value_str,
+        ));
+    }
+    out
+}
+
+/// The keys [`array_extra_entries`] prints, without reading their values:
+/// named keys with their enumerability, then symbol keys with their value
+/// bits. Non-enumerable keys appear only under `showHidden`.
+unsafe fn array_extra_keys(
+    arr: *const crate::array::ArrayHeader,
+) -> (Vec<(String, bool)>, Vec<(usize, u64, bool)>) {
+    let show_hidden = inspect_show_hidden();
+    let mut named = Vec::new();
+    let all = crate::array::named_props::array_named_property_names(arr, false);
+    if !all.is_empty() {
+        let enumerable = crate::array::named_props::array_named_property_names(arr, true);
+        for key in all {
+            if key == "length" || crate::object::canonical_array_index(&key).is_some() {
+                continue;
+            }
+            let is_enumerable = enumerable.contains(&key);
+            if is_enumerable || show_hidden {
+                named.push((key, is_enumerable));
+            }
+        }
+    }
+    let symbols = crate::symbol::clone_symbol_entries_for_obj_ptr(arr as usize)
+        .into_iter()
+        .filter_map(|(sym_addr, bits)| {
+            let is_enumerable =
+                crate::symbol::symbol_property_is_enumerable(arr as usize, sym_addr);
+            (is_enumerable || show_hidden).then_some((sym_addr, bits, is_enumerable))
+        })
+        .collect();
+    (named, symbols)
+}
+
+/// `receiver` is the inspected object, the getter's `this` under `getters`.
+fn format_accessor_property(
+    acc: crate::object::AccessorDescriptor,
+    receiver: f64,
+    depth: usize,
+) -> String {
     let has_getter = acc.get != 0;
     let has_setter = acc.set != 0;
     let label = match (has_getter, has_setter) {
@@ -1671,12 +1957,18 @@ fn format_accessor_property(acc: crate::object::AccessorDescriptor, depth: usize
     };
 
     if inspect_getters_enabled() && has_getter {
-        let closure =
-            (acc.get & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
-        if !closure.is_null() {
-            let value =
-                crate::closure::js_closure_call0(closure, crate::closure::plain_call_receiver());
-            return format!("[{}: {}]", label, format_jsvalue_for_json(value, depth + 1));
+        if acc.get & crate::value::POINTER_MASK != 0 {
+            let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
+            let rendered = format_jsvalue_for_json(f64::from_bits(value.bits()), depth + 1);
+            // Node prints an object result after the label, a primitive inside it.
+            let is_object = value.is_pointer()
+                && !value.is_any_string()
+                && !crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize);
+            return if is_object {
+                format!("[{label}] {rendered}")
+            } else {
+                format!("[{label}: {rendered}]")
+            };
         }
     }
 
@@ -1843,6 +2135,7 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                         if inspect_show_hidden() {
                             parts.push(value_repr::hidden_length_entry(length));
                         }
+                        parts.extend(array_extra_entries(maybe_arr, depth));
                         let body_str =
                             value_repr::array_body(parts, depth, inspect_compact_enabled());
                         inspect_finish_circular(ptr as usize, body_str)

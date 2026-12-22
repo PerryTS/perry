@@ -559,3 +559,180 @@ fn substring_of_a_long_constant_by_a_counter_is_one_entry() {
     assert!(m.strs_can_spell(got, "\"x\""));
     assert!(!m.strs_can_spell(got, "\"y\""));
 }
+
+// Rule R-PFX-COMMON-HEAD: the product `left + ':'` of more than
+// `PLUS_PREFIXES_K` left entries. `heads[i % heads.len()]` is the prefix of
+// entry i; entry 0 has no suffix, the others a two-digit one, X free of
+// every ASCII character. Returns the result entries as
+// (known prefix, PREFIX-AND-FREE parts, exclusion parts, key shape).
+type HeadEntry = (
+    Option<String>,
+    Option<(String, u128, String)>,
+    Option<(u128, String)>,
+    KeyShapeId,
+);
+fn head_product(m: &mut Model, heads: &[&str], extra: &[Atom]) -> Vec<HeadEntry> {
+    let mut atoms = extra.to_vec();
+    for i in 0..=PLUS_PREFIXES_K {
+        let suffix = if i == 0 {
+            String::new()
+        } else {
+            format!("{:02x}", i - 1)
+        };
+        atoms.push(m.pfx_excl_atom(heads[i % heads.len()], !0, &suffix));
+    }
+    let left = model_node(m, atoms, prim::STR);
+    assert!(m.str_atoms(m.nodes[left as usize].strs).len() > PLUS_PREFIXES_K);
+    let colon = m.atom(":");
+    let right = model_node(m, vec![colon], prim::STR);
+    let (result, gated) = m.plus_strs(left, right, [false; 2]);
+    assert!(!gated);
+    assert!(result >= STRS_SET0 && result != STRS_TOP);
+    let atoms = m.str_atoms(result).to_vec();
+    atoms
+        .into_iter()
+        .map(|a| {
+            (
+                m.atom_prefix(a).map(str::to_string),
+                m.atom_pfx_excl(a)
+                    .map(|(p, e, s)| (p.to_string(), e, s.to_string())),
+                m.atom_excl(a).map(|(e, s)| (e, s.to_string())),
+                m.entry_key_shape(a),
+            )
+        })
+        .collect()
+}
+// The exclusion parts alone: what the product is with no head kept.
+fn bare(entries: &[HeadEntry]) -> Vec<(u128, String)> {
+    let mut out: Vec<_> = entries.iter().map(|e| e.2.clone().unwrap()).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn product_past_the_prefix_limit_keeps_the_common_head() {
+    let mut m = Model::default();
+    let entries = head_product(&mut m, &["C:"], &[]);
+    // One entry per (E, s2), as without the rule: the 256 suffixes spell
+    // 16 one-digit and 120 two-digit sets, plus the entry of no suffix.
+    assert_eq!(entries.len(), 137);
+    for (prefix, _, _, _) in &entries {
+        assert_eq!(prefix.as_deref(), Some("C:"));
+    }
+    let parts: Vec<_> = entries.iter().map(|e| e.1.clone().unwrap()).collect();
+    // `C: X` + ':' is `C: (X R)`, R free of what ':' lacks.
+    assert!(parts.contains(&("C:".into(), !ascii_mask(":"), "".into())));
+    // `C: X 0a` + ':' is `C: (X 0a) :`.
+    assert!(parts.contains(&("C:".into(), !ascii_mask("0a"), ":".into())));
+    assert!(parts.iter().all(|(_, _, s)| s.is_empty() || s == ":"));
+
+    // The control: no head kept, the bare (E, ":") entries, which no
+    // longer start with `C:`.
+    let mut control = Model::default();
+    control.pfx_head_sabotage = true;
+    let lost = head_product(&mut control, &["C:"], &[]);
+    assert_eq!(lost.len(), entries.len());
+    assert_eq!(lost.iter().filter(|e| e.0.is_none()).count(), 136);
+    assert!(lost
+        .iter()
+        .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into()))));
+    // Same (E, s) parts either way: the rule only adds the head.
+    assert_eq!(bare(&lost), bare(&entries));
+}
+
+#[test]
+fn product_of_no_common_head_is_unchanged() {
+    for (heads, with_infix) in [(&["Ca:", "Db:"][..], false), (&["C:"][..], true)] {
+        let run = |sabotage: bool| {
+            let mut m = Model::default();
+            m.pfx_head_sabotage = sabotage;
+            let extra = if with_infix {
+                vec![m.infix_atom('#')]
+            } else {
+                vec![]
+            };
+            let mut out: Vec<_> = head_product(&mut m, heads, &extra)
+                .into_iter()
+                .map(|e| (e.0, e.1, e.2))
+                .collect();
+            out.sort();
+            out
+        };
+        let (rule, control) = (run(false), run(true));
+        assert_eq!(rule, control);
+        // Every entry that had a suffix is a bare exclusion entry.
+        assert!(rule
+            .iter()
+            .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":")));
+        assert!(rule
+            .iter()
+            .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty())));
+    }
+}
+
+#[test]
+fn product_of_a_partial_common_head_keeps_the_shared_part() {
+    let mut m = Model::default();
+    // A constant and a prefix entry on the left start with their own text.
+    let extra = vec![m.atom("Cz"), m.prefix_atom("Cy")];
+    let entries = head_product(&mut m, &["Ca:", "Cb:"], &extra);
+    let suffixed: Vec<_> = entries
+        .iter()
+        .filter_map(|e| e.1.clone())
+        .filter(|(_, _, s)| s == ":")
+        .collect();
+    assert!(!suffixed.is_empty());
+    assert!(suffixed.iter().all(|(p, _, _)| p == "C"));
+    // `Ca: X 01` + ':' is `C (a: X 01) :`: the cut part's characters are free.
+    assert!(suffixed.contains(&("C".into(), !ascii_mask("01a:"), ":".into())));
+    assert!(suffixed.contains(&("C".into(), !ascii_mask("00b:"), ":".into())));
+    // Untouched entries keep their own start.
+    for (prefix, _, _, _) in &entries {
+        assert!(prefix.as_deref().is_some_and(|p| p.starts_with('C')));
+    }
+
+    // Whole characters: `é` and `è` share their first UTF-8 byte only.
+    let mut m = Model::default();
+    let entries = head_product(&mut m, &["Cé:", "Cè:"], &[]);
+    let heads: Vec<_> = entries
+        .iter()
+        .filter_map(|e| e.1.clone())
+        .filter(|(_, _, s)| s == ":")
+        .map(|(p, _, _)| p)
+        .collect();
+    assert!(!heads.is_empty() && heads.iter().all(|p| p == "C"));
+    let mut m = Model::default();
+    let entries = head_product(&mut m, &["é:", "è:"], &[]);
+    assert!(entries.iter().any(|e| e.0.is_none()));
+}
+
+#[test]
+fn headed_product_key_never_meets_a_read_of_another_head() {
+    let meets = |sabotage: bool| {
+        let mut m = Model::default();
+        m.pfx_head_sabotage = sabotage;
+        let entries = head_product(&mut m, &["ClonedMaterial:"], &[]);
+        let exact = m.atom("node:0");
+        let glob = m.prefix_atom("node:");
+        let free = m.pfx_excl_atom("node:", !ascii_mask("0123456789"), "");
+        let same = m.pfx_excl_atom("ClonedMaterial:", 0, ":");
+        let reads: Vec<KeyShapeId> = [exact, glob, free, same]
+            .into_iter()
+            .map(|a| m.entry_key_shape(a))
+            .collect();
+        assert!(reads.iter().all(|&s| s != 0));
+        reads
+            .iter()
+            .map(|&r| entries.iter().filter(|e| m.shapes_meet(e.3, r)).count())
+            .collect::<Vec<_>>()
+    };
+    // No entry of the key meets `node:0`, `node:*` or `node: X`; each
+    // meets a read of its own head that ends with `:`.
+    let rule = meets(false);
+    assert_eq!(rule[..3], [0, 0, 0]);
+    assert_eq!(rule[3], 137);
+    // The control: the bare (E, ":") entries meet every `node:` read.
+    let control = meets(true);
+    assert!(control[..3].iter().all(|&n| n > 0), "{control:?}");
+}

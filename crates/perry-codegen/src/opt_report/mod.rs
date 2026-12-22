@@ -902,6 +902,9 @@ fn per_element_role(func_id: Option<u32>) -> Option<String> {
 // ── Sink ───────────────────────────────────────────────────────────────────
 
 static SINK: OnceLock<Mutex<Vec<Entry>>> = OnceLock::new();
+/// `(module, local id)` of every canonical-Str local a write left without a
+/// string proof; `take_entries` clears their `ts`. Local ids are module-wide.
+static UNPROVEN: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
 
 #[derive(Debug, Clone)]
 pub(super) struct ReportSource {
@@ -1225,6 +1228,7 @@ pub(crate) fn select_explicit(
     local_id: Option<u32>,
     analysis: Analysis,
     rep: &str,
+    ts: Option<&str>,
 ) {
     if !enabled() {
         return;
@@ -1252,7 +1256,7 @@ pub(crate) fn select_explicit(
         alloc_ordinal: None,
         specialized: false,
         signature: None,
-        ts: None,
+        ts: ts.map(str::to_string),
     });
 }
 
@@ -1285,6 +1289,17 @@ fn scope_or_unknown() -> (String, String, RegionKind) {
             RegionKind::Function,
         ),
     })
+}
+
+/// A write of a value that is not a runtime string to canonical-Str local
+/// `id`, whose selection then proves no `string` type.
+pub(crate) fn unprove_local(id: u32) {
+    if !enabled() {
+        return;
+    }
+    if let Ok(mut v) = UNPROVEN.lock() {
+        v.push((current_module(), id));
+    }
 }
 
 /// Record that codegen applied a selected proof at a real access site.
@@ -1408,6 +1423,10 @@ pub fn take_entries() -> Vec<Entry> {
         Ok(mut v) => std::mem::take(&mut *v),
         Err(_) => Vec::new(),
     };
+    let unproven: std::collections::HashSet<(String, u32)> = match UNPROVEN.lock() {
+        Ok(mut v) => v.drain(..).collect(),
+        Err(_) => Default::default(),
+    };
     let before = entries.len();
     let mut first: std::collections::HashMap<_, usize> = std::collections::HashMap::new();
     let mut kept: Vec<Entry> = Vec::with_capacity(before);
@@ -1419,6 +1438,9 @@ pub fn take_entries() -> Vec<Entry> {
                 let kept = &mut kept[*at.get()];
                 if kept.local_id == e.local_id {
                     kept.specialized &= e.specialized;
+                    if kept.ts != e.ts {
+                        kept.ts = None;
+                    }
                 }
             }
             std::collections::hash_map::Entry::Vacant(slot) => {
@@ -1428,6 +1450,14 @@ pub fn take_entries() -> Vec<Entry> {
         }
     }
     let mut entries = kept;
+    for e in &mut entries {
+        if e.analysis == Analysis::CanonicalSlot
+            && e.local_id
+                .is_some_and(|id| unproven.contains(&(e.module.clone(), id)))
+        {
+            e.ts = None;
+        }
+    }
     MASKED_BY_DEDUP.store(before - entries.len(), std::sync::atomic::Ordering::Relaxed);
     entries.sort_by(|a, b| a.rank().cmp(&b.rank()));
     entries

@@ -44,5 +44,8 @@
       "solid-js": "solid-js/dist/solid.js"
     },
     "jsx": "solid"
+  },
+  "overrides": {
+    "parse5": "8.1.1"
   }
 }

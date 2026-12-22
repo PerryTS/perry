@@ -236,6 +236,14 @@ class Notes {
   static shout(@param({ title: "Text" }) text: string): string {
     return text.toUpperCase();
   }
+  @tool({ apple: { schema: "system.search" } })
+  static find(query: string): void {}
+  @tool({ apple: { schema: "camera.switchDevice" } })
+  static flip(): void {}
+  @tool({ apple: { schema: "camera.stopCapture" } })
+  static stop(): void {}
+  @tool({ apple: { schema: "journal.createAudioEntry" } })
+  static record(): void {}
 }
 App({ title: "Tools", body: Text("Tools") });
 "#,
@@ -257,6 +265,17 @@ App({ title: "Tools", body: Text("Tools") });
         actions["autoShortcuts"][0]["actionIdentifier"],
         "NotesShoutIntent"
     );
+    for (intent, schema) in [
+        ("NotesFindIntent", "system.search"),
+        ("NotesFlipIntent", "camera.switchDevice"),
+        ("NotesStopIntent", "camera.stopCapture"),
+        ("NotesRecordIntent", "journal.createAudioEntry"),
+    ] {
+        assert_eq!(
+            actions["actions"][intent]["assistantDefinedSchemas"][0]["publicIdentifier"], schema,
+            "{intent}"
+        );
+    }
     let mut verify = Command::new("/usr/bin/codesign");
     verify.args(["--verify", "--deep", "--strict"]).arg(&app);
     checked(verify);

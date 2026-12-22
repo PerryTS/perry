@@ -1,0 +1,1 @@
+Fix wrong output after `let v = x; if (f()) return; if (v >= 10) return; .. arr[x]` when `f` writes `v` through a closure: rule ALIAS-GUARD carries a guard's fact from the copy to its source only when no other code can write the copy and no later `var` declares either binding again.

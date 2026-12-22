@@ -59,7 +59,7 @@ struct Walk<'a> {
     p: &'a Plan,
     sums: BTreeMap<u32, Sum>,
     refused: BTreeSet<u32>,
-    /// `const` locals of the body with their integer ranges.
+    /// Locals of the body that keep one value, with their integer ranges.
     ranges: BTreeMap<u32, (f64, f64)>,
     trips: f64,
 }
@@ -78,14 +78,32 @@ fn element_range(kind: u8) -> Option<(f64, f64)> {
     })
 }
 
+/// The forms of an added value whose range [`Walk::range`] knows.
+enum Term<'a> {
+    /// An integer in this interval.
+    Within(f64, f64),
+    Add(&'a Expr, &'a Expr),
+    Sub(&'a Expr, &'a Expr),
+    Mul(&'a Expr, &'a Expr),
+    /// One of the two.
+    Either(&'a Expr, &'a Expr),
+}
+
+const INT32: Term<'static> = Term::Within(i32::MIN as f64, i32::MAX as f64);
+const UINT32: Term<'static> = Term::Within(0.0, u32::MAX as f64);
+
 impl Walk<'_> {
-    /// An interval holding every value of `e`, all of them integers below
-    /// 2^53 in magnitude; `None` when that is not known.
-    fn range(&self, e: &Expr) -> Option<(f64, f64)> {
-        let known = |r: (f64, f64)| (r.0 > -SAFE && r.1 < SAFE).then_some(r);
-        match e {
-            Expr::Integer(n) => known((*n as f64, *n as f64)),
-            Expr::Number(n) if n.fract() == 0.0 => known((*n, *n)),
+    /// The form of `e`; `None` for a value that may not be an integer or
+    /// whose range is not known.
+    fn term<'a>(&self, e: &'a Expr) -> Option<Term<'a>> {
+        if let Some(a) = self.p.view_read(e) {
+            // The integer kinds have the codes of the typed-array kinds.
+            let (lo, hi) = element_range(a.kind as u8)?;
+            return Some(Term::Within(lo, hi));
+        }
+        Some(match e {
+            Expr::Integer(n) => Term::Within(*n as f64, *n as f64),
+            Expr::Number(n) if n.fract() == 0.0 => Term::Within(*n, *n),
             Expr::IndexGet { object, .. }
             | Expr::Uint8ArrayGet { array: object, .. }
             | Expr::BufferIndexGet { buffer: object, .. } => {
@@ -93,13 +111,17 @@ impl Walk<'_> {
                     return None;
                 };
                 let root = self.p.aliases.get(id).unwrap_or(id);
-                element_range(*self.p.arrays.get(root)?)
+                let (lo, hi) = element_range(*self.p.arrays.get(root)?)?;
+                Term::Within(lo, hi)
             }
-            Expr::LocalGet(id) => match self.p.nested.get(id) {
-                Some(n) => Some((0.0, (*n as f64 - 1.0).max(0.0))),
-                None if *id == self.p.counter => Some((0.0, f64::from(i32::MAX))),
-                None => self.ranges.get(id).copied(),
-            },
+            Expr::LocalGet(id) => {
+                let (lo, hi) = match self.p.nested.get(id) {
+                    Some(n) => (0.0, (*n as f64 - 1.0).max(0.0)),
+                    None if *id == self.p.counter => (0.0, f64::from(i32::MAX)),
+                    None => *self.ranges.get(id)?,
+                };
+                Term::Within(lo, hi)
+            }
             Expr::Binary {
                 op, left, right, ..
             } => match op {
@@ -107,43 +129,58 @@ impl Walk<'_> {
                 | BinaryOp::BitOr
                 | BinaryOp::BitXor
                 | BinaryOp::Shl
-                | BinaryOp::Shr => Some(match static_window(e) {
-                    Some((lo, hi)) => (lo as f64, hi as f64),
-                    None => (f64::from(i32::MIN), f64::from(i32::MAX)),
-                }),
-                BinaryOp::UShr => Some((0.0, f64::from(u32::MAX))),
-                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul => {
-                    let (a, b) = self.range(left)?;
-                    let (c, d) = self.range(right)?;
-                    known(match op {
-                        BinaryOp::Add => (a + c, b + d),
-                        BinaryOp::Sub => (a - d, b - c),
-                        _ => {
-                            let v = [a * c, a * d, b * c, b * d];
-                            (
-                                v.iter().copied().fold(f64::INFINITY, f64::min),
-                                v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                            )
-                        }
-                    })
-                }
-                _ => None,
+                | BinaryOp::Shr => match static_window(e) {
+                    Some((lo, hi)) => Term::Within(lo as f64, hi as f64),
+                    None => INT32,
+                },
+                BinaryOp::UShr => UINT32,
+                BinaryOp::Add => Term::Add(left, right),
+                BinaryOp::Sub => Term::Sub(left, right),
+                BinaryOp::Mul => Term::Mul(left, right),
+                BinaryOp::Div | BinaryOp::Mod | BinaryOp::Pow => return None,
             },
-            Expr::Unary {
+            Expr::MathImul(..)
+            | Expr::Unary {
                 op: UnaryOp::BitNot,
                 ..
-            } => Some((f64::from(i32::MIN), f64::from(i32::MAX))),
+            } => INT32,
             Expr::Conditional {
                 then_expr,
                 else_expr,
                 ..
-            } => {
-                let (a, b) = self.range(then_expr)?;
-                let (c, d) = self.range(else_expr)?;
-                Some((a.min(c), b.max(d)))
+            } => Term::Either(then_expr, else_expr),
+            _ => return None,
+        })
+    }
+
+    /// An interval holding every value of `e`, all of them integers below
+    /// 2^53 in magnitude; `None` when that is not known.
+    fn range(&self, e: &Expr) -> Option<(f64, f64)> {
+        let both = |l: &Expr, r: &Expr| self.range(l).zip(self.range(r));
+        let (lo, hi) = match self.term(e)? {
+            Term::Within(lo, hi) => (lo, hi),
+            Term::Add(l, r) => {
+                let ((a, b), (c, d)) = both(l, r)?;
+                (a + c, b + d)
             }
-            _ => None,
-        }
+            Term::Sub(l, r) => {
+                let ((a, b), (c, d)) = both(l, r)?;
+                (a - d, b - c)
+            }
+            Term::Mul(l, r) => {
+                let ((a, b), (c, d)) = both(l, r)?;
+                let v = [a * c, a * d, b * c, b * d];
+                (
+                    v.iter().copied().fold(f64::INFINITY, f64::min),
+                    v.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                )
+            }
+            Term::Either(l, r) => {
+                let ((a, b), (c, d)) = both(l, r)?;
+                (a.min(c), b.max(d))
+            }
+        };
+        (lo > -SAFE && hi < SAFE).then_some((lo, hi))
     }
 
     fn write(&mut self, id: u32, delta: Option<(f64, f64)>) {
@@ -169,13 +206,14 @@ impl Walk<'_> {
                     mutable,
                     ..
                 } => {
-                    if !*mutable {
+                    if !*mutable || self.p.fixed.contains(id) {
                         if let Some(r) = self.range(init) {
                             self.ranges.insert(*id, r);
                         }
                     } else if let Expr::Integer(n) = init {
                         let trips = self.trips;
-                        self.sums.insert(
+                        // A `var` declared twice starts over: not one sum.
+                        let again = self.sums.insert(
                             *id,
                             Sum {
                                 min: *n as f64,
@@ -183,6 +221,11 @@ impl Walk<'_> {
                                 trips,
                             },
                         );
+                        if again.is_some() {
+                            self.refused.insert(*id);
+                        }
+                    } else {
+                        self.refused.insert(*id);
                     }
                 }
                 Stmt::Expr(Expr::Update { id, op, .. }) => {
@@ -249,7 +292,7 @@ pub(super) fn sums(p: &Plan, body: &[Stmt]) -> BTreeMap<u32, (f64, f64)> {
     sums.into_iter()
         .filter(|(id, sum)| {
             p.carried.contains(id)
-                && !p.writes.contains(id)
+                && (!p.writes.contains(id) || (super::nested_vars() && p.vars.contains(id)))
                 && !refused.contains(id)
                 && sum.min > -SAFE
                 && sum.max < SAFE

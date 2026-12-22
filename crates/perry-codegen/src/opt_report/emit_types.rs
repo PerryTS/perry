@@ -27,7 +27,7 @@ pub struct AnnotatedModule {
 fn ts_type(e: &Entry) -> Option<Cow<'_, str>> {
     match (e.analysis, e.rep.as_str()) {
         (Analysis::CanonicalSlot, "I32" | "U32" | "I64") => Some("number".into()),
-        (Analysis::CanonicalSlot, "Str") => Some("string".into()),
+        (Analysis::CanonicalSlot, "Str") => e.ts.as_deref().map(Cow::Borrowed),
         // Proves only that every observation coerces with ToInt32: the binding
         // may hold `undefined`. Mapping it to `None` also vetoes the canonical
         // I32 selection the same fact licenses for that binding.
@@ -427,7 +427,15 @@ fn annotation_point(source: &str, offset: u32, name: &str) -> Option<usize> {
     let after = source[end..].trim_start();
     let next_ok = after.starts_with(';')
         || (after.starts_with('=') && !after.starts_with("==") && !after.starts_with("=>"));
-    next_ok.then_some(end)
+    // TypeScript gives a `const` its literal type (`"gen"`, `3`), which a
+    // computed key needs; `string` or `number` would only widen it.
+    let init = after.strip_prefix('=').unwrap_or("").trim_start();
+    let literal_const = keyword == "const"
+        && (init.starts_with(['"', '\'', '`', '-', '.'])
+            || init.starts_with(|c: char| c.is_ascii_digit())
+            || init.starts_with("true")
+            || init.starts_with("false"));
+    (next_ok && !literal_const).then_some(end)
 }
 
 #[cfg(test)]
@@ -470,15 +478,18 @@ mod tests {
 
     #[test]
     fn proven_locals_get_their_type_inline() {
-        let src = "function f() { let n = 0; const s = 'a'; let xs = [1, 2]; }";
+        let src = "function f() { let n = 0; let s = 'a'; let xs = [1, 2]; }";
         let entries = [
             selected("n", 1, Analysis::CanonicalSlot, "I32", src),
-            selected("s", 2, Analysis::CanonicalSlot, "Str", src),
+            Entry {
+                ts: Some("string".into()),
+                ..selected("s", 2, Analysis::CanonicalSlot, "Str", src)
+            },
             selected("xs", 3, Analysis::PtrNumArray, "Ptr<NumArray>", src),
         ];
         assert_eq!(
             annotate(src, &entries).as_deref(),
-            Some("function f() { let n: number = 0; const s: string = 'a'; let xs: number[] = [1, 2]; }")
+            Some("function f() { let n: number = 0; let s: string = 'a'; let xs: number[] = [1, 2]; }")
         );
     }
 
@@ -671,6 +682,72 @@ mod tests {
             let src = format!("function f() {{\n  const b = {{{blank}}};\n}}");
             assert_eq!(annotate(&src, &[shape(&src, "b", "{ k: number; }")]), None);
         }
+    }
+
+    /// `source` compiled with the report on, as `--emit-types` writes it.
+    fn emitted(source: &'static str) -> String {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || {
+                let session = crate::opt_report::test_support::Session::start();
+                let mut cache = perry_diagnostics::SourceCache::new();
+                let parsed =
+                    perry_parser::parse_typescript_with_cache(source, "m.js", &mut cache).unwrap();
+                let m = perry_hir::lower_module(&parsed.module, "m.js", "m.js").unwrap();
+                let opts = crate::CompileOptions {
+                    emit_ir_only: true,
+                    module_source: Some(source.to_string()),
+                    ..Default::default()
+                };
+                crate::compile_module(&m, opts).unwrap();
+                let modules = annotate_sources(&session.entries());
+                modules
+                    .into_iter()
+                    .next()
+                    .map_or(source.to_string(), |m| m.source)
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_string_typed_value_that_may_hold_anything_is_not_annotated() {
+        let out = emitted(
+            "function f(o, n) {\n  const a = o.toString();\n  let t = \"x\";\n  \
+             t = o.toString();\n  let u = \"y\";\n  u = u + n;\n  return a + t + u;\n}\n\
+             console.log(f({ toString() { return 61; } }, 1));\n",
+        );
+        assert!(out.contains("let u: string"), "{out}");
+        assert!(
+            !out.contains("a: string") && !out.contains("t: string"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_const_keeps_the_literal_type_typescript_gives_it() {
+        let src = "function f(o) { const K = \"gen\"; const n = -1; let s = \"a\"; \
+                   const m = o.length; return o[K]; }";
+        let entries = [
+            Entry {
+                ts: Some("string".into()),
+                ..selected("K", 1, Analysis::CanonicalSlot, "Str", src)
+            },
+            selected("n", 2, Analysis::CanonicalSlot, "I32", src),
+            Entry {
+                ts: Some("string".into()),
+                ..selected("s", 3, Analysis::CanonicalSlot, "Str", src)
+            },
+            selected("m", 4, Analysis::CanonicalSlot, "I32", src),
+        ];
+        assert_eq!(
+            annotate(src, &entries).as_deref(),
+            Some(
+                "function f(o) { const K = \"gen\"; const n = -1; let s: string = \"a\"; \
+                 const m: number = o.length; return o[K]; }"
+            )
+        );
     }
 
     #[test]

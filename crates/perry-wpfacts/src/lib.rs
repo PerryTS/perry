@@ -664,6 +664,7 @@ fn generate<'a>(
     g.m.nb_truthy_sabotage = cfg.sabotage.as_deref() == Some("nbtruthy");
     g.m.px_iter_self_sabotage = cfg.sabotage.as_deref() == Some("px_iter_self");
     g.m.px_key_num_sabotage = cfg.sabotage.as_deref() == Some("px_key_num");
+    g.m.px_native_this_sabotage = cfg.sabotage.as_deref() == Some("px_native_this");
     g.sitew_sabotage = cfg.sabotage.as_deref() == Some("sitew-accessor");
     g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
     if let Some(s) = g.m.stop_top.as_mut() {
@@ -678,6 +679,7 @@ fn generate<'a>(
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.absent_key_sabotage = cfg.sabotage.as_deref() == Some("absentkey");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
+    g.m.prim_eq_sym_sabotage = cfg.sabotage.as_deref() == Some("primeqsym");
     g.m.switch_total_sabotage = cfg.sabotage.as_deref() == Some("switchtotal");
     g.m.switch_total_off = std::env::var("PERRY_FACTS_SWITCH_TOTAL").as_deref() == Ok("0");
     g.m.typeof_str_sabotage = cfg.sabotage.as_deref() == Some("typeofstr");
@@ -685,6 +687,7 @@ fn generate<'a>(
     g.m.wl_order = cfg.wl_order.unwrap_or_else(crate::model::WlOrder::from_env);
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
+    g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.elem_undef = !cfg.no_elem_undef;
@@ -706,6 +709,7 @@ fn generate<'a>(
     g.m.effectread_sabotage = cfg.sabotage.as_deref() == Some("effectread");
     g.m.concat_sabotage = cfg.sabotage.as_deref() == Some("concat");
     g.m.key_concat_sabotage = cfg.sabotage.as_deref() == Some("keyconcat");
+    g.m.pfx_head_sabotage = cfg.sabotage.as_deref() == Some("pfxhead");
     g.m.mapkeys_wrong = cfg.sabotage.as_deref() == Some("mapkeys-wrong");
     g.m.dv_kind_sabotage = cfg.sabotage.as_deref() == Some("dvkind");
     g.m.symfor_sabotage = cfg.sabotage.as_deref() == Some("symfor");
@@ -837,8 +841,12 @@ fn generate<'a>(
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
+    g.alias_write_sabotage = cfg.sabotage.as_deref() == Some("aliaswrite");
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
+    g.and_join_sabotage = cfg.sabotage.as_deref() == Some("andjoin");
+    g.g1_sabotage = cfg.sabotage.as_deref() == Some("g1true");
+    g.elem_guard_sabotage = cfg.sabotage.as_deref() == Some("elemguard");
     g.sum_guard_on =
         g.cell_guard_on && std::env::var("PERRY_FACTS_SUM_GUARD").as_deref() != Ok("0");
     g.int_ranges = !cfg.no_int_ranges;

@@ -58,5 +58,10 @@
   },
   "dependencies": {
     "ethers": "^6.18.0"
+  },
+  "overrides": {
+    "css-what": "8.1.0",
+    "minimatch": "11.0.10",
+    "parse5": "8.1.1"
   }
 }

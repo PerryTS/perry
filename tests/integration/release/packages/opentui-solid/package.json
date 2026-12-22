@@ -8,5 +8,8 @@
   },
   "perry": {
     "packageAliases": { "@opentui/solid": "./host.ts" }
+  },
+  "overrides": {
+    "parse5": "8.1.1"
   }
 }

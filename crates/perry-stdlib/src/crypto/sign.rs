@@ -791,10 +791,7 @@ unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
             pq_encapsulate(algorithm, &public_der)
         };
         let (ciphertext, shared) = encapsulated.ok_or(KemFailed)?;
-        let obj = js_object_alloc(0, 2);
-        set_object_value_field(obj, b"sharedKey", nanbox_buffer_from_slice(&shared));
-        set_object_value_field(obj, b"ciphertext", nanbox_buffer_from_slice(&ciphertext));
-        return Ok(obj);
+        return Ok(encapsulation_object(&shared, &ciphertext));
     }
     let public = parse_x25519_public_surrogate(&public_value).ok_or(KemFailed)?;
     let mut seed = [0u8; 32];
@@ -809,14 +806,18 @@ unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
     let shared =
         x25519_dhkem_shared_secret(shared.as_bytes(), ephemeral_public.as_bytes(), &public);
 
-    let obj = js_object_alloc(0, 2);
-    set_object_value_field(obj, b"sharedKey", nanbox_buffer_from_slice(&shared));
-    set_object_value_field(
-        obj,
-        b"ciphertext",
-        nanbox_buffer_from_slice(ephemeral_public.as_bytes()),
-    );
-    Ok(obj)
+    Ok(encapsulation_object(&shared, ephemeral_public.as_bytes()))
+}
+
+unsafe fn encapsulation_object(shared: &[u8], ciphertext: &[u8]) -> *mut ObjectHeader {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 2));
+    for (name, bytes) in [(&b"sharedKey"[..], shared), (b"ciphertext", ciphertext)] {
+        // Allocates, so it runs before the object's address is read.
+        let value = nanbox_buffer_from_slice(bytes);
+        set_object_value_field(obj.get_raw_mut_ptr(), name, value);
+    }
+    obj.get_raw_mut_ptr()
 }
 
 #[unsafe(no_mangle)]
