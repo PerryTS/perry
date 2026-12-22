@@ -1,0 +1,1 @@
+The wasm32 runtime ABI table matches the runtime again: `js_ext_net_set_tls_metadata` had one parameter too many and six symbols were missing. Thirteen GC witness programs that nothing ran are now in the GC stress matrix, and stale lint gate entries are removed.
