@@ -135,28 +135,17 @@ resolve_artifact() {
   echo "$workdir"
 }
 
-# Strip embedded LLVM bitcode (.llvmbc/.llvmcmd; __LLVM,__bitcode in Mach-O)
-# from archive members before compression (the Windows stdlib here; the ext,
-# host UI and wasm_host archives in stage-target.mts, with the same script).
-# llvm-objcopy rejects a whole Windows .lib (import members), so every platform
-# takes the same path: member by member, original order and names, symbol
-# table rebuilt (scripts/strip-archive-members.py). Darwin archives (BSD
-# layout) take the same path; each rewritten Mach-O member is checked against
-# the original outside the __LLVM segment. Archives without bitcode (the
-# macOS UI and wasm_host archives today) stay byte-identical. Extra args pass
-# through (--strip-debug, not for Mach-O). Args: [--strip-debug] archive...
-strip_archive_bitcode() {
-  python3 "$REPO_ROOT/scripts/strip-archive-members.py" "$@"
-}
-
 # GC effects sidecars: `<archive>.gc-effects` is staged beside every runtime
 # archive (and, once the archive is compressed, beside its .a.zst). perry
 # re-hashes the decompressed archive against it at compile time. A runtime
 # archive without its sidecar is an error: perry would fall back to the
-# all-unsafe table. Args: $1 = source dir, $2 = dest dir, rest = archive names
-# that were staged (non-runtime archives have no sidecar and are skipped).
+# all-unsafe table. So is an archive whose size is not the one its sidecar was
+# computed from: anything that rewrites an archive runs before the sidecars are
+# written (release-packages.yml), never here. Args: $1 = source dir, $2 = dest
+# dir, rest = archive names that were staged (non-runtime archives have no
+# sidecar and are skipped).
 stage_sidecars() {
-  local src="$1" dest="$2" lib
+  local src="$1" dest="$2" lib key name size found
   shift 2
   for lib in "$@"; do
     case "$lib" in
@@ -168,6 +157,14 @@ stage_sidecars() {
       echo "  error: $src has no $lib.gc-effects sidecar (scripts/gc_call_effects/sidecars.sh)" >&2
       exit 1
     fi
+    while read -r key name size _; do
+      [ "$key" = archive ] && [ -f "$dest/$name" ] || continue
+      found=$(wc -c < "$dest/$name" | tr -d ' ')
+      if [ "$found" != "$size" ]; then
+        echo "  error: $dest/$name is $found bytes; $lib.gc-effects was computed from $size (#14960)" >&2
+        exit 1
+      fi
+    done < "$src/$lib.gc-effects"
     cp "$src/$lib.gc-effects" "$dest/$lib.gc-effects"
   done
 }
@@ -285,12 +282,6 @@ for entry in "${PLATFORMS[@]}"; do
     for lib in "${CORE_LIBS[@]}"; do
       [ -f "$src_dir/$lib" ] && cp "$src_dir/$lib" "$pkg_dir/lib/"
     done
-    # The vendored OpenSSL (openssl-src) is compiled by OpenSSL's own MSVC
-    # Configure target, which hardcodes `/Zi /Fdossl_static.pdb` for every
-    # library object and has no switch to turn it off; the CodeView records
-    # (about 37 MB raw) point at a PDB that is not shipped. Drop them with the
-    # bitcode.
-    [ -f "$pkg_dir/lib/perry_stdlib.lib" ] && strip_archive_bitcode --strip-debug "$pkg_dir/lib/perry_stdlib.lib"
     stage_sidecars "$src_dir" "$pkg_dir/lib" "${CORE_LIBS[@]}"
     # No android cross-libs here: with them (#4823) the Windows packages
     # packed to ~230 MB and npm rejected the upload (413 Payload Too Large).
