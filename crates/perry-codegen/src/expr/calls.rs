@@ -205,9 +205,7 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             arm_crypto_create_sign_verify_legacy(ctx, callee.as_ref(), args)
         }
 
-        // `crypto.createECDH(curve)` — Node-compatible ECDH handle. The
-        // runtime currently covers the high-value P-256 aliases used by
-        // Node/Bun/Deno parity tests: prime256v1, secp256r1, P-256.
+        // `crypto.createECDH(curve)` — Node-compatible ECDH handle.
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(
                 callee.as_ref(),

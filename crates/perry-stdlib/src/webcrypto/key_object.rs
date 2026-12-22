@@ -172,13 +172,15 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
     f64::from_bits(JSValue::pointer(buf as *const u8).bits())
 }
 
-/// `asymmetricKeyObject.export({ format: "jwk" })` for RSA and P-256 keys: the
+/// `asymmetricKeyObject.export({ format: "jwk" })` for RSA and EC keys: the
 /// PEM-backed surrogate is re-encoded as a plain JWK object. A private key throws
 /// when `options` has a `passphrase`, because a JWK cannot be encrypted.
 pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64, options: f64) -> f64 {
+    use crate::crypto::ec_sign::{
+        parse_ec_public_key_pem, parse_ec_signing_key_pem, ASYM_EC_P256, ASYM_EC_P384, ASYM_EC_P521,
+    };
     use crate::crypto::util::{
-        ec_p256_private_jwk_object, ec_p256_public_jwk_object, rsa_private_jwk_object,
-        rsa_public_jwk_object,
+        ec_private_jwk_object, ec_public_jwk_object, rsa_private_jwk_object, rsa_public_jwk_object,
     };
     let (runtime_kind, asym_type) = perry_runtime::string::asymmetric_key_meta(key_bits)
         .unwrap_or_else(|| throw_type_error("KeyObject.export receiver is not a KeyObject"));
@@ -192,14 +194,12 @@ pub(super) unsafe fn js_webcrypto_key_object_export_jwk(key_bits: f64, options: 
             parse_rsa_private_key_pem(&key_string).and_then(|key| rsa_private_jwk_object(&key))
         }
         (1, 1) => parse_rsa_public_key_pem(&key_string).and_then(|key| rsa_public_jwk_object(&key)),
-        (2, 2) => match crate::crypto::ec_sign::parse_ec_signing_key_pem(&key_string) {
-            Some(crate::crypto::ec_sign::EcSigningKey::P256(key)) => {
-                ec_p256_private_jwk_object(&key)
-            }
-            _ => None,
-        },
-        (2, 1) => parse_p256_verifying_key_pem(&key_string)
-            .and_then(|key| ec_p256_public_jwk_object(&key.into())),
+        (ASYM_EC_P256 | ASYM_EC_P384 | ASYM_EC_P521, 2) => {
+            parse_ec_signing_key_pem(&key_string).and_then(|key| ec_private_jwk_object(&key))
+        }
+        (ASYM_EC_P256 | ASYM_EC_P384 | ASYM_EC_P521, 1) => {
+            parse_ec_public_key_pem(&key_string).and_then(|key| ec_public_jwk_object(&key))
+        }
         (3, _) => parse_ed25519_public_surrogate(&key_string).and_then(|public| {
             let secret = parse_ed25519_private_surrogate(&key_string).map(|key| key.to_bytes());
             okp_jwk_object("Ed25519", &public.to_bytes(), secret.as_ref())
