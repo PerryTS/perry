@@ -295,6 +295,7 @@ fn build_once(
         output: Some(output.to_path_buf()),
         keep_intermediates: false,
         print_hir: false,
+        emit_intents: None,
         no_link: false,
         no_codegen: false,
         enable_wasm_runtime: false,
