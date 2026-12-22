@@ -341,10 +341,20 @@ impl Windows<'_> {
         }
     }
 
-    /// Every value of `index` addresses an element of a receiver of `len`
-    /// elements, or the original loop runs.
-    pub(super) fn guard(&mut self, ctx: &mut FnCtx<'_>, p: &Plan, index: &Expr, len: &str) {
-        let (lo, hi) = self.interval(ctx, p, index);
+    /// Every value of `index`, and the `reach` elements past it, address an
+    /// element of a receiver of `len` elements, or the original loop runs.
+    pub(super) fn guard(
+        &mut self,
+        ctx: &mut FnCtx<'_>,
+        p: &Plan,
+        index: &Expr,
+        reach: u32,
+        len: &str,
+    ) {
+        let (lo, mut hi) = self.interval(ctx, p, index);
+        if reach != 0 {
+            hi = ctx.block().add(I64, &hi, &reach.to_string());
+        }
         let len = ctx.block().zext(I32, len, I64);
         let low = ctx.block().icmp_sge(I64, &lo, "0");
         let high = ctx.block().icmp_slt(I64, &hi, &len);

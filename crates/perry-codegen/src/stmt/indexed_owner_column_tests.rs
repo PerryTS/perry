@@ -6,7 +6,7 @@
 //! it must fail.
 use crate::{compile_module, CompileOptions};
 
-fn ir(source: &str) -> String {
+pub(super) fn ir(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "column.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "column", "column.ts").unwrap();
     // A target that emits stack checks (a Windows host emits none).
@@ -19,7 +19,7 @@ fn ir(source: &str) -> String {
 
 /// The body of the typed entry (`$sig`, else `$spec`, else `$generic`) of
 /// the source function `name`.
-fn func<'a>(ir: &'a str, name: &str) -> &'a str {
+pub(super) fn func<'a>(ir: &'a str, name: &str) -> &'a str {
     let at = ["$sig", "$spec", "$generic", "("]
         .iter()
         .map(|s| format!("@perry_fn_column__{name}{s}"))
@@ -37,7 +37,7 @@ fn func<'a>(ir: &'a str, name: &str) -> &'a str {
 }
 
 /// Labels defined in `f` that are `prefix.` followed by a number.
-fn labels(f: &str, prefix: &str) -> usize {
+pub(super) fn labels(f: &str, prefix: &str) -> usize {
     f.lines()
         .filter(|l| {
             l.strip_prefix(prefix)
@@ -49,7 +49,7 @@ fn labels(f: &str, prefix: &str) -> usize {
 }
 
 /// The lines of every block whose label is `prefix.<number>`.
-fn blocks(f: &str, prefix: &str) -> String {
+pub(super) fn blocks(f: &str, prefix: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
     for l in f.lines() {
@@ -68,10 +68,15 @@ fn blocks(f: &str, prefix: &str) -> String {
 }
 
 fn rerun_with(test: &str, var: &str, value: &str) {
+    rerun_in("column_tests", test, var, value);
+}
+
+/// `test` of the region's test module `module` must fail under `var=value`.
+pub(super) fn rerun_in(module: &str, test: &str, var: &str, value: &str) {
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            &format!("stmt::indexed_owner_loop::column_tests::{test}"),
+            &format!("stmt::indexed_owner_loop::{module}::{test}"),
             "--nocapture",
         ])
         .env(var, value)
