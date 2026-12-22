@@ -25,7 +25,35 @@ pub(crate) fn namespace_owns(m: &Model, t: Tok, a: Atom) -> bool {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
-    m.native_property(t, name).is_some() || members::ns_own_member(ns, name)
+    (m.native_property(t, name).is_some() || members::ns_own_member(ns, name))
+        && !namespace_inherits(m, t, ns, name)
+}
+
+/// Does constructor namespace 't' find 'name' past itself: its
+/// [[Prototype]] is another builtin constructor ('ns_parent': 'Error' for
+/// 'TypeError', '%TypedArray%' for 'Uint8Array') and 't' does not own the
+/// key, so OrdinaryGet (ECMA-262 10.1.8.1 step 2) asks that parent, an
+/// ordinary object the program may store onto, define on, delete from or
+/// give another prototype? Not own: the namespace's own statics do not
+/// list it, and what its declared shape names under it is the function its
+/// parent holds under the same key ('TypeError.captureStackTrace' is
+/// 'Error.captureStackTrace') or only its chain's end describes it
+/// ('TypeError.apply': '%Function.prototype%', past 'Error'). Such a read
+/// is the chain walk's: neither present at 't' nor ended there.
+pub(crate) fn namespace_inherits(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> bool {
+    let Some(parent) = ns_parent(ns) else {
+        return false;
+    };
+    if m.nsinherit_sabotage || members::ns_own_member(ns, name) {
+        return false;
+    }
+    match m.native_property(t, name) {
+        Some(p) => {
+            p.native.is_some()
+                && m.namespace_property(parent, name).and_then(|q| q.native) == p.native
+        }
+        None => true,
+    }
 }
 
 /// Read the function reference from this receiver's declared property shape.
@@ -87,6 +115,9 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
                 && n != "constructor"
                 && namespace_native(m, t, ns, n).is_some()
                 && !namespace_receiver_getter(m, t, n)
+                // Found on a parent constructor or past it: not this
+                // object's own property (`namespace_inherits`).
+                && !namespace_inherits(m, t, ns, n)
         }
         // BUFCALL: a realm function's own declared function property (the
         // declaration `<identity>.<key>`: `Buffer.from`, `URL.canParse`),
