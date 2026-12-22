@@ -1,6 +1,7 @@
 //! Unit tests: small programs lowered from source, facts checked directly.
 
 mod absent_key;
+mod abuf_len;
 mod accessor_after_data_store;
 mod accessor_keys;
 mod accessor_layout_exit;

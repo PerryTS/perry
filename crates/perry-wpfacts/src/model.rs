@@ -3658,6 +3658,13 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
     /// taken as the length.
     pub ta_birth_len_sabotage: bool,
+    /// Rule R-ABUF-LEN off (`PERRY_FACTS_ABUF_LEN=0`): a buffer constructor
+    /// called through a value shares its argument's bytes, as before the
+    /// rule (`builtins::constructors::new_builtin_ns`).
+    pub abuf_len_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=abufview`): a view constructor
+    /// called through a value shares nothing with its argument either.
+    pub abuf_view_sabotage: bool,
     /// R-TA-VIEW: the views a typed array's method makes over the memory of
     /// its receiver, by the view's template: whether the view keeps the
     /// receiver's kind (`subarray`, 23.2.3.29, default species), and the
