@@ -260,6 +260,7 @@ fn response_head(ctx: usize, response: &ResponseOut) {
             cached_headers: 0,
             cached_body_stream: response.body_present.then_some(stream.bits()),
             body_stream: response.body_present.then_some(stream.bits()),
+            file_error: None,
         },
     );
     queue_promise_resolution(promise as usize, true, handle_to_f64(id).to_bits());

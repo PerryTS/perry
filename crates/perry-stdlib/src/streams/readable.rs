@@ -183,6 +183,20 @@ pub(crate) fn alloc_readable_from_bytes(bytes: Vec<u8>) -> RsRef {
     RsRef(stream.id())
 }
 
+/// A byte stream every read of which rejects with `reason`.
+pub(crate) fn alloc_errored_readable(reason: f64) -> RsRef {
+    ensure_gc_registered();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
+    let id = alloc_readable_with_type(0, 0, 0, 0.0, true);
+    if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
+        s.started = true;
+        s.state = ReadableState::Errored;
+        s.set_error_value(reason.get_nanbox_f64().to_bits());
+    }
+    RsRef(id)
+}
+
 /// A default (not byte) readable stream that is already closed and empty.
 pub(crate) fn alloc_closed_readable() -> RsRef {
     ensure_gc_registered();

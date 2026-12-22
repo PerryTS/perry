@@ -72,6 +72,11 @@ unsafe extern "C" fn js_bun_http_response_snapshot_json(
     std::ptr::null_mut()
 }
 
+#[unsafe(no_mangle)]
+unsafe extern "C" fn js_bun_http_response_body_error(_response_handle: f64) -> f64 {
+    f64::from_bits(0x7FFC_0000_0000_0001)
+}
+
 // All requests and Agents below use their actual public app records.
 unsafe extern "C" {
     fn js_http_agent_new(options: f64) -> i64;

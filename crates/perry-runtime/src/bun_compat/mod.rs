@@ -170,6 +170,39 @@ fn captured(closure: *const ClosureHeader) -> f64 {
     js_closure_get_capture_f64(closure, 0)
 }
 
+extern "C" fn bun_file_brand(_closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+    undefined()
+}
+
+/// The one record a brand closure carries. Its address, not its code address
+/// (which a linker may fold with another trivial body), is the identity.
+fn bun_file_brand_info() -> *const JsFunctionInfo {
+    crate::fn_info!(bun_file_brand, 0; with_declared(0))
+}
+
+/// The value stored under `BUN_FILE_PATH_KEY` / `BUN_STD_FD_KEY`: a closure
+/// only this module makes, capturing the path or descriptor. A bare string or
+/// number there would let parsed JSON name any file or descriptor.
+fn bun_file_brand_value(payload: f64) -> f64 {
+    bound_method(bun_file_brand_info(), payload)
+}
+
+fn branded_payload(value: f64, key: &[u8]) -> Option<f64> {
+    let brand = heap_ptr_from_value(object_field(value, key)?)? as *const ClosureHeader;
+    std::ptr::eq(crate::closure::get_valid_info(brand), bun_file_brand_info())
+        .then(|| captured(brand))
+}
+
+/// The path of a `Bun.file(...)` value, `None` for any other value.
+fn bun_file_path(value: f64) -> Option<String> {
+    branded_payload(value, BUN_FILE_PATH_KEY).map(value_to_string)
+}
+
+/// The descriptor of `Bun.stdin` / `Bun.stdout` / `Bun.stderr`.
+fn bun_std_fd(value: f64) -> Option<i32> {
+    branded_payload(value, BUN_STD_FD_KEY).map(|fd| fd as i32)
+}
+
 /// Bytes for a hash/write payload: string → UTF-8 bytes, TypedArray /
 /// DataView → element bytes, ArrayBuffer → backing bytes, BunFile → the
 /// referenced file's contents (an I/O error surfaces via the `Err`), other
@@ -185,14 +218,13 @@ fn payload_bytes(value: f64) -> Result<Vec<u8>, crate::error::CoreError> {
     }) {
         return Ok(bytes);
     }
-    if heap_ptr_from_value(value).is_some() {
-        if let Some(path_value) = object_field(value, BUN_FILE_PATH_KEY) {
-            let path = value_to_string(path_value);
-            return std::fs::read(&path)
-                .map_err(|err| unsafe { crate::io_error::fs_error(&err, "open", &path) });
-        }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    if let Some(path) = bun_file_path(value.get_nanbox_f64()) {
+        return std::fs::read(&path)
+            .map_err(|err| unsafe { crate::io_error::fs_error(&err, "open", &path) });
     }
-    Ok(value_to_string(value).into_bytes())
+    Ok(value_to_string(value.get_nanbox_f64()).into_bytes())
 }
 
 // ---------------------------------------------------------------------------
@@ -300,6 +332,37 @@ fn read_file_or_reject(path: &str) -> Result<Vec<u8>, f64> {
         .map_err(|err| unsafe { crate::fs::build_fs_error_value(&err, "open", path) })
 }
 
+/// A `Bun.file(path)` value used as a Fetch body (`new Response(Bun.file(path))`).
+pub struct BunFileBody {
+    pub path: String,
+    /// The file's bytes, or the OS error number its read failed with.
+    pub bytes: Result<Vec<u8>, i32>,
+    /// The type Bun gives the file's extension.
+    pub mime: &'static str,
+}
+
+/// `None` for any value that is not a `Bun.file(...)`.
+pub fn bun_file_body(value: f64) -> Option<BunFileBody> {
+    const ENOENT: i32 = 2;
+    let path = bun_file_path(value)?;
+    let bytes = if let Some(bytes) = crate::embedded::lookup(&path) {
+        Ok(bytes.to_vec())
+    } else if crate::embedded::is_virtual_path(&path) {
+        Err(ENOENT)
+    } else {
+        std::fs::read(&path).map_err(|err| err.raw_os_error().unwrap_or(ENOENT))
+    };
+    let mime = mime_type_for_path(&path);
+    Some(BunFileBody { path, bytes, mime })
+}
+
+/// The error a failed `Bun.file` body read raises, as Bun reports it: node's
+/// fs error for `open` (`ENOENT: no such file or directory, open '<path>'`).
+pub fn bun_file_read_error(path: &str, errno: i32) -> f64 {
+    let error = std::io::Error::from_raw_os_error(errno);
+    unsafe { crate::fs::build_fs_error_value(&error, "open", path) }
+}
+
 extern "C" fn bun_file_text(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
     let path = value_to_string(captured(closure));
     match read_file_or_reject(&path) {
@@ -376,7 +439,7 @@ pub extern "C" fn js_bun_file(path: f64) -> f64 {
     let path_value = boxed_str(path_string.as_bytes());
 
     let obj = js_object_alloc(0, 9);
-    set_field(obj, BUN_FILE_PATH_KEY, path_value);
+    set_field(obj, BUN_FILE_PATH_KEY, bun_file_brand_value(path_value));
     set_field(obj, b"name", path_value);
     let size = if let Some(bytes) = crate::embedded::lookup(&path_string) {
         bytes.len() as u64
@@ -446,14 +509,16 @@ pub extern "C" fn js_bun_file(path: f64) -> f64 {
 /// Parent directories of a path destination are created (Bun parity).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let dest = scope.root_nanbox_f64(dest);
     let bytes = match payload_bytes(data) {
         Ok(bytes) => bytes,
         Err(err) => return promise_rejected(err.value()),
     };
 
     // Bun.stdout / Bun.stderr destination.
-    if let Some(fd_value) = object_field(dest, BUN_STD_FD_KEY) {
-        let result = if fd_value as i32 == 2 {
+    if let Some(fd) = bun_std_fd(dest.get_nanbox_f64()) {
+        let result = if fd == 2 {
             let mut out = crate::agent_state::stdio::stderr().lock();
             out.write_all(&bytes).and_then(|_| out.flush())
         } else {
@@ -469,9 +534,9 @@ pub extern "C" fn js_bun_write(dest: f64, data: f64) -> f64 {
     }
 
     // Path (string) or BunFile destination.
-    let path = if let Some(path_value) = object_field(dest, BUN_FILE_PATH_KEY) {
-        value_to_string(path_value)
-    } else if let Ok(path) = bun_path_from_value(dest) {
+    let path = if let Some(path) = bun_file_path(dest.get_nanbox_f64()) {
+        path
+    } else if let Ok(path) = bun_path_from_value(dest.get_nanbox_f64()) {
         path
     } else {
         let msg = b"Bun.write: destination must be a path, BunFile, or Bun.stdout/stderr";
@@ -528,7 +593,7 @@ extern "C" fn bun_stdin_array_buffer(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bun_stdin() -> f64 {
     let obj = js_object_alloc(0, 8);
-    set_field(obj, BUN_STD_FD_KEY, 0.0);
+    set_field(obj, BUN_STD_FD_KEY, bun_file_brand_value(0.0));
     set_field(obj, b"size", f64::INFINITY);
     set_field(obj, b"type", boxed_str(b"application/octet-stream"));
     set_field(
@@ -560,7 +625,7 @@ pub extern "C" fn js_bun_stdin() -> f64 {
 
 fn bun_std_out_like(fd: f64) -> f64 {
     let obj = js_object_alloc(0, 4);
-    set_field(obj, BUN_STD_FD_KEY, fd);
+    set_field(obj, BUN_STD_FD_KEY, bun_file_brand_value(fd));
     set_field(obj, b"type", boxed_str(b"application/octet-stream"));
     f64::from_bits(JSValue::pointer(obj as *const u8).bits())
 }
@@ -601,5 +666,45 @@ mod tests {
         }
         let value = f64::from_bits(JSValue::pointer(buffer as *const u8).bits());
         assert_eq!(payload_bytes(value).unwrap(), expected);
+    }
+
+    fn parse_json(text: &str) -> f64 {
+        let text = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        f64::from_bits(
+            unsafe { crate::json_hooks::parse_result(text) }
+                .unwrap()
+                .bits(),
+        )
+    }
+
+    /// Data cannot pose as a BunFile or a standard stream: only the values
+    /// this module makes carry the brand.
+    #[test]
+    fn json_data_is_never_a_bun_file() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let path = std::env::temp_dir().join(format!("perry-bun-brand-{}.txt", std::process::id()));
+        std::fs::write(&path, b"secret").unwrap();
+        let path = path.to_str().unwrap();
+
+        let forged = scope.root_nanbox_f64(parse_json(&format!(
+            r#"{{"__perryBunFilePath":{path:?},"__perryBunStdFd":1}}"#
+        )));
+        assert!(bun_file_body(forged.get_nanbox_f64()).is_none());
+        assert_eq!(bun_std_fd(forged.get_nanbox_f64()), None);
+        assert_eq!(
+            payload_bytes(forged.get_nanbox_f64()).unwrap(),
+            b"[object Object]"
+        );
+        js_bun_write(forged.get_nanbox_f64(), boxed_str(b"overwritten"));
+        assert_eq!(std::fs::read(path).unwrap(), b"secret");
+
+        let file = scope.root_nanbox_f64(js_bun_file(boxed_str(path.as_bytes())));
+        assert_eq!(
+            bun_file_body(file.get_nanbox_f64()).unwrap().bytes.unwrap(),
+            b"secret"
+        );
+        assert_eq!(payload_bytes(file.get_nanbox_f64()).unwrap(), b"secret");
+        assert_eq!(bun_std_fd(js_bun_stderr()), Some(2));
+        std::fs::remove_file(path).unwrap();
     }
 }

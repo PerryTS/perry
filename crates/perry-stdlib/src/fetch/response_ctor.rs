@@ -24,6 +24,7 @@ pub(super) fn alloc_response(
             cached_headers: 0,
             cached_body_stream: None,
             body_stream: None,
+            file_error: None,
         },
     );
     id
@@ -96,11 +97,15 @@ pub unsafe extern "C" fn js_response_new(
     // string argument still read afterwards.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let status_text = (!status_text_ptr.is_null()).then(|| scope.root_string_ptr(status_text_ptr));
-    let pending_bytes = take_pending_fetch_body_bytes();
-    let body_stream = take_pending_fetch_body_stream();
+    let (pending_bytes, file_error) = match take_pending_fetch_body() {
+        Some(Err(error)) => (Some(Vec::new()), Some(error)),
+        body => (body.and_then(Result::ok), None),
+    };
     // Consume before validation so a throwing constructor cannot leak body
-    // metadata into the next Response construction on this thread.
+    // metadata into the next Response construction on this thread, and before
+    // the stream, whose iterator's JS may construct one.
     let body_content_type = take_pending_fetch_body_content_type();
+    let body_stream = take_pending_fetch_body_stream();
     // Lossless raw-byte read so binary bodies survive byte-for-byte (#5435).
     // A binary body arrives as bytes with a null pointer.
     let body_opt = dispatch::body_bytes_from_header(body_ptr).or(pending_bytes);
@@ -124,6 +129,11 @@ pub unsafe extern "C" fn js_response_new(
     // A Response owns a private copy of the list: an init Headers object is
     // copied, never shared, and `response.headers` is born on its first read.
     let id = alloc_response(status_u16, status_text, headers, body, body_present);
+    if file_error.is_some() {
+        if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id) {
+            resp.file_error = file_error;
+        }
+    }
     if body_stream.is_some() {
         if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&id) {
             if let Some(stream_id) = body_stream {
@@ -193,6 +203,7 @@ pub extern "C" fn js_response_clone(handle: f64) -> f64 {
                 cached_headers: 0,
                 cached_body_stream: cloned_stream_id.map(|s| s.bits()),
                 body_stream: cloned_stream_id.map(|s| s.bits()),
+                file_error: resp.file_error.clone(),
             }
         })
     };

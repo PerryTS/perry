@@ -391,7 +391,9 @@ pub use from_source::{
     js_jsx_render_stream_from_value, js_readable_stream_from_blob,
     js_readable_stream_from_iterable, js_readable_stream_from_response,
 };
-pub(crate) use readable::{alloc_closed_readable, alloc_readable_from_bytes};
+pub(crate) use readable::{
+    alloc_closed_readable, alloc_errored_readable, alloc_readable_from_bytes,
+};
 pub use readable::{
     js_readable_stream_cancel, js_readable_stream_deferred_byte_source,
     js_readable_stream_get_reader, js_readable_stream_get_reader_with_options,
@@ -624,6 +626,14 @@ pub(crate) fn stream_id(value: f64) -> usize {
         Some(id) => id,
         None => state::object_address(value),
     }
+}
+
+/// The reason of a stream already in the errored state (no chunk left to read).
+pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
+    with_rs(stream, |s| {
+        (s.state == ReadableState::Errored).then(|| f64::from_bits(s.error_value()))
+    })
+    .flatten()
 }
 
 /// The error a readable stream ended with, if any. A stream built from an

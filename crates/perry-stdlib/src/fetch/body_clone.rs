@@ -61,12 +61,17 @@ pub(crate) fn response_body_stream(resp_id: usize) -> f64 {
     {
         return id.value();
     }
-    let bytes = match FETCH_RESPONSES.lock().unwrap().get_mut(&resp_id) {
-        Some(r) if r.body_present => std::mem::take(&mut r.body),
-        Some(_) => return f64::from_bits(TAG_NULL),
-        None => return f64::from_bits(TAG_NULL),
+    let stream = if let Some(error) = take_file_error(resp_id, false) {
+        // The stream now carries the failed read of a `Bun.file` body.
+        crate::streams::alloc_errored_readable(file_error_value(error))
+    } else {
+        let bytes = match FETCH_RESPONSES.lock().unwrap().get_mut(&resp_id) {
+            Some(r) if r.body_present => std::mem::take(&mut r.body),
+            Some(_) => return f64::from_bits(TAG_NULL),
+            None => return f64::from_bits(TAG_NULL),
+        };
+        crate::streams::alloc_readable_from_bytes(bytes)
     };
-    let stream = crate::streams::alloc_readable_from_bytes(bytes);
     if let Some(resp) = FETCH_RESPONSES.lock().unwrap().get_mut(&resp_id) {
         resp.cached_body_stream = Some(stream.bits());
         resp.body_stream = Some(stream.bits());
