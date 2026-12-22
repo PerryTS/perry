@@ -2299,6 +2299,8 @@ unsafe fn close_stream(link: OwnerLink, name: Name) {
     }
     census::note_submit(OP_CLOSE);
     let handle = entry.handle;
+    // The close is owed even when the stream is `unref()`'d.
+    let _ = with_driver(|driver| settle_ref(driver, c));
     if with_driver(|driver| driver.close(handle, name.token(OP_CLOSE)).is_ok()) == Some(true) {
         // The binding keeps this payload until the `Closed` is delivered.
         if closing::queue(link, route, Some(handle), false) {
