@@ -3,13 +3,18 @@
 //! program's `perry_intent_dispatch`; tools with `phrases` also get an
 //! `AppShortcutsProvider`.
 
-use anyhow::{bail, Result};
-use perry_hir::ir::ToolDecl;
+use anyhow::{anyhow, bail, Result};
+use perry_hir::ir::{ToolDecl, APPLE_SEARCH_SCHEMA};
 use std::collections::HashSet;
 use std::fmt::Write;
 
-/// Every declaration needs App Intents, so every one carries its floor.
+/// The App Intents floor, on every declaration without an assistant schema.
 const AVAILABLE: &str = "@available(iOS 16.0, macOS 13.0, watchOS 9.0, tvOS 16.0, *)";
+
+/// The floor of an intent with an assistant schema. watchOS and tvOS have no
+/// schemas, so `SCHEMA_PLATFORMS` leaves it out there.
+const SCHEMA_AVAILABLE: &str = "@available(iOS 18.0, macOS 15.0, visionOS 2.0, *)";
+const SCHEMA_PLATFORMS: &str = "#if !os(watchOS) && !os(tvOS)";
 
 /// Apple caps an app's App Shortcuts at ten.
 const MAX_SHORTCUTS: usize = 10;
@@ -172,7 +177,15 @@ fn swift_type(ty: &str) -> Option<&'static str> {
 
 fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Result<()> {
     let title = apple_field(tool, "title").unwrap_or(&tool.method);
-    let _ = writeln!(out, "\n{AVAILABLE}\nstruct {name}: AppIntent {{");
+    let schema = tool.apple_schema().map_err(|e| anyhow!("{what}: {e}"))?;
+    let _ = match schema {
+        None => writeln!(out, "\n{AVAILABLE}\nstruct {name}: AppIntent {{"),
+        Some(schema) => writeln!(
+            out,
+            "\n{SCHEMA_PLATFORMS}\n{SCHEMA_AVAILABLE}\n@AppIntent(schema: .{schema})\nstruct {name} {{"
+        ),
+    };
+    let search = schema == Some(APPLE_SEARCH_SCHEMA);
     let _ = writeln!(
         out,
         "    static let title: LocalizedStringResource = {}",
@@ -186,9 +199,11 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         );
     }
     for p in &tool.parameters {
+        // The search schema names its parameter.
+        let property = if search { "criteria" } else { &p.name };
         // `perform` would share its name with the intent's method, and Swift
         // reserves `$` for the property wrapper's projection.
-        if p.name == "perform" || p.name.contains('$') {
+        if property == "perform" || property.contains('$') {
             bail!(
                 "{what}: parameter `{}` cannot be an App Intent property",
                 p.name
@@ -206,11 +221,11 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         if let Some(description) = string_field(&p.config, "description") {
             let _ = write!(args, ", description: {}", literal(description));
         }
+        let ty = if search { "StringSearchCriteria" } else { ty };
         let optional = if p.required { "" } else { "?" };
         let _ = writeln!(
             out,
-            "\n    @Parameter({args})\n    var `{}`: {ty}{optional}",
-            p.name
+            "\n    @Parameter({args})\n    var `{property}`: {ty}{optional}"
         );
     }
     let (returns, value) = match tool.result {
@@ -256,7 +271,13 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
     };
     let _ = writeln!(out, "        {binding} args: [String: Any] = [:]");
     for p in &tool.parameters {
-        if p.required {
+        if search {
+            let _ = writeln!(
+                out,
+                "        args[{}] = self.`criteria`.term",
+                literal(&p.name)
+            );
+        } else if p.required {
             let _ = writeln!(
                 out,
                 "        args[{}] = self.`{}`",
@@ -288,6 +309,9 @@ fn emit_intent(out: &mut String, tool: &ToolDecl, name: &str, what: &str) -> Res
         }
     }
     out.push_str("    }\n}\n");
+    if schema.is_some() {
+        out.push_str("#endif\n");
+    }
     Ok(())
 }
 

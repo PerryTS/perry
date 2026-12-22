@@ -33,7 +33,62 @@ pub struct ToolParam {
     pub config: Map<String, Value>,
 }
 
+/// The schema whose one parameter is a search term.
+pub const APPLE_SEARCH_SCHEMA: &str = "system.search";
+
+/// The Apple assistant schemas a tool can fill. Every other schema requires
+/// parameters or results of entity and enum types a tool cannot declare.
+const APPLE_SCHEMAS: [&str; 4] = [
+    APPLE_SEARCH_SCHEMA,
+    "camera.switchDevice",
+    "camera.stopCapture",
+    "journal.createAudioEntry",
+];
+
 impl ToolDecl {
+    /// The assistant schema `apple.schema` opts into, checked against the
+    /// rules `appintentsmetadataprocessor` applies to its parameters.
+    pub fn apple_schema(&self) -> Result<Option<&str>, String> {
+        let apple = self.config.get("apple");
+        let Some(schema) = apple.and_then(|a| a.get("schema")) else {
+            return Ok(None);
+        };
+        let Some(schema) = schema.as_str() else {
+            return Err("`apple.schema` must be a string".into());
+        };
+        if !APPLE_SCHEMAS.contains(&schema) {
+            return Err(format!(
+                "`apple.schema` `{schema}` is not supported; use one of {}",
+                APPLE_SCHEMAS.join(", ")
+            ));
+        }
+        if schema == APPLE_SEARCH_SCHEMA {
+            if !matches!(self.parameters.as_slice(), [p] if p.required && p.ty == "string") {
+                return Err(format!(
+                    "`apple.schema` `{schema}` takes one required string parameter"
+                ));
+            }
+        } else if let Some(p) = self.parameters.iter().find(|p| p.required) {
+            return Err(format!(
+                "`apple.schema` `{schema}` takes no parameters of its own, so parameter `{}` must be optional",
+                p.name
+            ));
+        }
+        // One `AppShortcutsProvider` serves every OS version, and it cannot
+        // name an intent newer than itself.
+        let phrases = apple
+            .and_then(|a| a.get("phrases"))
+            .or_else(|| self.config.get("phrases"))
+            .and_then(Value::as_array);
+        if phrases.is_some_and(|p| !p.is_empty()) {
+            return Err(
+                "a tool with `apple.schema` cannot have `phrases`; set `apple.phrases` to `[]`"
+                    .into(),
+            );
+        }
+        Ok(Some(schema))
+    }
+
     /// String `key` from the `mcp` override object, else the top-level one.
     fn mcp_field(&self, key: &str) -> Option<&str> {
         self.config
