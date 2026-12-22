@@ -15,3 +15,4 @@ console.log(inspect(e, { showHidden: true }));
 console.log(inspect([1, 2], { showHidden: true }));
 const s: any = [1, , 3];
 s.name = "n";
+console.log(inspect(b, { showHidden: true }));

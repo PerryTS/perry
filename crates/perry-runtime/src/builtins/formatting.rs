@@ -469,14 +469,14 @@ fn format_function_show_hidden(
     base: String,
     depth: usize,
 ) -> String {
-    // Past the depth limit Node names only the constructor: its own keys are
-    // what would be expanded.
-    if depth > inspect_depth_limit() {
-        return "[Function]".to_string();
-    }
+    // A back-reference wins over the depth limit, past which Node names only
+    // the constructor: its own keys are what would be expanded.
     let addr = closure_ptr as usize;
     if let Err(id) = inspect_enter_circular(addr) {
         return format!("[Circular *{id}]");
+    }
+    if depth > inspect_depth_limit() {
+        return inspect_finish_circular(addr, "[Function]".to_string());
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let function = scope.root_nanbox_f64(f64::from_bits(crate::value::POINTER_TAG | addr as u64));
@@ -1959,8 +1959,16 @@ fn format_accessor_property(
     if inspect_getters_enabled() && has_getter {
         if acc.get & crate::value::POINTER_MASK != 0 {
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
-            let value = f64::from_bits(value.bits());
-            return format!("[{}: {}]", label, format_jsvalue_for_json(value, depth + 1));
+            let rendered = format_jsvalue_for_json(f64::from_bits(value.bits()), depth + 1);
+            // Node prints an object result after the label, a primitive inside it.
+            let is_object = value.is_pointer()
+                && !value.is_any_string()
+                && !crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize);
+            return if is_object {
+                format!("[{label}] {rendered}")
+            } else {
+                format!("[{label}: {rendered}]")
+            };
         }
     }
 
