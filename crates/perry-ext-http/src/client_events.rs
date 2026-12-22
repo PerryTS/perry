@@ -222,10 +222,15 @@ pub(crate) unsafe fn fire_incoming_event(incoming: Handle, event: &str, arg: Opt
 
 unsafe fn handle_incoming_transport_abort(request_handle: Handle, incoming: Handle, error: f64) {
     unsafe {
-        client_incoming_read::mark_destroyed(incoming);
-        fire_incoming_event(incoming, "aborted", None);
-        fire_incoming_event(incoming, "error", Some(error));
-        fire_incoming_event(incoming, "close", None);
+        // A message its program destroyed emits its own events.
+        let destroyed =
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.destroyed);
+        if destroyed != Some(true) {
+            client_incoming_read::mark_destroyed(incoming);
+            fire_incoming_event(incoming, "aborted", None);
+            fire_incoming_event(incoming, "error", Some(error));
+            fire_incoming_event(incoming, "close", None);
+        }
         if let Some(socket) = crate::current_request_socket(request_handle) {
             perry_ext_net::native_transport::destroy(socket.value());
         }

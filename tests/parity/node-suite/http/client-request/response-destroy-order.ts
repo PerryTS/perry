@@ -75,3 +75,76 @@ await run("read to its end, neither listens", { whole: true, at: "end", requestL
 const agent = new http.Agent({ keepAlive: true });
 await run("keep-alive agent", { agent });
 agent.destroy();
+
+// What listeners do meanwhile changes neither the order nor what still comes,
+// and a request that already closed gets no error.
+type Pair = { req: http.ClientRequest; res: http.IncomingMessage };
+async function meanwhile(label: string, whole: boolean, act: (pair: Pair) => void) {
+  log = [];
+  const server = http.createServer((_req, res) => {
+    res.write("part");
+    if (whole) res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as any).port;
+  const req = http.get({ host: "127.0.0.1", port, agent: false }, (res) => {
+    act({ req, res });
+    res.on("aborted", () => log.push("res aborted"));
+    res.on("end", () => log.push("res end"));
+    res.on("error", (e) => log.push(`res error ${e.message}`));
+    res.on("close", () => log.push("res close"));
+  });
+  req.on("error", (e) => log.push(`req error ${e.message}`));
+  const closed = new Promise<void>((resolve) => req.on("close", () => {
+    log.push("req close");
+    resolve();
+  }));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  server.closeAllConnections();
+  await closed;
+  await new Promise((resolve) => server.close(resolve));
+  console.log(`${label}\n  ${log.join("\n  ")}`);
+}
+const boom = () => new Error("boom");
+const fails = () => {
+  throw new Error("listener");
+};
+const afterEof = (res: http.IncomingMessage, reason?: Error) =>
+  setTimeout(() => {
+    res.destroy(reason);
+    log.push("destroyed");
+  }, 40);
+
+await meanwhile("received, then destroyed unread", true, ({ res }) => {
+  res.pause();
+  afterEof(res, boom());
+});
+await meanwhile("received, then destroyed unread, no reason", true, ({ res }) => {
+  res.pause();
+  afterEof(res);
+});
+const soon = (res: http.IncomingMessage) => process.nextTick(() => res.destroy(boom()));
+await meanwhile("the request's 'error' listener throws", false, ({ req, res }) => {
+  req.prependListener("error", fails);
+  soon(res);
+});
+for (const name of ["error", "close", "aborted"])
+  await meanwhile(`the response's '${name}' listener throws`, false, ({ res }) => {
+    res.on(name, fails);
+    soon(res);
+  });
+await meanwhile("the request's 'error' listener destroys it", false, ({ req, res }) => {
+  req.on("error", () => log.push(`req.destroy, destroyed ${req.destroy().destroyed}`));
+  soon(res);
+});
+for (const name of ["aborted", "error", "close"])
+  await meanwhile(`the response's '${name}' listener destroys the request`, false, ({ req, res }) => {
+    res.on(name, () => log.push(`req.destroy, destroyed ${req.destroy().destroyed}`));
+    soon(res);
+  });
+await meanwhile("req.destroy() right after", false, ({ req, res }) => {
+  process.nextTick(() => {
+    res.destroy(boom());
+    req.destroy(new Error("other"));
+  });
+});

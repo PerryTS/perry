@@ -447,6 +447,20 @@ pub(crate) fn abandon(handle: Handle) {
     unsafe { finish_agent_request(handle, false) };
 }
 
+/// The request has not emitted `'close'`.
+pub(crate) fn is_open(handle: Handle) -> bool {
+    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| !req.close_emitted).unwrap_or(false)
+}
+
+/// The response's queued edges end this request; see [`abandon`].
+fn close_is_owed(handle: Handle) -> bool {
+    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.incoming_handle)
+        .and_then(|incoming| {
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.request_close)
+        })
+        .unwrap_or(false)
+}
+
 pub(crate) fn close_abandoned(handle: Handle) {
     with_state_mut(handle, |state| state.destroyed = true);
     client_events::fire_request_close_once(handle);
@@ -476,7 +490,7 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
     let already = with_state_mut(handle, |state| {
         std::mem::replace(&mut state.destroyed, true)
     });
-    if already {
+    if already || close_is_owed(handle) {
         return handle;
     }
     // #4909 — Node teardown: destroying an in-flight request (sent, no
