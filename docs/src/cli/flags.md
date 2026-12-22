@@ -600,10 +600,17 @@ parameters, and its name appears nowhere else in the module but after `new` or
 `number` only for fields whose every store is proven numeric) when the source
 literal spells out every key itself; a `{}` filled in by later stores keeps no
 annotation. CommonJS
-modules Perry wraps are skipped. The compile fails, writing nothing, when a
+modules Perry wraps are skipped. The build behind `--emit-types` skips function
+inlining, which would take a call away from its callee: a signature proven
+without that call would contradict the source, such as `x: number[]` on a
+function also called with a string. The compile fails, writing nothing, when a
 destination would replace any input source or resolves outside `DIR` through a
 symlink. The annotations are bounded by the proof rate
 `--opt-report` measures, so most bindings in dynamic code stay unannotated.
+`scripts/emit_types_accuracy.py` measures the annotations against real code:
+it erases the types of `.ts` files with Node, compiles the result, and compares
+each emitted annotation with the one the author wrote; with `--tsc`, it also
+counts the type errors an annotation adds to the file.
 
 ## Output Optimization
 
