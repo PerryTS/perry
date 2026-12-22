@@ -162,3 +162,31 @@ entry:
         );
     }
 }
+
+#[test]
+fn slots_lent_to_borrowing_helpers_keep_the_tail_call() {
+    let ir = r#"
+declare i64 @js_array_push_f64_spec_or_method(ptr, double, ptr)
+declare void @js_literal_shape_initialize(double, ptr, ptr, i32)
+@keys = global i64 0
+define preserve_nonecc double @f(ptr %arr, double %v) noinline "perry-js-frame" "perry-proper-tail-calls" gc "statepoint-example" {
+entry:
+  %own = alloca i32
+  %values = alloca [2 x double]
+  %pushed = call i64 @js_array_push_f64_spec_or_method(ptr %arr, double %v, ptr %own)
+  %first = getelementptr double, ptr %values, i64 0
+  store double %v, ptr %first
+  call void @js_literal_shape_initialize(double %v, ptr @keys, ptr %values, i32 2)
+  %r = call preserve_nonecc double @f(ptr %arr, double %v)
+  ret double %r
+}
+"#;
+    let context = inkwell::context::Context::create();
+    let module = crate::inprocess::parse_ir_text(&context, ir, "tail_calls").unwrap();
+    assert_eq!(
+        super::apply(&module).unwrap(),
+        1,
+        "{}",
+        module.print_to_string()
+    );
+}

@@ -39,10 +39,31 @@ function grow(n: number, s: string, l: any): number {
 function shrink(n: number, s: string, l: any): number {
   return grow(n, s + "c", l);
 }
+// Callers whose stack slots a runtime helper borrows for one call: an
+// object literal's value array, `push`'s out-parameter.
+type Link = { v: number; next: Link | null };
+function build(n: number, acc: Link | null, s: string): number {
+  if (n === 0) return length(acc, 0) + s.length;
+  return extend(n - 1, { v: n, next: acc }, s.length > 64 ? "x" : s + n);
+}
+function extend(n: number, acc: Link | null, s: string): number {
+  return build(n, { v: -n, next: acc }, s);
+}
+function ping(n: number, acc: number[]): number {
+  if (n === 0) return acc.length;
+  acc.push(n);
+  return pong(n - 1, acc, "s" + n);
+}
+function pong(n: number, acc: number[], tag: string): number {
+  if (tag.length > 100) return -1;
+  return ping(n, acc);
+}
 for (const run of [
   () => [isOdd(10_000_001), isEven(6)],
   () => new Counter().count(10_000_000, 0),
   () => grow(3_000_000, "", null),
+  () => build(1_000_000, null, ""),
+  () => ping(1_000_000, []),
 ]) {
   try {
     console.log(String(run()));
@@ -100,12 +121,12 @@ fn bun_platform_reuses_frames_and_node_overflows() {
     std::fs::write(dir.path().join("main.ts"), PROGRAM).expect("write entry");
     assert_eq!(
         compile_and_run(dir.path(), None),
-        "RangeError\nRangeError\nRangeError\n"
+        "RangeError\nRangeError\nRangeError\nRangeError\nRangeError\n"
     );
     if REUSES_FRAMES {
         assert_eq!(
             compile_and_run(dir.path(), Some("bun")),
-            "true,true\n20000000\n1000000037\n"
+            "true,true\n20000000\n1000000037\n2000007\n1000000\n"
         );
     }
 }
