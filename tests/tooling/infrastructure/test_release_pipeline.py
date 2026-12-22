@@ -97,6 +97,48 @@ where.exe() { :; }
                     'PATH': tmp + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
+    def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
+        # A crt-static glibc host cannot build the analyzer's proc-macros.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = 'x86_64-unknown-linux-musl'
+            script = (ROOT / 'scripts/build_linux_musl.sh').read_text().replace('/opt/perry-musl', tmp)
+            tools = {
+                'uname': 'echo x86_64',
+                'getconf': 'echo glibc 2.31',
+                'rustup': ':',
+                'rustc': f'[ "$1" = -vV ] && echo "host: x86_64-unknown-linux-gnu" || echo {tmp}',
+                'mbx': 'echo "target=$RUSTFLAGS" >> "$FLAGS_LOG"',
+                'cargo': 'echo "host=${RUSTFLAGS-unset}" >> "$FLAGS_LOG"',
+                'file': ':',
+                'readelf': ':',
+                'llvm-config': 'echo 23.1.8',
+            }
+            outputs = [f'bin/{tool}' for tool in tools]
+            outputs += ['lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld', f'out/{target}/prod/perry']
+            for name in outputs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('#!/bin/bash\n' + tools.get(path.name, ':') + '\n')
+                path.chmod(0o755)
+            for library in ('libstdc++.a', 'liblldWasm.a', 'liblldCommon.a'):
+                (root / 'lib' / library).write_text('archive')
+            log = root / 'flags'
+            result = shell(script.replace('${1:?', '${TARGET:?'), env={
+                'PATH': f'{tmp}/bin{os.pathsep}{os.environ["PATH"]}', 'CARGO_HOME': tmp,
+                'CARGO_TARGET_DIR': f'{tmp}/out', 'LLVM_SYS_231_PREFIX': tmp,
+                'PERRY_HOST_LLVM_PREFIX': tmp, 'PERRY_LLD_DIR': tmp, 'PERRY_RELEASE_WASI': '1',
+                'PERRY_MUSL_CXX': 'clang++', 'PERRY_MUSL_CXXFLAGS': '-nostdinc++',
+                'TARGET': target, 'FLAGS_LOG': str(log),
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            lines = log.read_text().splitlines()
+            targets = [line for line in lines if line.startswith('target=')]
+            self.assertTrue(targets)
+            for line in targets:
+                self.assertIn('+crt-static', line)
+            self.assertEqual([line for line in lines if line.startswith('host=')], ['host=unset'])
+
     def test_manifest_version_is_separate_from_download_tag(self):
         source = step('preflight', 'Resolve run mode')
         cases = [
@@ -316,6 +358,132 @@ npm() { printf '%s\n' "$*" >> "$CALLS"; }
             calls = (root / 'calls').read_text()
             self.assertIn('publish ./platform.tgz', calls)
             self.assertNotIn('publish ./wrapper.tgz', calls)
+
+    def test_intel_llvm_kegs_are_cached_whole_and_relinked(self):
+        action = yaml.safe_load((ROOT / '.github/actions/setup-llvm23/action.yml').read_text())
+        steps = {s['name'].removesuffix(' (macOS x86_64)'): s for s in action['runs']['steps']}
+        names = list(steps)
+        versions, adopt, pack = (steps[n]['run'] for n in (
+            'LLVM 23 keg versions', 'Adopt LLVM 23 kegs', 'Pack LLVM 23 kegs'))
+        install = steps['LLVM 23 (macOS, brew)']
+        # The save follows the install and the pack, before anything else can fail.
+        first = names.index('LLVM 23 (macOS, brew)')
+        self.assertEqual(names[first + 1:first + 3], ['Pack LLVM 23 kegs', 'Save LLVM 23 kegs'])
+        self.assertEqual(steps['Save LLVM 23 kegs']['if'],
+                         "steps.llvm-kegs-pack.outputs.packed == 'true'")
+        guard = steps['Pack LLVM 23 kegs']['if']
+        self.assertIn("&& github.ref == 'refs/heads/main'", guard)
+        self.assertIn('&& contains(fromJSON(\'["schedule", "push", "workflow_dispatch"]\'), '
+                      'github.event_name)', guard)
+        # Any run's entry of the exact versions, the newest first.
+        key = '${{ steps.llvm-kegs.outputs.key }}-'
+        restore, save = (steps[n]['with'] for n in ('Restore LLVM 23 kegs', 'Save LLVM 23 kegs'))
+        self.assertEqual(restore['restore-keys'], key)
+        self.assertEqual(save['key'], key + '${{ github.run_id }}-${{ github.run_attempt }}')
+        self.assertEqual(save['path'], restore['path'])
+        # Unusable kegs do not fail the job: the install runs unless they were adopted.
+        self.assertIs(steps['Adopt LLVM 23 kegs']['continue-on-error'], True)
+        self.assertEqual(install['env']['KEGS_ADOPTED'],
+                         '${{ steps.llvm-kegs-adopt.outputs.adopted }}')
+        self.assertIn('if [ "$KEGS_ADOPTED" != true ]; then\n  brew install', install['run'])
+        self.assertIn("&& steps.llvm-kegs-adopt.outputs.adopted != 'true'", guard)
+        # Like brew: unlink acts on the keg opt/ names, and link refuses while
+        # another version is linked.
+        brew = r'''#!/bin/bash
+name="${!#}"
+case "$1" in
+  --prefix) echo "$PREFIX" ;;
+  --cellar) echo "$PREFIX/Cellar" ;;
+  update) ;;
+  deps) echo zstd ;;
+  info) [[ $3 == llvm@23 && $# == 3 ]] && { echo '{"formulae":[{"name":"llvm"}]}'; exit; }
+    echo '{"formulae":[{"name":"llvm","versions":{"stable":"23.1.8"},"revision":0},
+      {"name":"zstd","versions":{"stable":"1.6.0"},"revision":'"$REVISION"'}]}' ;;
+  unlink) [[ $(readlink "$PREFIX/opt/$name") == "../Cellar/$(cat "$PREFIX/linked/$name")" ]] \
+    && rm "$PREFIX/linked/$name"; exit 0 ;;
+  link) [[ ! -e $PREFIX/linked/$name ]] || { echo "already linked: $name" >&2; exit 1; }
+    [[ $name != llvm ]] || { echo 'llvm is keg-only' >&2; exit 1; }
+    readlink "$PREFIX/opt/$name" | sed 's,^../Cellar/,,' > "$PREFIX/linked/$name" ;;
+  *) echo "unexpected brew $*" >&2; exit 99 ;;
+esac
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'bin').mkdir()
+            for tool, source in (('brew', brew), ('sw_vers', '#!/bin/bash\necho 26.2\n'),
+                                 ('shasum', '#!/bin/bash\nexec python3 -c "import hashlib, sys; '
+                                  'print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"\n')):
+                (root / 'bin' / tool).write_text(source)
+                (root / 'bin' / tool).chmod(0o755)
+            env = {'PATH': f"{root / 'bin'}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': tmp,
+                   'RUNNER_OS': 'macOS', 'RUNNER_ARCH': 'X64', 'GITHUB_OUTPUT': str(root / 'out')}
+
+            def run(source, prefix, **extra):
+                return shell(source, cwd=root, env={**env, 'PREFIX': str(root / prefix), **extra})
+
+            def outputs(revision):
+                (root / 'out').write_text('')
+                result = run(versions, 'old', REVISION=revision)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return dict(line.split('=', 1) for line in (root / 'out').read_text().splitlines())
+
+            out = outputs('1')
+            self.assertEqual(out['kegs'].split(), ['llvm/23.1.8', 'zstd/1.6.0_1'])
+            self.assertRegex(out['key'], r'^llvm23-kegs-macOS-X64-26-[0-9a-f]{16}$')
+            self.assertNotEqual(out['key'], outputs('2')['key'])
+
+            kegs, tar = out['kegs'], root / 'llvm23-kegs.tar'
+            head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+
+            def packed(sha=head):
+                (root / 'out').write_text('')
+                result = shell(pack, env={**env, 'PREFIX': str(root / 'old'), 'KEGS': kegs,
+                                          'GITHUB_SHA': sha})
+                self.assertEqual('packed=true' in (root / 'out').read_text(), tar.exists())
+                return result.returncode, tar.exists()
+
+            for keg in kegs.split():
+                self.assertEqual(packed(), (1, False), 'an incomplete install must not be packed')
+                (root / 'old/Cellar' / keg / 'bin').mkdir(parents=True)
+                (root / 'old/Cellar' / keg / 'INSTALL_RECEIPT.json').write_text('{}')
+            tools = root / 'old/Cellar/llvm/23.1.8/bin'
+            for tool in ('llvm-config', 'opt', 'clang'):
+                (tools / tool).write_text('#!/bin/bash\necho 23.1.8\n')
+                (tools / tool).chmod(0o755)
+            # A release rebuilt from a tag runs on main with another commit checked out.
+            self.assertEqual(packed(SHA), (0, False))
+            self.assertEqual(packed(), (0, True))
+            good = tar.read_bytes()
+            (tools / 'opt').write_text('#!/bin/bash\necho "Library not loaded" >&2; exit 134\n')
+            self.assertEqual(packed(), (0, True))
+            broken = tar.read_bytes()
+
+            def tree(prefix):
+                return {str(p.relative_to(prefix)): p.is_symlink() and os.readlink(p)
+                        or p.is_file() and p.read_text() for p in prefix.rglob('*')}
+
+            for name, archive, usable in (('good', good, True), ('broken', broken, False),
+                                          ('cut', good[:len(good) // 4], False)):
+                with self.subTest(archive=name):
+                    new = root / name
+                    for directory in ('opt', 'linked', 'Cellar/zstd/1.5.0'):
+                        (new / directory).mkdir(parents=True)
+                    (new / 'opt/zstd').symlink_to('../Cellar/zstd/1.5.0')
+                    (new / 'linked/zstd').write_text('zstd/1.5.0\n')
+                    before = tree(new)
+                    tar.write_bytes(archive)
+                    (root / 'out').write_text('')
+                    result = run(adopt, name, KEGS=kegs, FORMULA=out['formula'])
+                    self.assertEqual(result.returncode == 0, usable, result.stdout + result.stderr)
+                    self.assertEqual('adopted=true' in (root / 'out').read_text(), usable)
+                    self.assertFalse(tar.exists() or (root / 'llvm23-kegs').exists())
+                    if not usable:
+                        self.assertEqual(tree(new), before, 'the image must be left as it was')
+                        continue
+                    for keg in kegs.split():
+                        linked = new / 'opt' / keg.split('/')[0]
+                        self.assertEqual(linked.resolve(), (new / 'Cellar' / keg).resolve())
+                    self.assertEqual((new / 'linked/zstd').read_text().strip(), 'zstd/1.6.0_1')
 
     def test_apt_install_still_gates_after_update_failure(self):
         workflows = [JOBS, yaml.safe_load((ROOT / '.github/workflows/test.yml').read_text())['jobs']]

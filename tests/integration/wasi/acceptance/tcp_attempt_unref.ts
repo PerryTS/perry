@@ -13,6 +13,9 @@ server.listen(0, "127.0.0.1", () => {
     port,
     host: "custom.test",
     autoSelectFamily: true,
+    // The default, 500 ms, ties with the guard below on a host that is slow to
+    // refuse ::1.
+    autoSelectFamilyAttemptTimeout: 100,
     lookup: (_h: string, _o: any, cb: any) =>
       setTimeout(
         () =>
