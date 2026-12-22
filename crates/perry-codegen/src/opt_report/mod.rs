@@ -44,7 +44,7 @@ mod emit_types;
 mod render;
 
 pub(crate) use callbacks::scan_module;
-pub use emit_types::{annotate_sources, AnnotatedModule};
+pub use emit_types::{annotate_sources, AnnotatedModule, TsSignature};
 pub use render::{render_json, render_text};
 
 use std::cell::RefCell;
@@ -500,6 +500,10 @@ pub struct Entry {
     /// recorded the same entry. Not part of the JSON schema.
     #[serde(skip)]
     pub specialized: bool,
+    /// For a typed function's specialized-ABI row: the TypeScript types its
+    /// whole-program signature proves. Not part of the JSON schema.
+    #[serde(skip)]
+    pub signature: Option<TsSignature>,
 }
 
 impl Entry {
@@ -1026,6 +1030,7 @@ fn deny_in_scope(d: Denial<'_>, alloc_context: Option<String>, alloc_ordinal: Op
         alloc_context,
         alloc_ordinal,
         specialized: false,
+        signature: None,
     });
 }
 
@@ -1059,6 +1064,7 @@ pub(crate) fn deny_named(function: &str, region: RegionKind, d: Denial<'_>) {
         alloc_context: None,
         alloc_ordinal: None,
         specialized: false,
+        signature: None,
     });
 }
 
@@ -1100,6 +1106,41 @@ pub(crate) fn select(
     loop_depth: u32,
     detail: Option<String>,
 ) {
+    select_with_signature(
+        position, name, local_id, analysis, rep, loop_depth, detail, None,
+    );
+}
+
+/// The specialized-ABI win for `f`, with the signature's TypeScript types when
+/// `plan` is the typed function's only body.
+pub(crate) fn select_spec_entry(f: &perry_hir::Function, plan: &crate::codegen::SpecFnPlan) {
+    if !enabled() {
+        return;
+    }
+    let reps: Vec<String> = plan.reps.iter().map(|r| r.label()).collect();
+    select_with_signature(
+        Position::Param,
+        "(parameters + return)",
+        None,
+        Analysis::SpecAbi,
+        &reps.join(","),
+        0,
+        Some(format!("specialized entry for {}", f.name)),
+        TsSignature::of(f, plan),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_with_signature(
+    position: Position,
+    name: &str,
+    local_id: Option<u32>,
+    analysis: Analysis,
+    rep: &str,
+    loop_depth: u32,
+    detail: Option<String>,
+    signature: Option<TsSignature>,
+) {
     if !enabled() {
         return;
     }
@@ -1139,6 +1180,7 @@ pub(crate) fn select(
         alloc_context: None,
         alloc_ordinal: None,
         specialized: false,
+        signature,
     });
 }
 
@@ -1178,6 +1220,7 @@ pub(crate) fn select_explicit(
         alloc_context: None,
         alloc_ordinal: None,
         specialized: false,
+        signature: None,
     });
 }
 
@@ -1250,6 +1293,7 @@ pub(crate) fn consume(
         alloc_context: None,
         alloc_ordinal: None,
         specialized: false,
+        signature: None,
     });
 }
 
@@ -1301,6 +1345,7 @@ pub(crate) fn unconsumed(u: Unconsumed<'_>) {
         alloc_context: None,
         alloc_ordinal: None,
         specialized: false,
+        signature: None,
     });
 }
 
@@ -1381,6 +1426,7 @@ mod tests {
             alloc_context: None,
             alloc_ordinal: None,
             specialized: false,
+            signature: None,
         }
     }
 
