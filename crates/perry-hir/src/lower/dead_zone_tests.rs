@@ -202,3 +202,62 @@ fn var_and_function_declarations_have_no_dead_zone() {
     let stmts = body("g(v); v = 1; g(h()); var v; function h() { return 1; }");
     assert!(throws(&stmts).is_empty(), "{stmts:#?}");
 }
+
+/// The source of a `for..of` or `for..in` head sees bindings nothing ever
+/// initializes, so a closure made there throws and captures nothing.
+#[test]
+fn a_closure_in_a_loop_head_source_always_throws() {
+    for head in ["const x of", "let x in", "const { x } of", "const [x] of"] {
+        let stmts = body(&format!(
+            "let x = 1; let save; for ({head} (save = () => x, p)) g(x); return save;"
+        ));
+        assert_eq!(throws(&stmts), ["x"], "{head}: {stmts:#?}");
+        tdz_check::for_each_stmts_expr(&stmts, &mut |expr| {
+            if let Expr::Closure { captures, .. } = expr {
+                assert!(captures.is_empty(), "{head}: {stmts:#?}");
+            }
+        });
+    }
+    let own_name = body("for (const x of p.map((x) => g(x))) g(x);");
+    assert!(throws(&own_name).is_empty(), "{own_name:#?}");
+}
+
+#[test]
+fn a_closure_in_a_pattern_reaches_a_later_leaf() {
+    for pattern in ["{ a = () => b, b }", "[a = () => b, b]"] {
+        let stmts = body(&format!("const {pattern} = p; return a;"));
+        assert!(throws(&stmts).is_empty(), "{pattern}: {stmts:#?}");
+        let b = declared(&stmts, "b")[0];
+        let mut captured = HashSet::new();
+        tdz_check::for_each_stmts_expr(&stmts, &mut |expr| {
+            if let Expr::Closure { captures, .. } = expr {
+                captured.extend(captures.iter().copied());
+            }
+        });
+        assert_eq!(captured, HashSet::from([b]), "{pattern}: {stmts:#?}");
+    }
+}
+
+#[test]
+fn a_member_decorator_reads_the_dead_zone() {
+    for member in ["@g(y) m() {}", "@g(y) f = 1;", "@g(y) static m() {}"] {
+        let module = lower(&format!(
+            "function g(x?: any): any {{ return x; }}\n\
+             export function f() {{ class A {{ {member} }} const y = 1; return A; }}"
+        ));
+        let class = module.classes.iter().find(|c| c.name.starts_with('A'));
+        let class = class.expect("class A");
+        let args: Vec<&Expr> = class
+            .methods
+            .iter()
+            .chain(&class.static_methods)
+            .flat_map(|m| &m.decorators)
+            .chain(class.fields.iter().flat_map(|f| &f.decorators))
+            .flat_map(|d| &d.args)
+            .collect();
+        assert!(
+            matches!(args.as_slice(), [arg] if thrown(arg) == Some("y")),
+            "{member}: {args:#?}"
+        );
+    }
+}

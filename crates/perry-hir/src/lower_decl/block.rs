@@ -18,7 +18,7 @@ mod switch_case_tdz;
 mod var_names;
 
 pub(crate) use closure_ident_scan::cic_function;
-use closure_ident_scan::{cic_expr, cic_stmt, class_binding_reads_stmt, reads_class};
+use closure_ident_scan::{cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, reads_class};
 pub(crate) use forward_class_bindings::{
     hidden_name, is_hidden_pending_binding, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
@@ -164,10 +164,12 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
             ) {
                 for decl in &var_decl.decls {
                     // A declarator's initializer may create a closure that
-                    // captures that declarator or a later sibling declarator.
+                    // captures that declarator or a later sibling declarator, and
+                    // so may a default or a computed key of its pattern.
                     if let Some(init) = &decl.init {
                         cic_expr(init, false, &mut seen_closure_refs);
                     }
+                    cic_pat(&decl.name, &mut seen_closure_refs);
                     if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
                         continue;
                     }
@@ -375,10 +377,13 @@ pub(crate) fn pre_register_forward_captured_lets(
                         // (the minified `new Promise` executor shape — without
                         // it the `resolve` never fires and the awaiting caller
                         // hangs). Cross-statement forward-refs are handled by
-                        // the trailing `cic_stmt`.
+                        // the trailing `cic_stmt`. A closure in a default or a
+                        // computed key of the pattern reaches a later leaf the
+                        // same way.
                         if let Some(init) = &decl.init {
                             cic_expr(init, false, &mut seen_closure_refs);
                         }
+                        cic_pat(&decl.name, &mut seen_closure_refs);
                         // #10363: an ambient declarator binds nothing.
                         if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
                             continue;

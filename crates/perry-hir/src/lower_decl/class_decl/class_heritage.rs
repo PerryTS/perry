@@ -2,15 +2,11 @@ use super::*;
 
 /// Class heritage is evaluated inside the class's lexical name binding. That
 /// binding is uninitialized until the heritage expression finishes, so
-/// `class C extends C {}` (including a parenthesized `C`) must fail with a
+/// `class C extends C {}` (including a parenthesized or cast `C`) must fail with a
 /// ReferenceError instead of resolving an outer binding or creating a
 /// recursive static parent edge.
 fn is_class_self_heritage(expr: &ast::Expr, inner_name: &str) -> bool {
-    match expr {
-        ast::Expr::Ident(ident) => ident.sym == inner_name,
-        ast::Expr::Paren(paren) => is_class_self_heritage(&paren.expr, inner_name),
-        _ => false,
-    }
+    crate::lower::dead_zone::first_ident(expr).is_some_and(|ident| ident.sym == inner_name)
 }
 
 /// The throw of a heritage that reads a binding in its dead zone before it

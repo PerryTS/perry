@@ -755,9 +755,17 @@ fn rw_stmt(stmt: &mut Stmt, rw: &Rw<'_>, at: u32) {
     }
 }
 
+fn rw_decorators(decorators: &mut [Decorator], rw: &Rw<'_>, at: u32) {
+    for arg in decorators.iter_mut().flat_map(|d| &mut d.args) {
+        rw_expr(arg, rw, at);
+    }
+}
+
 fn rw_function(function: &mut Function, rw: &Rw<'_>) {
     let at = function.byte_offset;
+    rw_decorators(&mut function.decorators, rw, at);
     for param in &mut function.params {
+        rw_decorators(&mut param.decorators, rw, at);
         if let Some(default) = &mut param.default {
             rw_expr(default, rw, at);
         }
@@ -766,11 +774,7 @@ fn rw_function(function: &mut Function, rw: &Rw<'_>) {
 }
 
 fn rw_class(class: &mut Class, rw: &Rw<'_>, at: u32) {
-    for decorator in &mut class.decorators {
-        for arg in &mut decorator.args {
-            rw_expr(arg, rw, at);
-        }
-    }
+    rw_decorators(&mut class.decorators, rw, at);
     if let Some(extends) = &mut class.extends_expr {
         rw_expr(extends, rw, at);
     }
@@ -796,6 +800,7 @@ fn rw_class(class: &mut Class, rw: &Rw<'_>, at: u32) {
         .iter_mut()
         .chain(class.static_fields.iter_mut())
     {
+        rw_decorators(&mut field.decorators, rw, at);
         if let Some(key) = &mut field.key_expr {
             rw_expr(key, rw, at);
         }

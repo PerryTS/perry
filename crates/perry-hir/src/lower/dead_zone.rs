@@ -17,7 +17,9 @@
 //! without such a reference lowers as if this module did not exist.
 //!
 //! Placeholders are hidden while a function-like scope is lowered
-//! (`enter_scope`), and while a deferred class member is.
+//! (`enter_scope`), and while a deferred class member is. The exception is a
+//! `for..in` or `for..of` head's: the scope its source is evaluated in is
+//! never initialized, so a closure made there throws whenever it is called.
 
 use std::collections::{HashMap, HashSet};
 
@@ -37,6 +39,9 @@ pub(crate) struct DeadBinding {
     name: String,
     /// The declared identifier's offset.
     span_lo: u32,
+    /// No declaration ever initializes this binding, so a nested function
+    /// reads the placeholder too.
+    never_initialized: bool,
 }
 
 /// One element of a statement list that shares a lexical scope.
@@ -72,6 +77,7 @@ pub(crate) fn enter<'a>(
         undeclared: declared.iter().map(|(name, _)| name.clone()).collect(),
         shadowed: Vec::new(),
         targets: false,
+        functions: false,
         found: HashSet::new(),
     };
     for item in items {
@@ -93,7 +99,7 @@ pub(crate) fn enter<'a>(
             Item::Test(test) => test.visit_with(&mut scan),
         }
     }
-    register(ctx, declared, &scan.found)
+    register(ctx, declared, &scan.found, false)
 }
 
 /// The tests and statements of a `switch`, in text order.
@@ -131,19 +137,21 @@ pub(crate) fn enter_loop_head(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Op
         undeclared: declared.iter().map(|(name, _)| name.clone()).collect(),
         shadowed: Vec::new(),
         targets: false,
+        functions: source.is_some(),
         found: HashSet::new(),
     };
     match source {
         Some(source) => source.visit_with(&mut scan),
         None => scan.declarators(&decl.decls),
     }
-    register(ctx, declared, &scan.found)
+    register(ctx, declared, &scan.found, source.is_some())
 }
 
 fn register(
     ctx: &mut LoweringContext,
     declared: Vec<(String, u32)>,
     found: &HashSet<String>,
+    never_initialized: bool,
 ) -> Option<DeadZone> {
     if found.is_empty() {
         return None;
@@ -156,7 +164,12 @@ fn register(
         let id = ctx.fresh_local();
         ctx.locals.push((name.clone(), id, Type::Any));
         names.insert(id, name.clone());
-        ctx.dead_bindings.push(DeadBinding { id, name, span_lo });
+        ctx.dead_bindings.push(DeadBinding {
+            id,
+            name,
+            span_lo,
+            never_initialized,
+        });
     }
     Some(DeadZone {
         names,
@@ -226,17 +239,26 @@ pub(crate) fn after_statement(ctx: &mut LoweringContext, stmt: &ast::Stmt) {
     }
 }
 
-/// The placeholder `expr` reads before it does anything else: `y`, and `y.p`,
-/// `y(..)`, `new y(..)` and longer chains on it. The whole expression throws
-/// there, so none of its by-name special cases apply.
+/// The placeholder `expr` reads before it does anything else. The whole
+/// expression throws there, so none of its by-name special cases apply. An
+/// enclosing `with` object can bind the name instead, so inside one the
+/// ordinary lowering asks it first.
 pub(crate) fn first_read(ctx: &LoweringContext, expr: &ast::Expr) -> Option<LocalId> {
     if ctx.dead_bindings.is_empty() {
         return None;
     }
+    let name = first_ident(expr)?.sym.as_str();
+    ctx.dead_binding_named(name)
+        .filter(|_| ctx.active_with_envs_for_ident(name).is_empty())
+}
+
+/// The identifier `expr` reads before it does anything else: `y`, and that of
+/// `y.p`, `y(..)`, `new y(..)` and longer chains on it.
+pub(crate) fn first_ident(expr: &ast::Expr) -> Option<&ast::Ident> {
     let mut expr = expr;
     loop {
         expr = match expr {
-            ast::Expr::Ident(ident) => return ctx.dead_binding_named(ident.sym.as_str()),
+            ast::Expr::Ident(ident) => return Some(ident),
             ast::Expr::Paren(e) => &e.expr,
             ast::Expr::TsAs(e) => &e.expr,
             ast::Expr::TsNonNull(e) => &e.expr,
@@ -282,6 +304,14 @@ impl LoweringContext {
         }
     }
 
+    /// Does a closure made before the declaration hold this placeholder's
+    /// binding in a cell?
+    pub(crate) fn dead_binding_has_cell(&self, id: LocalId) -> bool {
+        self.dead_bindings
+            .iter()
+            .any(|dead| dead.id == id && self.lexical_forward_decls.contains_key(&dead.span_lo))
+    }
+
     /// The local a forward-captured declaration at `span_lo` initializes.
     pub(crate) fn take_forward_decl(&mut self, span_lo: u32) -> Option<LocalId> {
         self.end_dead_binding(span_lo);
@@ -298,11 +328,22 @@ impl LoweringContext {
         hidden
     }
 
+    /// [`Self::hide_dead_bindings`] at the entry of a nested function.
+    pub(crate) fn hide_dead_bindings_in_function(&mut self) -> Vec<DeadBinding> {
+        let (kept, hidden) = std::mem::take(&mut self.dead_bindings)
+            .into_iter()
+            .partition(|dead| dead.never_initialized);
+        self.dead_bindings = hidden;
+        let hidden = self.hide_dead_bindings();
+        self.dead_bindings = kept;
+        hidden
+    }
+
     pub(crate) fn restore_dead_bindings(&mut self, hidden: Vec<DeadBinding>) {
         for dead in &hidden {
             self.rename_binding(dead.id, &hidden_name(&dead.name), dead.name.clone());
         }
-        self.dead_bindings = hidden;
+        self.dead_bindings.extend(hidden);
     }
 
     fn rename_binding(&mut self, id: LocalId, from: &str, to: String) {
@@ -318,7 +359,7 @@ impl LoweringContext {
 }
 
 /// Collects the names of `undeclared` that are referenced outside any nested
-/// function. Over-approximating costs one unused placeholder.
+/// function, or also inside one when `functions` is set. Over-approximating costs one unused placeholder.
 struct EarlyRefs {
     undeclared: HashSet<String>,
     /// The names each enclosing nested scope declares, innermost last.
@@ -326,6 +367,7 @@ struct EarlyRefs {
     /// Inside an assignment pattern, whose leaves are references; a binding
     /// pattern's leaves are declarations.
     targets: bool,
+    functions: bool,
     found: HashSet<String>,
 }
 
@@ -481,10 +523,29 @@ impl Visit for EarlyRefs {
 
     // Nested functions, and the class members that run later. A class's
     // heritage, decorators, computed keys and static fields run in place.
-    fn visit_fn_decl(&mut self, _: &ast::FnDecl) {}
-    fn visit_fn_expr(&mut self, _: &ast::FnExpr) {}
-    fn visit_function(&mut self, _: &ast::Function) {}
-    fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+    fn visit_fn_decl(&mut self, decl: &ast::FnDecl) {
+        decl.function.visit_with(self);
+    }
+    fn visit_fn_expr(&mut self, expr: &ast::FnExpr) {
+        expr.function.visit_with(self);
+    }
+    fn visit_function(&mut self, function: &ast::Function) {
+        if self.functions {
+            self.with_targets(false, |s| function.visit_children_with(s));
+        }
+    }
+    fn visit_arrow_expr(&mut self, arrow: &ast::ArrowExpr) {
+        if self.functions {
+            self.with_targets(false, |s| arrow.visit_children_with(s));
+        }
+    }
+    fn visit_class_method(&mut self, method: &ast::ClassMethod) {
+        method.key.visit_with(self);
+        method.function.decorators.visit_with(self);
+    }
+    fn visit_private_method(&mut self, method: &ast::PrivateMethod) {
+        method.function.decorators.visit_with(self);
+    }
     fn visit_constructor(&mut self, _: &ast::Constructor) {}
     fn visit_static_block(&mut self, _: &ast::StaticBlock) {}
     fn visit_class_prop(&mut self, prop: &ast::ClassProp) {

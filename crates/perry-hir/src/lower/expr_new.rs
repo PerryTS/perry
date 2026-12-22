@@ -470,6 +470,18 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     match callee_expr {
         ast::Expr::Ident(ident) => {
             let source_class_name = ident.sym.as_str();
+            // A binding in its dead zone reaches here only inside a `with`,
+            // whose object may hold the constructor.
+            if ctx.dead_binding_named(source_class_name).is_some() {
+                return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
+                    byte_end: 0,
+                    callee: Box::new(lower_expr(ctx, callee_expr)?),
+                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
+                    byte_offset: new_byte_offset,
+                    callee_text: None,
+                });
+            }
             // #11142: inside a per-evaluation class declaration, `new C()`
             // constructs this evaluation, as `new C()` outside the body does.
             if !force_global_intrinsic {

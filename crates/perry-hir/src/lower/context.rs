@@ -1848,7 +1848,7 @@ impl LoweringContext {
         let hidden = if std::mem::take(&mut self.next_scope_runs_in_place) {
             None
         } else {
-            Some(self.hide_dead_bindings())
+            Some(self.hide_dead_bindings_in_function())
         };
         self.dead_binding_saves.push(hidden);
         let local_mark = self.locals.len();
