@@ -20,10 +20,10 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 
 #[cfg(test)]
 mod bits_tests;
-#[cfg(test)]
-mod missed_read_tests;
 pub(crate) mod clamp_calls;
 pub(crate) mod exact;
+#[cfg(test)]
+mod missed_read_tests;
 mod native_narrow;
 pub(crate) mod temps;
 

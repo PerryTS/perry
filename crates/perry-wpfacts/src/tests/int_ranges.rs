@@ -1018,9 +1018,17 @@ fn a_difference_alias_ends_at_a_write() {
     // (`i` reads another def-use web of `P` than the let did: the write
     // between is its own version, with or without the run condition.)
     assert!(covers(&r, "i", 10, 65541), "sabotage run: i {:?}", r["i"]);
-    assert!(!covers(&r, "j", 0, 17_179_869_180), "sabotage run: j {:?}", r["j"]);
+    assert!(
+        !covers(&r, "j", 0, 17_179_869_180),
+        "sabotage run: j {:?}",
+        r["j"]
+    );
     let r = sab("diffclip-v");
-    assert!(!covers(&r, "k", 0, 17_179_869_180), "sabotage v: k {:?}", r["k"]);
+    assert!(
+        !covers(&r, "k", 0, 17_179_869_180),
+        "sabotage v: k {:?}",
+        r["k"]
+    );
 }
 
 #[test]
@@ -1049,7 +1057,11 @@ fn a_difference_test_is_gated_and_mirrored() {
          }\n\
          console.log(f(4294967295), f(1), f(5), t(3.5, 200), t(7, 200));";
     let r = ranges(src);
-    assert!(covers(&r, "u", -9_007_199_252_643_840, 0), "u: {:?}", r["u"]);
+    assert!(
+        covers(&r, "u", -9_007_199_252_643_840, 0),
+        "u: {:?}",
+        r["u"]
+    );
     assert_eq!(r["w"], Some((-9_007_199_252_643_838, 0)), "w: {:?}", r["w"]);
     assert!(covers(&r, "d", 5, 5), "d: {:?}", r["d"]);
     assert_eq!(r["z"], None, "z: {:?}", r["z"]);
@@ -1090,7 +1102,11 @@ fn a_guarded_parameter_binding_takes_the_clipped_range() {
          let t = 0;\n\
          for (let i = 0; i < 200; i++) t += fm(64, i * 1125899906842624) + fd(64, i * 1125899906842624);\n\
          console.log(t);";
-    let r = ranges_prepared(src, &Default::default(), perry_transform::post_inline_cleanups);
+    let r = ranges_prepared(
+        src,
+        &Default::default(),
+        perry_transform::post_inline_cleanups,
+    );
     assert!(unbounded(&r, "pos") && unbounded(&r, "at"), "{r:?}");
     for of in ["pos", "at"] {
         let prefix = format!("__perry_guard_{of}_");
