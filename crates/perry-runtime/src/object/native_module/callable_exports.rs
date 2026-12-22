@@ -839,6 +839,13 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let callable = scope.root_nanbox_f64(bound_native_callable_export_value(module_name, "ok"));
+    // The `ok` cell is shared, so its members are installed once: a later read
+    // must not overwrite what the program assigned. `default` is set last.
+    let ok = crate::value::JSValue::from_bits(callable.get_nanbox_f64().to_bits())
+        .as_pointer::<crate::closure::ClosureHeader>() as usize;
+    if crate::closure::closure_has_own_dynamic_prop(ok, "default") {
+        return callable.get_nanbox_f64();
+    }
 
     for method in ASSERT_PROTOTYPE_METHODS {
         let method_value = bound_native_callable_export_value(module_name, method);
@@ -855,7 +862,6 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
     let closure = crate::value::JSValue::from_bits(callable.get_nanbox_f64().to_bits())
         .as_pointer::<crate::closure::ClosureHeader>() as usize;
     crate::closure::closure_set_dynamic_prop(closure, "strict", strict);
-    crate::closure::closure_set_dynamic_prop(closure, "default", callable.get_nanbox_f64());
     // The constructors are the `assert` module's own, shared by `assert/strict`.
     let constructors: [(&str, extern "C" fn(i32) -> f64); 2] = [
         ("AssertionError", super::assert_assertion_error_export),
@@ -867,6 +873,7 @@ pub(crate) fn assert_cjs_export_value(module_name: &str) -> f64 {
             .as_pointer::<crate::closure::ClosureHeader>() as usize;
         crate::closure::closure_set_dynamic_prop(closure, constructor, value);
     }
+    crate::closure::closure_set_dynamic_prop(ok, "default", callable.get_nanbox_f64());
     callable.get_nanbox_f64()
 }
 
