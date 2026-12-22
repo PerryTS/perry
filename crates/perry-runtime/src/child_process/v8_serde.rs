@@ -254,6 +254,20 @@ impl Serializer {
         if crate::value::addr_class::is_handle_band(raw) {
             return false;
         }
+        // A grown array leaves its old head forwarding to the new one, and a
+        // slot written before the growth (`a.push(a)`) still names the old
+        // head. Identity (`refs`) and the length read need the live head.
+        let (value, raw) = match unsafe { crate::value::addr_class::try_read_gc_header(raw) } {
+            Some(header)
+                if crate::gc_type_is_array!(header.obj_type)
+                    && header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 =>
+            {
+                let live =
+                    crate::array::clean_arr_ptr(raw as *const crate::array::ArrayHeader) as usize;
+                (crate::value::js_nanbox_pointer(live as i64), live)
+            }
+            _ => (value, raw),
+        };
         if crate::buffer::is_registered_buffer(raw) {
             if self.write_reference_or_register(raw) {
                 return true;
@@ -1460,6 +1474,10 @@ mod canonical_tests;
 #[cfg(test)]
 #[path = "v8_serde_class_tests.rs"]
 mod class_tests;
+
+#[cfg(test)]
+#[path = "v8_serde_forwarding_tests.rs"]
+mod forwarding_tests;
 
 /// The plain Array `arr` resolves to when it has a hole or is sparse
 /// (`length > capacity`): the arrays the serializer writes as a sparse record.
