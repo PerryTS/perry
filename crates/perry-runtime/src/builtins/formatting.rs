@@ -34,6 +34,7 @@ pub(crate) use array_layout::format_view;
 mod circular;
 pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
+mod frame_stack;
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
@@ -1073,8 +1074,7 @@ unsafe fn run_inspect_custom_hook(
     let undef_arg = f64::from_bits(crate::value::TAG_UNDEFINED);
     let obj_ptr = crate::value::js_nanbox_get_pointer(obj.get_nanbox_f64()) as *const u8;
     let this_value = this_value.map(|_| this.get_nanbox_f64());
-    // What the hook itself prints has nothing to do with this inspection.
-    let own_settings = InspectSettingsGuard::new(InspectSettings::DEFAULT);
+    let own_settings = InspectSettingsGuard::for_program_code();
     let ret = match hook {
         InspectCustomHook::Own(_) => crate::closure::js_closure_call3(
             crate::value::js_nanbox_get_pointer(closure.unwrap().get_nanbox_f64()) as *const _,
@@ -1786,7 +1786,9 @@ fn format_accessor_property(
 
     if inspect_settings().getters && has_getter {
         if acc.get & crate::value::POINTER_MASK != 0 {
+            let own_settings = InspectSettingsGuard::for_program_code();
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
+            drop(own_settings);
             // Node prints an object result after the label, a primitive inside it.
             let is_object = value.is_pointer()
                 && !value.is_any_string()

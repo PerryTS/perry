@@ -268,10 +268,10 @@ impl Model {
         );
     }
 
-    /// A touch under raised limit `limit` may run a getter: a console call it
-    /// makes formats under `limit` (`InspectSettingsGuard` holds for the
-    /// dynamic extent; only an inspect hook starts from the defaults). Every
-    /// ambient console request is re-issued under it (monotone).
+    /// A touch under raised limit `limit` may run program code. The runtime
+    /// starts it from the default limit
+    /// (`InspectSettingsGuard::for_program_code`); re-issuing every ambient
+    /// console request under `limit` over-approximates that (monotone).
     pub(super) fn raise_inspect_limit(&mut self, limit: u8) {
         let limit = limit.min(INSPECT_HARD_CAP);
         if limit <= self.inspect_raised.max(INSPECT_DEFAULT_LIMIT) {

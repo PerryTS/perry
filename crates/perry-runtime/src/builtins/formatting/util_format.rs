@@ -226,7 +226,7 @@ pub(crate) fn inspect_table_cell(value: f64, collapse: bool) -> String {
     let _settings = InspectSettingsGuard::new(InspectSettings {
         depth: 0,
         max_array_length: Some(3),
-        break_length: usize::MAX,
+        break_length: InspectSettings::ONE_LINE,
         ..InspectSettings::DEFAULT
     });
     if collapse {

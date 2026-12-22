@@ -9,7 +9,7 @@
 //! `super::`.
 
 use super::value_repr::more_items_label;
-use super::{format_jsvalue, inspect_settings};
+use super::{format_jsvalue, inspect_settings, InspectSettings};
 use crate::string::StringHeader;
 use crate::value::JSValue;
 
@@ -34,7 +34,7 @@ fn wrap(label: &str, count: usize, parts: &[String]) -> String {
     }
     let inner = parts.join(", ");
     let settings = inspect_settings();
-    let fits = settings.break_length == usize::MAX
+    let fits = settings.break_length == InspectSettings::ONE_LINE
         || (count <= 6 && inner.len() + label.len() + 8 <= settings.break_length - 4);
     let use_multiline = !settings.compact || !fits;
     if !use_multiline {

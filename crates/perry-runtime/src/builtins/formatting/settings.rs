@@ -1,6 +1,6 @@
 //! The `util.inspect` options of the inspection in progress.
 
-use crate::gc::RuntimeHandleScope;
+use super::frame_stack::{Frame, FrameStack};
 use std::cell::RefCell;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -20,6 +20,10 @@ pub(crate) struct InspectSettings {
 }
 
 impl InspectSettings {
+    /// A `break_length` that keeps any container on one line, however many
+    /// entries it has.
+    pub(crate) const ONE_LINE: usize = usize::MAX;
+
     pub(crate) const DEFAULT: Self = Self {
         depth: 2,
         show_hidden: false,
@@ -34,8 +38,9 @@ impl InspectSettings {
 }
 
 crate::perry_thread_local! {
-    /// Each override in force and the handle stack's height when it began.
-    static OVERRIDES: RefCell<Vec<(usize, InspectSettings)>> = const { RefCell::new(Vec::new()) };
+    /// The overrides in force.
+    static OVERRIDES: RefCell<FrameStack<InspectSettings>> =
+        const { RefCell::new(FrameStack::new()) };
 }
 
 pub(crate) fn inspect_settings() -> InspectSettings {
@@ -43,46 +48,36 @@ pub(crate) fn inspect_settings() -> InspectSettings {
         let overrides = overrides.borrow();
         overrides
             .last()
-            .map_or(InspectSettings::DEFAULT, |&(_, settings)| settings)
+            .copied()
+            .unwrap_or(InspectSettings::DEFAULT)
     })
 }
 
 /// Puts `settings` in force until it drops, or until a throw leaves its frame.
-pub(crate) struct InspectSettingsGuard {
-    index: usize,
-    _root: RuntimeHandleScope,
-}
+pub(crate) struct InspectSettingsGuard(Frame);
 
 impl InspectSettingsGuard {
     pub(crate) fn new(settings: InspectSettings) -> Self {
-        let handles = crate::gc::runtime_handle_stack_len();
-        let index = OVERRIDES.with(|overrides| {
-            let mut overrides = overrides.borrow_mut();
-            overrides.push((handles, settings));
-            overrides.len() - 1
-        });
-        // Keeps the height of any later handler scope above `handles`.
-        let root = RuntimeHandleScope::new();
-        root.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
-        Self { index, _root: root }
+        let root = f64::from_bits(crate::value::TAG_UNDEFINED);
+        Self(OVERRIDES.with(|overrides| overrides.borrow_mut().begin(settings, root)))
+    }
+
+    /// For program code the formatter calls: what it prints itself does not
+    /// follow the inspection in progress.
+    pub(crate) fn for_program_code() -> Self {
+        Self::new(InspectSettings::DEFAULT)
     }
 }
 
 impl Drop for InspectSettingsGuard {
     fn drop(&mut self) {
-        OVERRIDES.with(|overrides| overrides.borrow_mut().truncate(self.index));
+        OVERRIDES.with(|overrides| overrides.borrow_mut().end(&self.0));
     }
 }
 
 /// Landing pad: end the overrides a throw abandoned, whose `drop` never runs.
-/// `height` tells them apart as in [`super::retire_inspect_runs`].
 pub(crate) fn retire_inspect_settings(height: usize) {
-    OVERRIDES.with(|overrides| {
-        let mut overrides = overrides.borrow_mut();
-        while overrides.last().is_some_and(|&(at, _)| at >= height) {
-            overrides.pop();
-        }
-    });
+    OVERRIDES.with(|overrides| overrides.borrow_mut().retire(height));
 }
 
 #[cfg(test)]

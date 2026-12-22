@@ -18,3 +18,5 @@ const chatty={[util.inspect.custom](){console.log({a:{b:1}},Array(5).fill(0));re
 console.table([{a:chatty}]);
 console.log(util.inspect({chatty},{depth:0,showHidden:true}));
 console.log(util.format("%o",[chatty]));
+const getter={get g(){console.log({a:{b:1}},Array(5).fill(0));return {x:{y:1}}}};
+console.log(util.inspect(getter,{getters:true,depth:0}));
