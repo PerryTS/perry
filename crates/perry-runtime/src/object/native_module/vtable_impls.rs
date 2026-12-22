@@ -157,11 +157,10 @@ pub(super) unsafe fn own_keys_array(
     }
     let module_name = read_native_module_name(obj)?;
     let keys = native_module_enumerable_keys(&module_name)?;
-    let mut added = if enumerable_only {
-        native_namespace_added_enumerable(obj, &module_name, keys)
-    } else {
-        native_namespace_added_props(&module_name, keys)
-    };
+    let mut added = native_namespace_added_props(&module_name, keys);
+    if enumerable_only {
+        added.retain(|prop| native_namespace_own_enumerable(obj, &module_name, prop));
+    }
     let index = |prop: &String| super::field_get_set::enumeration::canonical_array_index(prop);
     // Stable: the names that are no index keep their creation order.
     added.sort_by_key(|prop| index(prop).map_or(u64::MAX, u64::from));

@@ -1432,8 +1432,6 @@ fn format_weak_wrapper(
 /// A null-prototype namespace (`os.constants`, `fs.constants`) has no fields
 /// of its own to list: its module's tables supply its members. It prints as a
 /// null-prototype object holding them, as Node's plain table does.
-///
-/// The descriptors carry its symbol keys and its accessors, which are not run.
 /// `obj_ptr` is refreshed, since the prototype read can collect.
 unsafe fn format_null_proto_namespace(
     obj_ptr: &mut *const crate::object::ObjectHeader,
@@ -1441,18 +1439,88 @@ unsafe fn format_null_proto_namespace(
 ) -> Option<String> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let ns = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(*obj_ptr as i64));
-    let null = f64::from_bits(crate::value::TAG_NULL);
     let proto = crate::object::js_object_get_prototype_of(ns.get_nanbox_f64());
     *obj_ptr = crate::value::js_nanbox_get_pointer(ns.get_nanbox_f64()) as *const _;
-    if proto.to_bits() != null.to_bits() {
+    if proto.to_bits() != crate::value::TAG_NULL {
         return None;
     }
-    let props = crate::object::js_object_get_own_property_descriptors(ns.get_nanbox_f64());
-    let copy = crate::object::js_object_create_with_props(null, props);
-    Some(format_object_as_json(
-        crate::value::js_nanbox_get_pointer(copy) as *const _,
-        depth,
-    ))
+    let parts = namespace_entries(&ns, depth);
+    let prefix = "[Object: null prototype]";
+    Some(if parts.is_empty() {
+        format!("{prefix} {{}}")
+    } else {
+        layout_object_parts(&parts, None, Some(prefix))
+    })
+}
+
+/// The own entries of a native namespace. Formatting a value can run user code
+/// that moves the namespace or changes it: each key is read through its handle
+/// when it is reached.
+unsafe fn namespace_entries(ns: &crate::gc::RuntimeHandle<'_>, depth: usize) -> Vec<String> {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let show_hidden = inspect_show_hidden();
+    let addr = || crate::value::js_nanbox_get_pointer(ns.get_nanbox_f64()) as usize;
+    let entry = |is_enumerable: bool, key: &str, value: &str| {
+        if is_enumerable {
+            format!("{key}: {value}")
+        } else {
+            format!("[{key}]: {value}")
+        }
+    };
+    let names = scope.root_nanbox_f64(crate::object::js_object_get_own_property_names(
+        ns.get_nanbox_f64(),
+    ));
+    let names_ptr = || {
+        crate::value::js_nanbox_get_pointer(names.get_nanbox_f64())
+            as *const crate::array::ArrayHeader
+    };
+    let mut named = Vec::new();
+    for i in 0..crate::array::js_array_length(names_ptr()) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let key = scope.root_nanbox_f64(crate::array::js_array_get_f64(names_ptr(), i));
+        let Some(name) = jsvalue_string_content(key.get_nanbox_f64()) else {
+            continue;
+        };
+        let is_enumerable =
+            crate::object::own_property_is_enumerable(ns.get_nanbox_f64(), key.get_nanbox_f64());
+        if !is_enumerable && !show_hidden {
+            continue;
+        }
+        let value = if let Some(acc) = crate::object::get_accessor_descriptor(addr(), &name) {
+            format_accessor_property(acc, ns.get_nanbox_f64(), depth)
+        } else {
+            let key = crate::value::js_nanbox_get_pointer(key.get_nanbox_f64()) as *const _;
+            let value = crate::object::js_object_get_field_by_name(addr() as *const _, key);
+            format_jsvalue_for_json(f64::from_bits(value.bits()), depth + 1)
+        };
+        let line = entry(is_enumerable, &format_inspect_property_key(&name), &value);
+        named.push((name, line));
+    }
+    if inspect_sorted_enabled() {
+        crate::cold_sort::sort_by(&mut named, |(left, _), (right, _)| left.cmp(right));
+    }
+    let mut parts: Vec<String> = named.into_iter().map(|(_, line)| line).collect();
+    let symbols = crate::symbol::js_object_get_own_property_symbols(ns.get_nanbox_f64());
+    let symbols = scope.root_raw_const_ptr(symbols as *const crate::array::ArrayHeader);
+    let count = symbols.with_const_ptr(|symbols| crate::array::js_array_length(symbols));
+    for i in 0..count {
+        // A symbol moves too: its address is read again after the value prints.
+        let sym = || {
+            let sym = symbols.with_const_ptr(|s| crate::array::js_array_get_f64(s, i));
+            crate::value::js_nanbox_get_pointer(sym) as usize
+        };
+        let is_enumerable = crate::symbol::symbol_property_is_enumerable(addr(), sym());
+        if !is_enumerable && !show_hidden {
+            continue;
+        }
+        let entries = crate::symbol::clone_symbol_entries_for_obj_ptr(addr());
+        let Some(&(_, bits)) = entries.iter().find(|(key, _)| *key == sym()) else {
+            continue;
+        };
+        let value = format_jsvalue_for_json(f64::from_bits(bits), depth + 1);
+        parts.push(entry(is_enumerable, &symbol_key_label(sym()), &value));
+    }
+    parts
 }
 
 /// Format an object as JSON-like string
@@ -1755,7 +1823,17 @@ unsafe fn format_object_as_json(
     if parts.is_empty() {
         return empty_object();
     }
-    let single_line = match (boxed_base.as_deref(), name_prefix.as_deref()) {
+    layout_object_parts(&parts, boxed_base.as_deref(), name_prefix.as_deref())
+}
+
+/// The `{ … }` layout of an object's rendered entries, after its boxed base or
+/// its name.
+fn layout_object_parts(
+    parts: &[String],
+    boxed_base: Option<&str>,
+    name_prefix: Option<&str>,
+) -> String {
+    let single_line = match (boxed_base, name_prefix) {
         (Some(base), _) => format!("{} {{ {} }}", base, parts.join(", ")),
         (None, Some(name)) => format!("{} {{ {} }}", name, parts.join(", ")),
         (None, None) => format!("{{ {} }}", parts.join(", ")),
@@ -1782,7 +1860,7 @@ unsafe fn format_object_as_json(
         .map(|p| format!("{}{}", indent, p.replace('\n', "\n  ")))
         .collect::<Vec<_>>()
         .join(",\n");
-    match (boxed_base.as_deref(), name_prefix.as_deref()) {
+    match (boxed_base, name_prefix) {
         (Some(base), _) => format!("{} {{\n{}\n}}", base, body),
         (None, Some(name)) => format!("{} {{\n{}\n}}", name, body),
         (None, None) => format!("{{\n{}\n}}", body),

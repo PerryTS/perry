@@ -274,18 +274,16 @@ pub(crate) fn native_namespace_prop_stored(module: &str, prop: &str) -> bool {
     native_namespace_prop_override_bits(module, prop).is_some_and(|bits| bits != DELETED)
 }
 
-/// [`native_namespace_added_props`] of `obj` less the ones a definition made
-/// non-enumerable. Does not allocate on the GC heap.
-unsafe fn native_namespace_added_enumerable(
+/// Is `prop` an enumerable own property of `obj`, the namespace of `module`?
+/// Does not allocate on the GC heap.
+pub(crate) unsafe fn native_namespace_own_enumerable(
     obj: *const ObjectHeader,
     module: &str,
-    members: &[&[u8]],
-) -> Vec<String> {
-    let mut added = native_namespace_added_props(module, members);
-    added.retain(|prop| {
-        super::get_property_attrs(obj as usize, prop).is_none_or(|attrs| attrs.enumerable())
-    });
-    added
+    prop: &str,
+) -> bool {
+    native_module_has_enumerable_key(module, prop)
+        || native_namespace_prop_stored(module, prop)
+            && super::get_property_attrs(obj as usize, prop).is_none_or(|a| a.enumerable())
 }
 
 /// Is `prop` an own property of namespace `module`: a member its tables
@@ -1829,7 +1827,7 @@ pub(crate) unsafe fn get_module_name_from_namespace(namespace_obj: f64) -> Strin
 /// # Safety
 /// `src` must point to a live `ObjectHeader`.
 pub(crate) unsafe fn copy_native_module_exports(
-    mut src: *const ObjectHeader,
+    src: *const ObjectHeader,
     mut set: impl FnMut(*const crate::StringHeader, f64),
 ) -> bool {
     if (*src).class_id != NATIVE_MODULE_CLASS_ID {
@@ -1838,46 +1836,31 @@ pub(crate) unsafe fn copy_native_module_exports(
     let Some(module_name) = read_native_module_name(src) else {
         return false;
     };
-    let Some(keys) = native_module_enumerable_keys(&module_name) else {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let src_h = scope.root_raw_const_ptr(src);
+    let Some(keys) = vtable_impls::own_keys_array(src, false) else {
         return false;
     };
-    let include_permission = matches!(
-        module_name.as_str(),
-        "process" | "process.namespace" | "process.default"
-    ) && crate::process::process_permission_enabled();
-    let added = native_namespace_added_enumerable(src, &module_name, keys);
-
-    for key_bytes in keys
-        .iter()
-        .copied()
-        .chain(include_permission.then_some(b"permission" as &[u8]))
-        .chain(added.iter().map(|prop| prop.as_bytes()))
-    {
-        if native_namespace_member_absent(
-            &module_name,
-            std::str::from_utf8(key_bytes).unwrap_or(""),
-        ) {
+    let keys_h = scope.root_raw_const_ptr(keys);
+    let count = keys_h.with_const_ptr(|keys| crate::array::js_array_length(keys));
+    for i in 0..count {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let key = keys_h.with_const_ptr(|keys| crate::array::js_array_get(keys, i));
+        let key_h = scope.root_string_ptr(key.as_string_ptr());
+        // `set` can run a setter that deleted or hid this key since the listing.
+        let copied = key_h.with_const_ptr(|key| {
+            super::has_own_helpers::str_from_string_header(key).is_some_and(|name| {
+                src_h.with_const_ptr(|src| native_namespace_own_enumerable(src, &module_name, name))
+            })
+        });
+        if !copied {
             continue;
         }
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let src_h = scope.root_raw_const_ptr(src);
-        let key_ptr =
-            crate::string::js_string_from_bytes(key_bytes.as_ptr(), key_bytes.len() as u32);
-        let key_h = scope.root_string_ptr(key_ptr);
-        let value = js_object_get_field_by_name(
-            src_h.get_raw_const_ptr::<ObjectHeader>(),
-            key_h.get_raw_const_ptr::<crate::StringHeader>(),
-        );
+        let value = src_h.with_const_ptr(|src| {
+            key_h.with_const_ptr(|key| js_object_get_field_by_name(src, key))
+        });
         let value_h = scope.root_nanbox_f64(f64::from_bits(value.bits()));
-        set(
-            key_h.get_raw_const_ptr::<crate::StringHeader>(),
-            value_h.get_nanbox_f64(),
-        );
-        // The allocations above (key string, resolved-export closure, the `set`
-        // store) can trigger a minor GC that evacuates `src`. `src_h` tracked
-        // the move; write the refreshed pointer back before its scope drops so
-        // the next iteration re-roots the live location, not a stale one.
-        src = src_h.get_raw_const_ptr::<ObjectHeader>();
+        key_h.with_const_ptr(|key| set(key, value_h.get_nanbox_f64()));
     }
     true
 }

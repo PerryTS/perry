@@ -927,13 +927,11 @@ pub extern "C" fn js_object_property_is_enumerable(obj_value: f64, key_value: f6
         if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
             if let Some(module_name) = read_native_module_name(obj) {
                 return f64::from_bits(
-                    if native_module_has_enumerable_key(&module_name, key_name)
-                        || super::super::native_module::native_namespace_prop_stored(
-                            &module_name,
-                            key_name,
-                        ) && super::super::get_property_attrs(obj as usize, key_name)
-                            .is_none_or(|attrs| attrs.enumerable())
-                    {
+                    if super::super::native_module::native_namespace_own_enumerable(
+                        obj,
+                        &module_name,
+                        key_name,
+                    ) {
                         TAG_TRUE
                     } else {
                         TAG_FALSE

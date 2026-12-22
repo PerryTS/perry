@@ -28,3 +28,26 @@ console.log({ ...p }.extra, Object.assign({}, p).dyn);
 Object.defineProperty(p, "extra", { value: 3, enumerable: false });
 console.log(added(), "extra" in { ...p }, p.propertyIsEnumerable("extra"));
 console.log(Object.getOwnPropertyNames(p).includes("extra"), Object.getOwnPropertyDescriptor(p, "extra"));
+// Object.assign visits indices ascending first, and looks at each key again
+// when it reaches it: a target setter can hide or delete a later one.
+import url from "node:url";
+const u: any = url;
+u["10"] = 10;
+u["9"] = 9;
+u.first = 1;
+u.hidden = 2;
+u.gone = 3;
+const visited: string[] = [];
+const target: any = new Proxy({} as any, {
+  set(t, key, value) {
+    if (/^(\d+|parse|first|hidden|gone)$/.test(String(key))) visited.push(String(key));
+    if (key === "first") {
+      Object.defineProperty(u, "hidden", { enumerable: false });
+      delete u.gone;
+    }
+    t[key] = value;
+    return true;
+  },
+});
+Object.assign(target, u);
+console.log(visited.join(), "hidden" in target, "gone" in target);
