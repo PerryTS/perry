@@ -45,44 +45,16 @@ pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
     perry_runtime::value::js_nanbox_pointer(handle as i64)
 }
 
+/// `crypto.createDiffieHellman(sizeOrKey[, keyEncoding][, generator][,
+/// generatorEncoding])`.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_diffie_hellman(
-    prime_val: f64,
-    second_val: f64,
-    third_val: f64,
+pub unsafe extern "C-unwind" fn js_crypto_create_diffie_hellman(
+    size_or_key: f64,
+    second: f64,
+    third: f64,
+    fourth: f64,
 ) -> f64 {
-    let second_string = if second_val.is_finite() {
-        String::new()
-    } else {
-        String::from_utf8(bytes_from_ptr(arg_ptr(second_val))).unwrap_or_default()
-    };
-    let (prime_encoding, generator_value, generator_encoding) = if matches!(
-        second_string.as_str(),
-        "hex" | "base64" | "buffer" | "latin1" | "binary"
-    ) {
-        (
-            second_string.as_str(),
-            if third_val.to_bits() == JSValue::undefined().bits() {
-                None
-            } else {
-                Some(third_val)
-            },
-            second_string.as_str(),
-        )
-    } else {
-        (
-            "",
-            if second_val.to_bits() == JSValue::undefined().bits() {
-                None
-            } else {
-                Some(second_val)
-            },
-            "",
-        )
-    };
-
-    let prime = decode_dh_prime_value(prime_val, prime_encoding);
-    let generator = decode_dh_generator_value(generator_value, generator_encoding);
+    let (prime, generator) = super::dh_params::dh_parameters([size_or_key, second, third, fourth]);
     crate::crypto::install_at_birth();
     let handle: Handle = register_handle(DiffieHellmanHandle {
         prime,
@@ -166,7 +138,7 @@ impl EcdhResult {
 
 /// What an ECDH operation throws. Returned to the entry point, so that no lock
 /// is held and no key bytes are live when it throws.
-enum EcdhError {
+pub(super) enum EcdhError {
     Curve,
     /// The rejected point format.
     Format(f64),
@@ -185,7 +157,7 @@ enum EcdhError {
 }
 
 impl EcdhError {
-    unsafe fn throw(self) -> ! {
+    pub(super) unsafe fn throw(self) -> ! {
         use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
         let range_error = |message: &str, code: &'static str| -> ! {
             let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -279,7 +251,7 @@ unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingTag>, EcdhEr
 
 /// The encoding of a string key. As in Node's `Buffer.from`, anything but a
 /// non-empty string is UTF-8.
-unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
+pub(super) unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
     let Some(name) = js_string_bytes(value.to_bits()) else {
         return Ok(EncodingTag(0));
     };

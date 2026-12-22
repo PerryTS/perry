@@ -60,7 +60,7 @@ pub(crate) fn arm_crypto_diffie_hellman_ctor(
         unreachable!()
     };
     let (arg_values, arg_group) =
-        crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
+        crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(4)])?;
     if property == "getDiffieHellman"
         || property == "createDiffieHellmanGroup"
         || property == "DiffieHellmanGroup"
@@ -86,11 +86,20 @@ pub(crate) fn arm_crypto_diffie_hellman_ctor(
         .get(2)
         .cloned()
         .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+    let fourth = arg_values
+        .get(3)
+        .cloned()
+        .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
     let blk = ctx.block();
     let result = blk.call(
         DOUBLE,
         "js_crypto_create_diffie_hellman",
-        &[(DOUBLE, &first), (DOUBLE, &second), (DOUBLE, &third)],
+        &[
+            (DOUBLE, &first),
+            (DOUBLE, &second),
+            (DOUBLE, &third),
+            (DOUBLE, &fourth),
+        ],
     );
     arg_group.release(ctx);
     Ok(result)
@@ -155,7 +164,7 @@ pub(crate) fn arm_crypto_generate_key_pair_sync_alg(
     // parameter set, or a value only known at run time) goes to the one
     // runtime entry keyed by the type string.
     let literal_fast_path = match args.first() {
-        Some(Expr::String(alg)) => !alg.starts_with("ml-"),
+        Some(Expr::String(alg)) => matches!(alg.as_str(), "rsa" | "ec" | "ed25519" | "x25519"),
         None => true,
         Some(_) => false,
     };

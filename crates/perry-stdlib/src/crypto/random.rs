@@ -420,7 +420,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDiffieHellman" | "DiffieHellman" => {
-            js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2))
+            js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2), arg(3))
         }
         "createDiffieHellmanGroup" | "getDiffieHellman" | "DiffieHellmanGroup" => {
             js_crypto_get_diffie_hellman(arg(0))

@@ -44,6 +44,21 @@ inputs before submission, so later mutations do not change the key.
 `RangeError` with code `ERR_OUT_OF_RANGE` synchronously, including for
 `crypto.argon2`; Node supports longer inputs.
 
+### Elliptic curves
+
+`generateKeyPair`, `generateKeyPairSync`, `createECDH`, `sign`, `verify`, and
+the PEM, DER and JWK forms of a key accept `P-256`, `P-384`, `P-521` and
+`secp256k1`, the curves `getCurves()` lists. For `secp256k1`, `verify` accepts
+both valid `s` values of a signature, as Node does.
+
+`createDiffieHellman`, `generateKeyPair` and `KeyObject.export` check their
+arguments and options, and throw Node's errors for invalid ones.
+
+**Compatibility limits:** `paramEncoding: "explicit"` is accepted, but the
+exported key still names its curve instead of carrying its parameters.
+`createDiffieHellman(size)` and `getDiffieHellman(name)` always use the same
+1024-bit prime.
+
 ### Ed25519 and X25519 JWK keys
 
 `crypto.createPrivateKey` and `crypto.createPublicKey` import an OKP JWK

@@ -782,7 +782,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_create_diffie_hellman",
         DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function("js_crypto_get_diffie_hellman", DOUBLE, &[DOUBLE]);
     module.declare_function(

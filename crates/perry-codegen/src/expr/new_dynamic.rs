@@ -419,26 +419,25 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                 ));
                             }
 
-                            let first = if let Some(arg) = args.first() {
-                                lower_expr(ctx, arg)?
-                            } else {
+                            // Rooted: a later argument can collect.
+                            let (mut values, group) = crate::lower_call::lower_call_args_rooted(
+                                ctx,
+                                &args[..args.len().min(4)],
+                            )?;
+                            values.resize_with(4, || {
                                 double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            };
-                            let second = if let Some(arg) = args.get(1) {
-                                lower_expr(ctx, arg)?
-                            } else {
-                                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            };
-                            let third = if let Some(arg) = args.get(2) {
-                                lower_expr(ctx, arg)?
-                            } else {
-                                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            };
-                            return Ok(ctx.block().call(
+                            });
+                            let values: Vec<_> = values
+                                .iter()
+                                .map(|value| (DOUBLE, value.as_str()))
+                                .collect();
+                            let result = ctx.block().call(
                                 DOUBLE,
                                 "js_crypto_create_diffie_hellman",
-                                &[(DOUBLE, &first), (DOUBLE, &second), (DOUBLE, &third)],
-                            ));
+                                &values,
+                            );
+                            group.release(ctx);
+                            return Ok(result);
                         }
                     }
                 }
