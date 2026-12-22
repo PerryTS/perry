@@ -42,7 +42,7 @@
     "lru-cache": "11.5.3",
     "moment": "^2.31.0",
     "mongodb": "7.10.1",
-    "mysql2": "^3.24.4",
+    "mysql2": "^3.25.0",
     "nanoid": "^6.0.1",
     "nodemailer": "10.6.10",
     "playwright-core": "1.65.2",
