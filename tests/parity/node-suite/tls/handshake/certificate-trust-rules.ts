@@ -35,6 +35,7 @@ const shapes: [string, string, any][] = [
   ["CA:TRUE leaf that may only sign", read("trust-leaf-ca-only-signs"), { ca }],
   ["CA:TRUE leaf in ca", caLeaf, { ca: caLeaf }],
   ["CA:TRUE leaf in ca, unreadable key usage", unreadable, { ca: unreadable }],
+  ["serial numbers over 20 bytes", read("trust-leaf-long-serial"), { ca: read("trust-ca-long-serial") }],
   ["intermediate alone in ca", byIntermediate, { ca: intermediate }],
   ["intermediate alone in ca, also sent", byIntermediate + intermediate, { ca: intermediate }],
   ["intermediate and root in ca", byIntermediate, { ca: [intermediate, ca] }],

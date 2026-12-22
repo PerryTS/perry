@@ -23,7 +23,7 @@ const UNCHECKED_SCHEMES: [SignatureScheme; 2] = [
 /// build checks signatures made with it. Read without webpki, which refuses
 /// pre-v3 certificates.
 fn checkable_key(leaf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
-    let certificate = x509_cert::Certificate::from_der(leaf).ok()?;
+    let certificate = super::openssl_chain::RawCertificate::from_der(leaf).ok()?;
     let info = certificate.tbs_certificate().subject_public_key_info();
     // rustls algorithm identifiers contain the SEQUENCE contents, not its TLV.
     let algorithm = info.algorithm.to_der().ok()?;

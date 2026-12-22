@@ -17,7 +17,7 @@ sign() { # csr issuer out extensions [validity args...]
   shift 4
   [ $# -gt 0 ] || set -- -days 36500
   openssl x509 -req -in "$tmp/$csr.csr" -CA "trust-$issuer.pem" -CAkey "$tmp/$issuer.key" \
-    -set_serial "0x$(openssl rand -hex 8)" -extfile "$tmp/ext" -out "trust-$out.pem" "$@"
+    -set_serial "${serial:-0x$(openssl rand -hex 8)}" -extfile "$tmp/ext" -out "trust-$out.pem" "$@"
 }
 ca_ext="basicConstraints=critical,CA:TRUE
 keyUsage=critical,keyCertSign,cRLSign"
@@ -43,3 +43,10 @@ openssl req -x509v1 -key localhost-key.pem -subj /CN=localhost -days 36500 \
 openssl req -x509 -key localhost-key.pem -subj /CN=localhost -days 36500 \
   -addext "$san" -addext "basicConstraints=critical,CA:TRUE" \
   -addext "keyUsage=DER:05:00" -out trust-leaf-unreadable-usage.pem
+# RFC 5280 allows a serial number 20 bytes; OpenSSL does not limit it.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout "$tmp/ca-long-serial.key" -out trust-ca-long-serial.pem -days 36500 \
+  -subj "/CN=Perry Test Long Serial CA" -set_serial "0x$(printf '7f%.0s' $(seq 28))" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+serial=0x$(printf '6f%.0s' $(seq 28))
+sign leaf ca-long-serial leaf-long-serial "$san"

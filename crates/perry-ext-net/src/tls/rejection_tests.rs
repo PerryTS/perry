@@ -519,6 +519,83 @@ fn a_forged_leaf_that_webpki_does_not_judge_is_refused() {
     );
 }
 
+/// A copy of the self-signed leaf whose dates are GeneralizedTime, which RFC
+/// 5280 leaves for 2050 on, signed again with its key.
+fn leaf_with_generalized_dates() -> Vec<u8> {
+    fn wrap(tag: u8, contents: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(contents.len()).unwrap().to_be_bytes();
+        let header = match length {
+            [0, short @ ..0x80] => vec![tag, short],
+            [0, long] => vec![tag, 0x81, long],
+            [high, low] => vec![tag, 0x82, high, low],
+        };
+        [&header[..], contents].concat()
+    }
+    /// The first element of `der`, whole, and what follows it.
+    fn split(der: &[u8]) -> (&[u8], &[u8]) {
+        let (header, length) = match der[1] {
+            0x82 => (4, usize::from(der[2]) << 8 | usize::from(der[3])),
+            0x81 => (3, usize::from(der[2])),
+            short => (2, usize::from(short)),
+        };
+        der.split_at(header + length)
+    }
+    let leaf = self_signed_leaf();
+    let (tbs, rest) = split(&leaf[4..]);
+    let (algorithm, _) = split(rest);
+    let mut fields = Vec::new();
+    let mut left = &tbs[4..];
+    while !left.is_empty() {
+        let (field, after) = split(left);
+        fields.push(field.to_vec());
+        left = after;
+    }
+    // version, serial, algorithm, issuer, validity
+    let (not_before, not_after) = split(&fields[4][2..]);
+    let dates = [not_before, not_after].map(|date| {
+        assert_eq!(date[0], 0x17, "the leaf has UTCTime dates");
+        [&[0x18, 15][..], b"20", &date[2..]].concat()
+    });
+    fields[4] = wrap(0x30, &dates.concat());
+    let tbs = wrap(0x30, &fields.concat());
+
+    let key = fixture("localhost-key.pem");
+    let key = rustls_pemfile::private_key(&mut key.as_slice())
+        .unwrap()
+        .unwrap();
+    let signature = rustls::crypto::ring::sign::any_supported_type(&key)
+        .unwrap()
+        .choose_scheme(&[rustls::SignatureScheme::RSA_PKCS1_SHA256])
+        .unwrap()
+        .sign(&tbs)
+        .unwrap();
+    let signature = wrap(0x03, &[&[0][..], &signature].concat());
+    wrap(0x30, &[&tbs[..], algorithm, &signature].concat())
+}
+
+// A signature covers the bytes of the certificate, not a tidied copy of them.
+#[test]
+fn signatures_are_checked_over_the_original_encoding() {
+    let _serial = crate::test_serial();
+    let verifier = NodeVerifier::new(root_store(&self_signed_leaf()), &[], false);
+    let name = ServerName::try_from("localhost").unwrap();
+    let judge = |leaf| permissive::verdict(Some(&verifier), &[leaf], &name, UnixTime::now());
+    assert_eq!(judge(leaf_with_generalized_dates()), Ok(()));
+    let mut forged = leaf_with_generalized_dates();
+    *forged.last_mut().unwrap() ^= 1;
+    assert!(judge(forged).is_err());
+}
+
+#[test]
+fn serial_numbers_may_be_longer_than_rfc_5280_allows() {
+    let _serial = crate::test_serial();
+    let ca = ["trust-ca-long-serial.pem"];
+    let leaf = ["trust-leaf-long-serial.pem"];
+    let judge = |ca: &[&str], leaf| verdict(ca, &fixture_chain(leaf), "localhost", false);
+    assert_eq!(judge(&ca, &leaf), Ok(()));
+    assert_eq!(judge(&[], &leaf), Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE"));
+}
+
 // Node builds its root store once per process, whatever the first connection
 // asked for.
 #[test]

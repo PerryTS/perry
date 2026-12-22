@@ -11,7 +11,7 @@ use x509_cert::der::Decode;
 use x509_cert::ext::pkix::name::{DirectoryString, GeneralName};
 use x509_cert::ext::pkix::SubjectAltName;
 
-use super::openssl_chain::{self as chain, Cause, Trusted};
+use super::openssl_chain::{self as chain, Cause, Certificate, RawCertificate, Trusted};
 use super::{permissive, signature_algorithms};
 
 /// Accepts the chain when webpki and OpenSSL's rules both do. OpenSSL's alone
@@ -31,11 +31,13 @@ impl NodeVerifier {
     /// the name to a `checkServerIdentity` callback.
     pub fn new(built_in: Arc<RootCertStore>, ca: &[Vec<u8>], skip_hostname: bool) -> Self {
         let mut roots = built_in.clone();
+        let mut anchors = built_in;
         let mut certificates = Vec::new();
         for pem in ca {
             for der in rustls_pemfile::certs(&mut pem.as_slice()).flatten() {
-                if let Ok(certificate) = x509_cert::Certificate::from_der(&der) {
-                    certificates.push(certificate);
+                match Certificate::from_der(&der) {
+                    Some(certificate) => certificates.push(certificate),
+                    None => drop(Arc::make_mut(&mut anchors).add(der.clone())),
                 }
                 let _ = Arc::make_mut(&mut roots).add(der);
             }
@@ -44,7 +46,7 @@ impl NodeVerifier {
             roots,
             trusted: Trusted {
                 certificates,
-                anchors: built_in,
+                anchors,
             },
             skip_hostname,
         }
@@ -215,7 +217,7 @@ fn matches_common_name(leaf: &[u8], name: &ServerName<'_>) -> bool {
     let ServerName::DnsName(host) = name else {
         return false;
     };
-    let Ok(certificate) = x509_cert::Certificate::from_der(leaf) else {
+    let Ok(certificate) = RawCertificate::from_der(leaf) else {
         return false;
     };
     let lists_dns_names = match certificate
@@ -234,7 +236,7 @@ fn matches_common_name(leaf: &[u8], name: &ServerName<'_>) -> bool {
             .is_some_and(|common_name| dns_name_matches(&common_name, host.as_ref()))
 }
 
-fn common_name(certificate: &x509_cert::Certificate) -> Option<String> {
+fn common_name(certificate: &RawCertificate) -> Option<String> {
     let subject = certificate.tbs_certificate().subject();
     subject
         .iter_rdn()
@@ -246,7 +248,7 @@ fn common_name(certificate: &x509_cert::Certificate) -> Option<String> {
 
 /// The subject's Common Name in a DER certificate.
 pub fn certificate_common_name(certificate: &[u8]) -> Option<String> {
-    common_name(&x509_cert::Certificate::from_der(certificate).ok()?)
+    common_name(&RawCertificate::from_der(certificate).ok()?)
 }
 
 fn dns_name_matches(pattern: &str, host: &str) -> bool {

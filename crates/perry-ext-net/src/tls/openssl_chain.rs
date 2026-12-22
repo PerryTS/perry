@@ -10,14 +10,14 @@ use rustls::pki_types::{TrustAnchor, UnixTime};
 use x509_cert::der::{
     asn1::{AnyRef, ObjectIdentifier},
     oid::AssociatedOid,
-    Decode, Encode, Tag,
+    Decode, Encode, Reader, SliceReader, Tag,
 };
 use x509_cert::ext::pkix::{
     AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, KeyUsage, NameConstraints,
     SubjectKeyIdentifier,
 };
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
-use x509_cert::{Certificate, Version};
+use x509_cert::Version;
 
 /// Node's `err.code` and OpenSSL's text for it.
 pub(super) type Cause = (&'static str, &'static str);
@@ -52,13 +52,44 @@ const MAY_NOT_SIGN: Cause = (
 );
 const UNHANDLED_EXTENSION: Cause = ("UNSPECIFIED", "unhandled critical extension");
 
+/// A certificate as OpenSSL reads one: `Raw` does not apply RFC 5280's limits,
+/// such as the length of a serial number.
+pub(super) type RawCertificate =
+    x509_cert::certificate::CertificateInner<x509_cert::certificate::Raw>;
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Certificate {
+    parsed: RawCertificate,
+    /// The encoded TBSCertificate, which is what the issuer signed; encoding
+    /// `parsed` again need not give the same bytes.
+    signed: Vec<u8>,
+}
+
+impl Certificate {
+    pub(super) fn from_der(der: &[u8]) -> Option<Self> {
+        let parsed = RawCertificate::from_der(der).ok()?;
+        let fields = AnyRef::from_der(der).ok()?.value();
+        let signed = SliceReader::new(fields).ok()?.tlv_bytes().ok()?.to_vec();
+        Some(Self { parsed, signed })
+    }
+}
+
+impl std::ops::Deref for Certificate {
+    type Target = RawCertificate;
+
+    fn deref(&self) -> &RawCertificate {
+        &self.parsed
+    }
+}
+
 /// What a client trusts.
 #[derive(Debug)]
 pub(super) struct Trusted {
     /// The certificates of `ca`. As in OpenSSL's store, one that is not
     /// self-signed can be a link of the chain but not its end.
     pub(super) certificates: Vec<Certificate>,
-    /// Built-in roots, of which only the name and key are kept.
+    /// The roots of which only the name and key are kept: the built-in ones,
+    /// and a certificate of `ca` that only webpki can read.
     pub(super) anchors: std::sync::Arc<rustls::RootCertStore>,
 }
 
@@ -77,7 +108,7 @@ pub(super) fn judge<'a>(
 ) -> Option<Verdict> {
     let presented: Vec<Certificate> = presented
         .into_iter()
-        .map(|der| Certificate::from_der(der).ok())
+        .map(Certificate::from_der)
         .collect::<Option<_>>()?;
     let (leaf, untrusted) = presented.split_first()?;
     let mut verdict = Verdict {
@@ -328,7 +359,7 @@ fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
     same_key
         && authority
             .authority_cert_serial_number
-            .is_none_or(|serial| serial == *issuer_tbs.serial_number())
+            .is_none_or(|serial| serial.as_bytes() == issuer_tbs.serial_number().as_bytes())
 }
 
 /// The built-in roots that `certificate` names as its issuer.
@@ -378,7 +409,6 @@ fn signed_by(certificate: &Certificate, key: &SubjectPublicKeyInfoOwned) -> Opti
     if certificate.tbs_certificate().signature() != certificate.signature_algorithm() {
         return Some(false);
     }
-    let signed = certificate.tbs_certificate().to_der().ok()?;
     let public_key = key.subject_public_key.as_bytes()?;
     let signature = certificate.signature().as_bytes()?;
     let key_algorithm = key.algorithm.to_der().ok()?;
@@ -397,7 +427,7 @@ fn signed_by(certificate: &Certificate, key: &SubjectPublicKeyInfoOwned) -> Opti
     known.peek()?;
     Some(known.any(|algorithm| {
         algorithm
-            .verify_signature(public_key, &signed, signature)
+            .verify_signature(public_key, &certificate.signed, signature)
             .is_ok()
     }))
 }
