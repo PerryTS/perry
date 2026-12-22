@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -51,6 +52,50 @@ fi
             })
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('CHECKED', result.stdout)
+
+    def test_windows_ui_is_built_with_the_stdlib(self):
+        # Two cargo invocations give the two archives two builds of the runtime,
+        # and link.exe rejects them (LNK1227).
+        stubs = """
+cargo() { echo "CARGO $*"; }
+cygpath() { echo true; }
+where.exe() { :; }
+"""
+        for job in ('build', 'build-cross'):
+            with self.subTest(job=job):
+                built = []
+                for s in JOBS[job]['steps']:
+                    script = s.get('run', '')
+                    if 'build' not in script or not (
+                            '-p perry-ui-windows' in script or '-p ${{ matrix.ui_crate }}' in script):
+                        continue
+                    script = script.replace("${{ runner.os == 'Windows' && 'cargo' || 'mbx' }}", 'cargo')
+                    script = script.replace('${{ matrix.ui_crate }}', 'perry-ui-windows')
+                    script = re.sub(r'\$\{\{.*?\}\}', 'x86_64-pc-windows-msvc', script)
+                    result = shell(stubs + script, env={'RUNNER_OS': 'Windows'})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    built += [line for line in result.stdout.splitlines()
+                              if line.startswith('CARGO') and 'perry-ui-windows' in line.split()]
+                self.assertTrue(built)
+                for line in built:
+                    self.assertIn('perry-stdlib-static', line.split())
+
+    def test_ui_runtime_check_refuses_two_builds(self):
+        def member(build, prefix=''):
+            return f'{prefix}perry_runtime-{build * 16}.perry_runtime.{build * 15}-cgu.0.rcgu.o'
+
+        stdlib = member('a', 'perry_stdlib-0123456789abcdef.') + '.rcgu.o'
+        for ui, accepted in [(member('a'), True), (member('b'), False), ('app.obj', False)]:
+            with self.subTest(ui=ui), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'perry_ui_windows.lib').write_text(ui + '\r\n')
+                (root / 'perry_stdlib.lib').write_text(stdlib + '\r\n')
+                llvm_ar = root / 'llvm-ar'
+                llvm_ar.write_text('#!/bin/bash\ncat "$2"\n')
+                llvm_ar.chmod(0o755)
+                result = shell('scripts/check_ui_runtime_build.sh "$1"', tmp, env={
+                    'PATH': tmp + os.pathsep + os.environ['PATH']})
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
     def test_manifest_version_is_separate_from_download_tag(self):
         source = step('preflight', 'Resolve run mode')
