@@ -429,7 +429,9 @@ impl Remap {
             | Expr::ScopedTemp { id, .. } => self.local(id),
             Expr::FuncRef(id) => self.func(id),
             Expr::WithSet { fallback, .. } => match fallback {
-                WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) => self.local(id),
+                WithSetFallback::Local(id)
+                | WithSetFallback::SloppyImplicit(id)
+                | WithSetFallback::ThrowConstAssignment(id) => self.local(id),
                 _ => {}
             },
             Expr::ArrayPush { array_id, .. }

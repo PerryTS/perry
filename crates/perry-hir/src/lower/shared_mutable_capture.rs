@@ -1586,6 +1586,13 @@ fn rewrite_stmt(stmt: &mut Stmt, shared: &HashSet<LocalId>, index_uses: &HashSet
 }
 
 fn rewrite_expr(expr: &mut Expr, shared: &HashSet<LocalId>, index_uses: &HashSet<LocalId>) {
+    // A dead-zone check tests the binding's own slot: it holds the sentinel
+    // until the declaration stores the cell.
+    if crate::tdz_check::for_each_check_value_mut(expr, &mut |value| {
+        rewrite_expr(value, shared, index_uses)
+    }) {
+        return;
+    }
     match expr {
         // A member's write to a captured local arrives wrapped by the field
         // propagation of `synthesize_class_captures`:

@@ -1,7 +1,9 @@
-//! #11826: the module-level Temporal Dead Zone check
-//! (`perry_hir::tdz_check`).
+//! #11826: the Temporal Dead Zone check (`perry_hir::tdz_check`).
 //!
-//! The checked binding is a module global; `module_globals_emit` seeds the
+//! A checked binding that a `PreallocateTdzBoxes` seeds lives in a cell, and
+//! every read of such a cell tests for the sentinel: its check is that read.
+//!
+//! Any other checked binding is a module global; `module_globals_emit` seeds the
 //! global of every binding a check names with `TAG_TDZ`, and the declarator's
 //! store replaces it. The check is a load of the global's bits, one compare
 //! and a cold call that raises the ReferenceError: no call, and so no
@@ -50,6 +52,18 @@ pub(crate) fn try_lower(
     let result = value.unwrap_or_else(|| {
         crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
     });
+
+    if ctx.strings.tdz_seeded.contains(&id)
+        && !ctx.module_globals.contains_key(&id)
+        && (ctx.closure_captures.contains_key(&id) || ctx.boxed_vars.contains(&id))
+    {
+        return crate::rooting::with_rooted_group(ctx, 1, |ctx, group| {
+            // The read can collect, on its throwing path.
+            let value = group.adopt_emitted(ctx, crate::rooting::Repr::Boxed, &result, then);
+            super::lower_expr(ctx, &Expr::LocalGet(id))?;
+            Ok(Some(group.reread_emitted(ctx, value)))
+        });
+    }
 
     // Only a module global is seeded with the sentinel. A binding this
     // function holds in a frame slot was never in a dead zone it can observe.

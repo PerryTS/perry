@@ -10,6 +10,7 @@ use crate::lower::{dead_zone, LoweringContext};
 use super::*;
 
 mod closure_ident_scan;
+mod early_reach;
 mod forward_class_bindings;
 mod head_var_capture;
 #[cfg(test)]
@@ -19,6 +20,7 @@ mod var_names;
 
 pub(crate) use closure_ident_scan::cic_function;
 use closure_ident_scan::{cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, reads_class};
+pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
     hidden_name, is_hidden_pending_binding, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
@@ -136,6 +138,7 @@ pub(crate) fn rebind_nested_forward_scope_lets(
 }
 
 fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) {
+    ctx.early_reached_decls.extend(early_reached_decls(stmts));
     let mut seen_closure_refs = hoisted_fn_decl_refs(stmts);
     let mut registered_here = std::collections::HashSet::new();
     // What the closures created so far read as a class binding (see
@@ -183,8 +186,7 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
                             continue;
                         }
                         let id = ctx.fresh_local();
-                        ctx.var_hoisted_ids.insert(id);
-                        ctx.tdz_forward_ids.insert(id);
+                        ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                         ctx.nested_forward_scope_ids.insert(id);
                         ctx.lexical_forward_decls.insert(span_lo, id);
                         registered_here.insert(name);
@@ -301,6 +303,8 @@ pub(crate) fn pre_register_forward_captured_lets(
         for stmt in scope_stmts {
             push_nested_block_stmt_lists(stmt, &mut fwd_worklist);
         }
+        ctx.early_reached_decls
+            .extend(early_reached_decls(scope_stmts));
         let mut seen_closure_refs: std::collections::HashSet<String> =
             hoisted_fn_decl_refs(scope_stmts);
         // Names already pre-registered in THIS scope (a `let`/`const` name can
@@ -399,8 +403,7 @@ pub(crate) fn pre_register_forward_captured_lets(
                                 // Hidden id: name-visibility is scoped to the
                                 // block via `rebind_nested_forward_scope_lets`.
                                 let id = ctx.fresh_local();
-                                ctx.var_hoisted_ids.insert(id);
-                                ctx.tdz_forward_ids.insert(id);
+                                ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                                 ctx.nested_forward_scope_ids.insert(id);
                                 ctx.lexical_forward_decls.insert(span_lo, id);
                                 registered_here.insert(name);
@@ -411,11 +414,7 @@ pub(crate) fn pre_register_forward_captured_lets(
                                     .is_some();
                                 if !already_in_scope {
                                     let id = ctx.define_local(name.clone(), Type::Any);
-                                    ctx.var_hoisted_ids.insert(id);
-                                    // Lexical let/const forward-decl: mark TDZ-eligible
-                                    // so its box is seeded with the TAG_TDZ sentinel and
-                                    // a read before the declaration throws.
-                                    ctx.tdz_forward_ids.insert(id);
+                                    ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                                     forward_boxed_ids.push(id);
                                     ctx.lexical_forward_decls.insert(span_lo, id);
                                     registered_here.insert(name);
