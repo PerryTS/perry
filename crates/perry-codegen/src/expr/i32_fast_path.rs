@@ -237,6 +237,8 @@ struct I32ChainEnv<'a> {
     clamp_u8_fns: &'a std::collections::HashSet<u32>,
     integer_returning_fns: &'a std::collections::HashSet<u32>,
     i32_identity_fns: &'a std::collections::HashSet<u32>,
+    /// The locals whose i32 slot is read unsigned.
+    unsigned_locals: &'a std::collections::HashSet<u32>,
     /// R-CONST-LEAF: the bindings the facts prove one integer Number
     /// ([`FactConstLeaf`]); `None` where no function context is at hand.
     fact_consts: Option<&'a dyn FactConstLeaf>,
@@ -246,11 +248,19 @@ struct I32ChainEnv<'a> {
 /// ([`super::literals_vars::facts_const_number::leaf`]).
 trait FactConstLeaf {
     fn fact_const_leaf(&self, id: u32) -> Option<i64>;
+    /// Is the value of `e` proven an int32 at this point ([`temps::exact`])?
+    fn exact_int32(&self, _e: &Expr) -> bool {
+        false
+    }
 }
 
 impl FactConstLeaf for FnCtx<'_> {
     fn fact_const_leaf(&self, id: u32) -> Option<i64> {
         super::literals_vars::facts_const_number::leaf(self, id)
+    }
+
+    fn exact_int32(&self, e: &Expr) -> bool {
+        temps::exact(self, e)
     }
 }
 
@@ -505,6 +515,7 @@ pub(crate) fn can_lower_expr_as_i32(
     clamp_u8_fns: &std::collections::HashSet<u32>,
     integer_returning_fns: &std::collections::HashSet<u32>,
     i32_identity_fns: &std::collections::HashSet<u32>,
+    unsigned_locals: &std::collections::HashSet<u32>,
 ) -> bool {
     i32_chain_magnitude_bits(
         e,
@@ -518,6 +529,7 @@ pub(crate) fn can_lower_expr_as_i32(
             clamp_u8_fns,
             integer_returning_fns,
             i32_identity_fns,
+            unsigned_locals,
             fact_consts: None,
         },
     )
@@ -782,6 +794,7 @@ fn ctx_i32_chain_env<'a>(ctx: &'a FnCtx<'_>) -> I32ChainEnv<'a> {
         clamp_u8_fns: ctx.clamp_u8_functions,
         integer_returning_fns: ctx.integer_returning_functions,
         i32_identity_fns: ctx.i32_identity_functions,
+        unsigned_locals: ctx.unsigned_i32_locals,
         fact_consts: Some(ctx),
     }
 }
@@ -795,6 +808,13 @@ pub(crate) fn region_i32_chain_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
 
 pub(crate) fn can_lower_expr_as_i32_in_current_region(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     region_i32_chain_magnitude_bits(ctx, e).is_some()
+}
+
+/// Is `e` a `Math.min` or `Math.max` the chain takes with the range proofs of
+/// this point? The ctx-free chain knows no range for `x + 1`.
+pub(crate) fn selection_lowers_as_i32(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    matches!(e, Expr::MathMin(_) | Expr::MathMax(_))
+        && can_lower_expr_as_i32_in_current_region(ctx, e)
 }
 
 /// Region-aware [`i32_chain_magnitude_bits`]: the ctx-free leaf set plus the

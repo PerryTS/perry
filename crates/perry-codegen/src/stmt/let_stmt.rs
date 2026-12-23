@@ -1173,18 +1173,20 @@ pub(crate) fn lower_let(
             // Check mode witnesses a proven int32 local's stores on the
             // double path (`facts_int32_locals::checked`).
             if !crate::codegen::facts_int32_locals::checked(ctx, id)
-                && crate::expr::can_lower_expr_as_i32(
-                    init_expr,
-                    &i32_slots,
-                    &flat_ca,
-                    &ara,
-                    &int_locals,
-                    &ctx.const_number_locals,
-                    ctx.clamp3_functions,
-                    ctx.clamp_u8_functions,
-                    ctx.integer_returning_functions,
-                    ctx.i32_identity_functions,
-                )
+                && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
+                    || crate::expr::can_lower_expr_as_i32(
+                        init_expr,
+                        &i32_slots,
+                        &flat_ca,
+                        &ara,
+                        &int_locals,
+                        &ctx.const_number_locals,
+                        ctx.clamp3_functions,
+                        ctx.clamp_u8_functions,
+                        ctx.integer_returning_functions,
+                        ctx.i32_identity_functions,
+                        ctx.unsigned_i32_locals,
+                    ))
             {
                 let v_i32 = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
                 let slot = ctx
@@ -1335,18 +1337,20 @@ pub(crate) fn lower_let(
             // Check mode witnesses a proven int32 local's stores on the
             // double path (`facts_int32_locals::checked`).
             if !crate::codegen::facts_int32_locals::checked(ctx, id)
-                && crate::expr::can_lower_expr_as_i32(
-                    init_expr,
-                    &i32_slots,
-                    &flat_ca,
-                    &ara,
-                    &int_locals,
-                    &ctx.const_number_locals,
-                    ctx.clamp3_functions,
-                    ctx.clamp_u8_functions,
-                    ctx.integer_returning_functions,
-                    ctx.i32_identity_functions,
-                )
+                && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
+                    || crate::expr::can_lower_expr_as_i32(
+                        init_expr,
+                        &i32_slots,
+                        &flat_ca,
+                        &ara,
+                        &int_locals,
+                        &ctx.const_number_locals,
+                        ctx.clamp3_functions,
+                        ctx.clamp_u8_functions,
+                        ctx.integer_returning_functions,
+                        ctx.i32_identity_functions,
+                        ctx.unsigned_i32_locals,
+                    ))
             {
                 // i32-native init: compute directly in i32, single store.
                 let v_i32 = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
@@ -1534,18 +1538,20 @@ pub(crate) fn lower_let(
             // Check mode witnesses a proven int32 local's stores on the
             // double path (`facts_int32_locals::checked`).
             if !crate::codegen::facts_int32_locals::checked(ctx, id)
-                && crate::expr::can_lower_expr_as_i32(
-                    init_expr,
-                    &i32_slots,
-                    &flat_ca,
-                    &ara,
-                    &int_locals,
-                    &ctx.const_number_locals,
-                    ctx.clamp3_functions,
-                    ctx.clamp_u8_functions,
-                    ctx.integer_returning_functions,
-                    ctx.i32_identity_functions,
-                )
+                && (crate::expr::selection_lowers_as_i32(ctx, init_expr)
+                    || crate::expr::can_lower_expr_as_i32(
+                        init_expr,
+                        &i32_slots,
+                        &flat_ca,
+                        &ara,
+                        &int_locals,
+                        &ctx.const_number_locals,
+                        ctx.clamp3_functions,
+                        ctx.clamp_u8_functions,
+                        ctx.integer_returning_functions,
+                        ctx.i32_identity_functions,
+                        ctx.unsigned_i32_locals,
+                    ))
             {
                 let i32_v = crate::expr::lower_expr_as_i32(ctx, init_expr)?;
                 let unsigned_i32 = ctx.unsigned_i32_locals.contains(&id);

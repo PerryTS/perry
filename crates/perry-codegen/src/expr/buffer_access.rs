@@ -300,6 +300,7 @@ pub(crate) fn can_lower_integer_typed_array_store_value(ctx: &FnCtx<'_>, value: 
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     ) || int_range_expr(ctx, value)
         .is_some_and(|range| range.min >= i32::MIN as i64 && range.max <= i32::MAX as i64)
 }
