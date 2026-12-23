@@ -1,0 +1,1 @@
+Object.values, Object.entries and object spread (`{ ...array }`) no longer include array elements that are not enumerable, and `Object.keys` leaves them out of an array of more than 100,000 elements too.
