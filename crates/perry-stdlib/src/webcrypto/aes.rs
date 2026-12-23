@@ -17,12 +17,7 @@ use super::*;
 /// Read an optional object field by name and return its raw bytes, or
 /// `None` if the field is absent / not a buffer-like value.
 pub(super) unsafe fn object_field_bytes(obj_bits: u64, name: &[u8]) -> Option<Vec<u8>> {
-    let obj_ptr = strip_ptr(obj_bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let val = object_field_value(obj_bits, name);
     let bytes = bytes_from_jsvalue(val.bits());
     if bytes.is_empty() {
         // Distinguish "field missing" from "field present but empty":
@@ -35,12 +30,7 @@ pub(super) unsafe fn object_field_bytes(obj_bits: u64, name: &[u8]) -> Option<Ve
 }
 
 pub(super) unsafe fn object_field_bits(obj_bits: u64, name: &[u8]) -> Option<u64> {
-    let obj_ptr = strip_ptr(obj_bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let val = object_field_value(obj_bits, name);
     let bits = val.bits();
     if (bits >> 48) as u16 == 0x7FFC {
         None
@@ -51,12 +41,7 @@ pub(super) unsafe fn object_field_bits(obj_bits: u64, name: &[u8]) -> Option<u64
 
 /// Read an optional string field from an algorithm object.
 pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<String> {
-    let obj_ptr = strip_ptr(obj_bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let val = object_field_value(obj_bits, name);
     string_from_jsvalue(val.bits())
 }
 
@@ -552,18 +537,22 @@ pub(super) unsafe fn extract_aes_cbc_args(
     key_bits: u64,
     data_bits: u64,
 ) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let algo_name = extract_algo_name(algo_bits)?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let key_bits = arguments.root_nanbox_u64(key_bits);
+    let data_bits = arguments.root_nanbox_u64(data_bits);
+    let algo_name = extract_algo_name(algo_bits.get_nanbox_u64())?;
     if !algo_name.eq_ignore_ascii_case("AES-CBC") {
         return None;
     }
-    let iv = object_field_bytes(algo_bits, b"iv")?;
-    let key_addr = strip_ptr(key_bits);
+    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = lookup_crypto_key(key_addr)?;
     if mat.algo != KeyAlgo::AesCbc {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits);
-    let data_bytes = bytes_from_jsvalue(data_bits);
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, data_bytes))
 }
 
@@ -615,19 +604,23 @@ pub(super) unsafe fn extract_aes_ctr_args(
     key_bits: u64,
     data_bits: u64,
 ) -> Option<(Vec<u8>, Vec<u8>, u32, Vec<u8>)> {
-    let algo_name = extract_algo_name(algo_bits)?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let key_bits = arguments.root_nanbox_u64(key_bits);
+    let data_bits = arguments.root_nanbox_u64(data_bits);
+    let algo_name = extract_algo_name(algo_bits.get_nanbox_u64())?;
     if !algo_name.eq_ignore_ascii_case("AES-CTR") {
         return None;
     }
-    let counter = object_field_bytes(algo_bits, b"counter")?;
-    let length = object_field_number(algo_bits, b"length")?;
-    let key_addr = strip_ptr(key_bits);
+    let counter = object_field_bytes(algo_bits.get_nanbox_u64(), b"counter")?;
+    let length = object_field_number(algo_bits.get_nanbox_u64(), b"length")?;
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = lookup_crypto_key(key_addr)?;
     if mat.algo != KeyAlgo::AesCtr {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits);
-    let data_bytes = bytes_from_jsvalue(data_bits);
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, counter, length, data_bytes))
 }
 
@@ -636,19 +629,23 @@ pub(super) unsafe fn extract_aes_gcm_args(
     key_bits: u64,
     data_bits: u64,
 ) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let algo_name = extract_algo_name(algo_bits)?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let key_bits = arguments.root_nanbox_u64(key_bits);
+    let data_bits = arguments.root_nanbox_u64(data_bits);
+    let algo_name = extract_algo_name(algo_bits.get_nanbox_u64())?;
     if !algo_name.eq_ignore_ascii_case("AES-GCM") {
         return None;
     }
-    let iv = object_field_bytes(algo_bits, b"iv")?;
-    let aad = object_field_bytes(algo_bits, b"additionalData").unwrap_or_default();
-    let key_addr = strip_ptr(key_bits);
+    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = lookup_crypto_key(key_addr)?;
     if mat.algo != KeyAlgo::AesGcm {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits);
-    let data_bytes = bytes_from_jsvalue(data_bits);
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, aad, data_bytes))
 }
 
@@ -657,24 +654,28 @@ pub(super) unsafe fn extract_chacha20_poly1305_args(
     key_bits: u64,
     data_bits: u64,
 ) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)> {
-    let algo_name = extract_algo_name(algo_bits)?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let key_bits = arguments.root_nanbox_u64(key_bits);
+    let data_bits = arguments.root_nanbox_u64(data_bits);
+    let algo_name = extract_algo_name(algo_bits.get_nanbox_u64())?;
     if !algo_name.eq_ignore_ascii_case("ChaCha20-Poly1305") {
         return None;
     }
-    let iv = object_field_bytes(algo_bits, b"iv")?;
-    if let Some(tag_length) = object_field_number(algo_bits, b"tagLength") {
+    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    if let Some(tag_length) = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength") {
         if tag_length != 128 {
             return None;
         }
     }
-    let aad = object_field_bytes(algo_bits, b"additionalData").unwrap_or_default();
-    let key_addr = strip_ptr(key_bits);
+    let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = lookup_crypto_key(key_addr)?;
     if mat.algo != KeyAlgo::ChaCha20Poly1305 {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits);
-    let data_bytes = bytes_from_jsvalue(data_bits);
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, aad, data_bytes))
 }
 
@@ -683,21 +684,25 @@ pub(super) unsafe fn extract_aes_ocb_args(
     key_bits: u64,
     data_bits: u64,
 ) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>, u32, Vec<u8>)> {
-    let algo_name = extract_algo_name(algo_bits)?;
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let key_bits = arguments.root_nanbox_u64(key_bits);
+    let data_bits = arguments.root_nanbox_u64(data_bits);
+    let algo_name = extract_algo_name(algo_bits.get_nanbox_u64())?;
     if !algo_name.eq_ignore_ascii_case("AES-OCB") {
         return None;
     }
-    let iv = object_field_bytes(algo_bits, b"iv")?;
-    let aad = object_field_bytes(algo_bits, b"additionalData").unwrap_or_default();
-    let tag_len = object_field_number(algo_bits, b"tagLength").unwrap_or(128);
+    let iv = object_field_bytes(algo_bits.get_nanbox_u64(), b"iv")?;
+    let aad = object_field_bytes(algo_bits.get_nanbox_u64(), b"additionalData").unwrap_or_default();
+    let tag_len = object_field_number(algo_bits.get_nanbox_u64(), b"tagLength").unwrap_or(128);
     aes_ocb_tag_len_bytes(tag_len)?;
-    let key_addr = strip_ptr(key_bits);
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = lookup_crypto_key(key_addr)?;
     if mat.algo != KeyAlgo::AesOcb {
         return None;
     }
-    let key_bytes = bytes_from_jsvalue(key_bits);
-    let data_bytes = bytes_from_jsvalue(data_bits);
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     Some((key_bytes, iv, aad, tag_len, data_bytes))
 }
 
@@ -709,14 +714,18 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
     key_bits: f64,
     data_bits: f64,
 ) -> *mut Promise {
-    let algo_name = match extract_algo_name(algo_bits.to_bits()) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_f64(algo_bits);
+    let key_bits = arguments.root_nanbox_f64(key_bits);
+    let data_bits = arguments.root_nanbox_f64(data_bits);
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
         }
     };
     if algo_name.eq_ignore_ascii_case("RSA-OAEP") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -739,12 +748,12 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+        let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
         let public_key = match rsa_public_key_from_spki_der(&key_bytes) {
             Some(k) => k,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
         };
-        let data = bytes_from_jsvalue(data_bits.to_bits());
+        let data = bytes_from_jsvalue(data_bits.get_nanbox_u64());
         let ciphertext = match rsa_oaep_encrypt(mat.hash, &public_key, &data) {
             Some(c) => c,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -752,7 +761,7 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
         return resolve_with_bytes_provider(&ciphertext, "CIPHERREQUEST");
     }
     if algo_name.eq_ignore_ascii_case("AES-CBC") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -776,9 +785,9 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, iv, data) = match extract_aes_cbc_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -790,7 +799,7 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
         return resolve_with_bytes_provider(&ciphertext, "CIPHERREQUEST");
     }
     if algo_name.eq_ignore_ascii_case("AES-CTR") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -814,9 +823,9 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, counter, length, data) = match extract_aes_ctr_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -828,7 +837,7 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
         return resolve_with_bytes_provider(&ciphertext, "CIPHERREQUEST");
     }
     if algo_name.eq_ignore_ascii_case("ChaCha20-Poly1305") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -852,9 +861,9 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, iv, aad, data) = match extract_chacha20_poly1305_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -866,7 +875,7 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
         return resolve_with_bytes_provider(&ciphertext, "CIPHERREQUEST");
     }
     if algo_name.eq_ignore_ascii_case("AES-OCB") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -890,9 +899,9 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, iv, aad, tag_len, data) = match extract_aes_ocb_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -906,7 +915,7 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
     if !algo_name.eq_ignore_ascii_case("AES-GCM") {
         return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
     }
-    let key_addr = strip_ptr(key_bits.to_bits());
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
@@ -926,11 +935,14 @@ pub unsafe extern "C" fn js_webcrypto_encrypt(
     ) {
         return reject_with_dom_exception(name, message);
     }
-    let (key, iv, aad, data) =
-        match extract_aes_gcm_args(algo_bits.to_bits(), key_bits.to_bits(), data_bits.to_bits()) {
-            Some(t) => t,
-            None => return reject_with_dom_exception("OperationError", "The operation failed"),
-        };
+    let (key, iv, aad, data) = match extract_aes_gcm_args(
+        algo_bits.get_nanbox_u64(),
+        key_bits.get_nanbox_u64(),
+        data_bits.get_nanbox_u64(),
+    ) {
+        Some(t) => t,
+        None => return reject_with_dom_exception("OperationError", "The operation failed"),
+    };
     let ciphertext = match aes_gcm_encrypt(&key, &iv, &aad, &data) {
         Some(c) => c,
         None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -946,14 +958,18 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
     key_bits: f64,
     data_bits: f64,
 ) -> *mut Promise {
-    let algo_name = match extract_algo_name(algo_bits.to_bits()) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_f64(algo_bits);
+    let key_bits = arguments.root_nanbox_f64(key_bits);
+    let data_bits = arguments.root_nanbox_f64(data_bits);
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
         }
     };
     if algo_name.eq_ignore_ascii_case("RSA-OAEP") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -976,12 +992,12 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
         ) {
             return reject_with_dom_exception(name, message);
         }
-        let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
+        let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
         let private_key = match RsaPrivateKey::from_pkcs8_der(&key_bytes) {
             Ok(k) => k,
             Err(_) => return reject_with_dom_exception("OperationError", "The operation failed"),
         };
-        let data = bytes_from_jsvalue(data_bits.to_bits());
+        let data = bytes_from_jsvalue(data_bits.get_nanbox_u64());
         let plaintext = match rsa_oaep_decrypt(mat.hash, &private_key, &data) {
             Some(p) => p,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -989,7 +1005,7 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
         return resolve_with_bytes(&plaintext);
     }
     if algo_name.eq_ignore_ascii_case("AES-CBC") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -1013,9 +1029,9 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, iv, data) = match extract_aes_cbc_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -1027,7 +1043,7 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
         return resolve_with_bytes(&plaintext);
     }
     if algo_name.eq_ignore_ascii_case("AES-CTR") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -1051,9 +1067,9 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, counter, length, data) = match extract_aes_ctr_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -1065,7 +1081,7 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
         return resolve_with_bytes(&plaintext);
     }
     if algo_name.eq_ignore_ascii_case("ChaCha20-Poly1305") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -1089,9 +1105,9 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, iv, aad, data) = match extract_chacha20_poly1305_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -1103,7 +1119,7 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
         return resolve_with_bytes(&plaintext);
     }
     if algo_name.eq_ignore_ascii_case("AES-OCB") {
-        let key_addr = strip_ptr(key_bits.to_bits());
+        let key_addr = strip_ptr(key_bits.get_nanbox_u64());
         let mat = match lookup_crypto_key(key_addr) {
             Some(m) => m,
             None => {
@@ -1127,9 +1143,9 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
             return reject_with_dom_exception(name, message);
         }
         let (key, iv, aad, tag_len, data) = match extract_aes_ocb_args(
-            algo_bits.to_bits(),
-            key_bits.to_bits(),
-            data_bits.to_bits(),
+            algo_bits.get_nanbox_u64(),
+            key_bits.get_nanbox_u64(),
+            data_bits.get_nanbox_u64(),
         ) {
             Some(t) => t,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -1143,7 +1159,7 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
     if !algo_name.eq_ignore_ascii_case("AES-GCM") {
         return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
     }
-    let key_addr = strip_ptr(key_bits.to_bits());
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
@@ -1163,11 +1179,14 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
     ) {
         return reject_with_dom_exception(name, message);
     }
-    let (key, iv, aad, data) =
-        match extract_aes_gcm_args(algo_bits.to_bits(), key_bits.to_bits(), data_bits.to_bits()) {
-            Some(t) => t,
-            None => return reject_with_dom_exception("OperationError", "The operation failed"),
-        };
+    let (key, iv, aad, data) = match extract_aes_gcm_args(
+        algo_bits.get_nanbox_u64(),
+        key_bits.get_nanbox_u64(),
+        data_bits.get_nanbox_u64(),
+    ) {
+        Some(t) => t,
+        None => return reject_with_dom_exception("OperationError", "The operation failed"),
+    };
     let plaintext = match aes_gcm_decrypt(&key, &iv, &aad, &data) {
         Some(p) => p,
         None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -1182,12 +1201,7 @@ pub unsafe extern "C" fn js_webcrypto_decrypt(
 /// `aes-gcm` 0.10 crate doesn't ship a 192-bit type, matching the
 /// existing encrypt/decrypt rejection at line ~547).
 pub(super) unsafe fn object_field_number(obj_bits: u64, name: &[u8]) -> Option<u32> {
-    let obj_ptr = strip_ptr(obj_bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let val = object_field_value(obj_bits, name);
     let bits = val.bits();
     // Treat as f64. NaN-boxed primitives (undef, null) have non-finite
     // bits — reject them explicitly so callers fall back to the default.
