@@ -16,8 +16,9 @@ use super::{permissive, signature_algorithms};
 
 /// Accepts the chain when webpki and OpenSSL's rules both do. OpenSSL's alone
 /// are enough for two shapes that webpki refuses unseen, a leaf that is also a
-/// CA and a version 1 leaf, and for an issuer whose name is encoded in another
-/// way than in the certificate it issued.
+/// CA and a version 1 leaf, for a leaf trusted without its issuer, and for an
+/// issuer whose name is encoded in another way than in the certificate it
+/// issued.
 #[derive(Debug)]
 pub struct NodeVerifier {
     /// Everything trusted, for webpki.
@@ -53,11 +54,13 @@ impl NodeVerifier {
         let mut roots = built_in.clone();
         let mut certificates = Vec::new();
         for pem in ca {
-            for der in rustls_pemfile::certs(&mut pem.as_slice()).flatten() {
-                if let Some(certificate) = Certificate::from_der(&der) {
-                    certificates.push(certificate);
-                    let _ = Arc::make_mut(&mut roots).add(der);
-                }
+            // Node reads an entry up to its first broken certificate.
+            for der in rustls_pemfile::certs(&mut pem.as_slice()).map_while(Result::ok) {
+                let Some(certificate) = Certificate::from_der(&der) else {
+                    break;
+                };
+                certificates.push(certificate);
+                let _ = Arc::make_mut(&mut roots).add(der);
             }
         }
         Self {
@@ -66,6 +69,7 @@ impl NodeVerifier {
                 certificates,
                 anchors: built_in,
                 purpose: Purpose::Server,
+                partial_chain: false,
             },
             trusts_built_in,
             skip_hostname,
@@ -83,6 +87,13 @@ impl NodeVerifier {
     /// name and key are kept.
     pub(super) fn trusts_built_in(&self) -> bool {
         self.trusts_built_in
+    }
+
+    /// Node's `allowPartialTrustChain`: a certificate of `ca` that another one
+    /// issued also ends a chain.
+    pub fn allow_partial_chain(mut self, allow: bool) -> Self {
+        self.trusted.partial_chain = allow;
+        self
     }
 
     pub(super) fn verify_chain(
@@ -114,7 +125,11 @@ impl NodeVerifier {
         };
         match (webpki, verdict.failure) {
             (Ok(()), None) => Ok(()),
-            (Err(error), None) if verdict.complete && refused_unseen(&error) => Ok(()),
+            (Err(error), None)
+                if verdict.complete && (verdict.trusted_leaf || refused_unseen(&error)) =>
+            {
+                Ok(())
+            }
             (Err(Error::InvalidCertificate(CertificateError::UnknownIssuer)), None)
                 if verdict.complete && verdict.renamed =>
             {

@@ -19,6 +19,7 @@ pub(crate) struct TlsClientConfigData {
     alpn_protocols: Vec<Vec<u8>>,
     version_mask: i32,
     custom_identity: bool,
+    allow_partial_trust_chain: bool,
     /// The host an empty `servername` leaves to verify; no SNI is sent.
     pub(crate) host_without_sni: Option<String>,
     /// The verifier of a rejecting client. With `rejectUnauthorized: false` it
@@ -205,7 +206,15 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
             .unwrap_or_default();
         unsafe extern "C" {
             fn js_tls_effective_version_mask(options: f64) -> i32;
+            fn js_is_truthy(value: f64) -> i32;
         }
+        // A given context decides alone: the connection's own option can neither
+        // widen nor narrow what it trusts.
+        let trust_options = if js_is_truthy(secure_context) != 0 {
+            secure_context
+        } else {
+            options
+        };
         TlsClientConfigData {
             ca,
             cert,
@@ -217,6 +226,11 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
                     let js = JsValue::from_bits(value.to_bits());
                     !js.is_undefined() && !js.is_null()
                 }),
+            allow_partial_trust_chain: crate::get_object_value_field(
+                trust_options,
+                "allowPartialTrustChain",
+            )
+            .is_some_and(|value| js_is_truthy(value) != 0),
             host_without_sni: None,
             verifier: None,
             choice: None,
@@ -374,6 +388,7 @@ fn node_verifier(data: Option<&TlsClientConfigData>) -> NodeVerifier {
     let skip_hostname = data.is_some_and(|data| data.custom_identity);
     let (built_in, ca) = trust(data.and_then(|data| data.ca.as_deref()));
     NodeVerifier::new(built_in, ca, skip_hostname)
+        .allow_partial_chain(data.is_some_and(|data| data.allow_partial_trust_chain))
 }
 
 /// The built-in roots and the PEM texts to trust with this `ca`.
