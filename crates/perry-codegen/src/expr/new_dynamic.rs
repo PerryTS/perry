@@ -10,7 +10,7 @@ use perry_hir::Expr;
 
 use crate::lower_call::lower_new;
 use crate::lower_conditional::lower_conditional;
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::POINTER_MASK_I64;
 use crate::native_value::MaterializationReason;
 use crate::types::{DOUBLE, I64, PTR};
 
@@ -391,53 +391,6 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             // NewDynamic reroute of a native-module builtin ctor
                             // export: no HIR cap forwards are appended here.
                             return lower_new(ctx, property, args, 0);
-                        }
-                    }
-                }
-            }
-
-            // `new crypto.DiffieHellman(...)` /
-            // `new crypto.DiffieHellmanGroup(name)` are legacy constructor
-            // aliases for the existing classic-DH factory helpers.
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
-            {
-                if matches!(property.as_str(), "DiffieHellman" | "DiffieHellmanGroup") {
-                    if let Expr::NativeModuleRef(mod_name) = object.as_ref() {
-                        if mod_name == "crypto" {
-                            if property == "DiffieHellmanGroup" {
-                                let group = if let Some(arg) = args.first() {
-                                    lower_expr(ctx, arg)?
-                                } else {
-                                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                                };
-                                return Ok(ctx.block().call(
-                                    DOUBLE,
-                                    "js_crypto_get_diffie_hellman",
-                                    &[(DOUBLE, &group)],
-                                ));
-                            }
-
-                            // Rooted: a later argument can collect.
-                            let (mut values, group) = crate::lower_call::lower_call_args_rooted(
-                                ctx,
-                                &args[..args.len().min(4)],
-                            )?;
-                            values.resize_with(4, || {
-                                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                            });
-                            let values: Vec<_> = values
-                                .iter()
-                                .map(|value| (DOUBLE, value.as_str()))
-                                .collect();
-                            let result = ctx.block().call(
-                                DOUBLE,
-                                "js_crypto_create_diffie_hellman",
-                                &values,
-                            );
-                            group.release(ctx);
-                            return Ok(result);
                         }
                     }
                 }

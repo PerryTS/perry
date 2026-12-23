@@ -423,15 +423,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "publicDecrypt" => pointer_value(js_crypto_public_decrypt(arg(0), arg(1)) as *mut u8),
         "privateEncrypt" => pointer_value(js_crypto_private_encrypt(arg(0), arg(1)) as *mut u8),
         "privateDecrypt" => pointer_value(js_crypto_private_decrypt(arg(0), arg(1)) as *mut u8),
-        "createHmac" | "Hmac" => {
-            validate_string(arg(0), "hmac");
-            perry_runtime::validators::js_runtime_validate_crypto_key_arg(
-                arg(1),
-                std::ptr::null(),
-                0,
-            );
-            js_crypto_create_hmac(str_ptr(0), bytes_ptr(1))
-        }
+        "createHmac" | "Hmac" => js_crypto_create_hmac_options(arg(0), arg(1), arg(2)),
         "createCipheriv" | "Cipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDecipheriv" | "Decipheriv" => {
             js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3))

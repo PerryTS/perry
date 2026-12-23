@@ -899,16 +899,16 @@ pub(super) fn lower_builtin_new<'a>(
         // serialNumber/fingerprint/fingerprint256/ca/raw. The runtime checks
         // that the arg is a PEM string or DER bytes.
         "X509Certificate" => {
-            let input = if let Some(arg) = args.first() {
-                lower_expr(ctx, arg)?
-            } else {
-                double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-            };
-            Ok(Some(ctx.block().call(
-                DOUBLE,
-                "js_crypto_x509_new",
-                &[(DOUBLE, &input)],
-            )))
+            let (values, args_group) = super::lower_call_args_rooted(ctx, args)?;
+            let input = values
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
+            let cert = ctx
+                .block()
+                .call(DOUBLE, "js_crypto_x509_new", &[(DOUBLE, &input)]);
+            args_group.release(ctx);
+            Ok(Some(cert))
         }
         "AsyncResource" => {
             // #6986: `type_value` was held in a bare SSA register across

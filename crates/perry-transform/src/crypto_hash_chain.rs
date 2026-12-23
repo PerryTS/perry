@@ -105,9 +105,10 @@ fn is_crypto(expr: &Expr, aliases: &HashSet<LocalId>) -> bool {
 }
 
 /// `crypto.createHash(alg, ..)` / `crypto.Hash(alg, ..)` → `Some(false)`;
-/// `crypto.createHmac(alg, key, ..)` / `crypto.Hmac(..)` → `Some(true)`.
+/// `crypto.createHmac(alg, key)` / `crypto.Hmac(..)` → `Some(true)`.
 /// A call without the required arguments stays on the handle path, which
-/// owns its (non-throwing) degenerate behaviour.
+/// owns its (non-throwing) degenerate behaviour. So does an HMAC with
+/// options: the chain helper cannot decode the key by `options.encoding`.
 fn create_call_kind(expr: &Expr, aliases: &HashSet<LocalId>) -> Option<bool> {
     let (Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }) = expr else {
         return None;
@@ -123,7 +124,7 @@ fn create_call_kind(expr: &Expr, aliases: &HashSet<LocalId>) -> Option<bool> {
     }
     match property.as_str() {
         "createHash" | "Hash" if !args.is_empty() => Some(false),
-        "createHmac" | "Hmac" if args.len() >= 2 => Some(true),
+        "createHmac" | "Hmac" if args.len() == 2 => Some(true),
         _ => None,
     }
 }

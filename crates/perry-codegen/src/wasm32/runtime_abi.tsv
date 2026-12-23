@@ -1136,6 +1136,7 @@ js_crypto_create_ecdh	f64	f64
 js_crypto_create_hash	f64	i64
 js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64
+js_crypto_create_hmac_options	f64	f64,f64,f64
 js_crypto_create_mac	f64	f64,f64,f64
 js_crypto_create_private_key_value	ptr	f64
 js_crypto_create_public_key	ptr	i64

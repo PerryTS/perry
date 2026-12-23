@@ -134,3 +134,16 @@ useAll("require", {
 show("called Hash", () => (ns as any).Hash("md5").update("a").digest("hex"));
 show("called Hmac", () => (ns as any).Hmac("md5", "k").update("a").digest("hex"));
 show("called Cipheriv", () => (ns as any).Cipheriv("aes-128-cbc", key, key).final("hex"));
+
+// Every argument is evaluated, the ignored ones too.
+let calls = 0;
+const more = (value?: unknown) => (calls++, value as any);
+// @ts-ignore
+new DiffieHellmanGroup("modp14", more(), more(), more(), more(), more());
+// @ts-ignore
+new crypto.DiffieHellmanGroup("modp14", more());
+// @ts-ignore
+new crypto.DiffieHellman(prime, 2, undefined, undefined, more());
+// @ts-ignore
+new X509Certificate(pem, more(), more());
+console.log("evaluated", calls);
