@@ -684,7 +684,7 @@ impl Serializer {
 
     /// Walk an object's own enumerable fields allocation-free, mirroring the
     /// JSON stringifier: names live in `keys_array`, values are positional
-    /// (inline slots up to the object's allocation, the rest via overflow).
+    /// (the key's storage slot, or its ordered overflow entry).
     unsafe fn write_object_fields(&mut self, obj: *const ObjectHeader) -> u64 {
         // A plain object's index keys live in its elements store and come
         // first; V8 writes them as numbers.
@@ -704,10 +704,6 @@ impl Serializer {
             return count;
         }
         let keys_len = keys_arr_view.count();
-        let alloc_limit = crate::object::object_inline_capacity(obj);
-        // A1_UNPROVEN: record-first: no proof of the object form at this slot read (kind-A/B question for S0f).
-        let fields_ptr =
-            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj as *mut _)) as *const f64;
         for f in 0..keys_len {
             let key = crate::array::js_array_get_f64(keys_arr, f);
             // A tombstoned key slot (#9029, flag-gated deletes) reads back as
@@ -727,12 +723,9 @@ impl Serializer {
             let val = if crate::object::key_attrs::key_is_accessor_at(keys_arr, f) {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             } else {
-                let f = crate::object::key_attrs::key_storage_slot(keys_arr, f);
-                if f < alloc_limit {
-                    *fields_ptr.add(f as usize)
-                } else {
-                    f64::from_bits(crate::object::js_object_get_field(obj, f).bits())
-                }
+                // By key position: an ordered overflow's entry position is
+                // not its key's slot.
+                f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, f).bits())
             };
             self.write_value(key);
             self.write_value(val);

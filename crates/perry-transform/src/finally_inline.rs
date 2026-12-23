@@ -76,6 +76,7 @@
 use std::collections::HashMap;
 
 use perry_hir::types::{LocalId, Type};
+use perry_hir::walker::module_for_each_code_root_mut;
 use perry_hir::{Expr, Module, Stmt};
 
 // #5293: the max-LocalId scan was copy-pasted here; route through the canonical
@@ -100,109 +101,12 @@ struct EnclosingFinally {
 pub fn inline_finally_into_returns(module: &mut Module) {
     let mut next_local_id = compute_max_local_id(module).saturating_add(1);
     let mut label_depths: HashMap<String, usize> = HashMap::new();
-    for func in &mut module.functions {
-        if func.is_async && func.is_generator {
-            crate::async_generator_return::await_returned_operands(&mut func.body);
+    module_for_each_code_root_mut(module, &mut |root| {
+        if root.is_async_generator {
+            crate::async_generator_return::await_returned_operands(root.stmts);
         }
-        process_stmts(
-            &mut func.body,
-            &[],
-            0,
-            0,
-            &mut label_depths,
-            &mut next_local_id,
-        );
-    }
-    for class in &mut module.classes {
-        for method in &mut class.methods {
-            if method.is_async && method.is_generator {
-                crate::async_generator_return::await_returned_operands(&mut method.body);
-            }
-            process_stmts(
-                &mut method.body,
-                &[],
-                0,
-                0,
-                &mut label_depths,
-                &mut next_local_id,
-            );
-        }
-        for static_method in &mut class.static_methods {
-            if static_method.is_async && static_method.is_generator {
-                crate::async_generator_return::await_returned_operands(&mut static_method.body);
-            }
-            process_stmts(
-                &mut static_method.body,
-                &[],
-                0,
-                0,
-                &mut label_depths,
-                &mut next_local_id,
-            );
-        }
-        if let Some(ctor) = &mut class.constructor {
-            process_stmts(
-                &mut ctor.body,
-                &[],
-                0,
-                0,
-                &mut label_depths,
-                &mut next_local_id,
-            );
-        }
-        for getter in class.getters.iter_mut() {
-            process_stmts(
-                &mut getter.1.body,
-                &[],
-                0,
-                0,
-                &mut label_depths,
-                &mut next_local_id,
-            );
-        }
-        for setter in class.setters.iter_mut() {
-            process_stmts(
-                &mut setter.1.body,
-                &[],
-                0,
-                0,
-                &mut label_depths,
-                &mut next_local_id,
-            );
-        }
-        // #5854: computed-key members (`async [k]() { try … finally … }`) have
-        // method-like bodies and must inline finally-into-returns exactly like
-        // `methods`/`static_methods` above. Omitting them left an async computed
-        // method's finally un-inlined, so its generator state machine could skip
-        // the finally on a return path.
-        for member in class.computed_members.iter_mut() {
-            if member.function.is_async && member.function.is_generator {
-                crate::async_generator_return::await_returned_operands(&mut member.function.body);
-            }
-            process_stmts(
-                &mut member.function.body,
-                &[],
-                0,
-                0,
-                &mut label_depths,
-                &mut next_local_id,
-            );
-        }
-    }
-    for stmt in module.init.iter_mut() {
-        let mut single = vec![std::mem::replace(stmt, Stmt::Break)];
-        process_stmts(
-            &mut single,
-            &[],
-            0,
-            0,
-            &mut label_depths,
-            &mut next_local_id,
-        );
-        if let Some(s) = single.into_iter().next() {
-            *stmt = s;
-        }
-    }
+        process_stmts(root.stmts, &[], 0, 0, &mut label_depths, &mut next_local_id);
+    });
 }
 
 // This binding is fresh and this pass writes only Boolean literals to it.
@@ -822,6 +726,89 @@ fn process_expr_closure_bodies(expr: &mut Expr, next_local_id: &mut LocalId) {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
+
+    /// `class C { f = () => { try { return 7; } finally { 9; } }; }`: the
+    /// closure of a field initializer runs its `finally` before it returns.
+    #[test]
+    fn a_field_initializer_closure_runs_its_finally_on_return() {
+        let closure = Expr::Closure {
+            type_params: Vec::new(),
+            byte_offset: 0,
+            func_id: 1,
+            params: Vec::new(),
+            return_type: Type::Any,
+            body: vec![Stmt::Try {
+                byte_offset: 0,
+                forof_completion: None,
+                body: vec![Stmt::Return(Some(Expr::Integer(7)), 0)],
+                catch: None,
+                finally: Some(vec![Stmt::Expr(Expr::Integer(9))]),
+            }],
+            captures: Vec::new(),
+            mutable_captures: Vec::new(),
+            captures_this: false,
+            captures_new_target: false,
+            construct_only: false,
+            enclosing_class: None,
+            is_arrow: true,
+            is_async: true,
+            is_generator: false,
+            is_strict: true,
+        };
+        let mut module = Module::new("test");
+        module.classes.push(perry_hir::Class {
+            id: 1,
+            name: "C".into(),
+            type_params: Vec::new(),
+            extends: None,
+            extends_name: None,
+            native_extends: None,
+            extends_expr: None,
+            heritage_lexically_shadowed: false,
+            fields: vec![perry_hir::ClassField {
+                origin: perry_hir::ClassFieldOrigin::Definition,
+                name: "f".into(),
+                key_expr: None,
+                ty: Type::Any,
+                init: Some(closure),
+                is_private: false,
+                is_readonly: false,
+                decorators: Vec::new(),
+                byte_offset: 0,
+            }],
+            constructor: None,
+            methods: Vec::new(),
+            getters: Vec::new(),
+            setters: Vec::new(),
+            static_accessor_names: Vec::new(),
+            static_accessor_fn_ids: Vec::new(),
+            static_fields: Vec::new(),
+            static_methods: Vec::new(),
+            computed_members: Vec::new(),
+            decorators: Vec::new(),
+            is_exported: false,
+            aliases: Vec::new(),
+            is_nested: false,
+            decl_stmt: None,
+            alloc_width_hint: 0,
+            specialized_from: None,
+        });
+        inline_finally_into_returns(&mut module);
+        let Some(Expr::Closure { body, .. }) = &module.classes[0].fields[0].init else {
+            panic!("the field lost its closure");
+        };
+        let Stmt::Try { body, .. } = &body[0] else {
+            panic!("{body:?}");
+        };
+        let at = |found: fn(&Stmt) -> bool| body.iter().position(found);
+        let finally = at(|s| {
+            matches!(s, Stmt::If { then_branch, .. }
+                if matches!(then_branch.last(), Some(Stmt::Expr(Expr::Integer(9)))))
+        });
+        let ret = at(|s| matches!(s, Stmt::Return(..)));
+        assert!(finally.is_some() && finally < ret, "{body:?}");
+    }
+
     #[test]
     fn generated_exit_guards_keep_boolean_constructor_evidence() {
         let mut body = vec![Stmt::Try {

@@ -164,6 +164,8 @@ fn is_client_request_property(name: &str) -> bool {
                 | "maxHeadersCount"
                 | "writableEnded"
                 | "writableFinished"
+                | "writableHighWaterMark"
+                | "writableNeedDrain"
                 | "socket"
                 | "connection"
                 | "constructor"

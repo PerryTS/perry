@@ -1,4 +1,3 @@
-// parity-skip: perry's byte streams do not transfer the view's buffer yet (the runtime keeps the program's view); the facts already treat these views as detached
 // WHATWG Streams: ReadableByteStreamController.enqueue(view),
 // ReadableStreamBYOBReader.read(view) and
 // ReadableStreamBYOBRequest.respondWithNewView(view) transfer the view's

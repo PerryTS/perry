@@ -6,18 +6,12 @@ use crate::types::{DOUBLE, I32, I64, VOID};
 
 pub(crate) fn declare_data_stores(module: &mut LlModule) {
     // ========== SQLite ==========
-    module.declare_function("js_sqlite_close", VOID, &[I64]);
-    module.declare_function("js_sqlite_exec", VOID, &[I64, I64]);
-    module.declare_function("js_sqlite_open", I64, &[I64]);
-    module.declare_function("js_sqlite_pragma", I64, &[I64, I64, I64]);
+    module.declare_function("js_better_sqlite3_open", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_sqlite_prepare", I64, &[I64, I64]);
     module.declare_function("js_sqlite_stmt_all", I64, &[I64, I64]);
     module.declare_function("js_sqlite_stmt_columns", I64, &[I64]);
     module.declare_function("js_sqlite_stmt_get", DOUBLE, &[I64, I64]);
     module.declare_function("js_sqlite_stmt_run", I64, &[I64, I64]);
-    module.declare_function("js_sqlite_transaction", I64, &[I64, I64]);
-    module.declare_function("js_sqlite_transaction_commit", VOID, &[I64]);
-    module.declare_function("js_sqlite_transaction_rollback", VOID, &[I64]);
     module.declare_function("js_bun_sqlite_database_call", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_bun_sqlite_database_new", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_bun_sqlite_database_query", I64, &[I64, DOUBLE]);

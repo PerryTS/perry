@@ -451,7 +451,10 @@ pub(crate) fn try_start_deferred_write_file(
     let options = scope.root_nanbox_f64(options);
     let sink = scope.root_nanbox_f64(sink);
     validate::validate_path_or_fd("path", path.get_nanbox_f64(), "write");
-    validate::validate_string_or_object_options("options", options.get_nanbox_f64());
+    options.set_nanbox_f64(validate::validate_string_or_object_options(
+        "options",
+        options.get_nanbox_f64(),
+    ));
     validate_write_file_data_source(data.get_nanbox_f64())?;
     let signal = write_file_signal_from_options(options.get_nanbox_f64())?;
     check_write_file_aborted(signal)?;
@@ -469,7 +472,7 @@ pub(crate) fn try_start_deferred_write_file(
     } else {
         let decoded = unsafe { decode_path_value(path.get_nanbox_f64()) }
             .unwrap_or_else(|| validate::throw_invalid_path_arg("path", path.get_nanbox_f64()));
-        let flag = file_options_flag(options.get_nanbox_f64(), "w");
+        let flag = write_file_flag(options.get_nanbox_f64(), "w");
         let mode = write_mode_from_options(options.get_nanbox_f64());
         let file = open_file_for_write_flag(&decoded, &flag, mode)
             .map_err(|error| unsafe { build_fs_error_value(&error, "open", &decoded) })?;

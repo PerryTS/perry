@@ -1531,4 +1531,8 @@ pub const fn canonical_key_attribute_word(
         | (accessors as u64) << 32
 }
 
+/// The TLS version mask of options that allow neither TLS 1.2 (bit 0) nor
+/// TLS 1.3 (bit 1). A mask of zero allows both.
+pub const TLS_VERSIONS_NONE: i32 = 0b100;
+
 mod fn_info;

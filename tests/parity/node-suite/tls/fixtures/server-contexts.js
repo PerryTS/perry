@@ -144,7 +144,7 @@ export async function serverContexts(make) {
     }
   }
 
-  // Each option is read once, so what was checked is what is used.
+  // The value of an option that was checked is the value used.
   const reads = {};
   const counted = {};
   for (const [name, value] of Object.entries({ ...other, requestCert: true, rejectUnauthorized: true })) {
@@ -154,5 +154,5 @@ export async function serverContexts(make) {
     });
   }
   await check("options with getters", counted);
-  console.log(JSON.stringify(reads));
+  return reads;
 }

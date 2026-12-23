@@ -31,7 +31,7 @@ use std::collections::HashSet;
 
 use crate::ir::*;
 use crate::types::{LocalId, Type};
-use crate::walker::{walk_expr_children, walk_expr_children_mut};
+use crate::walker::{module_for_each_code_root_mut, walk_expr_children, walk_expr_children_mut};
 
 use super::shared_mutable_capture::{
     collect_assigned_deep_expr, copy_cells, find_cap_arg_news_expr, find_regs_expr,
@@ -41,33 +41,13 @@ use super::shared_mutable_capture::{
 /// Rewrite every head binding of `module` that needs a cell. `class_cells` are
 /// the bindings the class-capture pass already turned into cells.
 pub(crate) fn share_written_head_bindings(module: &mut Module, class_cells: &HashSet<LocalId>) {
+    let prelude = std::mem::take(&mut module.classic_for_lexical_bindings);
     let pass = Pass {
-        prelude: &module.classic_for_lexical_bindings,
+        prelude: &prelude,
         class_cells,
     };
-    pass.list(&mut module.init);
-    for f in &mut module.functions {
-        pass.function(f);
-    }
-    for c in &mut module.classes {
-        for m in c.methods.iter_mut().chain(&mut c.static_methods) {
-            pass.function(m);
-        }
-        for (_, f) in c.getters.iter_mut().chain(&mut c.setters) {
-            pass.function(f);
-        }
-        for member in &mut c.computed_members {
-            pass.function(&mut member.function);
-        }
-        if let Some(ctor) = &mut c.constructor {
-            pass.function(ctor);
-        }
-        for field in c.fields.iter_mut().chain(&mut c.static_fields) {
-            for e in field.init.iter_mut().chain(&mut field.key_expr) {
-                pass.expr(e);
-            }
-        }
-    }
+    module_for_each_code_root_mut(module, &mut |root| pass.list(root.stmts));
+    module.classic_for_lexical_bindings = prelude;
 }
 
 struct Pass<'a> {
@@ -78,15 +58,6 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    fn function(&self, f: &mut Function) {
-        for p in &mut f.params {
-            if let Some(default) = &mut p.default {
-                self.expr(default);
-            }
-        }
-        self.list(&mut f.body);
-    }
-
     fn expr(&self, e: &mut Expr) {
         if let Expr::Closure { body, .. } = e {
             self.list(body);

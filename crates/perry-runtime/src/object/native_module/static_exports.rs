@@ -106,7 +106,7 @@ fn installed_export_begin(
     canonical_module: &'static str,
     canonical_property: &'static str,
 ) -> ExportStep {
-    if !is_native_module_callable_export(module, property) {
+    if !super::callable_export_check::is_listed_callable_export(module, property) {
         return ExportStep::Done(f64::from_bits(crate::value::TAG_UNDEFINED));
     }
     if observe_writes {

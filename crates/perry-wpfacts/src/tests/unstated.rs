@@ -52,6 +52,21 @@ fn a_test_reporters_export_is_the_function_the_runtime_holds() {
     assert!(!l.contains("verdict=dead"), "{l}");
 }
 
+/// `process.hrtime` holds `bigint` (perry-runtime `nm_attach_process`); its
+/// declaration listed only `length` and `name`, so a test of the member took
+/// the other branch.
+#[test]
+fn a_function_member_the_runtime_attaches_is_not_claimed_absent() {
+    let src = r#"
+        const plain: any = { yes: 1 };
+        const h: any = process.hrtime;
+        const read: any = h.bigint;
+        if (read) console.log(plain.yes);
+    "#;
+    let l = site(src, "yes");
+    assert!(!l.contains("verdict=dead"), "{l}");
+}
+
 /// Mechanism C: the reviver's third argument (the parse context, Node
 /// >= 21's JSON.parse source text access, json/reviver.rs
 /// `create_reviver_context`) is a fresh object, not `undefined`: a read of

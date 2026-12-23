@@ -82,7 +82,8 @@ pub(super) mod ctrl {
 /// ReadableStreamBYOBRequest slots.
 pub(super) mod req {
     pub(crate) const CONTROLLER: u32 = 0;
-    pub(crate) const LEN: u32 = 1;
+    pub(crate) const VIEW: u32 = 1;
+    pub(crate) const LEN: u32 = 2;
 }
 
 /// Default / BYOB reader slots.

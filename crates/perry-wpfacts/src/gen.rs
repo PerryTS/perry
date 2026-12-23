@@ -11,6 +11,7 @@ mod bool_value;
 mod compare;
 mod define_keys;
 mod export;
+mod heritage;
 pub(crate) use export::UNDESCRIBED;
 mod exports_key;
 mod for_in;
@@ -535,6 +536,12 @@ pub struct Gen<'a> {
     /// Sabotage `defaultns`: an `import x from` a module without `default`
     /// binds the empty export node.
     pub(crate) default_ns_sabotage: bool,
+    /// Negative control `importparentwritten`: an assigned class declaration
+    /// counts as never assigned (R-IMPORT-PARENT, `gen/heritage.rs`).
+    pub import_parent_written_sabotage: bool,
+    /// Negative control `importparentstar`: the first `export *` source that
+    /// names a class wins, whatever the other sources export under the name.
+    pub import_parent_star_sabotage: bool,
     /// The negative control (`PERRY_FACTS_SABOTAGE=dynimport`): `import()`
     /// sites skip their module mapping (DECISIONS 226).
     pub dynimport_sabotage: bool,
@@ -1208,6 +1215,8 @@ impl<'a> Gen<'a> {
             class_contracts: Vec::new(),
             fn_store_top: Default::default(),
             unit_in: None,
+            import_parent_written_sabotage: false,
+            import_parent_star_sabotage: false,
             view: None,
             stand_ins: FxHashMap::default(),
             ctor_phase: FxHashMap::default(),
@@ -2635,16 +2644,20 @@ impl<'a> Gen<'a> {
         self.m.atom(field_name)
     }
 
-    /// A class name visible in module `mi`: its own classes, then imported
-    /// bindings that hold exactly one class value.
+    /// A class name visible in module `mi`: its own classes, then an import
+    /// binding that resolves to one class declaration nothing assigns (rule
+    /// R-IMPORT-PARENT, `gen/heritage.rs`).
     pub(crate) fn resolve_class_name(&mut self, mi: u32, name: &str) -> Option<TmplId> {
         if let Some(&tm) = self.mods[mi as usize].classes.get(name) {
             return Some(tm);
         }
-        let imp = self.import_value(mi, name)?;
-        // Import bindings are filled during solving; peek through the
-        // export chain statically: an export of a class name.
-        self.static_class_of_node(imp)
+        if self.m.unit_mode || self.unit_in.is_some() {
+            // A unit sees another unit's export as its contract stand-in:
+            // the class is the one token that binding holds.
+            let imp = self.import_value(mi, name)?;
+            return self.static_class_of_node(imp);
+        }
+        self.binding_class(mi, name)
     }
 
     fn static_class_of_node(&self, n: NodeId) -> Option<TmplId> {

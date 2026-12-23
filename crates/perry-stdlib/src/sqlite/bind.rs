@@ -8,7 +8,7 @@ use perry_runtime::{
 use rusqlite::{ffi, types::Value as SqliteValue, Connection};
 use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::os::raw::{c_int, c_void};
+use std::os::raw::c_int;
 
 /// Convert SQLite value to JSValue
 pub(crate) unsafe fn sqlite_value_to_jsvalue(value: &SqliteValue) -> JSValue {
@@ -487,12 +487,9 @@ pub(crate) unsafe fn node_sqlite_result_value(ctx: *mut ffi::sqlite3_context, va
         };
         ffi::sqlite3_result_int64(ctx, value);
     } else if let Some(bytes) = node_sqlite_blob_like_bytes(value) {
-        let data_ptr = if bytes.is_empty() {
-            std::ptr::null()
-        } else {
-            bytes.as_ptr() as *const c_void
-        };
-        ffi::sqlite3_result_blob(ctx, data_ptr, bytes.len() as c_int, ffi::SQLITE_TRANSIENT());
+        // Never null, also when empty: SQLite takes a null pointer as NULL.
+        let data = bytes.as_ptr().cast();
+        ffi::sqlite3_result_blob(ctx, data, bytes.len() as c_int, ffi::SQLITE_TRANSIENT());
     } else {
         sqlite_result_error(
             ctx,

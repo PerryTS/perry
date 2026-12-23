@@ -1,9 +1,9 @@
 //! #7274 — `fs.readdir`'s options object must survive the allocation that the
 //! `withFileTypes` lookup performs.
 //!
-//! `fs/dirent.rs::options_with_file_types` roots `options_value` before it allocates the key
-//! and decodes the refreshed value afterwards. Without that handle a minor landing on the key
-//! allocation either sweeps the object or evacuates it and leaves the decoded pointer naming
+//! `fs/dirent.rs::options_field_value` roots the options value before `options_get`
+//! allocates the key, and decodes the refreshed value afterwards. Without that handle a
+//! minor landing on the key allocation either sweeps the object or evacuates it and leaves the decoded pointer naming
 //! retired from-space.
 //!
 //! `{ withFileTypes: true }` is a fresh object literal at every call site, so
@@ -50,7 +50,7 @@
 //! test never installs it in a shadow slot and it is not reachable from any
 //! registered root. So the only thing that can keep it alive and correct
 //! across the key allocation is the `RuntimeHandleScope` inside
-//! `options_with_file_types` itself.
+//! `options_field_value` itself.
 //!
 //! And the collection is asserted to have MOVED something — a separately
 //! rooted sentinel allocated in the same nursery must come back at a different
@@ -62,23 +62,27 @@
 //! sentinel never moves and the file certifies nothing. That was observed, not
 //! assumed.
 //!
-//! SABOTAGE RECORD: changing `options_with_file_types` to decode, then allocate, then
+//! SABOTAGE RECORD: changing `options_field_value` to decode, then allocate, then
 //! dereference fails `readdir_options_object_survives_the_with_file_types_key_allocation` and
 //! leaves the negative test green — the negative one is a regression guard, not
 //! a discriminator, and is labelled as such below.
 
 use super::*;
 
-/// Build `{ withFileTypes: true }` in the nursery and return it NaN-boxed.
+/// Build an options object that inherits `withFileTypes: true` in the nursery and
+/// return it NaN-boxed. An own data property is read from its slot and allocates
+/// nothing; an inherited one goes through the key allocation this file is about.
 ///
 /// Runs under suppressed triggers: `js_object_set_field_by_name` allocates the
 /// keys array, and a collection there would move `obj` — which this function
 /// holds as a bare local — out from under the setup, failing the test for a
 /// reason that has nothing to do with the subject.
 fn with_file_types_options_object(_trigger_guard: &GcTriggerThresholdTestGuard) -> (f64, usize) {
-    let obj = crate::object::js_object_alloc(0, 1);
+    let proto = crate::object::js_object_alloc(0, 1);
     let key = crate::string::js_string_from_bytes(b"withFileTypes".as_ptr(), 13);
-    crate::object::js_object_set_field_by_name(obj, key, f64::from_bits(crate::value::TAG_TRUE));
+    crate::object::js_object_set_field_by_name(proto, key, f64::from_bits(crate::value::TAG_TRUE));
+    let created = crate::object::js_object_create(f64::from_bits(ptr_bits(proto as usize)));
+    let obj = crate::value::js_nanbox_get_pointer(created) as *mut crate::object::ObjectHeader;
     assert!(
         crate::arena::pointer_in_nursery(obj as usize),
         "the options object must be a movable nursery object or the test \
@@ -148,7 +152,7 @@ fn readdir_options_object_survives_the_with_file_types_key_allocation() {
 /// NOT A DISCRIMINATOR — it stays green under the pre-fix code, because a
 /// stale read yields not-truthy just as readily as a correct one. It is here as
 /// a regression guard on the `None`/false arms of the rewritten decode
-/// (`options_object_ptr` returning `None`, the handle-band floor), which the
+/// (a value that is no object, an absent field), which the
 /// positive test never reaches. Recorded rather than deleted so nobody later
 /// reads its passing as evidence about the rooting.
 #[test]

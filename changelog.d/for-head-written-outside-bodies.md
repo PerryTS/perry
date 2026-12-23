@@ -1,0 +1,1 @@
+The pass that gives a written `for (let …)` head binding its own cell per iteration now takes the places a module holds code from the same walk as the other closure passes, instead of its own list. No change in program output was observed.

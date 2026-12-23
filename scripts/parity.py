@@ -48,6 +48,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from contextlib import ExitStack
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -63,8 +64,8 @@ MODES = ("fast", "auto", "web", "web-legacy")
 MODE_ALIASES = {"web-runtime": "web"}
 STATUSES = ("pass", "parity_fail", "compile_fail", "crash", "node_fail", "skipped")
 TRIAGE_FIELDS = ("issue", "added", "category", "reason")
-# One 30s run budget for every case: cases share the machine with parallel
-# compiles, and a slow-but-correct case must not read as a crash.
+# The run budget of a case without a `perry-test: run-timeout=<seconds>` header: cases share
+# the machine with parallel compiles, and a slow-but-correct case must not read as a crash.
 RUN_TIMEOUT = 30
 COMPILE_TIMEOUT = 300
 TOOLCHAIN_TIMEOUT = 900
@@ -81,9 +82,9 @@ FORCE_NO_AUTO = {"test_gap_11174_http_runtime_defaults", "test_gap_11301_namespa
 EXT_ROUTED = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(http|https|http2|net|ws|zlib|events)["']""")
 WASM = re.compile(r"WebAssembly|\.wasm\b")
-# Port binding, process spawning and timer ordering are corrupted by sharing
-# the machine, so these cases run one at a time after the parallel pool. Their
-# compiles share nothing, so batches of them run in the pool first.
+# Port binding, process spawning and timer ordering can be corrupted by sharing
+# the machine, so an unexpected verdict on one of these cases counts only from a
+# run alone, after the pool drains.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
     "child_process", "worker_threads", "inspector", "inspector-promises",
@@ -91,6 +92,14 @@ SERIAL_MODULES = (
 )
 SERIAL_IMPORT = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(%s)(/[\w/]+)?["']""" % "|".join(SERIAL_MODULES))
+
+
+# `port: 18993`, `PORT = Number(argv[2] || "18993")`, `listen(18993`, `127.0.0.1:18993`.
+# A port under another name (`const P = 18993; listen(P)`) is not seen.
+# The ports of COMPANIONS count too: those servers answer one client at a time.
+FIXED_PORT = re.compile(
+    r"""(?i)(?:port\w*["']?\s*[:=][^;,\n]*?|\b(?:listen|bind|connect|createConnection)\(\s*"""
+    r"""|(?:\d|\]|localhost):)\b(\d{4,5})\b""")
 
 
 def runs_serially(cid: str, text: str) -> bool:
@@ -209,6 +218,7 @@ def parse_headers(text: str) -> dict:
         match = re.search(r"^[ \t]*//[ \t]*parity-%s:[ \t]*(.*)$" % key, text, re.M)
         return match.group(1).strip() if match else None
 
+    timeout = re.search(r"^[ \t]*//[ \t]*perry-test:.*\brun-timeout=(\d+)", text, re.M)
     env = dict(token.split("=", 1) for token in (first("env") or "").split())
     return {
         "argv": (first("argv") or "").split(),
@@ -216,6 +226,7 @@ def parse_headers(text: str) -> dict:
         "env": env,
         "skip": first("skip"),
         "rlimit": first("rlimit-as-mb") is not None,
+        "timeout": int(timeout.group(1)) if timeout else RUN_TIMEOUT,
     }
 
 
@@ -242,16 +253,18 @@ def run(cmd, timeout, cwd, env, out_path) -> int:
             code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             code = 124
-        # Reaps the whole group: forked workers outlive their parent otherwise.
-        if WINDOWS:
-            subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
-                           capture_output=True, check=False)
-        else:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-        proc.wait()
+        finally:
+            # Reaps the whole group, also when the run is interrupted here: forked
+            # workers outlive their parent otherwise.
+            if WINDOWS:
+                subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                               capture_output=True, check=False)
+            else:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            proc.wait()
     return 128 - code if code < 0 else code
 
 
@@ -374,21 +387,37 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
 
 
 def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
-    """Compile a serial-lane case in the pool; `run_case` takes the result as `built`."""
+    """Compile a case ahead of its run; `run_case` takes the result as `built`."""
     text = path.read_text(encoding="utf-8", errors="replace")
     hdr = parse_headers(text)
     if hdr["skip"] or re.sub(r"\.(m|c)?ts$", "", path.name) in SKIP_TESTS:
         return None
-    work = Path(tempfile.mkdtemp(prefix="perry-parity-"))
-    try:
-        compile_cmd = ["compile"] if path.suffix == ".cjs" else []
-        return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
-    except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
-        raise
+    work = Path(tempfile.mkdtemp(dir=ctx["scratch"]))
+    compile_cmd = ["compile"] if path.suffix == ".cjs" else []
+    return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
 
 
-def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tuple[str, str]:
+def run_shared(ctx: dict, cid: str, path: Path) -> tuple[tuple[str, str], tuple | None]:
+    """The verdict beside other cases, and the build, which the caller owns."""
+    built = precompile(ctx, cid, path)
+    return run_apart(ctx, cid, path, built, keep=True), built
+
+
+def run_apart(ctx: dict, cid: str, path: Path, built: tuple | None = None,
+              keep: bool = False) -> tuple[str, str]:
+    """`run_case`, never beside a case on the same fixed port: a client could
+    reach the server of the other one and still pass."""
+    locks = ctx["ports"][cid]
+    if locks and not built:  # A long compile must not hold the port.
+        built = precompile(ctx, cid, path)
+    with ExitStack() as held:
+        for lock in locks:
+            held.enter_context(lock)
+        return run_case(ctx, cid, path, built, keep)
+
+
+def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
+             keep: bool = False) -> tuple[str, str]:
     root, mode = ctx["root"], ctx["mode"]
     text = path.read_text(encoding="utf-8", errors="replace")
     name = re.sub(r"\.(m|c)?ts$", "", path.name)
@@ -397,7 +426,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
         return "skipped", hdr["skip"]
     if name in SKIP_TESTS:
         return "skipped", "suite skip list"
-    work = built[0] if built else Path(tempfile.mkdtemp(prefix="perry-parity-"))
+    work = built[0] if built else Path(tempfile.mkdtemp(dir=ctx["scratch"]))
     try:
         limits = [sys.executable, "-B", str(SCRIPTS / "parity_fixture_limits.py")]
         if hdr["rlimit"] and subprocess.run([*limits, "--print-limit", str(path)],
@@ -407,14 +436,14 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
         node_env = {**base, "FORCE_COLOR": "0", "NO_COLOR": "1", "NODE_DISABLE_COLORS": "1"}
         source, compile_cmd = path, ["compile"] if path.suffix == ".cjs" else []
         node_cmd = [ctx["node"], "--experimental-strip-types", *hdr["node_argv"]]
-        node_exit = run([*node_cmd, str(source), *hdr["argv"]], RUN_TIMEOUT, root, node_env, work / "node")
+        node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env, work / "node")
         # A failed import-free globals script retries as CommonJS: the repo's
         # `"type": "module"` makes a plain `.ts` strict-mode ESM for both runtimes.
         if (node_exit != 0 and cid.startswith("node-suite/globals/") and path.suffix == ".ts"
                 and not re.search(r"^\s*(import|export)[\s{]", text, re.M)):
             source, compile_cmd = work / f"{name}.cts", ["compile"]
             shutil.copy(path, source)
-            node_exit = run([*node_cmd, str(source), *hdr["argv"]], RUN_TIMEOUT, root, node_env,
+            node_exit = run([*node_cmd, str(source), *hdr["argv"]], hdr["timeout"], root, node_env,
                             work / "node")
         if abnormal(node_exit):
             return "node_fail", f"Node exit {node_exit}"
@@ -433,7 +462,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
             # Without a grant the host keeps files in memory; cases read the tree.
             run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
-        perry_exit = run([*prefix, *program, *hdr["argv"]], RUN_TIMEOUT, root, run_env,
+        perry_exit = run([*prefix, *program, *hdr["argv"]], hdr["timeout"], root, run_env,
                          work / "perry")
         perry_out = read_capped(work / "perry")
         if perry_exit == 125 and FORK_CAP_FAILED in perry_out:
@@ -458,7 +487,8 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
                       if a != b), f"want {len(want.splitlines())} lines, got {len(got.splitlines())}")
         return "parity_fail", f"exit want {want_exit} got {perry_exit}; {first}"
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 # --- snapshots ---------------------------------------------------------------
@@ -631,6 +661,11 @@ def write_report(path: Path, plat: str, mode: str, node: str, override: bool, re
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
+class CasePool(ThreadPoolExecutor):
+    def __exit__(self, *exc):
+        self.shutdown(cancel_futures=True)  # An interrupted run starts no queued case.
+
+
 def cmd_run(args, root: Path) -> int:
     shard = None
     if args.shard:
@@ -664,6 +699,17 @@ def cmd_run(args, root: Path) -> int:
     ordered = sorted(cases, key=lambda c: not c[0].startswith("npm/"))
     serial = [c for c in ordered if runs_serially(c[0], texts[c[0]])]
     parallel = [c for c in ordered if c not in serial]
+    # A case of the serial lane shares the machine first. The verdict its snapshot
+    # expects stands; any other one may be a neighbour's doing, so it runs again alone.
+    snapshots = {subject: load_snapshot(snapshot_path(root, plat, args.mode, subject))
+                 for subject in {subject_of(cid) for cid, _ in serial}}
+    expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
+                for cid, _ in serial}
+    # Sorted, so that two cases with two common ports cannot wait for each other.
+    ports = {cid: sorted(set(FIXED_PORT.findall(text))) for cid, text in texts.items()}
+    locks = {port: threading.Lock() for named in ports.values() for port in named}
+    ctx["ports"] = {cid: [locks[port] for port in named] for cid, named in ports.items()}
+    repeated, held = {}, {}
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
     results, done = {}, 0
@@ -677,32 +723,39 @@ def cmd_run(args, root: Path) -> int:
 
     companions = start_companions(root, cases)
     try:
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = {pool.submit(run_case, ctx, cid, path): cid for cid, path in parallel}
+        # Leaving the directory removes the builds a failed or interrupted run still holds.
+        with tempfile.TemporaryDirectory(prefix="perry-parity-", ignore_cleanup_errors=True) as scratch, \
+                CasePool(max_workers=args.jobs) as pool:
+            ctx["scratch"] = scratch
+            futures = {pool.submit(run_apart, ctx, cid, path): cid for cid, path in parallel}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
+            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial}
+            for future in as_completed(futures):
+                cid, ((status, detail), built) = futures[future], future.result()
+                if status in ("skipped", expected[cid]):
+                    record(cid, status, detail)
+                else:
+                    repeated[cid] = status, detail
+                # A failed compile is repeated too: the machine may have run out of memory or time.
+                if cid in repeated and built and built[2][0] and len(held) < batch:
+                    held[cid] = built
+                elif built:
+                    shutil.rmtree(built[0], ignore_errors=True)
+            # Held builds go first, so they and a batch's new ones stay within one batch.
+            serial = sorted((c for c in serial if c[0] not in results), key=lambda c: c[0] not in held)
             # A whole batch compiles before any of its cases runs, so a serial
             # run never shares the machine with a compile.
             for start in range(0, len(serial), batch):
                 chunk = serial[start:start + batch]
-                ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk}
-                consumed = set()
-                try:
-                    # The whole batch settles before any case runs, and a
-                    # failed or interrupted batch still removes every build.
-                    wait(ahead.values())
-                    for future in ahead.values():
-                        future.result()
-                    for cid, path in chunk:
-                        consumed.add(cid)
-                        record(cid, *run_case(ctx, cid, path, ahead[cid].result()))
-                finally:
-                    for cid, future in ahead.items():
-                        future.cancel()
-                        if cid in consumed or future.cancelled() or future.exception() is not None:
-                            continue
-                        if future.result():
-                            shutil.rmtree(future.result()[0], ignore_errors=True)
+                ahead = {cid: pool.submit(precompile, ctx, cid, path)
+                         for cid, path in chunk if cid not in held}
+                wait(ahead.values())
+                for future in ahead.values():
+                    future.result()
+                for cid, path in chunk:
+                    built = held.get(cid) or ahead[cid].result()
+                    record(cid, *run_case(ctx, cid, path, built))
     finally:
         for proc in companions:
             proc.kill()
@@ -715,6 +768,12 @@ def cmd_run(args, root: Path) -> int:
         for cid in crashes:
             print(f"  - {cid}", file=sys.stderr)
     counts = {s: sum(1 for v in results.values() if v == s) for s in STATUSES}
+    if repeated:
+        rescued = [f"\n  - {cid}: {status} beside other cases ({detail})"
+                   for cid, (status, detail) in sorted(repeated.items())
+                   if status != "pass" and results[cid] == "pass"]
+        print(f"\n{len(repeated)} cases ran again alone, {len(rescued)} of them passed only then"
+              + "".join(rescued))
     print("\n" + ", ".join(f"{s}={n}" for s, n in counts.items() if n))
     code = gate(root, results, plat, args.mode, args.update)
     print("snapshot " + ("updated" if args.update else "matches" if code == 0 else "DIVERGES")
@@ -770,5 +829,11 @@ def main(argv=None, root: Path = ROOT) -> int:
         return 2
 
 
+def stop_on_sigterm() -> None:
+    """SIGTERM ends the run like Ctrl-C: running cases finish, their processes and builds go."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+
+
 if __name__ == "__main__":
+    stop_on_sigterm()
     sys.exit(main())

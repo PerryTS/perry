@@ -806,16 +806,45 @@ pub(crate) fn alloc_backing(
     length: u32,
 ) -> *mut BufferHeader {
     assert!(length <= backing.capacity());
-    let capacity = backing.capacity();
     let accounted = backing.accounted_capacity();
     let ptr = alloc_foreign(brand, backing.data(), length);
-    unsafe {
-        (*ptr).capacity = capacity;
-        (*(ptr as *mut ForeignBuffer)).owned = Some(backing);
-    }
+    unsafe { install_backing(ptr, backing) };
     note_array_buffer_backing(brand, accounted, 0);
     crate::gc::gc_note_external_side_alloc(accounted);
     ptr
+}
+
+unsafe fn install_backing(ptr: *mut BufferHeader, backing: super::super::backing::Backing) {
+    let cell = ptr as *mut ForeignBuffer;
+    (*cell).header.capacity = backing.capacity();
+    (*cell).data = backing.data();
+    (*cell).owned = Some(backing);
+}
+
+/// Move the native bytes `source` owns to a fresh ArrayBuffer cell of the same
+/// byte length, or `None`, changing nothing, when they cannot leave `source`:
+/// inline, borrowed from an addon, or pinned. The caller roots `source` and
+/// detaches it before anything else can read it.
+///
+/// The new cell exists before the bytes leave `source`, so a cell owns them
+/// whenever an allocation can throw. They stay accounted from their first
+/// owner: counting each move as an allocation and a release would make moving
+/// one large buffer in a loop force full collections.
+pub(crate) fn move_owned_backing(source: usize) -> Option<*mut BufferHeader> {
+    if !has_owned_backing(source) || super::super::bytes::has_pins(source) {
+        return None;
+    }
+    let fresh = super::super::store::store_alloc(
+        GC_TYPE_BUFFER_ARRAY_BUFFER,
+        0,
+        super::super::store::Init::Foreign(std::ptr::null_mut()),
+    );
+    let backing = release_owned_backing(source)?;
+    unsafe {
+        install_backing(fresh, backing);
+        (*fresh).length = super::super::store::owner_byte_length(source) as u32;
+    }
+    Some(fresh)
 }
 
 /// Whether this foreign-shaped cell owns bytes whose release Perry controls.
@@ -824,6 +853,16 @@ pub(crate) fn has_owned_backing(addr: usize) -> bool {
 }
 
 pub(crate) fn take_owned_backing(addr: usize) -> Option<super::super::backing::Backing> {
+    let backing = release_owned_backing(addr)?;
+    let brand = unsafe { (*((addr - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
+    note_array_buffer_backing(brand, 0, backing.accounted_capacity());
+    crate::gc::gc_note_external_side_free(backing.accounted_capacity());
+    Some(backing)
+}
+
+/// The bytes `addr` owns, leaving the cell without any. The accounting is the
+/// caller's.
+fn release_owned_backing(addr: usize) -> Option<super::super::backing::Backing> {
     #[cfg(test)]
     let defer = !super::super::bytes::sabotage("detach_free")
         && !super::super::bytes::sabotage("arena_free");
@@ -832,20 +871,14 @@ pub(crate) fn take_owned_backing(addr: usize) -> Option<super::super::backing::B
     if !is_foreign_backed_buffer(addr) || (defer && super::super::bytes::has_pins(addr)) {
         return None;
     }
-    let backing = unsafe {
+    unsafe {
         let cell = addr as *mut ForeignBuffer;
         let backing = (*cell).owned.take();
         if backing.is_some() {
             (*cell).data = std::ptr::null_mut();
         }
         backing
-    };
-    if let Some(ref backing) = backing {
-        let brand = unsafe { (*((addr - GC_HEADER_SIZE) as *const GcHeader)).obj_type };
-        note_array_buffer_backing(brand, 0, backing.accounted_capacity());
-        crate::gc::gc_note_external_side_free(backing.accounted_capacity());
     }
-    backing
 }
 
 /// TLS destruction cannot consult ownership tables or GC accounting. Both
