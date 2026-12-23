@@ -1730,6 +1730,7 @@ mod node_vec;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
+pub(crate) use node_constraints::GuardSeen;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
@@ -3155,6 +3156,21 @@ pub struct Model {
     /// where only a node's constants or interval grew skips the rules
     /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
     pub rerun_sabotage: bool,
+    /// Rule GUARD-ONCE (`solve/guard_once.rs`): the last application of a
+    /// `Cons::Guard` admitted and made its edge for every run
+    /// (`Model::guard_every_run`). Read by the pop right after it applies
+    /// an open guard.
+    pub guard_fired: bool,
+    /// The verdict of that application on all it was given: `Some(None)`
+    /// nothing admitted the test. `None`: the guard's arm was not reached.
+    /// Read by the attach replay, which keeps it (`Model::guard_learn`).
+    pub guard_by: Option<Option<guard::Admit>>,
+    /// Test only: the solve without rule GUARD-ONCE (every guard of a node
+    /// applied to every delta, and replayed on the whole set at attach).
+    /// The rule changes cost alone (`tests::guard_once`).
+    pub guard_once_off: bool,
+    /// Negative controls of rule GUARD-ONCE (`FactsConfig::sabotage`).
+    pub guard_once_sabotage: guard::GuardOnceSabotage,
     /// Negative control (`FactsConfig::sabotage` = `primeq`): rule
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.

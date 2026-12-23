@@ -678,6 +678,13 @@ fn generate<'a>(
     }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
+    g.m.guard_once_sabotage = match cfg.sabotage.as_deref() {
+        Some("guardonce-test") => crate::model::guard::GuardOnceSabotage::Test,
+        Some("guardonce-marker") => crate::model::guard::GuardOnceSabotage::Marker,
+        Some("guardonce-attach-fired") => crate::model::guard::GuardOnceSabotage::AttachFired,
+        Some("guardattach-stale") => crate::model::guard::GuardOnceSabotage::AttachStale,
+        _ => crate::model::guard::GuardOnceSabotage::None,
+    };
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.absent_key_sabotage = cfg.sabotage.as_deref() == Some("absentkey");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
