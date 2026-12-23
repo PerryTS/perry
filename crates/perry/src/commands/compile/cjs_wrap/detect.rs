@@ -114,10 +114,13 @@ pub(in crate::commands::compile) fn is_commonjs(source: &str) -> bool {
 /// and has no ES module syntax (`import`/`export`, `import.meta`, top-level
 /// `await`) is CommonJS.
 pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::path::Path) -> bool {
-    if is_commonjs(source) {
-        return true;
-    }
     let stripped = strip_comments_and_strings(source);
+    if is_commonjs(source) {
+        // A bundled ES module can hold CommonJS bodies in functions and load
+        // the rest with `import(...)` alone: the declared format decides.
+        return !(has_top_level_esm_or(&stripped, true)
+            && declared_module_format_is_esm(path) == Some(true));
+    }
     reads_free_wrapper_binding(&stripped)
         && !has_top_level_esm(&stripped)
         && !has_import_meta(&stripped)
@@ -513,7 +516,16 @@ pub(crate) fn strip_comments_and_strings(source: &str) -> String {
 /// `import`/`export` lives inside a string literal that `strip_comments_and_strings`
 /// failed to mask (e.g. a desynced regex); we accept that risk since the
 /// alternative is `ImportExportInScript` on real Rollup/esbuild output.
+///
+/// A statement that starts with `import(...)` is no such syntax: the call is an
+/// expression that any script may contain.
 pub fn has_top_level_esm(source: &str) -> bool {
+    has_top_level_esm_or(source, false)
+}
+
+/// [`has_top_level_esm`], or, with `import_calls`, a top-level statement that
+/// starts with `import(...)`.
+fn has_top_level_esm_or(source: &str, import_calls: bool) -> bool {
     fn is_ident_start(b: u8) -> bool {
         b == b'_' || b == b'$' || b.is_ascii_alphabetic()
     }
@@ -562,7 +574,9 @@ pub fn has_top_level_esm(source: &str) -> bool {
                 }
                 if stmt_start && depth == 0 {
                     let word = &source[start..i];
+                    let call = word == "import" && source[i..].trim_start().starts_with('(');
                     if (word == "import" || word == "export")
+                        && (!call || import_calls)
                         && starts_with_esm_keyword(&source[start..], word)
                     {
                         return true;
