@@ -275,7 +275,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                     // whose slot map never saw the ctor's locals.
                     crate::expr::root_inlined_ctor_pointer_locals(ctx, &ctor.params, &ctor.body);
                     crate::stmt::lower_stmts(ctx, &ctor.body)?;
-                    ctx.locals = saved_locals;
+                    crate::expr::restore_locals(ctx, saved_locals);
                     ctx.local_types = saved_local_types;
                     ctx.proven_local_types = saved_proven_local_types;
                 } else if class_has_extends {
@@ -321,7 +321,7 @@ pub(super) fn try_lower_scalar_replaced_new(
                         crate::stmt::lower_stmts(ctx, &parent_ctor.body)?;
                         ctx.class_stack.pop();
                         ctx.class_stack.push(class_name.clone());
-                        ctx.locals = saved_locals;
+                        crate::expr::restore_locals(ctx, saved_locals);
                         ctx.local_types = saved_local_types;
                         ctx.proven_local_types = saved_proven_local_types;
                     }
