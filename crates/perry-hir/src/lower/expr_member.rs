@@ -228,6 +228,9 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     // rejecting `ns.foo()` while relaxing a bare `ns.foo` value read.
     let member_is_call_callee = ctx.lowering_call_callee;
     ctx.lowering_call_callee = false;
+    if let Some(value) = super::expr_call::written_module_namespace_member(ctx, member) {
+        return Ok(value);
+    }
     #[cfg(feature = "native-frontend-host")]
     if (super::native_host::native_language_global_root(ctx, &member.obj)
         || super::native_host::native_fetch_property(&member.prop))

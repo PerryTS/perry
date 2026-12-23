@@ -362,6 +362,9 @@ pub(crate) fn lower_opt_chain_expr(
                         &mut bindings,
                         receiver_is_optional_chain(&member.obj),
                     );
+                    if let Some(prop) = expr_call::written_node_member_callee(ctx, member)? {
+                        return Ok((obj, prop));
+                    }
                     let prop = match &member.prop {
                         ast::MemberProp::Ident(id) => Expr::PropertyGet {
                             byte_end: 0,

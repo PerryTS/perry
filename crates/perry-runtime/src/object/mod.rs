@@ -2190,11 +2190,6 @@ pub(crate) use field_get_set::{
     private_lexical_brand_restore_depth, private_member_access_hints_restore_depth,
 };
 
-#[cfg(test)]
-pub(crate) use native_call_method::namespace_override_depth;
-#[cfg(any(test, target_os = "wasi"))]
-pub(crate) use native_call_method::namespace_override_restore_depth;
-
 // Optional native exotic receivers (embedder host heap). These modules retain only
 // callback code pointers; managed state lives in ordinary object/closure fields or
 // in the traced native peer.
