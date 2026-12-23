@@ -1,0 +1,1 @@
+- fix(transform): `var y;` without an initializer in a module with top-level `await` no longer sets the variable to `undefined` when it is evaluated (ECMA-262 14.3.2.1).
