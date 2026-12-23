@@ -3412,6 +3412,26 @@ pub struct Model {
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
+    /// R-FNPROTO-NOENUM: the functions born with an own `prototype`
+    /// (`Model::born_proto_fn`), by the syntactic kind gen registers.
+    pub born_proto_fns: crate::pts::FxHashSet<FnIdx>,
+    /// R-FNPROTO-NOENUM (b): the store sites `X[k] = v` in `for (k in X)`,
+    /// `X` the one binding the loop enumerates (`Gen::enum_delete_subject`):
+    /// the object stored into is the object enumerated
+    /// (`Model::enum_pair_store`).
+    pub enum_self_sites: crate::pts::FxHashSet<SiteId>,
+    /// R-FNPROTO-NOENUM (b): a subject token of such a site -> the node
+    /// that holds it alone, the receiver of the stores its own keys decide;
+    /// and back.
+    pub enum_pair_recv: FxHashMap<Tok, NodeId>,
+    pub enum_pair_of: FxHashMap<NodeId, Tok>,
+    /// The receiver node of the primitive subjects of such sites.
+    pub enum_pair_prim: Option<NodeId>,
+    /// Test-only negative controls of R-FNPROTO-NOENUM
+    /// (`FactsConfig::sabotage`): 1 `fnprotoarrow` (an arrow function
+    /// counts as born with `prototype`), 2 `fnprotorecv` (the rule applied
+    /// by the receiver of the store, not by the enumerated subject).
+    pub fnproto_noenum_sabotage: u8,
     /// ENUM3: a for-in subject (or chain link) token -> the node its
     /// unknown-key writes reach (`Model::enum_key_watch`).
     pub enum_key_watch: FxHashMap<Tok, NodeId>,

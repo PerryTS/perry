@@ -1232,9 +1232,23 @@ impl Model {
             // getOwnPropertyDescriptor / getPrototypeOf traps and the walk on,
             // `proxy_own_keys`); the keys it yields are the ownKeys trap's
             // Strings: the store under any String key (`enum_key_any`).
-            Cons::EnumKeyStore { o, src, site, copy, .. } => {
+            Cons::EnumKeyStore { o, src, site, copy, from } => {
                 let r = self.reason("for-in: the enumerated object is a Proxy");
                 self.proxy_own_keys(p, r);
+                // R-FNPROTO-NOENUM (b): in `for (k in X) X[k] = v` the
+                // Proxy enumerated is the Proxy stored into
+                // (`enum_pair_store`).
+                let o = match from.is_none()
+                    && copy.is_none()
+                    && self.enum_self_sites.contains(&site)
+                    && !self.enum_pair_of.contains_key(&o)
+                {
+                    true => {
+                        let t = self.tok(TokKind::Proxy(p));
+                        self.enum_pair_recv(t)
+                    }
+                    false => o,
+                };
                 match copy {
                     // FORIN-SAMEKEY: what `S[k]` reads off this Proxy (its
                     // get trap), not the read's every value.

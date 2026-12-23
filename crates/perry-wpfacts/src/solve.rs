@@ -1452,7 +1452,7 @@ impl Model {
                     // it, `builtins::loads`), unless a store replaced it.
                     let ftok = self.funcs[func as usize].token;
                     let a = self.atom("prototype");
-                    let fp = self.field(ftok, a);
+                    let fp = self.field_r(ftok, a);
                     let p = self.tok(TokKind::Proto(tm));
                     self.add_tok(fp, p);
                     self.edge(fp, n);

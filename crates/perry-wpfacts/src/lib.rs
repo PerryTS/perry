@@ -698,6 +698,11 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
+    g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
+        Some("fnprotoarrow") => 1,
+        Some("fnprotorecv") => 2,
+        _ => 0,
+    };
     g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
     g.m.defcls_sabotage = cfg.sabotage.as_deref() == Some("defcls");

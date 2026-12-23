@@ -2487,7 +2487,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 Some((_, tm)) => {
                     let p = m.tok(TokKind::Proto(tm));
                     let a = m.atom("prototype");
-                    let fl = m.field(t, a);
+                    let fl = m.field_r(t, a);
                     m.add_tok(fl, p);
                 }
                 None => {
@@ -2506,7 +2506,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let tm = m.fn_inst_template(f);
                 let p = m.tok(TokKind::Proto(tm));
                 let a = m.atom("prototype");
-                let fl = m.field(t, a);
+                let fl = m.field_r(t, a);
                 m.add_tok(fl, p);
             }
             Some("name") => m.add_prim(dst, prim::STR),
