@@ -1,0 +1,97 @@
+// resetAndDestroy() ends a TCP connection with RST: the other side gets
+// ECONNRESET, not an end. What it does in the other states of a socket.
+import net from "node:net";
+import tls from "node:tls";
+import { readFileSync } from "node:fs";
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const events = (socket: net.Socket) => {
+  const seen: string[] = [];
+  let bytes = 0;
+  socket.on("connect", () => seen.push("connect"));
+  socket.on("error", (e: any) => seen.push(`error ${e.code} ${e.syscall} ${e.message}`));
+  socket.on("data", (chunk) => (bytes += chunk.length));
+  socket.on("end", () => seen.push("end"));
+  socket.on("close", (hadError) => seen.push(`close ${hadError} ${bytes}`));
+  return seen;
+};
+const connected = async () => {
+  const server = net.createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const accepted = new Promise<net.Socket>((resolve) => server.on("connection", resolve));
+  const client = net.connect((server.address() as any).port, "127.0.0.1");
+  await new Promise<void>((resolve) => client.on("connect", resolve));
+  const peer = await accepted;
+  server.close();
+  return { client, peer };
+};
+const run = async (label: string, act: (client: net.Socket, peer: net.Socket) => net.Socket) => {
+  const { client, peer } = await connected();
+  const [ofClient, ofPeer] = [events(client), events(peer)];
+  const acted = act(client, peer);
+  console.log(label, acted.destroyed);
+  await wait(50);
+  console.log("  client:", ofClient.join(", "));
+  console.log("  server:", ofPeer.join(", "));
+  client.destroy();
+  peer.destroy();
+};
+
+await run("the server side", (_, peer) => peer.resetAndDestroy());
+await run("the client side", (client) => client.resetAndDestroy());
+await run("untyped", (_, peer: any) => peer.resetAndDestroy());
+await run("after a write", (_, peer) => {
+  peer.write("abc");
+  return peer.resetAndDestroy();
+});
+await run("twice", (_, peer) => peer.resetAndDestroy().resetAndDestroy());
+await run("after destroy()", (_, peer) => peer.destroy().resetAndDestroy());
+await run("destroy() alone", (_, peer) => peer.destroy());
+
+{
+  const server = net.createServer();
+  const accepted = new Promise<string[]>((resolve) =>
+    server.on("connection", (peer) => resolve(events(peer))));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const client = net.connect((server.address() as any).port, "127.0.0.1");
+  const ofClient = events(client);
+  console.log("while connecting", client.resetAndDestroy() === client, client.destroyed);
+  const ofPeer = await accepted;
+  await wait(50);
+  console.log("  client:", ofClient.join(", "));
+  console.log("  server:", ofPeer.join(", "));
+  server.close();
+}
+const refused = (label: string, socket: net.Socket) => {
+  try {
+    socket.resetAndDestroy();
+    console.log(label, "reset");
+  } catch (error: any) {
+    console.log(label, error.name, error.code, error.message);
+  }
+  socket.destroy();
+};
+{
+  const read = (name: string) =>
+    readFileSync(new URL(`../../tls/fixtures/${name}.pem`, import.meta.url));
+  const server = tls.createServer({ key: read("localhost-key"), cert: read("localhost-cert") });
+  server.on("tlsClientError", () => {});
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as any;
+  const client = tls.connect({ host: "127.0.0.1", port, rejectUnauthorized: false });
+  client.on("error", () => {});
+  await new Promise<void>((resolve) => client.on("secureConnect", resolve));
+  refused("a TLS socket", client);
+  server.close();
+}
+if (process.platform !== "win32") {
+  const path = `/tmp/perry-reset-${process.pid}.sock`;
+  const server = net.createServer((peer) => peer.on("error", () => {}));
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  const client = net.connect(path);
+  client.on("error", () => {});
+  await new Promise<void>((resolve) => client.on("connect", resolve));
+  refused("a pipe", client);
+  server.close();
+}
+process.exit(0);

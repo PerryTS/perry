@@ -32,6 +32,8 @@ mod payload_prototype;
 mod payload_provider;
 #[cfg(test)]
 mod payload_regression_tests;
+// `resetAndDestroy()`, which closes with RST.
+mod payload_reset;
 mod payload_server;
 mod payload_socket;
 #[cfg(test)]
