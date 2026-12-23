@@ -19,7 +19,7 @@ use crate::server::request::{
 };
 use crate::server::response::{
     js_node_http_res_flush_headers, js_node_http_res_write_with_cb, response_state,
-    response_state_mut, take_write_callbacks, ServerResponse,
+    response_state_mut, take_write_callbacks, EndOf, ServerResponse,
 };
 use crate::server::response_end::js_node_http_res_end_with_cb;
 
@@ -197,16 +197,14 @@ pub(super) fn destroy_aborted(handle: i64, error: f64) {
 /// Which object keeps the listeners of an event and emits it.
 enum Owner {
     Request,
-    Response,
     Stream,
 }
 
 fn owner_of(event: &str) -> Owner {
     match event {
         "data" | "end" | "readable" => Owner::Request,
-        "drain" => Owner::Response,
-        // `'aborted'`, `'finish'`, `'error'` and `'close'`, which a stream
-        // emits once.
+        // `'drain'` and `'timeout'`, and `'aborted'`, `'finish'`, `'error'` and
+        // `'close'`, which a stream emits once.
         _ => Owner::Stream,
     }
 }
@@ -242,11 +240,9 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
                 Owner::Request => {
                     on_request();
                 }
-                Owner::Response => {
-                    on_response();
-                }
                 Owner::Stream => {
-                    let once = event == "timeout" && method.contains("nce");
+                    let repeats = matches!(event.as_str(), "drain" | "timeout");
+                    let once = repeats && method.contains("nce");
                     let callback = match once {
                         true => create_im_once_wrapper(handle, &event, callback),
                         false => callback,
@@ -268,9 +264,6 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             match owner_of(&event) {
                 Owner::Request => {
                     on_request();
-                }
-                Owner::Response => {
-                    crate::server::response::remove_listener(exchange.response, &event, callback);
                 }
                 Owner::Stream => {
                     remove_own(handle, &event, callback);
@@ -549,18 +542,12 @@ fn end(handle: i64, response: i64, args: &[f64]) {
                 respond(handle, response, &[]);
             }
             end_writable(handle, has_data);
-            unsafe { js_node_http_res_end_with_cb(response, chunk.get(), callback.get()) };
-            return;
+            unsafe { js_node_http_res_end_with_cb(response, chunk.get(), 0) };
+            return hold_callback(response, callback.get());
         }
         _ if has_data => return write_after_end(handle, callback.get(), false),
         // It runs after the callback of the first `end()`.
-        Writable::Ending | Writable::Flushing => {
-            let held = get_handle_mut::<ServerResponse>(response);
-            if let Some(callbacks) = held.and_then(|response| response.held_end.as_mut()) {
-                callbacks.push(callback.get());
-            }
-            return;
-        }
+        Writable::Ending | Writable::Flushing => return hold_callback(response, callback.get()),
         Writable::Finished => (
             "Cannot call end after a stream was finished",
             "ERR_STREAM_ALREADY_FINISHED",
@@ -573,6 +560,14 @@ fn end(handle: i64, response: i64, args: &[f64]) {
     if callback.get() != 0 {
         let error = scope.root_nanbox(stream_error(message, code));
         unsafe { js_queue_next_tick_args(callback.get(), &error.get(), 1) };
+    }
+}
+
+/// Keep the callback of an `end()` of the stream for the tail.
+fn hold_callback(response: i64, callback: i64) {
+    let held = get_handle_mut::<ServerResponse>(response).and_then(|sr| sr.held_end.as_mut());
+    if let Some(callbacks) = held.filter(|_| callback != 0) {
+        callbacks.push((EndOf::Stream, callback));
     }
 }
 
@@ -1138,7 +1133,7 @@ fn emit_close(handle: i64, error: Option<f64>) {
     }
 }
 
-fn emit_own(handle: i64, event: &str) {
+pub(crate) fn emit_own(handle: i64, event: &str) {
     let listeners = get_handle::<Http2StreamHandle>(handle)
         .and_then(|stream| stream.listeners.get(event).cloned())
         .unwrap_or_default();

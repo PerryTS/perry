@@ -104,10 +104,20 @@ pub struct ServerResponse {
     /// (`response_end::hold_tail`). The response of an `Http2Stream` always
     /// does, and keeps it `Some` until the stream's `'close'`.
     pub(crate) hold_tail: bool,
-    pub(crate) held_end: Option<Vec<i64>>,
+    pub(crate) held_end: Option<Vec<(EndOf, i64)>>,
     /// That `end()` had something to send.
     pub(crate) held_data: bool,
 }
+
+/// The `end()` a held callback was given to, which decides how it is called.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum EndOf {
+    Stream,
+    Response,
+    /// Of a response that had ended.
+    Again,
+}
+
 impl std::ops::Deref for ServerResponse {
     type Target = ResponseState;
     fn deref(&self) -> &ResponseState {
@@ -1154,7 +1164,8 @@ pub extern "C" fn js_node_http_res_write_full(
         if let Some(below_hwm) = stream_write(response_root.get(), b) {
             // Streaming: the chunk is on its way to the wire, so the write
             // callback fires now rather than queueing for `.end()`.
-            call_program(callback_root.get(), || []);
+            let undefined = f64::from_bits(TAG_UNDEFINED);
+            call_program(undefined, callback_root.get(), || []);
             return f64::from_bits(if below_hwm { TAG_TRUE } else { TAG_FALSE });
         }
     }
@@ -1397,7 +1408,7 @@ fn end_outcome(handle: i64, deferred: bool, end_callback: i64, has_data: bool) -
             // Its stream closed first, and runs no other tail.
             return EndOutcome::Deferred;
         }
-        sr.held_end = Some(vec![end_callback]);
+        sr.held_end = Some(vec![(EndOf::Response, end_callback)]);
         sr.held_data = has_data;
         let stream = sr.h2_stream;
         server_stream::end_writable(stream, has_data);
@@ -1494,6 +1505,15 @@ pub(crate) fn take_drain_listeners_if_ready(handle: i64) -> Vec<i64> {
         return Vec::new();
     }
     response_event_listeners(response_root.get(), "drain")
+}
+
+/// `'drain'` of a response that is a handle, then of its stream.
+pub(crate) fn emit_drain(handle: i64) {
+    let listeners = response_event_listeners(handle, "drain");
+    crate::server::http2_server::emit(handle_to_pointer_f64(handle), &listeners, || []);
+    if let Some(stream) = response_state(handle).map(|sr| sr.h2_stream) {
+        server_stream::emit_own(stream, "drain");
+    }
 }
 
 /// Streaming backpressure has cleared: consume the pending `'drain'`. A heap
@@ -1649,7 +1669,8 @@ pub unsafe extern "C" fn js_node_http_res_on(
         return f64::from_bits(TAG_UNDEFINED);
     }
     if should_fire_now {
-        call_program(callback_root.get(), || []);
+        let this = handle_to_pointer_f64(response_root.get());
+        call_program(this, callback_root.get(), || []);
     }
     handle_to_pointer_f64(response_root.get())
 }
@@ -1700,7 +1721,8 @@ pub unsafe extern "C" fn js_node_http_res_once(
         return f64::from_bits(TAG_UNDEFINED);
     }
     if should_fire_now {
-        call_program(callback_root.get(), || []);
+        let this = handle_to_pointer_f64(response_root.get());
+        call_program(this, callback_root.get(), || []);
     }
     handle_to_pointer_f64(response_root.get())
 }

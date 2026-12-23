@@ -1088,7 +1088,7 @@ extern "C" fn im_once_wrapper(
             return undefined;
         }
         match event.as_str() {
-            "end" | "close" | "timeout" | STREAM_TIMEOUT => callback.call0(this),
+            "end" | "close" | "drain" | "timeout" | STREAM_TIMEOUT => callback.call0(this),
             _ => callback.call1(this, arg0),
         }
     }
@@ -1213,8 +1213,7 @@ fn read(handle: i64, size: f64) -> f64 {
             schedule_end(handle);
         }
     }
-    let listeners = im.listeners.get("data").cloned().unwrap_or_default();
-    emit_to_listeners(&listeners, || [chunk.get()]);
+    emit_event(handle, "data", || [chunk.get()]);
     chunk.get()
 }
 
@@ -1263,8 +1262,7 @@ pub(crate) fn destroy_compat(handle: i64, error: Option<f64>) {
         if let Some(error) = uncaught {
             return perry_ext_net::native_transport::uncaught(error);
         }
-        let listeners = message_mut(handle).and_then(|im| im.listeners.get("close").cloned());
-        emit_no_arg_to_listeners(&listeners.unwrap_or_default());
+        emit_event(handle, "close", || []);
     });
 }
 
@@ -1382,8 +1380,7 @@ fn emit_readable(handle: i64) {
 /// Node's `emitReadable_`.
 fn readable_turn(handle: i64) {
     if let Some(im) = live(handle).filter(|im| im.unread() > 0 || im.ended) {
-        let listeners = im.listeners.get("readable").cloned().unwrap_or_default();
-        emit_no_arg_to_listeners(&listeners);
+        emit_event(handle, "readable", || []);
         im.emitted_readable = false;
     }
     if let Some(im) = message_mut(handle) {
@@ -1429,8 +1426,7 @@ fn emit_end(handle: i64) {
     im.end_emitted = true;
     im.complete = true;
     let stream = im.h2_stream;
-    let listeners = im.listeners.get("end").cloned().unwrap_or_default();
-    emit_no_arg_to_listeners(&listeners);
+    emit_event(handle, "end", || []);
     crate::server::http2_server::server_stream::settle(stream);
 }
 
@@ -1450,14 +1446,23 @@ pub(crate) fn end_unread(handle: i64) {
     }
 }
 
-fn emit_to_listeners<const N: usize>(listeners: &[i64], args: impl FnOnce() -> [f64; N]) {
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    crate::server::http2_server::emit(undefined, listeners, args);
-}
-
-/// Fire a no-arg event (`'end'`, `'close'`).
-pub(crate) fn emit_no_arg_to_listeners(listeners: &[i64]) {
-    emit_to_listeners(listeners, || []);
+/// Emit `event` of a request, and return whether it has listeners. Those of a
+/// request that an `Http2Stream` reads were given to the stream.
+pub(crate) fn emit_event<const N: usize>(
+    handle: i64,
+    event: &str,
+    args: impl FnOnce() -> [f64; N],
+) -> bool {
+    let Some(im) = message_mut(handle) else {
+        return false;
+    };
+    let listeners = im.listeners.get(event).cloned().unwrap_or_default();
+    let emitter = match im.h2_stream {
+        0 => handle,
+        stream => stream,
+    };
+    crate::server::http2_server::emit(handle_to_pointer_f64(emitter), &listeners, args);
+    !listeners.is_empty()
 }
 
 /// Mark the request as closed, abort `req.signal`, and fire `'close'` once.
@@ -1476,19 +1481,17 @@ pub(crate) fn close_incoming_message(handle: i64) {
         super::request_payload::close(handle);
         return;
     }
-    let close_listeners;
     if let Some(im) = message_mut(handle) {
         if im.close_emitted {
             return;
         }
         im.close_emitted = true;
         crate::server::http2_server::server_stream::clear_timer(im.h2_response);
-        close_listeners = im.listeners.get("close").cloned().unwrap_or_default();
         abort_signal(im);
     } else {
         return;
     }
-    emit_no_arg_to_listeners(&close_listeners);
+    emit_event(handle, "close", || []);
 }
 
 /// The server-attached request `req` names, closed and retired. A standalone

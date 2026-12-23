@@ -258,7 +258,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         // #8163: `res.once(event, cb)` stores into a SECOND table that
         // `take_event_listeners` merges into every emit. It was never scanned,
         // so a `once('close')` closure that a moving minor relocated (or, with
-        // no other referent, freed) reached `emit_no_arg_to_listeners` as a
+        // no other referent, freed) reached the emit as a
         // pre-move address — Next's `pipeToNodeResponse` registers exactly
         // that, and the production App Route fixture faulted on it under
         // forced evacuation.
@@ -267,7 +267,7 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         for cb in sr
             .pending_write_callbacks
             .iter_mut()
-            .chain(sr.held_end.iter_mut().flatten())
+            .chain(sr.held_end.iter_mut().flatten().map(|(_, cb)| cb))
         {
             visitor.visit_i64_slot(cb);
         }
@@ -690,7 +690,7 @@ mod tests {
         response.once_listeners = listener_map("close", response_once_listener);
         response.pending_write_callbacks = vec![response_write_cb];
         let response_end_cb = young_gc_root();
-        response.held_end = Some(vec![response_end_cb]);
+        response.held_end = Some(vec![(response::EndOf::Response, response_end_cb)]);
         let response_handle = register_handle(response);
 
         let stream_handle =
@@ -729,7 +729,7 @@ mod tests {
             assert_rewritten(response_write_cb, response.pending_write_callbacks[0]);
             assert_rewritten(
                 response_end_cb,
-                response.held_end.as_ref().expect("held end")[0],
+                response.held_end.as_ref().expect("held end")[0].1,
             );
         }
 

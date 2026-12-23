@@ -10,10 +10,11 @@
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader};
 
 use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
-use crate::server::request::emit_no_arg_to_listeners;
+use crate::server::http2_server::emit;
+use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{
     checked_chunk, finalize_buffered_end, response_event_listeners, socket_write_str,
-    take_write_callbacks, EndOutcome, ServerResponse,
+    take_write_callbacks, EndOf, EndOutcome, ServerResponse,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
 use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
@@ -349,7 +350,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
 /// scanner (`scan_http_server_roots`) no longer sees any of them. Each of the
 /// four steps runs JS and can therefore trigger a moving collection, so a plain
 /// `Vec<i64>` snapshot used AFTER an earlier step is a pre-move address.
-/// Rooting inside `emit_no_arg_to_listeners` alone is not enough — it roots
+/// Rooting inside `emit` alone is not enough — it roots
 /// what it is *handed*, which could already be a stale snapshot.
 ///
 /// Every address lives in the runtime's transient-root stack (marked AND
@@ -422,18 +423,15 @@ impl<'a> EndTail<'a> {
     /// goes on. A throw skips the rest, except that Node runs each write
     /// callback of HTTP/2 on its own.
     fn run_queued(&self) -> bool {
-        self.run_queued_with([])
-    }
-
-    fn run_queued_with<const N: usize>(&self, end_args: [f64; N]) -> bool {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
         for cb in &self.write_cbs {
-            if !call_program(cb.get(), || []) && !self.is_h2() {
+            if !call_program(undefined, cb.get(), || []) && !self.is_h2() {
                 return false;
             }
         }
         self.end_cbs
             .iter()
-            .all(|cb| call_program(cb.get(), || end_args))
+            .all(|cb| call_program(undefined, cb.get(), || []))
     }
 
     /// An HTTP/2 response is the one that is still a handle.
@@ -466,9 +464,10 @@ impl<'a> EndTail<'a> {
     }
 
     fn run_end_callback_with(&self, error: f64) -> bool {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
         self.end_cbs
             .iter()
-            .all(|cb| call_program(cb.get(), || [error]))
+            .all(|cb| call_program(undefined, cb.get(), || [error]))
     }
 
     fn emit_finish(&self) {
@@ -496,10 +495,16 @@ impl<'a> EndTail<'a> {
             } else {
                 super::response_payload::emit(owner, event);
             }
-        } else if self.held {
-            emit_no_arg_to_listeners(&response_event_listeners(owner, event));
+            return;
+        }
+        let this = match owner {
+            0 => f64::from_bits(TAG_UNDEFINED),
+            owner => handle_to_pointer_f64(owner),
+        };
+        if self.held {
+            emit(this, &response_event_listeners(owner, event), || []);
         } else {
-            emit_no_arg_to_listeners(&Self::current(listeners));
+            emit(this, &Self::current(listeners), || []);
         }
     }
 
@@ -519,7 +524,7 @@ fn end_again(handle: i64, callback: i64) -> bool {
     };
     match &mut sr.held_end {
         _ if callback == 0 => {}
-        Some(end_cbs) if !sr.held_data => end_cbs.push(callback),
+        Some(end_cbs) if !sr.held_data => end_cbs.push((EndOf::Again, callback)),
         _ => unsafe { js_queue_next_tick(callback) },
     }
     true
@@ -556,13 +561,62 @@ pub(crate) fn run_held_callbacks(handle: i64) -> bool {
         return true;
     };
     let end_cbs = sr.held_end.replace(Vec::new()).unwrap_or_default();
-    let of_stream = sr.h2_stream != 0;
+    let stream = sr.h2_stream;
     let scope = perry_ffi::TransientRootScope::enter();
-    let tail = EndTail::held(&scope, handle, &end_cbs);
-    if of_stream {
-        tail.run_queued_with([f64::from_bits(JsValue::NULL.bits())])
-    } else {
-        tail.run_queued()
+    if stream == 0 {
+        let end_cbs: Vec<i64> = end_cbs.iter().map(|(_, callback)| *callback).collect();
+        return EndTail::held(&scope, handle, &end_cbs).run_queued();
+    }
+    let end_cbs = EndCallbacks::root(&scope, &end_cbs);
+    EndTail::held(&scope, handle, &[]).run_queued();
+    end_cbs.run(stream)
+}
+
+/// The callbacks that `end()` of an `Http2Stream` and of its response left.
+struct EndCallbacks {
+    callbacks: Vec<(EndOf, perry_ffi::TransientRootedAddr)>,
+    /// Node calls those of the stream as the elements of this array.
+    of_stream: perry_ffi::TransientRootedNanbox,
+}
+
+impl EndCallbacks {
+    fn root(scope: &perry_ffi::TransientRootScope, held: &[(EndOf, i64)]) -> Self {
+        let of_stream = held.iter().filter(|(of, _)| *of == EndOf::Stream);
+        let of_stream: Vec<i64> = of_stream.map(|(_, callback)| *callback).collect();
+        let of_stream = scope.root_addrs(&of_stream);
+        let root = |&(of, callback): &(EndOf, i64)| (of, scope.root_addr(callback));
+        let callbacks = held.iter().map(root).collect();
+        let of_stream = closure_array(scope, &of_stream);
+        Self {
+            callbacks,
+            of_stream,
+        }
+    }
+
+    /// Whether all returned: a throw skips the rest.
+    fn run(&self, stream: i64) -> bool {
+        let null = f64::from_bits(JsValue::NULL.bits());
+        self.callbacks.iter().all(|(of, callback)| match of {
+            EndOf::Stream => call_program(self.of_stream.get(), callback.get(), || [null]),
+            EndOf::Response => call_program(handle_to_pointer_f64(stream), callback.get(), || []),
+            EndOf::Again => call_program(f64::from_bits(TAG_UNDEFINED), callback.get(), || []),
+        })
+    }
+
+    /// The stream was destroyed first. The callback of its response waits for
+    /// `'finish'` in Node, which does not come.
+    fn fail(&self, error: impl Fn() -> f64) {
+        for (of, callback) in &self.callbacks {
+            match of {
+                EndOf::Stream => {
+                    call_program(self.of_stream.get(), callback.get(), || [error()]);
+                }
+                EndOf::Response => {}
+                EndOf::Again => {
+                    call_program(f64::from_bits(TAG_UNDEFINED), callback.get(), || []);
+                }
+            }
+        }
     }
 }
 
@@ -599,31 +653,29 @@ pub(crate) fn fail(handle: i64, error: Option<f64>) {
     sr.writable_finished = false;
     let end_cbs = sr.held_end.replace(Vec::new()).unwrap_or_default();
     let scope = perry_ffi::TransientRootScope::enter();
+    let given = error.is_some();
     let error = error.map(|error| scope.root_nanbox(error));
-    let end_cbs = scope.root_addrs(&end_cbs);
+    let end_cbs = EndCallbacks::root(&scope, &end_cbs);
     let write_cbs = scope.root_addrs(&take_write_callbacks(handle));
-    let null = f64::from_bits(JsValue::NULL.bits());
-    let undefined = f64::from_bits(TAG_UNDEFINED);
-    let last = write_cbs.len();
-    for (index, callback) in write_cbs.iter().chain(&end_cbs).enumerate() {
-        if callback.get() == 0 {
-            continue;
+    let error = |method: &str| match &error {
+        Some(error) => error.get(),
+        None => {
+            let message = format!("Cannot call {method} after a stream was destroyed");
+            let kind = perry_ffi::ErrorKind::Error;
+            let error = perry_ffi::error_value_with_code(&message, "ERR_STREAM_DESTROYED", kind);
+            f64::from_bits(error.bits())
         }
-        crate::server::http2_server::emit(undefined, &[callback.get()], || {
-            [match &error {
-                Some(error) => error.get(),
-                None if index == 0 && last > 0 => null,
-                None => {
-                    let method = if index >= last { "end" } else { "write" };
-                    let message = format!("Cannot call {method} after a stream was destroyed");
-                    let kind = perry_ffi::ErrorKind::Error;
-                    let error =
-                        perry_ffi::error_value_with_code(&message, "ERR_STREAM_DESTROYED", kind);
-                    f64::from_bits(error.bits())
-                }
+    };
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    for (index, callback) in write_cbs.iter().enumerate() {
+        call_program(undefined, callback.get(), || {
+            [match index {
+                0 if !given => f64::from_bits(JsValue::NULL.bits()),
+                _ => error("write"),
             }]
         });
     }
+    end_cbs.fail(|| error("end"));
 }
 
 /// The callback an HTTP/1.1 `res.end()` registers on its final socket write:
@@ -861,12 +913,15 @@ pub(crate) fn render_head(handle: i64) -> Option<Vec<u8>> {
 
 /// Call a callback of the program, and return whether it returned: a throw out
 /// of it is an uncaught exception, reported here.
-pub(crate) fn call_program<const N: usize>(callback: i64, args: impl FnOnce() -> [f64; N]) -> bool {
+pub(crate) fn call_program<const N: usize>(
+    this: f64,
+    callback: i64,
+    args: impl FnOnce() -> [f64; N],
+) -> bool {
     if callback == 0 {
         return true;
     }
-    let undefined = f64::from_bits(TAG_UNDEFINED);
-    let thrown = crate::server::http2_server::emit_catching(undefined, &[callback], args);
+    let thrown = crate::server::http2_server::emit_catching(this, &[callback], args);
     if let Some(error) = thrown {
         perry_ext_net::native_transport::uncaught(error);
     }

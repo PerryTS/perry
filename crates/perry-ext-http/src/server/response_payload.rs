@@ -567,8 +567,9 @@ extern "C" fn socket_close_relay(
 fn run_end_callbacks(handle: i64) -> bool {
     let roots = TransientRootScope::enter();
     let cbs = roots.root_addrs(&callbacks(handle, Key::EndCallbacks, true));
+    let undefined = f64::from_bits(TAG_UNDEFINED);
     cbs.iter()
-        .all(|cb| super::response_end::call_program(cb.get(), || []))
+        .all(|cb| super::response_end::call_program(undefined, cb.get(), || []))
 }
 /// node's `assignSocket`: the socket's `close` becomes the response's
 /// (`onServerResponseClose`).
