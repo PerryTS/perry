@@ -232,7 +232,7 @@ pub(crate) fn lower_local_toint32(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option
     let Some(local) = ctx.u8_lane_locals.get(&id).cloned() else {
         return Ok(None);
     };
-    let (v, nan) = lower_local(ctx, id, &local)?;
+    let (v, nan) = lower_local(ctx, id, &local, Use::ToInt32)?;
     let int = if local.bare {
         v
     } else {
@@ -247,10 +247,7 @@ pub(crate) fn lower_local_toint32(ctx: &mut FnCtx<'_>, id: u32) -> Result<Option
         // ToInt32 of the value the binding's own slot holds.
         let own = super::lower_expr(ctx, &Expr::LocalGet(id))?;
         let blk = ctx.block();
-        let bits = blk.bitcast_double_to_i64(&own);
-        let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
-        let number = blk.select(I1, &undef, DOUBLE, "0.0", &own);
-        let want = blk.toint32(&number);
+        let want = own_to_int32(blk, &own);
         let same = blk.icmp_eq(I32, &want, &int);
         crate::verify_facts::tick(ctx);
         let miss = ctx.new_cold_block("u8.toint32.verify_miss");
@@ -643,8 +640,41 @@ fn lower_condition(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
     }
 }
 
-/// A lane local's pair, read from its slots.
-fn lower_local(ctx: &mut FnCtx<'_>, id: u32, local: &LaneLocal) -> Result<(String, String)> {
+/// What a use of a lane local takes of its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    /// The value itself: `undefined` and 0 differ.
+    Value,
+    /// ToInt32 of it: a direct operand of `& | ^ << >> >>>`, or the value of
+    /// a wrapping integer element store whose own value is discarded.
+    ToInt32,
+}
+
+/// Is the binding's own slot only the int32 image of its value (0 for
+/// `undefined`)? `collectors/int_valued_ta_locals.rs` keeps a local there when
+/// its every use is ToInt32.
+fn own_slot_is_image(ctx: &FnCtx<'_>, id: u32) -> bool {
+    ctx.i32_counter_slots.contains_key(&id) && ctx.native_facts.int_valued_ta_locals().contains(&id)
+}
+
+/// ToInt32 of `own`, the Number or `undefined` a lane local's own slot holds.
+fn own_to_int32(blk: &mut crate::block::LlBlock, own: &str) -> String {
+    let bits = blk.bitcast_double_to_i64(own);
+    let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let number = blk.select(I1, &undef, DOUBLE, "0.0", own);
+    blk.toint32(&number)
+}
+
+/// A lane local's pair, read from its slots, for a use that takes `used` of
+/// it. A facts-verification build compares it with the binding's own slot:
+/// the value itself, or ToInt32 of both where the use takes no more and the
+/// slot holds no more ([`own_slot_is_image`]).
+fn lower_local(
+    ctx: &mut FnCtx<'_>,
+    id: u32,
+    local: &LaneLocal,
+    used: Use,
+) -> Result<(String, String)> {
     let v = ctx.block().load(I32, &local.v);
     let nan = if local.miss == Miss::Never || sabotaged() {
         "false".to_owned()
@@ -654,11 +684,18 @@ fn lower_local(ctx: &mut FnCtx<'_>, id: u32, local: &LaneLocal) -> Result<(Strin
     if crate::verify_facts::enabled() {
         // The pair names the value the binding's own slot holds.
         let own = super::lower_expr(ctx, &Expr::LocalGet(id))?;
+        let image = used == Use::ToInt32 && own_slot_is_image(ctx, id);
         let blk = ctx.block();
-        let lane = to_value(blk, &v, &nan, local.miss);
-        let a = blk.bitcast_double_to_i64(&lane);
-        let b = blk.bitcast_double_to_i64(&own);
-        let same = blk.icmp_eq(I64, &a, &b);
+        let same = if image {
+            let lane = to_int32(blk, &v, &nan);
+            let want = own_to_int32(blk, &own);
+            blk.icmp_eq(I32, &lane, &want)
+        } else {
+            let lane = to_value(blk, &v, &nan, local.miss);
+            let a = blk.bitcast_double_to_i64(&lane);
+            let b = blk.bitcast_double_to_i64(&own);
+            blk.icmp_eq(I64, &a, &b)
+        };
         crate::verify_facts::tick(ctx);
         let miss = ctx.new_cold_block("u8.local.verify_miss");
         let next = ctx.new_block("u8.local.verified");
@@ -687,6 +724,22 @@ fn lower_local(ctx: &mut FnCtx<'_>, id: u32, local: &LaneLocal) -> Result<(Strin
 
 /// Lower a lane node (`range(e)` is `Some`): `(v, nan)`.
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
+    lower_used(ctx, e, Use::Value)
+}
+
+/// [`lower`] for the value of a store [`store_applies`] admits. The element
+/// takes ToInt32 of it; the assignment's own value is it, unless `discarded`.
+pub(crate) fn lower_store_value(
+    ctx: &mut FnCtx<'_>,
+    value: &Expr,
+    discarded: bool,
+) -> Result<(String, String)> {
+    let used = if discarded { Use::ToInt32 } else { Use::Value };
+    lower_used(ctx, value, used)
+}
+
+/// [`lower`] where the consumer takes `used` of the node's value.
+fn lower_used(ctx: &mut FnCtx<'_>, e: &Expr, used: Use) -> Result<(String, String)> {
     if let Some(i) = literal(e) {
         return Ok((i.to_string(), "false".to_owned()));
     }
@@ -702,7 +755,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
             let Some(local) = ctx.u8_lane_locals.get(id).cloned() else {
                 anyhow::bail!("R-U8-ARITH: local {id} is no lane local");
             };
-            return lower_local(ctx, *id, &local);
+            return lower_local(ctx, *id, &local, used);
         }
         Expr::MathAbs(x) => {
             let (v, nan) = lower(ctx, x)?;
@@ -731,8 +784,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<(String, String)> {
         }
         _ => anyhow::bail!("R-U8-ARITH: not a lane node"),
     };
-    let (lv, ln) = lower(ctx, left)?;
-    let (rv, rn) = lower(ctx, right)?;
+    let operand = match op {
+        BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul => Use::Value,
+        _ => Use::ToInt32,
+    };
+    let (lv, ln) = lower_used(ctx, left, operand)?;
+    let (rv, rn) = lower_used(ctx, right, operand)?;
     let blk = ctx.block();
     // ToInt32 of an operand of a bitwise operator: 0 for NaN.
     let int32 = |blk: &mut crate::block::LlBlock, v: &str, nan: &str| -> String {

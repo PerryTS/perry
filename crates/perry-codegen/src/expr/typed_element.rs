@@ -1104,7 +1104,7 @@ pub(crate) fn try_lower_store(
                 if miss_arm {
                     miss = Some(super::u8_arith::miss_arm_begin(ctx, value));
                 }
-                let lowered = super::u8_arith::lower(ctx, value);
+                let lowered = super::u8_arith::lower_store_value(ctx, value, value_discarded);
                 super::u8_arith::miss_arm_end(ctx);
                 let (v, nan) = lowered?;
                 Lane::U8(v, nan, super::u8_arith::miss_of(ctx, value))
