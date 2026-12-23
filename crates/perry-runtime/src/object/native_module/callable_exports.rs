@@ -1217,8 +1217,8 @@ fn util_inspect_highlight_regexp_value() -> f64 {
     function
 }
 
-/// shortcut: returns the source unstyled, as every Perry inspect is uncolored;
-/// colorize the groups if `colors: true` output lands.
+/// shortcut: returns the source unstyled, so `colors: true` leaves a RegExp
+/// uncoloured; colour its groups if a program relies on that output.
 extern "C" fn util_inspect_highlight_regexp(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,

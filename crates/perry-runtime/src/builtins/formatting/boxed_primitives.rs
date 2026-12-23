@@ -1,3 +1,4 @@
+use super::colors::{special, styled};
 use super::*;
 
 #[cfg(test)]
@@ -37,6 +38,10 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
         CLASS_ID_BOXED_SYMBOL | CLASS_ID_BOXED_BIGINT => {
             // The caller holds `obj_ptr` raw, and rendering can allocate.
             let _no_move = crate::gc::GcSuppressScope::new();
+            let _plain = InspectSettingsGuard::new(InspectSettings {
+                colors: false,
+                ..inspect_settings()
+            });
             let name = if class_id == CLASS_ID_BOXED_SYMBOL {
                 "Symbol"
             } else {
@@ -46,6 +51,31 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
         }
         _ => None,
     }
+}
+
+/// `base`, the text of a wrapper, in the colour of the primitive it holds.
+pub(super) fn styled_base(base: &str) -> String {
+    let flavour = match base.split([':', ']']).next() {
+        Some("[String") => "string",
+        Some("[Number") => "number",
+        Some("[Boolean") => "boolean",
+        Some("[BigInt") => "bigint",
+        _ => "symbol",
+    };
+    styled(base, flavour)
+}
+
+/// Whether `object` has a symbol key that prints: any under `showHidden`.
+pub(super) unsafe fn has_shown_symbol(object: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let show_hidden = inspect_settings().show_hidden;
+    let symbols = crate::symbol::js_object_get_own_property_symbols(object.get_nanbox_f64());
+    let symbols = symbols as *const crate::array::ArrayHeader;
+    let addr = crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as usize;
+    (0..crate::array::js_array_length(symbols)).any(|i| {
+        let symbol = crate::array::js_array_get_f64(symbols, i);
+        let symbol = crate::value::js_nanbox_get_pointer(symbol) as usize;
+        show_hidden || crate::symbol::symbol_property_is_enumerable(addr, symbol)
+    })
 }
 
 /// A wrapper past the depth limit: its base when it has no own key to hide,
@@ -62,21 +92,11 @@ pub(super) unsafe fn boxed_primitive_past_depth(
     // A string's own `length` is hidden, and the only such key counted here.
     let has_key = crate::array::js_array_length(keys) as usize > chars.unwrap_or(0)
         || (show_hidden && chars.is_some());
-    let has_symbol = || {
-        let symbols = crate::symbol::js_object_get_own_property_symbols(object.get_nanbox_f64());
-        let symbols = symbols as *const crate::array::ArrayHeader;
-        let addr = crate::value::js_nanbox_get_pointer(object.get_nanbox_f64()) as usize;
-        (0..crate::array::js_array_length(symbols)).any(|i| {
-            let symbol = crate::array::js_array_get_f64(symbols, i);
-            let symbol = crate::value::js_nanbox_get_pointer(symbol) as usize;
-            show_hidden || crate::symbol::symbol_property_is_enumerable(addr, symbol)
-        })
-    };
-    if has_key || has_symbol() {
+    if has_key || has_shown_symbol(&object) {
         let (name, _) = base.split_once(':')?;
-        return Some(format!("{name}]"));
+        return Some(special(format!("{name}]")));
     }
-    Some(base)
+    Some(styled_base(&base))
 }
 
 /// For a boxed `String` wrapper (`new String("abc")`), the integer-index own
