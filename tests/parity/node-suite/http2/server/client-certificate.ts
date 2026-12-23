@@ -68,7 +68,7 @@ const get = (port: number, options: any) =>
 
 async function check(title: string, options: any, names = all, setup?: (server: any) => void) {
   console.log(`# ${title}`);
-  const server = createServer({ key, cert, ...options });
+  const server = createServer(Object.assign(options, { key, cert }));
   setup?.(server);
   // The same socket reports its verdict to the listener.
   server.on("tlsClientError", (error: any, socket: any) =>
@@ -105,6 +105,16 @@ await check("setSecureContext", { ca: cause, requestCert: true }, ["right", "oth
 await check("addContext", { ca: cause, requestCert: true },
   ["right", "other ca", "right @ b.test", "other ca @ b.test"], (server) =>
   server.addContext("b.test", { key, cert, ca: trust }));
+
+// Reading an option runs the program, which may move the request listener.
+await check("option with a getter", {
+  requestCert: true,
+  get ca() {
+    const garbage = [];
+    for (let i = 0; i < 200_000; i++) garbage.push({ text: "x" + i });
+    return garbage.length ? cause : trust;
+  },
+}, ["right"]);
 
 // A handshake that fails is an event, not the end of the process.
 const server = createServer({ key, cert });
