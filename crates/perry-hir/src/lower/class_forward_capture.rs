@@ -44,13 +44,7 @@ pub(super) fn rewrite(module: &ast::Module) -> Option<ast::Module> {
         return None;
     }
     GLOBALS.set(&Globals::new(), || {
-        let mut module = module.clone();
-        let unresolved = Mark::new();
-        module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(
-            unresolved,
-            Mark::new(),
-            true,
-        ));
+        let mut module = resolved(module);
         let mut lists = Lists {
             changed: false,
             count: 0,
@@ -63,6 +57,17 @@ pub(super) fn rewrite(module: &ast::Module) -> Option<ast::Module> {
         module.visit_mut_with(&mut ClearContexts);
         Some(module)
     })
+}
+
+/// A clone whose identifiers carry the scope that binds them.
+fn resolved(module: &ast::Module) -> ast::Module {
+    let mut module = module.clone();
+    module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(
+        Mark::new(),
+        Mark::new(),
+        true,
+    ));
+    module
 }
 
 /// One `let` or `const` to share.

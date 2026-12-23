@@ -7,11 +7,13 @@ fn parse(source: &str) -> ast::Module {
 /// The shared names of `body`'s function, `=` after those kept as a value.
 fn shared(body: &str) -> Vec<String> {
     let module = parse(&format!("function main() {{ {body} }}"));
-    let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(main))) = &module.body[0] else {
-        panic!("a function");
-    };
-    let list = &main.function.body.as_ref().unwrap().stmts;
-    let found = targets(list);
+    let found = GLOBALS.set(&Globals::new(), || {
+        let module = resolved(&module);
+        let ast::ModuleItem::Stmt(ast::Stmt::Decl(ast::Decl::Fn(main))) = &module.body[0] else {
+            panic!("a function");
+        };
+        targets(&main.function.body.as_ref().unwrap().stmts)
+    });
     assert_eq!(rewrite(&module).is_some(), !found.is_empty(), "{body}");
     let name = |t: Target| format!("{}{}", t.id.0, if t.cached { "=" } else { "" });
     found.into_iter().map(name).collect()
@@ -115,8 +117,8 @@ fn an_assigned_binding_goes_through_accessors() {
     );
     let v = "__perry_forward_0.v0";
     for part in [
-        "get v0(){return s}".to_string(),
-        "set v0(__perry_value){s=__perry_value}".to_string(),
+        "get v0(){return s;}".to_string(),
+        "set v0(__perry_value){s=__perry_value;}".to_string(),
         format!("{v}={{s:()=>1}}.s"),
         format!("{v}++"),
         format!("{v}+=2"),
