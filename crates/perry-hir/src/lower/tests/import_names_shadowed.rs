@@ -109,9 +109,9 @@ fn a_value_binding_does_not_hide_an_imported_class_type() {
         "{:?}",
         lower(
             "import { Stack } from './stack'; \
-             function f(Stack: any, value: Stack) { return value.find('key'); }"
+             function f(Stack: any, value: Stack) { return [value.find('key'), value.push('key')]; }"
         )
         .functions
     );
-    assert!(!hir.contains("ArrayFind"), "{hir}");
+    assert!(!hir.contains("ArrayFind") && !hir.contains("ArrayPush"), "{hir}");
 }
