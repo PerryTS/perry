@@ -1,0 +1,2 @@
+- `node:crypto`: `Cipheriv` and `Decipheriv` keep one string decoder for their output. A multi-byte character that crosses a block is no longer decrypted to U+FFFD, and base64 chunks have no padding in the middle. Changing the output encoding between calls throws `ERR_INVALID_ARG_VALUE`, as in Node.
+- `StringDecoder` and `setEncoding("utf8")` streams no longer lose the bytes that follow a character cut short.
