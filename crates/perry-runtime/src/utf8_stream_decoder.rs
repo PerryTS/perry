@@ -82,9 +82,9 @@ impl Utf8StreamDecoder {
         write_utf8(self, bytes)
     }
 
-    /// Flush at end-of-stream: any held partial becomes a single U+FFFD,
-    /// exactly as `StringDecoder.prototype.end` does. Node emits this as its
-    /// own final `'data'` event, before `'end'`.
+    /// Flush at end-of-stream: any held partial becomes U+FFFD, exactly as
+    /// `StringDecoder.prototype.end` does. Node emits this as its own final
+    /// `'data'` event, before `'end'`.
     pub fn end(&mut self, bytes: Option<&[u8]>) -> String {
         end_utf8(self, bytes)
     }
@@ -162,50 +162,38 @@ fn write_utf8(state: &mut Utf8StreamDecoder, bytes: &[u8]) -> String {
 
     // Stitch the buffered partial together with the new input first.
     if state.last_need > 0 {
+        // A byte that is not a continuation ends the partial there and starts
+        // a character of its own.
         let need = state.last_need as usize;
-        if bytes.len() < need {
-            // Still incomplete — append what we can and exit empty.
-            let new_len = state.last_char_len as usize + bytes.len();
-            if new_len <= 4 {
-                state.last_char[state.last_char_len as usize..new_len].copy_from_slice(bytes);
-                state.last_char_len = new_len as u8;
-                state.last_need -= bytes.len() as u8;
-            } else {
-                // Defensive: should never happen given UTF-8 is at most 4
-                // bytes, but if upstream feeds garbage we reset rather
-                // than overrun.
-                state.last_need = 0;
-                state.last_total = 0;
-                state.last_char_len = 0;
-            }
+        let taken = bytes
+            .iter()
+            .take(need)
+            .take_while(|&&b| (b & 0xC0) == 0x80)
+            .count();
+        let (more, rest) = bytes.split_at(taken);
+        let held = state.last_char_len as usize;
+        state.last_char[held..held + taken].copy_from_slice(more);
+        state.last_char_len += taken as u8;
+        state.last_need -= taken as u8;
+        if state.last_need > 0 && rest.is_empty() {
             return out;
         }
-
-        // We have enough new bytes to complete the buffered point.
-        let total = state.last_total as usize;
-        let buffered = state.last_char_len as usize;
-        let take_new = total - buffered;
-        let mut cp = Vec::with_capacity(total);
-        cp.extend_from_slice(&state.last_char[..buffered]);
-        cp.extend_from_slice(&bytes[..take_new]);
-
-        match std::str::from_utf8(&cp) {
-            Ok(s) => out.push_str(s),
-            Err(_) => out.push('\u{FFFD}'),
-        }
-        state.last_need = 0;
-        state.last_total = 0;
-        state.last_char_len = 0;
-
-        // The "rest" continues below — chop off the consumed prefix.
-        let rest = &bytes[take_new..];
-        // Recurse on the tail so trailing partials get caught.
+        out.push_str(&take_partial(state));
         out.push_str(&write_utf8_tail(state, rest));
         return out;
     }
 
     out.push_str(&write_utf8_tail(state, bytes));
     out
+}
+
+/// Decode the held bytes as they are, complete or not, and hold nothing.
+fn take_partial(state: &mut Utf8StreamDecoder) -> String {
+    let text = String::from_utf8_lossy(state.pending_bytes()).into_owned();
+    state.last_need = 0;
+    state.last_total = 0;
+    state.last_char_len = 0;
+    text
 }
 
 /// Tail half of `write_utf8`: assumes `state.last_need == 0` on entry.
@@ -219,18 +207,15 @@ fn write_utf8_tail(state: &mut Utf8StreamDecoder, bytes: &[u8]) -> String {
     String::from_utf8_lossy(head).into_owned()
 }
 
-/// `decoder.end([buf?])` — flush any incomplete state as U+FFFD, matching
-/// Node's behavior.
+/// `decoder.end([buf?])` — flush the incomplete state, one U+FFFD per invalid
+/// sequence in it, matching Node's behavior.
 fn end_utf8(state: &mut Utf8StreamDecoder, bytes: Option<&[u8]>) -> String {
     let mut out = match bytes {
         Some(b) => write_utf8(state, b),
         None => String::new(),
     };
     if state.last_need > 0 {
-        out.push('\u{FFFD}');
-        state.last_need = 0;
-        state.last_total = 0;
-        state.last_char_len = 0;
+        out.push_str(&take_partial(state));
     }
     out
 }
@@ -264,6 +249,25 @@ mod tests {
             assert_eq!(a, "", "cut {cut} must emit nothing yet");
             assert_eq!(b, "\u{1F600}", "cut {cut}");
             assert!(!d.has_pending());
+        }
+    }
+
+    /// Expected values are Node 26.12.1's.
+    #[test]
+    fn a_partial_ends_where_its_continuation_bytes_do() {
+        let cases: [(&[&[u8]], &str); 6] = [
+            (&[&[0xE2], &[0x41, 0x42]], "\u{FFFD}AB"),
+            (&[&[0xE2, 0x82], &[0x41]], "\u{FFFD}A"),
+            (&[&[0xF0], &[0x41, 0x42, 0x43]], "\u{FFFD}ABC"),
+            (&[&[0xF0, 0x9F], &[0xC3], &[0xA9]], "\u{FFFD}\u{E9}"),
+            (&[&[0xE0], &[0x80], &[0x80]], "\u{FFFD}\u{FFFD}\u{FFFD}"),
+            (&[&[0xE0, 0x80]], "\u{FFFD}\u{FFFD}"),
+        ];
+        for (chunks, want) in cases {
+            let mut d = Utf8StreamDecoder::new();
+            let mut out: String = chunks.iter().map(|chunk| d.write(chunk)).collect();
+            out.push_str(&d.end(None));
+            assert_eq!(out, want, "{chunks:x?}");
         }
     }
 

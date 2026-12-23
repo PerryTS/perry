@@ -90,6 +90,41 @@ impl StringDecoderHandle {
             utf16_high_surrogate: None,
         }
     }
+
+    pub(crate) fn mode(&self) -> DecodingMode {
+        self.mode
+    }
+
+    /// `write(bytes)`: the characters `bytes` completes, as a new JS string.
+    pub(crate) unsafe fn write(&mut self, bytes: &[u8]) -> *mut StringHeader {
+        let s = match self.mode {
+            DecodingMode::Utf16Le => {
+                return string_from_wtf8_bytes_if_needed(&write_utf16le(self, bytes))
+            }
+            DecodingMode::Utf8 => self.utf8.write(bytes),
+            DecodingMode::Base64 | DecodingMode::Base64Url => write_base64(self, bytes),
+            DecodingMode::Hex => write_hex(self, bytes),
+            DecodingMode::Latin1 => write_latin1(self, bytes),
+            DecodingMode::Ascii => write_ascii(self, bytes),
+        };
+        js_string_from_bytes(s.as_ptr(), s.len() as u32)
+    }
+
+    /// `end(bytes)`: `write(bytes)`, then whatever is still held back.
+    pub(crate) unsafe fn end(&mut self, bytes: Option<&[u8]>) -> *mut StringHeader {
+        let s = match self.mode {
+            DecodingMode::Utf16Le => {
+                return string_from_wtf8_bytes_if_needed(&end_utf16le(self, bytes))
+            }
+            DecodingMode::Utf8 => self.utf8.end(bytes),
+            DecodingMode::Base64 | DecodingMode::Base64Url => end_base64(self, bytes),
+            // These hold nothing back.
+            DecodingMode::Hex | DecodingMode::Latin1 | DecodingMode::Ascii => {
+                return self.write(bytes.unwrap_or_default())
+            }
+        };
+        js_string_from_bytes(s.as_ptr(), s.len() as u32)
+    }
 }
 
 /// Parse Node's encoding-name normalisation (case-insensitive, hyphens
@@ -109,7 +144,7 @@ fn parse_encoding(name: &str) -> Option<DecodingMode> {
     })
 }
 
-fn canonical_encoding_name(mode: DecodingMode) -> &'static str {
+pub(crate) fn canonical_encoding_name(mode: DecodingMode) -> &'static str {
     match mode {
         DecodingMode::Utf8 => "utf8",
         DecodingMode::Utf16Le => "utf16le",
@@ -814,23 +849,7 @@ pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -
             } else {
                 bytes_from_write_arg(args[0])
             };
-            let sh = match h.mode {
-                DecodingMode::Utf16Le => {
-                    let v = write_utf16le(h, &bytes);
-                    string_from_wtf8_bytes_if_needed(&v)
-                }
-                _ => {
-                    let s = match h.mode {
-                        DecodingMode::Utf8 => h.utf8.write(&bytes),
-                        DecodingMode::Base64 | DecodingMode::Base64Url => write_base64(h, &bytes),
-                        DecodingMode::Hex => write_hex(h, &bytes),
-                        DecodingMode::Latin1 => write_latin1(h, &bytes),
-                        DecodingMode::Ascii => write_ascii(h, &bytes),
-                        DecodingMode::Utf16Le => unreachable!(),
-                    };
-                    js_string_from_bytes(s.as_ptr(), s.len() as u32)
-                }
-            };
+            let sh = h.write(&bytes);
             f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
         }
         "end" => {
@@ -846,35 +865,7 @@ pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -
                     Some(bytes_from_write_arg(args[0]))
                 }
             };
-            let bytes_ref = bytes_opt.as_deref();
-            let sh = match h.mode {
-                DecodingMode::Utf16Le => {
-                    let v = end_utf16le(h, bytes_ref);
-                    string_from_wtf8_bytes_if_needed(&v)
-                }
-                _ => {
-                    let s = match h.mode {
-                        DecodingMode::Utf8 => h.utf8.end(bytes_ref),
-                        DecodingMode::Base64 | DecodingMode::Base64Url => end_base64(h, bytes_ref),
-                        // Hex / Latin1 / Ascii have no carry-over state — `end`
-                        // is just a `write` with no trailing flush.
-                        DecodingMode::Hex => match bytes_ref {
-                            Some(b) => write_hex(h, b),
-                            None => String::new(),
-                        },
-                        DecodingMode::Latin1 => match bytes_ref {
-                            Some(b) => write_latin1(h, b),
-                            None => String::new(),
-                        },
-                        DecodingMode::Ascii => match bytes_ref {
-                            Some(b) => write_ascii(h, b),
-                            None => String::new(),
-                        },
-                        DecodingMode::Utf16Le => unreachable!(),
-                    };
-                    js_string_from_bytes(s.as_ptr(), s.len() as u32)
-                }
-            };
+            let sh = h.end(bytes_opt.as_deref());
             f64::from_bits(0x7FFF_0000_0000_0000u64 | ((sh as u64) & 0x0000_FFFF_FFFF_FFFF))
         }
         _ => f64::from_bits(JSValue::undefined().bits()),
