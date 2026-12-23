@@ -79,6 +79,11 @@
 //! element, such a tree needs no Number at all, with a local's pair or
 //! without one: the `i64` sum, truncated, and 0 where any operand missed
 //! ([`toint32_operand_bits`]).
+//!
+//! **R-ADD-NUMBER.** Beside an operand that is no node (`sum += t[i]`, `sum`
+//! any Number), a read of a pair is a Number or `undefined`, so `+` cannot
+//! concatenate and is one `fadd` of the two ToNumber values, with no tag test
+//! and no dynamic arm ([`number_operand`], `facts_number::Operand::Pair`).
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -1371,22 +1376,91 @@ pub(crate) fn try_lower_expr(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<Str
     }
 }
 
-fn value(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
+/// The shape of the operator node `e` when [`value`] lowers it.
+fn value_shape(ctx: &FnCtx<'_>, e: &Expr) -> Option<Shape> {
     // Only a tree over a local with a pair, or over a read whose key is a
     // pair: that read's own lowering makes the key a Number, tests that it
     // is an integer and converts it back. Any other tree of reads alone
     // keeps its own lowering.
     if !contains_local(ctx, e) && !contains_pair_key(ctx, e) {
-        return Ok(None);
+        return None;
     }
-    let Some(s) = shape(ctx, e, true) else {
-        return Ok(None);
-    };
     // A foreign node's own lowering is the caller's next step; [`lower`]
     // would ask for it through `lower_expr`, which asks here again.
-    if s.miss == Miss::Mixed || is_foreign(ctx, e) {
-        return Ok(None);
+    shape(ctx, e, true).filter(|s| s.miss != Miss::Mixed && !is_foreign(ctx, e))
+}
+
+/// R-ADD-NUMBER: `PERRY_ADD_NUMBER=0` keeps the tag test and the dynamic arm
+/// of a `+` over a pair (A/B arm).
+fn add_number() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_ADD_NUMBER").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// R-ADD-NUMBER: `e` is a read of a local with a pair, or an element read
+/// that is a node: a Number or `undefined`, whatever the bit says (a pair is
+/// an integer, `undefined` or NaN). Never a string, a BigInt or an object,
+/// so `+` over it is a Number addition (13.15.3) as soon as the other
+/// operand is such a value or a Number.
+pub(crate) fn number_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    if ctx.iom.depth == 0 || !enabled() || !add_number() {
+        return false;
     }
+    match e {
+        Expr::LocalGet(id) => ctx.iom.locals.contains_key(id),
+        _ => read_parts(e).is_some() && (shape(ctx, e, true).is_some() || sabotaged("addpair")),
+    }
+}
+
+/// Negative control `addnum`.
+pub(crate) fn number_claim_sabotaged(e: &Expr) -> bool {
+    matches!(e, Expr::LocalGet(_)) && sabotaged("addnum")
+}
+
+/// `e` is an operator node [`try_lower_expr`] lowers as integers, its value a
+/// Number: `+ - *` give NaN on a miss, a bitwise operator never misses.
+pub(crate) fn number_node(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    ctx.iom.depth != 0
+        && enabled()
+        && add_number()
+        && !(ctx.iom.locals.is_empty() && ctx.wpfacts.ta_key_miss.is_empty())
+        && matches!(e, Expr::Binary { op, .. } if is_sum(*op) || is_bitwise(*op))
+        && value_shape(ctx, e).is_some()
+}
+
+/// ToNumber of the operand `e` ([`number_operand`]): the integer, or NaN
+/// where it missed. `undefined` never enters the addition: its word is a
+/// quiet NaN whose payload an IEEE operation would hand on. Check mode tests
+/// the JavaScript value the pair stands for. Negative controls: `iomnum` (the
+/// bit is dropped), `addpair` (any element read is claimed), `addnum` (any
+/// local beside a pair is claimed a Number, `facts_number::operand`).
+pub(crate) fn lower_number_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
+    if crate::verify_facts::enabled() || sabotaged("addpair") {
+        use super::facts_canonical::{witness, Num};
+        let raw = super::lower_expr(ctx, e)?;
+        witness(ctx, &raw, Num::NumberOrUndefined, "add operand")?;
+        if !matches!(e, Expr::LocalGet(_)) {
+            // An element read is lowered once: its value gives the pair.
+            let (v, miss) = derive(ctx, &raw);
+            let miss = if sabotaged("iomnum") { "false" } else { &miss };
+            return Ok(to_value(ctx.block(), &v, miss, Miss::Nan));
+        }
+    }
+    note(ctx, "number operand");
+    let (v, miss) = lower(ctx, e)?;
+    let miss = if sabotaged("iomnum") { "false" } else { &miss };
+    Ok(to_value(ctx.block(), &v, miss, Miss::Nan))
+}
+
+fn value(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<Option<String>> {
+    let Some(s) = value_shape(ctx, e) else {
+        return Ok(None);
+    };
     note(ctx, "val");
     let (v, miss) = lower(ctx, e)?;
     Ok(Some(to_value(ctx.block(), &v, &miss, s.miss)))
