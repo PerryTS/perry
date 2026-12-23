@@ -18,3 +18,8 @@ console.log(kind(now));
 const start = bigint();
 console.log(hrtime.bigint() - start >= 0n);
 console.log(Object.keys(process.hrtime));
+// It is a member of process.hrtime only, not a member of process with a dotted name.
+const dotted = "hrtime.bigint";
+const untypedProcess: any = process;
+console.log(typeof untypedProcess["hrtime.bigint"], typeof untypedProcess[dotted], dotted in process);
+console.log(untypedProcess["hrtime.bigint"] ? "present" : "absent", Object.keys(process).includes(dotted));
