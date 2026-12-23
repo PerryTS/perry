@@ -470,17 +470,18 @@ pub(crate) fn complete_turnloop_settings(session_handle: i64) {
         }
         None => return,
     };
-    if callback != 0 {
-        push_h2_event(Http2PendingEvent::SessionSettingsCallback {
+    push_h2_event(if callback != 0 {
+        Http2PendingEvent::SessionSettingsCallback {
             session_handle,
             callback,
-            settings: settings.clone(),
+            settings,
             duration,
-        });
-    }
-    push_h2_event(Http2PendingEvent::SessionSettingsEvent {
-        session_handle,
-        event: "localSettings",
-        settings,
+        }
+    } else {
+        Http2PendingEvent::SessionSettingsEvent {
+            session_handle,
+            event: "localSettings",
+            settings,
+        }
     });
 }

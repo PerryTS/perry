@@ -384,11 +384,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
         server_handle,
         request: crate::server::request::handle_to_pointer_f64(request_handle),
         response: crate::server::request::handle_to_pointer_f64(response_handle),
-        // A `'stream'` listener answers the request itself, exactly as it
-        // does on the hyper path; synthesizing a default response here as
-        // well would put two responses on one stream.
         route: None,
-        skip_default_response: has_stream_listener,
         h2_stream_handle: stream_handle,
         h2_stream_headers: headers_vec,
         is_check_continue: false,

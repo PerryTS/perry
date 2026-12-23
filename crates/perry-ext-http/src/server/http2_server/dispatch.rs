@@ -295,7 +295,19 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                 self_ref
             }
             "respond" if !args.is_empty() => {
-                let headers = parse_headers_object(args[0]);
+                unsafe extern "C" {
+                    fn js_is_truthy(value: f64) -> i32;
+                }
+                // Reading the option allocates, which can move the headers.
+                let scope = perry_ffi::TransientRootScope::enter();
+                let headers = scope.root_nanbox(args[0]);
+                let end_stream = args.get(1).is_some_and(|options| {
+                    let options = perry_ffi::JsValue::from_bits(options.to_bits());
+                    let flag = perry_ffi::object_field_by_name(options, "endStream");
+                    js_is_truthy(f64::from_bits(flag.bits())) != 0
+                });
+                let headers = parse_headers_object(headers.get());
+                let mut bodyless = false;
                 if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
                     stream.headers_sent = true;
                     stream.sent_headers = headers
@@ -311,6 +323,13 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                         .filter(|(name, _)| !name.starts_with(':'))
                         .map(|(key, value)| (key.clone(), value.clone()))
                         .collect();
+                    bodyless = matches!(stream.response_status, 204 | 205 | 304)
+                        || stream.request_headers.get(":method").map(String::as_str)
+                            == Some("HEAD");
+                }
+                // Node ends the stream itself when the response has no body.
+                if end_stream || bodyless {
+                    end_server_h2_stream(handle, Vec::new());
                 }
                 self_ref
             }
@@ -352,8 +371,14 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                 }
                 self_ref
             }
-            "setTimeout" | "priority" | "additionalHeaders" | "pushStream" | "respondWithFD"
-            | "respondWithFile" | "sendTrailers" => self_ref,
+            // Not implemented: answers without the file, so the client is not left waiting.
+            "respondWithFD" | "respondWithFile" => {
+                end_server_h2_stream(handle, Vec::new());
+                self_ref
+            }
+            "setTimeout" | "priority" | "additionalHeaders" | "pushStream" | "sendTrailers" => {
+                self_ref
+            }
             _ => undef,
         }
     }
@@ -367,6 +392,9 @@ fn end_server_h2_stream(handle: i64, body: Vec<u8>) {
     let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
         return;
     };
+    if stream.turnloop_responded {
+        return;
+    }
     stream.closed = true;
     stream.destroyed = true;
     stream.headers_sent = true;

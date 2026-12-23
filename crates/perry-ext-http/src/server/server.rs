@@ -284,7 +284,6 @@ pub struct HttpPendingRequest {
     /// socket in `response` and the route here: its dispatch constructs the
     /// response.
     pub(crate) route: Option<crate::server::response::ResponseRoute>,
-    pub skip_default_response: bool,
     pub h2_stream_handle: i64,
     pub h2_stream_headers: Vec<(String, String)>,
     /// #5080 — routing only: when set, the `'checkContinue'` listeners fire

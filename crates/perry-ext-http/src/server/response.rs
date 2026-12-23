@@ -1784,7 +1784,11 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
                 "ERR_STREAM_DESTROYED",
                 perry_ffi::ErrorKind::Error,
             );
-            crate::server::http2_server::call1(callback_root.get(), f64::from_bits(err.bits()));
+            crate::server::http2_server::emit(
+                f64::from_bits(TAG_UNDEFINED),
+                &[callback_root.get()],
+                || [f64::from_bits(err.bits())],
+            );
         }
         return 0;
     }

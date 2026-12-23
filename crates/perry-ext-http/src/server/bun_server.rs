@@ -788,7 +788,6 @@ pub(crate) fn process_pending_promises() -> i32 {
             request: request.get(),
             response: response.get(),
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,

@@ -1121,45 +1121,18 @@ pub(crate) fn emit_data_to_listeners(listeners: &[i64], body: &[u8], encoding: O
     if listeners.is_empty() || body.is_empty() {
         return;
     }
-    // #8082: the listener snapshot AND the chunk cross every callback, and a
-    // callback can trigger a moving collection — park both in transient
-    // roots and re-read per use.
-    let scope = perry_ffi::TransientRootScope::enter();
-    let rooted = scope.root_addrs(listeners);
-    let chunk = match encoding {
-        Some(_) => {
-            let s = String::from_utf8_lossy(body).into_owned();
-            let header = alloc_string(&s);
-            scope.root_nanbox(f64::from_bits(
-                STRING_TAG | (header.as_raw() as u64 & PTR_MASK),
-            ))
-        }
-        None => {
-            let buf = alloc_buffer(body);
-            if buf.is_null() {
-                return;
+    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+    crate::server::http2_server::emit(undefined, listeners, || {
+        [match encoding {
+            Some(_) => {
+                let header = alloc_string(&String::from_utf8_lossy(body));
+                f64::from_bits(STRING_TAG | (header.as_raw() as u64 & PTR_MASK))
             }
-            scope.root_nanbox(f64::from_bits(
-                perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits(),
-            ))
-        }
-    };
-    for cb in &rooted {
-        let addr = cb.get();
-        if addr == 0 {
-            continue;
-        }
-        unsafe {
-            let raw = addr as *const RawClosureHeader;
-            let closure = JsClosure::from_raw(raw);
-            if !closure.is_null() {
-                let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, chunk.get());
-            }
-        }
-    }
+            None => crate::server::http2_server::buffer_value_from_bytes(body),
+        }]
+    });
 }
 
-/// Fire a no-arg event (`'end'`, `'close'`).
 /// Emit 'readable' on a later turn (a next-tick job, as Node's emitReadable; a JS timer would birth the Timeout layout the program's realm may not reach), then 'end' once the
 /// listeners have read the body (or at once for an empty body).
 fn schedule_readable_turn(handle: i64) {
@@ -1214,23 +1187,10 @@ pub(crate) fn emit_end_to_listeners(listeners: &[i64]) {
     emit_no_arg_to_listeners(listeners);
 }
 
+/// Fire a no-arg event (`'end'`, `'close'`).
 pub(crate) fn emit_no_arg_to_listeners(listeners: &[i64]) {
-    // #8082: the snapshot crosses every callback — root it, re-read per use.
-    let scope = perry_ffi::TransientRootScope::enter();
-    let rooted = scope.root_addrs(listeners);
-    for cb in &rooted {
-        let addr = cb.get();
-        if addr == 0 {
-            continue;
-        }
-        unsafe {
-            let raw = addr as *const RawClosureHeader;
-            let closure = JsClosure::from_raw(raw);
-            if !closure.is_null() {
-                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-            }
-        }
-    }
+    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+    crate::server::http2_server::emit(undefined, listeners, || []);
 }
 
 /// Mark the request as closed, abort `req.signal`, and fire `'close'` once.

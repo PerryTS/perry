@@ -101,9 +101,6 @@ pub(crate) fn queue_session_ping(handle: i64, args: &[f64]) -> f64 {
         }
         return bool_value(true);
     }
-    if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-        session.pending_callbacks.push(callback);
-    }
     push_h2_event(Http2PendingEvent::SessionPingCallback {
         session_handle: handle,
         callback,
@@ -153,9 +150,6 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
     if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
         session.local_settings = settings.clone();
         session.pending_settings_ack = true;
-        if callback != 0 {
-            session.pending_callbacks.push(callback);
-        }
     }
 
     let caller_type = get_handle::<Http2SessionHandle>(handle)
@@ -193,18 +187,19 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
             });
         }
     }
-    if callback != 0 {
-        push_h2_event(Http2PendingEvent::SessionSettingsCallback {
+    push_h2_event(if callback != 0 {
+        Http2PendingEvent::SessionSettingsCallback {
             session_handle: handle,
             callback,
-            settings: settings.clone(),
+            settings,
             duration: 0.0,
-        });
-    }
-    push_h2_event(Http2PendingEvent::SessionSettingsEvent {
-        session_handle: handle,
-        event: "localSettings",
-        settings,
+        }
+    } else {
+        Http2PendingEvent::SessionSettingsEvent {
+            session_handle: handle,
+            event: "localSettings",
+            settings,
+        }
     });
     f64::from_bits(TAG_UNDEFINED)
 }
