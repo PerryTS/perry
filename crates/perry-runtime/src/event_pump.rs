@@ -908,10 +908,11 @@ pub extern "C" fn js_wait_for_event() {
         return;
     }
 
+    let now = Instant::now();
     let mut budget = legacy_park_budget(
         crate::timer::next_timer_deadline(),
         native_wake_sources_ms(),
-        Instant::now(),
+        now,
     );
     #[cfg(test)]
     if TEST_FORCE_ZERO_BUDGET.load(Ordering::Acquire) {
@@ -931,12 +932,15 @@ pub extern "C" fn js_wait_for_event() {
     // rather than parking on it. Otherwise park for whatever it left. Below
     // 1 ms there is no room for a slice.
     if budget >= Duration::from_millis(1) {
+        let until = now + budget;
         let whole_ms = budget.as_millis() as u64;
         budget -= Duration::from_millis(whole_ms);
         match crate::gc::idle_reclaim_park_hook(whole_ms) {
             crate::gc::ParkVerdict::Resume => return,
             crate::gc::ParkVerdict::Park(left_ms) => budget += Duration::from_millis(left_ms),
         }
+        // The time the hook took comes off the part below 1 ms too.
+        budget = budget.min(until.saturating_duration_since(Instant::now()));
     }
     // Large freed blocks nothing has reused for a while go back to the host
     // now, not on every free (`wasm_discard.rs`).
