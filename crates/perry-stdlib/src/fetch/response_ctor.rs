@@ -123,7 +123,7 @@ pub unsafe extern "C" fn js_response_new(
     };
     if let Some(content_type) = body_content_type {
         if headers.get("content-type").is_none() {
-            headers.set("content-type", content_type);
+            headers.set("content-type", &content_type);
         }
     }
     // A Response owns a private copy of the list: an init Headers object is

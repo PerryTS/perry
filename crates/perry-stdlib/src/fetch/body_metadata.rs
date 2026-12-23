@@ -198,6 +198,14 @@ unsafe fn form_data_entry_from_js(value: f64, filename: f64) -> FormDataValue {
     FormDataValue::File(alloc_blob(blob))
 }
 
+/// Every line break of a name or text value is sent as CRLF.
+fn multipart_linefeeds(value: &str) -> String {
+    value
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n")
+}
+
 fn multipart_quoted(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -212,25 +220,20 @@ fn multipart_quoted(value: &str) -> String {
 }
 
 pub(super) fn serialize_form_data(handle: usize) -> Option<(Vec<u8>, String)> {
-    static NEXT_BOUNDARY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
     let entries = FORM_DATA_REGISTRY.lock().unwrap().get(&handle)?.clone();
-    let serial = NEXT_BOUNDARY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let boundary = format!("----PerryFormDataBoundary{handle:012x}{serial:016x}");
+    // Random, because a value that names the boundary could forge a part.
+    let boundary = format!("----PerryFormDataBoundary{:032x}", rand::random::<u128>());
     let mut body = Vec::new();
 
     for (name, value) in entries.entries {
+        let name = multipart_quoted(&multipart_linefeeds(&name));
         body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
         match value {
             FormDataValue::Text(value) => {
                 body.extend_from_slice(
-                    format!(
-                        "Content-Disposition: form-data; name=\"{}\"\r\n\r\n",
-                        multipart_quoted(&name)
-                    )
-                    .as_bytes(),
+                    format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
                 );
-                body.extend_from_slice(value.as_bytes());
+                body.extend_from_slice(multipart_linefeeds(&value).as_bytes());
             }
             FormDataValue::File(blob_id) => {
                 let blob = BLOB_REGISTRY.lock().unwrap().get(&blob_id)?.clone();
@@ -242,8 +245,7 @@ pub(super) fn serialize_form_data(handle: usize) -> Option<(Vec<u8>, String)> {
                 };
                 body.extend_from_slice(
                     format!(
-                        "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n",
-                        multipart_quoted(&name),
+                        "Content-Disposition: form-data; name=\"{name}\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n",
                         multipart_quoted(filename),
                     )
                     .as_bytes(),
