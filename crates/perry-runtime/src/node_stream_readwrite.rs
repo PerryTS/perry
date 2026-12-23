@@ -858,10 +858,12 @@ extern "C" fn http_read_zero_end(
         scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
     let s = || stream.get_nanbox_f64();
     set_hidden_value(s(), hidden_end_scheduled_key(), f64::from_bits(TAG_FALSE));
-    // A finish listener can unshift data or destroy the request before the tick.
+    // A finish listener can unshift data or destroy the request before the
+    // tick. As in node, only an error or an emitted 'close' suppresses 'end'.
     if get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0) == 0.0
         && pending_readable_chunk_count(s()) == 0
-        && !stream_destroyed(s())
+        && readable_hidden_error(s()).is_none()
+        && !has_truthy_hidden(s(), Slot::CloseEmitted)
     {
         emit_readable_end(s(), true);
     }
