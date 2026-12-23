@@ -5,7 +5,8 @@ use super::*;
 impl<'a> Gen<'a> {
     pub(super) fn compute_birth_keys(&mut self, tm: TmplId, module: &Module) {
         // Another unit's class: its keys are its contract's.
-        if !self.m.tmpls[tm as usize].birth_keys.is_empty() || self.stand_in_cc.contains_key(&tm) {
+        let t = &self.m.tmpls[tm as usize];
+        if !t.birth_keys.is_empty() || t.birth_cut || self.stand_in_cc.contains_key(&tm) {
             return;
         }
         let mut keys = Vec::new();
@@ -13,6 +14,10 @@ impl<'a> Gen<'a> {
         let mut reserved = Vec::new();
         let mut inert_definite = Vec::new();
         let mut inert_reads = Vec::new();
+        // R-FIELD-KEY-CUT (`Template::birth_cut`): the parent's fields and
+        // stores come before this class's (13.3.7.1: fields are defined when
+        // `super()` returns), so its cut is before every key added here.
+        let mut cut = false;
         if let Some(p) = self.m.tmpls[tm as usize].parent {
             if let TmplKind::Class { module: pm, .. } = self.m.tmpls[p as usize].kind {
                 let pmod = self.modules[pm as usize].1;
@@ -23,6 +28,7 @@ impl<'a> Gen<'a> {
             reserved = self.m.tmpls[p as usize].reserved.clone();
             inert_definite = self.m.tmpls[p as usize].inert_definite.clone();
             inert_reads = self.m.tmpls[p as usize].inert_reads.clone();
+            cut = self.m.tmpls[p as usize].birth_cut;
         }
         if let Some((_, np)) = self.m.tmpls[tm as usize].native_parent.clone() {
             // Keys the native parent constructor defines (summary, E21).
@@ -96,8 +102,8 @@ impl<'a> Gen<'a> {
         // (`CtorPhase::disordered`).
         let parent_disordered = self.parent_chain_disordered(tm);
         // The keys in the order construction defines them
-        // (`perry_hir::private_names::construction_entries`): a private
-        // field's entry is claimed at its declaration, so it holds the next
+        // (`perry_hir::private_names::construction_entries`, up to a cut): a
+        // private field's entry is claimed at its declaration, so it holds the next
         // slot like a public field's (#8969). A key the constructor stores
         // that is no field of the class (a method or accessor name, an
         // inherited field, a computed string key) goes where the constructor
@@ -109,7 +115,20 @@ impl<'a> Gen<'a> {
             .filter(|f| !f.is_private)
             .map(|f| f.name.as_str())
             .collect();
-        for f in perry_hir::private_names::construction_entries([c.fields.as_slice()]) {
+        // The walk ends at a field whose computed key is not one known string
+        // (`Template::birth_cut`). A constant string key is not such a field:
+        // the driver named it before the facts
+        // (`perry_codegen::name_computed_class_fields`).
+        for f in &c.fields {
+            if f.key_expr.is_some() {
+                if self.m.field_key_cut_sabotage {
+                    continue;
+                }
+                cut = true;
+            }
+            if cut {
+                break;
+            }
             if let (Some(ph), perry_hir::ClassFieldOrigin::ConstructorStore, false) =
                 (phase.as_ref(), f.origin, f.is_private)
             {
@@ -172,21 +191,30 @@ impl<'a> Gen<'a> {
                     .collect();
                 self.m.rule_s.insert(tm, v);
             }
-            for k in &ph.assigned_order {
-                let a = self.m.atom(k);
-                push_unique(&mut keys, a);
+            // Past a cut the constructor adds no birth key. Its stores of the
+            // keys before the cut (a reservation, an inherited one) fill the
+            // place the key already has.
+            if !cut {
+                for k in &ph.assigned_order {
+                    let a = self.m.atom(k);
+                    push_unique(&mut keys, a);
+                }
             }
             if !parent_leaks && !parent_disordered {
                 for k in &ph.definite {
                     let a = self.m.atom(k);
-                    push_unique(&mut definite, a);
+                    if !cut || keys.contains(&a) {
+                        push_unique(&mut definite, a);
+                    }
                 }
                 // Rule I: a native parent's prototypes hold builtin
                 // accessors no program definition names: no inert read.
                 if !self.native_on_chain(tm) {
                     for k in &ph.inert_definite {
                         let a = self.m.atom(k);
-                        push_unique(&mut inert_definite, a);
+                        if !cut || keys.contains(&a) {
+                            push_unique(&mut inert_definite, a);
+                        }
                     }
                     for k in &ph.inert_reads {
                         let a = self.m.atom(k);
@@ -224,6 +252,7 @@ impl<'a> Gen<'a> {
         self.m.tmpls[tm as usize].inert_definite = inert_definite;
         self.m.tmpls[tm as usize].inert_reads = inert_reads;
         self.m.tmpls[tm as usize].birth_keys = keys;
+        self.m.tmpls[tm as usize].birth_cut = cut;
         self.m.tmpls[tm as usize].definite = definite;
         self.m.tmpls[tm as usize].reserved = reserved;
     }
@@ -810,6 +839,7 @@ impl<'a> Gen<'a> {
         }
         for &(tm, _) in &redo {
             self.m.tmpls[tm as usize].birth_keys.clear();
+            self.m.tmpls[tm as usize].birth_cut = false;
             self.m.tmpls[tm as usize].definite.clear();
             self.m.tmpls[tm as usize].reserved.clear();
         }

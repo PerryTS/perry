@@ -700,6 +700,7 @@ fn generate<'a>(
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
     g.m.defcls_sabotage = cfg.sabotage.as_deref() == Some("defcls");
     g.m.late_accessor_sabotage = cfg.sabotage.as_deref() == Some("lateaccessor");
+    g.m.field_key_cut_sabotage = cfg.sabotage.as_deref() == Some("fieldkeycut");
     g.m.late_symbol_sabotage = cfg.sabotage.as_deref() == Some("latesymbol");
     g.m.late_define_sabotage = cfg.sabotage.as_deref() == Some("latedefine");
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");

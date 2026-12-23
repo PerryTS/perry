@@ -62,8 +62,10 @@ fn local_chain<'c>(
 /// `class P { parent; #ps } class C extends P { child }`. The one rule codegen
 /// (`type_analysis::class_field_global_index`, the completed private shape)
 /// and the program facts' birth keys (perry-wpfacts `compute_birth_keys`)
-/// take field slots from. A computed-key field is not among them (its key is
-/// not known here).
+/// take field slots from. A computed-key field is not among them: its key is
+/// not known here, and construction adds it at its place all the same. So an
+/// entry after one has no known slot: the facts end the birth keys there
+/// (R-FIELD-KEY-CUT, perry-wpfacts `Template::birth_cut`).
 pub fn construction_entries<'f>(
     chain_fields: impl IntoIterator<Item = &'f [ClassField]>,
 ) -> impl Iterator<Item = &'f ClassField> {

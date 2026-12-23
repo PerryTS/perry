@@ -127,6 +127,8 @@ pub(crate) struct ClassContract {
     /// in another unit takes them as its layout prefix, as a subclass in
     /// the same unit does.
     pub birth_keys: Vec<String>,
+    /// `Template::birth_cut` of the class: a subclass adds no birth key.
+    pub birth_cut: bool,
     pub definite: Vec<String>,
     /// The birth keys reserved for a constructor store that are not
     /// definite (`Template::reserved`): known slots, present once stored.
@@ -942,6 +944,7 @@ impl ClassContract {
         // The layout prefix a subclass in another unit takes: the common
         // birth keys, definite in both; a leak in either leaks.
         common_prefix(&mut self.birth_keys, &o.birth_keys);
+        self.birth_cut |= o.birth_cut;
         // A known slot whose presence one of them does not know.
         let known = |c: &Self, k: &String| c.definite.contains(k) || c.reserved.contains(k);
         let reserved: Vec<String> = self

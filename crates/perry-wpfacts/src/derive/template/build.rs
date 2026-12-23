@@ -66,7 +66,7 @@ pub(in crate::derive) fn template_facts(
             literal_shape: true,
             ..
         } => false,
-        _ => !tpl.birth_keys.is_empty(),
+        _ => !tpl.birth_keys.is_empty() || tpl.birth_cut,
     };
     // DEC 250 (Q2): where the chain's collapsed prototype token is
     // `Object.prototype` only, an accessor under any key there stands under
@@ -75,10 +75,11 @@ pub(in crate::derive) fn template_facts(
     let chain_miss = if plain_chain(m, tm) {
         tpl.chain_miss_open
             || set_born
-                && tpl
-                    .birth_keys
-                    .iter()
-                    .any(|&k| !crate::builtins::object_final_read(&m.atoms[k as usize]))
+                && (tpl.birth_cut
+                    || tpl
+                        .birth_keys
+                        .iter()
+                        .any(|&k| !crate::builtins::object_final_read(&m.atoms[k as usize])))
     } else {
         tpl.chain_miss || set_born
     };
@@ -178,6 +179,10 @@ pub(in crate::derive) fn template_facts(
     // key (object model §3.2). Codegen's literal family takes the same list
     // (`TemplateFacts::late_keys`), so the slots agree.
     let late: Vec<Atom> = if prefix_stable { late_cand } else { Vec::new() };
+    // A late key's slot counts from the end of the birth keys: known only
+    // where they are all of them. Only a class body has a cut, only a literal
+    // late keys.
+    debug_assert!(!tpl.birth_cut || late.is_empty(), "{}", tpl.display);
     let deleted: Vec<Atom> = if prefix_stable { deleted } else { Vec::new() };
     keys.extend(late.iter().copied());
     // Fields written later (non-birth) are reported too.
@@ -190,7 +195,8 @@ pub(in crate::derive) fn template_facts(
             }
         }
     }
-    let mut fixed_layout = prefix_stable && adds == 0 && late.is_empty() && deleted.is_empty();
+    let mut fixed_layout =
+        prefix_stable && adds == 0 && late.is_empty() && deleted.is_empty() && !tpl.birth_cut;
     // Who can make each key present: a writer that runs after construction
     // (or one of a computed key, which can be any key), and any writer at
     // all.
@@ -453,6 +459,7 @@ pub(in crate::derive) fn template_facts(
             .iter()
             .map(|a| m.atoms[*a as usize].clone())
             .collect(),
+        birth_cut: tpl.birth_cut,
         birth_keys: tpl
             .birth_keys
             .iter()

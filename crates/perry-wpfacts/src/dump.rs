@@ -37,6 +37,9 @@ pub(crate) fn template_lines(t: &TemplateFacts) -> Vec<String> {
         t.chain.clone().unwrap_or_default(),
         t.statics.join(","),
     )];
+    if t.birth_cut {
+        v[0].push_str(" birth_cut=1");
+    }
     for f in &t.fields {
         v.push(format!(
             "  F {} slot={} definite={} data={} readonly={} writers={}/{} kind={} fixed_kind={} ta_stable={}",

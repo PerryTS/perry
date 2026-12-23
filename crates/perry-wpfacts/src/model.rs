@@ -655,6 +655,15 @@ pub struct Template {
     /// stand-in has no members and no prototype, so a lookup through it ends
     /// there and never reaches `Object.prototype`.
     pub null_proto: bool,
+    /// R-FIELD-KEY-CUT: construction adds a key this model cannot name after
+    /// `birth_keys` (a field definition whose computed key is not one known
+    /// string, of this class or of one up its chain). Fields are defined in
+    /// class body order (ECMA-262 7.3.34 InitializeInstanceElements), and
+    /// the unnamed key is new (every later key is one place further) or an
+    /// earlier one (none moves), which may differ between two evaluations of
+    /// the class. So no key at or after it is a birth key: none has a known
+    /// slot.
+    pub birth_cut: bool,
     /// DECISIONS 242: a lookup on an object of this template may pass its
     /// own keys and reach the prototype chain: a [[Get]] or call of a key
     /// that is not a definite own data key (a computed key included), or a
@@ -2689,6 +2698,10 @@ pub struct Model {
     /// `PERRY_FACTS_SABOTAGE=lateaccessor`: R-LATE-SLOTS keeps the late keys
     /// of a literal an accessor is defined on (negative control).
     pub late_accessor_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=fieldkeycut`: a field whose computed key is not
+    /// known is left out of the birth order, as before R-FIELD-KEY-CUT
+    /// (negative control, verify-facts must stop).
+    pub field_key_cut_sabotage: bool,
     /// `PERRY_FACTS_SABOTAGE=latesymbol`: R-LATE-SLOTS takes a Symbol key as
     /// a late key (negative control).
     pub late_symbol_sabotage: bool,

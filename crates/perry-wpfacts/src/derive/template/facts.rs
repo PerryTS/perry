@@ -167,6 +167,9 @@ pub struct TemplateFacts {
     /// family: `FactsLate::deleted`); each listed key is present-unknown.
     pub deleted: Vec<String>,
     pub birth_keys: Vec<String>,
+    /// Construction adds a key not known here after them
+    /// (`Template::birth_cut`).
+    pub birth_cut: bool,
     pub fields: Vec<FieldFacts>,
     /// A class's own statics that hold their definition for the program's
     /// life (FVA 3.4, `constant_statics`), sorted.
@@ -285,6 +288,7 @@ impl TemplateFacts {
         self.fixed_layout &= o.fixed_layout;
         self.adds_keys = self.adds_keys.max(o.adds_keys);
         common_prefix(&mut self.birth_keys, &o.birth_keys);
+        self.birth_cut |= o.birth_cut;
         // One layout per literal class: the late keys both describe, in
         // first-seen order (a key only one has is not definite or reserved
         // in the join below, so no read relies on it).

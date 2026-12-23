@@ -36,6 +36,7 @@ fn arr(m: &mut Model) -> (u32, Tok) {
         parent_value: None,
         parent_links: Vec::new(),
         null_proto: false,
+        birth_cut: false,
         chain_miss: false,
         chain_miss_open: false,
         species: None,

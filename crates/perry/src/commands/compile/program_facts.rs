@@ -2390,6 +2390,10 @@ mod worker_roots_tests;
 mod native_addon_tests;
 
 #[cfg(test)]
+#[path = "program_facts/field_key_tests.rs"]
+mod field_key_tests;
+
+#[cfg(test)]
 #[path = "program_facts/element_tests.rs"]
 mod element_tests;
 
