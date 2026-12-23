@@ -678,32 +678,21 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 });
             }
 
-            let crypto_constructor_export =
-                ctx.lookup_native_module(&class_name)
-                    .and_then(|(module_name, export_name)| {
-                        if matches!(module_name, "crypto" | "node:crypto")
-                            && matches!(export_name, Some("DiffieHellman" | "DiffieHellmanGroup"))
-                        {
-                            export_name.map(str::to_string)
-                        } else {
-                            None
-                        }
-                    });
-            if let Some(method_name) = crypto_constructor_export {
-                let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
-                return Ok(Expr::Call {
-                    byte_end: 0,
-                    callee: Box::new(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: new_byte_offset,
-                        object: Box::new(Expr::NativeModuleRef("crypto".to_string())),
-                        property: method_name,
-                    }),
-                    args,
-                    type_args: Vec::new(),
-                    byte_offset: new_byte_offset,
-                    callee_text: None,
-                });
+            // The member form constructs through the export's own [[Construct]].
+            // The typed X509Certificate path takes one positional argument.
+            let crypto_export = match ctx.lookup_native_module(&class_name) {
+                Some(("crypto" | "node:crypto", Some(export @ "X509Certificate"))) => new_expr
+                    .args
+                    .as_deref()
+                    .is_some_and(|args| args.iter().any(|arg| arg.spread.is_some()))
+                    .then_some(export),
+                _ => ctx.crypto_handle_constructor(&class_name),
+            };
+            if let Some(export) = crypto_export
+                .filter(|_| !shadowed_by_user_binding)
+                .map(str::to_string)
+            {
+                return lower_module_export_new(ctx, new_expr, "crypto", &export);
             }
 
             if let Some(expr) = lower_imported_worker_threads_new(ctx, &class_name, new_expr)? {

@@ -836,6 +836,7 @@ pub(super) unsafe fn create_cipher_handle(
     alg_ptr: i64,
     key_ptr: i64,
     iv_ptr: i64,
+    auth_tag_len: Option<usize>,
     options_bits: f64,
     encrypt: bool,
 ) -> f64 {
@@ -885,8 +886,7 @@ pub(super) unsafe fn create_cipher_handle(
     // for 4 / 8 still produces a tag with the expected length. Filter to
     // 1..=16 (Node-superset; out-of-range falls through to the default).
     let auth_tag_len = if kind.is_aead() {
-        object_field_bits(options_bits.to_bits(), b"authTagLength")
-            .and_then(|bits| nanboxed_to_usize(f64::from_bits(bits)))
+        auth_tag_len
             .filter(|len| (1..=16).contains(len))
             .unwrap_or(16)
     } else {
@@ -1065,7 +1065,7 @@ extern "C" fn cipher_set_aad_thunk(
 /// Node's argument checks for `createCipheriv`/`createDecipheriv`, run on the
 /// boxed values: `bytes_from_ptr` reads any other value as a `StringHeader`.
 /// A `null` IV unboxes to an empty one, which only ECB accepts.
-unsafe fn cipheriv_arg_ptrs(alg: f64, key: f64, iv: f64) -> (i64, i64, i64) {
+unsafe fn cipheriv_new(alg: f64, key: f64, iv: f64, options: f64, encrypt: bool) -> f64 {
     perry_runtime::validators::validate_string(alg, "cipher");
     perry_runtime::validators::js_runtime_validate_crypto_key_arg(key, b"key".as_ptr(), 3);
     let iv_value = JSValue::from_bits(iv.to_bits());
@@ -1081,11 +1081,26 @@ unsafe fn cipheriv_arg_ptrs(alg: f64, key: f64, iv: f64) -> (i64, i64, i64) {
             iv,
         );
     }
+    // Reading the option can run a getter, which can collect.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let [alg, key, iv, options] = [alg, key, iv, options].map(|v| scope.root_nanbox_f64(v));
+    let auth_tag_len =
+        object_field_bits(options.get_nanbox_f64().to_bits(), b"authTagLength").map(|bits| {
+            let value = JSValue::from_bits(bits);
+            int_option(value, "options.authTagLength", 0.0..=u32::MAX as f64) as usize
+        });
     let ptr = perry_runtime::value::js_ffi_arg_ptr;
-    (
-        ptr(alg),
-        ptr(key),
-        if iv_value.is_null() { 0 } else { ptr(iv) },
+    create_cipher_handle(
+        ptr(alg.get_nanbox_f64()),
+        ptr(key.get_nanbox_f64()),
+        if iv_value.is_null() {
+            0
+        } else {
+            ptr(iv.get_nanbox_f64())
+        },
+        auth_tag_len,
+        options.get_nanbox_f64(),
+        encrypt,
     )
 }
 
@@ -1101,8 +1116,7 @@ pub unsafe extern "C" fn js_crypto_create_cipheriv(
     iv: f64,
     options_bits: f64,
 ) -> f64 {
-    let (alg, key, iv) = cipheriv_arg_ptrs(alg, key, iv);
-    create_cipher_handle(alg, key, iv, options_bits, true)
+    cipheriv_new(alg, key, iv, options_bits, true)
 }
 
 /// `crypto.createDecipheriv(alg, key, iv)` — a new `Decipheriv` object for
@@ -1117,14 +1131,13 @@ pub unsafe extern "C" fn js_crypto_create_decipheriv(
     iv: f64,
     options_bits: f64,
 ) -> f64 {
-    let (alg, key, iv) = cipheriv_arg_ptrs(alg, key, iv);
-    create_cipher_handle(alg, key, iv, options_bits, false)
+    cipheriv_new(alg, key, iv, options_bits, false)
 }
 
 /// Run `update` / `final` / `getAuthTag` / `setAuthTag` / `setAAD` /
 /// `setAutoPadding` on a Cipheriv / Decipheriv object, then re-state the
 /// native bytes its payload retains.
-unsafe fn dispatch_cipher(this: f64, method: &str, args: &[f64]) -> f64 {
+pub(super) unsafe fn dispatch_cipher(this: f64, method: &str, args: &[f64]) -> f64 {
     let family = if perry_runtime::native_payload::is_instance(this, &CIPHERIV_FAMILY) {
         &CIPHERIV_FAMILY
     } else if perry_runtime::native_payload::is_instance(this, &DECIPHERIV_FAMILY) {

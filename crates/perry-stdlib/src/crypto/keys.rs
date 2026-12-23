@@ -66,21 +66,30 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     let alg = String::from_utf8(bytes_from_ptr(alg_ptr))
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let length_bits = match object_field_bits(options_bits.to_bits(), b"length") {
-        Some(bits) => bits,
-        None => return std::ptr::null_mut(),
-    };
-    let length = f64::from_bits(length_bits) as i32;
-    let byte_len = match alg.as_str() {
-        "aes" => match length {
-            128 => 16,
-            192 => 24,
-            256 => 32,
-            _ => return std::ptr::null_mut(),
-        },
-        "hmac" if length >= 8 => (length / 8) as usize,
+    let aes = match alg.as_str() {
+        "aes" => true,
+        "hmac" => false,
         _ => return std::ptr::null_mut(),
     };
+    drop(alg);
+    perry_runtime::validators::validate_object(options_bits, "options");
+    let value = object_field_value(options_bits.to_bits(), b"length");
+    let length = f64::from_bits(value.bits());
+    let bits = if !aes {
+        perry_runtime::validators::validate_int32(length, "options.length", 8, i32::MAX)
+    } else if value.is_number() && length.fract() == 0.0 {
+        length as i32
+    } else {
+        0
+    };
+    if aes && !matches!(bits, 128 | 192 | 256) {
+        perry_runtime::validators::throw_invalid_arg_value(
+            "options.length",
+            "must be one of: 128, 192, 256",
+            &super::mac::inspected(length),
+        );
+    }
+    let byte_len = (bits / 8) as usize;
     let mut bytes = vec![0u8; byte_len];
     getrandom::fill(&mut bytes).expect("OS RNG");
     crate::crypto::install_at_birth();

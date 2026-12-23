@@ -42,10 +42,9 @@ pub(super) fn pbkdf2_derive(
     out
 }
 
-/// Normalize and validate the digest-name argument. `digest_ptr` may be a
-/// null/sentinel pointer (no argument passed at all) — the empty string then
-/// selects SHA-256 for the async callback form, which node itself rejects but
-/// which predates this module.
+/// Normalize and validate the digest-name argument. `undefined` (no argument
+/// passed at all) selects SHA-256 for the async callback form, which node
+/// itself rejects.
 ///
 /// OpenSSL registers a fixed set of spellings per digest and node accepts
 /// exactly those, case-insensitively. Stripping every hyphen instead (the
@@ -55,11 +54,11 @@ pub(super) fn pbkdf2_derive(
 /// `TypeError [ERR_CRYPTO_INVALID_DIGEST]` instead of deriving a SHA-256 key
 /// the caller never asked for; the message names the value as the caller wrote
 /// it, like `createHmac` does.
-unsafe fn pbkdf2_digest_name(digest_ptr: i64) -> String {
-    if (digest_ptr as usize) < 0x1000 {
+unsafe fn pbkdf2_digest_name(digest: f64) -> String {
+    let Some(raw) = name_bytes(digest) else {
         return String::new();
-    }
-    let raw = String::from_utf8_lossy(&name_argument(digest_ptr, "digest")).to_string();
+    };
+    let raw = String::from_utf8_lossy(&raw).to_string();
     match raw.to_ascii_lowercase().as_str() {
         // The seven PBKDF2 digests Perry implements, under the spellings node
         // accepts. node's remaining set (sha3-*, shake*, blake2*, ripemd160,
@@ -79,34 +78,45 @@ unsafe fn pbkdf2_digest_name(digest_ptr: i64) -> String {
     .to_string()
 }
 
+/// node's checks of the arguments after the digest. They copy nothing, so a
+/// throw leaves no password behind.
+unsafe fn pbkdf2_lengths(password: f64, salt: f64, iterations: f64, keylen: f64) -> (u32, usize) {
+    use perry_runtime::validators::validate_int32;
+    check_bytes_argument(password, "password");
+    check_bytes_argument(salt, "salt");
+    let iterations = validate_int32(iterations, "iterations", 1, i32::MAX);
+    let keylen = validate_int32(keylen, "keylen", 0, i32::MAX);
+    (iterations as u32, keylen as usize)
+}
+
+/// # Safety
+/// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_pbkdf2_bytes(
-    password_ptr: i64,
-    salt_ptr: i64,
+    password: f64,
+    salt: f64,
     iterations: f64,
     keylen: f64,
-    digest_ptr: i64,
+    digest: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let password = secret_bytes_from_ptr(password_ptr);
-    let salt = bytes_from_ptr(salt_ptr);
-    let digest = pbkdf2_digest_name(digest_ptr);
-    let out = pbkdf2_derive(
-        &password,
-        &salt,
-        iterations as u32,
-        keylen as usize,
-        &digest,
-    );
+    perry_runtime::validators::validate_string(digest, "digest");
+    let (iterations, keylen) = pbkdf2_lengths(password, salt, iterations, keylen);
+    let digest = pbkdf2_digest_name(digest);
+    let password = Zeroizing::new(argument_bytes(password));
+    let salt = argument_bytes(salt);
+    let out = pbkdf2_derive(&password, &salt, iterations, keylen, &digest);
     alloc_buffer_from_slice(&out)
 }
 
+/// # Safety
+/// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
-    password_ptr: i64,
-    salt_ptr: i64,
+    password: f64,
+    salt: f64,
     iterations: f64,
     keylen: f64,
-    alg_ptr: i64,
+    digest: f64,
     callback_bits: f64,
 ) -> f64 {
     // turnloop P4: the derivation runs on turnloop's shared blocking pool,
@@ -117,11 +127,13 @@ pub unsafe extern "C" fn js_crypto_pbkdf2_async_alg(
     //
     // Reading the arguments and allocating the result Buffer stay on this
     // thread; only the owned bytes cross.
-    let password = secret_bytes_from_ptr(password_ptr);
-    let salt = bytes_from_ptr(salt_ptr);
-    let digest = pbkdf2_digest_name(alg_ptr);
-    let iterations = iterations as u32;
-    let keylen = keylen as usize;
+    if !JSValue::from_bits(digest.to_bits()).is_undefined() {
+        perry_runtime::validators::validate_string(digest, "digest");
+    }
+    let (iterations, keylen) = pbkdf2_lengths(password, salt, iterations, keylen);
+    let digest = pbkdf2_digest_name(digest);
+    let password = Zeroizing::new(argument_bytes(password));
+    let salt = argument_bytes(salt);
     submit_with_callback(
         callback_bits,
         move || pbkdf2_derive(&password, &salt, iterations, keylen, &digest),
@@ -199,24 +211,48 @@ unsafe fn deliver_kdf_callback(
     }
 }
 
+/// node's checks of `hkdf`'s inputs. Only `ikm` may be a key, and a secret one.
+unsafe fn check_hkdf_inputs(ikm: f64, salt: f64, info: f64) {
+    use perry_runtime::validators::{is_key, throw_invalid_arg_type};
+    const BYTES: &str = "ArrayBuffer, TypedArray, DataView, or Buffer";
+    let ikm_addr = perry_runtime::js_nanbox_get_pointer(ikm) as usize;
+    if perry_runtime::string::asymmetric_key_meta(ikm).is_some() {
+        perry_runtime::validators::js_runtime_validate_crypto_key_arg(ikm, b"ikm".as_ptr(), 3);
+    } else if !is_byte_source(ikm) || perry_runtime::buffer::crypto_key_meta(ikm_addr).is_some() {
+        let expected = format!("of type string or an instance of SecretKeyObject, {BYTES}");
+        throw_invalid_arg_type("ikm", &expected, ikm);
+    }
+    for (value, name) in [(salt, "salt"), (info, "info")] {
+        if !is_byte_source(value) || is_key(value) {
+            let expected = format!("of type string or an instance of {BYTES}");
+            throw_invalid_arg_type(name, &expected, value);
+        }
+    }
+}
+
 /// Node-compatible `crypto.hkdfSync(digest, ikm, salt, info, keylen)`.
 /// Returns bytes as a Buffer. Supports the digest family Perry already
 /// exposes through hash/HMAC.
+///
+/// # Safety
+/// The arguments must be live NaN-boxed values.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
-    alg_ptr: i64,
-    ikm_ptr: i64,
-    salt_ptr: i64,
-    info_ptr: i64,
+    digest: f64,
+    ikm: f64,
+    salt: f64,
+    info: f64,
     keylen: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let alg_bytes = bytes_from_ptr(alg_ptr);
+    perry_runtime::validators::validate_string(digest, "digest");
+    check_hkdf_inputs(ikm, salt, info);
+    let alg_bytes = argument_bytes(digest);
     let alg = std::str::from_utf8(&alg_bytes)
         .unwrap_or("sha256")
         .to_ascii_lowercase();
-    let ikm = secret_bytes_from_ptr(ikm_ptr);
-    let salt = bytes_from_ptr(salt_ptr);
-    let info = bytes_from_ptr(info_ptr);
+    let ikm = Zeroizing::new(argument_bytes(ikm));
+    let salt = argument_bytes(salt);
+    let info = argument_bytes(info);
     let len = keylen as usize;
     if len == 0 || len > 8160 {
         return alloc_buffer_from_slice(&[]);
@@ -248,14 +284,14 @@ pub unsafe extern "C" fn js_crypto_hkdf_bytes_alg(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
-    alg_ptr: i64,
-    ikm_ptr: i64,
-    salt_ptr: i64,
-    info_ptr: i64,
+    digest: f64,
+    ikm: f64,
+    salt: f64,
+    info: f64,
     keylen: f64,
     callback_bits: f64,
 ) -> f64 {
-    let buf = js_crypto_hkdf_bytes_alg(alg_ptr, ikm_ptr, salt_ptr, info_ptr, keylen);
+    let buf = js_crypto_hkdf_bytes_alg(digest, ikm, salt, info, keylen);
     let value = if buf.is_null() {
         f64::from_bits(JSValue::undefined().bits())
     } else {
@@ -346,16 +382,8 @@ fn argon2_range_error(name: &str, min: u64, max: u64, received: u64) -> ! {
     perry_runtime::fs::validate::throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
 }
 
-fn argon2_type_error(name: &str) -> ! {
-    let message = format!(
-        "The \"parameters.{name}\" property must be of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView. Received undefined"
-    );
-    perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
-}
-
-fn argon2_number_type_error(name: &str) -> ! {
-    let message = format!("The \"parameters.{name}\" property must be of type number.");
-    perry_runtime::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
+unsafe fn argon2_type_error(name: &str, value: JSValue) -> ! {
+    throw_not_bytes(f64::from_bits(value.bits()), &format!("parameters.{name}"))
 }
 
 unsafe fn argon2_value_bytes(bits: u64) -> Option<Vec<u8>> {
@@ -385,10 +413,8 @@ unsafe fn argon2_value_bytes(bits: u64) -> Option<Vec<u8>> {
 }
 
 unsafe fn argon2_bytes_field(params_bits: u64, name: &[u8], display_name: &str) -> Vec<u8> {
-    let Some(bits) = object_field_bits(params_bits, name) else {
-        argon2_type_error(display_name);
-    };
-    argon2_value_bytes(bits).unwrap_or_else(|| argon2_type_error(display_name))
+    let value = object_field_value(params_bits, name);
+    argon2_value_bytes(value.bits()).unwrap_or_else(|| argon2_type_error(display_name, value))
 }
 
 unsafe fn argon2_optional_bytes_field(
@@ -399,12 +425,11 @@ unsafe fn argon2_optional_bytes_field(
     let object = JSValue::from_bits(params_bits).as_pointer::<ObjectHeader>();
     let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let value = js_object_get_field_by_name(object, key);
-    // The generic field helper treats every special-value tag as absent,
-    // including null and booleans. Only undefined omits an optional input.
+    // Only undefined omits an optional input.
     if value.is_undefined() {
         return Vec::new();
     }
-    argon2_value_bytes(value.bits()).unwrap_or_else(|| argon2_type_error(display_name))
+    argon2_value_bytes(value.bits()).unwrap_or_else(|| argon2_type_error(display_name, value))
 }
 
 unsafe fn argon2_u32_field(
@@ -414,20 +439,9 @@ unsafe fn argon2_u32_field(
     min: u64,
     max: u64,
 ) -> u32 {
-    let Some(bits) = object_field_bits(params_bits, name) else {
-        argon2_number_type_error(display_name);
-    };
-    let value = JSValue::from_bits(bits);
-    let number = value.to_number();
-    if !number.is_finite() || number < min as f64 || number > max as f64 {
-        let received = if number.is_sign_negative() {
-            0
-        } else {
-            number as u64
-        };
-        argon2_range_error(display_name, min, max, received);
-    }
-    number as u32
+    let value = f64::from_bits(object_field_value(params_bits, name).bits());
+    let name = format!("parameters.{display_name}");
+    perry_runtime::validators::validate_integer(value, &name, min as f64, max as f64) as u32
 }
 
 unsafe fn parse_node_argon2_params(params_bits: f64) -> NodeArgon2Params {
@@ -820,18 +834,19 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
     } else {
         None
     };
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(options_bits);
+    let key_length = uint32_option(options.get_nanbox_f64(), b"keyLength", "options.keyLength");
+    let iv_length = uint32_option(options.get_nanbox_f64(), b"ivLength", "options.ivLength");
     let Some(info) = info else {
         return f64::from_bits(JSValue::undefined().bits());
     };
 
-    if let Some(bits) = object_field_bits(options_bits.to_bits(), b"keyLength") {
-        if f64::from_bits(bits) as i32 != info.key_len as i32 {
-            return f64::from_bits(JSValue::undefined().bits());
-        }
+    if key_length.is_some_and(|length| length as f64 != info.key_len as f64) {
+        return f64::from_bits(JSValue::undefined().bits());
     }
     let mut iv_len = info.iv_len;
-    if let Some(bits) = object_field_bits(options_bits.to_bits(), b"ivLength") {
-        let requested = f64::from_bits(bits) as i32;
+    if let Some(requested) = iv_length {
         if info.mode == "gcm" && requested > 0 {
             iv_len = Some(requested as f64);
         } else if Some(requested as f64) != info.iv_len {
@@ -839,7 +854,6 @@ pub unsafe extern "C" fn js_crypto_get_cipher_info(alg_bits: f64, options_bits: 
         }
     }
 
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 6));
     set_object_string_field(obj.get_raw_mut_ptr(), b"name", info.name);
     set_object_value_field(obj.get_raw_mut_ptr(), b"nid", info.nid);

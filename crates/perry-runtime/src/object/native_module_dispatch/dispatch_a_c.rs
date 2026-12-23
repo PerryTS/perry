@@ -767,7 +767,7 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
 // Certificate is callable with or without new. Both entries create
 // a stateless object inheriting the current constructor prototype.
 unsafe fn certificate_instance() -> f64 {
-    let constructor = crate::object::bound_native_callable_export_value("crypto", "Certificate");
+    let constructor = crate::object::native_module::crypto_certificate_export(0);
     let prototype = crate::object::js_function_prototype_value_for_read(constructor);
     crate::object::js_object_create(prototype)
 }
@@ -776,10 +776,24 @@ unsafe fn certificate_instance() -> f64 {
 pub(crate) unsafe fn nm_ctor_crypto(
     module: &str,
     method: &str,
-    _args: *const f64,
-    _len: usize,
+    args: *const f64,
+    len: usize,
 ) -> Option<f64> {
-    (module == "crypto" && method == "Certificate").then(|| certificate_instance())
+    if module != "crypto" {
+        return None;
+    }
+    match method {
+        "Certificate" => Some(certificate_instance()),
+        _ if method == "X509Certificate"
+            || perry_dispatch::native_callable_exports::CRYPTO_HANDLE_CONSTRUCTORS
+                .contains(&method) =>
+        {
+            Some(super::native_module_crypto_random::stdlib_crypto_call(
+                method, args, len,
+            ))
+        }
+        _ => None,
+    }
 }
 
 #[allow(

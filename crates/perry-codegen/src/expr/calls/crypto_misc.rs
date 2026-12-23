@@ -21,6 +21,15 @@ pub(crate) fn arm_crypto_create_hmac(
     let (arg_values, arg_group) = crate::lower_call::lower_call_args_rooted(ctx, args)?;
     let alg_box = arg_values[0].clone();
     let key_box = arg_values[1].clone();
+    if let Some(options) = arg_values.get(2) {
+        let result = ctx.block().call(
+            DOUBLE,
+            "js_crypto_create_hmac_options",
+            &[(DOUBLE, &alg_box), (DOUBLE, &key_box), (DOUBLE, options)],
+        );
+        arg_group.release(ctx);
+        return Ok(result);
+    }
     // #2013/#3146: validate algorithm (then key) before unboxing.
     emit_validate_string_arg(ctx, &alg_box, "hmac");
     emit_validate_crypto_key_arg(ctx, &key_box, "key");

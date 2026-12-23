@@ -775,16 +775,37 @@ pub(crate) unsafe fn object_field_value(obj_bits: u64, name: &[u8]) -> JSValue {
     js_object_get_field_by_name(obj.get_raw_const_ptr(), key_ptr)
 }
 
-/// `obj[name]`, `None` for `undefined`, `null` and booleans.
+/// `obj[name]`, `None` for `undefined` and `null`.
 pub(super) unsafe fn object_field_bits(obj_bits: u64, name: &[u8]) -> Option<u64> {
-    let bits = object_field_value(obj_bits, name).bits();
-    if (bits >> 48) as u16 == 0x7FFC {
-        None
-    } else {
-        Some(bits)
-    }
+    let value = object_field_value(obj_bits, name);
+    (!value.is_undefined() && !value.is_null()).then(|| value.bits())
 }
 
+/// The option `field`, which node checks with `validateUint32` as `name`.
+pub(super) unsafe fn uint32_option(options: f64, field: &[u8], name: &str) -> Option<u32> {
+    let value = object_field_value(options.to_bits(), field);
+    (!value.is_undefined())
+        .then(|| perry_runtime::validators::validate_uint32(f64::from_bits(value.bits()), name))
+}
+
+/// node's `getIntOption` / `getUIntOption`: `value` unless it is no integer in
+/// `range`.
+pub(super) unsafe fn int_option(
+    value: JSValue,
+    name: &str,
+    range: std::ops::RangeInclusive<f64>,
+) -> f64 {
+    if value.is_number() {
+        let number = value.as_number();
+        if number.fract() == 0.0 && range.contains(&number) {
+            return number;
+        }
+    }
+    let received = super::mac::inspected(f64::from_bits(value.bits()));
+    perry_runtime::validators::throw_invalid_arg_value(name, "is invalid", &received)
+}
+
+#[cfg(test)]
 pub(super) unsafe fn object_field_string(obj_bits: u64, name: &[u8]) -> Option<String> {
     string_from_jsvalue(object_field_bits(obj_bits, name)?)
 }
@@ -816,7 +837,7 @@ pub(super) unsafe fn throw_not_bytes(value: f64, name: &str) -> ! {
 /// Rejects an argument `name` that holds no bytes. It copies nothing: a throw
 /// skips destructors, so a caller checks every argument before it owns any.
 pub(super) unsafe fn check_bytes_argument(value: f64, name: &str) {
-    if !is_byte_source(value) {
+    if !is_byte_source(value) || perry_runtime::validators::is_key(value) {
         throw_not_bytes(value, name);
     }
 }
@@ -1465,15 +1486,30 @@ pub(super) struct KeyOptions {
 
 impl KeyOptions {
     pub(super) unsafe fn read(key: &perry_runtime::gc::RuntimeHandle) -> Self {
-        let bits = || key.get_nanbox_f64().to_bits();
-        let number = |name| object_field_bits(bits(), name).map(|v| f64::from_bits(v) as i32);
+        let option = |name: &[u8]| object_field_value(key.get_nanbox_f64().to_bits(), name);
+        let number = |field: &[u8], name| {
+            let value = option(field);
+            (!value.is_undefined())
+                .then(|| int_option(value, name, i32::MIN as f64..=i32::MAX as f64))
+        };
         Self {
-            rsa_pss: number(b"padding") == Some(6),
-            salt_len: number(b"saltLength")
-                .filter(|&length| length > 0)
+            rsa_pss: number(b"padding", "options.padding") == Some(6.0),
+            salt_len: number(b"saltLength", "options.saltLength")
+                .filter(|&length| length > 0.0)
                 .map(|length| length as usize),
-            ieee_p1363: object_field_string(bits(), b"dsaEncoding")
-                .is_some_and(|encoding| encoding.eq_ignore_ascii_case("ieee-p1363")),
+            ieee_p1363: {
+                let encoding = f64::from_bits(option(b"dsaEncoding").bits());
+                match name_bytes(encoding).as_deref() {
+                    Some(b"ieee-p1363") => true,
+                    Some(b"der") => false,
+                    None if JSValue::from_bits(encoding.to_bits()).is_undefined() => false,
+                    _ => perry_runtime::validators::throw_invalid_arg_value(
+                        "options.dsaEncoding",
+                        "is invalid",
+                        &super::mac::inspected(encoding),
+                    ),
+                }
+            },
         }
     }
 

@@ -292,13 +292,51 @@ pub fn is_buffer_like(value: f64) -> bool {
     raw >= 0x1000 && crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
 }
 
+/// The `type` of a KeyObject or CryptoKey; `None` for any other value. Both
+/// share the storage of strings and buffers, and are neither to a program.
+fn key_type(value: f64) -> Option<&'static str> {
+    if let Some((kind, _)) = crate::string::asymmetric_key_meta(value) {
+        return Some(if kind == 1 { "public" } else { "private" });
+    }
+    if !jv(value).is_pointer() {
+        return None;
+    }
+    let addr = jv(value).as_pointer::<u8>() as usize;
+    if crate::buffer::is_secret_key(addr) {
+        return Some("secret");
+    }
+    crate::buffer::crypto_key_meta(addr).map(|meta| match meta.2 {
+        2 => "private",
+        3 => "public",
+        _ => "secret",
+    })
+}
+
+/// Whether `value` is a KeyObject or CryptoKey.
+pub fn is_key(value: f64) -> bool {
+    key_type(value).is_some()
+}
+
+/// Refuse a KeyObject or CryptoKey as the chunk of a stream of bytes. A
+/// stream that decodes its chunk itself calls this first, or it would write
+/// the key as its text or bytes.
+pub fn refuse_key_chunk(chunk: f64) {
+    if is_key(chunk) {
+        throw_invalid_arg_type(
+            "chunk",
+            "of type string or an instance of Buffer, TypedArray, or DataView",
+            chunk,
+        );
+    }
+}
+
 /// Validate a value that may be a string OR a `Buffer`/`TypedArray`/
 /// `DataView` (the acceptance set of `hash.update`, `hmac.update`,
 /// `cipher.update`, …). `expected` is the already-formatted clause node uses
 /// for that specific API (the accepted view set varies slightly between
 /// APIs). Throws `TypeError [ERR_INVALID_ARG_TYPE]` otherwise.
 pub fn validate_string_or_buffer_view(value: f64, name: &str, expected: &str) {
-    if jv(value).is_any_string() || is_buffer_like(value) {
+    if key_type(value).is_none() && (jv(value).is_any_string() || is_buffer_like(value)) {
         return;
     }
     throw_invalid_arg_type(name, expected, value);
@@ -350,7 +388,8 @@ pub unsafe extern "C" fn js_runtime_validate_string_arg(
 
 /// Codegen-callable validator for a `node:crypto` key-material argument
 /// (`createHmac` key, etc.): accepts a string, `Buffer`, `TypedArray`,
-/// `DataView`, or `ArrayBuffer`. Throws node's
+/// `DataView`, `ArrayBuffer` or secret key. A public or private key throws
+/// `ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE`; any other value, node's
 /// `The "<name>" argument must be of type string or an instance of
 /// ArrayBuffer, Buffer, TypedArray, DataView, KeyObject, or CryptoKey`
 /// message otherwise.
@@ -363,6 +402,12 @@ pub unsafe extern "C" fn js_runtime_validate_crypto_key_arg(
     name_ptr: *const u8,
     name_len: u32,
 ) {
+    if let Some(kind @ ("public" | "private")) = key_type(value) {
+        throw_type_error_with_code(
+            &format!("Invalid key object type {kind}, expected secret."),
+            "ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE",
+        );
+    }
     let v = jv(value);
     if v.is_any_string() || is_buffer_like(value) {
         return;

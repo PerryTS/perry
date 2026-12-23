@@ -1,6 +1,6 @@
 use super::*;
 
-use perry_runtime::validators::{validate_integer, validate_string};
+use perry_runtime::validators::validate_string;
 
 /// The `crypto.randomBytes` size check (perry-runtime
 /// `random_bytes_size`), shared by the hex form.
@@ -394,8 +394,13 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             undefined
         }
         "createECDH" | "ECDH" => js_crypto_create_ecdh(arg(0)),
+        "X509Certificate" => js_crypto_x509_new(arg(0)),
+        "KeyObject" => super::mac::throw_key_object_construct(arg(0), arg(1)),
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
-        "createHash" => js_crypto_create_hash_options(str_ptr(0), arg(1)),
+        "createHash" | "Hash" => {
+            validate_string(arg(0), "algorithm");
+            js_crypto_create_hash_options(str_ptr(0), arg(1))
+        }
         // #11617: one-shot `crypto.hash(alg, data, enc = "hex")` reached
         // through a namespace value. The static lowering expands it to
         // `createHash(alg).update(data).digest(enc)`; do the same here.
@@ -418,9 +423,11 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "publicDecrypt" => pointer_value(js_crypto_public_decrypt(arg(0), arg(1)) as *mut u8),
         "privateEncrypt" => pointer_value(js_crypto_private_encrypt(arg(0), arg(1)) as *mut u8),
         "privateDecrypt" => pointer_value(js_crypto_private_decrypt(arg(0), arg(1)) as *mut u8),
-        "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
-        "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
-        "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
+        "createHmac" | "Hmac" => js_crypto_create_hmac_options(arg(0), arg(1), arg(2)),
+        "createCipheriv" | "Cipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
+        "createDecipheriv" | "Decipheriv" => {
+            js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3))
+        }
         "createDiffieHellman" | "DiffieHellman" => {
             js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2), arg(3))
         }
@@ -489,21 +496,10 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "getFips" => 0.0,
         "setFips" => undefined,
         "secureHeapUsed" => pointer_value(js_crypto_secure_heap_used() as *mut u8),
-        "hkdf" => js_crypto_hkdf_async_alg(
-            str_ptr(0),
-            bytes_ptr(1),
-            bytes_ptr(2),
-            bytes_ptr(3),
-            arg(4),
-            arg(5),
+        "hkdf" => js_crypto_hkdf_async_alg(arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)),
+        "hkdfSync" => pointer_value(
+            js_crypto_hkdf_bytes_alg(arg(0), arg(1), arg(2), arg(3), arg(4)) as *mut u8,
         ),
-        "hkdfSync" => pointer_value(js_crypto_hkdf_bytes_alg(
-            str_ptr(0),
-            bytes_ptr(1),
-            bytes_ptr(2),
-            bytes_ptr(3),
-            arg(4),
-        ) as *mut u8),
         // `crypto.pbkdf2(password, salt, iterations, keylen, digest, callback)`
         // reached as a VALUE — a named import (`import { pbkdf2 } from
         // "crypto"`) or `util.promisify(crypto.pbkdf2)`. The direct
@@ -518,38 +514,18 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             // The callback is always the final argument; the digest is the
             // arg immediately before it when present (>= 6 args).
             let (digest, callback) = if args_len >= 6 {
-                (str_ptr(4), arg(5))
+                (arg(4), arg(5))
             } else {
-                // No digest supplied (rare) — pass a null digest pointer
-                // (the runtime defaults to SHA-256) and take the last arg
-                // as the callback.
-                (0i64, arg(args_len.saturating_sub(1)))
+                // No digest supplied (rare) — pass undefined (the runtime
+                // defaults to SHA-256) and take the last arg as the callback.
+                (undefined, arg(args_len.saturating_sub(1)))
             };
-            js_crypto_pbkdf2_async_alg(bytes_ptr(0), bytes_ptr(1), arg(2), arg(3), digest, callback)
+            js_crypto_pbkdf2_async_alg(arg(0), arg(1), arg(2), arg(3), digest, callback)
         }
-        // #13619: `pbkdf2Sync` reached as a VALUE — `import { pbkdf2Sync }
-        // from "node:crypto"` in a program that also imports `node:module`, a
-        // detached reference, or `util.promisify`. The direct call site is
-        // lowered to `js_crypto_pbkdf2_bytes` with codegen-emitted validation;
-        // here the arguments arrive raw, so run the same checks first and
-        // derive from the numbers `validate_integer` returns — codegen hands
-        // some registers over INT32-tagged, where casting the boxed bits would
-        // read NaN and derive with zero rounds. Node rejects a missing digest
-        // instead of defaulting to SHA-256, so the fifth argument is always
-        // validated rather than defaulted here.
         "pbkdf2Sync" => {
-            let iterations = validate_integer(arg(2), "iterations", 1.0, i32::MAX as f64);
-            let keylen = validate_integer(arg(3), "keylen", 0.0, i32::MAX as f64);
-            validate_string(arg(4), "digest");
-            pointer_value(js_crypto_pbkdf2_bytes(
-                bytes_ptr(0),
-                bytes_ptr(1),
-                iterations,
-                keylen,
-                str_ptr(4),
-            ) as *mut u8)
+            pointer_value(js_crypto_pbkdf2_bytes(arg(0), arg(1), arg(2), arg(3), arg(4)) as *mut u8)
         }
-        // #13619: the same for argon2. The algorithm is validated as a string
+        // #13619: argon2 reached as a VALUE. The algorithm is validated as a string
         // first: `str_ptr` on an object returns the object pointer, which
         // `bytes_from_ptr` would then read as a `StringHeader`.
         "argon2Sync" => {
@@ -763,21 +739,6 @@ pub unsafe extern "C" fn js_crypto_random_fill_async(
         "RANDOMBYTESREQUEST",
     );
     f64::from_bits(JSValue::undefined().bits())
-}
-
-/// Best-effort extract a non-negative integer from a NaN-boxed `f64`.
-/// `undefined`, `null`, NaN, negatives → `None` (caller picks default).
-pub(super) fn nanboxed_to_usize(bits: f64) -> Option<usize> {
-    let raw = bits.to_bits();
-    // Undefined / null / false / true sentinels.
-    if matches!(raw, 0x7FFC_0000_0000_0001 | 0x7FFC_0000_0000_0002) {
-        return None;
-    }
-    // Otherwise treat as plain f64.
-    if bits.is_nan() || bits.is_sign_negative() || bits.is_infinite() {
-        return None;
-    }
-    Some(bits as usize)
 }
 
 #[cfg(test)]

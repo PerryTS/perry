@@ -1136,6 +1136,7 @@ js_crypto_create_ecdh	f64	f64
 js_crypto_create_hash	f64	i64
 js_crypto_create_hash_options	f64	i64,f64
 js_crypto_create_hmac	f64	i64,i64
+js_crypto_create_hmac_options	f64	f64,f64,f64
 js_crypto_create_mac	f64	f64,f64,f64
 js_crypto_create_private_key_value	ptr	f64
 js_crypto_create_public_key	ptr	i64
@@ -1166,8 +1167,8 @@ js_crypto_get_curves	ptr
 js_crypto_get_diffie_hellman	f64	f64
 js_crypto_get_hashes	ptr	
 js_crypto_get_macs	ptr	
-js_crypto_hkdf_async_alg	f64	i64,i64,i64,i64,f64,f64
-js_crypto_hkdf_bytes_alg	ptr	i64,i64,i64,i64,f64
+js_crypto_hkdf_async_alg	f64	f64,f64,f64,f64,f64,f64
+js_crypto_hkdf_bytes_alg	ptr	f64,f64,f64,f64,f64
 js_crypto_hkdf_sha256	ptr	ptr,ptr,ptr,f64
 js_crypto_hkdf_sync	ptr	i64,i64,i64,i64,f64
 js_crypto_hmac_sha256	ptr	ptr,ptr
@@ -1176,8 +1177,8 @@ js_crypto_md5	ptr	ptr
 js_crypto_native_dispatch	f64	ptr,usize,ptr,usize
 js_crypto_parse_pkcs12	f64	f64,f64
 js_crypto_pbkdf2	ptr	ptr,ptr,f64,f64
-js_crypto_pbkdf2_async_alg	f64	i64,i64,f64,f64,i64,f64
-js_crypto_pbkdf2_bytes	ptr	i64,i64,f64,f64,i64
+js_crypto_pbkdf2_async_alg	f64	f64,f64,f64,f64,f64,f64
+js_crypto_pbkdf2_bytes	ptr	f64,f64,f64,f64,f64
 js_crypto_private_decrypt	ptr	f64,f64
 js_crypto_private_encrypt	ptr	f64,f64
 js_crypto_public_decrypt	ptr	f64,f64
@@ -1206,7 +1207,7 @@ js_crypto_verify_async	f64	f64,f64,f64,f64,f64
 js_crypto_verify_rsa_sha256	f64	f64,f64,f64,f64
 js_crypto_x25519_keypair	ptr	
 js_crypto_x25519_shared_secret	ptr	ptr,ptr
-js_crypto_x509_new	f64	i64
+js_crypto_x509_new	f64	f64
 js_cteval_begin	bool	ptr,ptr,usize
 js_cteval_cut	void	ptr,usize,ptr,usize
 js_cteval_declare	void	ptr,usize

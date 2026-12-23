@@ -140,3 +140,35 @@ fn sign_options_are_read_after_a_collection() {
         assert_eq!(signature.len(), 64, "the P1363 form was asked for");
     });
 }
+
+/// The key and the IV survive a getter of `authTagLength` that collects.
+#[test]
+fn cipher_arguments_survive_an_option_getter() {
+    with_moving_heap(|| unsafe {
+        let undefined = f64::from_bits(JSValue::undefined().bits());
+        let ciphertext = |options: f64| {
+            let scope = RuntimeHandleScope::new();
+            let options = scope.root_nanbox_f64(options);
+            let buffer = |byte, len| {
+                nanbox_pointer(alloc_buffer_from_slice(&vec![byte; len]) as *mut ObjectHeader)
+            };
+            let key = scope.root_nanbox_f64(buffer(1, 32));
+            let iv = scope.root_nanbox_f64(buffer(2, 12));
+            let algorithm = scope.root_nanbox_f64(string_value(b"aes-256-gcm"));
+            let cipher = scope.root_nanbox_f64(crate::crypto::js_crypto_create_cipheriv(
+                algorithm.get_nanbox_f64(),
+                key.get_nanbox_f64(),
+                iv.get_nanbox_f64(),
+                options.get_nanbox_f64(),
+            ));
+            let text = string_value(b"message");
+            let output =
+                crate::crypto::cipher::dispatch_cipher(cipher.get_nanbox_f64(), "update", &[text]);
+            argument_bytes(output)
+        };
+        let expected = ciphertext(undefined);
+        assert_eq!(expected.len(), 7);
+        let options = object_of_getters(&[("authTagLength", 12.0)]);
+        assert_eq!(ciphertext(options), expected);
+    });
+}
