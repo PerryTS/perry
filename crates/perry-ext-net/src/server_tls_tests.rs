@@ -277,7 +277,7 @@ fn a_key_of_another_certificate_replaces_nothing() {
     let _serial = crate::test_serial();
     let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
     let other = ServerOptions {
-        cert: fixture("api-local-cert"),
+        cert: fixture("cause-ca"),
         ..options(&["cause-ca"])
     };
     let code = tls.set_context(other).unwrap_err().0;
