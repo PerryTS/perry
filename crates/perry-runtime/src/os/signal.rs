@@ -979,6 +979,15 @@ pub(crate) fn has_active_process_signal_listeners() -> bool {
     }
 }
 
+/// The number a listener of the signal `name` is called with.
+pub(crate) fn process_signal_number(name: &str) -> i32 {
+    #[cfg(all(target_os = "wasi", target_env = "p1"))]
+    if let Some(slot) = wasi_slot(name) {
+        return i32::from(WASI_SIGNALS[slot].0);
+    }
+    signal_number_by_name(name).unwrap_or(0)
+}
+
 pub(crate) fn take_pending_process_signals() -> Vec<&'static str> {
     #[cfg(unix)]
     {
