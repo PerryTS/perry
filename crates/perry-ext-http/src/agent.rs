@@ -125,8 +125,11 @@ pub struct AgentHandle {
     /// Node's `destroyed` getter can return true. `destroy()` also closes the
     /// agent's idle physical connections.
     pub destroyed: bool,
-    /// `sockets`, `freeSockets` and `requests`, see [`pool`].
+    /// `sockets`, `freeSockets` and `requests` once the program read them, see
+    /// [`pool`].
     pub(crate) lists: [Option<f64>; 3],
+    /// The same three until then: the values under each `getName` key.
+    pub(crate) unread: [Vec<(String, Vec<f64>)>; 3],
     /// `agent.totalSocketCount`: the sockets opened and not closed yet. The
     /// program may write it.
     pub(crate) total_sockets: f64,
@@ -166,6 +169,7 @@ impl Default for AgentHandle {
             timeout_ms: None,
             destroyed: false,
             lists: [None; 3],
+            unread: Default::default(),
             total_sockets: 0.0,
             max_cached_sessions: 100.0,
             tls_sessions: HashMap::new(),
@@ -480,7 +484,13 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
         .into_iter()
         .chain(agent.lists.iter_mut().map(Option::as_mut))
         .flatten()
-        {
+        .chain(
+            agent
+                .unread
+                .iter_mut()
+                .flatten()
+                .flat_map(|(_, values)| values),
+        ) {
             // The program may have stored a handle here, whose marking reads
             // this registry: a full mark visits it after the walk.
             if visitor.is_full_mark() {
@@ -501,6 +511,7 @@ pub(crate) fn retire_agent_roots(owner: u64) {
             return;
         }
         agent.lists = [None; 3];
+        agent.unread = Default::default();
         agent.agent_keep_alive_timeout_buffer = 1000.0;
         agent.default_port = 0.0;
         agent.max_cached_sessions = 0.0;
@@ -531,9 +542,9 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
         if property_ptr.is_null() || property_len == 0 {
             return f64::from_bits(TAG_UNDEFINED);
         }
-        let property =
-            String::from_utf8_lossy(std::slice::from_raw_parts(property_ptr, property_len));
-        match property.as_ref() {
+        let property = std::slice::from_raw_parts(property_ptr, property_len);
+        let property = std::str::from_utf8(property).unwrap_or_default();
+        match property {
             "options" => agent_field(handle, None, |agent| agent.options)
                 .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             // #4904: data properties — Agents constructed through the dynamic
@@ -569,7 +580,7 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_property(
             "_evictSession" if is_https(handle) => {
                 bind_agent_method_value(handle, b"_evictSession")
             }
-            _ => connect::inherited(handle, &property),
+            _ => connect::inherited(handle, property),
         }
     }
 }
@@ -939,6 +950,12 @@ const HTTPS_NAME_FIELDS: [(&str, bool); 20] = [
 /// `String(value)`.
 fn text(value: f64) -> String {
     let value = JsValue::from_bits(value.to_bits());
+    if value.is_number() {
+        let number = value.to_number();
+        if number.fract() == 0.0 && number.abs() < 1e15 {
+            return (number as i64).to_string();
+        }
+    }
     value.to_owned_string().unwrap_or_else(|| unsafe {
         let text = js_jsvalue_to_string(f64::from_bits(value.bits()));
         crate::read_str(text).unwrap_or_default()
@@ -949,9 +966,7 @@ fn agent_field<T, F>(handle: Handle, default: T, f: F) -> T
 where
     F: FnOnce(&AgentHandle) -> T,
 {
-    get_handle_mut::<AgentHandle>(handle)
-        .map(|a| f(a))
-        .unwrap_or(default)
+    get_handle::<AgentHandle>(handle).map(f).unwrap_or(default)
 }
 
 #[unsafe(no_mangle)]
@@ -1009,11 +1024,27 @@ pub extern "C" fn js_http_agent_default_port(handle: Handle) -> f64 {
 fn list(handle: Handle, index: usize) -> f64 {
     let known = agent_field(handle, None, |agent| agent.lists[index]);
     known.unwrap_or_else(|| {
-        let object = null_record();
-        if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-            agent.lists[index] = Some(object);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let object = scope.root_nanbox(null_record());
+        let Some(agent) = get_handle_mut::<AgentHandle>(handle) else {
+            return object.get();
+        };
+        let unread: Vec<(String, Vec<_>)> = std::mem::take(&mut agent.unread[index])
+            .into_iter()
+            .map(|(key, values)| {
+                let values = values.into_iter().map(|value| scope.root_nanbox(value));
+                (key, values.collect())
+            })
+            .collect();
+        agent.lists[index] = Some(object.get());
+        for (key, values) in unread {
+            let entry = scope.root_nanbox(pool::empty_array());
+            perry_ext_net::native_transport::own_set(object.get(), &key, entry.get());
+            for value in values {
+                pool::append(entry.get(), value.get());
+            }
         }
-        object
+        object.get()
     })
 }
 

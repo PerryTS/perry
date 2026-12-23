@@ -803,7 +803,9 @@ unsafe fn note_connect_options(handle: Handle, opts_f64: f64) {
     }
     // Node copies the request options; a later change to the caller's object
     // must not reach this request's dial.
-    let snapshot = perry_ext_net::native_transport::resolution_options(opts_f64);
+    let Some(snapshot) = perry_ext_net::native_transport::resolution_options(opts_f64) else {
+        return;
+    };
     with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
         request.connect_options_bits = snapshot.to_bits();
     });
@@ -932,7 +934,7 @@ unsafe fn open_request(
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
         let from_url = url.is_some();
-        let settled = request_agent::settle(options.get(), &target, module, &mut headers);
+        let settled = request_agent::settle(options.get(), &target, module, scheme, &mut headers);
         let agent = scope.root_nanbox(settled.agent);
         let url = settled.url;
         let timeout = timeout_from_options(&opts).or_else(|| agent::connect::timeout(agent.get()));
@@ -950,7 +952,10 @@ unsafe fn open_request(
         );
         client_abort::attach_request_signal(handle, options.get());
         request_agent::note(handle, agent.get(), settled.single);
-        attach_tls_options(handle, options.get()); // #4906
+        // Plain HTTP has no use for them, and reading them all is slow.
+        if target.scheme == "https" {
+            attach_tls_options(handle, options.get()); // #4906
+        }
         note_connect_options(handle, options.get());
         agent::connect::begin(
             handle,
@@ -1134,15 +1139,22 @@ pub(crate) unsafe fn client_request_end_impl(handle: Handle, body_f64: f64) -> H
                 return Err(false);
             }
             req.ended = true;
-            Ok((
-                req.method.clone(),
-                req.url.clone(),
-                req.headers.clone(),
-                req.body.clone(),
-                req.timeout_ms,
-                req.agent_handle,
-                req.tls.clone(),
-            ))
+            // A request without its socket starts when it arrives.
+            let starts = !matches!(
+                req.connection,
+                agent::Connection::Waiting | agent::Connection::Started
+            );
+            Ok(starts.then(|| {
+                (
+                    req.method.clone(),
+                    req.url.clone(),
+                    req.headers.clone(),
+                    req.body.clone(),
+                    req.timeout_ms,
+                    req.agent_handle,
+                    req.tls.clone(),
+                )
+            }))
         });
 
         let snapshot = match snapshot {
@@ -1164,7 +1176,9 @@ pub(crate) unsafe fn client_request_end_impl(handle: Handle, body_f64: f64) -> H
             request_handle: handle,
         });
 
-        dispatch_request_snapshot(handle, snapshot);
+        if let Some(snapshot) = snapshot {
+            dispatch_request_snapshot(handle, snapshot);
+        }
         handle
     }
 }

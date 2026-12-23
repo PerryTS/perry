@@ -173,19 +173,26 @@ pub fn handle_expando_has_any(handle: i64) -> bool {
     !bag.is_null() && unsafe { crate::object::object_keys(bag).count() != 0 }
 }
 
-/// Whether `value` is a native handle with `name` as a property of its own.
+/// Whether every property in `bag`, the bag of a native handle, holds its event
+/// listeners. Any other name then reads from the handle's record or prototype.
+///
 /// # Safety
-/// `name` is readable for `len` bytes.
+/// `bag` is a live object.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_handle_has_own_property(
-    value: f64,
-    name: *const u8,
-    len: usize,
+pub unsafe extern "C" fn js_handle_bag_holds_only_listeners(
+    bag: *const super::ObjectHeader,
 ) -> i32 {
-    let value = crate::JSValue::from_bits(value.to_bits());
-    let handle = (value.bits() & crate::value::POINTER_MASK) as i64;
-    let name = std::str::from_utf8(std::slice::from_raw_parts(name, len)).unwrap_or_default();
-    (value.is_handle() && handle_expando_has(handle, name)) as i32
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // SAFETY: the caller's live object; nothing here allocates.
+    unsafe {
+        let keys = crate::object::object_keys(bag);
+        (0..keys.count()).all(|index| {
+            matches!(
+                crate::string::js_string_key_bytes(keys.get(index), &mut sso),
+                Some(b"_events" | b"_eventsCount" | b"_maxListeners")
+            )
+        }) as i32
+    }
 }
 
 #[cfg(test)]

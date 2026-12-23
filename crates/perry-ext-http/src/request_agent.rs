@@ -26,13 +26,15 @@ unsafe extern "C-unwind" {
     fn js_new_function_construct(function: f64, args: *const f64, args_len: usize) -> f64;
 }
 
-fn option(options: f64, name: &str) -> f64 {
+fn option(options: f64, name: &'static str) -> f64 {
     if is_string_value(options) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    f64::from_bits(
-        perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), name).bits(),
-    )
+    let value = JsValue::from_bits(options.to_bits());
+    if value.is_pointer() {
+        return unsafe { perry_ffi::runtime_get(options, name.as_bytes()) };
+    }
+    f64::from_bits(perry_ffi::object_field_by_name(value, name).bits())
 }
 
 unsafe fn global_agent(module: &str) -> f64 {
@@ -74,11 +76,12 @@ pub(crate) struct Settled {
 }
 
 /// Resolve the request's agent, check that it speaks the target's protocol and
-/// settle the port.
+/// settle the port. `scheme` is the [`default_scheme`] of `module`.
 pub(crate) unsafe fn settle(
     options: f64,
     target: &Target,
     module: &'static str,
+    scheme: &str,
     headers: &mut HashMap<String, String>,
 ) -> Settled {
     let scope = perry_ffi::TransientRootScope::enter();
@@ -96,7 +99,7 @@ pub(crate) unsafe fn settle(
             None
         } else {
             let own = !is_nullish(option(options.get(), "agent"));
-            check_protocol(speaks, target, own, default_scheme(module));
+            check_protocol(speaks, target, own, scheme);
             default_port(&agent, &options)
         };
         let url = settle_port(target, default, headers);

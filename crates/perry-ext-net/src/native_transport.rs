@@ -402,6 +402,10 @@ pub fn own_get(object: f64, key: &str) -> f64 {
 pub fn record_get(object: f64, key: &str) -> f64 {
     p::record_get(object, key)
 }
+/// Write one, without allocating the key of a field it already has.
+pub fn record_set(object: f64, key: &str, value: f64) {
+    p::record_set(object, key, value)
+}
 pub fn own_set(object: f64, key: &str, value: f64) {
     p::own_set(object, key, value)
 }
@@ -627,7 +631,7 @@ pub fn connect(owner: f64, a: f64, b: f64, c: f64) -> f64 {
 
 /// A copy of a client options object's resolution options, for a dial that
 /// happens after the caller may have changed the object.
-pub fn resolution_options(options: f64) -> f64 {
+pub fn resolution_options(options: f64) -> Option<f64> {
     crate::payload_lookup::resolution_options(options)
 }
 

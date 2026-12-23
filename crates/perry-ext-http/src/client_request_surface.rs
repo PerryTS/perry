@@ -61,19 +61,26 @@ pub(crate) fn create_client_once_wrapper(
         );
         perry_ffi::set_closure_capture_f64(wrapper_ptr, 4, bool_value(factory_callback));
     }
-    let key = scope.root_nanbox(f64::from_bits(
-        JsValue::from_string_ptr(alloc_string("listener").as_raw()).bits(),
-    ));
+    // Every request has a factory callback, and only `rawListeners` shows its
+    // wrapper.
+    if !factory_callback {
+        name_listener(wrapper.get());
+    }
+    wrapper.get()
+}
+
+/// `wrapper.listener`, the callback a `once` wrapper stands for.
+fn name_listener(wrapper: i64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let wrapper = scope.root_addr(wrapper);
+    let key = scope.root_nanbox(string_value("listener"));
     unsafe {
         js_object_set_field_by_name(
             wrapper.get() as *mut ObjectHeader,
             (key.get().to_bits() & PTR_MASK) as *const StringHeader,
-            f64::from_bits(
-                perry_ffi::JsValue::from_object_ptr(callback.get() as usize as *mut u8).bits(),
-            ),
+            perry_ffi::closure_capture_f64(wrapper.get() as *const RawClosureHeader, 2),
         );
     }
-    wrapper.get()
 }
 
 extern "C" fn client_once_wrapper(
@@ -780,6 +787,11 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
                 .unwrap_or_default();
             let scope = perry_ffi::TransientRootScope::enter();
             let callbacks = scope.root_addrs(&callbacks);
+            let factory =
+                get_handle::<ClientRequestHandle>(handle).map_or(0, |req| req.response_raw_wrapper);
+            if raw && event == "response" && factory != 0 {
+                name_listener(factory);
+            }
             let array = unsafe { perry_ffi::js_array_alloc(callbacks.len() as u32) };
             let array = scope.root_nanbox(f64::from_bits(JsValue::from_object_ptr(array).bits()));
             for callback in callbacks {

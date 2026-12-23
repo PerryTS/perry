@@ -140,7 +140,13 @@ pub(crate) fn park_client_exchange(request: Handle) {
     if perry_ffi::handle_lifecycle::is_parked(request) {
         return;
     }
-    let Some(incoming) = perry_ffi::with_handle::<ClientRequestHandle, _, _>(request, |req| {
+    let Some(incoming) = perry_ffi::with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+        // Only opening a connection reads these, and a parked request keeps what
+        // it holds until the next full trace.
+        if req.close_emitted {
+            req.connect_options_bits = 0;
+            req.queued_options_bits = 0;
+        }
         req.close_emitted.then_some(req.incoming_handle)
     })
     .flatten() else {

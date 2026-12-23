@@ -98,8 +98,8 @@ fn new_decoder() -> http1::Decoder {
 
 pub(crate) fn dial_host(url: &url::Url) -> Option<String> {
     Some(match url.host()? {
-        url::Host::Domain(domain) => domain.to_string(),
-        url::Host::Ipv4(address) => address.to_string(),
+        // The URL holds an IPv4 address in the form `to_string` gives.
+        url::Host::Domain(_) | url::Host::Ipv4(_) => url.host_str()?.to_string(),
         url::Host::Ipv6(address) => address.to_string(),
     })
 }

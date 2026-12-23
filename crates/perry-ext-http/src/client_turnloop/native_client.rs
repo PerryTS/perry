@@ -170,7 +170,7 @@ const WAITING: &str = "httpWaiting";
 fn set_waiting(owner: f64, request: f64) {
     let scope = TransientRootScope::enter();
     let request = scope.root_nanbox(request);
-    net::own_set(net::state(owner), WAITING, request.get());
+    net::record_set(net::state(owner), WAITING, request.get());
 }
 
 fn waiting(socket: &RootedSocket) -> Option<Handle> {

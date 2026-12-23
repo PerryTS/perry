@@ -2,7 +2,8 @@
 //! it hears of them. `agent.sockets`, `agent.freeSockets` and `agent.requests`
 //! are the only record of the pool: what the program adds to them or takes out
 //! counts, as in Node. The program can leave any value there, so every access
-//! here is an ordinary JavaScript one.
+//! here is an ordinary JavaScript one. Until the program reads one of them its
+//! values are in the Agent's record ([`unread`]), and the read builds the object.
 
 use super::connect::{call_method, request_of};
 use super::*;
@@ -15,7 +16,7 @@ pub(super) type Rooted = perry_ffi::TransientRootedNanbox;
 
 unsafe extern "C" {
     fn js_object_delete_dynamic_value(object: f64, key: f64) -> i32;
-    fn js_object_keys(object: *const ObjectHeader) -> *mut perry_ffi::ArrayHeader;
+    fn js_object_keys_value(value: f64) -> *mut perry_ffi::ArrayHeader;
     fn js_dyn_index_get(value: f64, index: f64) -> f64;
     fn js_array_is_array(value: f64) -> f64;
     fn js_value_length_f64(value: f64) -> f64;
@@ -42,6 +43,66 @@ fn lists(agent: &Rooted, list: List) -> f64 {
         List::Requests => b"requests",
     };
     unsafe { connect::get(agent.get(), name) }
+}
+
+/// The keys and values of a list the program has not read. `None` once it has,
+/// or when the list is not the record's.
+fn unread(agent: &Rooted, list: List) -> Option<&'static mut Vec<(String, Vec<f64>)>> {
+    let handle = connect::plain_handle(agent.get())?;
+    let agent = get_handle_mut::<AgentHandle>(handle)?;
+    let index = match list {
+        List::Sockets => 0,
+        List::Free => 1,
+        List::Requests => 2,
+    };
+    agent.lists[index]
+        .is_none()
+        .then(|| &mut agent.unread[index])
+}
+
+/// Queue `request` under `key` when that is all `addRequest` has to do: nothing
+/// of the pool was read, no socket is free and no other one may open.
+pub(super) fn queue_unread(agent: &Rooted, key: &str, request: f64) -> bool {
+    let Some(agent) = connect::plain_handle(agent.get()).and_then(get_handle_mut::<AgentHandle>)
+    else {
+        return false;
+    };
+    if agent.lists.iter().any(Option::is_some) {
+        return false;
+    }
+    let [sockets, free, requests] = &mut agent.unread;
+    let open = values(sockets, key).map_or(0, |sockets| sockets.len()) as f64;
+    if values(free, key).is_some_and(|free| !free.is_empty())
+        || open == 0.0
+        || open < agent.max_sockets && agent.total_sockets < agent.max_total_sockets
+    {
+        return false;
+    }
+    match values(requests, key) {
+        Some(queue) => queue.push(request),
+        None => requests.push((key.to_string(), vec![request])),
+    }
+    true
+}
+
+fn values<'a>(unread: &'a mut [(String, Vec<f64>)], key: &str) -> Option<&'a mut Vec<f64>> {
+    let entry = unread.iter_mut().find(|(name, _)| name == key)?;
+    Some(&mut entry.1)
+}
+
+/// Take one value out of `unread[key]`, and the key with the last one.
+fn take_unread(
+    unread: &mut Vec<(String, Vec<f64>)>,
+    key: &str,
+    index: impl FnOnce(&[f64]) -> Option<usize>,
+) -> Option<f64> {
+    let at = unread.iter().position(|(name, _)| name == key)?;
+    let values = &mut unread[at].1;
+    let value = index(values).map(|index| values.remove(index));
+    if values.is_empty() {
+        unread.remove(at);
+    }
+    value
 }
 
 fn is_object(value: f64) -> bool {
@@ -113,23 +174,36 @@ pub(super) fn number(value: f64) -> f64 {
 
 /// `lists[key]?.length`: 0 without an entry, `NaN` when it is no number.
 pub(super) fn len(agent: &Rooted, list: List, key: &str) -> f64 {
+    if let Some(unread) = unread(agent, list) {
+        return values(unread, key).map_or(0.0, |values| values.len() as f64);
+    }
     at(agent, list, key).map_or(0.0, length)
 }
 
-/// `lists[key] ||= []`. Without the lists this throws, as in Node: a request
-/// counted against nothing would wait for ever.
-pub(super) fn ensure(agent: &Rooted, list: List, key: &str) -> f64 {
+pub(super) fn empty_array() -> f64 {
+    handle_value(unsafe { perry_ffi::js_array_alloc(1) } as Handle)
+}
+
+/// `lists[key] ||= []`: the array, `None` in an unread list. Without the lists
+/// this throws, as in Node: a request counted against nothing would wait for
+/// ever.
+pub(super) fn ensure(agent: &Rooted, list: List, key: &str) -> Option<f64> {
+    if let Some(unread) = unread(agent, list) {
+        if values(unread, key).is_none() {
+            unread.push((key.to_string(), Vec::new()));
+        }
+        return None;
+    }
     super::session_cache::check_readable(lists(agent, list), key);
-    at(agent, list, key).unwrap_or_else(|| {
+    Some(at(agent, list, key).unwrap_or_else(|| {
         let scope = TransientRootScope::enter();
-        let entry = handle_value(unsafe { perry_ffi::js_array_alloc(1) } as Handle);
-        let entry = scope.root_nanbox(entry);
+        let entry = scope.root_nanbox(empty_array());
         let object = lists(agent, list);
         if is_object(object) {
             net::own_set(object, key, entry.get());
         }
         entry.get()
-    })
+    }))
 }
 
 /// `entry.push(value)`.
@@ -146,18 +220,33 @@ pub(super) fn append(entry: f64, value: f64) {
 pub(super) fn push(agent: &Rooted, list: List, key: &str, value: f64) {
     let scope = TransientRootScope::enter();
     let value = scope.root_nanbox(value);
-    let entry = ensure(agent, list, key);
-    append(entry, value.get());
+    match ensure(agent, list, key) {
+        Some(entry) => append(entry, value.get()),
+        None => {
+            if let Some(values) = unread(agent, list).and_then(|unread| values(unread, key)) {
+                values.push(value.get());
+            }
+        }
+    }
 }
 
 /// `lists[key][0]`, `None` without one.
 pub(super) fn first(agent: &Rooted, list: List, key: &str) -> Option<f64> {
+    if let Some(unread) = unread(agent, list) {
+        return values(unread, key)?.first().copied();
+    }
     let entry = at(agent, list, key).filter(|&entry| length(entry) > 0.0)?;
     Some(unsafe { js_dyn_index_get(entry, 0.0) })
 }
 
 /// Take the first or the last value of `lists[key]`.
 pub(super) fn take(agent: &Rooted, list: List, key: &str, first: bool) -> Option<f64> {
+    if let Some(unread) = unread(agent, list) {
+        return take_unread(unread, key, |values| {
+            let last = values.len().checked_sub(1)?;
+            Some(if first { 0 } else { last })
+        });
+    }
     let scope = TransientRootScope::enter();
     let entry = scope.root_nanbox(at(agent, list, key)?);
     let value = scope.root_nanbox(take_end(entry.get(), first));
@@ -167,6 +256,10 @@ pub(super) fn take(agent: &Rooted, list: List, key: &str, first: bool) -> Option
 
 /// Take `value` out of `lists[key]`.
 pub(super) fn remove(agent: &Rooted, list: List, key: &str, value: f64) {
+    if let Some(unread) = unread(agent, list) {
+        take_unread(unread, key, |values| position(values, value));
+        return;
+    }
     let scope = TransientRootScope::enter();
     let value = scope.root_nanbox(value);
     let Some(entry) = at(agent, list, key) else {
@@ -192,18 +285,26 @@ pub(super) fn remove(agent: &Rooted, list: List, key: &str, value: f64) {
     drop_if_empty(agent, list, key, entry.get());
 }
 
+fn position(values: &[f64], value: f64) -> Option<usize> {
+    values
+        .iter()
+        .position(|other| other.to_bits() == value.to_bits())
+}
+
 fn has(agent: &Rooted, list: List, key: &str, value: f64) -> bool {
+    if let Some(unread) = unread(agent, list) {
+        return values(unread, key).is_some_and(|values| position(values, value).is_some());
+    }
     at(agent, list, key).is_some_and(|entry| index_of(entry, value) >= 0.0)
 }
 
+/// `Object.keys(list)`, which throws for a receiver without the list.
 pub(super) fn keys(agent: &Rooted, list: List) -> Vec<String> {
-    let scope = TransientRootScope::enter();
-    let object = lists(agent, list);
-    if !is_object(object) {
-        return Vec::new();
+    if let Some(unread) = unread(agent, list) {
+        return unread.iter().map(|(key, _)| key.clone()).collect();
     }
-    let object = JsValue::from_bits(object.to_bits()).as_pointer::<ObjectHeader>();
-    let keys = scope.root_addr(unsafe { js_object_keys(object) } as Handle);
+    let scope = TransientRootScope::enter();
+    let keys = scope.root_addr(unsafe { js_object_keys_value(lists(agent, list)) } as Handle);
     let array = || keys.get() as *const perry_ffi::ArrayHeader;
     (0..unsafe { perry_ffi::js_array_length(array()) })
         .filter_map(|index| unsafe { perry_ffi::js_array_get(array(), index) }.to_owned_string())
@@ -214,7 +315,13 @@ pub(super) fn keys(agent: &Rooted, list: List) -> Vec<String> {
 pub(super) fn destroy_all(agent: &Rooted, list: List) {
     let scope = TransientRootScope::enter();
     let mut sockets = Vec::new();
-    for key in keys(agent, list) {
+    if let Some(unread) = unread(agent, list) {
+        let values = unread.iter().flat_map(|(_, values)| values);
+        sockets.extend(values.map(|value| scope.root_nanbox(*value)));
+    }
+    // An unread list has no arrays to walk.
+    let read = sockets.is_empty().then(|| keys(agent, list));
+    for key in read.unwrap_or_default() {
         let mut index = 0.0;
         while index < len(agent, list, &key) {
             let entry = at(agent, list, &key).unwrap_or(f64::from_bits(TAG_UNDEFINED));
@@ -395,12 +502,42 @@ pub(crate) fn release(socket: f64, current: bool, keep: bool) -> bool {
         return is_destroyed(socket.get()) && crate::client_turnloop::close_pending(socket.get());
     }
     if keep {
+        if let Some((agent, options)) = unseen_free(&scope, &socket) {
+            unsafe { connect::socket_free(&agent, &socket, &options, true) };
+            return false;
+        }
         let event = string_value("free");
         unsafe { call_method(socket.get(), "emit", &[event]) };
         return false;
     }
     net::destroy(socket.get());
     crate::client_turnloop::close_pending(socket.get())
+}
+
+/// The Agent and the options of `socket` when its `free` reaches only the
+/// listeners of this module on both emitters, so that the two events between
+/// here and [`connect::socket_free`] would show the program nothing.
+fn unseen_free<'a>(scope: &'a TransientRootScope, socket: &Rooted) -> Option<(Rooted, Rooted)> {
+    let left = scope.root_nanbox(listeners(socket.get()));
+    if left.get().to_bits() == TAG_UNDEFINED {
+        return None;
+    }
+    let [agent, options] =
+        [0, 2].map(|index| scope.root_nanbox(capture(closure_of(left.get()), index)));
+    let only = |emitter: &Rooted| unsafe {
+        let events = runtime_get(emitter.get(), b"_events");
+        is_object(events).then(|| runtime_get(events, b"free"))
+    };
+    if only(socket)?.to_bits() != capture(closure_of(left.get()), 3).to_bits()
+        || !connect::is_free_listener(only(&agent)?)
+    {
+        return None;
+    }
+    let unseen = unsafe {
+        let emit = runtime_get(socket.get(), b"emit");
+        connect::is_emit(emit, socket.get()) && connect::emits_unseen(&agent)
+    };
+    unseen.then_some((agent, options))
 }
 
 fn is_destroyed(socket: f64) -> bool {
@@ -418,9 +555,11 @@ pub(crate) fn same_peer(socket: f64, options: f64) -> Option<bool> {
     }
     let opened = scope.root_nanbox(capture(closure_of(left), 2));
     Some([b"host".as_slice(), b"port"].into_iter().all(|name| {
-        let [asked, opened] = [&options, &opened]
-            .map(|options| super::text(unsafe { runtime_get(options.get(), name) }));
-        asked == opened
+        let read = |options: &Rooted| unsafe { runtime_get(options.get(), name) };
+        let asked = scope.root_nanbox(read(&options));
+        let opened = scope.root_nanbox(read(&opened));
+        asked.get().to_bits() == opened.get().to_bits()
+            || super::text(asked.get()) == super::text(opened.get())
     }))
 }
 

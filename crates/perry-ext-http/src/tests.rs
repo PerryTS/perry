@@ -65,6 +65,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     let agent_options = young_gc_root();
     let active_socket = young_gc_root();
     let free_socket = young_gc_root();
+    let unread_socket = young_gc_root();
     let queue = young_gc_root();
     let mut request_listeners = HashMap::new();
     request_listeners.insert(
@@ -147,6 +148,10 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         lists: [active_socket, free_socket, queue]
             .map(|list| Some(f64::from_bits(POINTER_TAG | list as u64))),
         options: Some(f64::from_bits(POINTER_TAG | agent_options as u64)),
+        unread: [0, 1, 2].map(|_| {
+            let socket = f64::from_bits(POINTER_TAG | unread_socket as u64);
+            vec![("localhost::".to_string(), vec![socket])]
+        }),
         ..Default::default()
     });
     push_event(PendingHttpEvent::Upgrade {
@@ -187,6 +192,10 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     let agent = get_handle::<agent::AgentHandle>(agent_handle).unwrap();
     for (before, list) in [active_socket, free_socket, queue].iter().zip(agent.lists) {
         assert_rewritten(*before, (list.unwrap().to_bits() & PTR_MASK) as i64);
+    }
+    for list in &agent.unread {
+        let socket = list[0].1[0].to_bits() & PTR_MASK;
+        assert_rewritten(unread_socket, socket as i64);
     }
     assert_rewritten(
         agent_options,
