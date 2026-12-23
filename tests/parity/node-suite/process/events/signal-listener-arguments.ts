@@ -33,11 +33,11 @@ async function main() {
     console.log(signal, process.listenerCount(signal));
   }
   // The shape of a server's shutdown handler: the name picks the exit code.
-  const shutdown = (signal: NodeJS.Signals) => {
-    process.exit(signal === "SIGTERM" ? 143 : signal === "SIGINT" ? 130 : 128);
-  };
-  process.on("exit", (code) => console.log("exit", code));
-  process.on("SIGTERM", shutdown);
+  // (Printed, not used: a case has to exit with 0.)
+  process.on("SIGTERM", (signal: NodeJS.Signals) => {
+    console.log("exit code", signal === "SIGTERM" ? 143 : signal === "SIGINT" ? 130 : 128);
+    process.exit(0);
+  });
   process.kill(process.pid, "SIGTERM");
   await settle();
   console.log("not reached");
