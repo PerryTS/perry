@@ -37,6 +37,9 @@ fn moving_gc() -> MovingGc {
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     crate::gc::gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::gc_register_mutable_root_scanner(crate::object::scan_shape_cache_roots_mut);
+    // The realm's memoized intrinsics (`%TypedArray%` among them): a realm that is
+    // built between two collections of a test keeps their addresses here.
+    crate::gc::gc_register_mutable_root_scanner(crate::object::scan_object_cache_roots_mut);
     guards
 }
 
