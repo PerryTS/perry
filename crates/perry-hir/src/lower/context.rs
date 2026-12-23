@@ -164,8 +164,15 @@ impl LoweringContext {
         id
     }
 
+    /// The class `name` denotes here: the one this scope declares when it is
+    /// registered under a scope-local key (`class_renames`), else the one
+    /// registered as `name`.
     pub(crate) fn lookup_class(&self, name: &str) -> Option<ClassId> {
-        self.classes_index.get(name).map(|&idx| self.classes[idx].1)
+        self.class_renames
+            .get(name)
+            .and_then(|(key, _)| self.classes_index.get(key))
+            .or_else(|| self.classes_index.get(name))
+            .map(|&idx| self.classes[idx].1)
     }
 
     /// `name` is a module-level class or function declaration whose binding
@@ -230,7 +237,7 @@ impl LoweringContext {
         // under that plain name took the import's constructor, fields and
         // methods (and the import took the scoped class's layout).
         if self.lookup_class(name).is_none()
-            && self.lookup_imported_func(name).is_none()
+            && !self.names_import(name)
             && !super::expr_new_builtins::is_reified_global_builtin_constructor(name)
         {
             return None;
@@ -622,6 +629,19 @@ impl LoweringContext {
             .map(|(_, id, members)| (*id, members.as_slice()))
     }
 
+    /// The enum a reference to `name` reads. The enum table is flat, so once a
+    /// block's enum leaves scope with its local, an import of the same name is
+    /// the binding again. `perry/ui` enums are themselves imports.
+    pub(crate) fn enum_in_scope(&self, name: &str) -> Option<(EnumId, &[(String, EnumValue)])> {
+        let names_the_import = self.import_declaration_names.contains(name)
+            && self.lookup_local(name).is_none()
+            && !matches!(self.lookup_native_module(name), Some(("perry/ui", _)));
+        if names_the_import {
+            return None;
+        }
+        self.lookup_enum(name)
+    }
+
     pub(crate) fn lookup_enum_member(
         &self,
         enum_name: &str,
@@ -940,7 +960,8 @@ impl LoweringContext {
     pub(crate) fn shadows_unqualified_global(&self, name: &str) -> bool {
         self.lookup_local(name).is_some()
             || self.lookup_func(name).is_some()
-            || self.lookup_imported_func(name).is_some()
+            || self.imported_functions_index.contains_key(name)
+            || self.class_renames.contains_key(name)
             || self.lookup_class(name).is_some()
     }
 
@@ -1306,6 +1327,9 @@ impl LoweringContext {
     }
 
     pub(crate) fn lookup_imported_func(&self, name: &str) -> Option<&str> {
+        if self.import_is_shadowed(name) {
+            return None;
+        }
         self.imported_functions_index
             .get(name)
             .map(|&idx| self.imported_functions[idx].1.as_str())
@@ -1333,6 +1357,9 @@ impl LoweringContext {
     }
 
     pub(crate) fn lookup_builtin_named_import(&self, name: &str) -> Option<(&str, &str)> {
+        if self.import_is_shadowed(name) {
+            return None;
+        }
         self.builtin_named_imports
             .iter()
             .find(|(local, _, _)| local == name)
@@ -1379,6 +1406,28 @@ impl LoweringContext {
             .push((local_name, module_name, method_name));
     }
 
+    /// `name` is bound by an import (or a native `require`) somewhere in the
+    /// module, whether or not a nearer binding hides it here. A class that
+    /// takes such a name needs its own registration key: codegen and the class
+    /// table know the import by that name.
+    pub(crate) fn names_import(&self, name: &str) -> bool {
+        self.import_declaration_names.contains(name)
+            || self.imported_functions_index.contains_key(name)
+            || self.native_modules_index.contains_key(name)
+    }
+
+    /// A declaration nearer than the module scope hides the import `name`. An
+    /// `import` binds at module scope, where redeclaring it is an early error,
+    /// so any class, function or local in scope is the nearer one. A `require`
+    /// binding has its own scope, which `module_shadow_stack` tracks.
+    fn import_is_shadowed(&self, name: &str) -> bool {
+        self.import_declaration_names.contains(name)
+            && (self.class_renames.contains_key(name)
+                || self.resolve_class_inner_binding(name).is_some()
+                || self.lookup_func(name).is_some()
+                || self.lookup_local(name).is_some())
+    }
+
     pub(crate) fn lookup_native_module(&self, name: &str) -> Option<(&str, Option<&str>)> {
         // #wall5: a local binding (function parameter / `const`) named the same
         // as a registered native module (`url`, `util`, `path`, …) SHADOWS that
@@ -1389,7 +1438,7 @@ impl LoweringContext {
         // unimplemented-API gate fires (Next.js app-page-turbo: 88× `url.push`,
         // 84× `util.destroy`, the `url.o` render throw). Mirrors the scope-aware
         // `native_instances` shadowing (shadow_native_instance / truncate).
-        if self.module_shadow_stack.iter().any(|n| n == name) {
+        if self.import_is_shadowed(name) || self.module_shadow_stack.iter().any(|n| n == name) {
             return None;
         }
         self.native_modules_index.get(name).map(|&idx| {
@@ -1437,7 +1486,10 @@ impl LoweringContext {
     /// `truncate_module_shadow` at scope exit. Parallel to
     /// `shadow_native_instance_if_present`.
     pub(crate) fn shadow_native_module_if_present(&mut self, name: &str) {
-        if self.native_modules_index.contains_key(name) {
+        // `import_is_shadowed` resolves an `import` against the live scopes.
+        if self.native_modules_index.contains_key(name)
+            && !self.import_declaration_names.contains(name)
+        {
             self.module_shadow_stack.push(name.to_string());
         }
     }
@@ -1454,6 +1506,9 @@ impl LoweringContext {
     }
 
     pub(crate) fn lookup_builtin_module_alias(&self, name: &str) -> Option<&str> {
+        if self.import_is_shadowed(name) {
+            return None;
+        }
         self.builtin_module_aliases_index
             .get(name)
             .map(|&idx| self.builtin_module_aliases[idx].1.as_str())
@@ -1462,7 +1517,7 @@ impl LoweringContext {
     /// Does `name` denote `module` as a builtin namespace at this point?
     ///
     /// Canonical names such as `fs` and `path` are accepted for the historical
-    /// implicit-namespace lowering when no ordinary local shadows them. Imports
+    /// implicit-namespace lowering when no ordinary binding shadows them. Imports
     /// may use any registered alias; the native-module shadow stack records
     /// when an inner local masks one of those aliases.
     ///
@@ -1478,10 +1533,7 @@ impl LoweringContext {
     pub(crate) fn is_builtin_module_namespace(&self, name: &str, module: &str) -> bool {
         let alias_matches = self.lookup_builtin_module_alias(name) == Some(module)
             && !self.module_shadow_stack.iter().any(|shadow| shadow == name);
-        alias_matches
-            || (name == module
-                && self.lookup_local(name).is_none()
-                && self.lookup_imported_func(name).is_none())
+        alias_matches || (name == module && !self.shadows_unqualified_global(name))
     }
 
     /// #1750: record `const w = <root>.win32` / `.posix` so that later

@@ -873,6 +873,9 @@ pub struct LoweringContext {
     /// `lookup_imported_func` does not answer for them; code that asks what a
     /// receiver's annotation names must consult this set too.
     pub(crate) type_only_import_names: HashSet<String>,
+    /// Local names the module's `import` declarations bind to a value, native
+    /// modules included; see `LoweringContext::import_is_shadowed`.
+    pub(crate) import_declaration_names: HashSet<String>,
     /// #5432: locals initialized from a member-call `.fetch(...)` — the
     /// Fetch-API / WinterCG convention every server framework exposes (Hono
     /// `app.fetch`, itty-router, Cloudflare Workers handlers) returns a native
