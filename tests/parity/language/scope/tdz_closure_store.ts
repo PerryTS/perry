@@ -51,6 +51,29 @@ console.log("method", new Holder().set(4));
   let z: any = 0;
   const it2 = gen(); it2.next(); it2.next(6);
   console.log("generator", z);
+  // A class member captures the binding too, in a loop that suspends.
+  const early2: any[] = [];
+  for (let q = 0; q < 2; q++) {
+    const f = () => { c = 5; };
+    try { if (q) f(); } catch (e: any) { early2.push(e.name); }
+    await 1;
+    let c: any = 0;
+    class K { m() { c = 1; return c; } get() { return c; } }
+    f(); early2.push(new K().get(), new K().m(), c);
+  }
+  console.log("async class", early2.join());
+  function* loop(): any {
+    for (let q = 0; q < 2; q++) {
+      const f = () => { c = 5; }, g = () => { c += 2; return c; };
+      try { if (q) f(); } catch (e: any) { yield e.name; }
+      try { if (q) g(); } catch (e: any) { yield e.name; }
+      yield q;
+      let c: any = 0;
+      class K { m() { c = 1; return c; } get() { return c; } }
+      f(); yield new K().get(); yield new K().m(); yield g();
+    }
+  }
+  console.log("generator class", [...loop()].join());
 })();
 {
   const f = () => { b = 1; };
