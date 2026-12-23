@@ -28,6 +28,7 @@ mod escape_objects;
 pub(crate) mod exact_i32_range;
 #[cfg(test)]
 mod exact_i32_range_source_tests;
+mod flat_const_tables;
 mod hir_facts;
 mod hoisted_callback_calls;
 mod hot_callees;
@@ -106,6 +107,7 @@ pub(crate) use definite_init::DefiniteInit;
 pub(crate) use escape_arrays::{const_index, MAX_SCALAR_OBJECT_FIELDS};
 pub(crate) use escape_check::{check_escapes_in_stmts, find_new_candidates};
 pub(crate) use escape_news::MAX_SCALAR_ARRAY_LEN;
+pub(crate) use flat_const_tables::flat_const_tables;
 pub(crate) use hir_facts::{
     collect_native_region_fact_graph, collect_native_region_fact_graph_with_spec_params,
     NativeRegionFactGraph,
@@ -129,9 +131,7 @@ pub(crate) use integer_locals::{
 pub(crate) use literal_method_home::literal_method_home_classes;
 pub(crate) use local_refs::{expr_contains_local_get, mark_all_candidate_refs_in_expr};
 pub(crate) use loop_pushed_arrays::{loop_pushed_arrays, PushedArrays};
-pub(crate) use mutation::{
-    body_contains_closure, declares_local, flat_const_array_uses_are_read_only, has_any_mutation,
-};
+pub(crate) use mutation::{body_contains_closure, declares_local, has_any_mutation};
 pub(crate) use number_by_construction::collect_number_by_construction_locals;
 pub(crate) use object_create_proto::{object_create_protos, ObjectCreateProtos};
 pub(crate) use object_literal_exports::{

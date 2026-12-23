@@ -219,10 +219,11 @@ pub(crate) use i32_fast_path::clamp_calls;
 pub(crate) use i32_fast_path::exact as exact_sum;
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
-    can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region, flat_const_index_get_target,
-    imul_operand_i32_lowerable_in_current_region, is_exact_int32_write, is_known_i32_range,
-    lower_expr_as_i32, lower_expr_native, lower_imul_operand_i32, lower_packed_u32_loop_index_get,
-    try_flat_const_2d_int, try_lower_flat_const_index_get,
+    bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
+    flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
+    is_exact_int32_write, is_known_i32_range, lower_expr_as_i32, lower_expr_native,
+    lower_imul_operand_i32, lower_packed_u32_loop_index_get, try_flat_const_2d_int,
+    try_lower_flat_const_index_get,
 };
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
@@ -2067,11 +2068,11 @@ pub(crate) struct FnCtx<'a> {
 
     /// (Issue #50) Per-function row aliases. When a function declares
     /// `let krow = X[i]` where `X` is in `flat_const_arrays`, this map
-    /// records `krow_id → (X_id, <cloned row_index expr>)`. The
+    /// records `krow_id → (X_id, <i32 slot of the row>)`. The
     /// `IndexGet` lowering then recognises `krow[j]` as a flat-const
     /// access and emits the same fast path as the inline `X[i][j]`
     /// shape.
-    pub array_row_aliases: std::collections::HashMap<u32, (u32, Box<perry_hir::Expr>)>,
+    pub array_row_aliases: std::collections::HashMap<u32, (u32, String)>,
 
     /// Pre-computed `ptr`-typed data-base-pointer slots for Buffer/Uint8Array
     /// locals. When HIR facts prove a non-mutable local owns a fresh u8 buffer,

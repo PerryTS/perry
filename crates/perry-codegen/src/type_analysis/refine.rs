@@ -189,8 +189,8 @@ pub(crate) fn proven_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
     }
     match init {
         // The flat-const element lowering yields a raw Number (issue #50).
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
-            if crate::expr::flat_const_index_get_target(ctx, object, index).is_some() =>
+        Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }
+            if crate::expr::flat_const_index_get_target(ctx, object).is_some() =>
         {
             Some(HirType::Number)
         }
@@ -736,8 +736,8 @@ pub(crate) fn refine_type_from_init(ctx: &FnCtx<'_>, init: &Expr) -> Option<HirT
             }
         }
         // The flat-const element lowering yields a raw Number (issue #50).
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
-            if crate::expr::flat_const_index_get_target(ctx, object, index).is_some() =>
+        Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }
+            if crate::expr::flat_const_index_get_target(ctx, object).is_some() =>
         {
             Some(HirType::Number)
         }
