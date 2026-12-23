@@ -629,7 +629,8 @@ pub(crate) const NODE_CORE_UTIL_BUFFER_ROWS: &[NativeModSig] = &[
     },
     // #2901: TC39 `Uint8Array.fromBase64(str, opts)` / `fromHex(str)`.
     // Routed via the buffer module (Uint8Array ≡ Buffer in Perry); the
-    // runtime decodes strictly into a fresh BufferHeader.
+    // runtime decodes strictly into a fresh BufferHeader. The text goes over as
+    // the value itself: the runtime refuses one that is not a String.
     NativeModSig {
         module: "buffer",
         has_receiver: false,
