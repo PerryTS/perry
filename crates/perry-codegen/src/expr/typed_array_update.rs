@@ -285,6 +285,7 @@ fn lower_kind(
     let decrement = matches!(op, BinaryOp::Sub);
     let step_arg = if decrement { "0" } else { "1" };
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let held = super::typed_element::rmw_held(ctx, object, kind, proven);
     rooting::with_rooted_group(ctx, 2, |ctx, group| {
         let obj = group.lower(ctx, object, true)?;
         let idx = group.lower(ctx, index, true)?;
@@ -304,6 +305,7 @@ fn lower_kind(
                 kind,
                 integer_index,
                 proven,
+                held.as_ref(),
                 decrement,
                 &slow_label,
             )
@@ -391,6 +393,7 @@ fn lower_kind_lane(
     let strict_i32 = if strict { "1" } else { "0" };
     let decrement = matches!(op, BinaryOp::Sub);
     let step_arg = if decrement { "0" } else { "1" };
+    let held = super::typed_element::rmw_held(ctx, object, kind, proven);
     rooting::with_operands_rooted_across_reread(
         ctx,
         &[object],
@@ -429,6 +432,7 @@ fn lower_kind_lane(
                 kind,
                 true,
                 proven,
+                held.as_ref(),
                 decrement,
                 &key_exit_label,
             );

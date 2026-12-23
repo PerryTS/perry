@@ -140,6 +140,15 @@ fn const_enabled() -> bool {
     )
 }
 
+/// `PERRY_TA_HOLD_RMW=0`: a read-modify-write takes no held slots and
+/// `x[k]++` is no hold site: main before R-TA-HOLD covered them (A/B arm).
+pub(crate) fn rmw_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_TA_HOLD_RMW").ok().as_deref(),
+        Some("0") | Some("off") | Some("false")
+    )
+}
+
 fn diag() -> bool {
     std::env::var("PERRY_TA_HOLD_DIAG").as_deref() == Ok("1")
 }
@@ -203,6 +212,13 @@ fn site(e: &Expr) -> Option<(u32, u32)> {
             element_offset,
             ..
         } => (object, *element_offset),
+        // `id[k]++`: its admitted arm reads and writes the element through
+        // the held slots (`typed_element::rmw_held`).
+        Expr::IndexUpdate {
+            object,
+            element_offset,
+            ..
+        } if rmw_enabled() => (object, *element_offset),
         // `a[i] = v` where `a` has no static type: the computed store keeps
         // its PutValue form and reaches the same proven element store
         // (`proxy_reflect` -> `index_set`) with `target` as the receiver.

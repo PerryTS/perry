@@ -477,6 +477,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_TARGET_CPU",
     "PERRY_TA_HOLD",
     "PERRY_TA_HOLD_CONST",
+    "PERRY_TA_HOLD_RMW",
     "PERRY_TA_HOLD_SABOTAGE",
     "PERRY_TA_HOLD_SINK",
     "PERRY_TA_INBOUNDS",
