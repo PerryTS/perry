@@ -3509,7 +3509,7 @@ jobs:
           registry-url: "https://registry.npmjs.org"
 
       - name: Pin npm to the 11 major (same as npm-publish)
-        run: npm install -g npm@11
+        run: npm install -g npm@11 --min-release-age=7
 
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
@@ -3700,7 +3700,7 @@ jobs:
         # misleading 404 ("'pkg@ver' is not in this registry") on PUT. See
         # npm/cli#9088. Pinned to the 11 major: npm 12 changed `npm pack
         # --json` output and has not been through a publish here.
-        run: npm install -g npm@11
+        run: npm install -g npm@11 --min-release-age=7
 
       - name: Download all build artifacts
         uses: ./.github/actions/perry/actions/download-artifact # v8
