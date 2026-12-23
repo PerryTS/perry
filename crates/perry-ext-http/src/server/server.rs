@@ -34,7 +34,7 @@ pub(crate) mod object;
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
     abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
-    has_in_flight_requests, reap_in_flight_requests, response_writable_ended, retire_response,
+    has_in_flight_requests, reap_in_flight_requests, response_writable_ended,
 };
 pub(crate) mod deferred_events;
 pub use deferred_events::ListenError;

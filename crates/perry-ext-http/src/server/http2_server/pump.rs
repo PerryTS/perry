@@ -93,6 +93,12 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
                     crate::server::server::take_server_event_listeners(&mut server.base, "stream")
                 })
                 .unwrap_or_default();
+            super::server_stream::attach_exchange(
+                pending.h2_stream_handle,
+                pending.request_handle(),
+                pending.response_handle(),
+                !request_listeners.is_empty(),
+            );
             emit(server_this, &stream_listeners, || {
                 [
                     handle_to_pointer_f64(pending.h2_stream_handle),
@@ -102,17 +108,11 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         }
     }
     unsafe { js_promise_run_microtasks() };
-    if request_listeners.is_empty() && pending.h2_stream_handle != 0 {
-        // Only the `'stream'` listener saw this request: nothing holds the pair.
-        perry_ffi::drop_handle(pending.request_handle());
-        crate::server::server::retire_response(pending.response_handle(), None);
-    } else {
-        // A compat handler may resume after `drain`, a timer, or an await.
-        // Keep its handles alive and let the shared pump deliver drain events.
-        pending.response = res_root.get();
-        pending.request = req_root.get();
-        finalize_or_park_request(&pending);
-    }
+    // A listener may resume after `drain`, a timer, or an await. Keep the
+    // handles alive and let the shared pump deliver drain events.
+    pending.response = res_root.get();
+    pending.request = req_root.get();
+    finalize_or_park_request(&pending);
 }
 
 /// A session's `'close'`, from its transport's close: a server session's
@@ -306,6 +306,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
         }
         Http2PendingEvent::ClientStreamClose { stream_handle } => {
+            super::server_stream::release_exchange(stream_handle);
             let listeners = stream_listeners(stream_handle, "close");
             emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
         }
@@ -445,7 +446,6 @@ mod tests {
             listeners: HashMap::new(),
             close_callbacks: Vec::new(),
             close_emitted: false,
-            pending_callbacks: Vec::new(),
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,

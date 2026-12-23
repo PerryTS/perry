@@ -100,6 +100,7 @@ pub(crate) fn finalize_request_handles_deferred(
     let roots = TransientRootScope::enter();
     let request = roots.root_nanbox(request);
     let response = roots.root_nanbox(response);
+    crate::server::http2_server::server_stream::detach_exchange(object_handle(response.get()));
     close_incoming_message(object_handle(request.get()));
     retire_incoming_message(object_handle(request.get()));
     retire_response(object_handle(response.get()), recycle_deadline);

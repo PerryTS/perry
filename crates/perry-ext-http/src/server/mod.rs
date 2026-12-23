@@ -275,7 +275,10 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         for cb in session.close_callbacks.iter_mut() {
             visitor.visit_i64_slot(cb);
         }
-        for cb in session.pending_callbacks.iter_mut() {
+        for (_, cb) in session.ping_sent.iter_mut() {
+            visitor.visit_i64_slot(cb);
+        }
+        for (_, _, cb) in session.settings_sent.iter_mut() {
             visitor.visit_i64_slot(cb);
         }
         visitor.visit_i64_slot(&mut session.timeout_callback);

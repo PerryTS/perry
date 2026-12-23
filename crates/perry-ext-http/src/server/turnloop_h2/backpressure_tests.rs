@@ -180,3 +180,41 @@ fn http2_compat_pump_keeps_unfinished_response_alive() {
     assert!(get_handle::<String>(request).is_none());
     perry_ffi::drop_handle(server_handle);
 }
+
+/// Answered with its body still in the outbox, the pair is retired while the
+/// transport stream lives: a later reset must not abort whoever has the id now.
+#[test]
+fn a_retired_pair_is_named_by_neither_the_transport_nor_the_stream() {
+    let f = Fixture::new();
+    let request = register_handle(String::from("request fixture"));
+    let stream = crate::server::http2_server::register_turnloop_stream_handle(
+        f.session,
+        f.conn,
+        1,
+        Vec::new(),
+    );
+    with_owned(f.conn, |c| c.streams[0].request_handle = request);
+    crate::server::http2_server::server_stream::attach_exchange(stream, request, f.response, false);
+    get_handle_mut::<response::ServerResponse>(f.response)
+        .unwrap()
+        .writable_ended = true;
+    crate::server::http2_server::server_stream::detach_exchange(f.response);
+    let exchange = get_handle::<crate::server::http2_server::Http2StreamHandle>(stream)
+        .and_then(|s| s.exchange)
+        .unwrap();
+    assert_eq!((exchange.request, exchange.response), (0, 0));
+    crate::server::turnloop_serve::take_aborted();
+    with_owned(f.conn, |c| super::super::stream::on_reset(c, 1, 8));
+    assert!(crate::server::turnloop_serve::take_aborted().is_empty());
+    perry_ffi::drop_handle(stream);
+    perry_ffi::drop_handle(request);
+}
+
+#[test]
+fn a_reset_stream_is_a_gone_peer_while_its_session_lives() {
+    let f = Fixture::new();
+    assert!(!response::stream_receiver_gone(f.response));
+    with_owned(f.conn, |c| super::super::stream::on_reset(c, 1, 8));
+    assert!(peek(f.conn, |_| ()).is_some());
+    assert!(response::stream_receiver_gone(f.response));
+}

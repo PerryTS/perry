@@ -39,7 +39,7 @@ fn turnloop_of(handle: i64) -> Option<crate::server::turnloop_h2::target::Target
     super::turnloop_conn_of_session(handle)
 }
 
-fn is_nullish(value: f64) -> bool {
+pub(super) fn is_nullish(value: f64) -> bool {
     let v = JsValue::from_bits(value.to_bits());
     v.is_undefined() || v.is_null()
 }
@@ -92,12 +92,12 @@ pub(crate) fn queue_session_ping(handle: i64, args: &[f64]) -> f64 {
         if !crate::server::turnloop_h2::control::send_ping(conn, data) {
             return bool_value(false);
         }
-        // The callback lives in `pending_callbacks` — which
-        // `scan_http_server_roots` visits, so it survives the round trip — and
-        // is fired by `complete_turnloop_ping` from `Event::Ping { ack: true }`.
+        // `scan_http_server_roots` visits the callback, and
+        // `complete_turnloop_ping` fires it from `Event::Ping { ack: true }`.
         if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
-            session.pending_callbacks.push(callback);
-            session.ping_sent.push_back(std::time::Instant::now());
+            session
+                .ping_sent
+                .push_back((std::time::Instant::now(), callback));
         }
         return bool_value(true);
     }
@@ -124,7 +124,7 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
     // them in order.
     let mut settings = get_handle::<Http2SessionHandle>(handle)
         .map(|session| match session.settings_sent.back() {
-            Some((_, pending)) => pending.clone(),
+            Some((_, pending, _)) => pending.clone(),
             None => session.local_settings.clone(),
         })
         .unwrap_or_default();
@@ -139,11 +139,8 @@ pub(crate) fn queue_session_settings(handle: i64, args: &[f64]) -> f64 {
         if let Some(session) = get_handle_mut::<Http2SessionHandle>(handle) {
             session
                 .settings_sent
-                .push_back((std::time::Instant::now(), effective));
+                .push_back((std::time::Instant::now(), effective, callback));
             session.pending_settings_ack = true;
-            if callback != 0 {
-                session.pending_callbacks.push(callback);
-            }
         }
         return f64::from_bits(TAG_UNDEFINED);
     }

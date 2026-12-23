@@ -6,6 +6,29 @@ use crate::server::http2_server::{
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::types::TAG_UNDEFINED;
 
+/// What only a server stream answers to (`http2_server::server_stream`).
+static SERVER_METHODS: [&[u8]; 11] = [
+    b"once",
+    b"prependOnceListener",
+    b"read",
+    b"pause",
+    b"resume",
+    b"pipe",
+    b"@@asyncIterator",
+    b"write",
+    b"cork",
+    b"uncork",
+    b"destroy",
+];
+
+pub(crate) fn server_method(handle: i64, name: &str) -> Option<&'static [u8]> {
+    let method = SERVER_METHODS
+        .iter()
+        .find(|method| **method == name.as_bytes())?;
+    get_handle::<Http2StreamHandle>(handle)?.exchange?;
+    Some(method)
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
     handle: i64,
@@ -21,6 +44,10 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
             "on" => bind_handle_method(handle, b"on"),
             "addListener" => bind_handle_method(handle, b"addListener"),
             "setEncoding" => bind_handle_method(handle, b"setEncoding"),
+            "pushAllowed" => bool_value(false),
+            name if let Some(method) = server_method(handle, name) => {
+                bind_handle_method(handle, method)
+            }
             "respond" => bind_handle_method(handle, b"respond"),
             "end" => bind_handle_method(handle, b"end"),
             "close" => bind_handle_method(handle, b"close"),

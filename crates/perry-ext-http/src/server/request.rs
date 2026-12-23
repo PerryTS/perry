@@ -81,6 +81,9 @@ pub struct IncomingMessage {
     /// Pause/resume flag — toggled by `.pause()` / `.resume()`. Phase 1
     /// honors this only for the synthetic data emit.
     pub paused: bool,
+    /// `.resume()` ran with no `'data'` listener: the body is discarded on the
+    /// next turn if none has come.
+    pub(crate) discarding: bool,
     /// Encoding requested through `req.setEncoding(enc)`. `None`
     /// preserves Node's default Buffer chunks.
     pub encoding: Option<String>,
@@ -145,6 +148,7 @@ impl IncomingMessage {
             body_taken: false,
             end_emitted: false,
             paused: false,
+            discarding: false,
             encoding: None,
             trailers: HashMap::new(),
             signal_controller: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -159,6 +163,19 @@ impl IncomingMessage {
             connection_bytes_written: 0,
             peer_certificate_cn: None,
         }
+    }
+
+    /// The same message with nothing read from it yet.
+    pub(crate) fn unread_copy(&self) -> Self {
+        Self::new(
+            self.method.clone(),
+            self.url.clone(),
+            self.headers.clone(),
+            self.raw_headers.clone(),
+            self.body_bytes.clone(),
+            self.remote_address.clone(),
+            self.remote_port,
+        )
     }
 }
 
@@ -203,6 +220,10 @@ fn ensure_signal(im: &mut IncomingMessage) -> f64 {
         let signal = js_abort_controller_signal(controller);
         im.signal_controller = object_value(controller);
         im.signal = object_value(signal);
+    }
+    // Created after the close that would have aborted it.
+    if im.close_emitted {
+        abort_signal(im);
     }
     im.signal
 }
@@ -617,6 +638,11 @@ pub extern "C" fn js_node_http_im_resume(handle: i64) {
         if !im.data_emitted && !im.body_bytes.is_empty() && !data_listeners.is_empty() {
             should_emit_data = true;
             im.data_emitted = true;
+        }
+        if !im.data_emitted && !im.body_bytes.is_empty() {
+            im.discarding = true;
+            schedule_readable_turn(handle);
+            return;
         }
         if !im.end_emitted && !end_listeners.is_empty() {
             should_emit_end = true;
@@ -1163,6 +1189,9 @@ unsafe extern "C" fn readable_turn(
         let listeners = match message_mut(handle) {
             Some(im) => {
                 im.readable_scheduled = false;
+                if std::mem::take(&mut im.discarding) && !im.paused {
+                    im.data_emitted = true;
+                }
                 im.listeners.get("readable").cloned().unwrap_or_default()
             }
             None => return f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -1216,9 +1245,6 @@ pub(crate) fn close_incoming_message(handle: i64) {
         }
         im.close_emitted = true;
         close_listeners = im.listeners.get("close").cloned().unwrap_or_default();
-        if !close_listeners.is_empty() {
-            ensure_signal(im);
-        }
         abort_signal(im);
     } else {
         return;

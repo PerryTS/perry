@@ -172,7 +172,6 @@ pub unsafe extern "C" fn js_node_http2_connect(
             listeners,
             close_callbacks: Vec::new(),
             close_emitted: false,
-            pending_callbacks: Vec::new(),
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
@@ -564,7 +563,6 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             close_callbacks: Vec::new(),
             close_emitted: false,
-            pending_callbacks: Vec::new(),
             ping_sent: Default::default(),
             settings_sent: Default::default(),
             timeout_callback: 0,
@@ -780,9 +778,8 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             encoding: None,
             response_status: 0,
-            response_headers: Vec::new(),
             turnloop_conn: 0,
-            turnloop_responded: false,
+            exchange: None,
             request_started: true,
             close_queued: false,
         });
@@ -859,9 +856,8 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             encoding: None,
             response_status: 200,
-            response_headers: Vec::new(),
             turnloop_conn: 0,
-            turnloop_responded: false,
+            exchange: None,
             request_started: true,
             close_queued: false,
         })
@@ -882,14 +878,14 @@ pub(crate) mod tests {
         assert_eq!(events_for(stream_handle), vec!["data", "end", "close"]);
     }
 
-    /// A server stream's `'close'` is not queued on this path.
     #[test]
-    fn a_server_stream_queues_no_client_close() {
+    fn a_server_stream_queues_one_close() {
         let mut session = client_session(0);
         session.session_type = 0;
         let stream_handle = stream_of(register_handle(session));
         crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
-        assert!(events_for(stream_handle).is_empty());
+        crate::server::http2_server::mark_turnloop_stream_closed(stream_handle);
+        assert_eq!(events_for(stream_handle), vec!["close"]);
     }
 
     /// `session.request()` on a session that is not on turnloop: the stream must
@@ -911,9 +907,8 @@ pub(crate) mod tests {
             listeners: HashMap::new(),
             encoding: None,
             response_status: 0,
-            response_headers: Vec::new(),
             turnloop_conn: 0,
-            turnloop_responded: false,
+            exchange: None,
             request_started: false,
             close_queued: false,
         });

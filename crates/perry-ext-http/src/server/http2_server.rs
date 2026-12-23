@@ -48,6 +48,7 @@ unsafe extern "C" {
 mod controls;
 pub(crate) mod dispatch;
 mod pump;
+pub(crate) mod server_stream;
 mod session;
 mod turnloop_glue;
 mod turnloop_listen;
@@ -197,19 +198,27 @@ pub struct Http2SessionHandle {
     pub close_callbacks: Vec<i64>,
     /// `'close'` has been emitted; a session emits it once.
     pub close_emitted: bool,
-    pub pending_callbacks: Vec<i64>,
-    /// When each PING still awaiting its acknowledgement was sent, oldest
-    /// first; the ack measures the round trip from it.
-    pub ping_sent: std::collections::VecDeque<std::time::Instant>,
+    /// The PINGs still awaiting acknowledgement, oldest first: when each was
+    /// sent, which the ack measures the round trip from, and its callback.
+    pub ping_sent: std::collections::VecDeque<(std::time::Instant, i64)>,
     /// The SETTINGS frames still awaiting acknowledgement, oldest first: when
-    /// each was sent and what it asks for. `local_settings` takes the values
-    /// only when the peer acknowledges them.
-    pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState)>,
+    /// each was sent, what it asks for and its callback, or zero.
+    /// `local_settings` takes the values only when the peer acknowledges them.
+    pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState, i64)>,
     pub timeout_callback: i64,
     /// The turnloop connection carrying this session, or zero when the
     /// session has no transport at all. Every control surface routes on this:
     /// non-zero means the frame reaches a wire.
     pub turnloop_conn: i64,
+}
+
+/// The compat pair a server stream reads its body from and answers through.
+#[derive(Clone, Copy)]
+pub(crate) struct StreamExchange {
+    pub(crate) request: i64,
+    pub(crate) response: i64,
+    /// `request` is this stream's own copy.
+    pub(crate) owns_request: bool,
 }
 
 pub struct Http2StreamHandle {
@@ -226,17 +235,16 @@ pub struct Http2StreamHandle {
     pub listeners: HashMap<String, Vec<i64>>,
     pub encoding: Option<String>,
     pub response_status: u16,
-    pub response_headers: Vec<(String, String)>,
+    /// A server stream's request and response.
+    pub(crate) exchange: Option<StreamExchange>,
     /// The turnloop connection this server stream belongs to; zero for a
     /// stream with no connection behind it. When set, `id` carries the real
     /// RFC 9113 stream id rather than the process-global odd counter.
     pub turnloop_conn: i64,
-    /// Whether `respond()` / `end()` already produced a response.
-    pub turnloop_responded: bool,
     /// The client request went to the transport; a later `end()` must not open
     /// a second stream.
     pub request_started: bool,
-    /// A client stream's `'close'` is queued; it fires once, after whichever
+    /// The stream's `'close'` is queued; it fires once, after whichever
     /// terminal event (`'end'`, `'error'`, a reset) retired the stream.
     pub close_queued: bool,
 }

@@ -184,6 +184,8 @@ pub struct ResponseState {
     /// request after the first one was destroyed. `None` for a standalone
     /// `new http.ServerResponse(req)` and a bare `OutgoingMessage`.
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
+    /// The `Http2StreamHandle` that answers through this response, or zero.
+    pub(crate) h2_stream: i64,
     /// The `http2` compat API's response: its prototype is
     /// `Http2ServerResponse.prototype`, not `ServerResponse.prototype`
     /// (#13802).
@@ -288,6 +290,7 @@ impl ResponseState {
             standalone_req_method: None,
             destroyed: false,
             turnloop: None,
+            h2_stream: 0,
             http2_compat: false,
             turnloop_streaming: false,
             corked: 0,

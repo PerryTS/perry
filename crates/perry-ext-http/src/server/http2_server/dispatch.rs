@@ -7,7 +7,6 @@ use perry_ffi::{alloc_string, get_handle, get_handle_mut, register_handle, Strin
 use std::collections::HashMap;
 
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::response::ResponseShape;
 use crate::server::types::{
     jsvalue_to_body_bytes, jsvalue_to_owned_string, read_string_header, TAG_UNDEFINED,
 };
@@ -70,9 +69,8 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
                     listeners: HashMap::new(),
                     encoding: None,
                     response_status: 200,
-                    response_headers: Vec::new(),
                     turnloop_conn: 0,
-                    turnloop_responded: false,
+                    exchange: None,
                     request_started: false,
                     close_queued: false,
                 });
@@ -274,6 +272,9 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
         } else {
             &[]
         };
+        if let Some(value) = super::server_stream::dispatch(handle, &method, args) {
+            return value;
+        }
         let self_ref = handle_to_pointer_f64(handle);
         match method.as_str() {
             "on" | "addListener" if args.len() >= 2 => {
@@ -294,62 +295,13 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                 }
                 self_ref
             }
-            "respond" if !args.is_empty() => {
-                unsafe extern "C" {
-                    fn js_is_truthy(value: f64) -> i32;
-                }
-                // Reading the option allocates, which can move the headers.
-                let scope = perry_ffi::TransientRootScope::enter();
-                let headers = scope.root_nanbox(args[0]);
-                let end_stream = args.get(1).is_some_and(|options| {
-                    let options = perry_ffi::JsValue::from_bits(options.to_bits());
-                    let flag = perry_ffi::object_field_by_name(options, "endStream");
-                    js_is_truthy(f64::from_bits(flag.bits())) != 0
-                });
-                let headers = parse_headers_object(headers.get());
-                let mut bodyless = false;
-                if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
-                    stream.headers_sent = true;
-                    stream.sent_headers = headers
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect();
-                    stream.response_status = headers
-                        .get(":status")
-                        .and_then(|status| status.parse::<u16>().ok())
-                        .unwrap_or(200);
-                    stream.response_headers = headers
-                        .iter()
-                        .filter(|(name, _)| !name.starts_with(':'))
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect();
-                    bodyless = matches!(stream.response_status, 204 | 205 | 304)
-                        || stream.request_headers.get(":method").map(String::as_str)
-                            == Some("HEAD");
-                }
-                // Node ends the stream itself when the response has no body.
-                if end_stream || bodyless {
-                    end_server_h2_stream(handle, Vec::new());
-                }
-                self_ref
-            }
             "end" => {
                 let body = args
                     .first()
                     .copied()
                     .and_then(jsvalue_to_body_bytes)
                     .unwrap_or_default();
-                let is_server_stream = get_handle::<Http2StreamHandle>(handle)
-                    .and_then(|stream| {
-                        get_handle::<Http2SessionHandle>(stream.session_handle)
-                            .map(|session| session.session_type == 0)
-                    })
-                    .unwrap_or(false);
-                if is_server_stream {
-                    end_server_h2_stream(handle, body);
-                } else {
-                    start_client_request(handle, body);
-                }
+                start_client_request(handle, body);
                 self_ref
             }
             "close" => {
@@ -358,22 +310,9 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                     .and_then(|v| numeric_value(*v))
                     .filter(|n| n.is_finite() && *n >= 0.0)
                     .map(|n| n as u32);
-                let turnloop = super::turnloop_target_of_stream(handle);
-                if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
-                    stream.closed = true;
-                    stream.destroyed = true;
-                    stream.turnloop_responded = true;
-                }
-                // Node's `stream.close([code])` emits RST_STREAM with NO_ERROR by
-                // default. The legacy transport had no way to send one at all.
-                if let Some((conn, h2_id)) = turnloop {
-                    crate::server::turnloop_h2::destroy_stream(conn, h2_id, code.unwrap_or(0));
-                }
-                self_ref
-            }
-            // Not implemented: answers without the file, so the client is not left waiting.
-            "respondWithFD" | "respondWithFile" => {
-                end_server_h2_stream(handle, Vec::new());
+                // Node's `stream.close([code])` emits RST_STREAM, with NO_ERROR
+                // by default.
+                super::server_stream::close(handle, code.unwrap_or(0));
                 self_ref
             }
             "setTimeout" | "priority" | "additionalHeaders" | "pushStream" | "sendTrailers" => {
@@ -381,47 +320,6 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
             }
             _ => undef,
         }
-    }
-}
-
-/// `stream.end([body])` on a server-side `Http2Stream`.
-///
-/// The frames are encoded and submitted on this thread.
-fn end_server_h2_stream(handle: i64, body: Vec<u8>) {
-    let turnloop = super::turnloop_target_of_stream(handle);
-    let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
-        return;
-    };
-    if stream.turnloop_responded {
-        return;
-    }
-    stream.closed = true;
-    stream.destroyed = true;
-    stream.headers_sent = true;
-    let status = stream.response_status;
-    // RFC 9113 §8.1.1: these carry no body, so they carry no length either.
-    // Nothing drops the header on the way to a frame, so it is not added in
-    // the first place.
-    let bodyless = matches!(status, 204 | 304) || (100..200).contains(&status);
-    let mut headers = stream.response_headers.clone();
-    if !bodyless
-        && !headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-    {
-        headers.push(("Content-Length".to_string(), body.len().to_string()));
-    }
-    let shape = ResponseShape {
-        status,
-        status_message: None,
-        headers,
-        trailers: Vec::new(),
-        body,
-        auto_content_length: false,
-    };
-    if let Some((conn, h2_id)) = turnloop {
-        stream.turnloop_responded = true;
-        crate::server::turnloop_h2::h2_send_response(conn, h2_id, shape);
     }
 }
 

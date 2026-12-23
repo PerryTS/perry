@@ -495,6 +495,20 @@ pub(crate) fn terminate(conn: &mut H2Conn, h2_id: u32, error: Option<&str>) {
     release_withheld(conn);
 }
 
+/// Whether `h2_id` is still open here.
+pub(crate) fn has_stream(target: Target, h2_id: u32) -> bool {
+    super::conn::peek(target, |conn| index_of(conn, h2_id).is_some()).unwrap_or(false)
+}
+
+/// A later reset or transport failure of `h2_id` aborts no request.
+pub(crate) fn forget_request(target: Target, h2_id: u32) {
+    super::conn::with_owned(target, |conn| {
+        if let Some(i) = index_of(conn, h2_id) {
+            conn.streams[i].request_handle = 0;
+        }
+    });
+}
+
 /// Drop the record and hand its window back.
 fn retire(conn: &mut H2Conn, h2_id: u32) {
     let Some(i) = index_of(conn, h2_id) else {
