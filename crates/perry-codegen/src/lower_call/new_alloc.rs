@@ -217,8 +217,9 @@ pub(crate) fn birth_slack_in<'c>(
 /// (#17828). Each takes the slot at its place in the definition order, so
 /// without a slot of its own it would push the last named fields out of the
 /// object, where no inline cache reaches them. Like the constructor key-adds
-/// they get in-object slack. Counted over the local chain; an unresolved
-/// ancestor contributes nothing (its fields spill, which stays correct).
+/// they get in-object slack. An import stub lists its entries too
+/// (`ImportedClass::unlisted_fields`); an unresolved ancestor contributes
+/// nothing (its fields spill, which stays correct).
 pub(crate) fn unlisted_field_slot_count_in<'c>(
     class: &'c perry_hir::Class,
     lookup: &dyn Fn(&str) -> Option<&'c perry_hir::Class>,
@@ -227,7 +228,7 @@ pub(crate) fn unlisted_field_slot_count_in<'c>(
     let mut current = Some(class);
     let mut depth = 0;
     while let Some(c) = current {
-        if c.is_imported_stub() || depth > 32 {
+        if depth > 32 {
             break;
         }
         count += c
