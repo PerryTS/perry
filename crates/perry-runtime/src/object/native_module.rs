@@ -1499,21 +1499,40 @@ pub(crate) fn module_constructor_identity_value() -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_sync_builtin_esm_exports() -> f64 {
-    let keys =
+    let read = |module: &str, property: &str, consult_overrides: bool| unsafe {
+        native_module_property_by_name_impl(
+            module.as_ptr(),
+            module.len(),
+            property.as_ptr(),
+            property.len(),
+            consult_overrides,
+        )
+    };
+    let mut keys =
         NATIVE_ESM_EXPORT_VALUES.with(|values| values.borrow().keys().cloned().collect::<Vec<_>>());
+    // A cell is created by its first read. One the program replaced and has not
+    // read yet takes the replacement here, or a later read would snapshot the
+    // built-in. A name the module does not export gets no cell.
+    for stored in NATIVE_NAMESPACE_OVERRIDE_ORDER.with(|order| order.borrow().clone()) {
+        let Some((namespace, property)) = stored.split_once('\0') else {
+            continue;
+        };
+        let module = perry_dispatch::cjs_default_base_module(namespace).unwrap_or(namespace);
+        for module in [module, namespace] {
+            if read(module, property, false).to_bits() != crate::value::TAG_UNDEFINED {
+                keys.push([module, property].join("\0"));
+            }
+        }
+    }
     for key in keys {
         let Some((module, property)) = key.split_once('\0') else {
             continue;
         };
-        let value = unsafe {
-            native_module_property_by_name_impl(
-                module.as_ptr(),
-                module.len(),
-                property.as_ptr(),
-                property.len(),
-                true,
-            )
-        };
+        // The default import of most modules is a namespace of its own, which
+        // holds the program's stores.
+        let value = perry_dispatch::cjs_default_namespace_name(module)
+            .and_then(|default| native_namespace_user_value(default, property))
+            .unwrap_or_else(|| read(module, property, true));
         NATIVE_ESM_EXPORT_VALUES.with(|values| {
             values.borrow_mut().insert(key.clone(), value.to_bits());
         });
