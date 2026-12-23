@@ -302,9 +302,8 @@ fn a_trap_read_that_may_miss_forwards() {
 fn the_arm_is_the_same_in_every_order() {
     use crate::model::WlOrder;
     let trap = "get(t: any, k: any, r: any) { return 7; }";
-    let closed = format!(
-        "{GET_T}\nconst px: any = new Proxy(t, {{ {trap} }});\nconsole.log(px.a);"
-    );
+    let closed =
+        format!("{GET_T}\nconst px: any = new Proxy(t, {{ {trap} }});\nconsole.log(px.a);");
     let open = format!(
         "{GET_T}\nconst h: any = {{ {trap} }};\nconst px: any = new Proxy(t, h);\nconsole.log(px.a);\nif (cond) delete h.get;"
     );
