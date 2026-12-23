@@ -1,0 +1,20 @@
+// `s.m?.(args)` with members added to String.prototype (getter, null, a non-callable, deleted), spread arguments and a continued chain.
+let n = 0; const e = () => { n++; return 1 };
+const t = (l: string, f: () => any) => { try { console.log(l, f(), n) } catch (x: any) { console.log(l, "THREW", x.name, n) } };
+const s: any = JSON.parse('"abc"'); const u: string = JSON.parse('"abc"'); const P: any = String.prototype;
+let g = 0; Object.defineProperty(P, "gt", { get() { g++; return function (this: any, a: any) { return typeof this + a } }, configurable: true });
+Object.defineProperty(P, "gu", { get() { g++; return undefined }, configurable: true });
+P.nul = null; P.five = 5; P.add = function (a: any) { return this + a };
+const k = (x: string): any => JSON.parse(JSON.stringify(x)); const kgt = k("gt"), kgu = k("gu"), kn = k("nul"), k5 = k("five"), ka = k("add"), up = k("toUpperCase"), sp = [1, 2];
+t("gt", () => s.gt?.(e())); console.log(g); t("gtT", () => (u as any).gt?.(e())); console.log(g); t("gtK", () => s[kgt]?.(e())); console.log(g); t("gtS", () => s.gt?.(...sp)); console.log(g); t("gtKS", () => s[kgt]?.(...sp)); console.log(g); t("gtL", () => ("abc" as any).gt?.(e())); console.log(g);
+t("gu", () => s.gu?.(e())); console.log(g); t("guT", () => (u as any).gu?.(e())); console.log(g); t("guK", () => s[kgu]?.(e())); console.log(g);
+t("nul", () => s.nul?.(e())); t("nulK", () => s[kn]?.(e())); t("nulT", () => (u as any).nul?.(e()));
+t("five", () => s.five?.(e())); t("fiveK", () => s[k5]?.(e())); t("fiveT", () => (u as any).five?.(e())); t("fiveS", () => s.five?.(...sp));
+t("add", () => s.add?.(e())); t("addK", () => s[ka]?.(e())); t("addT", () => (u as any).add?.(e())); t("addL", () => ("abc" as any).add?.(e()));
+t("len", () => s.length?.(e())); t("lenT", () => (u as any).length?.(e())); t("idx", () => s[0]?.(e())); t("idxmiss", () => s[9]?.(e()));
+delete P.add; t("del", () => s.add?.(e())); t("delT", () => (u as any).add?.(e()));
+t("spread", () => s.nope?.(...sp, e())); t("spreadT", () => (u as any).nope?.(...sp)); t("spreadK", () => s[k("nope")]?.(...sp));
+t("chain", () => s.nope?.().x.y); t("chain2", () => s?.nope?.().x.y); t("chain3", () => (u as any).nope?.().x.y); t("chain4", () => s.toUpperCase?.().length);
+t("up", () => s[up]?.()); t("upT", () => u.toUpperCase?.()); t("upL", () => "abc".toUpperCase?.()); t("upK", () => (u as any)[up]?.()); t("split", () => u.split?.("b")[0]); t("splitS", () => (s as any).slice?.(...sp)); t("paren", () => (s.nope)?.(e())); t("nested", () => ({ a: { b: s } } as any).a?.b?.nope?.(e())); t("calls", () => (() => s)().nope?.(e())); t("callsT", () => (() => u)().toUpperCase?.()); t("hop", () => s.hasOwnProperty?.("length")); t("tpl", () => (`x${s}` as any).nope?.(e()));
+for (const m of ["map", "push", "forEach", "get", "then", "filter", "join"]) t(m, () => s[m]?.(e()));
+t("map.", () => s.map?.(e)); t("push.", () => s.push?.(e())); t("forEach.", () => s.forEach?.(e)); t("get.", () => s.get?.(e())); t("filter.", () => s.filter?.(e)); t("join.", () => s.join?.(e())); t("has.", () => s.has?.(e())); t("reduce.", () => s.reduce?.(e)); t("test.", () => s.test?.(e())); t("sort.", () => s.sort?.(e())); t("call.", () => s.call?.(e())); t("trimq", () => process.env.HOME?.trim?.() !== undefined); t("envmiss", () => (process.env.HOME as any)?.nope?.(e())); t("mapT", () => (u as any).map?.(e)); t("pushT", () => (u as any).push?.(e())); t("mapQ", () => (u as any)?.map?.(e));

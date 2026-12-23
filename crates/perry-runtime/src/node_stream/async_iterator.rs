@@ -34,10 +34,6 @@ const READABLE_ITERATOR_DATA_CB_KEY: &[u8] = b"__perryReadableIteratorDataCb";
 const READABLE_ITERATOR_END_CB_KEY: &[u8] = b"__perryReadableIteratorEndCb";
 const READABLE_ITERATOR_CLOSE_CB_KEY: &[u8] = b"__perryReadableIteratorCloseCb";
 const READABLE_ITERATOR_ERROR_CB_KEY: &[u8] = b"__perryReadableIteratorErrorCb";
-// One-shot async iterator (`js_make_single_value_async_iterator`) — the value it
-// yields on its single pull.
-const SINGLE_VALUE_ITERATOR_SHAPE_ID: u32 = 0x7FFF_FF64;
-const SINGLE_VALUE_ITERATOR_VALUE_KEY: &[u8] = b"__perrySingleValueIteratorValue";
 
 fn readable_iterator_done() -> f64 {
     resolved_promise(iterator_result(f64::from_bits(TAG_UNDEFINED), true))
@@ -1066,75 +1062,6 @@ pub(super) fn build_readable_async_iterator(stream: f64, destroy_on_return: bool
         crate::fn_info!(ns_readable_iterator_self, 0; with_declared(0)),
     );
     iterator.get_nanbox_f64()
-}
-
-/// Build an async iterator that yields `value` exactly once, then completes.
-/// If `value` is `undefined`/`null`, the iterator completes immediately (yields
-/// nothing).
-///
-/// Used for handle-backed readables whose entire payload is already buffered by
-/// the time they are iterated: perry's http `IncomingMessage` delivers the whole
-/// request body as a single buffer (its `.on('data')` emits `body_bytes` in one
-/// shot), so a one-shot iterator reproduces the observable `for await (const c of
-/// req)` result — the same total bytes — without wiring the handle into
-/// node:stream's event registry (which keys on a JS-object identity the handle
-/// does not have). Closes #6432: `for await…of req` used to throw
-/// `is not iterable` and yield nothing, so Next.js's `requestToBodyStream` read
-/// an empty POST body and Auth.js rejected every credentials login with
-/// `MissingCSRF`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_make_single_value_async_iterator(value: f64) -> f64 {
-    let methods = [
-        ("next", crate::fn_info!(single_value_iterator_next, 0)),
-        ("return", crate::fn_info!(single_value_iterator_return, 0)),
-    ];
-    let obj = build_object(
-        &methods,
-        SINGLE_VALUE_ITERATOR_SHAPE_ID + methods.len() as u32,
-    );
-    let iterator = box_pointer(obj as *const u8);
-    let v = crate::value::JSValue::from_bits(value.to_bits());
-    let empty = v.is_undefined() || v.is_null();
-    set_hidden_value(
-        iterator,
-        crate::runtime_state_key!(SINGLE_VALUE_ITERATOR_VALUE_KEY),
-        value,
-    );
-    set_hidden_value(
-        iterator,
-        crate::runtime_state_key!(READABLE_ITERATOR_DONE_KEY),
-        f64::from_bits(if empty { TAG_TRUE } else { TAG_FALSE }),
-    );
-    install_async_iterator_symbol(
-        iterator,
-        crate::fn_info!(ns_readable_iterator_self, 0; with_declared(0)),
-    );
-    iterator
-}
-
-extern "C" fn single_value_iterator_next(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-) -> f64 {
-    let iterator = this_value(closure, this);
-    if iterator_is_done(iterator) {
-        return readable_iterator_done();
-    }
-    iterator_mark_done(iterator);
-    let value = get_hidden_value(
-        iterator,
-        crate::runtime_state_key!(SINGLE_VALUE_ITERATOR_VALUE_KEY),
-    )
-    .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED));
-    resolved_promise(iterator_result(value, false))
-}
-
-extern "C" fn single_value_iterator_return(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-) -> f64 {
-    iterator_mark_done(this_value(closure, this));
-    readable_iterator_done()
 }
 
 /// Install node:stream's async iterator on a readable that is *not* a node:stream

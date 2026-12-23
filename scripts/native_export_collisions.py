@@ -3,13 +3,15 @@
 
 Source inventory (all features/targets), not a claim that every recorded pair
 co-links. Existing feature-gated providers are recorded by symbol AND location;
-a new provider or a baseline increase fails. Macro-generated exports count.
+a new provider or a baseline increase fails. `macro_rules!` invocations that can
+declare an export are expanded; one that cannot be expanded is an error.
 No build products, runtime storage, or dependency resolution are changed.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,50 +20,63 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "scripts/native_export_collisions.json"
-# Strings remain indivisible tokens so prose cannot manufacture attributes.
-TOKEN = re.compile(r'(?:b|c)?r(\#*)"[\s\S]*?"\1|"(?:[^"\\]|\\[\s\S])*"|\'(?:[^\'\\]|\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|[\s\S]))\'|[A-Za-z_][\w]*|[^\s]')
+# Block comments nest; a deeper one leaves its `/*` behind and fails below.
+_COMMENT = r"/\*(?:[^*/]|\*(?!/)|/(?!\*))*\*/"
+for _ in range(3):
+    _COMMENT = r"/\*(?:[^*/]|\*(?!/)|/(?!\*)|" + _COMMENT + r")*\*/"
+# Strings remain indivisible tokens so prose cannot manufacture attributes, and
+# punctuation is joined as rustc joins it, because one `tt` binds one token.
+TOKEN = re.compile(
+    r"\s+|//[^\n]*|" + _COMMENT
+    + r"""|(?P<token>(?:b|c)?r(?P<h>\#*)"[\s\S]*?"(?P=h)|(?:b|c)?"(?:[^"\\]|\\[\s\S])*\""""
+    + r"""|b?'(?:[^'\\]|\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|[\s\S]))'|'[^\W\d]\w*"""
+    + r"""|(?:r\#)?[^\W\d]\w*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?\w*"""
+    + r"""|\.\.[.=]|<<=|>>=|::|=>|->|\.\.|&&|\|\||<<|>>|[-+*/%^&|=!<>]=|\S)""")
+IDENT = re.compile(r"(?:r#)?[^\W\d]\w*")
+LITERAL = re.compile(r"""(?:b|c)?(?:r\#*)?"|b?'.*'$|\d|(?:true|false)$""", re.S)
+ITEMS = ("const", "static", "use", "type", "fn", "struct", "enum", "union", "mod", "trait", "impl", "extern",
+         "macro_rules")
+ENDS = {"(": ")", "[": "]", "{": "}"}
+MAX_DEPTH = 256  # the highest `recursion_limit` of the scanned crates
 
 
 def tokens(source):
-    out, i = [], 0
-    while i < len(source):
-        if source.startswith("//", i):
-            end = source.find("\n", i)
-            i = len(source) if end < 0 else end
-        elif source.startswith("/*", i):
-            depth, i = 1, i + 2
-            while i < len(source) and depth:
-                if source.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif source.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-            if depth:
-                raise ValueError("unterminated block comment")
-        elif source[i].isspace():
-            i += 1
-        else:
-            m = TOKEN.match(source, i)
-            if not m:
-                raise ValueError(f"cannot tokenize source at {i}")
-            out.append(m.group())
-            i = m.end()
+    out, end = [], 0
+    for m in TOKEN.finditer(source):
+        if m.start() != end:
+            raise ValueError(f"cannot tokenize source at {end}")
+        end = m.end()
+        token = m.group("token")
+        if token is not None:
+            if token == "/" and source.startswith("/*", m.start()):
+                raise ValueError("unsupported block comment")
+            out.append(token)
     return out
 
 
-def closing(ts, i):
-    ends = {"(": ")", "[": "]", "{": "}"}
-    stack = [ends[ts[i]]]
-    for j in range(i + 1, len(ts)):
-        if ts[j] in ends:
-            stack.append(ends[ts[j]])
-        elif ts[j] in ends.values():
-            if not stack or ts[j] != stack.pop():
+def pairs(ts):
+    """The index of each opening delimiter's closing one."""
+    out, stack = {}, []
+    for i, t in enumerate(ts):
+        if t in ENDS:
+            stack.append(i)
+        elif t in (")", "]", "}"):
+            if not stack or ENDS[ts[stack[-1]]] != t:
                 raise ValueError("unbalanced token tree")
-            if not stack:
-                return j
-    raise ValueError("unterminated token tree")
+            out[stack.pop()] = i
+    if stack:
+        raise ValueError("unterminated token tree")
+    return out
+
+
+def split_top_level(ts, sep=","):
+    close, parts, start, i = pairs(ts), [], 0, 0
+    while i < len(ts):
+        if ts[i] == sep:
+            parts.append(ts[start:i])
+            start = i + 1
+        i = close.get(i, i) + 1
+    return parts + [ts[start:]] if start < len(ts) else parts
 
 
 def cfg_without_tests(expr):
@@ -69,18 +84,7 @@ def cfg_without_tests(expr):
     if expr == ["test"]:
         return False
     if len(expr) >= 3 and expr[1] == "(" and expr[-1] == ")":
-        parts, start, i = [], 2, 2
-        while i < len(expr) - 1:
-            if expr[i] in ("(", "[", "{"):
-                i = closing(expr, i) + 1
-                continue
-            if expr[i] == ",":
-                if i > start:
-                    parts.append(cfg_without_tests(expr[start:i]))
-                start = i + 1
-            i += 1
-        if start < len(expr) - 1:
-            parts.append(cfg_without_tests(expr[start:-1]))
+        parts = [cfg_without_tests(part) for part in split_top_level(expr[2:-1])]
         if expr[0] == "not" and len(parts) == 1:
             return None if parts[0] is None else not parts[0]
         if expr[0] == "all":
@@ -91,477 +95,611 @@ def cfg_without_tests(expr):
 
 
 def production_tokens(ts):
-    """Remove cfg(test) items, including inline modules and test-only stubs."""
-    out, test_modules, i = [], [], 0
+    """Remove cfg(test) items, including inline modules and test-only stubs.
+
+    Also returns the out-of-line test modules as (name, `#[path]` or None)."""
+    close, out, test_modules, i = pairs(ts), [], [], 0
+    attributes = []  # where the run of attributes ending `out` starts each one
     while i < len(ts):
-        if ts[i:i + 2] == ["#", "["]:
-            end = closing(ts, i + 1)
+        if ts[i] == "#" and ts[i + 1:i + 2] == ["["]:
+            end = close[i + 1]
             if ts[i + 2:i + 4] == ["cfg", "("] and cfg_without_tests(ts[i + 4:end - 1]) is False:
-                j = end + 1
+                # The item's other attributes may sit on either side of the cfg.
+                j, module_path = end + 1, None
+                for start in reversed(attributes):
+                    if out[start + 2:start + 4] == ["path", "="]:
+                        module_path = json.loads(out[start + 4])
+                    del out[start:]
+                attributes, in_item = [], None
                 while j < len(ts):
-                    if ts[j:j + 2] == ["#", "["]:
-                        j = closing(ts, j + 1) + 1
+                    if ts[j] == "#" and ts[j + 1] == "[":
+                        if ts[j + 2:j + 4] == ["path", "="]:
+                            module_path = json.loads(ts[j + 4])
+                        j = close[j + 1] + 1
                         continue
-                    if ts[j] == "mod" and j + 2 < len(ts) and ts[j + 2] == ";":
-                        test_modules.append(ts[j + 1])
-                    if ts[j] == "{":
-                        j = closing(ts, j) + 1
+                    if ts[j] == "mod" and ts[j + 2:j + 3] == [";"]:
+                        test_modules.append((ts[j + 1], module_path))
+                    if ts[j] in ("}", ")", "]"):
+                        break  # a trailing expression or match arm
+                    if in_item is None:
+                        in_item = ts[j] in ITEMS or ts[j] in ("pub", "unsafe", "async")
+                    done = ts[j] in (";", "{") or ts[j] == "," and not in_item
+                    j = close.get(j, j) + 1
+                    if done:
                         break
-                    if ts[j] == ";":
-                        j += 1
-                        break
-                    if ts[j] in ("(", "["):
-                        j = closing(ts, j) + 1
-                    else:
-                        j += 1
                 i = j
                 continue
+            attributes.append(len(out))
+            out += ts[i:end + 1]
+            i = end + 1
+            continue
+        attributes = []
         out.append(ts[i])
         i += 1
     return out, test_modules
 
 
-def macro_definitions(ts):
-    definitions, masked, i = {}, list(ts), 0
-    while i + 3 < len(ts):
-        if ts[i:i + 2] == ["macro_rules", "!"]:
-            name, start = ts[i + 2], i + 3
-            end = closing(ts, start)
-            definitions[name] = ts[start + 1:end]
-            masked[i:end + 1] = [";"] * (end + 1 - i)
+class Macro:
+    """One `macro_rules!` definition; `arms` parses on first expansion."""
+
+    def __init__(self, crate, path, body, shared=False, origin=None, local=False):
+        self.crate, self.path, self.body, self.shared = crate, path, body, shared
+        self.local = local  # defined in a function, so visible in its file only
+        self.origin = origin or (crate, path)  # a rename's `crate` and `path` are those of its `use`
+        self._arms = None
+
+    @property
+    def arms(self):
+        if self._arms is None:
+            ts, close, arms, i = self.body, pairs(self.body), [], 0
+            while i < len(ts):
+                end = close.get(i)
+                if end is None or ts[end + 1:end + 2] != ["=>"] or end + 2 not in close:
+                    raise ValueError(f"{self.path}: unsupported macro arm")
+                arms.append((parse_matcher(ts[i + 1:end]), parse_body(ts[end + 3:close[end + 2]])))
+                i = close[end + 2] + 1
+                if ts[i:i + 1] == [";"]:
+                    i += 1
+            self._arms = arms
+        return self._arms
+
+
+def macro_definitions(ts, crate="", path=""):
+    """The macros `ts` defines, by name, and `ts` without their definitions."""
+    definitions, rest, i, close, blocks = defaultdict(list), [], 0, None, []
+    while i < len(ts):
+        if ts[i] == "macro_rules" and ts[i + 1] == "!":
+            close = close or pairs(ts)
+            end = close[i + 3]
+            item = next((k for k in range(len(rest), 0, -1) if rest[k - 1] in (";", "{", "}")), 0)
+            shared = "macro_export" in rest[item:]
+            definitions[ts[i + 2]].append(Macro(crate, path, ts[i + 4:end], shared, local=not all(blocks)))
+            rest.append(";")
             i = end + 1
         else:
+            if ts[i] == "{":
+                blocks.append(i > 1 and ts[i - 2] == "mod")
+            elif ts[i] == "}" and blocks:
+                blocks.pop()
+            rest.append(ts[i])
             i += 1
-    return definitions, masked
+    return definitions, rest
 
 
-def literal_exports(ts):
-    exports, i, export = [], 0, None
-    while i < len(ts):
-        if ts[i:i + 2] == ["#", "["]:
-            end = closing(ts, i + 1)
-            attr = ts[i + 2:end]
-            if attr[:2] == ["unsafe", "("]:
-                attr = attr[2:-1]
-            if "no_mangle" in attr:
-                export = True
-            if "export_name" in attr:
-                j = attr.index("export_name")
-                if attr[j + 1:j + 2] != ["="]:
-                    raise ValueError("nonliteral export_name requires scanner support")
-                value = attr[j + 2:]
-                if value[0].startswith('"'):
-                    export = json.loads(value[0])
-                elif value[:3] == ["concat", "!", "("] and value[3].startswith('"'):
-                    # A computed name with a literal prefix is recorded as the
-                    # prefix family: two crates sharing one prefix still collide.
-                    export = json.loads(value[3]) + "*"
-                elif value[0] == "$" and len(value) == 2:
-                    export = "$" + value[1]
-                else:
-                    raise ValueError("nonliteral export_name requires scanner support")
-            i = end + 1
-            continue
-        if export is not None and ts[i] in ("fn", "static", "const"):
-            j = i + 1
-            if ts[j] == "mut":
-                j += 1
-            name = "$" + ts[j + 1] if ts[j] == "$" else ts[j]
-            exports.append(name if export is True else export)
-            export = None
-        elif ts[i] in (";", "{", "}"):
-            export = None
-        i += 1
-    return exports
-
-
-def repeated_head_layout(definition):
-    """Head of a repeating `$( $a:ident / $b:ident = ... );*` exporting arm.
-
-    Returns the leading sequence of ("p", ident-param) and ("l", literal) the
-    arm's repetition starts with, or None when the exporting arm is not a
-    repetition. Binding stops at the first non-ident fragment, so only the
-    leading names -- the exported ones -- are ever bound.
-    """
-    i = 0
-    while i < len(definition):
-        if definition[i] not in ("(", "[", "{"):
-            i += 1
-            continue
-        m_end = closing(definition, i)
-        # `=>` tokenizes as two single-character tokens.
-        if definition[m_end + 1:m_end + 3] != ["=", ">"] or definition[m_end + 3] not in ("(", "[", "{"):
-            i = m_end + 1
-            continue
-        b_end = closing(definition, m_end + 3)
-        if "no_mangle" in definition[m_end + 4:b_end]:
-            matcher = definition[i + 1:m_end]
-            if matcher[:2] != ["$", "("]:
-                return None
-            layout, j = [], 2
-            while j < len(matcher):
-                if matcher[j] == "$" and j + 3 < len(matcher) and matcher[j + 2] == ":":
-                    if matcher[j + 3] != "ident":
-                        break
-                    layout.append(("p", matcher[j + 1]))
-                    j += 4
-                elif matcher[j] in ("/", ",", "=", "|"):
-                    layout.append(("l", matcher[j]))
-                    j += 1
-                else:
-                    break
-            return layout or None
-        i = b_end + 1
-    return None
-
-
-def bind_repeated(layout, args):
-    """Bind each `;`-terminated entry of a repeating invocation to its names."""
-    entries, j = [], 0
-    while j < len(args):
-        entry, k = {}, j
-        for kind, value in layout:
-            if k >= len(args):
-                raise ValueError("truncated repeated export invocation")
-            if kind == "p":
-                if not re.fullmatch(r"[A-Za-z_]\w*", args[k]):
-                    raise ValueError("unsupported repeated export invocation")
-                entry[value] = args[k]
-            elif args[k] != value:
-                raise ValueError("unsupported repeated export invocation")
-            k += 1
-        entries.append(entry)
-        while k < len(args) and args[k] != ";":
-            k = closing(args, k) + 1 if args[k] in ("(", "[", "{") else k + 1
-        j = k + 1
-    return entries
-
-
-def positional_literal_params(definition):
-    """Index of each `$p:literal` in the exporting arm's comma-separated matcher."""
-    i = 0
-    while i < len(definition):
-        if definition[i] not in ("(", "[", "{"):
-            i += 1
-            continue
-        m_end = closing(definition, i)
-        if definition[m_end + 1:m_end + 3] != ["=", ">"] or definition[m_end + 3] not in ("(", "[", "{"):
-            i = m_end + 1
-            continue
-        b_end = closing(definition, m_end + 3)
-        if "no_mangle" in definition[m_end + 4:b_end] or "export_name" in definition[m_end + 4:b_end]:
-            matcher, out, index, j = definition[i + 1:m_end], {}, 0, 0
-            while j < len(matcher):
-                if matcher[j] == "$" and j + 3 < len(matcher) and matcher[j + 2] == ":":
-                    if matcher[j + 3] == "literal":
-                        out[matcher[j + 1]] = index
-                    index += 1
-                    j += 4
-                    if j < len(matcher) and matcher[j] == ",":
-                        j += 1
-                else:
-                    return {}
-            return out
-        i = b_end + 1
-    return {}
-
-
-def exporting_arm(definition):
-    """(matcher, body) token slices of the arm that emits an unmangled export."""
-    i = 0
-    while i < len(definition):
-        if definition[i] not in ("(", "[", "{"):
-            i += 1
-            continue
-        m_end = closing(definition, i)
-        if definition[m_end + 1:m_end + 3] != ["=", ">"] or definition[m_end + 3] not in ("(", "[", "{"):
-            i = m_end + 1
-            continue
-        b_end = closing(definition, m_end + 3)
-        body = definition[m_end + 4:b_end]
-        if "no_mangle" in body or "export_name" in body:
-            return definition[i + 1:m_end], body
-        i = b_end + 1
-    return None
+def repetition(ts, end):
+    """(separator, operator, next index) after a `$( ... )` closing at `end`."""
+    k, sep = end + 1, None
+    if ts[k:k + 1] and ts[k] not in ("*", "+", "?"):
+        sep, k = ts[k], k + 1
+    if ts[k:k + 1] not in (["*"], ["+"], ["?"]):
+        raise ValueError("unsupported macro repetition")
+    return sep, ts[k], k + 1
 
 
 def parse_matcher(ts):
     """A macro_rules matcher as nodes: ("lit", tok), ("frag", name, kind),
     ("group", open, nodes) and ("rep", nodes, separator, op)."""
-    nodes, i = [], 0
+    close, nodes, i = pairs(ts), [], 0
     while i < len(ts):
-        if ts[i] == "$" and i + 1 < len(ts) and ts[i + 1] == "(":
-            end = closing(ts, i + 1)
-            inner = parse_matcher(ts[i + 2:end])
-            k = end + 1
-            sep = None
-            if k < len(ts) and ts[k] not in ("*", "+", "?"):
-                sep, k = ts[k], k + 1
-            if k >= len(ts) or ts[k] not in ("*", "+", "?"):
-                raise ValueError("unsupported macro repetition")
-            nodes.append(("rep", inner, sep, ts[k]))
-            i = k + 1
-        elif ts[i] == "$" and i + 3 < len(ts) and ts[i + 2] == ":":
-            if ts[i + 3] not in ("ident", "literal", "tt"):
+        if ts[i] == "$" and ts[i + 1:i + 2] == ["("]:
+            end = close[i + 1]
+            sep, op, after = repetition(ts, end)
+            nodes.append(("rep", parse_matcher(ts[i + 2:end]), sep, op))
+            i = after
+        elif ts[i] == "$" and ts[i + 2:i + 3] == [":"]:
+            if ts[i + 3] not in FRAGMENTS:
                 raise ValueError(f"unsupported macro fragment {ts[i + 3]}")
             nodes.append(("frag", ts[i + 1], ts[i + 3]))
             i += 4
-        elif ts[i] in ("(", "[", "{"):
-            end = closing(ts, i)
-            nodes.append(("group", ts[i], parse_matcher(ts[i + 1:end])))
-            i = end + 1
+        elif ts[i] == "$":
+            raise ValueError("unsupported macro matcher")
+        elif i in close:
+            nodes.append(("group", ts[i], parse_matcher(ts[i + 1:close[i]])))
+            i = close[i] + 1
         else:
             nodes.append(("lit", ts[i]))
             i += 1
     return nodes
 
 
-def match_nodes(nodes, ts, i, end, binds):
+def parse_body(ts):
+    """A macro_rules body as tokens, ("var", name) and
+    ("rep", nodes, separator, variables it repeats over)."""
+    close, nodes, i = pairs(ts), [], 0
+    while i < len(ts):
+        if ts[i] == "$" and ts[i + 1] == "(":
+            end = close[i + 1]
+            sep, _, after = repetition(ts, end)
+            inner = parse_body(ts[i + 2:end])
+            names = {n for node in inner if not isinstance(node, str)
+                     for n in ([node[1]] if node[0] == "var" else node[3])}
+            nodes.append(("rep", inner, sep, names))
+            i = after
+        elif ts[i] == "$":
+            nodes.append(("var", ts[i + 1]))
+            i += 2
+        else:
+            nodes.append(ts[i])
+            i += 1
+    return nodes
+
+
+def scan_expr(ts, close, i, end):
+    start = i
+    while i < end and ts[i] not in (",", ";", "=>"):
+        operand = i == start or not (IDENT.fullmatch(ts[i - 1]) or LITERAL.match(ts[i - 1])
+                                     or ts[i - 1] in (")", "]", "}", "?")) or ts[i - 1] in ("move", "return")
+        if ts[i] == "|" and operand:  # closure parameters
+            i += 1
+            while i < end and ts[i] != "|":
+                i = close.get(i, i) + 1
+            i += 1
+        elif ts[i] == "::" and ts[i + 1:i + 2] == ["<"]:
+            i = scan_angles(ts, close, i + 1, end)
+            if i is None:
+                return None
+        else:
+            i = close.get(i, i) + 1
+    return i if start < i <= end else None
+
+
+def scan_angles(ts, close, i, end):
+    depth = 0
+    while i < end:
+        depth += {"<": 1, "<<": 2, ">": -1, ">>": -2}.get(ts[i], 0)
+        i = close.get(i, i) + 1
+        if depth <= 0:
+            return i
+    return None
+
+
+def scan_type(ts, close, i, end):
+    """A `ty` or `path` fragment: up to a token rustc lets follow one."""
+    start = i
+    while i < end and ts[i] not in (",", ";", "=", "=>", "|", ":", ">", ">>", "{", "as", "where", "$"):
+        complete = i > start and (ts[i - 1] in (")", "]", ">", ">>") or
+                                  bool(IDENT.fullmatch(ts[i - 1])) and ts[i - 1] not in ("const", "mut", "dyn"))
+        if ts[i] == "[" and complete or complete and ts[i - 1] != "extern" and LITERAL.match(ts[i]):
+            break
+        i = scan_angles(ts, close, i, end) if ts[i] == "<" else close.get(i, i) + 1
+        if i is None:
+            return None
+    return i if i > start else None
+
+
+def scan_item(ts, close, i, end):
+    start = i
+    while i < end and ts[i] == "#" and ts[i + 1] == "[":
+        i = close[i + 1] + 1
+    # The value of these items may itself contain a braced block.
+    semicolon = None
+    while i < end:
+        if semicolon is None and ts[i] in ITEMS:
+            if not (ts[i] == "const" and ts[i + 1] in ("fn", "unsafe", "extern")):
+                semicolon = ts[i] in ("const", "static", "use", "type")
+        done = ts[i] == ";" or ts[i] == "{" and not semicolon
+        i = close.get(i, i) + 1
+        if done:
+            return i if i > start else None
+    return None
+
+
+def scan_until(*stops):
+    def scan(ts, close, i, end):
+        start = i
+        while i < end and ts[i] not in stops:
+            i = close.get(i, i) + 1
+        return i if i > start else None
+    return scan
+
+
+def scan_vis(ts, close, i, end):
+    if i < end and ts[i] == "pub":
+        i += 1
+        if i < end and ts[i] == "(" and ts[i + 1] in ("crate", "super", "self", "in"):
+            i = close[i] + 1
+    return i
+
+
+def scan_one(accept):
+    return lambda ts, close, i, end: close.get(i, i) + 1 if i < end and accept(ts[i]) else None
+
+
+def scan_literal(ts, close, i, end):
+    k = i + 1 if ts[i:i + 1] == ["-"] else i
+    return k + 1 if k < end and LITERAL.match(ts[k]) else None
+
+
+# Each fragment kind maps to a scanner returning the index after it, or None.
+FRAGMENTS = {
+    "ident": scan_one(lambda t: IDENT.fullmatch(t) and t != "_"),
+    "lifetime": scan_one(lambda t: re.fullmatch(r"'\w+", t)),
+    "tt": scan_one(lambda t: True),
+    "block": scan_one(lambda t: t == "{"),
+    "literal": scan_literal,
+    "expr": scan_expr, "expr_2021": scan_expr,
+    "ty": scan_type, "path": scan_type,
+    "item": scan_item, "vis": scan_vis,
+    "meta": scan_until(","), "stmt": scan_until(";"),
+    "pat": scan_until(",", "=", "=>", "if", "in"),
+    "pat_param": scan_until(",", "=", "=>", "|", "if", "in"),
+}
+
+
+def match_nodes(nodes, ts, close, i, end, binds):
     """Match `nodes` against ts[i:end]; the index after the match, or None.
 
-    Repetitions are greedy without backtracking into earlier nodes, which is
-    exact for the declaration lists here (a `$($x:tt)*` only ever ends its
-    own delimited group). Every bound value is appended to binds[name].
+    A fragment binds its token list and a repetition the list of its rounds'
+    bindings. Repetitions are greedy without backtracking, as rustc rejects
+    the ambiguity that would need it.
     """
-    for n, node in enumerate(nodes):
+    for node in nodes:
         kind = node[0]
         if kind == "lit":
             if i >= end or ts[i] != node[1]:
                 return None
             i += 1
         elif kind == "frag":
-            if i >= end:
+            j = FRAGMENTS[node[2]](ts, close, i, end)
+            if j is None:
                 return None
-            if node[2] == "ident":
-                if not re.fullmatch(r"[A-Za-z_]\w*", ts[i]):
-                    return None
-                binds.setdefault(node[1], []).append(ts[i])
-                i += 1
-            elif node[2] == "literal":
-                k = i + 1 if ts[i] == "-" else i
-                if k >= end or not (ts[k].startswith(('"', "'", "b\"", "r", "c\"")) or ts[k][0].isdigit()
-                                    or ts[k] in ("true", "false")):
-                    return None
-                binds.setdefault(node[1], []).append("".join(ts[i:k + 1]))
-                i = k + 1
-            else:
-                k = closing(ts, i) + 1 if ts[i] in ("(", "[", "{") else i + 1
-                if ts[i] in (")", "]", "}") or k > end:
-                    return None
-                i = k
+            binds[node[1]] = ts[i:j]
+            i = j
         elif kind == "group":
-            if i >= end or ts[i] != node[1]:
+            if i >= end or ts[i] != node[1] or match_nodes(node[2], ts, close, i + 1, close[i], binds) != close[i]:
                 return None
-            close = closing(ts, i)
-            if close >= end or match_nodes(node[2], ts, i + 1, close, binds) != close:
-                return None
-            i = close + 1
+            i = close[i] + 1
         else:
             _, inner, sep, op = node
-            count = 0
-            while i < end:
+            rounds, at = [], i
+            while at < end:
                 trial = {}
-                j = match_nodes(inner, ts, i, end, trial)
-                if j is None or j == i:
+                j = match_nodes(inner, ts, close, at, end, trial)
+                if j is None or j == at:
                     break
-                for name, values in trial.items():
-                    binds.setdefault(name, []).extend(values)
-                i, count = j, count + 1
+                rounds.append(trial)
+                i = at = j
                 if op == "?":
                     break
                 if sep is not None:
-                    if i < end and ts[i] == sep:
-                        follow = {}
-                        if match_nodes(inner, ts, i + 1, end, follow) is None:
-                            break
-                        i += 1
-                    else:
+                    if at >= end or ts[at] != sep:
                         break
-            if op == "+" and count == 0:
+                    at += 1
+            if op == "+" and not rounds:
                 return None
+            for name in fragment_names(inner):
+                binds[name] = ("rounds", [r[name] for r in rounds])
     return i
 
 
-def callback_list(definition):
-    """The token list a `($consumer:ident) => { $consumer! { LIST } }` macro
-    hands its consumer, or None for any other macro."""
-    if definition[:6] != ["(", "$", definition[2], ":", "ident", ")"] or definition[6:8] != ["=", ">"]:
-        return None
-    if definition[8] not in ("(", "[", "{"):
-        return None
-    body = definition[9:closing(definition, 8)]
-    if body[:3] != ["$", definition[2], "!"] or len(body) < 4 or body[3] not in ("(", "[", "{"):
-        return None
-    end = closing(body, 3)
-    return body[4:end] if end == len(body) - 1 or body[end + 1:] == [";"] else None
+def fragment_names(nodes):
+    for node in nodes:
+        if node[0] == "frag":
+            yield node[1]
+        elif node[0] in ("group", "rep"):
+            yield from fragment_names(node[2] if node[0] == "group" else node[1])
 
 
-def split_top_level(args, sep=","):
-    parts, cur, k = [], [], 0
-    while k < len(args):
-        if args[k] in ("(", "[", "{"):
-            end = closing(args, k)
-            cur.extend(args[k:end + 1])
-            k = end + 1
-        elif args[k] == sep:
-            parts.append(cur)
-            cur = []
-            k += 1
+def transcribe(nodes, binds, crate, out):
+    for node in nodes:
+        if isinstance(node, str):
+            out.append(node)
+        elif node[0] == "var":
+            value = binds.get(node[1])
+            if node[1] == "crate":
+                out.append("$crate=" + crate)
+            elif value is None:
+                out += ["$", node[1]]  # belongs to a macro this body defines
+            elif isinstance(value, tuple):
+                raise ValueError(f"${node[1]} is still repeating")
+            else:
+                out += value
         else:
-            cur.append(args[k])
-            k += 1
-    if cur:
-        parts.append(cur)
-    return parts
+            _, inner, sep, names = node
+            repeated = {n: binds[n][1] for n in names if isinstance(binds.get(n), tuple)}
+            counts = {len(rounds) for rounds in repeated.values()}
+            if len(counts) != 1:
+                raise ValueError("unsupported repetition in a macro body")
+            for k in range(counts.pop()):
+                if k and sep is not None:
+                    out.append(sep)
+                transcribe(inner, {**binds, **{n: rounds[k] for n, rounds in repeated.items()}}, crate, out)
+    return out
+
+
+def expand(macro, args):
+    """The first matching arm's transcription, or None when no arm matches."""
+    close = pairs(args)
+    for matcher, body in macro.arms:
+        binds = {}
+        if match_nodes(matcher, args, close, 0, len(args), binds) == len(args):
+            return transcribe(body, binds, macro.origin[0], [])
+    return None
+
+
+def invocations(ts):
+    """Every `path::name!` as (index of name, qualifying segments)."""
+    for i in range(len(ts) - 2):
+        if ts[i + 1] == "!" and ts[i + 2] in ENDS and IDENT.fullmatch(ts[i]):
+            segments, k = [], i
+            while k >= 2 and ts[k - 1] == "::":
+                segments.insert(0, ts[k - 2])
+                k -= 2
+            yield i, segments
+
+
+# Macros from outside the workspace that never invoke an argument by its name,
+# and the keywords that may precede `!(`.
+INERT = frozenset("""
+    addr_of addr_of_mut assert assert_eq assert_ne concat dbg debug_assert debug_assert_eq debug_assert_ne eprint
+    eprintln format format_args json matches offset_of panic print println stringify thread_local todo unimplemented
+    unreachable vec write writeln if in match return while
+""".split())
+
+
+def renames(ts):
+    """The (name, other) of each `use name as other`."""
+    in_use = False
+    for i, token in enumerate(ts):
+        in_use = token == "use" or in_use and token != ";"
+        if in_use and token == "as":
+            yield ts[i - 1], ts[i + 1]
+
+
+EXPORT = re.compile(r"\b(?:no_mangle|export_name)\b")
+ALIAS = re.compile(r"\buse\s+(?:::)?(\w+)\s+as\s+(\w+)")
+
+
+class Workspace:
+    """The macros of every crate, and which of them can declare an export."""
+
+    def __init__(self, crates):
+        """`crates` maps a crate name to its {path: source}."""
+        self.crates, self.by_name, self.aliases = crates, defaultdict(list), defaultdict(dict)
+        self.resolved = {}
+        self.idents = {name.replace("-", "_"): name for name in crates}
+        for crate, sources in crates.items():
+            for path, source in sources.items():
+                for target, alias in ALIAS.findall(source) if " as " in source else ():
+                    if target in self.idents:
+                        self.aliases[crate][alias] = self.idents[target]
+                if "macro_rules" in source:
+                    for name, macros in macro_definitions(production_tokens(tokens(source))[0], crate, path)[0].items():
+                        self.by_name[name] += macros
+        self.define_renames()
+        # A macro can export when its body has an export attribute, or names a
+        # macro that can: to invoke it, or to pass it on.
+        users, self.exporting, self.exporting_names, pending = defaultdict(list), set(), set(), []
+        for name, macros in self.by_name.items():
+            for macro in macros:
+                named = {t for i, t in enumerate(macro.body) if not i or macro.body[i - 1] != "$"}
+                if named & {"no_mangle", "export_name"}:
+                    pending.append((name, macro))
+                for used in named & self.by_name.keys():
+                    users[used].append((name, macro))
+        while pending:
+            name, macro = pending.pop()
+            self.exporting.add(macro)
+            if name not in self.exporting_names:
+                self.exporting_names.add(name)
+                pending += users[name]
+        self.names = re.compile(r"\b(?:%s)\b" % "|".join(sorted(self.exporting_names) or ["(?!)"]))
+
+    def define_renames(self):
+        """Define each macro also under the names a `use` gives it."""
+        found = [(crate, path, *pair) for crate, sources in self.crates.items() for path, source in sources.items()
+                 if any(name in self.by_name for name in re.findall(r"(\w+)\s+as\s", source))
+                 for pair in renames(tokens(source))]
+        seen, size = set(), -1
+        while size != len(seen):  # a renamed macro can be renamed again
+            size = len(seen)
+            for crate, path, name, other in found:
+                for m in list(self.by_name.get(name, ())):
+                    key = (path, other, m.origin, id(m.body))
+                    if (m.crate == crate or m.shared) and key not in seen:
+                        seen.add(key)
+                        self.by_name[other].append(Macro(crate, path, m.body, m.shared, m.origin))
+
+    def resolve(self, name, segments, contexts):
+        """The definitions `name!` may mean, nearest scope first."""
+        if name not in self.by_name:
+            return []
+        key = (name, *segments, *contexts)
+        if key not in self.resolved:
+            self.resolved[key] = self.lookup(name, segments, contexts)
+        return self.resolved[key]
+
+    def lookup(self, name, segments, contexts):
+        macros = self.by_name[name]
+        for crate, path in contexts:
+            for segment in segments:
+                if segment.startswith("$crate="):
+                    crate = segment[7:]
+                else:
+                    crate = self.aliases[crate].get(segment) or self.idents.get(segment) or crate
+            local = [m for m in macros if m.crate == crate and (m.path == path or not m.local)]
+            if not segments:
+                scope = Path(path).with_suffix("")
+                for parent in (scope, *scope.parents):
+                    near = [m for m in local if m.path == path or
+                            Path(m.path).with_suffix("") in (parent, parent / "mod", parent / "lib")]
+                    if near:
+                        return near
+            if local:
+                return local
+        return [m for m in macros if m.shared]
+
+    def exports(self, crate):
+        """The crate's exported symbols, each with the paths declaring it."""
+        sources, parsed, excluded = self.crates[crate], {}, set()
+        for path, source in sources.items():
+            exporting = EXPORT.search(source) or self.names.search(source)
+            if not exporting and not ("test" in source and re.search(r"\bmod\s+\w+\s*;", source)):
+                continue
+            ts, test_modules = production_tokens(tokens(source))
+            if exporting:
+                parsed[path] = ts
+            parent = Path(path).parent if Path(path).stem in ("lib", "mod") else Path(path).with_suffix("")
+            for name, module_path in test_modules:
+                file = parent / f"{name}.rs"
+                if module_path is not None:
+                    file = Path(os.path.normpath(Path(path).parent / module_path))
+                module = file.parent if file.stem == "mod" else file.with_suffix("")
+                excluded.update(p for p in sources if p == str(file) or p.startswith(f"{module}/"))
+        out = defaultdict(set)
+        for path, ts in parsed.items():
+            if path not in excluded:
+                try:
+                    self.scan(macro_definitions(ts)[1], [(crate, path)], out, 0)
+                except ValueError as exc:
+                    raise ValueError(f"{path}: {exc}" if path not in str(exc) else str(exc)) from exc
+        return out
+
+    def expansions(self, name, segments, args, contexts):
+        """Each candidate's expansion of `name!(args)`; at least one matches."""
+        found = []
+        for macro in self.resolve(name, segments, contexts):
+            body = expand(macro, args)
+            if body is not None:
+                found.append((body, macro))
+        if not found:
+            raise ValueError(f"unsupported invocation of {name}")
+        return found
+
+    def scan(self, ts, contexts, out, depth):
+        """Record the exports of `ts`, expanding macros that can declare one."""
+        if depth > MAX_DEPTH:
+            raise ValueError("macro recursion limit reached")
+        close, i, export, path = pairs(ts), 0, None, contexts[0][1]
+        calls = dict(invocations(ts))
+        while i < len(ts):
+            token = ts[i]
+            if token == "#" and ts[i + 1:i + 2] == ["["]:
+                end = close[i + 1]
+                export = self.attribute(ts[i + 2:end], contexts) or export
+                i = end + 1
+                continue
+            if i in calls:
+                end, segments = close[i + 2], calls[i]
+                macros = self.resolve(token, segments, contexts)
+                args = ts[i + 3:end]
+                if not macros and token in self.exporting_names:
+                    raise ValueError(f"cannot find the definition of {token}")
+                if not macros and token not in INERT:
+                    for arg, after in zip(args, args[1:] + [""]):
+                        if arg in self.exporting_names and after != "!":
+                            raise ValueError(f"cannot find the definition of {token}, which receives {arg}, the name of an export macro")
+                if self.exporting.intersection(macros) or macros and self.exporting_names.intersection(args):
+                    for body, macro in self.expansions(token, segments, args, contexts):
+                        nested, body = macro_definitions(production_tokens(body)[0])
+                        if any(EXPORT.search(t) or t in self.exporting_names for ms in nested.values() for m in ms for t in m.body):
+                            raise ValueError(f"{token} defines an export macro")
+                        if any(name in self.exporting_names for name, _ in renames(body)):
+                            raise ValueError(f"{token} renames an export macro")
+                        self.scan(body, contexts if macro.origin in contexts else contexts + [macro.origin], out, depth + 1)
+                    i = end + 1
+                    continue
+            if export is not None and token in ("fn", "static"):
+                name = ts[i + 2] if ts[i + 1] == "mut" else ts[i + 1]
+                if export is True and not IDENT.fullmatch(name):
+                    raise ValueError(f"unexpanded export {name}")
+                out[name.removeprefix("r#") if export is True else export].add(path)
+                export = None
+            elif token in (";", "{", "}"):
+                export = None
+            i += 1
+
+    def attribute(self, attr, contexts):
+        """True for no_mangle, the symbol for export_name, None otherwise."""
+        if attr[:2] == ["cfg_attr", "("]:
+            condition, *attrs = split_top_level(attr[2:-1])
+            if cfg_without_tests(condition) is False:
+                return None
+            return next(filter(None, (self.attribute(a, contexts) for a in attrs)), None)
+        if attr[:2] == ["unsafe", "("]:
+            attr = attr[2:-1]
+        if attr == ["no_mangle"]:
+            return True
+        if attr[:2] == ["export_name", "="]:
+            return self.text(attr[2:], contexts, 0)
+        if "no_mangle" in attr or "export_name" in attr:
+            raise ValueError(f"unsupported export attribute {' '.join(attr)[:80]}")
+        return None
+
+    def text(self, ts, contexts, depth):
+        """The string a constant `concat!`-style expression evaluates to."""
+        if len(ts) == 1 and LITERAL.match(ts[0]):
+            return literal_text(ts[0])
+        calls = dict(invocations(ts))
+        at = next(iter(calls), None)
+        if at is None or pairs(ts)[at + 2] != len(ts) - 1 or at > 2 * len(calls[at]) + 1 or depth > MAX_DEPTH:
+            raise ValueError(f"unsupported export name {' '.join(ts)[:80]}")
+        name, args = ts[at], ts[at + 3:-1]
+        if name == "concat":
+            return "".join(self.text(part, contexts, depth + 1) for part in split_top_level(args))
+        if name == "stringify":
+            return " ".join(args)
+        if name == "env" and args == ['"CARGO_PKG_NAME"']:
+            return contexts[0][0]
+        results = {self.text(body, contexts + [macro.origin], depth + 1)
+                   for body, macro in self.expansions(name, calls[at], args, contexts)}
+        if len(results) != 1:
+            raise ValueError(f"ambiguous export name from {name}")
+        return results.pop()
+
+
+def literal_text(token):
+    raw = re.fullmatch(r'r(#*)"([\s\S]*)"\1', token)
+    if raw:
+        return raw.group(2)
+    if token.startswith('"') and "\\" not in token:
+        return token[1:-1]
+    if token.startswith('"'):
+        return json.loads(token)
+    if re.fullmatch(r"\d+|true|false", token):
+        return token
+    raise ValueError(f"unsupported literal {token} in an export name")
 
 
 def source_exports(sources):
-    """A crate's literal and name-argument macro exports, with source paths.
-
-    Export macros in the tree use a single name argument. Unsupported shapes
-    fail rather than silently losing the generated symbol from the inventory.
-    """
-    all_defs, all_macros, bodies, parsed, excluded = {}, {}, {}, {}, set()
-    layouts, positional, matchers = {}, {}, {}
-    for path, source in sources.items():
-        parsed[path], test_modules = production_tokens(tokens(source))
-        parent = Path(path).parent if Path(path).stem in ("lib", "mod") else Path(path).with_suffix("")
-        for name in test_modules:
-            module = parent / name
-            excluded.update(p for p in sources if Path(p) == module.with_suffix(".rs") or module in Path(p).parents)
-    for path, ts in parsed.items():
-        if path in excluded:
-            continue
-        definitions, body = macro_definitions(ts)
-        bodies[path] = body
-        all_macros[path] = definitions
-        for name, definition in definitions.items():
-            generated = literal_exports(definition)
-            if not generated:
-                continue
-            params = set(re.findall(r"\$ (\w+) : ident", " ".join(definition)))
-            literal_params = positional_literal_params(definition)
-            if literal_params and all(g[1:] in literal_params for g in generated if g.startswith("$")) and any(g.startswith("$") for g in generated):
-                positional[name] = {g: literal_params[g[1:]] for g in generated if g.startswith("$")}
-                signature = tuple(sorted(set(generated)))
-                all_defs[name] = signature
-                continue
-            if any(g.startswith("$") and g[1:] not in params for g in generated):
-                raise ValueError(f"{path}: unsupported exporting macro {name}")
-            layout = repeated_head_layout(definition)
-            if layout is not None and all(g[1:] in {v for k, v in layout if k == "p"} for g in generated if g.startswith("$")):
-                layouts[name] = layout
-            else:
-                # The first ident matcher is the exported name in current macros.
-                first = next((m for m in re.finditer(r"\$ (\w+) : (\w+)", " ".join(definition)) if m.group(2) != "meta"), None)
-                if any(g.startswith("$") and (first is None or g[1:] != first.group(1) or first.group(2) != "ident") for g in generated):
-                    # A declaration-list consumer: the exported names are
-                    # ident fragments bound anywhere in its matcher, so the
-                    # invocation is matched against the matcher itself.
-                    arm = exporting_arm(definition)
-                    if arm is None:
-                        raise ValueError(f"{path}: {name} exports a non-first ident parameter")
-                    nodes = parse_matcher(arm[0])
-                    frags, stack = {}, list(nodes)
-                    while stack:
-                        node = stack.pop()
-                        if node[0] == "frag":
-                            frags[node[1]] = node[2]
-                        elif node[0] == "group":
-                            stack.extend(node[2])
-                        elif node[0] == "rep":
-                            stack.extend(node[1])
-                    if any(g.startswith("$") and frags.get(g[1:]) != "ident" for g in generated):
-                        raise ValueError(f"{path}: {name} exports a non-first ident parameter")
-                    matchers[name] = nodes
-            signature = tuple(sorted(set(generated)))
-            if name in all_defs and all_defs[name] != signature:
-                raise ValueError(f"{path}: conflicting export macro {name}")
-            all_defs[name] = signature
-    for path, definitions in all_macros.items():
-        for name, definition in definitions.items():
-            if name not in all_defs and any(definition[i] in all_defs and definition[i + 1] == "!"
-                                            for i in range(len(definition) - 1)):
-                raise ValueError(f"{path}: wrapper macro {name} invokes an export macro; add expansion support")
-    callbacks = {}
-    for path, definitions in all_macros.items():
-        for name, definition in definitions.items():
-            listed = callback_list(definition)
-            if listed is not None:
-                callbacks[name] = listed
-    out = defaultdict(set)
-    for path, ts in bodies.items():
-        for name in literal_exports(ts):
-            if name.startswith("$"):
-                raise ValueError(f"{path}: unexpanded export {name}")
-            out[name].add(path)
-        i = 0
-        while i + 2 < len(ts):
-            # `list_macro!(consumer)`: the list macro hands its declaration
-            # list to an exporting consumer; expand it as the consumer's own
-            # invocation.
-            if (ts[i] in callbacks and ts[i + 1] == "!" and ts[i + 2] in ("(", "{", "[")
-                    and ts[i + 4:i + 5] in ([")"], ["}"], ["]"]) and ts[i + 3] in matchers):
-                consumer, listed = ts[i + 3], callbacks[ts[i]]
-                binds = {}
-                if match_nodes(matchers[consumer], listed, 0, len(listed), binds) != len(listed):
-                    raise ValueError(f"{path}: {ts[i]} list does not match {consumer}")
-                for generated in all_defs[consumer]:
-                    for name in (binds.get(generated[1:], []) if generated.startswith("$") else [generated]):
-                        out[name].add(path)
-                i += 5
-                continue
-            if ts[i] in all_defs and ts[i + 1] == "!" and ts[i + 2] in ("(", "{", "["):
-                end = closing(ts, i + 2)
-                args = ts[i + 3:end]
-                # Skip attributes (including doc attributes) preceding the name.
-                while args[:2] == ["#", "["]:
-                    args = args[closing(args, 1) + 1:]
-                if ts[i] in positional:
-                    parts = split_top_level(args)
-                    for generated in all_defs[ts[i]]:
-                        if generated.startswith("$"):
-                            arg = parts[positional[ts[i]][generated]]
-                            if len(arg) != 1 or not arg[0].startswith('"'):
-                                raise ValueError(f"{path}: unsupported invocation of {ts[i]}")
-                            out[json.loads(arg[0])].add(path)
-                        else:
-                            out[generated].add(path)
-                    i = end + 1
-                    continue
-                if ts[i] in matchers:
-                    binds = {}
-                    if match_nodes(matchers[ts[i]], args, 0, len(args), binds) != len(args):
-                        raise ValueError(f"{path}: unsupported invocation of {ts[i]}")
-                    for generated in all_defs[ts[i]]:
-                        for name in (binds.get(generated[1:], []) if generated.startswith("$") else [generated]):
-                            out[name].add(path)
-                    i = end + 1
-                    continue
-                if ts[i] in layouts:
-                    for entry in bind_repeated(layouts[ts[i]], args):
-                        for generated in all_defs[ts[i]]:
-                            out[entry[generated[1:]] if generated.startswith("$") else generated].add(path)
-                    i = end + 1
-                    continue
-                if not args or not re.fullmatch(r"[A-Za-z_]\w*", args[0]):
-                    raise ValueError(f"{path}: unsupported invocation of {ts[i]}")
-                for generated in all_defs[ts[i]]:
-                    out[args[0] if generated.startswith("$") else generated].add(path)
-                i = end + 1
-            else:
-                i += 1
-    return out
+    """The exports of one crate whose macros are all its own."""
+    return Workspace({"test-crate": sources}).exports("test-crate")
 
 
 def inventory(root=ROOT):
     owners = defaultdict(set)
-    crates = [root / "crates" / name for name in ("perry-runtime", "perry-stdlib", "perry-ffi")]
-    crates += sorted((root / "crates").glob("perry-ext-*"))
-    count = 0
-    for crate in crates:
+    crates, scanned = {}, []
+    for crate in sorted((root / "crates").iterdir()):
         sources = {str(p.relative_to(root)): p.read_text() for p in sorted((crate / "src").rglob("*.rs"))}
-        exports = source_exports(sources)
+        if crate.name in ("perry-runtime", "perry-stdlib", "perry-ffi") or crate.name.startswith("perry-ext-"):
+            scanned.append(crate.name)
+        else:  # contributes only the macros it shares
+            sources = {p: s for p, s in sources.items() if "macro_export" in s or "pub use " in s and " as " in s}
+        crates[crate.name] = sources
+    workspace = Workspace(crates)
+    count = 0
+    for crate in scanned:
+        exports = workspace.exports(crate)
         count += len(exports)
         for symbol, paths in exports.items():
             owners[symbol].update(paths)
@@ -569,7 +707,7 @@ def inventory(root=ROOT):
     # crate are not the extension-vs-stdlib link-order hazard (#10678).
     duplicates = {s: sorted(paths) for s, paths in sorted(owners.items())
                   if len({Path(p).parts[1] for p in paths}) > 1}
-    return duplicates, count, len(crates)
+    return duplicates, count, len(scanned)
 
 
 def check(actual, baseline):
@@ -615,7 +753,7 @@ def self_test():
     assert sorted(pairs) == ["js_a", "js_b", "js_c", "js_d"], pairs
     assert source_exports({"crates/a/src/lib.rs": plain.replace("js_collision", "js_b"), "crates/b/src/lib.rs": pair})["js_b"] == {"crates/a/src/lib.rs", "crates/b/src/lib.rs"}
     prefixed = 'macro_rules! atom { ($n:ident, $s:literal) => { #[export_name = concat!("perry_atom_", $s)] static $n: u8 = 0; }; } atom!(A, "x");'
-    assert list(source_exports({"crates/a/src/lib.rs": prefixed})) == ["perry_atom_*"]
+    assert list(source_exports({"crates/a/src/lib.rs": prefixed})) == ["perry_atom_x"]
     named = 'macro_rules! img { ($n:ident, $e:literal) => { #[export_name = $e] static $n: u8 = 0; }; } img!(A, "perry_image_literal_0_61"); img!(B, "perry_image_literal_0_62");'
     assert sorted(source_exports({"crates/a/src/lib.rs": named})) == ["perry_image_literal_0_61", "perry_image_literal_0_62"]
     unsafe_named = named.replace("#[export_name = $e]", "#[unsafe(export_name = $e)]")
@@ -623,17 +761,86 @@ def self_test():
     second = 'macro_rules! entry { ($first:ident, $second:ident) => { #[no_mangle] pub extern "C" fn $second() {} }; } entry!(a, b);'
     assert set(source_exports({"x": second})) == {"b"}
     try:
-        source_exports({"x": second.replace("$first:ident", "$first:expr")})
+        source_exports({"x": second.replace("$first:ident", "$first:frob")})
     except ValueError:
         pass
     else:
         raise AssertionError("unsupported export macro went unnoticed")
+    # Each supported macro form, with the symbols its invocations declare.
+    export = '#[unsafe(no_mangle)] pub extern "C" fn'
+    forms = {
+        "wrapper macro": (macro + 'macro_rules! outer { ($n:ident) => { entry!($n); }; } outer!(js_a);', ["js_a", "js_collision"]),
+        "repeated wrapper": (macro + 'macro_rules! many { ($($n:ident),* $(,)?) => { $(entry!($n);)* }; } many!(js_a, js_b,);', ["js_a", "js_b", "js_collision"]),
+        "keyword before the name, ty fragments, several arms": (
+            'macro_rules! reexport { (fn $n:ident($($a:ident: $t:ty),*) -> $r:ty) => { ' + export + ' $n($($a: $t),*) -> $r {} };'
+            ' (fn $n:ident($($a:ident: $t:ty),*)) => { ' + export + ' $n($($a: $t),*) {} }; }'
+            " reexport!(fn js_a(p: Option<Vec<(i64, f64)>>, q: &'static [u8]) -> *const u8); reexport!(fn js_b(x: f64));", ["js_a", "js_b"]),
+        "arm forwarding, meta and block fragments": (
+            'macro_rules! gate { ($(#[$d:meta])* $n:ident $b:block) => { gate!(@define "C", $(#[$d])* $n $b); };'
+            ' (@define $abi:literal, $(#[$d:meta])* $n:ident $b:block) => { #[no_mangle] pub extern $abi fn $n() $b }; }'
+            ' gate!(#[allow(x, y)] js_a { a(); });', ["js_a"]),
+        "expr, path, vis, item, lifetime, stmt and pat fragments": (
+            'macro_rules! all { ($e:expr, $x:expr_2021, $p:path; $v:vis $l:lifetime $s:stmt; $m:pat => $i:item) => { #[no_mangle] $i }; }'
+            " all!(|a, b| a + b, f::<A, B>(1), a::B<C>; pub(crate) 'a let x = 1; Some(1) | None => pub static JS_A: u8 = { 1 };);", ["JS_A"]),
+        "macro name passed in a repetition": (
+            macro + 'macro_rules! call { ($($c:ident)*) => { $($c)*!(js_a); }; } call!(entry);', ["js_a", "js_collision"]),
+        "tt recursion": (
+            'macro_rules! munch { () => {}; ($n:ident $op:tt $($rest:tt)*) => { ' + export + ' $n() {} munch!($($rest)*); }; } munch!(js_a && js_b << );', ["js_a", "js_b"]),
+        "computed name": (
+            'macro_rules! name { ($($b:ident)::+) => { concat!("p_", env!("CARGO_PKG_NAME"), $("::", stringify!($b)),+) }; }'
+            ' macro_rules! rec { ($($b:ident)::+) => { #[unsafe(export_name = name!($($b)::+))] static INFO: u8 = 0; }; } rec!(a::b);', ["p_test-crate::a::b"]),
+        "export behind cfg_attr": ('#[cfg_attr(not(test), unsafe(no_mangle))] fn js_a() {} #[cfg_attr(test, no_mangle)] fn js_b() {}', ["js_a"]),
+        "test-only expansion": ('macro_rules! t { ($n:ident) => { #[cfg(test)] ' + export + ' $n() {} }; } t!(js_a);', []),
+    }
+    for form, (source, expected) in forms.items():
+        assert sorted(source_exports({"x": source})) == expected, (form, source_exports({"x": source}))
+    # An export macro reached under another name still exports.
+    call = "macro_rules! call { ($($c:ident)*) => { $($c)*!(js_a); }; } "
+    for form in ("use entry as e; e!(js_a);", "use crate::{x, entry as e}; use e as f; f! { js_a }",
+                 call + "use entry as e; call!(e);", call + "macro_rules! both { () => { call!(entry); }; } both!();",
+                 call + "use call as k; k!(entry);", call + "macro_rules! pass { ($c:ident) => { call!($c); }; } pass!(entry);"):
+        assert set(source_exports({"x": macro + form})) == {"js_a", "js_collision"}, form
+    # The arm that matches decides: a macro with an exporting arm may not export.
+    arms = 'macro_rules! info { (export $n:ident) => { #[no_mangle] static $n: u8 = 0; }; ($n:path) => { $n }; } info!(a::b);'
+    assert not source_exports({"x": arms}) and set(source_exports({"x": arms + "info!(export A);"})) == {"A"}
+    # A macro shared by another crate, reached through an alias and `$crate`.
+    shared = Workspace({
+        "perry-abi": {"abi": '#[macro_export] macro_rules! decl { ($n:ident) => { $crate::decl!(@ $n); }; (@ $n:ident) => { #[no_mangle] fn $n() {} }; }'},
+        "perry-a": {"a": "pub use perry_abi as rt; rt::decl!(js_a);"}, "perry-b": {"b": "perry_abi::decl! { js_a }"}})
+    assert set(shared.exports("perry-a")) == set(shared.exports("perry-b")) == {"js_a"}
+    entry = "#[macro_export] " + macro.replace(" entry!(js_collision);", "")
+    for owner in ("perry-ffi", "perry-abi"):
+        renamed = Workspace({owner: {"m": entry, "lib": "pub use crate::entry as e;"}, "perry-b": {"b": owner.replace("-", "_") + "::e!(js_a);"}})
+        assert set(renamed.exports("perry-b")) == {"js_a"}
+    # A function's own macro does not hide the `write!` of another file.
+    hidden = {"a.rs": macro, "b.rs": "fn f() { macro_rules! write { ($a:ident) => {}; } }", "c.rs": 'fn g() { write!(f, "{}", entry); }'}
+    assert set(source_exports(hidden)) == {"js_collision"}
+    private = Workspace({"perry-a": {"a": macro}, "perry-b": {"b": "entry!(js_a);"}})
     try:
-        source_exports({"x": macro + 'macro_rules! outer { ($name:ident) => { entry!($name); }; } outer!(js_collision);'})
+        private.exports("perry-b")
     except ValueError:
         pass
     else:
-        raise AssertionError("export wrapper macro went unnoticed")
+        raise AssertionError("an export macro without a visible definition went unnoticed")
+    for form in ("entry!(a, b);", "entry!(1);",
+                 'macro_rules! def { ($m:ident) => { macro_rules! $m { () => { #[no_mangle] fn x() {} }; } }; } def!(m);',
+                 'macro_rules! def { ($m:ident) => { macro_rules! $m { () => { entry!(a); }; } }; } def!(m);',
+                 'macro_rules! def { ($m:ident) => { macro_rules! $m { ($c:ident) => { $c!(a); }; } }; } def!(m); m!(entry);',
+                 'macro_rules! def { () => { macro_rules! m { ($c:ident) => { $c!(a); }; } }; } def!(); m!(entry);',
+                 'macro_rules! def { () => { macro_rules! m { ($c:ident) => { $c!(a); }; } }; } macro_rules! outer { () => { def!(); }; } outer!(); m!(entry);',
+                 'macro_rules! imp { ($m:ident) => { use $m as e; e!(a); }; } imp!(entry);',
+                 '#[export_name = some_const] fn x() {}', '#[wrap(no_mangle)] fn x() {}', "macro_rules! loops { ($n:ident) => { loops!($n); #[no_mangle] fn $n() {} }; } loops!(a);"):
+        try:
+            source_exports({"x": macro + form})
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"unsupported export form went unnoticed: {form}")
+    renamed = {"src/a.rs": '#[cfg(test)] #[path = "a_tests.rs"] mod tests; #[path = "b_tests.rs"] #[cfg(test)] mod more;',
+               "src/a_tests.rs": plain, "src/b_tests.rs": plain}
+    assert not source_exports(renamed)
+    assert not source_exports({"x": macro.replace(" entry!(js_collision);", " use m::entry as e; fn f() { e(1); }")})
+    assert not source_exports({"x": '#![allow(a)] #[cfg(test)] impl S<A, B> { #[no_mangle] fn js_a() {} }'})
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -644,6 +851,12 @@ def self_test():
         duplicates, count, _ = inventory(root)
         assert count == 2 and list(duplicates) == ["js_collision"]
         assert check(duplicates, {})
+        # The rename lives in a crate that is read only for the macros it shares.
+        for crate, code in (("perry-abi", "pub use crate::entry as e;"), ("perry-ext-test", "perry_abi::e!(js_collision);")):
+            (root / "crates" / crate / "src").mkdir(parents=True, exist_ok=True)
+            (root / "crates" / crate / "src/lib.rs").write_text(code)
+        (root / "crates/perry-abi/src/entry.rs").write_text(entry)
+        assert list(inventory(root)[0]) == ["js_collision"]
         (root / "crates/perry-ext-test/src/lib.rs").write_text('extern "C" { fn js_collision(); }')
         clean, _, _ = inventory(root)
         assert not clean and not check(clean, {})

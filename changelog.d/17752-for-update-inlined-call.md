@@ -1,0 +1,1 @@
+- A `for` loop whose update calls a small function no longer ends with a wrong value, runs forever or throws. An inlined call can need statements in front of it, for example to hold the value of an `any` parameter, and a loop update has no place for them. They were dropped. Such a call now stays a call.

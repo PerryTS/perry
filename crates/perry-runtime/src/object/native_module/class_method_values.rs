@@ -148,13 +148,7 @@ pub(crate) fn class_private_static_method_value_for_name(
 
         let scope = crate::gc::RuntimeHandleScope::new();
         let brand = scope.root_nanbox_f64(evaluation_brand);
-        let leaked = intern_class_method_name(owner_class_id, method_name);
-        let method = build_bound_method_closure_with_private_brand(
-            class_constructor_ref_value(owner_class_id),
-            leaked.as_ptr(),
-            leaked.len(),
-            Some(brand.get_nanbox_f64()),
-        );
+        let method = private_static_method_function(owner_class_id, method_name, evaluation_brand);
         let method = scope.root_nanbox_f64(method);
         let key = crate::string::js_string_from_bytes(cache_name.as_ptr(), cache_name.len() as u32);
         let key = scope.root_string_ptr(key);
@@ -182,15 +176,41 @@ pub(crate) fn class_private_static_method_value_for_name(
     if let Some(bits) = class_declaration_value(owner_class_id, kind, method_name) {
         return f64::from_bits(bits);
     }
-    let leaked = intern_class_method_name(owner_class_id, method_name);
-    let method = build_bound_method_closure_with_private_brand(
-        class_constructor_ref_value(owner_class_id),
-        leaked.as_ptr(),
-        leaked.len(),
-        Some(evaluation_brand),
-    );
+    let method = private_static_method_function(owner_class_id, method_name, evaluation_brand);
     class_declaration_value_store(owner_class_id, kind, method_name, method.to_bits());
     method
+}
+
+/// A new function object for private static method `name`. It runs the
+/// declaration's own entry, as a public static method's does, so its kind, its
+/// `length` and a generator's `prototype` are the declaration's. Its home is the
+/// evaluation `brand`, or the function object of a class evaluated once. Only a
+/// declaration without an entry is a stub that dispatches by name.
+fn private_static_method_function(class_id: u32, name: &str, brand: f64) -> f64 {
+    let Some(code) = class_registry::class_own_static_method_code(class_id, name) else {
+        let name = intern_class_method_name(class_id, name);
+        return build_bound_method_closure_with_private_brand(
+            class_constructor_ref_value(class_id),
+            name.as_ptr(),
+            name.len(),
+            Some(brand),
+        );
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let home = scope.root_nanbox_f64(if class_registry::is_class_object_value(brand) {
+        brand
+    } else {
+        class_constructor_ref_value(class_id)
+    });
+    // SAFETY: `code` is this declaration's `JsFunctionInfo`, and the home goes
+    // into the closure before anything else can allocate.
+    let method = unsafe {
+        let closure = crate::object::field_get_set::static_method_value(code);
+        crate::object::field_get_set::set_static_method_home(closure, home.get_nanbox_f64());
+        scope.root_nanbox_f64(crate::value::js_nanbox_pointer(closure as i64))
+    };
+    set_function_name_bytes(method.get_nanbox_f64(), name.as_bytes());
+    method.get_nanbox_f64()
 }
 static CLASS_METHOD_NAME_INTERNER: OnceLock<RwLock<HashMap<(u32, Vec<u8>), &'static [u8]>>> =
     OnceLock::new();

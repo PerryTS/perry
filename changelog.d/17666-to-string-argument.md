@@ -1,0 +1,1 @@
+`x.toString(arg)` on a receiver of unknown type is an ordinary method call: an object with a `toString` of its own receives the argument, a string such as `"16"` too, and the call has the method's own result. A short string as the receiver no longer crashes.

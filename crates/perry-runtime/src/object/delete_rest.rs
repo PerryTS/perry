@@ -959,50 +959,13 @@ unsafe fn copy_rest_symbol_properties(
     }
 }
 
-/// The rest object of an exotic-expando source: its own enumerable expandos
-/// outside `exclude_keys`, read with [[Get]] (an accessor expando runs its
-/// getter, so the source and the rest object are re-read from their roots).
-unsafe fn exotic_rest(
-    kind: super::exotic_expando::ExoticKind,
-    src_raw: usize,
-    exclude_keys: *const ArrayHeader,
-) -> *mut ObjectHeader {
-    use super::exotic_expando::{exotic_get_own_property, exotic_own_keys};
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let source_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(src_raw as i64));
-    let exclude_h = scope.root_raw_const_ptr(exclude_keys);
-    let rest_h = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
-    for name in exotic_own_keys(kind, src_raw, true) {
-        let excluded = !exclude_keys.is_null()
-            && exclude_h.with_const_ptr::<ArrayHeader, _>(|ex| {
-                (0..crate::array::js_array_length(ex)).any(|j| {
-                    crate::string::js_string_key_matches_bytes(
-                        crate::array::js_array_get(ex, j),
-                        name.as_bytes(),
-                    )
-                })
-            });
-        if excluded {
-            continue;
-        }
-        let receiver = source_h.get_nanbox_f64();
-        let src_now = (receiver.to_bits() & crate::value::POINTER_MASK) as usize;
-        let Some(value) = exotic_get_own_property(src_now, kind, &name, receiver) else {
-            continue;
-        };
-        let value_h = scope.root_nanbox_f64(value);
-        let key_ptr = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        rest_h.with_mut_ptr::<ObjectHeader, _>(|rest| {
-            super::assign::object_assign_set_string_key(
-                true,
-                rest,
-                false,
-                key_ptr,
-                value_h.get_nanbox_f64(),
-            )
-        });
-    }
-    rest_h.with_mut_ptr::<ObjectHeader, _>(|rest_h_ptr| rest_h_ptr)
+/// Does `src` keep all its own string-keyed properties in its key list, each
+/// value in the slot the list names? An ordinary object without an elements
+/// store does; an array, a function, a class, a proxy or a Map does not.
+unsafe fn rest_reads_slots(src: *const ObjectHeader) -> bool {
+    super::object_is_regular(src)
+        && super::string_wrapper::length(src as usize).is_none()
+        && crate::array::subclass_elements::own_elements(src as usize).is_none()
 }
 
 /// Create a rest object from destructuring: copies all own enumerable
@@ -1017,30 +980,40 @@ pub extern "C" fn js_object_rest(
     if src.is_null() {
         return js_object_alloc(0, 0);
     }
-    // Date, Error, Map, Set, Promise and Temporal keep their own properties in
-    // the exotic expando store, not in a key list: the rest copies them from
-    // there, the same enumeration `{...x}` and Object.assign use.
-    if let Some(kind) = super::exotic_expando::exotic_expando_kind(src as usize) {
-        return unsafe { exotic_rest(kind, src as usize, exclude_keys) };
+    if unsafe { !rest_reads_slots(src) } {
+        return unsafe { super::assign::rest_by_key(src, exclude_keys) };
     }
     unsafe {
         let scope = crate::gc::RuntimeHandleScope::new();
         let src_handle = scope.root_raw_const_ptr(src);
         let exclude_handle = scope.root_raw_const_ptr(exclude_keys);
 
-        if super::string_wrapper::length(src as usize).is_some() {
-            let rest = src_handle.with_const_ptr::<ObjectHeader, _>(|src_ptr| {
-                exclude_handle.with_const_ptr::<ArrayHeader, _>(|exclude_ptr| {
-                    super::string_wrapper::rest(src_ptr, exclude_ptr)
+        // A native module's namespace holds only its `__module__` marker; its
+        // members come from the module's tables, as for `{...ns}`.
+        if (*src).class_id == super::native_module::NATIVE_MODULE_CLASS_ID {
+            let rest_handle = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
+            let excluded = |name: &str| {
+                !exclude_keys.is_null()
+                    && exclude_handle.with_const_ptr::<ArrayHeader, _>(|ex| {
+                        (0..crate::array::js_array_length(ex)).any(|j| {
+                            let key = crate::array::js_array_get(ex, j);
+                            crate::string::js_string_key_matches_bytes(key, name.as_bytes())
+                        })
+                    })
+            };
+            let copied = src_handle.with_const_ptr::<ObjectHeader, _>(|src| {
+                super::native_module::copy_native_module_exports(src, excluded, |key, value| {
+                    rest_handle.with_mut_ptr::<ObjectHeader, _>(|rest| {
+                        super::assign::object_define_string_key(rest, key, value)
+                    })
                 })
             });
-            let rest_handle = scope.root_raw_mut_ptr(rest);
-            // The symbol copy runs getters and allocates, so take the rest
-            // object's address from its root AFTER that call, never before.
-            let (_, rest_ptr) = rest_handle.across_mut::<ObjectHeader, _>(|| {
-                copy_rest_symbol_properties(&src_handle, &exclude_handle, &rest_handle)
-            });
-            return rest_ptr;
+            if copied {
+                let (_, rest_ptr) = rest_handle.across_mut::<ObjectHeader, _>(|| {
+                    copy_rest_symbol_properties(&src_handle, &exclude_handle, &rest_handle)
+                });
+                return rest_ptr;
+            }
         }
         // `ObjectKeys` is a VIEW holding a raw `*mut ArrayHeader` (object_keys.rs:21),
         // so it must not be LIVE across an allocating call any more than a bare
@@ -1110,9 +1083,19 @@ pub extern "C" fn js_object_rest(
                     crate::string::js_string_key_matches_bytes(ex_val, &key_bytes)
                 })
             });
-            if !excluded {
-                include_indices.push(i);
+            if excluded {
+                continue;
             }
+            // A number key belongs in ascending order, not in list order, and a
+            // getter can change what is left to copy.
+            if entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0
+                || super::canonical_array_index_bytes(&key_bytes).is_some()
+            {
+                return src_handle.with_const_ptr(|src| {
+                    exclude_handle.with_const_ptr(|ex| super::assign::rest_by_key(src, ex))
+                });
+            }
+            include_indices.push(i);
         }
 
         let rest_count = include_indices.len() as u32;
@@ -1136,28 +1119,9 @@ pub extern "C" fn js_object_rest(
                 crate::array::js_array_set(rest_keys, new_idx as u32, key_val)
             });
 
-            let is_accessor = keys_handle.with_const_ptr::<crate::array::ArrayHeader, _>(|keys| {
-                crate::object::key_attrs::key_is_accessor_at(keys, src_idx as u32)
+            let field_val = src_handle.with_const_ptr::<ObjectHeader, _>(|obj| {
+                crate::object::field_get_set::js_object_get_key_field(obj, src_idx as u32)
             });
-            let field_val = if is_accessor {
-                // CopyDataProperties reads every key with [[Get]]: run the
-                // getter. It is user code; every pointer is re-read after it.
-                let key_ptr =
-                    crate::value::js_get_string_pointer_unified(f64::from_bits(key_val.bits()))
-                        as *const crate::StringHeader;
-                let key_h = scope.root_string_ptr(key_ptr);
-                // A self-rooting entry point: it runs the getter.
-                let value = src_handle.with_const_ptr(|src: *const ObjectHeader| {
-                    key_h.with_const_ptr(|key: *const crate::StringHeader| {
-                        crate::object::js_object_get_field_by_name_f64(src, key)
-                    })
-                });
-                crate::JSValue::from_bits(value.to_bits())
-            } else {
-                src_handle.with_const_ptr::<ObjectHeader, _>(|obj| {
-                    crate::object::field_get_set::js_object_get_key_field(obj, src_idx as u32)
-                })
-            };
             rest_handle.with_mut_ptr::<ObjectHeader, _>(|rest| {
                 js_object_set_field(rest, new_idx as u32, field_val)
             });
@@ -1292,6 +1256,10 @@ mod descriptor_delete_tests_10840 {
 #[cfg(test)]
 #[path = "rest_undefined_tests.rs"]
 mod rest_undefined_tests;
+
+#[cfg(test)]
+#[path = "rest_by_key_tests.rs"]
+mod rest_by_key_tests;
 
 #[cfg(test)]
 #[path = "delete_rest/primitive_receiver_tests.rs"]

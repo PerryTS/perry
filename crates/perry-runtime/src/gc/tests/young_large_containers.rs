@@ -281,3 +281,116 @@ fn weak_ref_to_a_dead_young_large_array_is_cleared_by_the_minor() {
     .join()
     .unwrap();
 }
+
+/// A dead growth stub outlives the cycle that frees the young large array it
+/// forwards to, and a new array is born at the freed address. `promote` picks
+/// the cycle: a traced in-place promotion (the stub is a small Eden cell) or a
+/// full (the stub is itself a young large cell in a recent block). Returns the
+/// edges the old-to-young verifier misses.
+fn missing_edges_after_a_freed_target_is_reused(promote: bool, keep_word: bool) -> usize {
+    std::thread::spawn(move || unsafe {
+        let _guard = CopyingNurseryTestGuard::new(2);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _promote = promote.then(|| InPlacePromotionTestGuard::enabled(1000));
+        crate::gc::leaf_service::KEEP_FREED_STUB_TARGET.with(|c| c.set(keep_word));
+        let source = if promote {
+            small_array()
+        } else {
+            large_array()
+        };
+        let kept = small_array();
+        js_shadow_slot_set(0, ptr_bits(kept as usize));
+        let grown = crate::array::js_array_grow(source, 2 * LARGE_CAPACITY) as usize;
+        assert!(crate::arena::is_young_large_owner(grown), "a young target");
+        if promote {
+            let trace = collect_minor_trace(GcTriggerKind::Direct);
+            assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+            assert!(trace.copying_nursery.in_place_promotion, "in place");
+        } else {
+            // A full keeps a dead stub only inside the recent window, which
+            // ends at the current block: move it past the stub's block.
+            let blocks = crate::arena::general_block_count();
+            for _ in 0..1_000_000 {
+                if crate::arena::general_block_count() > blocks {
+                    break;
+                }
+                let _ = crate::array::js_array_alloc(8);
+            }
+            assert!(crate::arena::general_block_count() > blocks, "a new block");
+            full_collection();
+        }
+        let header = header_from_user_ptr(source as *const u8);
+        assert_eq!(
+            crate::arena::classify_heap_generation(source as usize),
+            HeapGeneration::Old,
+            "the dead stub went old (promote={promote})"
+        );
+        assert_ne!((*header).gc_flags & GC_FLAG_FORWARDED, 0, "still a stub");
+        assert_eq!(
+            crate::arena::classify_heap_space(grown),
+            HeapSpace::Unknown,
+            "its target was freed"
+        );
+        let reborn = crate::array::js_array_alloc(2 * LARGE_CAPACITY) as usize;
+        assert_eq!(reborn, grown, "a new array took the freed address");
+        js_shadow_slot_set(1, ptr_bits(reborn));
+        let missing = crate::gc::verify::verify_old_to_young_edges_collect().missing_edges;
+        if !keep_word {
+            assert_eq!(
+                crate::value::resolve_forwarding(source as usize),
+                source as usize
+            );
+            let _ = collect_minor_trace(GcTriggerKind::Direct);
+        }
+        missing
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn a_dead_stub_never_names_the_array_born_at_its_freed_target() {
+    assert_eq!(
+        missing_edges_after_a_freed_target_is_reused(true, false),
+        0,
+        "stub on a block promoted in place"
+    );
+    assert_eq!(
+        missing_edges_after_a_freed_target_is_reused(false, false),
+        0,
+        "young large stub kept by a full"
+    );
+}
+
+#[test]
+fn a_kept_freed_stub_word_is_a_missing_edge() {
+    assert_eq!(missing_edges_after_a_freed_target_is_reused(true, true), 1);
+    assert_eq!(missing_edges_after_a_freed_target_is_reused(false, true), 1);
+}
+
+/// The rule drops freed targets only: a reached stub keeps its word through
+/// both cycles, and the array still answers through the old address.
+#[test]
+fn a_reached_stub_keeps_its_forwarding_word() {
+    for promote in [true, false] {
+        std::thread::spawn(move || unsafe {
+            let _guard = CopyingNurseryTestGuard::new(2);
+            let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _promote = promote.then(|| InPlacePromotionTestGuard::enabled(1000));
+            let source = small_array();
+            js_shadow_slot_set(0, ptr_bits(source as usize));
+            let grown = crate::array::js_array_grow(source, LARGE_CAPACITY) as usize;
+            js_shadow_slot_set(1, ptr_bits(grown));
+            if promote {
+                let trace = collect_minor_trace(GcTriggerKind::Direct);
+                assert!(trace.copying_nursery.in_place_promotion, "in place");
+            } else {
+                full_collection();
+            }
+            assert_eq!(crate::value::resolve_forwarding(source as usize), grown);
+            assert_eq!(crate::array::js_array_get_f64(source, 0), 42.0);
+        })
+        .join()
+        .unwrap();
+    }
+}

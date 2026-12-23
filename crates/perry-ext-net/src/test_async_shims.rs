@@ -111,6 +111,7 @@ pub extern "C" fn js_tls_client_preflight(
     _servername_ptr: *const u8,
     _servername_len: usize,
     _options: f64,
+    _chosen: *mut *const std::ffi::c_void,
 ) -> i32 {
     0
 }

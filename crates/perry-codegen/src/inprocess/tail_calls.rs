@@ -400,7 +400,7 @@ unsafe fn returned(call: LLVMValueRef) -> Option<Shape> {
         let mut first = None;
         // Bounded: a cycle of such blocks never returns.
         for _ in 0..8 {
-            if LLVMIsABranchInst(next).is_null() || LLVMIsConditional(next) != 0 {
+            if LLVMIsAUncondBrInst(next).is_null() {
                 return None;
             }
             let to = LLVMValueAsBasicBlock(LLVMGetOperand(next, 0));

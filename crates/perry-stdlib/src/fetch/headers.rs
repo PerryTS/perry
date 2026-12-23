@@ -487,7 +487,7 @@ pub unsafe extern "C" fn js_headers_init_from_value(handle: f64, init: f64) -> f
         .then(|| headers_store_of(init))
         .flatten();
     if let Some(store) = source {
-        append_header_entries(target.get_nanbox_f64(), store.entries);
+        append_header_entries(target.get_nanbox_f64(), store.spelled_entries());
         return f64::from_bits(TAG_UNDEFINED);
     }
     if let Some(entries) = read_headers_record_entries(init_handle.get_nanbox_f64(), &scope) {

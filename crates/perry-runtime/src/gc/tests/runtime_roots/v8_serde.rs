@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::child_process::{
-    v8_class_deserializer_new, v8_class_deserializer_read_value, v8_class_serializer_new,
-    v8_class_serializer_release, v8_class_serializer_write_value,
+    v8_class_deserializer_new, v8_class_deserializer_read_value, v8_class_instance_own,
+    v8_class_serializer_new, v8_class_serializer_release, v8_class_serializer_write_uint32,
+    v8_class_serializer_write_value,
 };
 use crate::value::js_nanbox_pointer;
 
@@ -12,9 +13,8 @@ const EMPTY_OBJECT: [u8; 3] = [b'o', b'{', 0];
 
 /// The bytes `ser` appends for `value`.
 fn written(ser: usize, value: f64) -> Vec<u8> {
-    let before = v8_class_serializer_release(ser).len();
     v8_class_serializer_write_value(ser, value);
-    v8_class_serializer_release(ser).split_off(before)
+    v8_class_serializer_release(ser)
 }
 
 #[test]
@@ -57,7 +57,7 @@ fn a_serializer_knows_an_array_that_grew_before_a_full_collection() {
     let scope = RuntimeHandleScope::new();
     let ser = v8_class_serializer_new();
     let original = crate::array::js_array_alloc(1);
-    v8_class_serializer_write_value(ser, js_nanbox_pointer(original as i64));
+    written(ser, js_nanbox_pointer(original as i64));
     let mut grown = original;
     while grown == original {
         grown = crate::array::js_array_push_f64(grown, 1.0);
@@ -82,4 +82,53 @@ fn a_deserializer_refers_back_to_a_value_only_it_holds() {
     assert_ne!(second.to_bits(), first.to_bits(), "fixture must move it");
     let array = (second.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader;
     assert_eq!(crate::array::js_array_get_f64(array, 0), 7.0);
+}
+
+#[test]
+fn an_instance_state_lives_exactly_as_long_as_its_object() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    register_runtime_handle_root_scanner_for_tests();
+    let scope = RuntimeHandleScope::new();
+    let kept = v8_class_serializer_new();
+    let kept_object = crate::object::js_object_alloc(0, 0);
+    v8_class_instance_own(true, kept, kept_object as usize);
+    let kept_root = scope.root_raw_mut_ptr(kept_object);
+    let reading = v8_class_deserializer_new(vec![b'T', b'F']);
+    let reading_object = crate::object::js_object_alloc(0, 0);
+    v8_class_instance_own(false, reading, reading_object as usize);
+    let reading_root = scope.root_raw_mut_ptr(reading_object);
+    assert!(v8_class_deserializer_read_value(reading).is_some());
+    let dropped = v8_class_serializer_new();
+    v8_class_instance_own(true, dropped, crate::object::js_object_alloc(0, 0) as usize);
+    let read = v8_class_deserializer_new(vec![b'T', b'F']);
+    v8_class_instance_own(false, read, crate::object::js_object_alloc(0, 0) as usize);
+    assert!(v8_class_deserializer_read_value(read).is_some());
+    v8_class_serializer_write_uint32(kept, 1);
+    v8_class_serializer_write_uint32(dropped, 2);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    assert_ne!(
+        kept_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
+        kept_object,
+        "fixture must actually move"
+    );
+    assert_ne!(
+        reading_root.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
+        reading_object,
+        "fixture must actually move"
+    );
+    // The dead ids name nothing: no bytes, and the read is the `undefined` of
+    // a receiver that is no instance instead of the `F` still in the buffer.
+    assert!(v8_class_serializer_release(dropped).is_empty());
+    let gone = v8_class_deserializer_read_value(read).expect("no failure");
+    assert_eq!(gone.to_bits(), crate::value::TAG_UNDEFINED);
+
+    // The kept state follows its object, and an id is never given out twice.
+    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    assert_eq!(v8_class_serializer_release(kept), [1]);
+    let rest = v8_class_deserializer_read_value(reading).expect("the second value");
+    assert_eq!(rest.to_bits(), crate::value::TAG_FALSE);
+    assert!(v8_class_serializer_new() > dropped);
 }

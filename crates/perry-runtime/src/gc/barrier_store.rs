@@ -367,9 +367,12 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
 
 crate::cteval!(pure);
 /// [`js_write_barrier_slot_validated_parent`] for an array ELEMENT store the
-/// emitted code just made: `parent_user` is a live, non-forwarded
-/// `GC_TYPE_ARRAY` and `slot_addr` one of its inline elements below
-/// `capacity` (the push lowering, `emit_write_barrier_slot_generation_tested`).
+/// emitted code is about to make: the slot still holds the word the store
+/// drops (the hole at `length` for an append), which the SATB half logs, and
+/// nothing here reads the stored child back from it. `parent_user` is a live,
+/// non-forwarded `GC_TYPE_ARRAY` and `slot_addr` one of its inline elements
+/// below `capacity` (the push lowering,
+/// `emit_write_barrier_slot_generation_tested`).
 /// Such a slot is an in-body strong word of a parent with no rewrite hook
 /// that is never a weak holder, which is everything
 /// `slot_takes_remembered_bit` asks of the parent. So the insert for a clear

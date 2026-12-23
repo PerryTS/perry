@@ -335,6 +335,7 @@ pub(super) fn try_lower_kind(
     let rhs_pure = rhs_is_pure_number(ctx, rhs_expr);
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let strict_i32 = if assignment_strict { "1" } else { "0" };
+    let held = super::typed_element::rmw_held(ctx, object, kind, proven);
 
     rooting::with_rooted_group(ctx, 2, |ctx, group| {
         let obj = group.lower(ctx, object, true)?;
@@ -357,6 +358,7 @@ pub(super) fn try_lower_kind(
             kind,
             integer_index,
             proven,
+            held.as_ref(),
             &full_l,
             "tael.rmw.load",
         );
@@ -378,6 +380,7 @@ pub(super) fn try_lower_kind(
                 kind,
                 integer_index,
                 proven,
+                held.as_ref(),
                 &set_l,
                 "tael.rmw.revalidated",
             )

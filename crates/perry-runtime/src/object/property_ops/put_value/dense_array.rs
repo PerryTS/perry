@@ -78,6 +78,73 @@ mod tests {
     }
 
     #[test]
+    fn numeric_key_put_value_appends_without_a_property_key() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let ptr = crate::array::js_array_alloc(128);
+        let boxed = crate::value::js_nanbox_pointer(ptr as i64);
+        let allocated = crate::arena::arena_live_allocated_bytes();
+        for index in 0..128 {
+            let value = f64::from(index) + 0.5;
+            assert_eq!(
+                super::super::js_put_value_set(boxed, f64::from(index), value, boxed, 1),
+                value
+            );
+            assert_eq!(js_array_get_f64(ptr, index), value);
+        }
+        assert_eq!(crate::array::js_array_length(ptr), 128);
+        assert_eq!(
+            crate::arena::arena_live_allocated_bytes(),
+            allocated,
+            "an append within the capacity must not materialize a String key"
+        );
+    }
+
+    #[test]
+    fn an_append_is_refused_to_every_receiver_that_can_reject_it() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        for flag in [
+            crate::gc::OBJ_FLAG_FROZEN,
+            crate::gc::OBJ_FLAG_SEALED,
+            crate::gc::OBJ_FLAG_NO_EXTEND,
+            crate::gc::GC_ARRAY_CUSTOM_PROTO,
+        ] {
+            let (ptr, boxed) = array(&[1.0]);
+            unsafe {
+                let header = (ptr as *mut u8)
+                    .sub(crate::gc::GC_HEADER_SIZE)
+                    .cast::<crate::gc::GcHeader>();
+                (*header)._reserved |= flag;
+            }
+            assert!(crate::array::try_append(boxed, 1.0, 9.0).is_none());
+            assert_eq!(crate::array::js_array_length(ptr), 1);
+        }
+        let (ptr, boxed) = array(&[1.0]);
+        for index in [0.0, 2.0, -1.0, 1.5, f64::NAN, f64::from(u32::MAX)] {
+            assert!(crate::array::try_append(boxed, index, 9.0).is_none());
+        }
+        crate::object::set_property_attrs(
+            ptr as usize,
+            "length".to_string(),
+            crate::object::PropertyAttrs::new(false, false, false),
+        );
+        assert!(crate::array::try_append(boxed, 1.0, 9.0).is_none());
+        let object = crate::object::js_object_alloc(0, 0);
+        let object = crate::value::js_nanbox_pointer(object as i64);
+        assert!(crate::array::try_append(object, 0.0, 9.0).is_none());
+        let (_, intercepted) = array(&[1.0]);
+        let saved = crate::array::test_swap_array_index_fast_path_invalidated(u8::MAX);
+        let refused = crate::array::try_append(intercepted, 1.0, 9.0).is_none();
+        crate::array::test_swap_array_index_fast_path_invalidated(saved);
+        assert!(
+            refused,
+            "an indexed key on a prototype may intercept the store"
+        );
+        assert_eq!(crate::array::js_array_length(ptr), 1);
+    }
+
+    #[test]
     fn dense_put_value_guard_preserves_key_receiver_and_descriptor_semantics() {
         let _lock = crate::gc::global_side_table_test_lock();
         let _no_gc = crate::gc::GcSuppressScope::new();

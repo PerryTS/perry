@@ -399,6 +399,18 @@ pub struct FactsResume {
     pub zero_tol: bool,
 }
 
+/// A call whose every receiver class names its method body
+/// (`ElisionFacts::class_method_calls`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ClassMethodCall {
+    /// What else may reach the receiver beside those instances:
+    /// `Some(false)` nothing, `Some(true)` `null` or `undefined`, `None`
+    /// another value (the record then answers per class only).
+    pub nullish: Option<bool>,
+    /// Class id -> the holder's method symbol and its ABI, by class id.
+    pub targets: Vec<(u32, String, DirectAbi)>,
+}
+
 /// The slice-2 elision inputs of one module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ElisionFacts {
@@ -420,6 +432,11 @@ pub struct ElisionFacts {
     /// object its callee holds at every copy, nothing else (wpfacts
     /// `ModuleBindings::new_classes`): the construct is that class's.
     pub new_classes: std::collections::BTreeMap<u32, u32>,
+    /// HIR function ids of this module some `new f(..)` of the program, in
+    /// any module, may construct (wpfacts `ModuleBindings::constructed`). It
+    /// chooses which bodies arm a function constructor's run
+    /// (`layout_desc::function_families`), whose run-time check is the proof.
+    pub constructed: std::collections::BTreeSet<u32>,
     pub indexed_owners: std::collections::BTreeMap<u32, FactsIndexedOwner>,
     pub number_inputs: std::collections::BTreeSet<u32>,
     /// Locals that hold only Numbers and `undefined` (at least a Number):
@@ -538,6 +555,9 @@ pub struct ElisionFacts {
     /// Primitive keys that cannot intercept a typed-array store.
     pub quiet_ta_store_keys: std::collections::BTreeSet<u32>,
     pub numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    /// Rule R-TA-KEY-MISS (wpfacts `ModuleBindings::ta_key_miss`): element
+    /// reads whose key may be `undefined` and then misses, running no code.
+    pub ta_key_miss: std::collections::BTreeSet<u32>,
     /// Typed-array element sites (wpfacts `ta_elements`, R-TA-SITE): by
     /// `element_offset`, the owner kind every receiver value of the site
     /// has, with bit 0x80 when it may also be `null` or `undefined`
@@ -758,6 +778,11 @@ pub struct ElisionFacts {
     /// intrinsic. A host-object call (`console.log(...)`) binds to the
     /// intrinsic only here; every other one reads the property and calls it.
     pub native_member_calls: std::collections::BTreeSet<u32>,
+    /// The `X.call(..)` / `X.apply(..)` sites of `native_member_calls` whose
+    /// intrinsic is `Function.prototype`'s own `call` / `apply` (wpfacts
+    /// `function_member_calls_of`), not another builtin's member of that
+    /// name (`Reflect.apply`).
+    pub function_member_calls: std::collections::BTreeSet<u32>,
     /// HASOWN6: the source offsets (the `call` read's) of this module's
     /// `X.call(a0, a1, ..)` calls whose receiver is proven to be exactly the
     /// realm's `Object.prototype.hasOwnProperty` and whose `call` is the
@@ -828,7 +853,7 @@ pub struct ElisionFacts {
     /// instance, with the body each receiver class resolves the key to
     /// (`SiteFacts::class_targets`): class id -> the holder's method symbol,
     /// sorted by class id. A proven class-id switch calls these directly.
-    pub class_method_calls: std::collections::BTreeMap<(u32, String), Vec<(u32, String)>>,
+    pub class_method_calls: std::collections::BTreeMap<(u32, String), ClassMethodCall>,
     /// FRAMECL: this module's closure literals passed as a call argument,
     /// by HIR id: `frame` (every target drops the argument, the literal has
     /// none of the exclusions) or `heap:<why>`, and the call's targets
@@ -876,8 +901,10 @@ impl ElisionFacts {
             && self.local_bodies.is_empty()
             && self.local_classes.is_empty()
             && self.new_classes.is_empty()
+            && self.constructed.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
+            && self.function_member_calls.is_empty()
             && self.has_own_calls.is_empty()
             && self.has_own_methods.is_empty()
             && self.pure_reads.is_empty()

@@ -48,6 +48,15 @@ mod node_ns;
 #[path = "patched_builtins_symkey.rs"]
 mod symkey;
 
+#[path = "patched_builtins_reach.rs"]
+mod reach;
+
+#[path = "patched_builtins_stores.rs"]
+mod stores;
+pub(crate) use reach::{
+    array_prototype_function_fixed, global_function_fixed, namespace_function_fixed,
+};
+
 /// Member wildcard: a dynamic-key write, or the whole namespace replaced.
 pub const ANY_MEMBER: &str = "*";
 
@@ -149,11 +158,10 @@ pub const NS_ESCAPED: &str = "$escaped";
 
 /// Global functions a bare call binds straight to the runtime (`setTimeout(…)`
 /// lowers to the timer entry, `queueMicrotask(…)` to `Expr::QueueMicrotask`,
-/// `btoa(…)` to `Expr::Btoa`), without reading the global binding, or whose
-/// bare `typeof` folds to "function" (`fetch`). A program store to one of
-/// these keys of the global object (`globalThis.setTimeout = f`, a bare
-/// `setTimeout = f`, `Object.assign(globalThis, { setTimeout })`) is recorded
-/// as `(GLOBAL_FUNCTION, name)`, and the bare call and `typeof` read the
+/// `btoa(…)` to `Expr::Btoa`), without reading the global binding. A program
+/// store to one of these keys of the global object (`globalThis.setTimeout =
+/// f`, a bare `setTimeout = f`, `Object.assign(globalThis, { setTimeout })`)
+/// is recorded as `(GLOBAL_FUNCTION, name)`, and the bare call reads the
 /// binding instead ([`global_function_patched`]).
 const GLOBAL_FUNCTIONS: &[&str] = &[
     "setTimeout",
@@ -167,6 +175,7 @@ const GLOBAL_FUNCTIONS: &[&str] = &[
     "structuredClone",
     "atob",
     "btoa",
+    "gc",
 ];
 
 /// Pseudo-namespace of a store into a [`GLOBAL_FUNCTIONS`] binding.
@@ -771,6 +780,14 @@ impl Visit for BindsName {
 
 /// Collect every built-in member write in `module`.
 pub fn scan_module(module: &ast::Module, out: &mut PatchedBuiltins) {
+    scan_program_code(module, false, out);
+}
+
+/// [`scan_module`]; `source`: `module` is the body of a constant
+/// `eval`/`Function` source.
+fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuiltins) {
+    reach::scan(module, source, out);
+    stores::scan(module, out);
     let mut proto_aliases = BTreeMap::new();
     let mut ns_aliases = BTreeMap::new();
     let mut global_aliases = BTreeSet::new();
@@ -811,7 +828,7 @@ pub fn scan_module(module: &ast::Module, out: &mut PatchedBuiltins) {
     // program code: its builtin writes are program writes.
     for source in crate::dynamic_code::constant_source_bodies(module) {
         if let Ok(parsed) = perry_parser::parse_typescript(&source, "<static source>.cjs") {
-            scan_module(&parsed, out);
+            scan_program_code(&parsed, true, out);
         }
     }
 }
@@ -937,6 +954,16 @@ pub fn namespace_member_patched(ns: &str, member: &str) -> bool {
             || (!s.namespace_pairs && s.contains(&(NS_ESCAPED.to_string(), ns.to_string())))
     })
     .unwrap_or(false)
+}
+
+/// Is builtin namespace `ns` handed on as a value (`(NS_ESCAPED, ns)`:
+/// `f(Math)`, `const r = cond ? o : Number`)? A store through that value
+/// writes the member on whichever object the reference holds (10.1.9.2), and
+/// that may be the namespace. Under the facts lowering's pairs
+/// [`namespace_member_patched`] leaves this case to the pair's verdict, so a
+/// lowering that makes no pair asks here.
+pub fn namespace_escaped(ns: &str) -> bool {
+    with_set(|s| s.contains(&(NS_ESCAPED.to_string(), ns.to_string()))).unwrap_or(false)
 }
 
 /// NXCALL3: may the program replace member path `path` of node-core module

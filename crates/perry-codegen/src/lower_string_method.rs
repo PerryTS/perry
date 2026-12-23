@@ -228,6 +228,12 @@ fn lower_string_method_with_proof(
     args: &[Expr],
     proof: Option<StringProof>,
 ) -> Result<String> {
+    // `s.padStart()` / `s.padEnd()`: `maxLength` is `undefined`, ToLength 0
+    // (ECMA-262 22.1.3.17.2 StringPaddingBuiltinsImpl step 2), the string
+    // itself.
+    if matches!(property, "padStart" | "padEnd") && args.is_empty() {
+        return lower_string_method_with_proof(ctx, object, property, &[Expr::Undefined], proof);
+    }
     // A scalar-replaced uppercase local is only admitted when all reads are
     // covered by fused operations. Preserve the source value in its own slot
     // and perform `toUpperCase().indexOf("literal")` without allocating the

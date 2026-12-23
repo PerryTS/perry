@@ -206,19 +206,23 @@ pub(crate) fn exchange_response(
     } else {
         taken_over_response(server_handle, req, response)
     });
-    let handle = (response.get().to_bits() & PTR_MASK) as i64;
-    if crate::server::response_payload::is_response(handle) {
-        crate::server::response_payload::listen_res_on_finish(handle);
+    // A server object's response listens after it has its limits.
+    if !typed {
+        listen_res_on_finish(response.get());
     }
     response.get()
 }
 
+fn listen_res_on_finish(response: f64) {
+    let handle = (response.to_bits() & PTR_MASK) as i64;
+    if crate::server::response_payload::is_response(handle) {
+        crate::server::response_payload::listen_res_on_finish(handle);
+    }
+}
+
 /// The one response of an exchange on a `node:http` server object.
 fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<ResponseRoute>) -> f64 {
-    use crate::server::server::{limits, object, object_handle};
-    unsafe extern "C" {
-        fn js_node_http_response_copy_request_limit(limit: f64, response: f64);
-    }
+    use crate::server::server::object;
     let scope = perry_ffi::TransientRootScope::enter();
     let req = scope.root_nanbox(req);
     let socket = scope.root_nanbox(socket);
@@ -236,16 +240,29 @@ fn born_response(server_handle: i64, req: f64, socket: f64, route: Option<Respon
         }
         None => birth_on_route(socket.get(), route, req.get()),
     });
-    let (timeout, max) = limits::request_limits(object_handle(owner.get()));
-    let max = scope.root_nanbox(max);
-    if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
-        crate::server::turnloop_serve::begin_exchange(
-            &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
-            (timeout, max.get()),
-        );
-    }
-    unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
     response.get()
+}
+
+/// Give the exchange its server's limits as node's `parserOnIncoming` does.
+/// Returns whether the request is past `maxRequestsPerSocket`. A throwing
+/// accessor throws.
+pub(crate) fn limit_exchange(server: f64, socket: f64, response: f64) -> bool {
+    use crate::server::server::limits;
+    unsafe extern "C" {
+        fn js_node_http_response_copy_request_limit(limit: f64, response: f64);
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let server = scope.root_nanbox(server);
+    let socket = scope.root_nanbox(socket);
+    let response = scope.root_nanbox(response);
+    let (limits, max) = limits::request_limits(&scope, &server);
+    unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
+    listen_res_on_finish(response.get());
+    JsValue::from_bits(socket.get().to_bits()).is_pointer()
+        && crate::server::turnloop_serve::begin_exchange(
+            &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
+            &limits,
+        )
 }
 
 /// node's `new server[kServerResponse](req, { highWaterMark:
@@ -342,7 +359,7 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
 }
 
 /// True when a response's connection died under it (client disconnect /
-/// server close): the connection handle is gone.
+/// server close), or its HTTP/2 stream did, which leaves the session open.
 pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
     if let Some(gone) = crate::server::response_lean::receiver_gone(handle) {
         return gone;
@@ -351,8 +368,8 @@ pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
         return false;
     };
     match sr.turnloop {
-        Some((conn, _)) => {
-            !crate::server::turnloop_route::is_live(&conn.root(response_socket(handle)))
+        Some((conn, seq)) => {
+            !crate::server::turnloop_route::is_live(&conn.root(response_socket(handle)), seq)
         }
         None => false,
     }

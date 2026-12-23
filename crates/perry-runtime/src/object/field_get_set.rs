@@ -259,8 +259,8 @@ mod class_object_template;
 pub(crate) use class_object_template::js_class_evaluation_object;
 pub(crate) use class_object_template::{
     class_object_add_internal_for, class_object_set_instance_layout, class_object_template_cell,
-    evaluation_instance_layout, record_instance_link, template_instance, InternalKey, TemplateCell,
-    TemplateInstance, CLASS_TEMPLATE_KEY,
+    evaluation_instance_layout, record_instance_link, set_static_method_home, static_method_value,
+    template_instance, InternalKey, TemplateCell, TemplateInstance, CLASS_TEMPLATE_KEY,
 };
 mod crypto_key;
 pub(crate) mod entries_shape;
@@ -346,7 +346,7 @@ pub(crate) use accessors::{
     object_field_at_with_live, object_key_field_at_with_keys, object_property_at_with_live,
     ordinary_object_prototype_property_value, own_accessor_get_by_bytes, own_data_field_by_name,
     primitive_builtin_prototype_property, primitive_object_prototype_accessor,
-    primitive_tagged_prototype_property, string_index_value,
+    primitive_tagged_prototype_property, store_object_key_field, string_index_value,
 };
 pub use accessors::{
     js_object_get_field, js_object_record_get_by_bytes, js_object_record_set_by_bytes,
@@ -406,7 +406,7 @@ pub(crate) use ic_miss::{
     private_lexical_brand_push_at, private_lexical_brand_unwind_to,
     private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
     private_member_call_by_name, private_member_get_by_name, private_member_set_by_name,
-    private_namespace_bytes, scan_private_lexical_brand_roots_mut,
+    private_namespace_bytes, private_static_method_value, scan_private_lexical_brand_roots_mut,
     stamp_private_birth_evaluation_brand, stamp_private_evaluation_brand,
     take_private_method_call_hint, take_private_method_owner_hint, IntrinsicPrivateReadSite,
     PrivateHintBrandScope,

@@ -179,7 +179,7 @@ pub(in crate::stmt::loops) fn lower_numeric_bulk_fill_loop(
     }
     if let Some(counter_slot) = ctx.locals.get(&matched.counter_id).cloned() {
         let bound_d = ctx.block().sitofp(I32, &bound_i32, DOUBLE);
-        ctx.block().store(DOUBLE, &bound_d, &counter_slot);
+        crate::expr::int_or_miss::store_number(ctx, matched.counter_id, &bound_d, &counter_slot);
     }
     if let Some(i32_slot) = ctx.i32_counter_slots.get(&matched.counter_id).cloned() {
         ctx.block().store(I32, &bound_i32, &i32_slot);

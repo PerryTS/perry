@@ -98,8 +98,8 @@ pub use bindings::{
 };
 pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
 pub use derive::native_calls::{
-    has_own_calls_of, has_own_methods_of, native_member_calls_of, pure_reads_of,
-    url_getter_reads_of,
+    function_member_calls_of, has_own_calls_of, has_own_methods_of, native_member_calls_of,
+    pure_reads_of, url_getter_reads_of,
 };
 pub use derive::{
     Access, ClassTarget, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts,
@@ -655,14 +655,18 @@ fn generate<'a>(
         }
     }
     g.export_sources = cfg.export_sources.clone();
+    g.default_ns_sabotage = cfg.sabotage.as_deref() == Some("defaultns");
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
+    g.import_parent_written_sabotage = cfg.sabotage.as_deref() == Some("importparentwritten");
+    g.import_parent_star_sabotage = cfg.sabotage.as_deref() == Some("importparentstar");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
     g.native_export_sabotage = cfg.sabotage.as_deref() == Some("nativeexport");
     g.ns_var_early_sabotage = cfg.sabotage.as_deref() == Some("nsvarearly");
     g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
     g.ext_bytes_sabotage = cfg.sabotage.as_deref() == Some("extbytes");
     g.ui_row_sabotage = cfg.sabotage.as_deref() == Some("uirow");
+    g.step_reason_sabotage = cfg.sabotage.as_deref() == Some("stepreason");
     g.ui_stack_sabotage = cfg.sabotage.as_deref() == Some("uistack");
     g.ui_shape_sabotage = cfg.sabotage.as_deref() == Some("uishape");
     g.m.ext_callee_sabotage = cfg.sabotage.as_deref() == Some("extcallee");
@@ -695,13 +699,19 @@ fn generate<'a>(
     g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
+    g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
+    g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");
+    g.m.shared_capture_sabotage = cfg.sabotage.as_deref() == Some("sharedcapture");
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
+    g.m.ns_own_acc_sabotage = cfg.sabotage.as_deref() == Some("nsownacc");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
     g.m.defcls_sabotage = cfg.sabotage.as_deref() == Some("defcls");
+    g.m.no_inst_proto_sabotage = cfg.sabotage.as_deref() == Some("noinstproto");
+    g.m.no_concat_get_sabotage = cfg.sabotage.as_deref() == Some("noconcatget");
     g.m.late_accessor_sabotage = cfg.sabotage.as_deref() == Some("lateaccessor");
     g.m.late_symbol_sabotage = cfg.sabotage.as_deref() == Some("latesymbol");
     g.m.late_define_sabotage = cfg.sabotage.as_deref() == Some("latedefine");
@@ -710,6 +720,7 @@ fn generate<'a>(
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
+    g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
     g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
     g.m.thiscallable_sabotage = cfg.sabotage.as_deref() == Some("thiscallable");
     g.m.effectread_sabotage = cfg.sabotage.as_deref() == Some("effectread");
@@ -760,6 +771,9 @@ fn generate<'a>(
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
+    g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");
+    g.m.match_indices_sabotage = cfg.sabotage.as_deref() == Some("nomatchindices");
+    g.m.new_target_adder_sabotage = cfg.sabotage.as_deref() == Some("nonewtargetadder");
     g.m.copy_holes_sabotage = cfg.sabotage.as_deref() == Some("copyholes");
     g.m.number_call_sabotage = cfg.sabotage.as_deref() == Some("numbercall");
     g.m.const_numbers = !cfg.no_const_numbers;
@@ -812,6 +826,8 @@ fn generate<'a>(
     g.m.inbounds_sabotage = cfg.sabotage.as_deref() == Some("inbounds");
     r#gen::in_bounds::configure_read(&mut g.m, cfg.sabotage.as_deref());
     g.m.no_hole_sabotage = cfg.sabotage.as_deref() == Some("nohole");
+    g.m.no_absent_sabotage = cfg.sabotage.as_deref() == Some("noabsent");
+    g.m.slice_hole_sabotage = cfg.sabotage.as_deref() == Some("slicehole");
     g.m.verify_named_delete = cfg.verify_facts;
     g.m.named_delete_sabotage = cfg.verify_facts && cfg.sabotage.as_deref() == Some("nameddelete");
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
@@ -825,6 +841,7 @@ fn generate<'a>(
     g.m.declined_sabotage = cfg.sabotage.as_deref() == Some("declined");
     g.m.feed_core_error_own(cfg.sabotage.as_deref() == Some("ceown"));
     g.m.chan_sabotage = cfg.sabotage.as_deref() == Some("nochan");
+    g.m.proto_recv_sabotage = cfg.sabotage.as_deref() == Some("protorecv");
     g.m.slice_birth_sabotage = cfg.sabotage.as_deref() == Some("slicebirth");
     g.m.wide_key_sabotage = cfg.sabotage.as_deref() == Some("widekey");
     g.m.held_lengths = held_lengths::enabled() && !cfg.unit;
@@ -851,11 +868,13 @@ fn generate<'a>(
     g.trip_bound = !cfg.no_trip_bound;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.narrow_else_sabotage = cfg.sabotage.as_deref() == Some("narrowelse");
+    g.loop_step_sabotage = cfg.sabotage.as_deref() == Some("loopstep");
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
     g.bound_web_sabotage = cfg.sabotage.as_deref() == Some("boundweb");
     g.alias_write_sabotage = cfg.sabotage.as_deref() == Some("aliaswrite");
+    g.diff_clip_sabotage = r#gen::narrow::DiffSab::of(cfg.sabotage.as_deref());
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
     g.and_join_sabotage = cfg.sabotage.as_deref() == Some("andjoin");

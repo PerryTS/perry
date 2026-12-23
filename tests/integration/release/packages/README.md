@@ -28,6 +28,9 @@ tests/integration/release/packages/
      `"perry": { "compilePackages": [...] }` entry pointing at the
      package(s) Perry should compile natively (instead of routing through
      QuickJS).
+   - `package-lock.json` — run `npm install` once and commit the lockfile.
+     `fixture_setup` runs `npm ci` whenever the lockfile or the packages in
+     `node_modules` changed since its last install, and does nothing otherwise.
    - `entry.ts` — a TS file that imports the package and prints
      deterministic output. Avoid timing-dependent values, hash-of-Date,
      iteration order over Maps you didn't seed, etc. Anything that ought
@@ -36,7 +39,9 @@ tests/integration/release/packages/
      `node entry.ts > expected.txt` after you've vetted the output.
    - `fixture.sh` — copy the existing pattern (see hono-basic). Must:
      - `cd "$(dirname "$0")"` so relative paths work.
-     - Honor `PERRY_BIN` (default `target/release/perry` from repo root).
+     - Source `../_fixture_lib.sh` and call `fixture_setup <fixture-name>`,
+       which installs the locked packages and honors `PERRY_BIN` (default
+       `target/release/perry` from repo root).
      - On success: print one `PASS <fixture-name>` line and exit 0.
      - On failure: print `FAIL <fixture-name>`, the diff, exit 1.
 

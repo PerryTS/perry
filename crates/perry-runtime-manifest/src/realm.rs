@@ -229,6 +229,25 @@ pub struct RealmDeclaration {
     /// `this = ignored` at the definition: the body never reads its `this`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub this_ignored: bool,
+    /// `member = replaceable` at the row of a prototype's method or getter: the
+    /// program may replace, redefine or delete the member; the runtime does not
+    /// lock it (DEC 250) and no read of it is final.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replaceable: bool,
+    /// `lock = chain | own | name` at a prototype's birth row: the runtime
+    /// locks its image members (DEC 250), and how far a read on a genuine
+    /// instance goes (`perry_abi::lock::InstanceReads`). Absent: open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<RealmLock>,
+}
+
+/// The `lock` attribute of a prototype's row.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RealmLock {
+    Chain,
+    Own,
+    Name,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

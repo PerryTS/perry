@@ -1244,6 +1244,11 @@ pub const METHOD_SITE_BY_NAME: u64 = 0x7FFC_0000_0000_0010;
 /// `bits | 2 == METHOD_SITE_BY_NAME_DIRECT` tests for either by-name answer.
 pub const METHOD_SITE_BY_NAME_DIRECT: u64 = 0x7FFC_0000_0000_0012;
 const _: () = assert!(METHOD_SITE_BY_NAME | 2 == METHOD_SITE_BY_NAME_DIRECT);
+/// The member word a `call`/`apply` site passes `js_function_member_lookup`
+/// when no program layout colours its key: a colour past every mask, so the
+/// leaf goes straight to its decline (which reads `Function.prototype`'s
+/// static slot) and never reads its `proto` operand.
+pub const FUNCTION_MEMBER_NO_COLOUR: u64 = (u32::MAX as u64) << 32;
 /// `object::ObjectMeta::spill` (the object-owned overflow buffer).
 pub const OBJECT_META_SPILL_OFFSET: usize = 32;
 /// `object::ObjectMeta::flags`.
@@ -1525,5 +1530,9 @@ pub const fn canonical_key_attribute_word(
         | (entries as u64) << 16
         | (accessors as u64) << 32
 }
+
+/// The TLS version mask of options that allow neither TLS 1.2 (bit 0) nor
+/// TLS 1.3 (bit 1). A mask of zero allows both.
+pub const TLS_VERSIONS_NONE: i32 = 0b100;
 
 mod fn_info;

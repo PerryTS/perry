@@ -1,0 +1,1 @@
+An integer read of a local that holds a missed `Int8Array`, `Int16Array` or `Int32Array` element (`undefined`) is 0, as ToInt32 requires. `o[0] = e | 0`, `e >> 1`, `(e | 0) + 1` and similar expressions gave values derived from -2147483648 instead.

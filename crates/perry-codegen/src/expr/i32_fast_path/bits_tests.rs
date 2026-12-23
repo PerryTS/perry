@@ -28,7 +28,7 @@ use super::{i32_chain_magnitude_bits, FlatConstInfo, I32ChainEnv};
 struct Tables {
     i32_slots: HashMap<u32, String>,
     flat_const_arrays: HashMap<u32, FlatConstInfo>,
-    array_row_aliases: HashMap<u32, (u32, Box<Expr>)>,
+    array_row_aliases: HashMap<u32, (u32, String)>,
     integer_locals: HashSet<u32>,
     const_number_locals: HashMap<u32, f64>,
     empty_fns: HashSet<u32>,

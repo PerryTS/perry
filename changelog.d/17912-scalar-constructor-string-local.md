@@ -1,0 +1,1 @@
+A class constructed twice in one function, or in a short loop, whose constructor keeps a string in a local variable (`const full = first + " " + last; this.label = full;`) sets the field in every object; the second one had `undefined` when the objects did not leave the function.

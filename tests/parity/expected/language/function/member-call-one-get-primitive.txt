@@ -1,0 +1,36 @@
+number undefined [get] TypeError: v.z is not a function
+number number [get] TypeError: v.z2 is not a function
+number function [get] = 2
+number optional [get] = undefined
+number data undefined [] TypeError: v.z4 is not a function
+number data number [] TypeError: v.z5 is not a function
+string undefined [get] TypeError: v.z is not a function
+string number [get] TypeError: v.z2 is not a function
+string function [get] = 2
+string optional [get] = undefined
+string data undefined [] TypeError: v.z4 is not a function
+string data number [] TypeError: v.z5 is not a function
+boolean undefined [get] TypeError: v.z is not a function
+boolean number [get] TypeError: v.z2 is not a function
+boolean function [get] = 2
+boolean optional [get] = undefined
+boolean data undefined [] TypeError: v.z4 is not a function
+boolean data number [] TypeError: v.z5 is not a function
+symbol undefined [get] TypeError: v.z is not a function
+symbol number [get] TypeError: v.z2 is not a function
+symbol function [get] = 2
+symbol optional [get] = undefined
+symbol data undefined [] TypeError: v.z4 is not a function
+symbol data number [] TypeError: v.z5 is not a function
+bigint undefined [get] TypeError: v.z is not a function
+bigint number [get] TypeError: v.z2 is not a function
+bigint function [get] = 2
+bigint optional [get] = undefined
+bigint data undefined [] TypeError: v.z4 is not a function
+bigint data number [] TypeError: v.z5 is not a function
+own symbol undefined [get] TypeError: v.z is not a function
+own symbol number [get] TypeError: v.z2 is not a function
+own symbol function [get] = 2
+own symbol optional [get] = undefined
+own symbol data undefined [] TypeError: v.z4 is not a function
+own symbol data number [] TypeError: v.z5 is not a function

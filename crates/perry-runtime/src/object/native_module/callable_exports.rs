@@ -1179,13 +1179,11 @@ fn util_inspect_styles() -> f64 {
         let styles = scope.root_nanbox_f64(value);
         let regexp = scope.root_nanbox_f64(util_inspect_highlight_regexp_value());
         let key = crate::string::js_string_from_bytes(b"regexp".as_ptr(), 6);
-        unsafe {
-            js_object_set_field_by_name(
-                crate::value::js_nanbox_get_pointer(styles.get_nanbox_f64()) as *mut ObjectHeader,
-                key,
-                regexp.get_nanbox_f64(),
-            );
-        }
+        js_object_set_field_by_name(
+            crate::value::js_nanbox_get_pointer(styles.get_nanbox_f64()) as *mut ObjectHeader,
+            key,
+            regexp.get_nanbox_f64(),
+        );
         let value = styles.get_nanbox_f64();
         slot.set(value.to_bits());
         value
@@ -1785,14 +1783,15 @@ pub(crate) unsafe fn nm_attach_process(property_name: &str, value: f64, _addr: u
 /// (`hrtime.bigint = hrtimeBigInt`: writable, enumerable, configurable), so a
 /// `process.hrtime` read as a value (`const p = process; p.hrtime.bigint()`)
 /// holds what the direct `process.hrtime.bigint()` lowering calls. Decorated
-/// where the one `hrtime` callable is minted ([`nm_attach_process`]).
+/// where the one `hrtime` callable is minted ([`nm_attach_process`]). A program
+/// reaches that without the `process` dispatch bucket, so `bigint` is a static
+/// export, which needs none.
 fn attach_process_hrtime_bigint(value: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let hrtime = scope.root_nanbox_f64(value);
-    let bigint = scope.root_nanbox_f64(bound_native_callable_export_value(
-        "process",
-        "hrtime.bigint",
-    ));
+    let bigint = scope.root_nanbox_f64(
+        super::static_exports::js_native_export_70726f63657373_687274696d652e626967696e74(0),
+    );
     crate::closure::closure_define_data_with_attrs(
         crate::value::js_nanbox_get_pointer(hrtime.get_nanbox_f64()) as usize,
         "bigint",

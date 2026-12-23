@@ -1,0 +1,3 @@
+- perf(codegen,wpfacts,runtime): a member call on a proven array, map, set, string or class set has no by-name arm; a nullish receiver throws before the arguments run, and a proven `push` of any arity or with a spread is one runtime call.
+- fix(wpfacts): an array method shadowed by an own getter (`Object.defineProperty`, `__defineGetter__`) calls the getter.
+- fix(wpfacts): `Object.defineProperties` with a copied descriptor map (`{ ...Object.getOwnPropertyDescriptors(x) }`) defines the copied keys.

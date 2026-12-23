@@ -10,24 +10,23 @@
 //!
 //! # Configs are cached, and that is load-bearing
 //!
-//! rustls keeps its TLS session-resumption store inside the `ClientConfig`.
-//! reqwest's per-agent client cache is what let a second request resume the
-//! first one's session (`tls_compat.rs`), so a fresh config per request would
-//! silently disable resumption. Configs are therefore memoized per
-//! option-identity for the life of the process, like the reqwest clients were.
+//! rustls resumes a session only under the verifier and client identity that
+//! made it, compared by address, so a fresh config per request would silently
+//! disable resumption. Configs are therefore memoized per option identity for
+//! the life of the process. The sessions themselves belong to the request's
+//! Agent ([`TlsPlan::with_resumption`]).
 //!
 //! # ALPN
 //!
-//! None is offered. Node's `https` client sends no ALPN extension by default
-//! and only ever speaks HTTP/1.1, while reqwest's default connector offered
-//! `h2` — so a server that also spoke HTTP/2 used to negotiate it and report
-//! `res.httpVersion === '2.0'` where Node reports `'1.1'`.
+//! Only `ALPNProtocols` from the request or its Agent is offered. Without it
+//! Node's `https` client sends no ALPN extension: this lane speaks HTTP/1.1, so
+//! offering `h2` would let a server pick a protocol it cannot run.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use rustls::client::danger::ServerCertVerifier;
+use perry_ext_net::NodeVerifier;
 use rustls::pki_types::ServerName;
 
 use crate::tls_client::TlsOptions;
@@ -41,6 +40,14 @@ pub(crate) struct TlsPlan {
 }
 
 impl TlsPlan {
+    /// Resume from, and save to, `store` instead of the shared config's own.
+    pub(super) fn with_resumption(mut self, store: rustls::client::Resumption) -> Self {
+        let mut config = (*self.config).clone();
+        config.resumption = store;
+        self.config = Arc::new(config);
+        self
+    }
+
     /// The host `checkServerIdentity` is asked about: the `servername`, or the
     /// URL host when it is empty.
     pub(super) fn verified_host(&self) -> String {
@@ -51,12 +58,9 @@ impl TlsPlan {
     }
 }
 
-/// A config and, when it accepts any chain, the verifier that decides
-/// `socket.authorized`. Both depend on the same options.
-type Config = (
-    Arc<rustls::ClientConfig>,
-    Option<Arc<dyn ServerCertVerifier>>,
-);
+/// A config and the verifier of a rejecting request, which also decides
+/// `socket.authorized` when the config accepts any chain.
+type Config = (Arc<rustls::ClientConfig>, Arc<NodeVerifier>);
 
 fn configs() -> &'static Mutex<HashMap<u64, Config>> {
     static CONFIGS: OnceLock<Mutex<HashMap<u64, Config>>> = OnceLock::new();
@@ -100,15 +104,16 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
         .unwrap_or_else(|e| e.into_inner())
         .get(&key)
         .cloned();
-    let (config, audit) = match cached {
+    let (config, verifier) = match cached {
         Some(cached) => cached,
         None => {
-            let mut built = options.client_config()?;
+            let verifier = Arc::new(options.node_verifier());
+            let mut built = options.client_config(verifier.clone())?;
             // `servername: ''` is Node's way of sending no SNI at all.
             if options.servername.as_deref() == Some("") {
                 built.enable_sni = false;
             }
-            let built = (Arc::new(built), options.audit());
+            let built = (Arc::new(built), verifier);
             configs()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -135,7 +140,7 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
                 .clone()
                 .unwrap_or_else(|| name.to_string()),
             verify: !options.accept_invalid_certs(),
-            audit,
+            verifier,
             certificate_pem: options.client_certificate_pem()?,
         },
     })

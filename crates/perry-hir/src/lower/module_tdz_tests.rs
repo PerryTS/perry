@@ -7,6 +7,8 @@ use crate::types::{FuncId, LocalId, Type};
 
 const X: LocalId = 7;
 const Y: LocalId = 8;
+/// A `var` of a top-level block, hoisted by lowering.
+const NESTED: LocalId = 20;
 
 fn let_stmt(id: LocalId, name: &str, init: Expr) -> Stmt {
     Stmt::Let {
@@ -116,6 +118,7 @@ fn run(module: &mut Module, exports_may_run_early: bool) {
             lexical_ids: &lexical,
             class_positions: &classes,
             exports_may_run_early,
+            nested_vars: &[NESTED],
         },
     );
 }
@@ -367,6 +370,7 @@ fn a_class_defined_after_the_declarator_is_not_checked() {
                 lexical_ids: &lexical,
                 class_positions: &classes,
                 exports_may_run_early: false,
+                nested_vars: &[],
             },
         );
         assert_eq!(
@@ -438,6 +442,76 @@ fn a_var_read_only_after_its_declarator_is_not_hoisted() {
     let before = dbg(&module.init);
     run(&mut module, false);
     assert_eq!(dbg(&module.init), before);
+}
+
+fn declaration(id: LocalId, name: &str) -> Stmt {
+    let mut stmt = var_stmt(id, name, Expr::Undefined);
+    if let Stmt::Let { init, .. } = &mut stmt {
+        *init = None;
+    }
+    stmt
+}
+
+/// A function that stores into two `var`s, one of them in a block; each has
+/// a `let v = 1` where the source declares it.
+fn module_with_a_storing_function(writes: bool) -> Module {
+    let mut module = Module::new("m.ts");
+    const V: LocalId = 9;
+    let access = |id| match writes {
+        true => Expr::LocalSet(id, Box::new(Expr::Integer(5))),
+        false => Expr::LocalGet(id),
+    };
+    module.functions = vec![function(
+        1,
+        "store",
+        vec![Stmt::Expr(access(V)), Stmt::Expr(access(NESTED))],
+    )];
+    module.functions[0].is_exported = true;
+    module.init = vec![
+        var_stmt(NESTED, "nested", Expr::Undefined),
+        Stmt::Expr(call(Expr::FuncRef(1))),
+        var_stmt(V, "v", Expr::Integer(1)),
+        var_stmt(NESTED, "nested", Expr::Integer(1)),
+    ];
+    module
+}
+
+fn lets_of(module: &Module, var: LocalId) -> Vec<String> {
+    let of_var = |stmt: &&Stmt| matches!(stmt, Stmt::Let { id, .. } if *id == var);
+    module.init.iter().filter(of_var).map(dbg).collect()
+}
+
+/// A cycle partner can store into a `var` before the module's body runs. The
+/// hoisted declarations then carry no value, so the body does not take the
+/// stored one away; they stay, for the `undefined` the binding starts with.
+/// A declarator with an initializer still stores.
+#[test]
+fn a_var_a_cycle_partner_can_store_into_is_hoisted_without_a_value() {
+    let mut module = module_with_a_storing_function(true);
+    run(&mut module, true);
+    for (id, name) in [(9, "v"), (NESTED, "nested")] {
+        let lets = lets_of(&module, id);
+        assert!(lets.len() >= 2, "{lets:?}");
+        let (last, hoisted) = lets.split_last().unwrap();
+        assert_eq!(*last, dbg(&var_stmt(id, name, Expr::Integer(1))));
+        for placeholder in hoisted {
+            assert_eq!(*placeholder, dbg(&declaration(id, name)));
+        }
+    }
+}
+
+/// No function writes the `var`, or nothing runs before the module: the
+/// hoisted declaration keeps its `undefined`.
+#[test]
+fn a_var_nothing_can_store_into_early_is_hoisted_with_undefined() {
+    for (writes, in_cycle) in [(false, true), (true, false)] {
+        let mut module = module_with_a_storing_function(writes);
+        run(&mut module, in_cycle);
+        for (id, name) in [(9, "v"), (NESTED, "nested")] {
+            let lets = lets_of(&module, id);
+            assert_eq!(lets[0], dbg(&var_stmt(id, name, Expr::Undefined)));
+        }
+    }
 }
 
 fn import(source: &str, imported: &str, local: &str) -> Import {

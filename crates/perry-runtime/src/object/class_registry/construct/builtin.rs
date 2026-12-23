@@ -771,7 +771,8 @@ pub(in crate::object) unsafe fn web_url_construct(
         }
         BuiltinConstructorIdentity::URLSearchParams => {
             let params = if let Some(init) = args.first().copied() {
-                crate::url_hooks::url_search_params_new_any(init)
+                let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+                crate::url_hooks::url_search_params_new_for(init, undefined)
             } else {
                 crate::url_hooks::url_search_params_new_empty()
             };

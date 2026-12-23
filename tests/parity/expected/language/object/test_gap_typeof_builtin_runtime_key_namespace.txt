@@ -1,0 +1,4 @@
+before function function function
+store string function
+delete undefined string
+delete run-time key undefined function

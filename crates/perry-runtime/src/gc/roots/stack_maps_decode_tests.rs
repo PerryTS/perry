@@ -690,8 +690,8 @@ mod tests {
     }
 
     /// A safepoint at the end of A must not be matched for an `ip` early in B
-    /// just because it falls inside the ±16 window: the walker would use A's
-    /// frame offsets against B's frame and rewrite unrelated words.
+    /// just because it is close: the walker would use A's frame offsets
+    /// against B's frame and rewrite unrelated words.
     #[test]
     fn rejects_a_record_from_an_adjacent_function() {
         let blob = super::super::lazy::test_blob_multi(&[
@@ -704,14 +704,42 @@ mod tests {
             index.match_records(0x2004).is_none(),
             "a record from the previous function must not match"
         );
-        // A same-function near-match is still accepted — requiring an exact pc
-        // would drop it, and the measured suite has one.
-        let matched = index
-            .match_records(0x2038)
-            .expect("same-function near match");
+        // Close to a record of its own function is not a match either: that
+        // record describes another call.
+        for ip in [0x2038usize, 0x203f, 0x2041, 0x2048] {
+            assert!(index.match_records(ip).is_none(), "ip {ip:#x}");
+        }
+        let matched = index.match_records(0x2040).expect("the record's own pc");
         assert_eq!(index.materialise(Some(&matched)).len(), 1);
         // Below every mapped function there is nothing to match.
         assert!(index.match_records(0x800).is_none());
+    }
+
+    /// A function without records is absent from the map, so an `ip` in it is
+    /// looked up in the mapped function before it. That function's last call
+    /// does not return, so its record sits at its end address, the unmapped
+    /// function's first byte. A wrapper's first call returns 9 bytes in on
+    /// x86-64 (`push rbp; mov rbp, rsp; call`) and 12 on aarch64 (`stp; mov;
+    /// bl`): a different call, and no record. Both indexes answer the same.
+    #[test]
+    fn a_function_without_records_borrows_none_from_the_one_before_it() {
+        let blob = super::super::lazy::test_blob_multi(&[
+            (0x1000, 32, vec![(0x100, vec![(29, -8)])]),
+            (0x2000, 32, vec![(0x40, vec![(29, -8)])]),
+        ]);
+        let index = super::super::build_index_from_sections(
+            vec![blob],
+            &[0],
+            super::super::IndexMode::CrossCheck,
+        );
+        // The mapped function's own trailing call still has its record.
+        assert!(index.match_records(0x1100).is_some());
+        for ip in [0x1109usize, 0x110c] {
+            assert!(
+                index.match_records(ip).is_none(),
+                "ip {ip:#x} is a call of the unmapped function"
+            );
+        }
     }
 
     /// TWO function-table entries can carry the SAME relocated address — one
@@ -1231,7 +1259,7 @@ mod cross_check_tests {
     /// trailing record and found nothing for every ip in B; the lazy index
     /// attributed A's trailing frame to B.
     ///
-    /// Here B has a record 8 bytes in, inside the window of its start, so a
+    /// Here B has a record 8 bytes in. A
     /// lookup of A's trailing return address by "the function containing ip"
     /// gets B's live set — B's slots read and rewritten in A's frame.
     fn trailing_call_index() -> StackMapIndex {

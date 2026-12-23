@@ -22,9 +22,9 @@ struct Local {
 }
 
 /// Settle `promise_ptr` for a request whose URL is not `http(s)`. Returns
-/// false, touching nothing, for an `http(s)` URL or one that does not parse:
-/// those belong to the engine, which also gives the parse failure its
-/// rejection.
+/// false, touching nothing, for an `http(s)` URL, one that does not parse, or
+/// one a browser page resolves: those belong to the engine, which also gives
+/// the parse failure its rejection.
 pub(super) fn settle(
     url: &str,
     method: &str,
@@ -35,6 +35,10 @@ pub(super) fn settle(
         return false;
     };
     if matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    #[cfg(target_os = "wasi")]
+    if is_the_pages(&parsed) {
         return false;
     }
     // The response URL is the request URL without its fragment.
@@ -68,6 +72,18 @@ pub(super) fn settle(
         }
     }
     true
+}
+
+/// A browser page answers every scheme but what the program itself holds: a
+/// `data:` URL and the `blob:` URLs it created.
+#[cfg(target_os = "wasi")]
+fn is_the_pages(url: &url::Url) -> bool {
+    let held = match url.scheme() {
+        "data" => true,
+        "blob" => crate::fetch_blob::object_url_blob_id(url.as_str()).is_some(),
+        _ => false,
+    };
+    !held && crate::turnloop_client::web::has_page()
 }
 
 fn network_error(message: &str) -> Rejection {
@@ -259,7 +275,7 @@ fn data(url: &url::Url, method: &str) -> Result<Local, Rejection> {
     let (mime_type, body) =
         process_data_url(url).ok_or_else(|| network_error("failed to fetch the data URL"))?;
     let mut headers = HeadersStore::default();
-    headers.append("content-type", &mime_type);
+    headers.append("Content-Type", &mime_type);
     // Any method is served; a HEAD response's body is null.
     let head = method.eq_ignore_ascii_case("HEAD");
     Ok(Local {

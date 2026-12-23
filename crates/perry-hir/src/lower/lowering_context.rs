@@ -548,6 +548,9 @@ pub struct LoweringContext {
     /// Module-level enums bound to their runtime object (`enum_value_binding`):
     /// a later declaration of the same name merges into that local.
     pub(crate) enum_object_locals: HashMap<String, LocalId>,
+    /// Every local that is an enum's own binding, which tells it from a
+    /// parameter or local of the same name (`LoweringContext::enum_in_scope`).
+    pub(crate) enum_locals: HashSet<LocalId>,
     /// Implicit enum-member lexical scope and the start of nested local bindings.
     pub(crate) enum_initializer_scope: Option<(String, usize)>,
     /// Subset of `pre_registered_module_vars` that came from syntactic `var`
@@ -702,6 +705,14 @@ pub struct LoweringContext {
     /// (non-var) bindings. Populated by pre_register_forward_captured_lets
     /// and drained when the body's prealloc set is assembled.
     pub(crate) tdz_forward_ids: HashSet<LocalId>,
+    /// The ones a `switch` case declares and a later case names: code of the
+    /// same function can run without the declaration having run.
+    pub(crate) switch_case_tdz_ids: HashSet<LocalId>,
+    /// Offsets of the declared identifiers `block::early_reach` found, and the
+    /// `tdz_forward_ids` they belong to: a closure can store into one of these
+    /// before its declaration runs.
+    pub(crate) early_reached_decls: HashSet<u32>,
+    pub(crate) early_store_ids: HashSet<LocalId>,
     /// #11826: ids of the module-level `let`/`const` bindings (pre-registered
     /// before the main pass). `module_tdz` gives them their dead zone.
     pub(crate) module_lexical_ids: HashSet<LocalId>,
@@ -876,6 +887,9 @@ pub struct LoweringContext {
     /// `lookup_imported_func` does not answer for them; code that asks what a
     /// receiver's annotation names must consult this set too.
     pub(crate) type_only_import_names: HashSet<String>,
+    /// Local names the module's `import` declarations bind to a value, native
+    /// modules included; see `LoweringContext::import_is_shadowed`.
+    pub(crate) import_declaration_names: HashSet<String>,
     /// #5432: locals initialized from a member-call `.fetch(...)` — the
     /// Fetch-API / WinterCG convention every server framework exposes (Hono
     /// `app.fetch`, itty-router, Cloudflare Workers handlers) returns a native
@@ -1038,13 +1052,11 @@ pub struct LoweringContext {
     /// the body's X is renamed `X$<n>` and `X -> X$<n>` recorded so every
     /// reference in that body binds to the lexically-correct class.
     ///
-    /// The value is `(registration key, scope key)`, where the scope key is the
-    /// source span of the LEXICAL SCOPE that minted the alias. #9466: without
-    /// it there was one alias per NAME — a nested body inherited the enclosing
-    /// body's alias, saw "already renamed", and registered its own `class X`
-    /// under the OUTER body's key, so the two classes shared one ClassId and
-    /// the inner body was silently dropped. With it there is one alias per
-    /// (name, scope), which is what a lexical declaration actually is.
+    /// The value is `(registration key, offset of the declared identifier)`.
+    /// #9466: the offset gives one alias per DECLARATION. With one per NAME, a
+    /// nested body's `class X` would take the enclosing body's key, and the
+    /// two classes would share one ClassId. It also keys
+    /// `lexical_forward_decls`, which holds the declaration's forward cell.
     ///
     /// Bracketed at every scope that can declare a class: the function-body
     /// Phase-1.5 scans in `lower_fn_body_block_stmt` / `lower_fn_expr`
@@ -1075,6 +1087,11 @@ pub struct LoweringContext {
     /// `ReferenceError`. Unlike `module_class_decl_names` this is NOT limited
     /// to top level and is never used for ClassId (re)allocation.
     pub(crate) class_decl_names_any_depth: std::collections::HashSet<String>,
+    /// Every name under which the module class table may hold a class of the
+    /// program: declarations, class expressions by their own or inferred name,
+    /// and imports from other files (`pre_scan_class_decl_names`). A native
+    /// parent with one of these names is evaluated (`native_parent_is_displaced`).
+    pub(crate) program_class_names: std::collections::HashSet<String>,
     /// Counter for generating anon-class names (`__AnonShape_N`).
     // #854: initialized in `new` but unread — anon-shape classes are now named
     // by content-addressed FNV hash (see `synthesize_anon_shape_class`), not by

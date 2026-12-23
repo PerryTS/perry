@@ -294,7 +294,7 @@ pub(crate) fn with_set_fallback_for_ident(
         WithSetFallback::ThrowReferenceError
     } else if let Some(id) = ctx.lookup_local(name) {
         if ctx.is_local_immutable(id) {
-            WithSetFallback::ThrowConstAssignment
+            WithSetFallback::ThrowConstAssignment(id)
         } else {
             WithSetFallback::Local(id)
         }
@@ -367,45 +367,16 @@ pub(crate) fn opt_call_receiver_repeatable(expr: &Expr) -> bool {
     }
 }
 
-/// Build the condition under which `obj.method?.(args)` short-circuits to
-/// `undefined`: the resolved function value is nullish. The naive check
-/// `obj.method == null` is WRONG when `obj` is a primitive string, because
-/// `PropertyGet{string, method}` reads back `undefined` even though the
-/// builtin (`split`/`replace`/…) is perfectly callable through the call path
-/// — so the guard wrongly short-circuited (`mime`'s
-/// `type?.split?.(';')[0]` returned `undefined`). Per spec, a string DOES have
-/// the method, so we must NOT short-circuit. When the receiver is repeatable
-/// we widen the guard to `func_value == null && typeof receiver !== "string"`:
-/// for a real string the typeof clause is false (never short-circuit → the
-/// call dispatches the builtin), while a user object missing the method still
-/// short-circuits (#830 preserved). Non-repeatable receivers keep the plain
-/// function-value check to avoid double-evaluating side effects.
-pub(crate) fn opt_call_func_nullish_guard(
-    receiver: &Expr,
-    func_value: Expr,
-    byte_offset: u32,
-) -> Expr {
-    let func_nullish = Expr::Compare {
+/// The condition under which `obj.method?.(args)` short-circuits to
+/// `undefined`: the member read is nullish (ECMA-262 13.3.9.1), whatever the
+/// receiver is. A string receiver reads its built-in methods as functions, so
+/// a nullish read there means the method is missing.
+pub(crate) fn opt_call_func_nullish_guard(func_value: Expr, byte_offset: u32) -> Expr {
+    Expr::Compare {
         byte_offset,
         op: CompareOp::LooseEq,
         left: Box::new(func_value),
         right: Box::new(Expr::Null),
-    };
-    if opt_call_receiver_repeatable(receiver) {
-        let not_string = Expr::Compare {
-            byte_offset,
-            op: CompareOp::Ne,
-            left: Box::new(Expr::TypeOf(Box::new(receiver.clone()))),
-            right: Box::new(Expr::String("string".to_string())),
-        };
-        Expr::Logical {
-            byte_offset,
-            op: LogicalOp::And,
-            left: Box::new(func_nullish),
-            right: Box::new(not_string),
-        }
-    } else {
-        func_nullish
     }
 }
 

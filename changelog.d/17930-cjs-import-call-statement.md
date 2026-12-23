@@ -1,0 +1,1 @@
+A CommonJS file with a top-level statement that starts with `import(...)` is compiled as CommonJS. It was taken for an ES module: `exports` and `module` were not defined, and `require("pkg")` picked the package's `import` entry.

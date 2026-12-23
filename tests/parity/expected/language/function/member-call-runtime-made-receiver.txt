@@ -1,0 +1,23 @@
+map for-of: ENOENT
+map typed: true true
+map any: true 0 ENOENT false
+map iterators: true true
+map by name: true true
+map forEach: true
+map next: string false
+set: false false false
+error: TypeError true TypeError: e.nope is not a function
+error: RangeError true TypeError: e.nope is not a function
+error: SyntaxError true TypeError: e.nope is not a function
+bytes: 9dd4e461268c8034f5c8564e155c67a6 16 14 4
+array buffer: object
+iterator: [0,"a"] 1 false
+iterator: "a" 1 false
+iterator: ["1"] 1 false
+iterator: 1 1 false
+object: 6 7 TypeError: plain.nope is not a function
+function: 2 3 TypeError: plain.f.nope is not a function
+primitives: abc 12 true Symbol(Symbol.iterator) undefined
+date: number
+promise: 7
+finally

@@ -149,7 +149,7 @@ pub(crate) enum SlotRep {
 ///   an unrolled init declares fresh bindings, same as an unrolled function.
 /// * **Entry-only emission** (`emit_namespace_populator`,
 ///   `init_static_fields_*`, `emit_script_global_function_decls`,
-///   `register_module_globals_as_gc_roots`) reads `@perry_global_*` cells and
+///   `ModuleRoots`) reads `@perry_global_*` cells and
 ///   never `ctx.locals`.
 ///
 /// ## `Ptr<Shape>` receiver proofs
@@ -624,6 +624,17 @@ pub(crate) fn canonical_local_i32_slot(ctx: &FnCtx<'_>, id: u32) -> Option<(Stri
 /// string-op lowerings may tag-dispatch on those bits directly.
 pub(crate) fn local_is_canonical_str(ctx: &FnCtx<'_>, id: u32) -> bool {
     matches!(ctx.local_slot_reps.get(&id), Some(SlotRep::Str))
+}
+
+/// Put back the slots of the locals that were in scope before a constructor
+/// body was inlined. A `Str` entry describes a slot in `ctx.locals`, so one
+/// whose local is gone goes with it: the next copy of the same body would take
+/// its declaration for a second one of a bound local and store into no slot.
+pub(crate) fn restore_locals(ctx: &mut FnCtx<'_>, saved: std::collections::HashMap<u32, String>) {
+    ctx.locals = saved;
+    let locals = &ctx.locals;
+    ctx.local_slot_reps
+        .retain(|id, rep| *rep != SlotRep::Str || locals.contains_key(id));
 }
 
 /// True when `id` selected canonical-i32/u32 storage (NOT Str — Str keeps

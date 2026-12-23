@@ -1,0 +1,1 @@
+- A program that creates a `node:vm` context and names neither `Map` nor `Set` no longer aborts with "runtime layout MAP_PROTOTYPE is born, but the program's realm does not reach it".

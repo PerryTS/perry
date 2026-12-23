@@ -101,3 +101,50 @@ pub fn verify_ir(ll_text: &str, module_name: &str) -> Result<(), String> {
         .map_err(|e| format!("{e:#}"))?;
     module.verify().map_err(|e| e.to_string())
 }
+
+/// The two targets an IR test asserts when its property holds on every
+/// native target: one per architecture and object format. Named in the
+/// compile options, so both are checked whatever the host is.
+#[cfg(test)]
+pub(crate) const NATIVE_TARGETS: [&str; 2] =
+    ["x86_64-unknown-linux-gnu", "arm64-apple-macosx15.0.0"];
+
+/// The block a branch to `label` reaches in the function text `f` once the
+/// stack check in front of it passes. A body that can recurse only through
+/// cold arms checks before those arms (`stack_guard.call` ->
+/// `stack_guard.ok` -> the arm, `expr/stack_guard.rs`) wherever the stack
+/// limit is read inline: in ELF executables, and for every output kind on
+/// Apple arm64.
+#[cfg(test)]
+pub(crate) fn past_stack_guard(f: &str, label: &str) -> String {
+    let mut at = label.to_string();
+    while at.starts_with("stack_guard.") {
+        let body: Vec<&str> = f
+            .lines()
+            .skip_while(|l| l.trim_end() != format!("{at}:"))
+            .skip(1)
+            .take_while(|l| !l.trim_end().ends_with(':'))
+            .collect();
+        let Some(br) = body.iter().rev().find(|l| l.trim().starts_with("br ")) else {
+            break;
+        };
+        let targets: Vec<&str> = br
+            .split("label %")
+            .skip(1)
+            .map(|t| {
+                t.split(|c: char| c == ',' || c.is_whitespace())
+                    .next()
+                    .unwrap_or("")
+            })
+            .collect();
+        // A guard's branch: overflow (unreachable) or ok; follow ok.
+        let Some(next) = targets
+            .iter()
+            .find(|t| !t.starts_with("stack_guard.overflow."))
+        else {
+            break;
+        };
+        at = next.to_string();
+    }
+    at
+}

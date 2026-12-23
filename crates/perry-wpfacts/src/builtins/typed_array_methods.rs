@@ -250,6 +250,9 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
             }
             ret_prim(m, call, prim::UNDEF);
         }
+        // The `find` family reads each index by Get alone, and an
+        // integer-indexed object has every index below its length
+        // (10.4.5.15): no `undefined` (`Model::index_get`).
         "forEach" | "map" | "filter" | "some" | "every" | "find" | "findLast" | "findIndex"
         | "findLastIndex" => {
             if let Some(&cb) = c.arg(0) {

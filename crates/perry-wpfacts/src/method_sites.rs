@@ -48,12 +48,13 @@
 //!
 //! `PERRY_FACTS_TYPED_ARRAY_SITES=0` exports no typed-array fact (codegen
 //! then trusts the annotation); `PERRY_FACTS_ARRAY_METHOD_SITES=0`
-//! exports no Array-member fact (codegen then guards every site at run
-//! time); `PERRY_FACTS_COLLECTION_SITES=0` exports no collection
+//! exports no Array-member and no String-member fact (codegen then guards
+//! every site at run time); `PERRY_FACTS_COLLECTION_SITES=0` exports no collection
 //! fact (codegen then tests the receiver's brand at every Map / Set site).
 //! `PERRY_FACTS_SABOTAGE=collsite` claims every site a Map and a Set
 //! receiver. The negative controls `PERRY_FACTS_SABOTAGE=tasite` and
-//! `=arraysite` claim every site a typed-array receiver / an Array member.
+//! `=arraysite` claim every site a typed-array receiver / an Array member,
+//! `=strsite` a String member.
 //! The dump (`PERRY_FACTS_DUMP`) prints one `# method_site` line per site:
 //! `module= site=callee:N|recv:N|local:N key= typed_array=1|0(<why>)
 //! array_member=1|0(<why>)` (a fact that is switched off prints `-`).
@@ -77,6 +78,13 @@ pub const ARRAY_MEMBER_OR_NULLISH: u16 = perry_hir::folded_call::SITE_ARRAY_MEMB
 
 /// The site's receiver holds only Maps the realm bore.
 pub const MAP: u16 = perry_hir::folded_call::SITE_MAP;
+
+/// The site's member is the realm's `Map.prototype` built-in on every
+/// receiver value but `null` and `undefined`, each a realm-born Map.
+pub const MAP_MEMBER_OR_NULLISH: u16 = perry_hir::folded_call::SITE_MAP_MEMBER_OR_NULLISH;
+
+/// [`MAP_MEMBER_OR_NULLISH`] for Sets.
+pub const SET_MEMBER_OR_NULLISH: u16 = perry_hir::folded_call::SITE_SET_MEMBER_OR_NULLISH;
 
 /// The site's receiver holds only Sets the realm bore.
 pub const SET: u16 = perry_hir::folded_call::SITE_SET;
@@ -147,15 +155,33 @@ fn not_bobjs(m: &Model, n: NodeId, what: &str) -> Option<&'static str> {
     None
 }
 
+/// The site's receiver holds only primitive strings and its member is the
+/// realm's `String.prototype` built-in.
+pub const STRING_MEMBER: u16 = perry_hir::folded_call::SITE_STRING_MEMBER;
+
+/// [`STRING_MEMBER`] over the receiver values but `null` and `undefined`.
+pub const STRING_MEMBER_OR_NULLISH: u16 = perry_hir::folded_call::SITE_STRING_MEMBER_OR_NULLISH;
+
+/// The receiver family a member fact is about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Array,
+    String,
+    Map,
+    Set,
+}
+
 /// Why the method call `recv.key(..)` over the receiver nodes `recvs` is no
-/// Array member (`None`: it is one): `derive::native_member`, the solver's
-/// `NativeMember` verdict as a call site at those nodes is judged,
-/// restricted to the Array family (every value an Array exotic object: no
+/// member of `family` (`None`: it is one): `derive::native_member`, the
+/// solver's `NativeMember` verdict as a call site at those nodes is judged,
+/// restricted to one family (every value an Array exotic object, a
+/// realm-born Map, a realm-born Set or a primitive string: no other
 /// primitive, no ⊤, no marker, no other object).
 /// `nullish`: the receiver primitives `null` and `undefined` are left out
 /// of the question (they throw at the member read).
-fn not_array_member(
+fn not_member(
     m: &Model,
+    family: Family,
     key: crate::model::Atom,
     recvs: &[NodeId],
     nullish: u16,
@@ -166,11 +192,20 @@ fn not_array_member(
     }
     let set = crate::derive::receiver_set(m, recvs);
     let prims = set.prims & !nullish;
-    if prims != 0 {
-        return why("receiver:primitive");
-    }
-    if set.toks.is_empty() {
-        return why("receiver:empty");
+    if family == Family::String {
+        if prims != crate::model::prim::STR {
+            return why("receiver:not-string");
+        }
+        if !set.toks.is_empty() {
+            return why("receiver:object");
+        }
+    } else {
+        if prims != 0 {
+            return why("receiver:primitive");
+        }
+        if set.toks.is_empty() {
+            return why("receiver:empty");
+        }
     }
     if set.toks.contains(&TOP) {
         return why("receiver:top");
@@ -178,8 +213,20 @@ fn not_array_member(
     if set.toks.iter().any(|&t| m.is_marker(t)) {
         return why("receiver:marker");
     }
-    if !set.toks.iter().all(|&t| crate::derive::exact_array(m, t)) {
-        return why("receiver:not-array");
+    let of_family = |t: crate::model::Tok| match family {
+        Family::Array => crate::derive::exact_array(m, t),
+        Family::String => false,
+        Family::Map | Family::Set => {
+            let kind = if family == Family::Map { "Map" } else { "Set" };
+            matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+                if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == kind))
+        }
+    };
+    if !set.toks.iter().all(|&t| of_family(t)) {
+        return why(match family {
+            Family::Array => "receiver:not-array",
+            Family::String | Family::Map | Family::Set => "receiver:other-kind",
+        });
     }
     let site = crate::r#gen::ReadSite {
         global_get: false,
@@ -197,6 +244,8 @@ fn not_array_member(
         Err(reason) => Some(reason.unwrap_or_else(|| "member:own-or-undescribed".to_string())),
     }
 }
+
+const NULLISH: u16 = crate::model::prim::NULL | crate::model::prim::UNDEF;
 
 fn site_text(site: Site) -> String {
     match site {
@@ -218,6 +267,7 @@ pub(crate) fn collect(
     let collection = collection_enabled();
     let sabotage_typed_array = sabotage == Some("tasite");
     let sabotage_array_member = sabotage == Some("arraysite");
+    let sabotage_string_member = sabotage == Some("strsite");
     let sabotage_collection = sabotage == Some("collsite");
     if !(typed || array || collection) || m.aborted || m.unit_mode {
         return;
@@ -280,20 +330,41 @@ pub(crate) fn collect(
             "array_member",
             array,
             ARRAY_MEMBER,
-            not_array_member(m, key, &nodes, 0).filter(|_| !sabotage_array_member),
+            not_member(m, Family::Array, key, &nodes, 0).filter(|_| !sabotage_array_member),
         );
         fact(
             "array_member_or_nullish",
             array,
             ARRAY_MEMBER_OR_NULLISH,
-            not_array_member(
-                m,
-                key,
-                &nodes,
-                crate::model::prim::NULL | crate::model::prim::UNDEF,
-            )
-            .filter(|_| !sabotage_array_member),
+            not_member(m, Family::Array, key, &nodes, NULLISH).filter(|_| !sabotage_array_member),
         );
+        for (name, bit, nullish) in [
+            ("string_member", STRING_MEMBER, 0),
+            (
+                "string_member_or_nullish",
+                STRING_MEMBER_OR_NULLISH,
+                NULLISH,
+            ),
+        ] {
+            fact(
+                name,
+                array,
+                bit,
+                not_member(m, Family::String, key, &nodes, nullish)
+                    .filter(|_| !sabotage_string_member),
+            );
+        }
+        for (name, bit, family) in [
+            ("map_member_or_nullish", MAP_MEMBER_OR_NULLISH, Family::Map),
+            ("set_member_or_nullish", SET_MEMBER_OR_NULLISH, Family::Set),
+        ] {
+            fact(
+                name,
+                collection,
+                bit,
+                not_member(m, family, key, &nodes, NULLISH).filter(|_| !sabotage_collection),
+            );
+        }
         // Two atoms of one spelling (a private name and a public key) are
         // one key here: the site holds a fact only when both do.
         let slot = out

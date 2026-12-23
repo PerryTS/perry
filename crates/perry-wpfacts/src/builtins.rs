@@ -94,7 +94,9 @@ pub(crate) use collections::name_fold_own;
 use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_ITERATOR, WK_PREFIX};
 pub use constructors::{construct_named, new_builtin_ns};
-pub(crate) use constructors::{construct_realm, realm_global_constructor, super_collection_adder};
+pub(crate) use constructors::{
+    construct_realm, new_target_collection_adder, realm_global_constructor, super_collection_adder,
+};
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
@@ -107,6 +109,8 @@ pub(crate) use effects::{host_construct_birth, run_host_construct};
 pub(crate) use effects::{internal_atom, DeclaredArm};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
 pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
+#[cfg(test)]
+pub(crate) use intrinsic::locked_chain::lock_key;
 pub(crate) use intrinsic::locked_chain::{
     chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
     locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
@@ -134,9 +138,9 @@ pub(crate) use intrinsic::writes::{intrinsic_miss_for, intrinsic_miss_on};
 #[cfg(test)]
 pub(crate) use loads::declared_any;
 pub use loads::*;
-pub(crate) use members::realm_parent_constructor;
 pub use members::Family;
 use members::Mem;
+pub(crate) use members::{ns_ctor_lacks, realm_parent_constructor};
 pub use methods::*;
 pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
 use namespace_calls::dispatch::error_tok;
@@ -153,9 +157,7 @@ pub(crate) use namespace_calls::modules::{
 #[cfg(test)]
 pub(crate) use namespace_calls::statics::PROCESS_EVENTS_WITH_ARGS;
 use namespace_calls::statics::{ns_method, ns_method_inner};
-pub(crate) use namespace_calls::statics::{
-    process_emit, process_emitter_call, process_listener_registered,
-};
+pub(crate) use namespace_calls::statics::{process_emitter_call, process_listener_registered};
 use namespace_lookup::{
     builtin_module_names, builtin_module_names_of, node_module, same_builtin, vm_member,
 };
@@ -164,7 +166,7 @@ pub(crate) use namespace_lookup::{
 };
 pub(crate) use namespace_members::natives::{
     declared_present, host_native, host_of, host_written, namespace_native, namespace_owns,
-    native_constructible, native_namespace_call, ns_native, ns_pure_member,
+    native_constructible, native_namespace_call, ns_chain_unstored, ns_native, ns_pure_member,
 };
 use namespace_members::own_loads::namespace_getter_load;
 pub(crate) use namespace_members::own_loads::{

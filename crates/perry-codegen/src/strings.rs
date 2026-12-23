@@ -39,6 +39,12 @@ pub struct StringPool {
     /// dead-zone sentinel (`codegen::tdz_names`). Only these cells can hold
     /// it; a read of any other cell needs no dead-zone test.
     pub(crate) tdz_seeded: std::collections::HashSet<u32>,
+    /// The module locals `__perry_prepare_literals_<prefix>` initializes with
+    /// their function before any module body runs
+    /// (`perry_hir::Module::link_time_function_bindings`): local id to
+    /// `(function id, global, value wrapper)`. The declaration `Let` of such a
+    /// binding stores nothing.
+    pub(crate) link_function_bindings: HashMap<u32, (u32, String, String)>,
     /// #5247: source-location context for the dynamic call-dispatch throw
     /// path. Set once per module after construction (only when the CLI
     /// `--debug-symbols` flag is on). `None` in the default build so codegen
@@ -112,6 +118,7 @@ impl StringPool {
             entries: Vec::new(),
             tdz_binding_names: HashMap::new(),
             tdz_seeded: std::collections::HashSet::new(),
+            link_function_bindings: HashMap::new(),
             debug_location_ctx: None,
             debug_source_line_offset: 0,
             pending_call_offset: std::cell::Cell::new(0),
@@ -647,6 +654,7 @@ pub(crate) struct CallableStringConfig {
     callback: String,
     tdz: HashMap<u32, String>,
     tdz_seeded: std::collections::HashSet<u32>,
+    link_function_bindings: HashMap<u32, (u32, String, String)>,
     debug: Option<(String, String)>,
     line_offset: u32,
 }
@@ -658,6 +666,7 @@ impl StringPool {
             callback: self.thread_literal_callback_prefix.clone(),
             tdz: self.tdz_binding_names.clone(),
             tdz_seeded: self.tdz_seeded.clone(),
+            link_function_bindings: self.link_function_bindings.clone(),
             debug: self.debug_location_ctx.clone(),
             line_offset: self.debug_source_line_offset,
         }
@@ -691,6 +700,7 @@ impl CallableStringConfig {
         pool.thread_literal_callback_prefix = self.callback.clone();
         pool.tdz_binding_names = self.tdz.clone();
         pool.tdz_seeded = self.tdz_seeded.clone();
+        pool.link_function_bindings = self.link_function_bindings.clone();
         pool.debug_location_ctx = self.debug.clone();
         pool.debug_source_line_offset = self.line_offset;
         pool

@@ -31,15 +31,8 @@ pub(crate) unsafe fn handle_own_names_raw_array(
     enumerable_only: bool,
 ) -> *mut crate::array::ArrayHeader {
     let names = crate::object::handle_expando::handle_expando_own_keys(hid, enumerable_only);
-    // Exact capacity, so `js_array_push` cannot reallocate under us (the same
-    // contract `js_object_get_own_property_names`' own name-array builder relies
-    // on a few lines up).
-    let arr = crate::array::js_array_alloc(names.len() as u32);
-    for name in &names {
-        let s = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        crate::array::js_array_push(arr, JSValue::string_ptr(s));
-    }
-    arr
+    crate::value::js_nanbox_get_pointer(super::names_array(&names))
+        as *mut crate::array::ArrayHeader
 }
 
 /// `[[GetOwnProperty]]` for a SYMBOL key, from the symbol side tables.

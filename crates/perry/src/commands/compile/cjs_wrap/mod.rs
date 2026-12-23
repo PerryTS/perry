@@ -39,6 +39,7 @@
 
 pub(super) mod capability_values;
 mod computed_requires;
+pub(in crate::commands::compile) mod dead_branches;
 mod deferred_requires;
 pub(crate) mod detect;
 mod end_exports;

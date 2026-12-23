@@ -1,5 +1,5 @@
 //! Witness the normal continuation after either step driver path.
-use super::{compare::typeof_literal_tag, receiver_range, FnCtx};
+use super::{compare::typeof_literal_tag, FnCtx};
 use crate::nanbox::{self, double_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 use crate::verify_facts::{self, Fact};
@@ -61,12 +61,13 @@ pub(super) fn witness(ctx: &mut FnCtx<'_>, id: u32, value: &str) {
         let any = b.or(I1, &object, &fun);
         ok = b.or(I1, &ok, &any);
     } else if !claim.classes.is_empty() {
-        let test = receiver_range::emit_fused_receiver_test(b, &bits);
-        let raw = receiver_range::emit_handle(b, &test.biased);
-        let ptr = b.select(I1, &test.is_object_pointer, I64, &raw, "0");
-        let class = b.call(I32, "js_object_get_class_id", &[(I64, &ptr)]);
         for cid in &claim.classes {
-            let yes = b.icmp_eq(I32, &class, &cid.to_string());
+            let is = b.call(
+                I32,
+                "perry_wpfacts_is_class_object",
+                &[(DOUBLE, value), (I32, &cid.to_string())],
+            );
+            let yes = b.icmp_ne(I32, &is, "0");
             ok = b.or(I1, &ok, &yes);
         }
     }

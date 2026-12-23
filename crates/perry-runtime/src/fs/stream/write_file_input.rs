@@ -470,7 +470,7 @@ pub(crate) unsafe fn write_file_to_fd_result(
     options: f64,
     force_append: bool,
 ) -> Result<(), f64> {
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     validate_write_file_data_source(data)?;
     consume_write_file_input(data, options, true, |bytes| {
         write_fd_chunk_result(fd, bytes, force_append).map_err(|error| error.value())
@@ -496,7 +496,7 @@ pub(crate) unsafe fn write_file_sync_result(
     options: f64,
 ) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     if !is_direct_write_data(data) {
         return Err(write_file_data_type_error(data));
     }
@@ -565,7 +565,7 @@ unsafe fn write_file_path_or_fd(
     sync_byte_length_reads: bool,
 ) -> Result<(), f64> {
     validate::validate_path_or_fd("path", path_value, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     validate_write_file_data_source(data)?;
     if check_signal {
         let signal = write_file_signal_from_options(options)?;
@@ -588,7 +588,7 @@ unsafe fn write_file_path_or_fd(
         Some(path) => path,
         None => validate::throw_invalid_path_arg("path", path_value),
     };
-    let flag = file_options_flag(options, "w");
+    let flag = write_file_flag(options, "w");
     let mode = write_mode_from_options(options);
     let mut file = match open_file_for_write_flag(&path, &flag, mode) {
         Ok(file) => file,

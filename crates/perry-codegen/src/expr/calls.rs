@@ -154,9 +154,12 @@ fn lower_call_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     c2.as_ref(),
                     Expr::PropertyGet { property: p2, object: obj2, .. } if p2 == "update" && matches!(
                         obj2.as_ref(),
-                        Expr::Call { callee: c3, .. } | Expr::RegionCall { callee: c3, .. } if matches!(
+                        // The chain evaluates every argument before it creates
+                        // the object, which an HMAC's options can observe.
+                        Expr::Call { callee: c3, args: create_args, .. }
+                        | Expr::RegionCall { callee: c3, args: create_args, .. } if matches!(
                             c3.as_ref(),
-                            Expr::PropertyGet { property: p3, object: obj3, .. } if (p3 == "createHash" || p3 == "Hash" || p3 == "createHmac" || p3 == "Hmac") && matches!(
+                            Expr::PropertyGet { property: p3, object: obj3, .. } if (p3 == "createHash" || p3 == "Hash" || ((p3 == "createHmac" || p3 == "Hmac") && create_args.len() < 3)) && matches!(
                                 obj3.as_ref(),
                                 Expr::NativeModuleRef(n) if n == "crypto"
                             )

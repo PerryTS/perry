@@ -305,6 +305,104 @@ mod tests {
         js_object_get_field_by_name(obj, key)
     }
 
+    /// Whether a member call's read can run code is answered without birthing
+    /// the receiver's builtin prototype chain: an unborn chain is unwritten.
+    #[test]
+    fn a_member_call_question_births_no_builtin_prototype() {
+        on_a_fresh_thread(|| {
+            let runs_code = crate::object::method_call::member_read_runs_code;
+            let array = crate::array::js_array_alloc(2);
+            let bytes = crate::buffer::js_uint8array_from_array(array);
+            for receiver in [
+                crate::value::js_nanbox_pointer(array as i64),
+                crate::value::js_nanbox_pointer(bytes as i64),
+                1.5,
+            ] {
+                for name in [&b"slice"[..], b"toString", b"m"] {
+                    assert!(!unsafe { runs_code(receiver, name) });
+                }
+            }
+            assert!(!intrinsic_born(), "the question birthed %Object%");
+        });
+    }
+
+    /// The same question once `%Object.prototype%` is born, and for the kinds
+    /// whose [[Prototype]] the walk steps over: no family is born by it, and a
+    /// getter on a prototype of the program is still found.
+    #[test]
+    fn a_member_call_question_steps_over_unborn_families() {
+        use crate::object::BuiltinConstructorIdentity as I;
+        extern "C" fn getter(
+            _closure: *const crate::closure::ClosureHeader,
+            _this: crate::closure::JsThis,
+        ) -> f64 {
+            1.0
+        }
+        on_a_fresh_thread(|| {
+            let cell = |addr: usize| crate::value::js_nanbox_pointer(addr as i64);
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let runs_code = crate::object::method_call::member_read_runs_code;
+            let array = crate::array::js_array_alloc(2);
+            let text = crate::string::js_string_from_bytes(b"text".as_ptr(), 4);
+            let receivers = [
+                cell(crate::map::js_map_alloc(4) as usize),
+                cell(crate::set::js_set_alloc(4) as usize),
+                cell(crate::error::js_typeerror_new(text) as usize),
+                cell(crate::buffer::js_uint8array_from_array(array) as usize),
+                cell(array as usize),
+                cell(crate::object::js_object_alloc(0, 0) as usize),
+                cell(crate::closure::js_closure_alloc(
+                    crate::fn_info!(getter, 0; with_declared(0)),
+                    0,
+                ) as usize),
+                crate::value::js_nanbox_string(text as i64),
+                f64::from_bits(crate::value::TAG_TRUE),
+                1.5,
+            ];
+            let families = [
+                I::Map,
+                I::Set,
+                I::Error,
+                I::TypeError,
+                I::Uint8Array,
+                I::Array,
+                I::String,
+                I::Boolean,
+                I::Number,
+            ];
+            let unborn = || {
+                families
+                    .iter()
+                    .all(|&f| crate::array::intrinsic_prototype_addr_if_bound(f) == 0)
+            };
+            let ask = |name: &[u8]| receivers.map(|r| unsafe { runs_code(r, name) });
+            assert_eq!(ask(b"values"), [false; 10]);
+            assert!(!intrinsic_born() && unborn(), "a question birthed a family");
+
+            let (_, prototype) = super::ensure_object_intrinsics();
+            assert_eq!(ask(b"values"), [false; 10]);
+            assert!(unborn(), "a question birthed a family");
+
+            // A program getter further up the chain is still found, past an
+            // object with the default link and on a builtin receiver alike.
+            let program = cell(crate::object::js_object_alloc(0, 0) as usize);
+            let key = crate::string::js_string_from_bytes(b"zz".as_ptr(), 2);
+            crate::object::object_ops::js_object_define_get_accessor(
+                program,
+                crate::value::js_nanbox_string(key as i64),
+                receivers[6],
+            );
+            let object = cell(crate::object::js_object_alloc(0, 0) as usize);
+            for receiver in [object, receivers[0]] {
+                assert!(!unsafe { runs_code(receiver, b"zz") });
+                crate::object::js_object_set_prototype_of(receiver, program);
+                assert!(unsafe { runs_code(receiver, b"zz") });
+                assert!(!unsafe { runs_code(receiver, b"slice") });
+            }
+            assert_eq!(ask(b"zz")[1..], [false; 9]);
+        });
+    }
+
     /// R-UNBORN-PROTO-MISS: a miss on a key `%Object.prototype%`'s layout
     /// does not list answers undefined and births nothing; a listed key
     /// births the prototype and reads its method.

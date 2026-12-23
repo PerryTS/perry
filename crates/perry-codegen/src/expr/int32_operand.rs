@@ -128,25 +128,30 @@ fn admitted(ctx: &FnCtx<'_>, op: BinaryOp, left: &Expr, right: &Expr) -> bool {
 /// Check mode: the double `value` of a proven operand is an exact int32
 /// double or `-0`.
 fn witness(ctx: &mut FnCtx<'_>, value: &str) {
+    witness_int32(ctx, value, "int32 operand", true);
+}
+
+/// Check mode: the double `value` is an exact int32 double, or `-0` where
+/// `zero_sign_free` (the consumer cannot see the sign of a zero).
+pub(super) fn witness_int32(ctx: &mut FnCtx<'_>, value: &str, what: &str, zero_sign_free: bool) {
     if !crate::verify_facts::enabled() {
         return;
     }
     let bits = ctx.block().bitcast_double_to_i64(value);
     let exact = crate::codegen::emit_typed_i32_plain_guard_and_raw(ctx.block(), value, &bits).0;
-    let nz = ctx.block().icmp_eq(I64, &bits, "-9223372036854775808");
-    let ok = ctx.block().or(I1, &exact, &nz);
+    let ok = if zero_sign_free {
+        let nz = ctx.block().icmp_eq(I64, &bits, "-9223372036854775808");
+        ctx.block().or(I1, &exact, &nz)
+    } else {
+        exact
+    };
     crate::verify_facts::tick(ctx);
     let miss = ctx.new_cold_block("int32.operand.verify_miss");
     let next = ctx.new_block("int32.operand.admitted");
     let (miss_l, next_l) = (ctx.block_label(miss), ctx.block_label(next));
     ctx.block().cond_br(&ok, &next_l, &miss_l);
     ctx.current_block = miss;
-    let site = crate::verify_facts::site_arg(
-        ctx,
-        "int32 operand",
-        crate::verify_facts::Fact::Int32Input,
-        &[],
-    );
+    let site = crate::verify_facts::site_arg(ctx, what, crate::verify_facts::Fact::Int32Input, &[]);
     let _ = crate::verify_facts::check(
         ctx,
         I32,

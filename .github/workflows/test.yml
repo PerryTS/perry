@@ -386,6 +386,7 @@ jobs:
         run: |
           python3 tests/tooling/infrastructure/test_release_pipeline.py
           python3 tests/tooling/infrastructure/test_strip_archive_members.py
+          python3 tests/tooling/infrastructure/test_release_fixture_deps.py
           python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_runtime_test_batches.py'
           node --test tests/tooling/publish/platform-visibility.test.mjs
 

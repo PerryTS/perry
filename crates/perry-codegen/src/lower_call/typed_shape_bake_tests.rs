@@ -495,6 +495,7 @@ fn imported_remote() -> ImportedClass {
         setter_names: Vec::new(),
         parent_name: None,
         field_names: vec!["child".to_string()],
+        unlisted_fields: Vec::new(),
         field_types: vec![Type::Union(vec![
             Type::Named("Remote".to_string()),
             Type::Null,

@@ -126,7 +126,7 @@ fn restore_builtin_static_receiver(
         object,
         property,
         byte_offset,
-        ..
+        byte_end,
     } = callee
     else {
         return callee;
@@ -140,23 +140,25 @@ fn restore_builtin_static_receiver(
         }
         _ => None,
     };
-    let object = match namespace {
+    let (object, byte_end) = match namespace {
         Some(name)
             if !matches!(name, "console" | "globalThis" | "global")
                 && crate::analysis::is_builtin_global_value_name(name)
                 && !ctx.shadows_unqualified_global(name) =>
         {
-            Box::new(Expr::PropertyGet {
+            let namespace = Expr::PropertyGet {
                 byte_end: 0,
                 object,
                 property: name.to_string(),
                 byte_offset: 0,
-            })
+            };
+            (Box::new(namespace), 0)
         }
-        _ => object,
+        // The callee is unchanged: it keeps the span that names the call.
+        _ => (object, byte_end),
     };
     Expr::PropertyGet {
-        byte_end: 0,
+        byte_end,
         object,
         property,
         byte_offset,

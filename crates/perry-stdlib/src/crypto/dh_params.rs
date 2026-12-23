@@ -37,7 +37,7 @@ unsafe fn parameter(value: f64, name: &str, encoding: f64) -> Parameter {
         return Parameter::Number(validate_int32(value, name, i32::MIN, i32::MAX));
     }
     let bytes = if let Some(text) = js_string_bytes(value.to_bits()) {
-        match super::ecdh::ecdh_input_encoding(encoding) {
+        match string_argument_encoding(encoding) {
             Ok(tag) => decode_string_bytes_with_tag(&text, tag),
             Err(error) => error.throw(),
         }

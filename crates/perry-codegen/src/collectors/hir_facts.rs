@@ -612,6 +612,10 @@ pub(crate) fn collect_type_facts(
             spec_ta_lens,
             spec_number_array_params,
             &module_dispatch.numeric_ta_store_keys,
+            spec_ta_params,
+            module_global_proven_types,
+            written_elsewhere,
+            &module_dispatch.ta_site_kinds,
             &not_bigint,
         );
         // `--opt-report` (#6952) / promotion census (#7106): the win column

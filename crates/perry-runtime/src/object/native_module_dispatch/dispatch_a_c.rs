@@ -407,15 +407,11 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
             ptr_to_f64(buf as *const u8)
         }
         ("buffer.Buffer", "alloc") => {
+            let size = crate::buffer::js_buffer_validate_size(arg(0));
             let buf = if args_len >= 2 {
-                let enc = if args_len >= 3 {
-                    crate::buffer::js_encoding_tag_from_value(arg(2))
-                } else {
-                    0
-                };
-                crate::buffer::js_buffer_alloc_fill_value(i32_arg(0), arg(1), enc)
+                crate::buffer::js_buffer_alloc_fill_value(size, arg(1), arg(2))
             } else {
-                crate::buffer::js_buffer_alloc(i32_arg(0), 0)
+                crate::buffer::js_buffer_alloc(size, 0)
             };
             ptr_to_f64(buf as *const u8)
         }
@@ -596,9 +592,8 @@ pub(crate) unsafe fn nm_dispatch_cluster(ctx: &NmCtx, module_name: &str, method_
         typed_kind
     );
     match (module_name, method_name) {
-        ("cluster", "setupPrimary") | ("cluster", "setupMaster") => {
-            crate::cluster::js_cluster_setup_primary(arg(0))
-        }
+        ("cluster", "setupPrimary") => crate::cluster::js_cluster_setup_primary(arg(0)),
+        ("cluster", "setupMaster") => crate::cluster::js_cluster_setup_primary(arg(0)),
         ("cluster", "fork") => crate::cluster::js_cluster_fork(arg(0)),
         ("cluster", "disconnect") => crate::cluster::js_cluster_disconnect(arg(0)),
         ("cluster", "Worker") => f64::from_bits(JSValue::undefined().bits()),
@@ -771,7 +766,7 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
 // Certificate is callable with or without new. Both entries create
 // a stateless object inheriting the current constructor prototype.
 unsafe fn certificate_instance() -> f64 {
-    let constructor = crate::object::bound_native_callable_export_value("crypto", "Certificate");
+    let constructor = crate::object::native_module::crypto_certificate_export(0);
     let prototype = crate::object::js_function_prototype_value_for_read(constructor);
     crate::object::js_object_create(prototype)
 }
@@ -780,10 +775,24 @@ unsafe fn certificate_instance() -> f64 {
 pub(crate) unsafe fn nm_ctor_crypto(
     module: &str,
     method: &str,
-    _args: *const f64,
-    _len: usize,
+    args: *const f64,
+    len: usize,
 ) -> Option<f64> {
-    (module == "crypto" && method == "Certificate").then(|| certificate_instance())
+    if module != "crypto" {
+        return None;
+    }
+    match method {
+        "Certificate" => Some(certificate_instance()),
+        _ if method == "X509Certificate"
+            || perry_dispatch::native_callable_exports::CRYPTO_HANDLE_CONSTRUCTORS
+                .contains(&method) =>
+        {
+            Some(super::native_module_crypto_random::stdlib_crypto_call(
+                method, args, len,
+            ))
+        }
+        _ => None,
+    }
 }
 
 #[allow(

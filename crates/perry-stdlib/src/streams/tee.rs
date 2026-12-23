@@ -39,7 +39,12 @@ pub(super) unsafe fn tee_deliver(branch: usize, chunk_bits: u64, is_byte: bool) 
     }
     // A parked BYOB read takes the bytes directly (mirrors the
     // default-reader-vs-BYOB order in `js_readable_stream_controller_enqueue`).
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = super::state::Held::new(&scope, branch);
     if is_byte && byob::service_pending_with_chunk(branch, chunk_bits) {
+        if byob::has_pending(held.id()) {
+            super::maybe_pull(held.id());
+        }
         return;
     }
     let popped = {
@@ -87,7 +92,14 @@ pub(super) unsafe fn tee_close_branches(source: usize) {
     let Some((a, b)) = tee_branches_of(source) else {
         return;
     };
-    for branch in [a, b] {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let [source, a, b] = [source, a, b].map(|id| super::state::Held::new(&scope, id));
+    for branch in [&a, &b] {
+        if byob::parked_filled(branch.id()) > 0 {
+            let _ = byob::error_partial_read(branch.id(), byob::PARTIAL_READ);
+            continue;
+        }
+        let branch = branch.id();
         let queue_empty = {
             match rs_rec(RsRef(branch)).as_deref_mut() {
                 Some(s) => {
@@ -103,8 +115,8 @@ pub(super) unsafe fn tee_close_branches(source: usize) {
             close_pending(branch);
         }
     }
-    settle_cancellations(a, b);
-    tee_unlink(source, a, b);
+    settle_cancellations(a.id(), b.id());
+    tee_unlink(source.id(), a.id(), b.id());
 }
 
 /// The tee'd source errored — error both branches and drop the links.

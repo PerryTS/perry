@@ -473,19 +473,54 @@ impl Model {
         // not name gather in `fa_d`, a [[Set]] of some key once one is there
         // (`Cons::UnnamedSet`). A Proxy has no own fields of its own.
         let px = matches!(self.toks[d as usize], TokKind::Proxy(_));
-        let fa_d = if px {
+        // `idx_d`: where the values of the source's index keys go.
+        let (fa_d, idx_d) = if px {
             let w = self.node_l("proxy-assign-unnamed");
-            self.cons(w, Cons::UnnamedSet { target: d, site });
-            w
+            self.cons(
+                w,
+                Cons::UnnamedSet {
+                    target: d,
+                    site,
+                    index: false,
+                },
+            );
+            (w, w)
         } else {
             // Any key of the source may be an index of an Array target.
             self.mark_hole(d);
             self.map_open(d);
-            self.any_key_node(d)
+            let any = self.any_key_node(d);
+            // Rule ASSIGN-KEY: on a builtin object the copy's Set of a key
+            // the model does not name (20.1.2.1 step 3.a.iii.2.b -> 10.1.9.2
+            // OrdinarySet: CreateDataProperty on the target) is a property
+            // write under that key, as a computed store is
+            // (`builtin_property_writes`: such an object's any-key node
+            // holds its internal data too, so the node alone cannot say).
+            // Every value the copy takes under such a key (a computed or
+            // unlisted own key of the source, a getter's result, the own
+            // keys of a builtin function or of the global object, an
+            // unmodeled source's) passes one node of the copy, whose rule
+            // (`Cons::UnnamedSet`) notes the write once a value is there.
+            // A source whose keys are all named holds none.
+            if self.builtin_instance(d) {
+                let w = self.node_l("copy-unnamed");
+                self.cons(
+                    w,
+                    Cons::UnnamedSet {
+                        target: d,
+                        site,
+                        index: false,
+                    },
+                );
+                self.edge(w, any);
+                (w, any)
+            } else {
+                (any, any)
+            }
         };
         // A String wrapper's own indices are its characters (10.4.3.5).
         if !opaque && self.may_wrap_string(s) {
-            self.add_prim(fa_d, prim::STR);
+            self.add_prim(idx_d, prim::STR);
         }
         self.builtin_own_copy(s, fa_d);
         if global {
@@ -496,7 +531,7 @@ impl Model {
         // stores them under index keys of the target (7.3.25).
         if !opaque && self.typed_array_elements(s) {
             let p = self.typed_array_elem_prim(s);
-            self.add_prim(fa_d, p);
+            self.add_prim(idx_d, p);
         }
         if opaque && self.explain {
             let from_why = match (s == TOP, from != NO_NODE) {
@@ -534,6 +569,8 @@ impl Model {
                 dg.cause_node = saved;
             }
             self.add_prim(fa_d, prim::ALL);
+            // An unmodeled source may hold any key (rule ASSIGN-KEY).
+            self.note_copied_key(d, site, false);
             if s == TOP {
                 return;
             }
@@ -560,18 +597,20 @@ impl Model {
             if t != s && !self.spread_done.insert((t, d)) {
                 continue;
             }
-            self.spread_fields(t, d, site, fa_d, px, opaque);
+            self.spread_fields(t, d, site, [fa_d, idx_d], px, opaque);
         }
     }
 
     /// The program-owned own keys of source `s` a copy into `d` takes
-    /// (`spread_into`; `fa_d`: `d`'s any-key field), now and later.
+    /// (`spread_into`; `fa_d`: where the values under keys the model does
+    /// not name go, `idx_d`: the ones under index keys; both `d`'s any-key
+    /// field but on a builtin object, rule ASSIGN-KEY), now and later.
     fn spread_fields(
         &mut self,
         s: Tok,
         d: Tok,
         site: SiteId,
-        fa_d: NodeId,
+        [fa_d, idx_d]: [NodeId; 2],
         px: bool,
         opaque: bool,
     ) {
@@ -618,6 +657,10 @@ impl Model {
             && self.elems_apart(s)
             && !matches!(self.toks[s as usize], TokKind::Obj(tm, _)
                 if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if builtins::is_collection(what)));
+        // Rule ASSIGN-KEY: is every key of the values left in `fa_s` an index?
+        // `store_into` records the index write of an R-ASSIGN-INDEX source,
+        // whose rest (`named_any`) may sit under any key.
+        let index = !index_src && self.elems_apart(s);
         let fa_s = if index_src {
             let ek = match self.assign_index_sabotage {
                 true => Key::any(),
@@ -628,7 +671,16 @@ impl Model {
             self.edge(na_s, fa_d);
             na_s
         } else {
-            self.edge(fa_s, fa_d);
+            // Rule ASSIGN-KEY keeps the two apart for the other sources whose
+            // elements sit under index keys (a Proxy target has one node for
+            // both): only a key that may be no index names a member.
+            if index && fa_d != idx_d {
+                let na_s = self.named_any(s);
+                self.edge(na_s, fa_d);
+                self.edge(fa_s, idx_d);
+            } else {
+                self.edge(fa_s, fa_d);
+            }
             fa_s
         };
         // A key of the source the model does not name (computed, symbol) is
@@ -644,7 +696,14 @@ impl Model {
             self.accessor_walk(d, d, Key::any(), ChainAct::Store(fa_s, self.thrown));
             self.note_unnamed_set(d);
         } else {
-            self.cons(fa_s, Cons::UnnamedSet { target: d, site });
+            self.cons(
+                fa_s,
+                Cons::UnnamedSet {
+                    target: d,
+                    site,
+                    index,
+                },
+            );
         }
         if !px {
             // Numeric-only source properties keep their range through a copy.
@@ -668,6 +727,35 @@ impl Model {
         if !builtins::builtin_function(self, t) {
             builtins::note_native_write(self, t, None, "copy of an unnamed key");
         }
+    }
+
+    /// Is `t` an instance of a builtin template, whose property writes are
+    /// kept apart from its internal data (`builtin_property_writes`)?
+    pub(crate) fn builtin_instance(&self, t: Tok) -> bool {
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { .. }))
+    }
+
+    /// Rule ASSIGN-KEY: the copy at `site` Set a key the model does not
+    /// name on `t` (`spread_into`). On a builtin object that is a property
+    /// write of it under a key of the source's key shape, the record a
+    /// computed store makes (`store_into`): any key, or (`index`) a
+    /// canonical numeric name, which names no other property (10.1.9.2).
+    pub(super) fn note_copied_key(&mut self, t: Tok, site: SiteId, index: bool) {
+        let TokKind::Obj(tm, ctx) = self.toks[t as usize] else {
+            return;
+        };
+        if self.assign_key_sabotage || !self.builtin_instance(t) {
+            return;
+        }
+        let key = match index {
+            true => Key::Any(self.number_key_shape()),
+            false => Key::any(),
+        };
+        self.builtin_property_writes
+            .entry(tm)
+            .or_default()
+            .insert((ctx, key, site));
     }
 
     /// DECISIONS 241: the join's values of function token `t`'s own
@@ -1254,6 +1342,40 @@ impl Model {
         self.edge(own, n);
         let region = self.thrown;
         self.plain_key(t, ChainAct::Load(n, region));
+        n
+    }
+
+    /// Rule R-GET-ABSENT: what a builtin reads from `t` by Get(O, k) for an
+    /// index `k` below the length it read at its entry, with no HasProperty
+    /// test before it (ECMA-262 23.1.3.9-12 FindViaPredicate, 23.1.3.33/35/39
+    /// toReversed/toSpliced/with, 23.1.3.34 toSorted): the elements, and
+    /// `undefined` where the index is absent when the Get runs. An Array of
+    /// this unit lacks an index below that length only at a hole (`hole`)
+    /// or once it was shortened after the length was read
+    /// (`arr_grow_only`; a later shrink adds it, `arr_len_top`), the facts a
+    /// program read `a[i]` below a tested length uses (`kept_reads`). An
+    /// integer-indexed exotic object has every index below its length
+    /// (10.4.5.15). Any other receiver may lack any index.
+    pub(crate) fn index_get(&mut self, t: Tok) -> NodeId {
+        if let Some(&n) = self.index_gets.get(&t) {
+            return n;
+        }
+        let elems = self.array_like_elems(t);
+        let n = self.per_token_nodes(|m| m.node_l("index-get"));
+        self.index_gets.insert(t, n);
+        self.edge(elems, n);
+        if self.no_absent_sabotage {
+            return n;
+        }
+        if t != TOP && self.is_arr(t) {
+            let h = self.hole(t);
+            self.edge(h, n);
+            if !self.arr_grow_only(t) {
+                self.add_prim(n, prim::UNDEF);
+            }
+        } else if !self.typed_array_elements(t) {
+            self.add_prim(n, prim::UNDEF);
+        }
         n
     }
 

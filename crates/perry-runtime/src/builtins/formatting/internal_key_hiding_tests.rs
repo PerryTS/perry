@@ -5,10 +5,10 @@
 //! `JSON.stringify`, `hasOwnProperty` and spread all filter them through
 //! `is_internal_runtime_key`. Inspection was the one own-key consumer that did
 //! not, so any object carrying one rendered it in its body where Node prints
-//! nothing — most visibly the #10624 constructing-class pin
-//! (`__perry_ctor_class_object`) that every instance of a per-evaluation class
-//! object carries, and the #6438 parent edge (`__perry_parent_class`) on the
-//! class object itself.
+//! nothing — most visibly the #6438 parent edge (`__perry_parent_class`) on a
+//! per-evaluation class object. An instance carries no such key: the class
+//! evaluation that built it is internal state (its evaluation brand), so the
+//! spelling the runtime once used for it is an ordinary user key.
 //!
 //! The key spellings are written out literally rather than imported: the
 //! constants live inside the private `object::class_registry` /
@@ -57,8 +57,15 @@ fn inspect_prints_ordinary_own_keys() {
 }
 
 #[test]
-fn inspect_hides_the_constructing_class_pin() {
-    assert_hidden_from_inspect("__perry_ctor_class_object");
+fn the_former_constructing_class_pin_spelling_is_an_ordinary_key() {
+    assert!(!crate::object::is_internal_runtime_key(
+        "__perry_ctor_class_object"
+    ));
+    let rendered = inspect_object_with_keys(&["alpha", "__perry_ctor_class_object"]);
+    assert!(
+        rendered.contains("__perry_ctor_class_object"),
+        "a user key is printed, got {rendered}"
+    );
 }
 
 #[test]

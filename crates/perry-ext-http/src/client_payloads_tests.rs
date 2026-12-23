@@ -50,6 +50,9 @@ fn request(closed: bool) -> Handle {
         ended: true,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: closed,
         timeout_fired: false,
@@ -71,6 +74,7 @@ fn request(closed: bool) -> Handle {
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
     let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(noop_listener, 0), 1);
     unsafe {
@@ -178,6 +182,28 @@ fn a_held_request_keeps_its_response() {
         root.set_nanbox_u64(UNDEFINED);
         collect();
         assert!(!handle_exists(res) && !handle_exists(req));
+    });
+}
+
+#[test]
+fn a_held_request_keeps_its_agent_value() {
+    on_mutator(|| {
+        let scope = RuntimeHandleScope::new();
+        let req = request(true);
+        // Any reclaimable handle stands for a JS agent `req.agent` names.
+        let agent = request(true);
+        with_handle_mut::<ClientRequestHandle, _, _>(req, |request| {
+            request.agent_bits = client_payloads::handle_word(agent);
+        });
+        let root = scope.root_nanbox_u64(client_payloads::handle_word(req));
+        client_payloads::park_client_exchange(agent);
+        client_payloads::park_client_exchange(req);
+        collect();
+        collect();
+        assert!(handle_exists(req) && handle_exists(agent));
+        root.set_nanbox_u64(UNDEFINED);
+        collect();
+        assert!(!handle_exists(req) && !handle_exists(agent));
     });
 }
 

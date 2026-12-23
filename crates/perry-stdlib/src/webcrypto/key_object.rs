@@ -14,15 +14,10 @@ unsafe fn throw_type_error(message: &str) -> ! {
 }
 
 unsafe fn throw_dom_exception(name: &str, message: &str) -> ! {
-    let name_str = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let message_str = perry_runtime::js_string_from_bytes(message.as_ptr(), message.len() as u32);
-    let name_val = f64::from_bits(JSValue::string_ptr(name_str).bits());
-    let message_val = f64::from_bits(JSValue::string_ptr(message_str).bits());
-    let err = perry_runtime::event_target_hook_slots::js_dom_exception_new(message_val, name_val);
-    if err.is_null() {
-        throw_type_error(message);
+    match new_dom_exception(name, message) {
+        Some(error) => perry_runtime::exception::throw_open(error),
+        None => throw_type_error(message),
     }
-    perry_runtime::exception::throw_open(perry_runtime::value::js_nanbox_pointer(err as i64))
 }
 
 unsafe fn require_hash(algo_bits: u64) -> HashAlgo {
@@ -99,8 +94,11 @@ unsafe fn key_material(value: &str, kind: KeyKind, asym_type: u8) -> Zeroizing<V
     .unwrap_or_else(|| throw_dom_exception("DataError", "The key data is invalid"))
 }
 
-unsafe fn select_key_algorithm(algo_bits: u64, asym_type: u8) -> (KeyAlgo, HashAlgo) {
-    let name = extract_algo_name(algo_bits).unwrap_or_else(|| {
+unsafe fn select_key_algorithm(
+    algorithm: &perry_runtime::gc::RuntimeHandle<'_>,
+    asym_type: u8,
+) -> (KeyAlgo, HashAlgo) {
+    let name = extract_algo_name(algorithm.get_nanbox_u64()).unwrap_or_else(|| {
         throw_dom_exception(
             "NotSupportedError",
             "Unrecognized algorithm name for KeyObject.toCryptoKey",
@@ -108,15 +106,18 @@ unsafe fn select_key_algorithm(algo_bits: u64, asym_type: u8) -> (KeyAlgo, HashA
     });
     let upper = name.to_ascii_uppercase();
     match (asym_type, upper.as_str()) {
-        (1, "RSASSA-PKCS1-V1_5") => (KeyAlgo::RsassaPkcs1, require_hash(algo_bits)),
-        (1, "RSA-OAEP") => (KeyAlgo::RsaOaep, require_hash(algo_bits)),
-        (1, "RSA-PSS") => (KeyAlgo::RsaPss, require_hash(algo_bits)),
+        (1, "RSASSA-PKCS1-V1_5") => (
+            KeyAlgo::RsassaPkcs1,
+            require_hash(algorithm.get_nanbox_u64()),
+        ),
+        (1, "RSA-OAEP") => (KeyAlgo::RsaOaep, require_hash(algorithm.get_nanbox_u64())),
+        (1, "RSA-PSS") => (KeyAlgo::RsaPss, require_hash(algorithm.get_nanbox_u64())),
         (2, "ECDSA") => {
-            require_p256_curve(algo_bits);
+            require_p256_curve(algorithm.get_nanbox_u64());
             (KeyAlgo::EcdsaP256, HashAlgo::Sha256)
         }
         (2, "ECDH") => {
-            require_p256_curve(algo_bits);
+            require_p256_curve(algorithm.get_nanbox_u64());
             (KeyAlgo::EcdhP256, HashAlgo::Sha256)
         }
         (3, "ED25519") => (KeyAlgo::Ed25519, HashAlgo::Sha256),
@@ -147,13 +148,16 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
     };
     let key_string = string_from_jsvalue(key_bits.to_bits())
         .unwrap_or_else(|| throw_type_error("KeyObject.toCryptoKey receiver is not a KeyObject"));
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let algorithm = scope.root_nanbox_f64(algorithm_bits);
+    let key_usages = scope.root_nanbox_f64(usages_bits);
     let extractable = require_extractable(extractable_bits.to_bits());
     require_usage_sequence(usages_bits.to_bits());
-    let (key_algo, hash) = select_key_algorithm(algorithm_bits.to_bits(), asym_type);
+    let (key_algo, hash) = select_key_algorithm(&algorithm, asym_type);
     let usages = match validate_key_usages(
         key_algo,
         kind,
-        usages_bits.to_bits(),
+        key_usages.get_nanbox_u64(),
         matches!(kind, KeyKind::Public),
         "Usages cannot be empty when creating a key.",
         "Unsupported key usage for the requested key",
@@ -162,15 +166,12 @@ pub(super) unsafe fn js_webcrypto_key_object_to_crypto_key(
         Err((name, message)) => throw_dom_exception(name, message),
     };
     let bytes = key_material(&key_string, kind, asym_type);
-    let buf = alloc_crypto_key_from_slice(&bytes);
-    if buf.is_null() {
-        throw_dom_exception("OperationError", "The operation failed");
-    }
-    register_crypto_key(
-        buf as usize,
+    new_crypto_key(
+        &scope,
+        &bytes,
         CryptoKeyMaterial::new(key_algo, hash, kind, extractable, usages),
-    );
-    f64::from_bits(JSValue::pointer(buf as *const u8).bits())
+    )
+    .get_nanbox_f64()
 }
 
 /// `asymmetricKeyObject.export({ format: "jwk" })`. A private key throws when
@@ -435,7 +436,7 @@ pub(super) unsafe fn js_webcrypto_set_rsa_key_algorithm_fields(
     };
     let set = |name: &[u8], value: JSValue| {
         let value = scope.root_nanbox_f64(f64::from_bits(value.bits()));
-        let name = perry_runtime::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let name = new_string(name);
         let object = strip_ptr(algorithm.get_nanbox_f64().to_bits());
         js_object_set_field_by_name(object as *mut _, name, value.get_nanbox_f64());
     };

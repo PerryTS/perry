@@ -42,6 +42,7 @@ pub(crate) fn lower_for(
     if let Some(init_stmt) = init {
         lower_stmt(ctx, init_stmt)?;
     }
+    crate::expr::loop_carried::enter(ctx, condition, update, body);
     // PR-D: the element bases this loop holds (`stmt::field_base`).
     let controls: Vec<&perry_hir::Expr> = condition.into_iter().chain(update).collect();
     let based = super::field_base::begin(ctx, condition, &controls, body)?;

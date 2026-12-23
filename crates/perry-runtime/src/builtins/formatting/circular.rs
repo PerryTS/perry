@@ -1,14 +1,12 @@
 //! Back-edges of `util.inspect` (#1204): Node prints `<ref *N>` at the head of
 //! a cycle and `[Circular *N]` where it closes.
 
-use crate::gc::RuntimeHandleScope;
+use super::frame_stack::{Frame, FrameStack};
 use std::cell::RefCell;
 
 /// The containers of one top-level inspection. A hook or getter between two
 /// entries can collect, so `scan_inspect_runs_mut` marks and rewrites them.
 struct Run {
-    /// The handle stack's height when the run began.
-    handles: usize,
     /// The containers being formatted, outermost first.
     open: Vec<u64>,
     /// The containers a back-edge reached; reference `N` is entry `N - 1`.
@@ -16,60 +14,42 @@ struct Run {
 }
 
 crate::perry_thread_local! {
-    static RUNS: RefCell<Vec<Run>> = const { RefCell::new(Vec::new()) };
+    static RUNS: RefCell<FrameStack<Run>> = const { RefCell::new(FrameStack::new()) };
 }
 
 /// One top-level `format_jsvalue` / `format_jsvalue_for_json` call. A hook
 /// that inspects something else opens its own run, with references of its own.
-pub(super) struct InspectRun {
-    index: usize,
-    _root: RuntimeHandleScope,
-}
+pub(super) struct InspectRun(Frame);
 
 impl InspectRun {
     pub(super) fn begin(value: f64) -> Self {
-        let handles = crate::gc::runtime_handle_stack_len();
-        let index = RUNS.with(|runs| {
-            let mut runs = runs.borrow_mut();
-            runs.push(Run {
-                handles,
-                open: Vec::new(),
-                refs: Vec::new(),
-            });
-            runs.len() - 1
-        });
-        let root = RuntimeHandleScope::new();
-        root.root_nanbox_f64(value);
-        Self { index, _root: root }
+        let run = Run {
+            open: Vec::new(),
+            refs: Vec::new(),
+        };
+        Self(RUNS.with(|runs| runs.borrow_mut().begin(run, value)))
     }
 }
 
 impl Drop for InspectRun {
     fn drop(&mut self) {
-        RUNS.with(|runs| runs.borrow_mut().truncate(self.index));
+        RUNS.with(|runs| runs.borrow_mut().end(&self.0));
     }
 }
 
 /// Landing pad: close the runs a throw abandoned (their `drop` never runs),
 /// or they would keep their containers alive and take the references of the
-/// inspection that caught it. The pad cuts the handle stack to `height`; a run
-/// still in progress holds the handle `begin` pushed, so it began below that.
+/// inspection that caught it.
 pub(crate) fn retire_inspect_runs(height: usize) {
-    RUNS.with(|runs| {
-        let mut runs = runs.borrow_mut();
-        while runs.last().is_some_and(|run| run.handles >= height) {
-            runs.pop();
-        }
-    });
+    RUNS.with(|runs| runs.borrow_mut().retire(height));
 }
 
 fn with_run<R>(f: impl FnOnce(&mut Run) -> R) -> R {
     RUNS.with(|runs| {
         let mut runs = runs.borrow_mut();
-        if runs.is_empty() {
+        if runs.last().is_none() {
             // A formatter called directly, below the top level.
-            runs.push(Run {
-                handles: usize::MAX,
+            runs.begin_unowned(Run {
                 open: Vec::new(),
                 refs: Vec::new(),
             });
@@ -144,7 +124,7 @@ mod tests {
         assert_eq!(open_containers(), [1]);
         assert_eq!(enter(addr), Err("[Circular *1]".to_string()));
         assert_eq!(finish(String::new()), "<ref *1> ");
-        assert_eq!(nested.index, 1);
+        assert_eq!(nested.0.index, 1);
 
         // `outer` throws too.
         std::mem::forget(outer);

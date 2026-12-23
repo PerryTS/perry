@@ -1,0 +1,19 @@
+// A throwaway ECDSA key and its certificate (CN=ecdsa), beside the RSA pair of
+// localhost-*.pem. The unit tests of perry-ext-net read the same PEM text.
+export const ecdsa = `
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQghTBrO/+beC+4ffAK
+Lz6TjbEsKF5IThN7gmvQJbIjeyOhRANCAASCilY6Ed/7EFNY5HeT9otDk97kn5Oj
+1Tkihm96QrIPhXXb5bPdr/gX4mRz/pHukt4tfqSqEccwGajkkB9HEpwX
+-----END PRIVATE KEY-----
+-----BEGIN CERTIFICATE-----
+MIIBVDCB/KADAgECAhRBZTOOM5HIN99v+pS5wo8GPR8QxzAKBggqhkjOPQQDAjAQ
+MQ4wDAYDVQQDDAVlY2RzYTAgFw0yNjEyMjMxMDU5NDVaGA8yMTI2MTEyOTEwNTk0
+NVowEDEOMAwGA1UEAwwFZWNkc2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASC
+ilY6Ed/7EFNY5HeT9otDk97kn5Oj1Tkihm96QrIPhXXb5bPdr/gX4mRz/pHukt4t
+fqSqEccwGajkkB9HEpwXozIwMDAdBgNVHQ4EFgQUKeP9D65bXP2jlQywUvBzF7yo
+/AEwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiAu3s5pAy1BvXR2
+BJ3ri5IsA0xN3I6xwJkGTPxvkwBUOAIgacN3xFtbZkxCXHaiVwvEckXsiRMWbYEH
+BQk8kqlQczk=
+-----END CERTIFICATE-----
+`;

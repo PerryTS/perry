@@ -393,17 +393,22 @@ pub(super) fn lower_class_decl_stmt(
             let dynamic_parent = match super_class {
                 ast::Expr::Ident(ident) => {
                     let parent_name = ident.sym.to_string();
-                    let is_native = matches!(
-                        parent_name.as_str(),
-                        "EventEmitter"
-                            | "EventEmitterAsyncResource"
-                            | "AsyncLocalStorage"
-                            | "AsyncResource"
-                            | "WebSocketServer"
-                            | "ReadableStream"
-                            | "WritableStream"
-                            | "TransformStream"
-                    );
+                    let is_native = parent_name == "WebSocketServer"
+                        || matches!(
+                            parent_name.as_str(),
+                            "EventEmitter"
+                                | "EventEmitterAsyncResource"
+                                | "AsyncLocalStorage"
+                                | "AsyncResource"
+                                | "ReadableStream"
+                                | "WritableStream"
+                                | "TransformStream"
+                        ) && crate::lower_decl::class_decl::native_class_parent(
+                            ctx,
+                            &parent_name,
+                            &parent_name,
+                        )
+                        .is_some();
                     !is_native && ctx.lookup_class(&parent_name).is_none()
                 }
                 ast::Expr::Member(_) => false,

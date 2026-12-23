@@ -2,6 +2,14 @@
 //! bindings. Separately emitted frames get fresh LocalIds/FuncIds. Nested
 //! closures retain their shared emission identity; only their capture sources
 //! follow the enclosing frame's renaming.
+//!
+//! A binding belongs to the frame whose own statements declare it. A nested
+//! body that names it, also by the `Let` that initializes it, names a binding
+//! of the environment it was created in (ECMA-262 10.2.3
+//! OrdinaryFunctionCreate); it does not declare one. The generator lowering
+//! makes that shape: a local that lives across a step is declared in the
+//! frame (a `Let`, or the box the frame allocates for it) and initialized in
+//! the step closure.
 use crate::ir::*;
 use crate::types::FuncId;
 use crate::types::LocalId;
@@ -157,6 +165,19 @@ impl Owned {
         let mut shared = Owned::default();
         crate::tdz_check::for_each_function_expr(f, &mut |e| shared.shared_expr(e));
         self.retain_frame(&shared);
+        self.frame_declarations(f);
+    }
+
+    /// What the statements of `f` itself declare (closure bodies not
+    /// entered) is this frame's, whichever nested body initializes it. A
+    /// box the frame allocates is the binding itself.
+    fn frame_declarations(&mut self, f: &Function) {
+        crate::tdz_check::for_each_stmt_shallow(&f.body, &mut |s| match s {
+            Stmt::PreallocateBoxes(ids) | Stmt::PreallocateTdzBoxes(ids) => {
+                self.locals.extend(ids.iter().copied());
+            }
+            _ => self.stmt(s),
+        });
     }
 
     fn class_frame(&mut self, c: &Class) {
@@ -164,6 +185,16 @@ impl Owned {
         let mut shared = Owned::default();
         crate::tdz_check::for_each_class_expr(c, &mut |e| shared.shared_expr(e));
         self.retain_frame(&shared);
+        for f in c
+            .constructor
+            .iter()
+            .chain(&c.methods)
+            .chain(&c.static_methods)
+            .chain(c.getters.iter().chain(&c.setters).map(|(_, f)| f))
+            .chain(c.computed_members.iter().map(|m| &m.function))
+        {
+            self.frame_declarations(f);
+        }
     }
 
     fn class(&mut self, c: &Class) {
@@ -429,7 +460,9 @@ impl Remap {
             | Expr::ScopedTemp { id, .. } => self.local(id),
             Expr::FuncRef(id) => self.func(id),
             Expr::WithSet { fallback, .. } => match fallback {
-                WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) => self.local(id),
+                WithSetFallback::Local(id)
+                | WithSetFallback::SloppyImplicit(id)
+                | WithSetFallback::ThrowConstAssignment(id) => self.local(id),
                 _ => {}
             },
             Expr::ArrayPush { array_id, .. }

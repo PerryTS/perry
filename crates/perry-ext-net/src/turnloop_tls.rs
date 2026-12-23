@@ -31,6 +31,8 @@
 
 use std::sync::Arc;
 
+use crate::server_tls::{Accepted, ServerTls};
+
 use turnloop_tls::rustls::{
     self,
     unbuffered::{ConnectionState, EncodeError, UnbufferedStatus},
@@ -137,6 +139,8 @@ pub struct TlsSession {
     session: Session,
     /// The name a client verifies its peer against; a server has none.
     server_name: Option<rustls::pki_types::ServerName<'static>>,
+    /// The server's side of the connection; a client session has none.
+    accepted: Option<Arc<Accepted>>,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -174,7 +178,15 @@ impl TlsSession {
     }
 
     /// A server session for an accepted `https` / `tls` connection.
-    pub fn server(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
+    pub fn server(tls: &Arc<ServerTls>) -> Result<Self, String> {
+        let (config, accepted) = tls.accept();
+        let mut session = Self::server_over(config)?;
+        session.accepted = Some(accepted);
+        Ok(session)
+    }
+
+    /// A server session that vouches for no client.
+    pub(crate) fn server_over(config: Arc<rustls::ServerConfig>) -> Result<Self, String> {
         let conn = rustls::server::UnbufferedServerConnection::new(config)
             .map_err(|e| node_message(&e))?;
         Ok(Self::with(Session::Server(Box::new(conn)), None))
@@ -184,6 +196,7 @@ impl TlsSession {
         Self {
             session,
             server_name,
+            accepted: None,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -224,6 +237,10 @@ impl TlsSession {
     /// request keeps when it sends no SNI.
     pub fn server_name(&self) -> Option<&rustls::pki_types::ServerName<'static>> {
         self.server_name.as_ref()
+    }
+
+    pub(crate) fn accepted(&self) -> Option<&Accepted> {
+        self.accepted.as_deref()
     }
 
     pub fn is_client(&self) -> bool {
@@ -524,7 +541,7 @@ pub fn node_message(error: &rustls::Error) -> String {
             expected,
             presented,
         }) => altname_reason(expected, presented),
-        _ => None,
+        _ => crate::tls::node_cause(error).map(|(_, text)| text.to_string()),
     };
     let text = text.unwrap_or_else(|| error.to_string());
     format!("{}: {text}", node_code(error))
@@ -622,17 +639,28 @@ pub fn node_failure(failure: &str) -> (&str, String) {
 
 /// Node's cause code alone, for `err.code`.
 pub fn node_code(error: &rustls::Error) -> &'static str {
-    crate::tls::node_cause_code(error).unwrap_or_else(|| turnloop_tls::node_error_code(error))
+    use rustls::{Error, PeerIncompatible::*};
+    match error {
+        Error::NoCertificatesPresented => return "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
+        Error::PeerIncompatible(
+            Tls12NotOffered | Tls12NotOfferedOrEnabled | SupportedVersionsExtensionRequired,
+        ) => return "ERR_SSL_UNSUPPORTED_PROTOCOL",
+        _ => {}
+    }
+    crate::tls::node_cause(error)
+        .map(|(code, _)| code)
+        .unwrap_or_else(|| turnloop_tls::node_error_code(error))
 }
 
 /// Construct a pure client codec for an independently owned phase-C transport.
 /// The caller stores this session in its existing connection record and owns
 /// all driver submissions; this function has no transport or JS side effects.
+/// Without a `ca` the platform's roots are trusted; an empty one trusts nothing.
 pub fn open_client_session(
     servername: &str,
     verify: bool,
     alpn: Vec<Vec<u8>>,
-    ca: Vec<Vec<u8>>,
+    ca: Option<Vec<Vec<u8>>>,
 ) -> Result<TlsSession, String> {
     let config = crate::tls::TlsClientConfigData::for_alpn(alpn, ca);
     let config = crate::tls::build_client_config(verify, Some(&config))?;

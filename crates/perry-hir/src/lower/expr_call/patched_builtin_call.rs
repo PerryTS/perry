@@ -159,8 +159,12 @@ pub(super) fn try_patched_builtin_call(
     }
     if !duplicable(&args) {
         // A definition in the arguments cannot sit in both arms. A pair made
-        // only for the facts lowering stays the call it was (MATHC1).
-        if !crate::patched_builtins::namespace_call_guarded_by_scan() {
+        // only for the facts lowering stays the call it was (MATHC1), unless
+        // the namespace is handed on as a value: a store through that value
+        // may replace the member, and with no pair no verdict stands here.
+        if !crate::patched_builtins::namespace_call_guarded_by_scan()
+            && !crate::patched_builtins::namespace_escaped(&ns)
+        {
             return Ok(NamespaceCall::Plain(args));
         }
         // A definition in the arguments: the one dynamic call.

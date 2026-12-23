@@ -297,7 +297,7 @@ pub fn listen_tcp(
     backlog: u32,
     reuse_port: bool,
     no_delay: bool,
-    tls_config: Option<std::sync::Arc<rustls::ServerConfig>>,
+    tls_config: Option<std::sync::Arc<crate::ServerTls>>,
 ) -> Result<tl::Endpoint, tl::NetError> {
     crate::payload_server::listen_tcp(owner, host, port, backlog, reuse_port, no_delay, tls_config)
 }
@@ -677,9 +677,9 @@ pub fn shutdown(owner: f64, user: u64) -> Result<(), tl::NetError> {
 }
 pub fn install_server_tls(
     owner: f64,
-    config: std::sync::Arc<rustls::ServerConfig>,
+    tls: &std::sync::Arc<crate::ServerTls>,
 ) -> Result<(), String> {
-    crate::payload_tls::install_server(owner, config)
+    crate::payload_tls::install_server(owner, tls)
 }
 
 /// Owned certificate facts for a prebuilt client configuration. Callback
@@ -688,9 +688,9 @@ pub fn install_server_tls(
 pub struct ClientTlsMetadata {
     pub servername: String,
     pub verify: bool,
-    /// When `verify` is off, the verifier a rejecting request would run: it
-    /// decides `socket.authorized`. `None` trusts no peer.
-    pub audit: Option<std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier>>,
+    /// The verifier of a rejecting request. When `verify` is off, it decides
+    /// `socket.authorized`.
+    pub verifier: std::sync::Arc<crate::NodeVerifier>,
     pub certificate_pem: Vec<u8>,
 }
 
@@ -706,7 +706,7 @@ pub fn install_client_tls(
         server_name,
         metadata.servername,
         metadata.verify,
-        crate::TlsClientConfigData::for_cached_config(metadata.audit, metadata.certificate_pem),
+        crate::TlsClientConfigData::for_cached_config(metadata.verifier, metadata.certificate_pem),
     )
 }
 /// The request's `checkServerIdentity(host, cert)`, which the handshake runs
@@ -717,20 +717,31 @@ pub fn set_identity_check(owner: f64, callback: f64, host: &str, accepted: bool)
     let callback = scope.root_nanbox(callback);
     let state = scope.root_nanbox(socket::state(owner));
     p::record_set(state.get(), "checkServerIdentity", callback.get());
-    p::record_set(
-        state.get(),
-        "identityHost",
-        crate::payload_events::string(host),
-    );
+    set_identity_host(state.get(), host);
     p::record_set(
         state.get(),
         "identityAccepted",
         f64::from_bits(JsValue::from_bool(accepted).bits()),
     );
 }
+/// The host `checkServerIdentity` is asked about when it is not `servername`.
+pub(crate) fn set_identity_host(state: f64, host: &str) {
+    let scope = TransientRootScope::enter();
+    let state = scope.root_nanbox(state);
+    let host = scope.root_nanbox(crate::payload_events::string(host));
+    p::record_set(state.get(), "identityHost", host.get());
+}
+/// Whether the TLS socket with this `state` never got to talk: the handshake
+/// failed, or completed with a peer this side refuses.
+pub fn handshake_failed(state: f64) -> bool {
+    let is_set = |key| p::record_get(state, key).to_bits() == JsValue::TRUE.bits();
+    !is_set("tlsConnected") || is_set("identityRefused")
+}
 pub fn tls_installed(owner: f64) -> bool {
     socket::transport_link(owner).is_ok_and(crate::payload_tls::installed)
 }
+/// The error message of a client whose peer ended before the handshake was done.
+pub use crate::payload_tls::ENDED_BEFORE_SECURE;
 pub fn receive_tls(owner: f64, bytes: &[u8]) {
     crate::payload_tls::receive(owner, bytes);
 }

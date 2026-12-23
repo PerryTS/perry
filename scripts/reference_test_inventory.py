@@ -33,18 +33,15 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = 'scripts/reference_test_allowlist.txt'
 
 # JavaScript-semantic dispatch: coercion, equality, typeof, inspection,
-# serialization, instanceof and structured clone.
+# serialization, instanceof and structured clone. Whole directories where one
+# exists, so a file moved or split inside it stays scanned.
 SEMANTIC_PATHS = (
     'crates/perry-runtime/src/value/',
-    'crates/perry-runtime/src/builtins/arithmetic.rs',
-    'crates/perry-runtime/src/builtins/numbers.rs',
-    'crates/perry-runtime/src/builtins/formatting.rs',
-    'crates/perry-runtime/src/builtins/formatting/',
-    'crates/perry-runtime/src/builtins/console.rs',
+    'crates/perry-runtime/src/builtins/',
     'crates/perry-runtime/src/object/instanceof.rs',
     'crates/perry-runtime/src/object/instanceof/',
     'crates/perry-runtime/src/symbol/iterator.rs',
-    'crates/perry-runtime/src/thread/clone_write.rs',
+    'crates/perry-runtime/src/thread/',
 )
 
 RAW = re.compile(
@@ -65,14 +62,17 @@ def is_test_file(rel):
     return name.startswith('tests') or name.endswith('_tests.rs') or '/tests/' in rel
 
 
+def semantic_files(root, prefix):
+    base = root / prefix
+    if base.suffix == '.rs':
+        return [base] if base.is_file() else []
+    return sorted(base.rglob('*.rs'))
+
+
 def inventory(root):
     hits = []
     for prefix in SEMANTIC_PATHS:
-        base = root / prefix
-        paths = [base] if base.suffix == '.rs' else sorted(base.rglob('*.rs')) if base.is_dir() else []
-        for path in paths:
-            if not path.is_file():
-                continue
+        for path in semantic_files(root, prefix):
             rel = path.relative_to(root).as_posix()
             if is_test_file(rel):
                 continue
@@ -137,7 +137,9 @@ def load_allowlist(root):
 def check(root):
     entries = load_allowlist(root)
     counts = Counter()
-    failures = []
+    failures = [
+        f'{prefix}: SEMANTIC_PATHS entry matches no Rust file; follow the code to its new path'
+        for prefix in SEMANTIC_PATHS if not semantic_files(root, prefix)]
     for path, function, n in inventory(root):
         if (path, function) not in entries:
             failures.append(
@@ -162,7 +164,10 @@ def self_test():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         src = root / 'crates/perry-runtime/src/value'
-        src.mkdir(parents=True)
+        for prefix in SEMANTIC_PATHS:
+            stub = root / prefix if prefix.endswith('.rs') else root / prefix / 'mod.rs'
+            stub.parent.mkdir(parents=True, exist_ok=True)
+            stub.write_text('')
         (root / 'scripts').mkdir()
         (src / 'coerce.rs').write_text(
             'fn header_reader(v: JSValue) {\n    if v.is_pointer() { read_header(v) }\n}\n'
@@ -186,6 +191,20 @@ def self_test():
             'fn header_reader(v: JSValue) {\n    if v.is_pointer() {} // v.is_pointer()\n}\n'
             '#[cfg(test)]\nmod tests { fn t() { v.is_pointer(); } }\n')
         assert check(root) == [], check(root)
+        # A new file or subdirectory of a scanned directory is scanned.
+        for rel in ('builtins/deep_equal.rs', 'builtins/deep_equal/prototype.rs'):
+            moved = root / 'crates/perry-runtime/src' / rel
+            moved.parent.mkdir(exist_ok=True)
+            moved.write_text('fn walk(v: JSValue) {\n    if v.is_pointer() {}\n}\n')
+            failures = check(root)
+            assert len(failures) == 1 and f'{rel}:2' in failures[0], failures
+            moved.unlink()
+        # A scan path that matches nothing fails instead of scanning nothing.
+        listed = root / 'crates/perry-runtime/src/symbol/iterator.rs'
+        listed.unlink()
+        failures = check(root)
+        assert len(failures) == 1 and 'symbol/iterator.rs' in failures[0], failures
+        listed.write_text('')
         # Codegen: a one-sided number test against the tag band fails.
         cg = root / 'crates/perry-codegen/src'
         cg.mkdir(parents=True)

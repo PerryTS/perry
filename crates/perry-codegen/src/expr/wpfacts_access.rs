@@ -372,12 +372,47 @@ pub(crate) fn class_method_target<'a>(
     if ctx.wpfacts_off {
         return None;
     }
-    let targets = ctx
+    let targets = &ctx
+        .wpfacts
+        .class_method_calls
+        .get(&(*byte_offset, property.to_string()))?
+        .targets;
+    let at = targets.binary_search_by_key(&cid, |(c, ..)| *c).ok()?;
+    Some(targets[at].1.as_str())
+}
+
+/// R5: the whole receiver of the call of `member`, where the facts name a
+/// body for every value it may hold (`ElisionFacts::class_method_calls`),
+/// whatever expression it is and whether or not this module knows the
+/// classes. `None`: another value may reach it, or it is no object (a
+/// scalar-replaced binding, a static method's `this`).
+pub(crate) fn class_method_switch(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    member: &Expr,
+    property: &str,
+) -> Option<(bool, Vec<(u32, String, crate::DirectAbi)>)> {
+    let Expr::PropertyGet { byte_offset, .. } = member else {
+        return None;
+    };
+    if ctx.wpfacts_off
+        || !perry_hir::method_call::named_site(property, *byte_offset)
+        || ctx.is_static_class_this(object)
+        || scalar_receiver(ctx, object)
+    {
+        return None;
+    }
+    let call = ctx
         .wpfacts
         .class_method_calls
         .get(&(*byte_offset, property.to_string()))?;
-    let at = targets.binary_search_by_key(&cid, |(c, _)| *c).ok()?;
-    Some(targets[at].1.as_str())
+    let nullish = call.nullish?;
+    (!call.targets.is_empty()).then(|| {
+        (
+            nullish && !tested_in_block(ctx, object),
+            call.targets.clone(),
+        )
+    })
 }
 
 pub(crate) fn receiver_checked(ctx: &FnCtx<'_>, object: &Expr) {
