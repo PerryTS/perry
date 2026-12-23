@@ -957,12 +957,12 @@ pub extern "C" fn js_buffer_alloc_fill_value(
     encoding: f64,
 ) -> *mut BufferHeader {
     let size = validate_buffer_alloc_size(size);
-    // Rooted first: reading a short encoding name allocates.
+    // Rooted first: reading the encoding can run its `toString`.
     let scope = crate::gc::RuntimeHandleScope::new();
     let is_string = crate::JSValue::from_bits(fill_value.to_bits()).is_any_string();
     let fill_value = scope.root_nanbox_f64(fill_value);
     let encoding = if size > 0 && is_string {
-        crate::object::fill_encoding_tag(encoding)
+        crate::object::fill_encoding_tag(fill_value.get_nanbox_f64(), encoding)
     } else {
         0
     };
@@ -1078,8 +1078,7 @@ pub extern "C" fn js_buffer_fill_value_range(
     };
     if source.is_empty() {
         if start < end && unsafe { super::store::validated_length(buf as usize) } != 0 {
-            let received = crate::builtins::format_jsvalue(fill_value, 0);
-            crate::validators::throw_invalid_arg_value("value", "is invalid", &received);
+            crate::validators::throw_invalid_arg_value_inspected("value", "is invalid", fill_value);
         }
         return buf;
     }

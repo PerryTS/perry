@@ -39,3 +39,37 @@ console.log(read.join());
 const alloc: any = Buffer.alloc;
 attempt("alloc captured", () => alloc(4, "zz", 5));
 attempt("alloc captured", () => alloc(4, "7a", "hex").toString("hex"));
+for (const size of ["4", NaN, -1, 4.9, undefined] as any[]) {
+  attempt("alloc captured size " + size, () => alloc(size).length);
+  attempt("alloc captured size and fill " + size, () => alloc(size, "a").toString("hex"));
+}
+
+// An encoding that is not a string is known by its length and its text.
+const named = (length: any, text: string): any => ({
+  get length() { read.push("length"); return length; },
+  toString() { read.push("text"); return text; },
+});
+for (const [length, text] of [[3, "hex"], [3, "HeX"], [4, "hex"], ["3", "hex"], [6, "latin1"], [8, "UTF-16le"], [3, "abc"], [0, ""]] as [any, string][]) {
+  for (const value of ["7a", "é", "€", ""]) {
+    read.length = 0;
+    attempt(`named ${length} ${text} ${value}`, () => Buffer.alloc(4).fill(value, 0, 4, named(length, text)).toString("hex"));
+    attempt(`named alloc ${length} ${text} ${value}`, () => Buffer.alloc(4, value, named(length, text)).toString("hex"));
+    console.log(read.join());
+  }
+}
+
+// The range is checked after the encoding.
+const bounds: any[] = [undefined, null, -1, -0, 0, 1.5, 2, 4, 5, 2 ** 40, 2 ** 53, NaN, Infinity, "1", {}, true];
+for (const value of ["a", 1, Buffer.from("ab")]) {
+  for (const offset of bounds) {
+    for (const end of bounds) {
+      attempt(`range ${value} ${String(offset)} ${String(end)}`, () => (Buffer.alloc(4) as any).fill(value, offset, end).toString("hex"));
+    }
+  }
+}
+attempt("range and encoding", () => (Buffer.alloc(4) as any).fill("a", -1, 9, "nope"));
+
+for (const value of ["zz", "z'z", "z\nz", "z".repeat(130), Buffer.alloc(0), new Uint16Array(0)] as any[]) {
+  attempt("invalid value", () => Buffer.alloc(4).fill(value, "hex" as any));
+  attempt("invalid value", () => Buffer.alloc(4, value, "hex"));
+}

@@ -137,6 +137,41 @@ pub fn throw_invalid_arg_value(name: &str, reason: &str, received: &str) -> ! {
     throw_type_error_with_code(&message, "ERR_INVALID_ARG_VALUE")
 }
 
+/// [`throw_invalid_arg_value`] with `util.inspect(value)` as what was received.
+pub(crate) fn throw_invalid_arg_value_inspected(name: &str, reason: &str, value: f64) -> ! {
+    // ERR_INVALID_ARG_VALUE truncates inspect()'s output in UTF-16 code units.
+    // Keep the result as a JS string: the slice may end on an unpaired surrogate.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let inspected =
+        crate::builtins::js_util_inspect(value, f64::from_bits(crate::value::TAG_UNDEFINED));
+    let inspected = scope.root_nanbox_f64(inspected);
+    let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
+        inspected.get_nanbox_f64(),
+    ) as *const crate::StringHeader);
+    let text = if text.with_const_ptr(|s| crate::string::js_string_length(s)) > 128 {
+        let start = scope
+            .root_string_ptr(text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)));
+        let dots = scope.root_string_ptr(received::received_text("..."));
+        scope.root_string_ptr(
+            start
+                .with_const_ptr(|a| dots.with_const_ptr(|b| crate::string::js_string_concat(a, b))),
+        )
+    } else {
+        text
+    };
+    let prefix = format!("The {} '{name}' {reason}. Received ", name_kind(name));
+    let prefix = scope.root_string_ptr(received::received_text(&prefix));
+    let message =
+        scope
+            .root_string_ptr(prefix.with_const_ptr(|a| {
+                text.with_const_ptr(|b| crate::string::js_string_concat(a, b))
+            }));
+    message.with_mut_ptr(|s| {
+        crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_VALUE")
+    });
+    crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
+}
+
 /// Whether `value` is a string to a program. An asymmetric KeyObject is a marked
 /// string that holds its key, and is an object to one.
 fn is_string(value: f64) -> bool {
@@ -453,37 +488,7 @@ pub extern "C" fn js_http_check_validation_mode(value: f64, parser_was_set: bool
         }
         _ => "must be one of: 'strict', 'relaxed', 'insecure'",
     };
-    // ERR_INVALID_ARG_VALUE truncates inspect()'s output in UTF-16 code units.
-    // Keep the result as a JS string: the slice may end on an unpaired surrogate.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let inspected =
-        crate::builtins::js_util_inspect(value, f64::from_bits(crate::value::TAG_UNDEFINED));
-    let inspected = scope.root_nanbox_f64(inspected);
-    let text = scope.root_string_ptr(crate::value::js_get_string_pointer_unified(
-        inspected.get_nanbox_f64(),
-    ) as *const crate::StringHeader);
-    let text = if text.with_const_ptr(|s| crate::string::js_string_length(s)) > 128 {
-        let start = scope
-            .root_string_ptr(text.with_const_ptr(|s| crate::string::js_string_slice(s, 0, 128)));
-        let dots = scope.root_string_ptr(received::received_text("..."));
-        scope.root_string_ptr(
-            start
-                .with_const_ptr(|a| dots.with_const_ptr(|b| crate::string::js_string_concat(a, b))),
-        )
-    } else {
-        text
-    };
-    let prefix = format!("The property 'options.httpValidation' {reason}. Received ");
-    let prefix = scope.root_string_ptr(received::received_text(&prefix));
-    let message =
-        scope
-            .root_string_ptr(prefix.with_const_ptr(|a| {
-                text.with_const_ptr(|b| crate::string::js_string_concat(a, b))
-            }));
-    message.with_mut_ptr(|s| {
-        crate::node_submodules::register_error_code_pub(s, "ERR_INVALID_ARG_VALUE")
-    });
-    crate::exception::throw_core(message.with_mut_ptr(crate::error::CoreError::type_error))
+    throw_invalid_arg_value_inspected("options.httpValidation", reason, value)
 }
 
 /// Report headersTimeout exceeding a positive requestTimeout.
