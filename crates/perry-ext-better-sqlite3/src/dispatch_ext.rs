@@ -89,11 +89,7 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
             return Some(match name {
                 "prepare" => {
                     let stmt = crate::js_sqlite_prepare(handle, string_ptr(arg(args, 0)));
-                    if stmt < 0 {
-                        bits(undefined)
-                    } else {
-                        bits(JsValue::from_handle(stmt as u64))
-                    }
+                    bits(JsValue::from_handle(stmt as u64))
                 }
                 "exec" => {
                     crate::js_sqlite_exec(handle, string_ptr(arg(args, 0)));
@@ -143,14 +139,9 @@ unsafe fn call(handle: Handle, name: &str, args: &[f64]) -> Option<f64> {
                         .collect();
                     let params = rooted_params_array(&rooted);
                     match name {
-                        "run" => {
-                            let r = crate::js_sqlite_stmt_run(handle, params);
-                            bits(if r.is_null() {
-                                undefined
-                            } else {
-                                JsValue::from_object_ptr(r)
-                            })
-                        }
+                        "run" => bits(JsValue::from_object_ptr(crate::js_sqlite_stmt_run(
+                            handle, params,
+                        ))),
                         "get" => crate::js_sqlite_stmt_get(handle, params),
                         _ => bits(JsValue::from_object_ptr(crate::js_sqlite_stmt_all(
                             handle, params,

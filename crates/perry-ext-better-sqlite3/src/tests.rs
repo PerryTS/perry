@@ -234,6 +234,13 @@ unsafe fn params(value: i32) -> *mut ArrayHeader {
     unsafe { js_array_push(js_array_alloc(1), JsValue::from_int32(value)) }
 }
 
+fn sqlite_failure(message: &str, code: i32) -> Failure {
+    Failure::Sqlite {
+        message: message.into(),
+        code,
+    }
+}
+
 unsafe fn get(stmt: Handle, params: *const ArrayHeader) -> JsValue {
     unsafe { JsValue::from_bits(js_sqlite_stmt_get(stmt, params).to_bits()) }
 }
@@ -250,7 +257,12 @@ fn sqlite_preparation_run_dml_reuses_validation_and_preserves_results() {
     let counter = PrepareCounter::install_action(db, rusqlite::ffi::SQLITE_INSERT);
     let insert = prepare(db, "INSERT INTO t(value) VALUES (?1)");
     unsafe {
-        assert!(js_sqlite_stmt_run(insert, std::ptr::null()).is_null());
+        assert_eq!(
+            run_statement(insert, &[]),
+            Err(Failure::Range(
+                "Too few parameter values were provided".into()
+            ))
+        );
         for n in 1..=3 {
             let result = js_sqlite_stmt_run(insert, params(n * 10));
             assert!(!result.is_null());
@@ -292,12 +304,8 @@ fn sqlite_preparation_all_aborts_instead_of_returning_rows_read_before_an_error(
         db,
         "SELECT 1 AS a UNION ALL SELECT abs(-9223372036854775808) AS a",
     );
-    unsafe {
-        assert_eq!(
-            js_array_length(js_sqlite_stmt_all(stmt, std::ptr::null())),
-            0
-        );
-    }
+    let failure = query_owned_rows(stmt, &[], false).unwrap_err();
+    assert_eq!(failure, sqlite_failure("integer overflow", 1));
     assert_eq!(js_sqlite_close(db), 1);
     drop_handle(stmt);
 }
@@ -313,7 +321,8 @@ fn sqlite_preparation_run_reports_step_errors_of_row_returning_statements() {
     unsafe {
         // The drain must surface the failed step instead of reporting a
         // completed run, and the rejected row must not be stored.
-        assert!(js_sqlite_stmt_run(duplicate, std::ptr::null()).is_null());
+        let unique = sqlite_failure("UNIQUE constraint failed: u.id", 1555);
+        assert_eq!(run_statement(duplicate, &[]), Err(unique));
         let row = JsValue::from_bits(js_sqlite_stmt_get(count, std::ptr::null()).to_bits())
             .as_pointer::<ObjectHeader>();
         assert_eq!(js_object_get_field(row, 0).to_number(), 1.0);
@@ -465,9 +474,7 @@ fn sqlite_preparation_b1_rejects_unicode_boundaries_cold_and_warm() {
                     }
                     drop_handle(stmt);
                 }
-                let text = alloc_string(&sql);
-                let stmt = unsafe { js_sqlite_prepare(db, text.as_raw()) };
-                if stmt != -1 {
+                if let Ok(stmt) = prepare_handle(db, Some(sql.clone())) {
                     accepted.push((sql.clone(), warm));
                     drop_handle(stmt);
                 }
@@ -600,6 +607,26 @@ fn a_value_without_a_sqlite_type_is_an_error() {
     let array = JsValue::from_object_ptr(unsafe { js_array_alloc(0) });
     let buffer = perry_ffi::bytes::from_slice(perry_ffi::bytes::Brand::ArrayBuffer, b"ab");
     for value in [array, perry_ffi::alloc_object(), buffer] {
-        assert_eq!(parameter_value(value), Err(Unbindable::NoSqliteType));
+        assert_eq!(parameter_value(value), Err(Failure::Type(NO_SQLITE_TYPE)));
     }
+}
+
+#[test]
+fn a_failed_call_names_its_error() {
+    let db = make_in_memory_db();
+    let syntax = sqlite_failure("near \"selec\": syntax error", 1);
+    assert_eq!(prepare_handle(db, Some("selec".into())), Err(syntax));
+    let two = prepare(db, "SELECT ?, ?");
+    let one = [SqliteValue::Integer(1)];
+    let few = Failure::Range("Too few parameter values were provided".into());
+    assert_eq!(query_owned_rows(two, &one, true), Err(few));
+    let many = Failure::Range("Too many parameter values were provided".into());
+    assert_eq!(
+        query_owned_rows(two, &[one.clone(), one.clone(), one].concat(), true),
+        Err(many)
+    );
+    assert_eq!(js_sqlite_close(db), 1);
+    let closed = Failure::Type(DATABASE_NOT_OPEN);
+    assert_eq!(query_owned_rows(two, &[], true), Err(closed));
+    drop_handle(two);
 }
