@@ -35,6 +35,27 @@ pub(crate) fn mark_server_sessions_closed(server_handle: i64) {
     }
 }
 
+/// `session.destroy([error])` destroys the streams of a server session, with
+/// the error, before the call returns.
+pub(super) fn destroy_streams(session: i64, error: Option<f64>) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let error = scope.root_nanbox(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
+    let mut streams = Vec::new();
+    iter_handle_ids_of::<Http2StreamHandle, _>(|id| {
+        if get_handle::<Http2StreamHandle>(id)
+            .is_some_and(|stream| stream.session_handle == session && stream.exchange.is_some())
+        {
+            streams.push(id);
+        }
+    });
+    for stream in streams {
+        // `destroy(code)` has no error of its own.
+        let code = numeric_value(error.get()).map(|code| code as u32);
+        let error = Some(error.get()).filter(|_| code.is_none());
+        super::server_stream::destroy(stream, error, code);
+    }
+}
+
 pub(crate) fn h2_listening_server_for_authority(authority: &str) -> Option<i64> {
     let (_, port, _) = parse_authority(authority);
     let mut matched = None;

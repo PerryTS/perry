@@ -444,10 +444,11 @@ pub(crate) fn on_goaway(conn: &mut H2Conn, last_stream: u32, code: u32, opaque: 
         crate::server::http2_server::queue_turnloop_goaway(session, code, last_stream, opaque);
     }
     // Node lets streams at or below `lastStreamID` finish and fails the rest.
+    // The id is of a stream this side opened, which a server does not do.
     let doomed: Vec<u32> = conn
         .streams
         .iter()
-        .filter(|s| s.h2_id > last_stream)
+        .filter(|s| conn.role == Role::Client && s.h2_id > last_stream)
         .map(|s| s.h2_id)
         .collect();
     for h2_id in doomed {

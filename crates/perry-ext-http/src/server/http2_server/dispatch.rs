@@ -131,6 +131,9 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_method(
                     session.mark_destroyed();
                     live
                 });
+                if live {
+                    super::session::destroy_streams(handle, args.first().copied());
+                }
                 // `destroy()` is the abrupt one: no GOAWAY, no drain.
                 match turnloop {
                     Some(conn) => crate::server::turnloop_h2::control::session_destroy(conn),

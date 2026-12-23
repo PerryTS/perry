@@ -1988,7 +1988,7 @@ pub(crate) fn close_abandoned_response(handle: i64) {
     if std::mem::replace(&mut state.destroyed, true) {
         return;
     }
-    crate::server::request::emit_no_arg_to_listeners(&response_event_listeners(handle, "close"));
+    crate::server::response_end::close_pair(handle);
 }
 
 /// Whether the response's `'close'` has fired. A numeric response has no

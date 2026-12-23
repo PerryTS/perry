@@ -73,12 +73,11 @@ pub unsafe extern "C" fn js_node_http_res_end_full(handle: i64, chunk: f64, arg2
         // node's `onFinish`: queued write callbacks, the end callbacks
         // (`flushEndCallbacks`), then `'finish'`, then `'close'`.
         if finished {
-            tail.mark_finished();
+            tail.run();
+        } else {
+            tail.run_write_callbacks();
+            tail.run_end_callback();
         }
-        tail.run_write_callbacks();
-        tail.run_end_callback();
-        tail.emit_finish();
-        tail.emit_close();
     }
 }
 
@@ -110,9 +109,7 @@ pub extern "C" fn js_node_http_res_end(handle: i64, chunk: f64) {
             &finish_listeners,
             &close_listeners,
         );
-        tail.mark_finished();
-        tail.emit_finish();
-        tail.emit_close();
+        tail.run();
     }
 }
 
@@ -158,12 +155,11 @@ pub unsafe extern "C" fn js_node_http_res_end_with_cb(handle: i64, chunk: f64, c
             &close_listeners,
         );
         if finished {
-            tail.mark_finished();
+            tail.run();
+        } else {
+            tail.run_write_callbacks();
+            tail.run_end_callback();
         }
-        tail.run_write_callbacks();
-        tail.run_end_callback();
-        tail.emit_finish();
-        tail.emit_close();
     }
 }
 
@@ -335,11 +331,7 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
             socket_write_str(socket.get(), &String::from_utf8_lossy(&payload));
             socket_write_str(socket.get(), "");
         }
-        tail.mark_finished();
-        tail.run_write_callbacks();
-        tail.run_end_callback();
-        tail.emit_finish();
-        tail.emit_close();
+        tail.run();
     }
 }
 
@@ -411,13 +403,28 @@ impl<'a> EndTail<'a> {
         }
     }
 
+    /// node's `onFinish` and what follows it, for every response: the queued
+    /// write callbacks, the end callbacks (`flushEndCallbacks`), `'finish'`
+    /// and `'close'`.
+    fn run(&self) {
+        self.run_callbacks();
+        self.run_close();
+    }
+
     fn run_callbacks(&self) {
         self.mark_finished();
         self.run_write_callbacks();
         self.run_end_callback();
     }
 
+    /// The compat layer of HTTP/2 closes the request first, from the stream's
+    /// `'close'`.
     fn run_close(&self) {
+        let owner = self.owner.get();
+        if owner != 0 && !super::response_payload::is_response(owner) {
+            let request = super::response::req_handle_of(owner);
+            crate::server::request::close_incoming_message(request);
+        }
         self.emit_finish();
         self.emit_close();
     }

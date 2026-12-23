@@ -318,6 +318,10 @@ pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32) {
         return;
     }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
+        if let Some(state) = &mut stream.state {
+            state.report(Transport::Reset(code));
+            return;
+        }
         stream.rst_code = code as i32;
         stream.aborted = code != 0;
         stream.closed = true;
@@ -327,6 +331,12 @@ pub(crate) fn queue_turnloop_stream_reset(stream_handle: i64, code: u32) {
 
 pub(crate) fn queue_turnloop_stream_error(stream_handle: i64, message: &str) {
     if stream_handle == 0 {
+        return;
+    }
+    let stream = get_handle_mut::<Http2StreamHandle>(stream_handle);
+    if let Some(state) = stream.and_then(|stream| stream.state.as_mut()) {
+        // In Node a server stream dies with its session without an error.
+        state.report(Transport::Lost);
         return;
     }
     push_h2_event(Http2PendingEvent::ClientError {
