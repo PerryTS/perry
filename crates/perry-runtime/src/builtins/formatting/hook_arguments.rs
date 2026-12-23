@@ -214,11 +214,17 @@ extern "C" fn stylize(
     }
     let color = entry(crate::object::util_inspect_colors(), style.get_nanbox_f64());
     let color = scope.root_nanbox_f64(color);
-    if !JSValue::from_bits(color.get_nanbox_u64()).is_reference() {
-        return text.get_nanbox_f64();
-    }
-    let code = |index: &str| super::format_jsvalue(get(color.get_nanbox_f64(), index), 0);
-    let (open, close) = (code("0"), code("1"));
+    let (open, close) = if JSValue::from_bits(color.get_nanbox_u64()).is_reference() {
+        let code = |index: &str| super::format_jsvalue(get(color.get_nanbox_f64(), index), 0);
+        (code("0"), code("1"))
+    } else {
+        // `undefined` is styled `grey`, an alias `inspect.colors` does not hold.
+        let name = crate::value::boxed_text::get_string_content(style.get_nanbox_f64());
+        let Some(alias) = crate::util_style_text::style_for(&name) else {
+            return text.get_nanbox_f64();
+        };
+        (alias.open.to_string(), alias.close.to_string())
+    };
     let shown = crate::value::js_jsvalue_to_string(text.get_nanbox_f64());
     let shown =
         crate::value::boxed_text::get_string_content(crate::value::js_nanbox_string(shown as i64));
