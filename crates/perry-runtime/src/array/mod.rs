@@ -47,6 +47,8 @@ mod indexing;
 /// 2000-line cap.
 #[cfg(test)]
 mod keys_len_cap_tests;
+#[cfg(test)]
+mod large_dense_tests;
 /// #9371: lazy dense growth for large pre-sized holey arrays.
 #[cfg(test)]
 mod large_presized_tests;
