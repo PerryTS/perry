@@ -77,6 +77,12 @@ pub(crate) fn set_verify() {
     VERIFY.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Is check mode on ([`set_verify`])?
+#[inline]
+pub(crate) fn verifying() -> bool {
+    VERIFY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn handle(v: f64) -> *mut ArrayHeader {
     crate::array::clean_arr_ptr_mut((v.to_bits() & crate::value::POINTER_MASK) as *mut ArrayHeader)
 }
