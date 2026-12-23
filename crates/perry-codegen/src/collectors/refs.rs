@@ -237,7 +237,10 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
         } => {
             walk(object, out);
             walk(value, out);
-            if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+            if let WithSetFallback::Local(id)
+            | WithSetFallback::SloppyImplicit(id)
+            | WithSetFallback::ThrowConstAssignment(id) = fallback
+            {
                 out.insert(*id);
             }
         }

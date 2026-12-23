@@ -294,7 +294,7 @@ pub(crate) fn with_set_fallback_for_ident(
         WithSetFallback::ThrowReferenceError
     } else if let Some(id) = ctx.lookup_local(name) {
         if ctx.is_local_immutable(id) {
-            WithSetFallback::ThrowConstAssignment
+            WithSetFallback::ThrowConstAssignment(id)
         } else {
             WithSetFallback::Local(id)
         }

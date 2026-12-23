@@ -1020,7 +1020,10 @@ fn collect_cell_unsafe_ids_expr(e: &Expr, out: &mut HashSet<LocalId>) {
             out.insert(*set_id);
         }
         Expr::WithSet { fallback, .. } => {
-            if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+            if let WithSetFallback::Local(id)
+            | WithSetFallback::SloppyImplicit(id)
+            | WithSetFallback::ThrowConstAssignment(id) = fallback
+            {
                 out.insert(*id);
             }
         }

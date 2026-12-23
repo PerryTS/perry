@@ -17,7 +17,10 @@ fn hash_with_set_fallback<H: StableHasher>(h: &mut H, fallback: &WithSetFallback
             id.hash(h);
         }
         WithSetFallback::ThrowReferenceError => tag(h, 1),
-        WithSetFallback::ThrowConstAssignment => tag(h, 2),
+        WithSetFallback::ThrowConstAssignment(id) => {
+            tag(h, 2);
+            id.hash(h);
+        }
         WithSetFallback::Ignore => tag(h, 3),
         WithSetFallback::SloppyImplicit(id) => {
             tag(h, 4);

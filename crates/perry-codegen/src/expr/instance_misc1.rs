@@ -231,6 +231,23 @@ fn emit_with_key(ctx: &mut FnCtx<'_>, property: &str) -> (String, String) {
     (key_box, key_raw)
 }
 
+/// `value`, re-read after a dead-zone check of `id` when `id` is the seeded
+/// cell of a `let` or `const` that code before its declaration can reach: a
+/// read of such a cell throws while the declaration has not run.
+fn after_dead_zone_check(ctx: &mut FnCtx<'_>, id: u32, value: &str) -> Result<String> {
+    if !ctx.strings.tdz_seeded.contains(&id)
+        || !(ctx.closure_captures.contains_key(&id) || ctx.boxed_vars.contains(&id))
+    {
+        return Ok(value.to_string());
+    }
+    rooting::with_rooted_group(ctx, 1, |ctx, group| {
+        // The read can collect, on its throwing path.
+        let value = group.adopt_emitted(ctx, rooting::Repr::Boxed, value, true);
+        lower_expr(ctx, &Expr::LocalGet(id))?;
+        Ok(group.reread_emitted(ctx, value))
+    })
+}
+
 fn store_prelowered_local(ctx: &mut FnCtx<'_>, id: u32, value: &str) -> Result<String> {
     super::invalidate_local_write_facts(ctx, id);
     if crate::scope_env::access::write_back_boxed_local(ctx, id, value)? {
@@ -428,18 +445,23 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ctx.current_block = miss_idx;
                 let miss = match fallback {
                     WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) => {
-                        store_prelowered_local(ctx, *id, &value_reg)?
+                        let value = after_dead_zone_check(ctx, *id, &value_reg)?;
+                        store_prelowered_local(ctx, *id, &value)?
                     }
                     WithSetFallback::ThrowReferenceError => ctx.block().call(
                         DOUBLE,
                         "js_throw_reference_error_unresolvable_assignment",
                         &[(DOUBLE, &key_box)],
                     ),
-                    WithSetFallback::ThrowConstAssignment => ctx.block().call(
-                        DOUBLE,
-                        "js_throw_type_error_const_assignment",
-                        &[(DOUBLE, &key_box)],
-                    ),
+                    WithSetFallback::ThrowConstAssignment(id) => {
+                        after_dead_zone_check(ctx, *id, &value_reg)?;
+                        let (key_box, _) = emit_with_key(ctx, property);
+                        ctx.block().call(
+                            DOUBLE,
+                            "js_throw_type_error_const_assignment",
+                            &[(DOUBLE, &key_box)],
+                        )
+                    }
                     WithSetFallback::Ignore => value_reg.clone(),
                 };
                 let miss_after = ctx.block().label.clone();
