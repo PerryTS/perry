@@ -128,10 +128,6 @@ pub extern "C" fn js_put_value_set(
         // The preceding arm's String key cannot hit this lane: named-field
         // misses continue straight to their key-add proof below.
         return stored;
-    } else if target_bits == receiver.to_bits() {
-        if let Some(value) = crate::array::try_append(target, key, value) {
-            return value;
-        }
     }
     let (target, key, value, receiver) = {
         let mut refreshed = None;
@@ -699,6 +695,11 @@ fn checked_atom_set(target: f64, atom: u64, hash: u64, value: f64) -> (f64, u64,
 /// the complete resolution, then the keyed store.
 #[inline(never)]
 fn set_dynamic_unresolved(target: f64, key: f64, value: f64, strict: i32) -> f64 {
+    // A Number key on an array or a typed array is an index, answered before
+    // the ordinary-object steps below read the receiver as an ObjectHeader.
+    if let Some(stored) = dense_array::try_set(target, key, value, target) {
+        return stored;
+    }
     let dir = crate::object::shapes::ordinary_dir_addr();
     let Some((atom, hash)) =
         (unsafe { crate::object::layout_probe::keyed_complete(dir, key.to_bits()) })
@@ -744,24 +745,10 @@ fn set_dynamic_after(
             None => (target, f64::from_bits(atom), value),
         },
         KeyedStore::Complete(key) => (target, f64::from_bits(key), value),
-        KeyedStore::Unresolved => {
-            // A Number key on a typed array is its numeric index, answered
-            // before the ordinary-object steps below read the receiver as an
-            // ObjectHeader. (A string or symbol key is never a Number key.)
-            if (target.to_bits() & !POINTER_MASK) == POINTER_TAG
-                && let Some(stored) = crate::typedarray_props::typed_array_store_number_key(
-                    (target.to_bits() & POINTER_MASK) as usize,
-                    key,
-                    value,
-                )
-            {
-                return stored;
-            }
-            match unsafe { store_minting_key(target, key, value) } {
-                Ok(stored) => return stored,
-                Err(operands) => operands,
-            }
-        }
+        KeyedStore::Unresolved => match unsafe { store_minting_key(target, key, value) } {
+            Ok(stored) => return stored,
+            Err(operands) => operands,
+        },
     };
     set_dynamic_complete(target, key, value, strict)
 }
