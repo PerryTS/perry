@@ -4,7 +4,7 @@
 use super::signature_algorithms;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
+use rustls::{DigitallySignedStruct, SignatureAlgorithm, SignatureScheme};
 use x509_cert::der::{asn1::AnyRef, Decode, Encode};
 
 /// Accepts any chain and any name. The peer must still prove it holds the
@@ -34,6 +34,18 @@ fn checkable_key(leaf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         .iter()
         .any(|known| known.public_key_alg_id().as_ref() == algorithm)
         .then_some((algorithm, key))
+}
+
+/// The type of the leaf's key; `Unknown` for one that OpenSSL alone supports.
+pub(crate) fn key_algorithm(leaf: &[u8]) -> Option<SignatureAlgorithm> {
+    let certificate = super::openssl_chain::RawCertificate::from_der(leaf).ok()?;
+    let info = certificate.tbs_certificate().subject_public_key_info();
+    Some(match info.algorithm.oid.to_string().as_str() {
+        "1.2.840.113549.1.1.1" => SignatureAlgorithm::RSA,
+        "1.2.840.10045.2.1" => SignatureAlgorithm::ECDSA,
+        "1.3.101.112" => SignatureAlgorithm::ED25519,
+        _ => SignatureAlgorithm::Unknown(0),
+    })
 }
 
 /// Whether the peer signed the handshake with the leaf's key; `None` when this

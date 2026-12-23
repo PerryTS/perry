@@ -13,7 +13,9 @@ use rustls::pki_types::{CertificateDer, UnixTime};
 use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::server::{ClientHello, ProducesTickets, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::{DigitallySignedStruct, ServerConfig, SignatureScheme};
+use rustls::{
+    CipherSuite, DigitallySignedStruct, ServerConfig, SignatureAlgorithm, SignatureScheme,
+};
 
 use crate::tls::{self, permissive, NodeVerifier};
 
@@ -23,8 +25,10 @@ pub type OptionError = (&'static str, String);
 /// The options that decide a handshake.
 #[derive(Clone, Default)]
 pub struct ServerOptions {
-    pub key: Vec<u8>,
-    pub cert: Vec<u8>,
+    /// PEM texts, a key for each type of `cert`.
+    pub key: Vec<Vec<u8>>,
+    /// PEM chains, of which the last of each type counts.
+    pub cert: Vec<Vec<u8>>,
     /// PEM texts; `None` trusts the default roots.
     pub ca: Option<Vec<Vec<u8>>>,
     /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; none set allows both.
@@ -60,11 +64,14 @@ impl ServerOptions {
         // SAFETY: every value read is used before the next allocation.
         unsafe {
             js_tls_create_secure_context(options.get());
-            let first = |name| tls::material_list(field(name)).and_then(|it| it.into_iter().next());
             let given = |name| !tls::is_empty_material(field(name));
+            let list = |name| {
+                let value = Some(field(name)).filter(|it| !tls::is_empty_material(*it));
+                value.and_then(|it| tls::material_list(it))
+            };
             Self {
-                key: first(b"key").unwrap_or_default(),
-                cert: first(b"cert").unwrap_or_default(),
+                key: list(b"key").unwrap_or_default(),
+                cert: list(b"cert").unwrap_or_default(),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
                 version_mask: js_tls_effective_version_mask(options.get()),
                 request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
@@ -98,9 +105,11 @@ fn require_object(value: f64, name: &str) {
 /// What `createSecureContext` makes: a certificate to serve and whom to trust.
 #[derive(Debug)]
 struct Context {
-    key: Option<Arc<CertifiedKey>>,
+    /// One of each type, the one that TLS 1.3 prefers first.
+    keys: Vec<Arc<CertifiedKey>>,
     /// Set when the server asks clients for a certificate.
     clients: Option<Arc<NodeVerifier>>,
+    tls13: bool,
     config: Arc<ServerConfig>,
 }
 
@@ -139,6 +148,13 @@ impl ServerTls {
 
     /// `server.addContext(name, options)`; the last one that matches wins.
     pub fn add_context(&self, name: String, options: ServerOptions) -> Result<(), OptionError> {
+        // Node makes a regular expression of the name and escapes all but these.
+        if name.contains(['(', ')', '|']) {
+            return Err((
+                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+                format!("Perry does not support \"(\", \")\" and \"|\" in a server name: {name}"),
+            ));
+        }
         let context = Arc::new(self.context(options)?);
         self.named.write().unwrap().push((name, context));
         Ok(())
@@ -197,6 +213,7 @@ impl ServerTls {
             server: self.clone(),
             default,
             selected: OnceLock::new(),
+            served: OnceLock::new(),
             requested_name: OnceLock::new(),
         });
         config.cert_resolver = accepted.clone();
@@ -205,36 +222,56 @@ impl ServerTls {
 }
 
 impl ServerOptions {
-    fn certified_key(&self) -> Result<Option<Arc<CertifiedKey>>, OptionError> {
+    /// As OpenSSL keeps them: a certificate of each type, and the keys that fit.
+    /// A key without a certificate of its type is ignored.
+    fn certified_keys(&self) -> Result<Vec<Arc<CertifiedKey>>, OptionError> {
         if self.key.is_empty() || self.cert.is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let key = rustls_pemfile::private_key(&mut self.key.as_slice());
-        let Some(key) = key.ok().flatten() else {
-            return Err(("ERR_OSSL_UNSUPPORTED", "Invalid private key".into()));
-        };
-        let invalid = |text: String| ("ERR_SSL_CTX_USE_CERTIFICATE_CHAIN", text);
-        let chain: Vec<_> = rustls_pemfile::certs(&mut self.cert.as_slice())
-            .flatten()
-            .collect();
-        if chain.is_empty() {
-            return Err(invalid("empty certificate chain".into()));
+        let invalid = |text: &str| ("ERR_SSL_CTX_USE_CERTIFICATE_CHAIN", text.to_owned());
+        let mut chains = Vec::new();
+        for pem in &self.cert {
+            let chain: Vec<_> = rustls_pemfile::certs(&mut pem.as_slice())
+                .flatten()
+                .collect();
+            let Some(leaf) = chain.first() else {
+                return Err(invalid("empty certificate chain"));
+            };
+            let algorithm = permissive::key_algorithm(leaf);
+            chains.push((algorithm.ok_or_else(|| invalid("bad certificate"))?, chain));
         }
-        // `with_single_cert` would refuse the version 1 certificates that Node
-        // serves.
-        let key = rustls::crypto::ring::default_provider()
-            .key_provider
-            .load_private_key(key)
-            .map_err(|error| invalid(error.to_string()))?;
-        let certified = CertifiedKey::new(chain, key);
-        let mismatch = rustls::InconsistentKeys::KeyMismatch;
-        if certified.keys_match() == Err(rustls::Error::InconsistentKeys(mismatch)) {
-            return Err((
-                "ERR_OSSL_X509_KEY_VALUES_MISMATCH",
-                "error:05800074:x509 certificate routines::key values mismatch".into(),
-            ));
+        let mut keys = Vec::new();
+        for pem in &self.key {
+            let key = rustls_pemfile::private_key(&mut pem.as_slice());
+            let Some(key) = key.ok().flatten() else {
+                return Err(("ERR_OSSL_UNSUPPORTED", "Invalid private key".into()));
+            };
+            // `with_single_cert` would refuse the version 1 certificates that
+            // Node serves.
+            let key = rustls::crypto::ring::default_provider()
+                .key_provider
+                .load_private_key(key)
+                .map_err(|error| invalid(&error.to_string()))?;
+            let algorithm = key.algorithm();
+            let Some((_, chain)) = chains.iter().rev().find(|(it, _)| *it == algorithm) else {
+                continue;
+            };
+            let certified = CertifiedKey::new(chain.clone(), key);
+            let mismatch = rustls::InconsistentKeys::KeyMismatch;
+            if certified.keys_match() == Err(rustls::Error::InconsistentKeys(mismatch)) {
+                return Err((
+                    "ERR_OSSL_X509_KEY_VALUES_MISMATCH",
+                    "error:05800074:x509 certificate routines::key values mismatch".into(),
+                ));
+            }
+            keys.push(Arc::new(certified));
         }
-        Ok(Some(Arc::new(certified)))
+        keys.sort_by_key(|it| match it.key.algorithm() {
+            SignatureAlgorithm::ECDSA => 0,
+            SignatureAlgorithm::RSA => 2,
+            _ => 1,
+        });
+        Ok(keys)
     }
 }
 
@@ -264,7 +301,8 @@ impl Context {
             config.ticketer = ticketer.clone();
         }
         Ok(Self {
-            key: options.certified_key()?,
+            keys: options.certified_keys()?,
+            tls13: tls::protocol_versions(options.version_mask).contains(&&rustls::version::TLS13),
             clients: options
                 .request_cert
                 .then(|| Arc::new(NodeVerifier::of_clients(options.ca.as_deref()))),
@@ -273,8 +311,17 @@ impl Context {
     }
 
     fn certificate(&self) -> Vec<u8> {
-        let leaf = self.key.as_ref().and_then(|key| key.cert.first());
-        leaf.map(|der| der.to_vec()).unwrap_or_default()
+        self.keys.first().map(|key| leaf(key)).unwrap_or_default()
+    }
+
+    /// What Node serves: in TLS 1.2 its ciphers prefer RSA, and in TLS 1.3 its
+    /// signatures prefer it least.
+    fn key_for(&self, schemes: &[SignatureScheme], tls13: bool) -> Option<Arc<CertifiedKey>> {
+        let mut fitting: Vec<_> = self.keys.iter().collect();
+        fitting.retain(|it| it.key.choose_scheme(schemes).is_some());
+        let rsa = |it: &&&Arc<CertifiedKey>| it.key.algorithm() == SignatureAlgorithm::RSA;
+        let preferred = fitting.iter().find(rsa).filter(|_| !tls13);
+        preferred.or(fitting.first()).map(|it| (*it).clone())
     }
 }
 
@@ -284,6 +331,7 @@ pub struct Accepted {
     server: Arc<ServerTls>,
     default: Arc<Context>,
     selected: OnceLock<Arc<Context>>,
+    served: OnceLock<Arc<CertifiedKey>>,
     requested_name: OnceLock<String>,
 }
 
@@ -323,9 +371,7 @@ impl Accepted {
 
     /// The certificate this connection was served, as DER.
     pub fn certificate(&self) -> Vec<u8> {
-        self.selected
-            .get()
-            .map_or_else(Vec::new, |it| it.certificate())
+        self.served.get().map(|key| leaf(key)).unwrap_or_default()
     }
 
     /// The SNI host name the client asked for.
@@ -340,21 +386,41 @@ impl ResolvesServerCert for Accepted {
         let named = hello.server_name().and_then(|name| {
             let _ = self.requested_name.set(name.to_owned());
             let named = self.server.named.read().unwrap();
-            let found = named.iter().rev().find(|(it, _)| name_matches(it, name));
+            let found = named
+                .iter()
+                .rev()
+                .find(|(it, _)| name_matches(it.as_bytes(), name.as_bytes()));
             found.map(|(_, context)| context.clone())
         });
         let context = named.unwrap_or_else(|| self.default.clone());
-        self.selected.get_or_init(|| context).key.clone()
+        // The versions are those of the default context. rustls does not say
+        // which one it chose, but OpenSSL lists TLS 1.3 ciphers only with 1.3.
+        let offered = |it: &CipherSuite| u16::from(*it) >> 8 == 0x13;
+        let tls13 = self.default.tls13 && hello.cipher_suites().iter().any(offered);
+        let context = self.selected.get_or_init(|| context);
+        let key = context.key_for(hello.signature_schemes(), tls13)?;
+        Some(self.served.get_or_init(|| key).clone())
     }
 }
 
-fn name_matches(pattern: &str, name: &str) -> bool {
-    let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
-    let name = name.trim_end_matches('.').to_ascii_lowercase();
-    match pattern.strip_prefix("*.") {
-        Some(domain) => name.split_once('.').is_some_and(|(_, rest)| rest == domain),
-        None => pattern == name,
+/// Whether an `addContext` name covers `name`: a `*` anywhere stands for any
+/// characters but a dot, or for none.
+fn name_matches(pattern: &[u8], name: &[u8]) -> bool {
+    match (pattern, name) {
+        ([], _) => name.is_empty(),
+        ([b'*', rest @ ..], _) => {
+            name_matches(rest, name)
+                || matches!(name, [first, name @ ..] if *first != b'.' && name_matches(pattern, name))
+        }
+        ([expected, pattern @ ..], [first, name @ ..]) => {
+            expected.eq_ignore_ascii_case(first) && name_matches(pattern, name)
+        }
+        _ => false,
     }
+}
+
+fn leaf(key: &CertifiedKey) -> Vec<u8> {
+    key.cert.first().map(|der| der.to_vec()).unwrap_or_default()
 }
 
 #[derive(Debug)]

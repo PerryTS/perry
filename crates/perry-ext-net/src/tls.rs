@@ -82,6 +82,8 @@ unsafe fn value_bytes(value: f64) -> Option<Vec<u8>> {
     }
 }
 
+/// The texts of a `key`, `cert` or `ca` option: one, or an array of them, where
+/// a key may be `{ pem }`.
 pub(crate) unsafe fn material_list(value: f64) -> Option<Vec<Vec<u8>>> {
     unsafe {
         let js = JsValue::from_bits(value.to_bits());
@@ -89,12 +91,17 @@ pub(crate) unsafe fn material_list(value: f64) -> Option<Vec<Vec<u8>>> {
             return Some(Vec::new());
         }
         if is_array(value) {
-            let array = crate::unbox_pointer(value) as *const ArrayHeader;
+            // Reading `pem` runs the program.
+            let scope = perry_ffi::TransientRootScope::enter();
+            let array = scope.root_nanbox(value);
+            let array = || crate::unbox_pointer(array.get()) as *const ArrayHeader;
             let mut out = Vec::new();
-            for index in 0..js_array_length(array) {
-                out.extend(material_list(f64::from_bits(
-                    js_array_get(array, index).bits(),
-                ))?);
+            for index in 0..js_array_length(array()) {
+                let item = f64::from_bits(js_array_get(array(), index).bits());
+                out.extend(match material_list(item) {
+                    Some(texts) => texts,
+                    None => vec![value_bytes(perry_ffi::runtime_get(item, b"pem"))?],
+                });
             }
             return Some(out);
         }

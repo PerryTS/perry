@@ -639,8 +639,13 @@ pub fn node_failure(failure: &str) -> (&str, String) {
 
 /// Node's cause code alone, for `err.code`.
 pub fn node_code(error: &rustls::Error) -> &'static str {
-    if matches!(error, rustls::Error::NoCertificatesPresented) {
-        return "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE";
+    use rustls::{Error, PeerIncompatible::*};
+    match error {
+        Error::NoCertificatesPresented => return "ERR_SSL_PEER_DID_NOT_RETURN_A_CERTIFICATE",
+        Error::PeerIncompatible(
+            Tls12NotOffered | Tls12NotOfferedOrEnabled | SupportedVersionsExtensionRequired,
+        ) => return "ERR_SSL_UNSUPPORTED_PROTOCOL",
+        _ => {}
     }
     crate::tls::node_cause(error)
         .map(|(code, _)| code)

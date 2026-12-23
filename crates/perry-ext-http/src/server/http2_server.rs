@@ -488,7 +488,10 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         } else {
             first_arg
         };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let handler = scope.root_addr(handler);
         let (settings, allow_http1) = turnloop_listen::server_options(options);
+        let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
             tls_config: None,

@@ -154,6 +154,13 @@ certificate with `requestCert: true`, and judge it as Node does:
   the operating system's roots.
 - `server.setSecureContext()` and `server.addContext()` replace the certificate
   and the `ca` for the connections after them. A resumed session is judged again.
+- In a name given to `addContext`, `*` stands for any characters but a dot, and
+  the last name that matches wins. A name with `(`, `)` or `|` throws
+  `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`.
+
+`key` and `cert` may be arrays with a pair of each type (RSA, ECDSA, Ed25519):
+each client gets the certificate that it can check. A key in an array may be
+`{ pem }`.
 
 Not supported with `requestCert`: `crl` and `SNICallback` throw
 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients

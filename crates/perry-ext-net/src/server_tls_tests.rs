@@ -5,6 +5,8 @@ use rustls::{ClientConfig, ClientConnection, HandshakeKind, ServerConnection};
 
 use super::*;
 
+const ECDSA_PAIR: &[u8] =
+    include_bytes!("../../../tests/parity/node-suite/tls/fixtures/ecdsa-pair.js");
 const UNKNOWN: &str = "UNABLE_TO_VERIFY_LEAF_SIGNATURE";
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -26,8 +28,8 @@ fn chain(names: &[&str]) -> Vec<CertificateDer<'static>> {
 /// A server that asks for a certificate signed by one of `ca`.
 fn options(ca: &[&str]) -> ServerOptions {
     ServerOptions {
-        key: fixture("localhost-key"),
-        cert: fixture("localhost-cert"),
+        key: vec![fixture("localhost-key")],
+        cert: vec![fixture("localhost-cert")],
         ca: Some(ca.iter().map(|name| fixture(name)).collect()),
         request_cert: true,
         ..ServerOptions::default()
@@ -39,8 +41,12 @@ const VERSIONS: [&rustls::SupportedProtocolVersion; 2] =
 
 /// A client that sends `names` and keeps its sessions.
 fn client(names: &[&str], version: &'static rustls::SupportedProtocolVersion) -> Arc<ClientConfig> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = ClientConfig::builder_with_provider(provider)
+    let mut provider = rustls::crypto::ring::default_provider();
+    // As OpenSSL does; rustls alone lists the ciphers of both versions.
+    provider
+        .cipher_suites
+        .retain(|suite| suite.version() == version);
+    let builder = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[version])
         .unwrap()
         .dangerous()
@@ -277,7 +283,8 @@ fn a_key_of_another_certificate_replaces_nothing() {
     let _serial = crate::test_serial();
     let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
     let other = ServerOptions {
-        cert: fixture("cause-ca"),
+        key: vec![ECDSA_PAIR.to_vec()],
+        cert: vec![fixture("cause-ca")],
         ..options(&["cause-ca"])
     };
     let code = tls.set_context(other).unwrap_err().0;
@@ -294,5 +301,117 @@ fn a_key_of_another_certificate_replaces_nothing() {
         },
     ] {
         assert!(ServerTls::new(alone).is_ok());
+    }
+}
+
+#[test]
+fn a_star_stands_for_any_characters_but_a_dot() {
+    for (pattern, name, expected) in [
+        ("*", "localhost", true),
+        ("*", "a.test", false),
+        ("api*.test", "api.test", true),
+        ("api*.test", "api1.test", true),
+        ("api*.test", "api.x.test", false),
+        ("*.b.test", "a.b.test", true),
+        ("*.b.test", "a.a.b.test", false),
+        ("*.b.test", "b.test", false),
+        ("a**b*", "axxb", true),
+        ("A.Test", "a.test", true),
+        ("a.test.", "a.test", false),
+        ("a.test", "axtest", false),
+    ] {
+        let matches = name_matches(pattern.as_bytes(), name.as_bytes());
+        assert_eq!(matches, expected, "{pattern} {name}");
+    }
+}
+
+#[test]
+fn the_last_name_that_matches_selects() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(options(&["cause-ca"])).unwrap();
+    for (name, ca) in [
+        ("a.test", "cause-ca"),
+        ("a.test", "trust-ca"),
+        ("b.test", "cause-ca"),
+        ("*.test", "trust-ca"),
+        ("c.*", "cause-ca"),
+    ] {
+        tls.add_context(name.into(), options(&[ca])).unwrap();
+    }
+    let trust = client(&["trust-leaf-ca"], VERSIONS[1]);
+    for (name, trusted) in [("a.test", true), ("b.test", true), ("c.test", false)] {
+        let verdict = connect(&tls, &trust, name).unwrap().1;
+        assert_eq!(verdict.authorized, trusted, "{name}");
+    }
+    let code = tls.add_context("a|b".into(), options(&["trust-ca"]));
+    assert_eq!(code.unwrap_err().0, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
+}
+
+/// The common name of the certificate that `tls` serves to `version`.
+fn served(tls: &Arc<ServerTls>, version: &'static rustls::SupportedProtocolVersion) -> String {
+    let (config, accepted) = tls.accept();
+    let mut server = ServerConnection::new(config).unwrap();
+    let name = ServerName::try_from("localhost").unwrap();
+    let mut client = ClientConnection::new(client(&[], version), name).unwrap();
+    let mut wire = Vec::new();
+    client.write_tls(&mut wire).unwrap();
+    server.read_tls(&mut wire.as_slice()).unwrap();
+    server.process_new_packets().unwrap();
+    crate::certificate_common_name(&accepted.certificate()).unwrap()
+}
+
+#[test]
+fn a_server_keeps_a_certificate_of_each_type() {
+    let _serial = crate::test_serial();
+    let (ecdsa, rsa) = (ECDSA_PAIR.to_vec(), options(&[]));
+    let (rsa_key, rsa_cert) = (rsa.key[0].clone(), rsa.cert[0].clone());
+    let server = |key: &[&Vec<u8>], cert: &[&Vec<u8>]| {
+        ServerTls::new(ServerOptions {
+            key: key.iter().copied().cloned().collect(),
+            cert: cert.iter().copied().cloned().collect(),
+            request_cert: false,
+            ..options(&[])
+        })
+    };
+    for (key, cert, expected) in [
+        (
+            vec![&rsa_key, &ecdsa],
+            vec![&rsa_cert, &ecdsa],
+            ["localhost", "ecdsa"],
+        ),
+        (
+            vec![&ecdsa, &rsa_key],
+            vec![&rsa_cert, &ecdsa],
+            ["localhost", "ecdsa"],
+        ),
+        (
+            vec![&ecdsa, &rsa_key],
+            vec![&rsa_cert],
+            ["localhost", "localhost"],
+        ),
+        (vec![&ecdsa], vec![&ecdsa], ["ecdsa", "ecdsa"]),
+    ] {
+        let tls = server(&key, &cert).unwrap();
+        assert_eq!(VERSIONS.map(|version| served(&tls, version)), expected);
+    }
+    // The last certificate of a type counts, and a key must fit it.
+    let other = fixture("cause-ca");
+    let code = server(&[&ecdsa], &[&ecdsa, &other]).unwrap_err().0;
+    assert_eq!(code, "ERR_OSSL_X509_KEY_VALUES_MISMATCH");
+    assert!(server(&[&ecdsa], &[&other, &ecdsa]).is_ok());
+}
+
+#[test]
+fn a_client_of_another_version_gets_its_own_code() {
+    let _serial = crate::test_serial();
+    for (version_mask, version) in [(1, VERSIONS[1]), (2, VERSIONS[0])] {
+        let tls = ServerTls::new(ServerOptions {
+            version_mask,
+            ..options(&["cause-ca"])
+        })
+        .unwrap();
+        let error = connect(&tls, &client(&[], version), "localhost").unwrap_err();
+        let code = crate::turnloop_tls::node_code(&error);
+        assert_eq!(code, "ERR_SSL_UNSUPPORTED_PROTOCOL");
     }
 }
