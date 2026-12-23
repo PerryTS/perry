@@ -115,7 +115,8 @@ fn realmval_every_host_member_has_a_value() {
         })
         .collect();
     assert!(mods.len() > 20, "{mods:?}");
-    for (i, md) in mods.iter().enumerate() {
+    let mut skipped = Vec::new();
+    for (i, md) in mods.iter().copied().enumerate() {
         prelude += &format!("import * as M{i} from {md:?};\n");
         for (j, key) in own_keys(md).into_iter().enumerate() {
             // A member declared `any` (`process.permission`) is unknown by
@@ -135,7 +136,7 @@ fn realmval_every_host_member_has_a_value() {
                 let named = format!("import {{ {key} as m }} from {md:?};\nconsole.log(m);\n");
                 let module = perry_parser::parse_typescript(&named, "t.ts").expect("parses");
                 let lowers = perry_hir::lower_module(&module, "t", "t.ts").is_ok();
-                assert!(lowers || *md == "node:constants", "{md} exports no {key}");
+                assert!(lowers || md == "node:constants", "{md} exports no {key}");
                 if lowers {
                     prelude += &format!("import {{ {key} as m{i}_{j} }} from {md:?};\n");
                     reads.push(format!("(m{i}_{j} as any)"));
@@ -143,16 +144,53 @@ fn realmval_every_host_member_has_a_value() {
             }
         }
         // The union of the declared members is no answer where the declaration
-        // states none (`node:streams`): that read is unknown.
+        // states none: that read is unknown.
         let entry = crate::builtins::members::realm_entry(md).expect("declared");
-        if !crate::builtins::members::members_unstated(entry) {
+        if crate::builtins::members::members_unstated(entry) {
+            skipped.push(md);
+        } else {
             reads.push(format!("(M{i} as any)[k]"));
         }
     }
+    assert_eq!(
+        skipped,
+        ["node:streams"],
+        "a module declaration lost its members"
+    );
     assert!(crate::builtins::declared_any("process", "permission"));
     assert!(crate::builtins::declared_any("node:process", "permission"));
     let tops = top_reads(&prelude, reads);
     assert!(tops.is_empty(), "{} ⊤ reads: {tops:?}", tops.len());
+}
+
+/// The declarations that state only `__module__`, so that any other key of
+/// theirs is unknown (`members_unstated`). One more here is a declaration that
+/// lost its members, and with them what the analysis knows of them.
+#[test]
+fn the_declarations_without_members_are_the_known_ones() {
+    let mut unstated: Vec<&str> = crate::native_effects::realm()
+        .iter()
+        .filter(|e| crate::builtins::members::members_unstated(e))
+        .map(|e| e.name)
+        .collect();
+    unstated.sort_unstable();
+    assert_eq!(
+        unstated,
+        [
+            "node:crypto.constants",
+            "node:crypto.default.constants",
+            "node:crypto.subtle",
+            "node:crypto.webcrypto",
+            "node:fs.constants",
+            "node:os.constants",
+            "node:readline.default",
+            "node:streams",
+            "node:string_decoder.default",
+            "node:v8.default.startupSnapshot",
+            "node:v8.startupSnapshot",
+        ],
+        "a declaration lost its members"
+    );
 }
 
 /// `Blob.prototype.type` is a getter whose declaration returns a string
