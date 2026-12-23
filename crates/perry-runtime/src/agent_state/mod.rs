@@ -44,6 +44,7 @@ pub mod stdio;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use cwd::{current_cwd_string, process_dir_changed};
 pub use cwd::{cwd, cwd_string, os_path, os_path_str, set_cwd};
 
 use std::ffi::{c_char, c_void, CStr};

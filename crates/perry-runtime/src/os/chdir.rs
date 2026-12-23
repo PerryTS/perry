@@ -68,7 +68,7 @@ fn chdir_error_errno(code: &str) -> i32 {
 unsafe fn throw_chdir_error(err: &std::io::Error, target: &str) -> ! {
     let code = chdir_error_code(err);
     let desc = chdir_error_description(code);
-    let cwd = crate::agent_state::cwd_string();
+    let cwd = crate::agent_state::current_cwd_string();
     let message = format!("{code}: {desc}, chdir '{cwd}' -> '{target}'");
     let msg_ptr = js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg_ptr, code);
