@@ -1,0 +1,1 @@
+- `err.stack` on Linux x86-64 again lists a function that was inlined into an anonymous callback. The capture dropped the callback's frame because it has no name to print, and with it the functions inlined at that call.
