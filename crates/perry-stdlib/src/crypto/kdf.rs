@@ -350,8 +350,8 @@ pub unsafe extern "C" fn js_crypto_hkdf_async_alg(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_scrypt_async(
-    password_ptr: i64,
-    salt_ptr: i64,
+    password: f64,
+    salt: f64,
     keylen: f64,
     options_bits: f64,
     callback_bits: f64,
@@ -359,15 +359,9 @@ pub unsafe extern "C" fn js_crypto_scrypt_async(
     // turnloop P4: same move as `pbkdf2` above, and scrypt is the more
     // expensive of the two — it is memory-hard by construction. Argument
     // validation (which throws) and the result Buffer stay on this thread.
-    let password = secret_bytes_from_ptr(password_ptr);
-    let salt = utf8_bytes_from_ptr(salt_ptr);
-    let keylen_value = JSValue::from_bits(keylen.to_bits());
-    let klen = scrypt_numeric_value(keylen_value, "keylen", i32::MAX as u64) as usize;
-    let (n, r, p, maxmem) = read_scrypt_options(options_bits);
-    let params = checked_scrypt_params(n, r, p, maxmem)
-        .unwrap_or_else(|error| throw_scrypt_param_error(error));
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(callback_bits);
+    let (password, salt, klen, params) = scrypt_arguments(password, salt, keylen, options_bits);
     let snapshot = perry_runtime::async_hook_slots::async_local_storage_static_snapshot_value();
     perry_runtime::turnloop_pool::submit_or_run_inline_rooted(
         vec![callback.get_nanbox_f64().to_bits(), snapshot.to_bits()],
@@ -1246,10 +1240,28 @@ unsafe fn scrypt_options_object(options_bits: f64) -> Option<*const ObjectHeader
     Some(ptr as *const ObjectHeader)
 }
 
-unsafe fn read_scrypt_option(obj: *const ObjectHeader, name: &str) -> Option<JSValue> {
-    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let value = js_object_get_field_by_name(obj, key);
-    (!value.is_undefined()).then_some(value)
+/// An option under its `name` or its `alias`, checked as soon as it is read. As
+/// in Node a getter runs once to see whether the option is there and once for
+/// its value. It may collect, so the object is read from its handle each time.
+unsafe fn read_scrypt_option(
+    options: &perry_runtime::gc::RuntimeHandle<'_>,
+    name: &str,
+    alias: Option<&str>,
+    max: u64,
+) -> Option<u64> {
+    let read = |name: &str| {
+        let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        js_object_get_field_by_name(options.get_raw_const_ptr::<ObjectHeader>(), key)
+    };
+    let number = |name: &str| {
+        (!read(name).is_undefined()).then(|| scrypt_numeric_value(read(name), name, max))
+    };
+    let named = number(name);
+    let Some(alias) = alias else { return named };
+    if named.is_some() && !read(alias).is_undefined() {
+        throw_incompatible_scrypt_options(name, alias);
+    }
+    named.or_else(|| number(alias))
 }
 
 fn throw_incompatible_scrypt_options(primary: &str, alias: &str) -> ! {
@@ -1271,55 +1283,18 @@ unsafe fn read_scrypt_options(options_bits: f64) -> (u64, u32, u32, u64) {
         );
     };
 
-    let n = read_scrypt_option(obj, "N");
-    let cost = read_scrypt_option(obj, "cost");
-    if n.is_some() && cost.is_some() {
-        throw_incompatible_scrypt_options("N", "cost");
-    }
-    let r = read_scrypt_option(obj, "r");
-    let block_size = read_scrypt_option(obj, "blockSize");
-    if r.is_some() && block_size.is_some() {
-        throw_incompatible_scrypt_options("r", "blockSize");
-    }
-    let p = read_scrypt_option(obj, "p");
-    let parallelization = read_scrypt_option(obj, "parallelization");
-    if p.is_some() && parallelization.is_some() {
-        throw_incompatible_scrypt_options("p", "parallelization");
-    }
-    let maxmem = read_scrypt_option(obj, "maxmem");
-
-    let n_name = if n.is_some() { "N" } else { "cost" };
-    let r_name = if r.is_some() { "r" } else { "blockSize" };
-    let p_name = if p.is_some() { "p" } else { "parallelization" };
-    let mut n = n
-        .or(cost)
-        .map(|value| scrypt_numeric_value(value, n_name, u32::MAX as u64))
-        .unwrap_or(SCRYPT_DEFAULT_N);
-    let mut r = r
-        .or(block_size)
-        .map(|value| scrypt_numeric_value(value, r_name, u32::MAX as u64) as u32)
-        .unwrap_or(SCRYPT_DEFAULT_R);
-    let mut p = p
-        .or(parallelization)
-        .map(|value| scrypt_numeric_value(value, p_name, u32::MAX as u64) as u32)
-        .unwrap_or(SCRYPT_DEFAULT_P);
-    let mut maxmem = maxmem
-        .map(|value| scrypt_numeric_value(value, "maxmem", MAX_SAFE_INTEGER))
-        .unwrap_or(SCRYPT_DEFAULT_MAXMEM);
-
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let options = scope.root_raw_const_ptr(obj);
     // Node treats explicit zeroes as requests for the corresponding default.
-    if n == 0 {
-        n = SCRYPT_DEFAULT_N;
-    }
-    if r == 0 {
-        r = SCRYPT_DEFAULT_R;
-    }
-    if p == 0 {
-        p = SCRYPT_DEFAULT_P;
-    }
-    if maxmem == 0 {
-        maxmem = SCRYPT_DEFAULT_MAXMEM;
-    }
+    let read = |name, alias, max, default| match read_scrypt_option(&options, name, alias, max) {
+        None | Some(0) => default,
+        Some(value) => value,
+    };
+    let max = u32::MAX as u64;
+    let n = read("N", Some("cost"), max, SCRYPT_DEFAULT_N);
+    let r = read("r", Some("blockSize"), max, SCRYPT_DEFAULT_R as u64) as u32;
+    let p = read("p", Some("parallelization"), max, SCRYPT_DEFAULT_P as u64) as u32;
+    let maxmem = read("maxmem", None, MAX_SAFE_INTEGER, SCRYPT_DEFAULT_MAXMEM);
     (n, r, p, maxmem)
 }
 
@@ -1366,6 +1341,33 @@ fn throw_scrypt_param_error(error: ScryptParamError) -> ! {
     )
 }
 
+/// Node's `check(password, salt, keylen, options)`, then the bytes: a throw
+/// skips destructors, so nothing is copied before every argument is valid.
+unsafe fn scrypt_arguments(
+    password: f64,
+    salt: f64,
+    keylen: f64,
+    options: f64,
+) -> (Zeroizing<Vec<u8>>, Vec<u8>, usize, scrypt::Params) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let password = scope.root_nanbox_f64(password);
+    let salt = scope.root_nanbox_f64(salt);
+    check_bytes_argument(password.get_nanbox_f64(), "password");
+    check_bytes_argument(salt.get_nanbox_f64(), "salt");
+    let keylen = JSValue::from_bits(keylen.to_bits());
+    let keylen = scrypt_numeric_value(keylen, "keylen", i32::MAX as u64) as usize;
+    let (n, r, p, maxmem) = read_scrypt_options(options);
+    let params = checked_scrypt_params(n, r, p, maxmem)
+        .unwrap_or_else(|error| throw_scrypt_param_error(error));
+    let password = Zeroizing::new(argument_bytes(password.get_nanbox_f64()));
+    (
+        password,
+        argument_bytes(salt.get_nanbox_f64()),
+        keylen,
+        params,
+    )
+}
+
 /// `crypto.scryptSync(password, salt, keylen[, options])` → Buffer.
 ///
 /// The same helper backs the callback form. It receives the full NaN-boxed
@@ -1373,18 +1375,12 @@ fn throw_scrypt_param_error(error: ScryptParamError) -> ! {
 /// defaults for an invalid or unsupported parameter combination.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_scrypt_bytes(
-    password_ptr: i64,
-    salt_ptr: i64,
+    password: f64,
+    salt: f64,
     key_length: f64,
     options_bits: f64,
 ) -> *mut perry_runtime::buffer::BufferHeader {
-    let password = secret_bytes_from_ptr(password_ptr);
-    let salt = utf8_bytes_from_ptr(salt_ptr);
-    let keylen_value = JSValue::from_bits(key_length.to_bits());
-    let klen = scrypt_numeric_value(keylen_value, "keylen", i32::MAX as u64) as usize;
-    let (n, r, p, maxmem) = read_scrypt_options(options_bits);
-    let params = checked_scrypt_params(n, r, p, maxmem)
-        .unwrap_or_else(|error| throw_scrypt_param_error(error));
+    let (password, salt, klen, params) = scrypt_arguments(password, salt, key_length, options_bits);
     if klen == 0 {
         return alloc_buffer_from_slice(&[]);
     }

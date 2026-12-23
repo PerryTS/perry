@@ -568,17 +568,18 @@ pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_x25519(
 /// one only known at run time.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_generate_key_pair_sync_named(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
 ) -> *mut ObjectHeader {
-    generate_named_key_pair(alg_ptr, options_bits).unwrap_or_else(|error| error.throw())
+    generate_named_key_pair(key_type, options_bits).unwrap_or_else(|error| error.throw())
 }
 
 pub(super) unsafe fn generate_named_key_pair(
-    alg_ptr: i64,
+    key_type: f64,
     options_bits: f64,
 ) -> Result<*mut ObjectHeader, RsaKeygenError> {
-    let name = String::from_utf8(name_argument(alg_ptr, "type")).unwrap_or_default();
+    perry_runtime::validators::validate_string(key_type, "type");
+    let name = String::from_utf8(argument_bytes(key_type)).unwrap_or_default();
     generate_key_pair(&name, options_bits)
 }
 
