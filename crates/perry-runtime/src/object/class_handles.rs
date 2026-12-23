@@ -98,9 +98,6 @@ pub type NetSocketHandleProbeFn = unsafe extern "C" fn(handle: i64) -> bool;
 /// Classify perry-ext-http's client-side registry handles. Returns 0 = none,
 /// 1 = `http.Agent`, 2 = `https.Agent`, 3 = `http.ClientRequest`.
 pub type HttpClientHandleKindProbeFn = unsafe extern "C" fn(handle: i64) -> u8;
-/// perry-ext-http's reader of a server request's buffered body: a Buffer, or
-/// `undefined` when the value is not one of its `IncomingMessage`s.
-pub type HttpIncomingBodyFn = unsafe extern "C" fn(value: f64) -> f64;
 /// Classify stdlib TLS handles for `instanceof tls.Server` / `TLSSocket`.
 /// Returns 0 = not TLS, 1 = Server, 2 = TLSSocket.
 pub type TlsHandleKindProbeFn = unsafe extern "C" fn(handle: i64) -> u8;
@@ -186,7 +183,6 @@ static STREAM_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mu
 static FETCH_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static NET_SOCKET_HANDLE_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HTTP_CLIENT_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
-static HTTP_INCOMING_BODY_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static TLS_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static HTTP_SERVER_HANDLE_KIND_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static FFI_HANDLE_EXISTS_PROBE_PTR: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
@@ -643,23 +639,6 @@ pub fn tls_handle_kind_probe() -> Option<TlsHandleKindProbeFn> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_register_http_client_handle_kind_probe(f: HttpClientHandleKindProbeFn) {
     HTTP_CLIENT_HANDLE_KIND_PROBE_PTR.store(f as *mut (), Ordering::Release);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_http_incoming_body_reader(f: HttpIncomingBodyFn) {
-    HTTP_INCOMING_BODY_PTR.store(f as *mut (), Ordering::Release);
-}
-
-/// The buffered body of a server `IncomingMessage`, as a Buffer; `None` for
-/// any other value or when perry-ext-http is not linked.
-pub fn http_incoming_body(value: f64) -> Option<f64> {
-    let p = HTTP_INCOMING_BODY_PTR.load(Ordering::Acquire);
-    if p.is_null() {
-        return None;
-    }
-    let read = unsafe { std::mem::transmute::<*mut (), HttpIncomingBodyFn>(p) };
-    let body = unsafe { read(value) };
-    (body.to_bits() != crate::value::TAG_UNDEFINED).then_some(body)
 }
 
 #[inline]

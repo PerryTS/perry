@@ -2560,7 +2560,6 @@ js_node_http_im_on	f64	i64,ptr,i64
 js_node_http_im_once	f64	i64,ptr,i64
 js_node_http_im_pause	void	i64
 js_node_http_im_pause_self	i64	i64
-js_node_http_im_raw_body	f64	i64
 js_node_http_im_raw_headers_json	ptr	i64
 js_node_http_im_raw_trailers_json	ptr	i64
 js_node_http_im_read	f64	i64,f64
@@ -3717,7 +3716,6 @@ js_register_handle_property_set_dispatch	void	ptr
 js_register_handle_property_set_dispatch_extension	void	ptr
 js_register_handle_prototype_dispatch	void	ptr
 js_register_http_client_handle_kind_probe	void	ptr
-js_register_http_incoming_body_reader	void	ptr
 js_register_http_incoming_read_hook	void	ptr
 js_register_http_server_handle_kind_probe	void	ptr
 js_register_jsx_render_stream	void	ptr

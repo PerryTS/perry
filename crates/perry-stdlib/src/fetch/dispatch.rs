@@ -57,6 +57,21 @@ fn data_body_id(value: f64) -> Option<usize> {
     matches!(js_fetch_handle_kind(id), 4..=6).then_some(id)
 }
 
+/// A Node readable that is a native handle (a client `IncomingMessage`, an
+/// http2 compat request). `Symbol.asyncIterator` does not read as a function
+/// there; `read` does.
+pub(super) fn is_native_readable(value: f64) -> bool {
+    let native = JSValue::from_bits(value.to_bits());
+    if !native.is_handle() || js_fetch_handle_kind(native.as_handle()) != 0 {
+        return false;
+    }
+    let read = js_string_from_bytes(b"read".as_ptr(), 4);
+    let read = perry_runtime::value::js_nanbox_string(read as i64);
+    let read = unsafe { perry_runtime::object::js_object_get_property_key(value, read) };
+    let read = JSValue::from_bits(read.to_bits());
+    read.is_pointer() && perry_runtime::closure::is_closure_ptr(read.as_pointer::<u8>() as usize)
+}
+
 fn is_url_search_params(value: f64) -> bool {
     let object = JSValue::from_bits(value.to_bits());
     object.is_pointer()
@@ -74,7 +89,7 @@ fn is_url_search_params(value: f64) -> bool {
 /// The realm declarations of `fetch`, `Request` and `Response` state what
 /// this and `js_response_body_convert` run on a body: `coerce(body,
 /// ToPrimitive)` (the ToString arm) and `coerce(body, AsyncIterate)` (the
-/// async-iterable arm); a byte view, Blob, IncomingMessage or ReadableStream
+/// async-iterable arm); a byte view, Blob or ReadableStream
 /// runs no protocol (a stream's source callbacks are declared on its
 /// constructor). Change them together.
 #[unsafe(no_mangle)]
@@ -110,32 +125,21 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
         );
         return 0;
     }
-    // Request drains the stream to bytes, while Response keeps it lazy:
-    // transformed SSR streams often produce data only when the downstream
-    // consumer pulls.
-    if crate::streams::is_readable_stream(crate::streams::RsRef::from_value(value)) {
+    // The consumer reads the stream: its data may come later.
+    let stream = crate::streams::RsRef::from_value(value);
+    if crate::streams::is_readable_stream(stream) {
+        let (locked, disturbed) = crate::streams::readable_body_state(stream);
+        if locked || disturbed {
+            unsafe { throw_fetch_type_error(BODY_UNUSABLE_STREAM_MESSAGE) };
+        }
         PENDING_FETCH_BODY_STREAM.with(|pending| pending.set(value.to_bits()));
         return 0;
     }
-    // #5437: a Node `IncomingMessage` body — the request-body bridge Next.js's
-    // `NextRequestAdapter.fromNodeNextRequest` relies on (it sets the web
-    // `Request`/`Response` body to the underlying `IncomingMessage`).
-    if jsval.is_handle() {
-        if let Some(bytes) = unsafe { incoming_message_raw_body_bytes(jsval.as_handle()) } {
-            set_pending_fetch_body_bytes(Some(bytes));
-            return 0;
-        }
+    if is_native_readable(value) {
+        set_pending_fetch_body_iterable(value);
+        return 0;
     }
     if jsval.is_pointer() {
-        // A heap `IncomingMessage` (every server request): its body is still
-        // buffered in perry-ext-http, and reading it as an async iterable here
-        // would need the event loop the constructor cannot run.
-        if let Some(bytes) = perry_runtime::object::http_incoming_body(value)
-            .and_then(|body| unsafe { body_value_buffer_bytes(body) })
-        {
-            set_pending_fetch_body_bytes(Some(bytes));
-            return 0;
-        }
         // `new Response(Bun.file(path))`: the file's bytes, typed by its
         // extension as Bun types them. A BunFile is a plain object.
         if let Some(file) = perry_runtime::bun_compat::bun_file_body(rooted.get_nanbox_f64()) {
@@ -148,9 +152,14 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
             }
             return 0;
         }
-        // An async iterable (e.g. an async generator) is a streamed body. The
-        // consumer converts it; see `PENDING_FETCH_BODY_ITERABLE`.
+        // An async iterable: a generator, a Node stream, an `IncomingMessage`.
+        // The consumer converts it; see `PENDING_FETCH_BODY_ITERABLE`.
         if unsafe { crate::streams::has_async_iterator(rooted.get_nanbox_f64()) } {
+            let disturbed =
+                perry_runtime::node_stream::js_node_stream_is_disturbed(rooted.get_nanbox_f64());
+            if disturbed.to_bits() == TAG_TRUE {
+                unsafe { throw_fetch_type_error(BODY_UNUSABLE_STREAM_MESSAGE) };
+            }
             set_pending_fetch_body_iterable(rooted.get_nanbox_f64());
             return 0;
         }
@@ -164,34 +173,6 @@ pub extern "C" fn js_response_body_init_ptr(value: f64) -> i64 {
     // Below the ToString, whose JS may construct a Response of its own.
     set_pending_fetch_body_content_type(Some(content_type.into()));
     string as i64
-}
-
-/// A Node `IncomingMessage` used as a fetch body: Next.js's
-/// `NextRequestAdapter.fromNodeNextRequest` hands the raw `req` to
-/// `new Request(url, { body: req })` (and the `Response` twin). It is a small
-/// native handle (`POINTER_TAG | small id`, `addr < 0x10000`), not bytes;
-/// stringifying it yields `"[object Object]"` and the POST body is silently
-/// lost. It exposes its buffered request body as a Buffer under `rawBody`
-/// (`js_node_http_im_raw_body`, surfaced through the handle-property dispatch),
-/// so read that. Returns `None` when `addr` is not a small handle or has no
-/// buffered `rawBody`, leaving string / buffer / heap-object bodies untouched.
-/// Shared by `js_response_body_init_ptr` (#5437) and the `Request` constructor
-/// (#6432 — the Request path never got this reader, so `new Request(url,
-/// { body: req })` dropped the body and Auth.js rejected logins with
-/// `MissingCSRF`).
-///
-/// # Safety
-/// FFI-adjacent: reads a runtime object field through a raw address.
-pub(crate) unsafe fn incoming_message_raw_body_bytes(addr: usize) -> Option<Vec<u8>> {
-    if !perry_runtime::value::addr_class::is_small_handle(addr) {
-        return None;
-    }
-    let key = js_string_from_bytes(b"rawBody".as_ptr(), 7);
-    let raw_body = perry_runtime::object::js_object_get_field_by_name_f64(
-        addr as *const perry_runtime::object::ObjectHeader,
-        key,
-    );
-    body_value_buffer_bytes(raw_body)
 }
 
 /// Read a body `*const StringHeader` losslessly as raw bytes (no UTF-8
@@ -410,13 +391,17 @@ pub fn dispatch_request_property(req_id: usize, prop: &str) -> Option<f64> {
     // guard. The Fetch root scanner takes that same lock during a collection on
     // this thread, so it would self-deadlock. Snapshot the bytes
     // under the guard, release it, and allocate after. Arms that answer
-    // without allocating (`bodyUsed`, `keepalive`, `signal`) still return
+    // without allocating (`keepalive`, `signal`) still return
     // directly. See `fetch::gc`.
     enum RequestProp {
         /// Bytes to turn into a JS string once the registry lock is released.
         Bytes(Vec<u8>),
         /// An answer that needed no allocation.
         Ready(f64),
+    }
+    if prop == "bodyUsed" {
+        REQUEST_REGISTRY.lock().unwrap().get(&req_id)?;
+        return Some(tagged_bool(request_body_is_used(req_id)));
     }
     if prop == "body" {
         REQUEST_REGISTRY.lock().unwrap().get(&req_id)?;
@@ -437,7 +422,6 @@ pub fn dispatch_request_property(req_id: usize, prop: &str) -> Option<f64> {
             "redirect" => RequestProp::Bytes(req.redirect.as_bytes().to_vec()),
             "integrity" => RequestProp::Bytes(req.integrity.as_bytes().to_vec()),
             "duplex" => RequestProp::Bytes(req.duplex.as_bytes().to_vec()),
-            "bodyUsed" => RequestProp::Ready(tagged_bool(req.body_used)),
             "keepalive" => RequestProp::Ready(tagged_bool(req.keepalive)),
             "signal" => RequestProp::Ready(req.signal),
             // Other Request properties not yet wired — fall through so other

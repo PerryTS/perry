@@ -112,10 +112,6 @@ pub(crate) fn ensure_gc_scanner_registered() {
     GC_REGISTERED.call_once(|| {
         perry_ffi::agent_post::register_retire_hook(retire_transport_edges);
         unsafe extern "C" {
-            fn js_register_http_incoming_body_reader(f: unsafe extern "C" fn(f64) -> f64);
-        }
-        unsafe { js_register_http_incoming_body_reader(request::incoming_body_reader) };
-        unsafe extern "C" {
             fn js_register_http_incoming_read_hook(f: unsafe extern "C" fn(f64));
         }
         unsafe { js_register_http_incoming_read_hook(incoming_read) };

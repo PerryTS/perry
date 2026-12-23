@@ -133,6 +133,7 @@ extern "C" fn scan_fetch_roots_ffi(
     // Owned by no handle yet, so a root on every mark kind.
     visit_pending_fetch_body_iterable(&mut visitor);
     abort_bridge::visit_abort_reasons(&mut visitor);
+    body_upload::visit_uploads(&mut visitor);
     if unsafe { perry_ffi_gc_root_visitor_is_full_mark(ctx) } {
         // Full marking reaches registry edges only through live handles
         // (`lifecycle::observe`), except for young ids, which are roots.
@@ -147,6 +148,7 @@ pub(super) fn scan_fetch_roots(mark: &mut dyn FnMut(f64)) {
     let mut visitor = perry_runtime::gc::RuntimeRootVisitor::for_copy(mark);
     visit_pending_fetch_body_iterable(&mut visitor);
     abort_bridge::visit_abort_reasons(&mut visitor);
+    body_upload::visit_uploads(&mut visitor);
     scan_fetch_roots_with(&mut visitor);
 }
 
@@ -199,8 +201,8 @@ pub(super) fn scan_fetch_roots_with<V: FetchRootVisitor>(visitor: &mut V) {
             if request.cached_headers != 0 {
                 visitor.visit_nanbox_u64_slot(&mut request.cached_headers);
             }
-            if let Some(error) = &mut request.body_error {
-                visitor.visit_nanbox_f64_slot(error);
+            if let Some(stream) = &mut request.body_stream {
+                visitor.visit_nanbox_u64_slot(stream);
             }
         }
     }

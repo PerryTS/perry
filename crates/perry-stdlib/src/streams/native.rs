@@ -124,6 +124,8 @@ pub(super) struct BodyConsumer {
     bytes: Vec<u8>,
     metadata: String,
     finish: fn(Vec<u8>, String) -> Result<f64, f64>,
+    /// Nobody waits for the bytes: read them without keeping them.
+    discard: bool,
 }
 
 pub(super) const BODY_READER: usize = usize::MAX - 1;
@@ -254,7 +256,9 @@ pub(super) fn collect_bytes(id: usize, bytes: &[u8]) -> bool {
         .as_deref_mut()
         .and_then(|s| s.body_consumer.as_mut())
     {
-        c.bytes.extend_from_slice(bytes);
+        if !c.discard {
+            c.bytes.extend_from_slice(bytes);
+        }
         true
     } else {
         false
@@ -294,10 +298,30 @@ pub(crate) unsafe fn collect_body(
                 metadata,
                 finish,
                 bytes: Vec::new(),
+                discard: false,
             });
         }
     }
     advance_body(id);
+}
+
+/// Drop the bytes a whole-body consumer holds and those still to come. The
+/// source is read on, as in Node: cancelling a `node:http` request would close
+/// the socket its response needs.
+pub(crate) fn discard_body(stream: RsRef) {
+    if let Some(c) = rs_rec(stream)
+        .as_deref_mut()
+        .and_then(|s| s.body_consumer.as_mut())
+    {
+        c.bytes = Vec::new();
+        c.discard = true;
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn collected_len(stream: RsRef) -> Option<usize> {
+    let record = rs_rec(stream);
+    Some(record.as_deref()?.body_consumer.as_ref()?.bytes.len())
 }
 
 pub(super) unsafe fn advance_body(id: usize) {

@@ -423,9 +423,11 @@ pub use reader::{
     js_reader_release_lock,
 };
 mod pipe_through;
+#[cfg(test)]
+pub(crate) use native::collected_len;
 pub(crate) use native::{
-    alloc_native_readable, bind_native_dropped, collect_body, native_alive, native_capacity,
-    native_enqueue, native_stream, release_native, take_native_promise,
+    alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
+    native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
 };
 pub use pipe_through::{
     js_readable_stream_pipe_through, js_readable_stream_pipe_through_pair,
@@ -648,17 +650,6 @@ pub(crate) fn stream_id(value: f64) -> usize {
 pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
     with_rs(stream, |s| {
         (s.state == ReadableState::Errored).then(|| f64::from_bits(s.error_value()))
-    })
-    .flatten()
-}
-
-/// The error a readable stream ended with, if any. A stream built from an
-/// iterable that threw keeps it in `pending_error_after_chunks` until a reader
-/// has popped the queued chunks, so check both.
-pub(crate) fn readable_stream_error(stream: RsRef) -> Option<f64> {
-    with_rs(stream, |s| match s.state {
-        ReadableState::Errored => Some(f64::from_bits(s.error_value())),
-        _ => s.pending_error_after_chunks().map(f64::from_bits),
     })
     .flatten()
 }

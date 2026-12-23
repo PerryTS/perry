@@ -161,7 +161,6 @@ fn is_incoming_message_member(name: &str) -> bool {
         name,
         "method"
             | "url"
-            | "rawBody"
             | "httpVersion"
             | "httpVersionMajor"
             | "httpVersionMinor"

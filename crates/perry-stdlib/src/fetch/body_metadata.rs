@@ -359,7 +359,7 @@ pub(super) fn response_content_type(handle: f64) -> String {
         .unwrap_or_default()
 }
 
-fn request_content_type(handle: f64) -> String {
+pub(super) fn request_content_type(handle: f64) -> String {
     let id = handle_id(handle);
     REQUEST_REGISTRY
         .lock()
@@ -424,11 +424,6 @@ pub extern "C" fn js_response_static_error() -> f64 {
         },
     );
     handle_to_f64(id)
-}
-
-unsafe fn resolve_bytes_promise(promise: *mut perry_runtime::Promise, body: Vec<u8>) {
-    let value = super::body_read::body_bytes(body, perry_runtime::buffer::bytes::Brand::Uint8Array);
-    perry_runtime::js_promise_resolve(promise, value);
 }
 
 #[unsafe(no_mangle)]
@@ -531,46 +526,17 @@ pub extern "C" fn js_request_get_signal(handle: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_blob(handle: f64) -> *mut perry_runtime::Promise {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let promise = perry_runtime::js_promise_new();
-    let content_type = request_content_type(handle);
-    match consume_request_body(handle) {
-        Ok(body) => {
-            let blob_id = alloc_blob(BlobData::blob(body, content_type));
-            perry_runtime::js_promise_resolve(promise, handle_to_f64(blob_id));
-        }
-        Err(err) => reject_request_body(promise, err),
-    }
-    promise
+    body_read::read_request(handle, body_read::Kind::Blob)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_bytes(handle: f64) -> *mut perry_runtime::Promise {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let promise = perry_runtime::js_promise_new();
-    match consume_request_body(handle) {
-        Ok(body) => resolve_bytes_promise(promise, body),
-        Err(err) => reject_request_body(promise, err),
-    }
-    promise
+    body_read::read_request(handle, body_read::Kind::Bytes)
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_request_form_data(handle: f64) -> *mut perry_runtime::Promise {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let promise = perry_runtime::js_promise_new();
-    let content_type = request_content_type(handle);
-    match consume_request_body(handle) {
-        Ok(body) => match form_data_from_body(&body, &content_type) {
-            Ok(form) => {
-                let form_id = alloc_form_data(form);
-                perry_runtime::js_promise_resolve(promise, handle_to_f64(form_id));
-            }
-            Err(message) => reject_fetch_type_error(promise, message),
-        },
-        Err(err) => reject_request_body(promise, err),
-    }
-    promise
+    body_read::read_request(handle, body_read::Kind::FormData)
 }
 
 #[unsafe(no_mangle)]
