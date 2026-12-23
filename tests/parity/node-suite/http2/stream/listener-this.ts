@@ -3,8 +3,9 @@ import http2 from "node:http2";
 // The `this` of every listener and callback of a server stream and of the
 // compat pair, each with on(), once() and an arrow function. A server is asked
 // with a 'stream' listener, with a 'request' listener and with both. This is
-// about receivers: a case leaves out the events that a stream which ends early
-// may or may not emit, and the bytes that a destroyed one had sent.
+// about receivers: a case leaves out the events that depend on how its stream
+// ends ('finish' of a stream answered after its body was read, and what comes
+// after close() and destroy()), and the bytes that a destroyed one had sent.
 const own = { name: "module" };
 
 type Tell = (event: string) => (...args: any[]) => void;
