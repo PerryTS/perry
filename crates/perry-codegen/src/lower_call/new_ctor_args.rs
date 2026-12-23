@@ -602,7 +602,25 @@ pub(super) fn call_local_constructor_symbol(
     let mut ctor_values = if let Some(params) = effective_params {
         inline_constructor_param_values_with_class(ctx, &params, lowered_args, capture_fill)
     } else {
-        lowered_args.to_vec()
+        let imported = ctx.imported_class_ctors;
+        match crate::codegen::imported_parent_ctor(class, ctx.classes, imported)
+            .and_then(|(_, ctor)| Some((ctor, ctor.fixed_params()?)))
+        {
+            Some((ctor, fixed)) => {
+                let named = lowered_args.iter().take(fixed).cloned();
+                let missing = std::iter::repeat_n(undef_lit.clone(), fixed);
+                let mut values: Vec<String> = named.chain(missing).take(fixed).collect();
+                if ctor.has_rest {
+                    let rest = lowered_args.get(fixed..).unwrap_or_default();
+                    values.push(pack_lowered_args_array(ctx, rest));
+                }
+                if ctor.has_synthetic_arguments {
+                    values.push(pack_lowered_args_array(ctx, lowered_args));
+                }
+                values
+            }
+            None => lowered_args.to_vec(),
+        }
     };
     ctor_values.truncate(param_count);
     while ctor_values.len() < param_count {

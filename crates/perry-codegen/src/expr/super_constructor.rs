@@ -285,6 +285,24 @@ pub(crate) fn forwarded_list(
     params: &[perry_hir::Param],
 ) -> Option<Vec<perry_hir::CallArg>> {
     use perry_hir::CallArg;
+    if let Some((_, ctor)) =
+        crate::codegen::imported_parent_ctor(class, ctx.classes, ctx.imported_class_ctors)
+    {
+        let fixed = ctor.fixed_params()?;
+        if ctor.param_count != params.len() {
+            return None;
+        }
+        if ctor.has_synthetic_arguments {
+            let all = params.last()?;
+            return Some(vec![CallArg::Spread(Expr::LocalGet(all.id))]);
+        }
+        let mut args: Vec<_> = params[..fixed]
+            .iter()
+            .map(|p| CallArg::Expr(Expr::LocalGet(p.id)))
+            .collect();
+        args.push(CallArg::Spread(Expr::LocalGet(params[fixed].id)));
+        return Some(args);
+    }
     let mut owner = class;
     for _ in 0..64 {
         if owner.extends_expr.is_some() || owner.native_extends.is_some() {

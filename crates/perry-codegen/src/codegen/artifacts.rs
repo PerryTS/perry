@@ -1131,6 +1131,7 @@ pub(super) fn emit_module_artifacts(
         &hir.class_display_names,
         &class_source_text,
         &ctor_arity_overrides,
+        &cross_module.imported_class_ctors,
         closure_rest_params,
         closure_arities,
         closure_lengths,
