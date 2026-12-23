@@ -80,6 +80,9 @@ pub struct IncomingMessage {
     end_scheduled: bool,
     /// The server `Http2Stream` that reads this request, or zero.
     pub(crate) h2_stream: i64,
+    /// The response of an HTTP/2 request, which has the timer of
+    /// `setTimeout()`, or zero.
+    pub(crate) h2_response: i64,
     /// True once `'end'` has fired.
     pub end_emitted: bool,
     /// Encoding requested through `req.setEncoding(enc)`. `None`
@@ -157,6 +160,7 @@ impl IncomingMessage {
             resume_scheduled: false,
             end_scheduled: false,
             h2_stream: 0,
+            h2_response: 0,
             end_emitted: false,
             encoding: None,
             trailers: HashMap::new(),
@@ -1012,7 +1016,7 @@ pub unsafe extern "C" fn js_node_http_im_once(
 /// itself from the request's listener list, then calls the user callback.
 /// The listener emitters call it with the event's own arguments (`'data'`
 /// passes the chunk, `'end'` none) through the fixed-arity entry.
-fn create_im_once_wrapper(handle: i64, event: &str, callback: i64) -> i64 {
+pub(crate) fn create_im_once_wrapper(handle: i64, event: &str, callback: i64) -> i64 {
     if callback == 0 {
         return 0;
     }
@@ -1041,6 +1045,10 @@ fn create_im_once_wrapper(handle: i64, event: &str, callback: i64) -> i64 {
     wrapper.get()
 }
 
+/// Where a request keeps the `setTimeout()` callbacks of a server that made no
+/// `Http2Stream`, whose own `'timeout'` listeners they are in Node.
+pub(crate) const STREAM_TIMEOUT: &str = "stream timeout";
+
 static IM_ONCE_WRAPPER_INFO: perry_ffi::JsFunctionInfo =
     perry_ffi::JsFunctionInfo::of(im_once_wrapper as perry_ffi::JsBody1);
 
@@ -1062,7 +1070,8 @@ extern "C" fn im_once_wrapper(
         let callback = scope.root_addr(callback);
         let this = scope.root_nanbox(this.as_f64());
         let arg0 = scope.root_nanbox(arg0);
-        let removed = remove_listener(handle, &event, wrapper);
+        let removed = remove_listener(handle, &event, wrapper)
+            || crate::server::http2_server::server_stream::remove_own(handle, &event, wrapper);
         let callback = callback.get();
         let (this, arg0) = (perry_ffi::JsThis::from_f64(this.get()), arg0.get());
         if !removed || callback == 0 {
@@ -1073,7 +1082,7 @@ extern "C" fn im_once_wrapper(
             return undefined;
         }
         match event.as_str() {
-            "end" | "close" => callback.call0(this),
+            "end" | "close" | "timeout" | STREAM_TIMEOUT => callback.call0(this),
             _ => callback.call1(this, arg0),
         }
     }
@@ -1094,21 +1103,31 @@ pub unsafe extern "C" fn js_node_http_im_set_encoding(
     handle
 }
 
-/// `req.setTimeout(msecs[, callback])` — timeout scheduling is
-/// transport-owned; this exposes Node's chainable shape.
+/// `req.setTimeout(msecs[, callback])` of an HTTP/1 request. An HTTP/2 one sets
+/// its response's timer (`server_stream::set_timeout`).
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
+pub extern "C" fn js_node_http_im_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64 {
     if let Some(v) = crate::server::request_payload::call(
         handle,
         b"setTimeout",
-        &[
-            _msecs,
-            crate::server::request_payload::closure_arg(_callback),
-        ],
+        &[msecs, crate::server::request_payload::closure_arg(callback)],
     ) {
         return (v.to_bits() & crate::server::request_payload::PTR_MASK) as i64;
     }
+    if let Some(response) = timer_response(handle) {
+        let callback = match callback {
+            0 => f64::from_bits(crate::server::types::TAG_UNDEFINED),
+            callback => object_value(callback as usize as *mut u8),
+        };
+        crate::server::http2_server::server_stream::set_timeout(response, &[msecs, callback]);
+    }
     handle
+}
+
+/// The response whose timer `setTimeout()` of an HTTP/2 request sets.
+pub(crate) fn timer_response(request: i64) -> Option<i64> {
+    let response = perry_ffi::get_handle::<IncomingMessage>(request)?.h2_response;
+    (response != 0).then_some(response)
 }
 
 /// `req.read([size])`.
@@ -1413,6 +1432,7 @@ pub(crate) fn close_incoming_message(handle: i64) {
             return;
         }
         im.close_emitted = true;
+        crate::server::http2_server::server_stream::clear_timer(im.h2_response);
         close_listeners = im.listeners.get("close").cloned().unwrap_or_default();
         abort_signal(im);
     } else {

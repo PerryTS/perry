@@ -738,6 +738,10 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 js_node_http_im_set_encoding(handle, encoding);
                 self_ref
             }
+            "setTimeout" if let Some(response) = crate::server::request::timer_response(handle) => {
+                server_stream::set_timeout(response, args);
+                self_ref
+            }
             "setTimeout" => {
                 js_node_http_im_set_timeout(
                     handle,

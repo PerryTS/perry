@@ -14,7 +14,9 @@ use crate::server::handle_dispatch::{
     js_ext_http_incoming_message_dispatch_method as request_method,
     js_ext_http_server_response_dispatch_method as response_method,
 };
-use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
+use crate::server::request::{
+    create_im_once_wrapper, handle_to_pointer_f64, IncomingMessage, STREAM_TIMEOUT,
+};
 use crate::server::response::{
     js_node_http_res_flush_headers, js_node_http_res_write_with_cb, response_state,
     response_state_mut, take_write_callbacks, ServerResponse,
@@ -61,6 +63,7 @@ pub(super) fn own_request(stream_handle: i64) -> Option<i64> {
 /// The pair of `response` is about to be retired and its ids reused: neither
 /// the transport's abort nor the stream may name them afterwards.
 pub(crate) fn detach_exchange(response: i64) {
+    clear_timer(response);
     let Some((route, stream)) = response_state(response).map(|s| (s.turnloop, s.h2_stream)) else {
         return;
     };
@@ -168,6 +171,11 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
                     on_response();
                 }
                 Owner::Stream => {
+                    let once = event == "timeout" && method.contains("nce");
+                    let callback = match once {
+                        true => create_im_once_wrapper(handle, &event, callback),
+                        false => callback,
+                    };
                     let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
                     let listeners = stream.listeners.entry(event).or_default();
                     let at = match method {
@@ -190,8 +198,7 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
                     crate::server::response::remove_listener(exchange.response, &event, callback);
                 }
                 Owner::Stream => {
-                    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
-                    crate::server::request::remove_from(&mut stream.listeners, &event, callback);
+                    remove_own(handle, &event, callback);
                 }
             }
             this
@@ -228,6 +235,10 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
             }
             close(handle, code);
             undefined
+        }
+        "setTimeout" => {
+            set_timeout(exchange.response, args);
+            this
         }
         // Node emits `'wantTrailers'` first, which Perry does not.
         "sendTrailers" => throw_with_code(
@@ -280,6 +291,10 @@ unsafe extern "C" {
     fn js_queue_next_tick_args(callback: i64, args: *const f64, count: i32);
     fn js_is_truthy(value: f64) -> i32;
     fn js_util_inspect(value: f64, options: f64) -> f64;
+    fn js_net_validate_socket_timeout(value: f64);
+    fn js_perry_schedule_native_timeout(callback: i64, delay: f64) -> i64;
+    fn js_timer_unref(timer: i64);
+    fn js_clear_timeout_value(timer: f64);
     fn js_util_types_is_any_array_buffer(value: f64) -> f64;
 }
 
@@ -507,18 +522,24 @@ enum Step {
     Settle,
     /// Emit the `'error'` the stream owes and `'close'`.
     Close,
+    Timeout,
 }
 
-const STEPS: [Step; 6] = [
+const STEPS: [Step; 7] = [
     Step::Written,
     Step::Error,
     Step::Finish,
     Step::Later,
     Step::Settle,
     Step::Close,
+    Step::Timeout,
 ];
 
 fn tick(handle: i64, step: Step, error: Option<f64>) {
+    unsafe { js_queue_next_tick_args(step_closure(handle, step, error), std::ptr::null(), 0) };
+}
+
+fn step_closure(handle: i64, step: Step, error: Option<f64>) -> i64 {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = scope.root_nanbox(error.unwrap_or(f64::from_bits(TAG_UNDEFINED)));
     let turn = scope.root_addr(perry_ffi::alloc_closure(
@@ -530,8 +551,120 @@ fn tick(handle: i64, step: Step, error: Option<f64>) {
         perry_ffi::set_closure_capture_f64(closure, 0, handle as f64);
         perry_ffi::set_closure_capture_f64(closure, 1, error.get());
         perry_ffi::set_closure_capture_f64(closure, 2, step as u32 as f64);
-        js_queue_next_tick_args(turn.get(), std::ptr::null(), 0);
     }
+    turn.get()
+}
+
+/// `setTimeout(msecs[, callback])` of the stream of `response`, which the
+/// compat pair shares: `'timeout'` once nothing was written for that long.
+pub(crate) fn set_timeout(response: i64, args: &[f64]) {
+    let request = crate::server::response::req_handle_of(response);
+    let Some(state) = response_state(response) else {
+        return;
+    };
+    let life = state_of(state.h2_stream).map_or(Life::Open, |state| state.life());
+    let over = get_handle::<IncomingMessage>(request).is_none_or(|im| im.close_emitted);
+    if over || life >= Life::Destroyed {
+        return;
+    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let msecs = args.first().copied().unwrap_or(undefined);
+    unsafe { js_net_validate_socket_timeout(msecs) };
+    let msecs = numeric_value(msecs).unwrap_or(0.0).min(f64::from(i32::MAX));
+    let scope = perry_ffi::TransientRootScope::enter();
+    let callback = scope.root_nanbox(args.get(1).copied().unwrap_or(undefined));
+    clear_timer(response);
+    if let Some(state) = response_state_mut(response) {
+        state.timeout = msecs;
+    }
+    restart_timer(response);
+    if is_undefined(callback.get()) {
+        return;
+    }
+    let callback = function_arg("callback", Some(callback.get()));
+    let stream = response_state(response).map_or(0, |state| state.h2_stream);
+    let (owner, event) = match stream {
+        0 => (request, STREAM_TIMEOUT),
+        stream => (stream, "timeout"),
+    };
+    let listener = match msecs {
+        0.0 => callback,
+        _ => create_im_once_wrapper(owner, event, callback),
+    };
+    let listeners = match stream {
+        0 => get_handle_mut::<IncomingMessage>(owner).map(|im| &mut im.listeners),
+        _ => get_handle_mut::<Http2StreamHandle>(owner).map(|stream| &mut stream.listeners),
+    };
+    let Some(listeners) = listeners else { return };
+    if msecs == 0.0 {
+        crate::server::request::remove_from(listeners, event, listener);
+    } else {
+        listeners.entry(event.into()).or_default().push(listener);
+    }
+}
+
+/// Count the time of `set_timeout` from now.
+pub(crate) fn restart_timer(response: i64) {
+    let msecs = get_handle::<ServerResponse>(response).map_or(0.0, |state| state.timeout);
+    if msecs == 0.0 {
+        return;
+    }
+    clear_timer(response);
+    let timer = unsafe {
+        js_perry_schedule_native_timeout(step_closure(response, Step::Timeout, None), msecs)
+    };
+    unsafe { js_timer_unref(timer) };
+    if let Some(state) = get_handle_mut::<ServerResponse>(response) {
+        (state.timeout, state.timer) = (msecs, timer);
+    }
+}
+
+/// The stream of `response` is closed or gone, and times nothing more.
+pub(crate) fn clear_timer(response: i64) {
+    let Some(state) = get_handle_mut::<ServerResponse>(response) else {
+        return;
+    };
+    state.timeout = 0.0;
+    let timer = std::mem::take(&mut state.timer);
+    if timer != 0 {
+        unsafe { js_clear_timeout_value(timer as f64) };
+    }
+}
+
+/// Emit `'timeout'` on the compat pair and on the stream.
+fn emit_timeout(response: i64) {
+    let Some(state) = get_handle_mut::<ServerResponse>(response) else {
+        return;
+    };
+    state.timer = 0;
+    let request = state.req_handle;
+    let of_request = |event| {
+        get_handle::<IncomingMessage>(request)
+            .and_then(|im| im.listeners.get(event).cloned())
+            .unwrap_or_default()
+    };
+    emit(
+        handle_to_pointer_f64(request),
+        &of_request("timeout"),
+        || [],
+    );
+    let of_response = crate::server::response::response_event_listeners(response, "timeout");
+    emit(handle_to_pointer_f64(response), &of_response, || []);
+    emit(
+        handle_to_pointer_f64(request),
+        &of_request(STREAM_TIMEOUT),
+        || [],
+    );
+    if let Some(state) = response_state(response).filter(|state| state.h2_stream != 0) {
+        emit_own(state.h2_stream, "timeout");
+    }
+}
+
+/// Remove a listener the stream itself keeps; whether it was there.
+pub(crate) fn remove_own(handle: i64, event: &str, callback: i64) -> bool {
+    get_handle_mut::<Http2StreamHandle>(handle).is_some_and(|stream| {
+        crate::server::request::remove_from(&mut stream.listeners, event, callback)
+    })
 }
 
 unsafe extern "C" fn stream_turn(
@@ -561,6 +694,8 @@ unsafe extern "C" fn stream_turn(
         Step::Later => tick(handle, Step::Settle, None),
         Step::Settle => settle(handle),
         Step::Close => emit_close(handle, error),
+        // Of a response, which a server without streams has too.
+        Step::Timeout => emit_timeout(handle),
     }
     undefined
 }
@@ -680,6 +815,7 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
             crate::server::response::header_values::set(response, &name, string_value(&value));
         }
     }
+    restart_timer(response);
     js_node_http_res_flush_headers(response);
     if bodyless {
         end_writable(handle, false);
@@ -710,6 +846,9 @@ pub(super) fn close(handle: i64, code: u32) {
     // A closed stream emits no more of its request body, only its end.
     if let Some(im) = exchange.and_then(|e| get_handle_mut::<IncomingMessage>(e.request)) {
         im.data_emitted = true;
+    }
+    if let Some(exchange) = exchange {
+        clear_timer(exchange.response);
     }
     if close.aborts {
         emit_own(handle, "aborted");
@@ -754,6 +893,9 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     stream.aborted |= destroy.aborts;
     let code = stream.rst_code as u32;
     let exchange = stream.exchange;
+    if let Some(exchange) = exchange {
+        clear_timer(exchange.response);
+    }
     if let Some(im) = exchange.and_then(|e| get_handle_mut::<IncomingMessage>(e.request)) {
         im.destroyed = true;
     }

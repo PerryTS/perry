@@ -5,7 +5,7 @@ use super::*;
 
 use perry_ffi::{get_handle, get_handle_mut};
 
-use crate::server::request::handle_to_pointer_f64;
+use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
 use crate::server::server::{finalize_or_park_request, HttpPendingRequest};
 use crate::server::turnloop_serve as serve;
 use crate::server::types::{js_promise_run_microtasks, js_promise_run_microtasks_await_loop};
@@ -76,6 +76,9 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     // An HTTP/2 answer given before the body arrived ends after it.
     if is_h2 {
         crate::server::response_end::hold_tail(pending.response_handle());
+        if let Some(im) = get_handle_mut::<IncomingMessage>(pending.request_handle()) {
+            im.h2_response = pending.response_handle();
+        }
     }
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.

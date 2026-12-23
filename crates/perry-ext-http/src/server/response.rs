@@ -191,6 +191,11 @@ pub struct ResponseState {
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
+    /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
+    /// that counts them or zero. A server without a `'stream'` listener makes
+    /// no `Http2Stream`, so the response keeps them.
+    pub(crate) timeout: f64,
+    pub(crate) timer: i64,
     /// The `http2` compat API's response: its prototype is
     /// `Http2ServerResponse.prototype`, not `ServerResponse.prototype`
     /// (#13802).
@@ -299,6 +304,8 @@ impl ResponseState {
             destroyed: false,
             turnloop: None,
             h2_stream: 0,
+            timeout: 0.0,
+            timer: 0,
             http2_compat: false,
             turnloop_streaming: false,
             corked: 0,
@@ -1000,6 +1007,7 @@ fn stream_write_with_cb(handle: i64, bytes: &[u8], callback: i64) -> Option<bool
     if !begin_streaming_head(response_root.get(), true) {
         return None;
     }
+    server_stream::restart_timer(handle);
     let (conn, seq) = response_state(response_root.get()).and_then(|sr| sr.turnloop)?;
     let conn = conn.root(response_socket(response_root.get()));
     // node f9175a212c (`write_`): a write on an uncorked HTTP/1 message corks
@@ -1502,9 +1510,13 @@ pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
 /// `res.setTimeout(msecs[, callback])` — expose Node's chainable control
 /// surface; actual transport timeout scheduling is handled at the server.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_res_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
+pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
+    // An HTTP/2 response shares the timer of its request.
+    if is_legacy_response_handle(handle) {
+        crate::server::request::js_node_http_im_set_timeout(req_handle_of(handle), msecs, callback);
+    }
     response_root.get()
 }
 

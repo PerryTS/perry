@@ -210,6 +210,24 @@ fn a_retired_pair_is_named_by_neither_the_transport_nor_the_stream() {
     perry_ffi::drop_handle(request);
 }
 
+/// A timer left behind would fire on whoever has the response's id next.
+#[test]
+fn a_retired_pair_has_no_timer() {
+    use crate::server::http2_server::server_stream::{detach_exchange, restart_timer};
+    let f = Fixture::new();
+    let response = || get_handle_mut::<response::ServerResponse>(f.response).unwrap();
+    restart_timer(f.response);
+    assert_eq!(response().timer, 0, "no setTimeout() asked for one");
+    response().timeout = 60_000.0;
+    restart_timer(f.response);
+    let first = response().timer;
+    assert!(first != 0);
+    restart_timer(f.response);
+    assert!(response().timer != 0 && response().timer != first);
+    detach_exchange(f.response);
+    assert_eq!((response().timer, response().timeout), (0, 0.0));
+}
+
 #[test]
 fn a_reset_stream_is_a_gone_peer_while_its_session_lives() {
     let f = Fixture::new();
