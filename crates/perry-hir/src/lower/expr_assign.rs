@@ -937,6 +937,7 @@ fn lower_assignment_target(
                                 ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
                                     && !ctx.shadows_unqualified_global("URL")
                             ) && !super::native_host_constructs(ctx, &new_expr.callee)
+                                && !super::constructs_written_global(ctx, new_expr)
                         }
                         ast::Expr::Ident(ident) => {
                             ctx.local_is_builtin_instance(ident.sym.as_ref(), "URL")

@@ -1,0 +1,35 @@
+canParse before: true
+Buffer.allocUnsafe: allocUnsafe(4)
+ArrayBuffer.isView: isView(0)
+AbortSignal.timeout: timeout(5)
+Proxy.revocable: revocable([object Object],[object Object])
+URL.canParse: canParse(x)
+Response.json: json(1)
+Float64Array.of: of(1,2)
+Int8Array.of untouched: 1|2
+Iterator.from: from(1)
+ReadableStream.from: rsfrom(1)
+Uint8Array.fromHex: fromHex(ff)
+RegExp.escape: escape(a.b)
+Buffer.concat: concat()
+Buffer.compare: compare(1,2)
+URL.createObjectURL: createObjectURL(3)
+choice taken: u8from(1) 2
+choice other: u16of(1,2) 1
+const choice, defineProperty: i16from(1) 1
+template choice, Reflect.set: u32from(1)
+choice, destructuring: i32from(1)
+choice, delete: undefined true
+closure key: isEncoding(utf8)
+super name: isBuffer(1)
+super choice: f32from(1) 2
+explicit receiver: resolve(1)
+crypto.randomUUID: randomUUID()
+performance.now: now()
+parseInt: parseInt(12,10)
+isNaN: isNaN(1)
+encodeURIComponent: enc(a b) this=undefined
+globalThis.isNaN: isNaN(2)
+Buffer.byteLength: 3
+parseFloat: 1.5
+decodeURI: a b

@@ -90,8 +90,7 @@ pub fn string_bytes_in_encoding(text: &[u8], encoding: i32) -> Cow<'_, [u8]> {
     }
 }
 
-/// Map a JS string value (NaN-boxed, pointer-tagged, or raw `*const StringHeader`
-/// bitcast to f64) to the integer encoding tag expected by `js_buffer_from_string`
+/// Map a JS string value (heap or inline) to the integer encoding tag expected by `js_buffer_from_string`
 /// and `js_buffer_to_string`:
 /// - 0 = utf8 / utf-8 (fallback default)
 /// - 1 = hex
@@ -106,6 +105,10 @@ pub fn string_bytes_in_encoding(text: &[u8], encoding: i32) -> Cow<'_, [u8]> {
 /// resolved to a string literal.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_encoding_tag_from_value(value: f64) -> i32 {
+    // Only a String names an encoding; no other value is read as one.
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        return 0;
+    }
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return 0;

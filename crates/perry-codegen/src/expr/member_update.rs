@@ -531,7 +531,12 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
                 let new_arg = group.reread_emitted(ctx, new_root);
                 super::proxy_reflect::lower_put_value_dyn_ic_inline(
-                    ctx, &obj_box, &idx_box, &new_arg, strict_i32,
+                    ctx,
+                    &obj_box,
+                    &idx_box,
+                    &new_arg,
+                    strict_i32,
+                    perry_hir::builtin_write_flag::is_named_key(index),
                 )?;
                 Ok(if *prefix {
                     group.reread_emitted(ctx, new_root)

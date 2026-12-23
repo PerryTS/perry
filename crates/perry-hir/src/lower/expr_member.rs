@@ -1777,6 +1777,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
             if class_ident.sym.as_ref() == "TextDecoder"
                 && !ctx.shadows_unqualified_global("TextDecoder")
+                && !super::constructs_written_global(ctx, new_expr)
             {
                 if let ast::MemberProp::Ident(prop_ident) = &member.prop {
                     let prop_name = prop_ident.sym.as_ref();

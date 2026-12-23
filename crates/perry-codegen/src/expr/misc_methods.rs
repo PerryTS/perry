@@ -250,6 +250,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // perry-runtime's object_ops/define_get_accessor.rs contract).
             if let Some(getter) = get_only_descriptor_getter(ctx.classes, value) {
                 return rooting::with_operands_rooted(ctx, &[obj, key, getter], |ctx, vals| {
+                    super::builtin_write_guard::check(ctx, key, &vals[0], &vals[1], None);
                     let blk = ctx.block();
                     blk.call(
                         DOUBLE,
@@ -260,6 +261,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 });
             }
             rooting::with_operands_rooted(ctx, &[obj, key, value], |ctx, vals| {
+                super::builtin_write_guard::check(ctx, key, &vals[0], &vals[1], None);
                 let blk = ctx.block();
                 blk.call(
                     DOUBLE,

@@ -376,6 +376,13 @@ pub(crate) fn try_lower_pod_field_set(
     ctx.block().br(&merge_label);
 
     ctx.current_block = dynamic_idx;
+    let mut roots = crate::rooting::open_rooted_group(1);
+    let slot = roots.adopt_emitted(
+        ctx,
+        crate::rooting::Repr::Boxed,
+        &value_js,
+        !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+    );
     let materialized = materialize_pod_parts(
         ctx,
         local_id,
@@ -386,16 +393,19 @@ pub(crate) fn try_lower_pod_field_set(
     );
     let key_handle = interned_key_handle(ctx, property);
     let obj_handle = unbox_object_handle(ctx, &materialized);
+    let live = roots.reread_emitted(ctx, slot);
     ctx.block().call_void(
         "js_object_set_field_by_name",
-        &[(I64, &obj_handle), (I64, &key_handle), (DOUBLE, &value_js)],
+        &[(I64, &obj_handle), (I64, &key_handle), (DOUBLE, &live)],
     );
+    let dynamic = roots.reread_emitted(ctx, slot);
+    roots.release(ctx);
     record_pod_dynamic_fallback(
         ctx,
         "PodRecordFieldSet",
         Some(local_id),
         "pod_record_field_set_dynamic_value",
-        &value_js,
+        &dynamic,
         MaterializationReason::PodDynamicMutation,
         vec![
             format!("layout_id={}", local.layout.layout_id),
@@ -410,16 +420,23 @@ pub(crate) fn try_lower_pod_field_set(
     ctx.current_block = fallback_idx;
     let key_handle = interned_key_handle(ctx, property);
     let obj_handle = unbox_object_handle(ctx, &current);
-    ctx.block().call_void(
-        "js_object_set_field_by_name",
-        &[(I64, &obj_handle), (I64, &key_handle), (DOUBLE, &value_js)],
+    let (_, fallback) = super::helpers::store_keeping_value(
+        ctx,
+        &value_js,
+        !super::expr_produces_non_pointer_bits_by_construction(ctx, value),
+        |ctx| {
+            ctx.block().call_void(
+                "js_object_set_field_by_name",
+                &[(I64, &obj_handle), (I64, &key_handle), (DOUBLE, &value_js)],
+            );
+        },
     );
     record_pod_dynamic_fallback(
         ctx,
         "PodRecordFieldSet",
         Some(local_id),
         "pod_record_field_set_materialized_object",
-        &value_js,
+        &fallback,
         MaterializationReason::PodMaterialization,
         vec![
             format!("layout_id={}", local.layout.layout_id),
@@ -434,8 +451,8 @@ pub(crate) fn try_lower_pod_field_set(
         DOUBLE,
         &[
             (&value_js, &native_end),
-            (&value_js, &dynamic_end),
-            (&value_js, &fallback_end),
+            (&dynamic, &dynamic_end),
+            (&fallback, &fallback_end),
         ],
     )))
 }
@@ -573,8 +590,11 @@ fn materialize_pod_parts(
     let obj_handle = ctx
         .block()
         .call(I64, "js_object_alloc", &[(I32, "0"), (I32, &field_count)]);
-    let mut nested_objects = std::collections::HashMap::<Vec<String>, String>::new();
-    nested_objects.insert(Vec::new(), obj_handle.clone());
+    // Every parent stays live across later child allocations and field setters.
+    let mut roots = crate::rooting::open_rooted_group(layout.fields.len() + 1);
+    let root = roots.adopt_emitted(ctx, crate::rooting::Repr::Ptr, &obj_handle, true);
+    let mut nested_objects = std::collections::HashMap::new();
+    nested_objects.insert(Vec::<String>::new(), root);
     for field in &layout.fields {
         let mut parent_path = Vec::new();
         for part in field.path.iter().take(field.path.len().saturating_sub(1)) {
@@ -585,10 +605,8 @@ fn materialize_pod_parts(
                     ctx.block()
                         .call(I64, "js_object_alloc", &[(I32, "0"), (I32, &field_count)]);
                 let child_value = nanbox_pointer_inline(ctx.block(), &child);
-                let parent = nested_objects
-                    .get(&parent_path)
-                    .expect("POD materialization parent exists")
-                    .clone();
+                let child = roots.adopt_emitted(ctx, crate::rooting::Repr::Ptr, &child, true);
+                let parent = roots.reread_emitted(ctx, nested_objects[&parent_path]);
                 let key = interned_key_handle(ctx, part);
                 ctx.block().call_void(
                     "js_object_set_field_by_name",
@@ -598,10 +616,6 @@ fn materialize_pod_parts(
             }
             parent_path = child_path;
         }
-        let parent = nested_objects
-            .get(&parent_path)
-            .expect("POD materialization object exists")
-            .clone();
         let property = field.path.last().unwrap_or(&field.name);
         let key_handle = interned_key_handle(ctx, property);
         let value_js = load_pod_field_as_js(
@@ -612,11 +626,14 @@ fn materialize_pod_parts(
             reason.clone(),
             "pod_record_materialize_field",
         );
+        let parent = roots.reread_emitted(ctx, nested_objects[&parent_path]);
         ctx.block().call_void(
             "js_object_set_field_by_name",
             &[(I64, &parent), (I64, &key_handle), (DOUBLE, &value_js)],
         );
     }
+    let obj_handle = roots.reread_emitted(ctx, root);
+    roots.release(ctx);
     let created_value = nanbox_pointer_inline(ctx.block(), &obj_handle);
     ctx.block().store(DOUBLE, &created_value, materialized_slot);
     let materialized = LoweredValue::js_value(created_value.clone());

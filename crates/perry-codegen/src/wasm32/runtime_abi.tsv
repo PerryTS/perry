@@ -758,6 +758,8 @@ js_builtin_proto_generic_call2	f64	f64,i64,f64,f64
 js_builtin_proto_generic_call3	f64	f64,i64,f64,f64,f64
 js_builtin_prototype_method_value	f64	ptr,usize,ptr,usize
 js_builtin_subclass_construct	f64	i32u,ptr,usize,ptr,usize
+js_builtin_write_check	void	f64,f64,f64
+js_builtin_write_guard_arm	void	ptr,usize
 js_bun_ant_get_peer_pid	f64	f64
 js_bun_ant_get_peer_uid	f64	f64
 js_bun_ant_memory_pressure_level	f64	
@@ -2888,6 +2890,7 @@ js_object_array_numeric_write_guard	i64	f64,f64,f64,f64,f64,i32u,i32u
 js_object_array_numeric_write_range_guard	i64	f64,f64,f64,f64,f64,i32u,i32u,i32u
 js_object_assign_fresh	f64	f64
 js_object_assign_one	f64	f64,f64
+js_object_assign_one_named	f64	f64,f64
 js_object_assign_validate_target	f64	f64
 js_object_clone_with_extra	ptr	f64,i32u,ptr,i32u
 js_object_coerce	f64	f64
@@ -3528,6 +3531,7 @@ js_punycode_ucs2_decode	f64	f64
 js_punycode_ucs2_encode	f64	f64
 js_put_value_set	f64	f64,f64,f64,f64,i32s
 js_put_value_set_dynamic	f64	ptr,f64,f64,f64,i32s
+js_put_value_set_dynamic_named	f64	ptr,f64,f64,f64,i32s
 js_querystring_escape	f64	f64
 js_querystring_native_dispatch	f64	ptr,usize,ptr,usize
 js_querystring_parse	ptr	f64,f64,f64,f64

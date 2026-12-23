@@ -185,10 +185,10 @@ pub(super) fn emit(
     val_double: &str,
     value_plain: bool,
     read: RepRead,
-    fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<()>,
-) -> Result<()> {
+    fallback: impl FnOnce(&mut FnCtx<'_>) -> Result<String>,
+) -> Result<String> {
     if ctx.block().is_terminated() {
-        return Ok(());
+        return Ok(val_double.to_owned());
     }
     let r = read.rep;
     crate::verify_facts::consumed(
@@ -238,7 +238,7 @@ pub(super) fn emit(
         let slot = blk.inttoptr(I64, &addr);
         // GC_STORE_AUDIT(POINTER_FREE): as below.
         blk.store(DOUBLE, val_double, &slot);
-        return Ok(());
+        return Ok(val_double.to_owned());
     }
     let cold_idx = ctx.new_cold_block("arep.set.cold");
     let merge_idx = ctx.new_block("arep.set.merge");
@@ -344,6 +344,7 @@ pub(super) fn emit(
     // facts prove it (`ArrRep` D, L: a dense key below the floor). A hole is
     // an element add ([`emit_add`]).
     let tested_old = (!(floor_key && r.dense) || old_tested).then(|| ctx.block().load(I64, &slot));
+    let mut add_end = None;
     if !(floor_key && r.dense) {
         let old = tested_old.clone().expect("a hole test loads the old slot");
         let hole = ctx.block().icmp_eq(I64, &old, TAG_HOLE_I64);
@@ -363,6 +364,7 @@ pub(super) fn emit(
             &cold_label,
             &merge_label,
         );
+        add_end = Some(ctx.current_block_label());
         ctx.current_block = store_idx;
     }
     if old_tested && plain_value {
@@ -401,12 +403,21 @@ pub(super) fn emit(
         blk.store(DOUBLE, &stored, &slot);
         blk.br(&merge_label);
     }
+    let fast_end = ctx.current_block_label();
     ctx.current_block = cold_idx;
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_FALLBACK);
-    fallback(ctx)?;
+    let kept = fallback(ctx)?;
+    let slow_end = ctx.current_block_label();
     ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
-    Ok(())
+    if kept == val_double {
+        return Ok(kept);
+    }
+    let mut incoming = vec![(val_double, fast_end.as_str()), (&kept, slow_end.as_str())];
+    if let Some(label) = &add_end {
+        incoming.push((val_double, label));
+    }
+    Ok(ctx.block().phi(DOUBLE, &incoming))
 }
 
 /// R-ELEM-ADD: the store of a plain double into the hole `slot` at

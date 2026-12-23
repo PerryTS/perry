@@ -485,8 +485,7 @@ pub(crate) unsafe fn set_symbol_property_with_strictness(
     if let Some(class_id) = crate::object::class_ref_id(obj_f64) {
         let sym_key = sym_key_from_f64(sym_f64);
         if sym_key != 0 {
-            class_ref_symbol_write(class_id, obj_f64, sym_f64, sym_key, value_f64, strict);
-            return value_f64;
+            return class_ref_symbol_write(class_id, obj_f64, sym_f64, sym_key, value_f64, strict);
         }
     }
     if let Some(owner) = crate::typedarray_props::typed_array_addr_from_value(obj_f64) {
@@ -520,15 +519,15 @@ unsafe fn class_ref_symbol_write(
     sym_key: usize,
     value_f64: f64,
     strict: i32,
-) {
+) -> f64 {
     if (obj_f64.to_bits() >> 48) == 0x7FFD
         && accessors::symbol_may_have_accessor(sym_key)
         && !object_symbol_data_property_exists(obj_key_from_f64(obj_f64), sym_key)
     {
-        crate::proxy::js_put_value_set(obj_f64, sym_f64, value_f64, obj_f64, strict);
-        return;
+        return crate::proxy::js_put_value_set(obj_f64, sym_f64, value_f64, obj_f64, strict);
     }
     super::store_class_static_symbol_root(class_id, sym_key, value_f64.to_bits());
+    value_f64
 }
 
 /// Computed-key object literal function-name inference. Storage stays on the

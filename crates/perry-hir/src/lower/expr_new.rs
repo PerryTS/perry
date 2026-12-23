@@ -88,6 +88,7 @@ fn error_ctor_all_operands(
 mod helpers;
 mod member;
 mod non_ident;
+pub(in crate::lower) mod written_global;
 
 pub(crate) use helpers::{
     callee_is_generic_construct_shape, global_name_has_user_binding, global_property_new_dynamic,
@@ -162,6 +163,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     let new_byte_offset = new_expr.span.lo.0;
     #[cfg(feature = "native-frontend-host")]
     if let Some(expr) = super::native_host::lower_new(ctx, new_expr)? {
+        return Ok(expr);
+    }
+    // A constructor the program may have replaced on the global object is read
+    // from it, before any arm below allocates by its name.
+    if let Some(expr) = written_global::try_written_new(ctx, new_expr)? {
         return Ok(expr);
     }
 

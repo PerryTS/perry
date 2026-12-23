@@ -45,6 +45,10 @@ struct Arms<'a> {
     /// MATHC5: the value calls proven to call `Math.<m>`: call byte offset
     /// to the member `m`.
     aliases: &'a BTreeMap<u32, String>,
+    /// Every pair takes its intrinsic, without a verdict
+    /// ([`take_intrinsic_arms`]), and its `ns.member` is noted here, one a
+    /// line.
+    all: Option<&'a std::cell::RefCell<BTreeSet<String>>>,
 }
 
 impl Arms<'_> {
@@ -128,7 +132,16 @@ fn pick(e: &mut Expr, proven: Arms<'_>) {
     {
         if let Expr::NamespacePatched(ns) = condition.as_ref() {
             if let Some(offset) = pair_offset(ns, then_expr) {
-                let arm = if proven.dead || intrinsic_selected(offset, proven.proven) {
+                if let (Some(bound), Some(Expr::PropertyGet { property, .. })) =
+                    (proven.all, pair_callee(ns, then_expr))
+                {
+                    let mut bound = bound.borrow_mut();
+                    bound.insert(format!("{ns}.{property}\n"));
+                }
+                let arm = if proven.all.is_some()
+                    || proven.dead
+                    || intrinsic_selected(offset, proven.proven)
+                {
                     std::mem::replace(else_expr.as_mut(), Expr::Undefined)
                 } else {
                     proven.kept.set(proven.kept.get() + 1);
@@ -257,6 +270,7 @@ pub fn pick_namespace_pair_arms(
             dead: false,
             kept: &kept,
             aliases,
+            all: None,
         },
     );
     kept.get()
@@ -265,8 +279,11 @@ pub fn pick_namespace_pair_arms(
 /// Replace every namespace pair of `module` by its intrinsic arm: the HIR the
 /// module has without the pairs. The optional-feature scan reads this view
 /// before the facts run (MATHC4), so a pair's generic arm selects no runtime
-/// feature unless the pick keeps it.
-pub fn take_intrinsic_arms(module: &mut Module) {
+/// feature unless the pick keeps it. Returns the members (`ns.member`, one a
+/// line) those calls are bound to: no verdict looked at the program's stores,
+/// so the runtime guard is armed with them (`builtin_write_flag`).
+pub fn take_intrinsic_arms(module: &mut Module) -> BTreeSet<String> {
+    let bound = Default::default();
     let none = BTreeSet::new();
     let kept = std::cell::Cell::new(0);
     let aliases = BTreeMap::new();
@@ -275,11 +292,13 @@ pub fn take_intrinsic_arms(module: &mut Module) {
         Arms {
             proven: &none,
             inactive: &none,
-            dead: true,
+            dead: false,
             kept: &kept,
             aliases: &aliases,
+            all: Some(&bound),
         },
     );
+    bound.into_inner()
 }
 
 fn module_arms(module: &mut Module, proven: Arms<'_>) {
@@ -437,13 +456,18 @@ mod tests {
     #[test]
     fn mathc3_no_inactive_body_keeps_the_verdict_pick() {
         let mut m = module();
-        pick_namespace_pair_arms(
+        let kept = pick_namespace_pair_arms(
             &mut m,
             &BTreeSet::from([10]),
             &BTreeSet::new(),
             &BTreeMap::new(),
         );
         assert_eq!(arms(&m), ["intrinsic", "generic", "generic"]);
+        assert_eq!(kept, 2);
+        // With no verdict every call is bound, and the runtime guard is armed
+        // with the members.
+        let bound = take_intrinsic_arms(&mut module());
+        assert_eq!(bound, BTreeSet::from(["Math.cos\n".into()]));
     }
 
     /// MATHC5: a proven value call `c(1)` (offset 40) becomes `(c, MathCos(1))`;

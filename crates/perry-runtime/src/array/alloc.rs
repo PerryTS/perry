@@ -27,15 +27,17 @@ pub(crate) fn array_length_from_number_or_throw(number: f64) -> u32 {
 }
 
 pub(crate) fn array_length_from_property_value_or_throw(value: f64) -> u32 {
-    let number = crate::builtins::js_number_coerce(value);
     if (value.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
-        return array_length_from_number_or_throw(number);
+        return array_length_from_number_or_throw(crate::builtins::js_number_coerce(value));
     }
     // 10.4.2.4 ArraySetLength steps 3-5: newLen = ToUint32( Desc.[[Value]] ) and
     // numberLen = ToNumber( Desc.[[Value]] ) convert the value TWICE (an object's
     // valueOf runs twice); a RangeError unless newLen == numberLen. The Number
     // fast path above converts nothing and adds no call.
-    let again = crate::builtins::js_number_coerce(value);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let number = crate::builtins::js_number_coerce(value.get_nanbox_f64());
+    let again = crate::builtins::js_number_coerce(value.get_nanbox_f64());
     let new_len = if number.is_finite() {
         number.trunc().rem_euclid(4_294_967_296.0)
     } else {
