@@ -1,6 +1,7 @@
 // #10594: a method named like a Date, Number or Array builtin on a receiver of
 // another kind is an ordinary method call. Every receiver reaches the same call
-// site through one untyped parameter, so the site sees each kind in turn.
+// site through one untyped parameter, so the site sees each kind in turn. No
+// class here declares one of the names: that sends its calls to class dispatch.
 const log: string[] = [];
 const say = (name: string, f: () => any) => {
   let r: any;
@@ -73,8 +74,6 @@ for (let i = 0; i < 6; i++) {
   seen.push(getTime(day));
 }
 log.push(seen.join());
-class Stamp extends Date { getTime() { return super.getTime() + 1; } }
-say("subclass", () => getTime(new Stamp(10)) + "," + toISOString(new Stamp(10)));
 // Live across collections: the receiver and the arguments stay rooted.
 let sum = 0;
 for (let i = 0; i < 60000; i++) {
