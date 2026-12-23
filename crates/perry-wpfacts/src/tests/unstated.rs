@@ -110,7 +110,8 @@ fn a_submodule_tag_and_process_permission_are_not_claimed_absent() {
 
 /// Mechanism D: `node:os.constants`, `node:fs.constants`,
 /// `node:crypto.constants` and `node:v8.startupSnapshot` declare only
-/// `__module__`; their members come from a runtime table. A member read is not `undefined`, so the branch it takes
+/// `__module__`; their members come from a runtime table. A member read, by
+/// name or under a computed key, is not `undefined`, so the branch it takes
 /// runs, and a value stored on `os.constants.errno` is read back.
 #[test]
 fn a_constant_table_member_is_not_claimed_absent() {
@@ -119,13 +120,15 @@ fn a_constant_table_member_is_not_claimed_absent() {
         ("fs", "constants.O_EXCL"),
         ("crypto", "constants.SSL_OP_ALL"),
         ("v8", "startupSnapshot.isBuildingSnapshot"),
+        ("os", "constants[process.argv[2]]"),
+        ("fs", "constants[process.argv[2]]"),
     ] {
         let src = format!(
             r#"
             import * as m from "node:{module}";
             const plain: any = {{ yes: 1, no: 2 }};
             const c: any = m.{member};
-            if (c) console.log(plain.yes);
+            if (typeof c !== "string" && c) console.log(plain.yes);
             "#
         );
         let l = site(&src, "yes");
