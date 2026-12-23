@@ -15,6 +15,11 @@ fn held(expr: &str) -> String {
          const ab = new ArrayBuffer(16);\n\
          h.v = {expr};\nconsole.log(h.v);\n"
     ));
+    kind_of(&pf)
+}
+
+/// The kinds field `v` holds.
+fn kind_of(pf: &ProgramFacts) -> String {
     let d = pf.dump_text();
     let line = d.lines().find(|l| l.contains(" F v "));
     let line = line.unwrap_or_else(|| panic!("no field v\n{d}"));
@@ -59,6 +64,34 @@ fn bufbirth_accumulator_is_not_its_initial_value() {
             )),
             held("((s: number) => { s += Buffer.alloc(8).readUInt32LE(0); return s; })(0)"),
             "{b}"
+        );
+    }
+}
+
+/// `os.userInfo({ encoding: "buffer" })` has Buffer text fields and Number
+/// ids; `buffer.transcode` is a function of the module and makes a Buffer.
+#[test]
+fn bufbirth_user_info_and_transcode_make_buffers() {
+    let of = |import: &str, expr: &str| {
+        let pf = facts(&format!(
+            "{import}\nclass H {{ v: any = \"\"; }}\nconst h = new H();\n\
+             h.v = {expr};\nconsole.log(h.v);\n"
+        ));
+        kind_of(&pf)
+    };
+    let os = "import * as os from \"node:os\";";
+    let info = "os.userInfo({ encoding: \"buffer\" })";
+    let buffer =
+        "import * as buffer from \"node:buffer\";\nimport { transcode } from \"node:buffer\";";
+    let read = of("", "Buffer.alloc(8).readUInt32LE(0)");
+    assert_eq!(of(os, &format!("{info}.homedir.readUInt32LE(0)")), read);
+    assert_eq!(of(os, &format!("{info}.uid")), read);
+    let recoded = "transcode(Buffer.from(\"abcd\"), \"utf8\", \"latin1\")";
+    for f in ["", "buffer."] {
+        assert_eq!(
+            of(buffer, &format!("{f}{recoded}.readUInt32LE(0)")),
+            read,
+            "{f}"
         );
     }
 }

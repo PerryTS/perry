@@ -536,6 +536,30 @@ impl<'a> Gen<'a> {
                 self.m.edge(a, n);
                 n
             }
+            // `os.userInfo({ encoding: "buffer" })`: an ordinary object whose
+            // text fields are Buffers (Node lib/os.js; perry-runtime os.rs
+            // `js_os_user_info_impl(true)`), `shell` null where the system
+            // has none, `uid` and `gid` Numbers.
+            Expr::OsUserInfoBuffer => {
+                let (info, n) = self.bobj(fx.module, "Object()");
+                for key in ["username", "homedir", "shell"] {
+                    let (text, held) = self.bobj(fx.module, "Buffer");
+                    let bytes = self.m.field_any(text);
+                    self.m.add_prim(bytes, prim::NUM);
+                    let name = self.m.atom(key);
+                    let field = self.m.field(info, name);
+                    self.m.edge(held, field);
+                    if key == "shell" {
+                        self.m.add_prim(field, prim::NULL);
+                    }
+                }
+                for key in ["uid", "gid"] {
+                    let key = self.m.atom(key);
+                    let field = self.m.field(info, key);
+                    self.m.add_prim(field, prim::NUM);
+                }
+                n
+            }
             Expr::ProcessEnv
             | Expr::ProcessMemoryUsage
             | Expr::ProcessVersions
@@ -548,7 +572,6 @@ impl<'a> Gen<'a> {
             | Expr::OsCpus
             | Expr::OsNetworkInterfaces
             | Expr::OsUserInfo
-            | Expr::OsUserInfoBuffer
             | Expr::OsLoadavg
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
