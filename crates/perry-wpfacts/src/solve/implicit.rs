@@ -419,6 +419,13 @@ impl Model {
             .iter()
             .map(|k| Key::Named(self.atom(k)))
             .collect();
+        // Of a typed array alone the text of depth -1 has the `length` (node
+        // lib/internal/util/inspect.js `formatRaw`): no key of `READS`, which
+        // is read on every value.
+        if proto == Protocol::ShallowInspect && self.may_be_typed_array(t) {
+            let length = self.atom("length");
+            reads.push(Key::Named(length));
+        }
         // JSON (25.5.2.2 SerializeJSONProperty): after the `toJSON` lookup
         // (a chain [[Get]], `keys`), a callable value serializes as
         // `undefined` and is never descended (step 10); any other object

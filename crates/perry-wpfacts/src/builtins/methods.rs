@@ -732,15 +732,6 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         },
         _ => false,
     };
-    // 10.4.4.6 CreateUnmappedArgumentsObject step 7, 10.4.4.7 step 20: an
-    // arguments object's own `@@iterator` is `%Array.prototype.values%`.
-    if !m.args_iterator_sabotage
-        && name.as_deref() == Some(super::WK_ITERATOR)
-        && matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-            if matches!(m.tmpls[tm as usize].kind, TmplKind::Args { .. }))
-    {
-        return collections::array_method_on(m, t, "values", call);
-    }
     let name = match name {
         Some(n) if n.starts_with(WK_PREFIX) && !described => None,
         n => n,
@@ -902,13 +893,9 @@ fn object_proto_holds(m: &mut Model, t: Tok, native: &str, name: &str, call: Cal
     let Some(declared) = declared else {
         return false;
     };
-    let holder_is_object_proto = match members::realm_chain_find(declared, name) {
-        members::RealmFind::Own(_, holder) => {
-            holder.name == "Object.prototype" || m.proto_recv_sabotage
-        }
-        members::RealmFind::Absent | members::RealmFind::Unstated => false,
-    };
-    if !holder_is_object_proto {
+    let found = members::realm_chain_find(declared, name);
+    let sabotaged = m.proto_recv_sabotage && matches!(found, members::RealmFind::Own(..));
+    if !members::held_by_object_proto(&found) && !sabotaged {
         return false;
     }
     let a = m.atom(name);

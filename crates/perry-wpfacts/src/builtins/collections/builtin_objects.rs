@@ -509,6 +509,25 @@ pub(in crate::builtins) fn bobj_method(
             let p = members::url_inherited(&what, n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
+        // A member its chain declares as an accessor or a primitive
+        // (`view.length()`): EvaluateCall (13.3.6.2) reads it and calls
+        // what the read gave.
+        (_, Some(n)) if members::declared_value_member(&what, n) => {
+            let recv = m.node_l("member-value-receiver");
+            let read = m.node_l("member-value");
+            let key = Key::Named(m.atom(n));
+            let region = m.thrown;
+            m.cons(
+                recv,
+                Cons::Load {
+                    key,
+                    dst: read,
+                    region,
+                },
+            );
+            m.cons(read, Cons::Call { call });
+            m.add_tok(recv, t);
+        }
         // The same for a view, a TextEncoder, a TextDecoder and a Timeout.
         (_, Some(n)) if members::object_proto_inherited(&what, n).is_some() => {
             let p = members::object_proto_inherited(&what, n).expect("inherited");

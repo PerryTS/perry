@@ -1541,7 +1541,6 @@ impl Protocol {
                 "name",
                 "errors",
                 "cause",
-                "length",
                 "byteLength",
                 "href",
             ],

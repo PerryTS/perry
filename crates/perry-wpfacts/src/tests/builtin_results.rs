@@ -157,3 +157,33 @@ fn a_container_of_containers_holds_them_under_a_named_key() {
 fn object_value_of_a_primitive_is_its_wrapper() {
     assert_eq!(of("Object.prototype.valueOf.call(5)"), "str|builtin*1");
 }
+
+/// A member a prototype declares as an accessor or a primitive is no
+/// method: the call reads it and throws (13.3.6.2 EvaluateCall, 7.3.14 Call
+/// step 2), under a symbol key as under a String.
+#[test]
+fn a_member_that_is_no_method_returns_nothing() {
+    for view in ["new Uint8Array(4)", "b", "new ArrayBuffer(4)"] {
+        for key in ["byteLength", "[Symbol.toStringTag]", "[Symbol.toPrimitive]"] {
+            let key = key
+                .strip_prefix('[')
+                .map_or(format!(".{key}"), |k| format!("[{k}"));
+            assert_eq!(of(&format!("({view} as any){key}()")), "str", "{view}{key}");
+        }
+    }
+    assert_eq!(of("(new Date(0) as any)[Symbol.iterator]()"), "str");
+    assert_eq!(
+        of("new Date(0)[Symbol.toPrimitive](\"number\")"),
+        PRIMITIVES
+    );
+}
+
+/// The own `@@iterator` of an `arguments` object is under a symbol key: an
+/// index read holds the arguments alone.
+#[test]
+fn an_index_of_arguments_is_no_iterator() {
+    assert_eq!(
+        of("(function (_: number): any { return arguments[_]; })(1)"),
+        "num|str|undef"
+    );
+}

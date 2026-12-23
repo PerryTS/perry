@@ -186,6 +186,12 @@ fn an_unnamed_error_reads_its_cause() {
     assert_eq!(after("class E extends Error { get other(): any { h.v = 1; return 0; } }\nE.prototype.constructor = undefined as any;", "new E()"), NOT_RUN);
 }
 
+/// Control: of a value that is no typed array the text has no `length`.
+#[test]
+fn an_unnamed_object_does_not_read_its_length() {
+    assert_eq!(after("class A { get length(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;", "new A()"), NOT_RUN);
+}
+
 #[test]
 fn an_unnamed_typed_array_reads_its_length() {
     assert_eq!(after("class A extends Uint8Array { get length(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;", "new A(1)"), RUN);

@@ -248,9 +248,14 @@ pub(super) fn family_member(
 }
 
 /// %ThrowTypeError% (ECMA-262 10.2.4.1), the getter and setter of a strict
-/// function's `arguments.callee`.
+/// function's `arguments.callee`: the realm's one function, by its
+/// declaration (it never returns).
 pub(crate) fn throw_type_error(m: &mut Model) -> Tok {
-    builtin_fn(m, "%ThrowTypeError%")
+    let e = members::realm_entry("%ThrowTypeError%").expect("the realm declares it");
+    m.tok(TokKind::BuiltinFn(Native::Member {
+        identity: e.name,
+        holder: None,
+    }))
 }
 
 /// The own `@@iterator` of the `arguments` object `t` (ECMA-262 10.4.4.6
@@ -258,11 +263,26 @@ pub(crate) fn throw_type_error(m: &mut Model) -> Tok {
 /// .values%, the realm's function whatever the program wrote onto
 /// `Array.prototype`.
 pub(crate) fn arguments_iterator(m: &mut Model, t: Tok) {
+    if m.args_iterator_sabotage {
+        return;
+    }
     let key = m.atom(super::collections::WK_ITERATOR);
     let own = m.field(t, key);
-    let values = m.atom("values");
-    family_member(m, None, Family::Array, None, values, own);
+    let values = arguments_values(m);
+    m.add_tok(own, values);
 }
+
+/// %Array.prototype.values% (ECMA-262 23.1.3.35), the function value the
+/// realm declares.
+pub(crate) fn arguments_values(m: &mut Model) -> Tok {
+    m.tok(ARGUMENTS_VALUES)
+}
+
+/// The token of `arguments_values`.
+pub(crate) const ARGUMENTS_VALUES: TokKind = TokKind::BuiltinFn(Native::Member {
+    identity: "Array.prototype.values",
+    holder: None,
+});
 
 /// `dst` ⊇ the intrinsic prototype of family `fam` (`what`: its kind) as a
 /// value (`x.__proto__` of a receiver of the family), rule OPROTO: exactly
