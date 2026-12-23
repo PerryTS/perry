@@ -833,8 +833,8 @@ fn decode_readable_base64_chunk(stream: f64, raw: usize) -> Option<f64> {
 
 fn flush_readable_decoder(stream: f64) {
     if readable_encoding_tag(stream) == Some(0) {
-        // #9490: an incomplete UTF-8 sequence at end-of-stream flushes as a
-        // single U+FFFD, in its own final chunk.
+        // An incomplete UTF-8 sequence at end-of-stream flushes in its own
+        // final chunk, as one U+FFFD per invalid sequence in it.
         let held = readable_utf8_remainder_bytes(stream);
         set_readable_utf8_remainder_bytes(stream, &[]);
         if !held.is_empty() {

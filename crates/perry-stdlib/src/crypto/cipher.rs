@@ -1729,15 +1729,28 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
 }
 
 fn decoding_mode(tag: EncodingTag) -> DecodingMode {
-    match tag.0 {
-        1 => DecodingMode::Hex,
-        2 => DecodingMode::Base64,
-        3 => DecodingMode::Base64Url,
-        4 => DecodingMode::Latin1,
-        5 => DecodingMode::Ascii,
-        6 => DecodingMode::Utf16Le,
-        _ => DecodingMode::Utf8,
+    match tag {
+        EncodingTag::Utf8 => DecodingMode::Utf8,
+        EncodingTag::Hex => DecodingMode::Hex,
+        EncodingTag::Base64 => DecodingMode::Base64,
+        EncodingTag::Base64Url => DecodingMode::Base64Url,
+        EncodingTag::Latin1 => DecodingMode::Latin1,
+        EncodingTag::Ascii => DecodingMode::Ascii,
+        EncodingTag::Utf16Le => DecodingMode::Utf16Le,
     }
+}
+
+/// The output encoding; `None` stands for a Buffer. Node converts ECDH's to a
+/// string, but here it refuses any truthy value that is not a string or a
+/// String object.
+unsafe fn output_encoding(value: f64) -> Result<Option<DecodingMode>, super::ecdh::EcdhError> {
+    if perry_runtime::value::js_is_truthy(value) != 0
+        && !JSValue::from_bits(value.to_bits()).is_any_string()
+        && !js_truthy(perry_runtime::object::js_util_types_is_string_object(value))
+    {
+        return Err(super::ecdh::EcdhError::Encoding(value));
+    }
+    Ok(super::ecdh::ecdh_output_encoding(value)?.map(decoding_mode))
 }
 
 /// Re-state the payload's native bytes before a throw, which skips the
@@ -1759,8 +1772,8 @@ unsafe fn restate_external_bytes(
 /// or the text the object's decoder makes of it. As in Node, the encoding is
 /// checked after the cipher has consumed the input, and the first one stays.
 ///
-/// `state` is a raw pointer because reading the encoding can run the program's
-/// own `toString`, which may call back into this object.
+/// `state` is a raw pointer because reading a String object can run its own
+/// `toString`, which may call back into this object.
 unsafe fn output_value(
     state: *mut CipherState,
     this_root: &perry_runtime::gc::RuntimeHandle<'_>,
@@ -1768,8 +1781,8 @@ unsafe fn output_value(
     encoding: &perry_runtime::gc::RuntimeHandle<'_>,
     last: bool,
 ) -> f64 {
-    let mode = match super::ecdh::ecdh_output_encoding(encoding.get_nanbox_f64()) {
-        Ok(Some(tag)) => decoding_mode(tag),
+    let mode = match output_encoding(encoding.get_nanbox_f64()) {
+        Ok(Some(mode)) => mode,
         Ok(None) => return nanbox_pointer_f64(alloc_buffer_from_slice(&output) as usize),
         Err(error) => {
             // A throw skips Rust drops.
@@ -1787,11 +1800,16 @@ unsafe fn output_value(
         restate_external_bytes(&*state, this_root);
         throw_encoding_change(current, encoding.get_nanbox_f64())
     }
-    nanbox_str(if last {
-        decoder.end(Some(&output))
+    let text = if last {
+        decoder.end(&output)
     } else {
         decoder.write(&output)
-    })
+    };
+    drop(output);
+    nanbox_str(text.unwrap_or_else(|error| {
+        restate_external_bytes(&*state, this_root);
+        error.throw()
+    }))
 }
 
 unsafe fn throw_encoding_change(current: DecodingMode, encoding: f64) -> ! {

@@ -585,29 +585,35 @@ pub(crate) fn parse_x25519_public_surrogate(value: &str) -> Option<[u8; 32]> {
 }
 
 /// Buffer-style string encoding tag, matching `js_buffer_from_string` /
-/// `js_buffer_to_string`:
-/// 0 = utf8, 1 = hex, 2 = base64, 3 = base64url, 4 = latin1/binary,
-/// 5 = ascii, 6 = utf16le/ucs2. Used by `crypto.createSecretKey(str, enc)`
+/// `js_buffer_to_string`. Used by `crypto.createSecretKey(str, enc)`
 /// (#2954) and `cipher.update(str, inputEnc, outputEnc)` / `cipher.final(enc)`
 /// (#3381) so crypto reuses the exact same Node-compatible string decoding /
 /// encoding rules as `Buffer`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct EncodingTag(pub i32);
+#[repr(i32)]
+pub(super) enum EncodingTag {
+    Utf8 = 0,
+    Hex = 1,
+    Base64 = 2,
+    Base64Url = 3,
+    Latin1 = 4,
+    Ascii = 5,
+    Utf16Le = 6,
+}
 
 /// Map a lowercase encoding name to its Buffer tag, or `None` for an unknown
 /// name. Node throws `TypeError [ERR_UNKNOWN_ENCODING]` for unknown names.
 pub(super) fn encoding_tag_from_name(name: &str) -> Option<EncodingTag> {
-    let tag = match name {
-        "utf8" | "utf-8" => 0,
-        "hex" => 1,
-        "base64" => 2,
-        "base64url" => 3,
-        "latin1" | "binary" => 4,
-        "ascii" => 5,
-        "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => 6,
+    Some(match name {
+        "utf8" | "utf-8" => EncodingTag::Utf8,
+        "hex" => EncodingTag::Hex,
+        "base64" => EncodingTag::Base64,
+        "base64url" => EncodingTag::Base64Url,
+        "latin1" | "binary" => EncodingTag::Latin1,
+        "ascii" => EncodingTag::Ascii,
+        "utf16le" | "utf-16le" | "ucs2" | "ucs-2" => EncodingTag::Utf16Le,
         _ => return None,
-    };
-    Some(EncodingTag(tag))
+    })
 }
 
 /// Throw Node's `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>`.
@@ -622,7 +628,7 @@ pub(super) unsafe fn throw_unknown_encoding(name: &[u8]) -> ! {
 /// Decode `str_bytes` (a JS string's stored bytes) into raw bytes per `tag`, as
 /// Node's `Buffer.from(string, encoding)`.
 pub(super) fn decode_string_bytes_with_tag(str_bytes: &[u8], tag: EncodingTag) -> Vec<u8> {
-    perry_runtime::buffer::string_bytes_in_encoding(str_bytes, tag.0).into_owned()
+    perry_runtime::buffer::string_bytes_in_encoding(str_bytes, tag as i32).into_owned()
 }
 
 /// Encode raw `bytes` into a JS string per `tag`, reusing the runtime's
@@ -632,7 +638,7 @@ pub(super) unsafe fn encode_bytes_with_tag(bytes: &[u8], tag: EncodingTag) -> f6
     if buf.is_null() {
         return f64::from_bits(JSValue::undefined().bits());
     }
-    let s = perry_runtime::buffer::js_buffer_to_string(buf as *const _, tag.0);
+    let s = perry_runtime::buffer::js_buffer_to_string(buf as *const _, tag as i32);
     nanbox_str(s)
 }
 
@@ -1612,15 +1618,18 @@ mod string_decoding_tests {
     fn strings_decode_by_utf16_code_unit() {
         // U+E9, U+20AC, U+1F600 (D83D DE00) and a lone D83D as stored.
         let text = ["\u{e9}\u{20ac}\u{1f600}".as_bytes(), &[0xed, 0xa0, 0xbd]].concat();
-        let decode = |tag| decode_string_bytes_with_tag(&text, EncodingTag(tag));
-        for one_byte in [4, 5] {
+        let decode = |tag| decode_string_bytes_with_tag(&text, tag);
+        for one_byte in [EncodingTag::Latin1, EncodingTag::Ascii] {
             assert_eq!(decode(one_byte), [0xe9, 0xac, 0x3d, 0x00, 0x3d]);
         }
         assert_eq!(
-            decode(6),
+            decode(EncodingTag::Utf16Le),
             [0xe9, 0, 0xac, 0x20, 0x3d, 0xd8, 0x00, 0xde, 0x3d, 0xd8]
         );
-        assert_eq!(decode(0), "\u{e9}\u{20ac}\u{1f600}\u{fffd}".as_bytes());
+        assert_eq!(
+            decode(EncodingTag::Utf8),
+            "\u{e9}\u{20ac}\u{1f600}\u{fffd}".as_bytes()
+        );
     }
 }
 

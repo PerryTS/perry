@@ -195,7 +195,7 @@ unsafe fn format_argument(value: f64) -> String {
         perry_runtime::builtins::js_util_format(values)
     };
     let text = js_string_bytes(text.to_bits()).unwrap_or_default();
-    String::from_utf8_lossy(&decode_string_bytes_with_tag(&text, EncodingTag(0))).into_owned()
+    String::from_utf8_lossy(&decode_string_bytes_with_tag(&text, EncodingTag::Utf8)).into_owned()
 }
 
 pub(super) fn ecdh_arg(args: &[f64], idx: usize) -> f64 {
@@ -236,10 +236,10 @@ pub(super) unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingT
 /// non-empty string is UTF-8.
 pub(super) unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
     let Some(name) = name_bytes(value) else {
-        return Ok(EncodingTag(0));
+        return Ok(EncodingTag::Utf8);
     };
     if name.is_empty() || name == b"buffer" {
-        return Ok(EncodingTag(0));
+        return Ok(EncodingTag::Utf8);
     }
     std::str::from_utf8(&name)
         .ok()
@@ -299,7 +299,7 @@ unsafe fn signed_bytes(method: &str, args: &[f64]) -> Option<Vec<u8>> {
         let encoding = ecdh_arg(args, 1);
         // `write(chunk, cb)` passes a callback, not an encoding.
         let tag = if js_is_function(encoding) || perry_runtime::value::js_is_truthy(encoding) == 0 {
-            EncodingTag(0)
+            EncodingTag::Utf8
         } else {
             string_from_jsvalue(encoding.to_bits())
                 .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
@@ -542,7 +542,7 @@ pub unsafe fn dispatch_verify(handle: i64, method: &str, args: &[f64]) -> f64 {
             // argument. A string with no encoding defaults to UTF-8.
             let sig_bytes = if let Some(signature) = js_string_bytes(signature.to_bits()) {
                 let encoding = encoding_tag_from_arg(Some(encoding.get_nanbox_f64()))
-                    .unwrap_or(EncodingTag(0));
+                    .unwrap_or(EncodingTag::Utf8);
                 decode_string_bytes_with_tag(&signature, encoding)
             } else {
                 argument_bytes(signature)

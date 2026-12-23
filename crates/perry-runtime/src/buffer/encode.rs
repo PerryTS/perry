@@ -81,13 +81,19 @@ pub extern "C" fn js_buffer_to_string(
 
 /// A decode whose result would exceed `MAX_STRING_LENGTH` UTF-16 units: the
 /// caller throws `ERR_STRING_TOO_LONG` once nothing Rust-owned is pending.
-pub(crate) struct StringTooLong;
+pub struct StringTooLong;
+
+impl StringTooLong {
+    pub fn throw(self) -> ! {
+        crate::string::throw_string_too_long()
+    }
+}
 
 /// Decode `bytes` in `encoding` (0 = utf8, 1 = hex, 2 = base64,
 /// 3 = base64url, 4 = latin1, 5 = ascii, 6 = utf16le). The result length is
 /// known from the encoding before anything is built; UTF-8 is measured after
 /// decoding (see [`try_utf8_string`]).
-pub(crate) fn decode_bytes_to_string(
+pub fn decode_bytes_to_string(
     bytes: &[u8],
     encoding: i32,
 ) -> Result<*mut StringHeader, StringTooLong> {

@@ -23,6 +23,8 @@
 //! struct for its utf8 mode, so `node:string_decoder` and the stream decoders
 //! cannot drift apart.
 
+use std::borrow::Cow;
+
 /// Incremental UTF-8 decode state: at most one partially-seen code point.
 ///
 /// The fields are public because `node:string_decoder` exposes them verbatim
@@ -79,150 +81,151 @@ impl Utf8StreamDecoder {
     /// callers must NOT emit a `'data'` event for an empty result, matching
     /// Node.
     pub fn write(&mut self, bytes: &[u8]) -> String {
-        write_utf8(self, bytes)
+        String::from_utf8_lossy(&self.take_complete(bytes, Grouping::Utf8)).into_owned()
     }
 
     /// Flush at end-of-stream: any held partial becomes U+FFFD, exactly as
     /// `StringDecoder.prototype.end` does. Node emits this as its own final
     /// `'data'` event, before `'end'`.
     pub fn end(&mut self, bytes: Option<&[u8]>) -> String {
-        end_utf8(self, bytes)
+        let rest = self.take_all(bytes.unwrap_or_default(), Grouping::Utf8);
+        String::from_utf8_lossy(&rest).into_owned()
     }
 }
 
-/// Detect a multi-byte UTF-8 lead in the final 0–3 bytes of `buf`.
-/// Returns the number of bytes that should be buffered for the next
-/// write (so they aren't returned as garbled output). Mirrors the
-/// `utf8CheckIncomplete` function in Node's `lib/string_decoder.js`.
-fn utf8_check_incomplete(state: &mut Utf8StreamDecoder, buf: &[u8]) -> usize {
-    let mut i = buf.len();
-    // Walk back from the end of the buffer up to 3 bytes — the longest
-    // UTF-8 lead sequence the trailing bytes could need to wait for.
-    let walk = if buf.len() >= 3 { 3 } else { buf.len() };
-    let mut steps = 0usize;
-    while steps < walk {
-        i -= 1;
-        steps += 1;
-        let b = buf[i];
-        // Continuation byte 10xxxxxx — keep walking.
-        if (b & 0xC0) == 0x80 {
-            continue;
-        }
-        // 4-byte lead 11110xxx.
-        if (b & 0xF8) == 0xF0 {
-            // We've already walked `steps - 1` continuation bytes plus
-            // this lead; we need 4 total, so we still need
-            // `4 - steps` bytes.
-            if steps < 4 {
-                state.last_need = (4 - steps) as u8;
-                state.last_total = 4;
-                let start = buf.len() - steps;
-                state.last_char_len = steps as u8;
-                state.last_char[..steps].copy_from_slice(&buf[start..]);
-                return steps;
-            }
-            return 0;
-        }
-        // 3-byte lead 1110xxxx.
-        if (b & 0xF0) == 0xE0 {
-            if steps < 3 {
-                state.last_need = (3 - steps) as u8;
-                state.last_total = 3;
-                let start = buf.len() - steps;
-                state.last_char_len = steps as u8;
-                state.last_char[..steps].copy_from_slice(&buf[start..]);
-                return steps;
-            }
-            return 0;
-        }
-        // 2-byte lead 110xxxxx.
-        if (b & 0xE0) == 0xC0 {
-            if steps < 2 {
-                state.last_need = (2 - steps) as u8;
-                state.last_total = 2;
-                let start = buf.len() - steps;
-                state.last_char_len = steps as u8;
-                state.last_char[..steps].copy_from_slice(&buf[start..]);
-                return steps;
-            }
-            return 0;
-        }
-        // ASCII byte 0xxxxxxx — nothing to buffer.
-        return 0;
-    }
-    0
+/// How an encoding groups bytes, so which trailing ones have to wait.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Grouping {
+    Utf8,
+    Utf16Le,
+    Base64,
 }
 
-/// Decode `bytes` against the existing partial-codepoint state, mutating
-/// `state` to reflect any new trailing partial. Returns the decoded
-/// string. UTF-8 invalid sequences are replaced with U+FFFD, matching
-/// Node's `lossy` UTF-8 decoder behavior.
-fn write_utf8(state: &mut Utf8StreamDecoder, bytes: &[u8]) -> String {
-    let mut out = String::new();
+impl Grouping {
+    /// The incomplete group `bytes` ends with: its length here and its total
+    /// length, both 0 when there is none.
+    fn incomplete_tail(self, bytes: &[u8]) -> (usize, usize) {
+        let len = bytes.len();
+        match self {
+            Grouping::Utf8 => utf8_incomplete_tail(bytes),
+            Grouping::Utf16Le if len % 2 == 1 => (1, 2),
+            // A high surrogate waits for the unit after it.
+            Grouping::Utf16Le if len > 0 && bytes[len - 1] & 0xFC == 0xD8 => (2, 4),
+            Grouping::Utf16Le => (0, 0),
+            Grouping::Base64 if len % 3 > 0 => (len % 3, 3),
+            Grouping::Base64 => (0, 0),
+        }
+    }
+}
 
-    // Stitch the buffered partial together with the new input first.
-    if state.last_need > 0 {
-        // A byte that is not a continuation ends the partial there and starts
-        // a character of its own.
-        let need = state.last_need as usize;
-        let taken = bytes
-            .iter()
-            .take(need)
-            .take_while(|&&b| (b & 0xC0) == 0x80)
-            .count();
+impl Utf8StreamDecoder {
+    /// The bytes that can be decoded once `bytes` arrives, holding back the
+    /// incomplete group at the end. They are `bytes` itself, not a copy, when
+    /// nothing was held.
+    ///
+    /// The held group and the rest are cut apart as Node's `DecodeData` does:
+    /// the unit that completes a held UTF-16 byte is decoded even if it is a
+    /// high surrogate.
+    pub fn take_complete<'a>(&mut self, bytes: &'a [u8], grouping: Grouping) -> Cow<'a, [u8]> {
+        if self.last_need == 0 {
+            return Cow::Borrowed(self.hold_tail(bytes, grouping));
+        }
+        let need = self.last_need as usize;
+        let taken = match grouping {
+            // A byte that is not a continuation ends the held sequence there
+            // and starts a character of its own.
+            Grouping::Utf8 => bytes
+                .iter()
+                .take(need)
+                .take_while(|&&b| (b & 0xC0) == 0x80)
+                .count(),
+            Grouping::Utf16Le | Grouping::Base64 => bytes.len().min(need),
+        };
         let (more, rest) = bytes.split_at(taken);
-        let held = state.last_char_len as usize;
-        state.last_char[held..held + taken].copy_from_slice(more);
-        state.last_char_len += taken as u8;
-        state.last_need -= taken as u8;
-        if state.last_need > 0 && rest.is_empty() {
-            return out;
+        let held = self.last_char_len as usize;
+        self.last_char[held..held + taken].copy_from_slice(more);
+        self.last_char_len += taken as u8;
+        self.last_need -= taken as u8;
+        if self.last_need > 0 && rest.is_empty() {
+            return Cow::Borrowed(&[]);
         }
-        out.push_str(&take_partial(state));
-        out.push_str(&write_utf8_tail(state, rest));
-        return out;
+        let mut complete = Vec::with_capacity(held + bytes.len());
+        self.release_held(&mut complete);
+        complete.extend_from_slice(self.hold_tail(rest, grouping));
+        Cow::Owned(complete)
     }
 
-    out.push_str(&write_utf8_tail(state, bytes));
-    out
-}
-
-/// Decode the held bytes as they are, complete or not, and hold nothing.
-fn take_partial(state: &mut Utf8StreamDecoder) -> String {
-    let text = String::from_utf8_lossy(state.pending_bytes()).into_owned();
-    state.last_need = 0;
-    state.last_total = 0;
-    state.last_char_len = 0;
-    text
-}
-
-/// Tail half of `write_utf8`: assumes `state.last_need == 0` on entry.
-/// Splits a trailing incomplete code point off into `state`.
-fn write_utf8_tail(state: &mut Utf8StreamDecoder, bytes: &[u8]) -> String {
-    if bytes.is_empty() {
-        return String::new();
+    /// Every byte still to decode at the end of the input, `bytes` last;
+    /// nothing is held afterwards. An odd UTF-16 byte is dropped.
+    pub fn take_all<'a>(&mut self, bytes: &'a [u8], grouping: Grouping) -> Cow<'a, [u8]> {
+        let mut all = Cow::Borrowed(bytes);
+        if self.last_need > 0 {
+            let mut joined = Vec::with_capacity(self.last_char_len as usize + bytes.len());
+            self.release_held(&mut joined);
+            joined.extend_from_slice(bytes);
+            all = Cow::Owned(joined);
+        }
+        if grouping == Grouping::Utf16Le && all.len() % 2 == 1 {
+            match &mut all {
+                Cow::Borrowed(all) => *all = &all[..all.len() - 1],
+                Cow::Owned(all) => all.truncate(all.len() - 1),
+            }
+        }
+        all
     }
-    let trail = utf8_check_incomplete(state, bytes);
-    let head = &bytes[..bytes.len() - trail];
-    String::from_utf8_lossy(head).into_owned()
+
+    /// Hold the incomplete group `bytes` ends with; returns what precedes it.
+    fn hold_tail<'a>(&mut self, bytes: &'a [u8], grouping: Grouping) -> &'a [u8] {
+        let (held, total) = grouping.incomplete_tail(bytes);
+        let (complete, tail) = bytes.split_at(bytes.len() - held);
+        if held > 0 {
+            self.last_char[..held].copy_from_slice(tail);
+            self.last_char_len = held as u8;
+            self.last_total = total as u8;
+            self.last_need = (total - held) as u8;
+        }
+        complete
+    }
+
+    fn release_held(&mut self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.pending_bytes());
+        self.last_need = 0;
+        self.last_total = 0;
+        self.last_char_len = 0;
+    }
 }
 
-/// `decoder.end([buf?])` — flush the incomplete state, one U+FFFD per invalid
-/// sequence in it, matching Node's behavior.
-fn end_utf8(state: &mut Utf8StreamDecoder, bytes: Option<&[u8]>) -> String {
-    let mut out = match bytes {
-        Some(b) => write_utf8(state, b),
-        None => String::new(),
-    };
-    if state.last_need > 0 {
-        out.push_str(&take_partial(state));
+/// [`Grouping::incomplete_tail`] for UTF-8. Mirrors the
+/// `utf8CheckIncomplete` function in Node's `lib/string_decoder.js`.
+fn utf8_incomplete_tail(bytes: &[u8]) -> (usize, usize) {
+    for (i, &b) in bytes.iter().rev().take(3).enumerate() {
+        let total = match b {
+            0x80..=0xBF => continue,
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => return (0, 0),
+        };
+        let held = i + 1;
+        return if held < total { (held, total) } else { (0, 0) };
     }
-    out
+    (0, 0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_are_not_copied_when_nothing_is_held() {
+        let bytes = [0x41u8; 64];
+        for grouping in [Grouping::Utf8, Grouping::Utf16Le, Grouping::Base64] {
+            let mut d = Utf8StreamDecoder::new();
+            let complete = d.take_complete(&bytes, grouping);
+            assert!(matches!(complete, Cow::Borrowed(_)));
+            assert_eq!(complete.as_ptr(), bytes.as_ptr());
+        }
+    }
 
     #[test]
     fn split_euro_sign() {

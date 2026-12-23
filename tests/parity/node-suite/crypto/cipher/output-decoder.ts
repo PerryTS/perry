@@ -107,6 +107,19 @@ for (const make of [cipherFor, (alg: string, v: Buffer | null) => decipherFor(al
   attempt("the input was consumed", () => unknown.update(block, undefined, "hex"));
 }
 
+// `final()` without an encoding returns a Buffer and leaves the held text out.
+for (const enc of ["base64", "utf8", "utf16le"]) {
+  const d = decipherFor("aes-256-cbc", iv, null);
+  d.setAutoPadding(false);
+  const e = cipherFor("aes-256-cbc", iv);
+  e.setAutoPadding(false);
+  const sealed = e.update(Buffer.from("0123456789abcd\u00e9 0123456789abc\u20ac"));
+  attempt(`${enc} held`, () => d.update(sealed.subarray(0, 16), undefined, enc));
+  attempt(`${enc} rest`, () => d.update(sealed.subarray(16), undefined, enc));
+  attempt(`${enc} final`, () => d.final());
+  attempt(`${enc} final again`, () => d.final(enc));
+}
+
 // Two objects never share what they hold back.
 const a = cipherFor("aes-256-gcm", Buffer.alloc(12, 1));
 const b = cipherFor("aes-256-gcm", Buffer.alloc(12, 2));

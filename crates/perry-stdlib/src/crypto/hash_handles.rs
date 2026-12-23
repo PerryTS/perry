@@ -42,7 +42,7 @@ fn validate_update_data(args: &[f64]) -> f64 {
 unsafe fn update_encoding(encoding: f64) -> super::util::EncodingTag {
     super::util::string_from_jsvalue(encoding.to_bits())
         .and_then(|name| super::util::encoding_tag_from_name(&name.to_ascii_lowercase()))
-        .unwrap_or(super::util::EncodingTag(0))
+        .unwrap_or(super::util::EncodingTag::Utf8)
 }
 
 /// node `validateEncoding`, which every crypto `update` runs on string
@@ -230,7 +230,7 @@ pub(super) unsafe fn with_hash_update_bytes<R>(
         let tag = update_encoding(args.get(1).copied().unwrap_or(UNDEFINED));
         perry_runtime::string::with_string_value_bytes(data, |text| {
             consume(&perry_runtime::buffer::string_bytes_in_encoding(
-                text, tag.0,
+                text, tag as i32,
             ))
         })
         .expect("a string has bytes")
@@ -721,7 +721,7 @@ unsafe fn mac_feed(this: f64, data: f64, enc: f64) {
     let bytes = match super::util::js_string_bytes(data.to_bits()) {
         Some(text) => {
             let tag = super::mac::mac_encoding(enc, "inputEncoding", false)
-                .unwrap_or(super::util::EncodingTag(0));
+                .unwrap_or(super::util::EncodingTag::Utf8);
             super::util::decode_string_bytes_with_tag(&text, tag)
         }
         None => super::mac::buffer_source_bytes(data).unwrap_or_default(),
