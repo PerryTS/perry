@@ -42,10 +42,16 @@
 //! hole fill, a pointer or an INT32 box on either side) takes the general
 //! arm below, unchanged. `PERRY_NUMBER_STORE_ARM=0` emits no such arm.
 //!
-//! The slot write itself reuses the store emitters of `lower_index_set_fast`'s
-//! in-bounds arm, and both paths settle the element kind through the same
-//! [`emit_array_store_kind_value`], so the GC layout note,
-//! the write barrier and the F64 -> Any transition are one implementation.
+//! Both this path and `lower_index_set_fast`'s in-bounds arm settle the
+//! element kind through the same [`emit_array_store_kind_value`], so the
+//! F64 -> Any transition is one implementation.
+//!
+//! # The order of the general arm
+//!
+//! Kind note, write barrier, layout note, slot store, length. Every call comes
+//! before the first write to the slot or the length, and the block that writes
+//! holds no call. So the order does not depend on what the runtime's effects
+//! table says about a note or a barrier.
 
 use anyhow::Result;
 
@@ -56,12 +62,10 @@ use super::index_get::guarded_array::{
     HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
 };
 use super::write_barrier::{
-    emit_jsvalue_slot_store_deferred_layout_note_on_block, emit_layout_note_slot_aware_on_block,
-    emit_layout_pointer_bearing_check,
+    emit_layout_note_slot_aware_on_block, emit_layout_pointer_bearing_check,
 };
 use super::{
-    emit_jsvalue_slot_store_scalar_aware_on_block,
-    emit_write_barrier_slot_value_and_generation_tested, FnCtx,
+    emit_jsvalue_slot_store_on_block, emit_write_barrier_slot_value_and_generation_tested, FnCtx,
 };
 
 /// The canonical element index a DOUBLE key names, as an `i32`, or `-1` when
@@ -594,9 +598,10 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         // prototype cannot intercept; the guard word already proved the
         // array extensible with no named layout, so its `length` is
         // writable. An append (`idx == length`) publishes `length = idx + 1`
-        // before the store, which the frontier row below requires. A full
-        // array grows first (`<prefix>.grow`, [`AppendGrow`]) and comes back
-        // here with room.
+        // after the store, at the end of the general arm (a hole is never a
+        // plain number, so an add never takes the number arm). A full array
+        // grows first (`<prefix>.grow`, [`AppendGrow`]) and comes back here
+        // with room.
         let blk = ctx.block();
         let arr_ptr = blk.inttoptr(I64, &live_handle);
         let length = blk.load(I32, &arr_ptr);
@@ -605,21 +610,7 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         let default_chain =
             super::array_proto_guard::emit_array_default_prototype_chain(blk, &reserved);
         let can_add = blk.and(I1, &within_length, &default_chain);
-        let add_idx = ctx.new_block(&format!("{}.add", block_prefix));
-        let append_idx = ctx.new_block(&format!("{}.append", block_prefix));
-        let (add_label, append_label) = (ctx.block_label(add_idx), ctx.block_label(append_idx));
-        ctx.block().cond_br(&can_add, &add_label, &slow_label);
-        ctx.current_block = add_idx;
-        let at_length = ctx.block().icmp_eq(I32, idx_i32, &length);
-        ctx.block().cond_br(&at_length, &append_label, &fast_label);
-        ctx.current_block = append_idx;
-        super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
-        let blk = ctx.block();
-        let next = blk.add(I32, idx_i32, "1");
-        let arr_ptr = blk.inttoptr(I64, &live_handle);
-        // GC_STORE_AUDIT(POINTER_FREE): the length word is an integer.
-        blk.store(I32, &next, &arr_ptr);
-        blk.br(&fast_label);
+        ctx.block().cond_br(&can_add, &fast_label, &slow_label);
         (element_addr, old)
     };
 
@@ -639,10 +630,8 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     // #7715 B3: the barrier is emitted separately, behind an inline live test
     // of the stored VALUE and then of the parent array's generation, so the
-    // store emitter is told not to emit it. Everything else — the slot write,
-    // the layout note, and their ordering — is unchanged,
-    // and the barrier still lands between the layout note and the
-    // numeric-write note, exactly where it did.
+    // store emitter is told not to emit it. It lands between the kind note and
+    // the layout note.
     //
     // The layout note deliberately stays OUTSIDE the value test even though
     // the class-field emitter puts its own note inside one: `layout_note_slot`
@@ -684,46 +673,34 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             );
         }
     }
-    let (arr_handle, element_addr, value_bits, layout_note) = {
-        let reserved = emit_array_reserved(ctx.block(), &live_handle);
+    // The live (possibly forwarded-once) head proved by `deref.live`. The slot's
+    // word is read again: the calls above stand between it and the probe.
+    let arr_handle = live_handle;
+    let (element_ptr, value_bits, old_bits) = {
         let blk = ctx.block();
-        // The live (possibly forwarded-once) head proved by `deref.live`.
-        let arr_handle = live_handle.clone();
         let element_ptr = blk.inttoptr(I64, &element_addr);
-        // Same call, same argument order, as `lower_index_set_fast`'s
-        // in-bounds arm: the guard proved the slot holds a valid value, so the
-        // scalar-aware note can skip the layout hashmap on a
-        // scalar-over-scalar store (#5094).
-        if !layout_note_needed {
-            let value_bits = emit_jsvalue_slot_store_scalar_aware_on_block(
-                blk,
-                &element_ptr,
-                val_double,
-                &arr_handle,
-                idx_i32,
-                false,
-                &arr_handle,
-                &element_addr,
-                false,
-            )
-            .unwrap_or_else(|| blk.bitcast_double_to_i64(val_double));
-            (arr_handle, element_addr, value_bits, None)
+        let value_bits = blk.bitcast_double_to_i64(val_double);
+        let old_bits = if layout_note_needed {
+            blk.load(I64, &element_ptr)
         } else {
-            // The scalar-aware note itself, opened up: the runtime
-            // (`layout_note_slot_aware`) returns without acting when the old
-            // and new values share a pointer classification — unless both are
-            // pointers AND the array carries an element-shape proof
-            // (`GC_ARRAY_ELEMENT_SHAPE` in the `_reserved` word `deref.live`
-            // already loaded), which the pointer-over-pointer arm maintains. A
-            // classification change must always reach `layout_note_slot`.
-            // Decide that inline with the exact runtime predicate and call the
-            // note only when it has work: the ECS `ents[id] = arch` store is a
-            // pointer over a pointer into a proof-free array on every iteration.
-            let (value_bits, old_bits) = emit_jsvalue_slot_store_deferred_layout_note_on_block(
-                blk,
-                &element_ptr,
-                val_double,
-            );
+            old_bits
+        };
+        (element_ptr, value_bits, old_bits)
+    };
+    if layout_note_needed {
+        // The scalar-aware note itself, opened up: the runtime
+        // (`layout_note_slot_aware`) returns without acting when the old
+        // and new values share a pointer classification — unless both are
+        // pointers AND the array carries an element-shape proof
+        // (`GC_ARRAY_ELEMENT_SHAPE` in the `_reserved` word `deref.live`
+        // already loaded), which the pointer-over-pointer arm maintains. A
+        // classification change must always reach `layout_note_slot`.
+        // Decide that inline with the exact runtime predicate and call the
+        // note only when it has work: the ECS `ents[id] = arch` store is a
+        // pointer over a pointer into a proof-free array on every iteration.
+        let note_needed = {
+            let reserved = emit_array_reserved(ctx.block(), &arr_handle);
+            let blk = ctx.block();
             // `write_barrier_needed == false` is the caller's proof that the
             // value carries non-pointer bits by construction
             // (`array_store_needs_write_barrier`), so its classification is a
@@ -740,20 +717,8 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             let pointer_over_pointer_noted = blk.and(I1, &new_is_pointer, &has_element_shape);
             // The third reason to note, an ADD into an Array with a claim, is
             // decided below, behind the hole test.
-            let note_needed = blk.or(I1, &classification_changed, &pointer_over_pointer_noted);
-            (
-                arr_handle,
-                element_addr,
-                value_bits,
-                Some((old_bits, note_needed)),
-            )
-        }
-    };
-    // The guard word excluded element descriptors and the slot is below
-    // length (an own value, a hole fill proved below length, or an append
-    // that published its length): the frontier row of EK §3.1.
-    ctx.note_ek_frontier(&arr_handle, idx_i32, &value_bits);
-    if let Some((old_bits, note_needed)) = layout_note {
+            blk.or(I1, &classification_changed, &pointer_over_pointer_noted)
+        };
         let note_idx = ctx.new_block(&format!("{}.laynote", block_prefix));
         let note_done_idx = ctx.new_block(&format!("{}.laynote.done", block_prefix));
         let note_label = ctx.block_label(note_idx);
@@ -784,6 +749,9 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
             blk.cond_br(&has_claim, &note_label, &note_done_label);
         }
         ctx.current_block = note_idx;
+        // An append is noted at `idx == length`, the note's append position:
+        // it describes the array with this element in it, and the store and
+        // the length below follow without a call.
         emit_layout_note_slot_aware_on_block(
             ctx.block(),
             &arr_handle,
@@ -794,7 +762,57 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
         ctx.block().br(&note_done_label);
         ctx.current_block = note_done_idx;
     }
-    let _ = (&arr_handle, &element_addr, &value_bits);
+    // From here to the length write: no call. Only an add can move the length,
+    // and of the adds only the one at it (the hole arm above admitted no
+    // other key past it).
+    {
+        let add_idx = ctx.new_block(&format!("{}.publish", block_prefix));
+        let append_idx = ctx.new_block(&format!("{}.append", block_prefix));
+        let stored_idx = ctx.new_block(&format!("{}.stored", block_prefix));
+        let add_label = ctx.block_label(add_idx);
+        let append_label = ctx.block_label(append_idx);
+        let stored_label = ctx.block_label(stored_idx);
+        {
+            let blk = ctx.block();
+            // The slot write alone: its bookkeeping ran above.
+            emit_jsvalue_slot_store_on_block(
+                blk,
+                &element_ptr,
+                val_double,
+                &arr_handle,
+                idx_i32,
+                false,
+                &arr_handle,
+                &element_addr,
+                false,
+            );
+            let was_hole = blk.icmp_eq(I64, &old_bits, crate::nanbox::TAG_HOLE_I64);
+            blk.cond_br(&was_hole, &add_label, &stored_label);
+        }
+        ctx.current_block = add_idx;
+        {
+            let blk = ctx.block();
+            let arr_ptr = blk.inttoptr(I64, &arr_handle);
+            let length = blk.load(I32, &arr_ptr);
+            let at_length = blk.icmp_eq(I32, idx_i32, &length);
+            blk.cond_br(&at_length, &append_label, &stored_label);
+        }
+        ctx.current_block = append_idx;
+        {
+            let blk = ctx.block();
+            let next = blk.add(I32, idx_i32, "1");
+            let arr_ptr = blk.inttoptr(I64, &arr_handle);
+            // GC_STORE_AUDIT(POINTER_FREE): the length word is an integer.
+            blk.store(I32, &next, &arr_ptr);
+        }
+        super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
+        ctx.block().br(&stored_label);
+        ctx.current_block = stored_idx;
+    }
+    // The guard word excluded element descriptors and the slot is below
+    // length (an own value, a hole fill proved below length, or an append
+    // that published its length): the frontier row of EK §3.1.
+    ctx.note_ek_frontier(&arr_handle, idx_i32, &value_bits);
     ctx.block().br(&merge_label);
 
     ctx.current_block = slow_idx;

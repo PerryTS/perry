@@ -458,8 +458,7 @@ pub(crate) fn lower_index_set_fast(
     // #7715 B3: on the JSValue arm the barrier is emitted separately, behind an
     // inline live test of the stored VALUE and then of the parent array's
     // generation — see `emit_write_barrier_slot_value_and_generation_tested`.
-    // Nothing else about the store moves, and the barrier still lands between
-    // the layout note and the numeric-write note exactly where it did.
+    // It lands between the kind note and the layout note.
     let inbounds_overwrite = {
         let blk = ctx.block();
         let (element_addr, element_ptr) = element_slot(blk, &arr_handle, &idx_i32);
@@ -768,31 +767,11 @@ pub(crate) fn lower_index_set_fast(
         ctx.block().br(&merge_label);
     } else {
         let (element_addr, element_ptr) = element_slot(ctx.block(), &arr_handle, &idx_i32);
-        // The kind was settled above. The layout note is emitted separately,
-        // behind its inline gate, and the barrier after it, keeping the
-        // store / note / barrier order.
-        let _ = emit_jsvalue_slot_store_on_block(
-            ctx.block(),
-            &element_ptr,
-            &ext_value,
-            &arr_handle,
-            &idx_i32,
-            false,
-            &arr_handle,
-            &element_addr,
-            false,
-        );
+        // The kind was settled above. Then the barrier, the layout note, the
+        // store and the length: no call stands between the note and the
+        // writes it describes.
         if layout_note_needed || write_barrier_needed {
             let value_bits = ctx.block().bitcast_double_to_i64(&ext_value);
-            if layout_note_needed {
-                emit_append_layout_note_gated(
-                    ctx,
-                    &arr_handle,
-                    &idx_i32,
-                    &value_bits,
-                    "idxset.extend",
-                );
-            }
             if write_barrier_needed {
                 // The slot was the hole at `length` (`idx == length` here):
                 // the store drops nothing, so the barrier is the
@@ -811,8 +790,29 @@ pub(crate) fn lower_index_set_fast(
                     crate::expr::SlotStore::Init,
                 );
             }
+            if layout_note_needed {
+                emit_append_layout_note_gated(
+                    ctx,
+                    &arr_handle,
+                    &idx_i32,
+                    &value_bits,
+                    "idxset.extend",
+                );
+            }
         }
         let blk = ctx.block();
+        // The slot write alone: its bookkeeping ran above.
+        emit_jsvalue_slot_store_on_block(
+            blk,
+            &element_ptr,
+            &ext_value,
+            &arr_handle,
+            &idx_i32,
+            false,
+            &arr_handle,
+            &element_addr,
+            false,
+        );
         // Bump length: store idx+1 to arr_ptr+0.
         let new_len = blk.add(I32, &idx_i32, "1");
         let len_ptr = blk.inttoptr(I64, &arr_handle); // length is at offset 0
