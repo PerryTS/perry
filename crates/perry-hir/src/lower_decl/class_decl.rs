@@ -22,6 +22,8 @@ fn canonical_native_parent_name<'a>(ctx: &'a LoweringContext, name: &str) -> Opt
             "stream/web" | "node:stream/web",
             Some(class @ ("ReadableStream" | "WritableStream" | "TransformStream")),
         )) => Some(class),
+        // `module.exports` of `node:events` is the `EventEmitter` constructor.
+        Some(("events", Some("default"))) => Some("EventEmitter"),
         _ => None,
     }
 }
@@ -69,7 +71,7 @@ fn binds_native_parent_export(ctx: &LoweringContext, name: &str, export: &str) -
         ctx.lookup_native_module(name),
         Some((module, Some(e))) if e == export
             && module.strip_prefix("node:").unwrap_or(module) == owner
-    );
+    ) || canonical_native_parent_name(ctx, name) == Some(export);
     imported
         || ctx
             .require_destructured_native_locals

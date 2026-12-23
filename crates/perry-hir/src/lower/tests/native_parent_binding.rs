@@ -1,7 +1,7 @@
 //! A class parent is a node module's native class only when its binding is
-//! that module's export of the name. The default import of `node:events`
-//! (node's `module.exports`), a package's or the program's own class of the
-//! same name is read at the class definition instead.
+//! that module's export of the name, or the default import of `node:events`,
+//! which is `EventEmitter` itself. A package's or the program's own class of
+//! the same name is read at the class definition instead.
 
 fn lower(source: &str) -> crate::ir::Module {
     let module = perry_parser::parse_typescript(source, "t.ts").expect("source parses");
@@ -67,6 +67,29 @@ fn a_module_export_is_the_native_parent() {
     }
 }
 
+/// The default export of `node:events` is `EventEmitter`, under any local name.
+/// Its export cell is read ahead of the class, as a named import's is.
+#[test]
+fn the_events_default_import_is_the_native_event_emitter() {
+    for name in ["EventEmitter", "E", "ReadableStream"] {
+        for source in ["node:events", "events"] {
+            for form in forms(name) {
+                let program = format!("import {name} from \"{source}\";\n{form}");
+                let native = Some(("events".to_string(), "EventEmitter".to_string()));
+                assert_eq!(q(&program).native_extends, native, "{program}");
+                let init = format!("{:?}", lower(&program).init);
+                assert!(
+                    init.contains("js_native_module_named_esm_export_value"),
+                    "{program}: {init}"
+                );
+            }
+        }
+    }
+    let unused = lower("import E from \"events\";\nnew E();");
+    let init = format!("{:?}", unused.init);
+    assert!(!init.contains("named_esm_export_value"), "{init}");
+}
+
 #[test]
 fn a_default_import_is_an_evaluated_parent() {
     for name in [
@@ -76,7 +99,7 @@ fn a_default_import_is_an_evaluated_parent() {
         "WritableStream",
         "TransformStream",
     ] {
-        for source in ["node:events", "events", "./my-class", "some-package"] {
+        for source in ["./my-class", "some-package"] {
             for form in forms(name) {
                 let program = format!("import {name} from \"{source}\";\n{form}");
                 let c = q(&program);
@@ -93,7 +116,7 @@ fn a_default_import_is_an_evaluated_parent() {
 fn an_events_name_with_another_binding_leaves_no_static_parent_name() {
     for form in forms("EventEmitter") {
         let c = q(&format!(
-            "import EventEmitter from \"node:events\";\n{form}"
+            "import EventEmitter from \"some-package\";\n{form}"
         ));
         assert_eq!(c.extends_name, None, "{c:#?}");
     }

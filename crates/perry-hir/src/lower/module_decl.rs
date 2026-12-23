@@ -445,6 +445,18 @@ pub(crate) fn lower_module_decl(
                                 source.clone(),
                                 native_method,
                             );
+                            // The default export is `EventEmitter` itself; a
+                            // class that extends it needs its cell
+                            // (`prune_unused_named_cells`).
+                            if source == "events" {
+                                init_named_cell(
+                                    module,
+                                    &source,
+                                    "EventEmitter",
+                                    None,
+                                    default.span.lo.0,
+                                );
+                            }
                             // #5257: a CJS-style Node builtin's default import
                             // binds the whole module namespace — `const cp =
                             // require('child_process')` is adopted as `import cp
