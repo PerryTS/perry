@@ -4,7 +4,7 @@
 
 use perry_hir::stable_hash::same_expr_structure;
 use perry_hir::types::{LocalId, Type};
-use perry_hir::{CompareOp, Expr, Module, Stmt};
+use perry_hir::{CompareOp, Expr, Module, Stmt, WithSetFallback};
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -31,6 +31,12 @@ pub(crate) fn scan_module(module: &Module) {
     }
     perry_hir::walker::module_for_each_expr(module, &mut |expr| match expr {
         Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
+            names.reassigned.insert(*id);
+        }
+        Expr::WithSet {
+            fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+            ..
+        } => {
             names.reassigned.insert(*id);
         }
         Expr::ObjectDefineProperty(_, key, descriptor) if may_have_getter(module, descriptor) => {
@@ -412,6 +418,21 @@ mod tests {
         assert!(has(&["configurable", "get"]));
         assert!(!has(&["value", "writable"]));
         assert!(may_have_getter(&module, &Expr::LocalGet(1)));
+    }
+
+    #[test]
+    fn a_write_inside_with_reassigns_the_local_it_falls_back_to() {
+        let mut module = Module::new("t");
+        module.init.push(Stmt::Expr(Expr::WithSet {
+            object: Box::new(Expr::LocalGet(9)),
+            property: "o".to_string(),
+            value: Box::new(Expr::Integer(1)),
+            fallback: WithSetFallback::Local(7),
+            strict: false,
+        }));
+        scan_module(&module);
+        let mut expr = call(member(Expr::LocalGet(7), "run"), vec![awaited()]);
+        assert_eq!(settle(&mut expr).len(), 1);
     }
 
     #[test]
