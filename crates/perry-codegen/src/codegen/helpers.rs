@@ -745,28 +745,26 @@ pub(crate) fn unknown_func_wrapper_name(module_prefix: &str) -> String {
     format!("__perry_wrap_{}", unknown_func_name(module_prefix))
 }
 
+/// The node:stream base `class` inherits, walked by parent name. A parent
+/// resolved to a program class (`Class::extends`) is that class, whatever its
+/// name.
 pub(super) fn node_stream_parent_kind(
     classes: &HashMap<String, &perry_hir::Class>,
     class: &perry_hir::Class,
 ) -> Option<&'static str> {
-    let mut cur = class.extends_name.as_deref();
-    let mut depth = 0usize;
-    while let Some(name) = cur {
-        match name {
-            "Readable" => return Some("readable"),
-            "Duplex" => return Some("duplex"),
-            "Transform" => return Some("transform"),
-            "PassThrough" => return Some("passthrough"),
-            _ => {}
+    let mut cur = class;
+    for _ in 0..=32 {
+        let name = cur.extends_name.as_deref()?;
+        if cur.extends.is_none() {
+            match name {
+                "Readable" => return Some("readable"),
+                "Duplex" => return Some("duplex"),
+                "Transform" => return Some("transform"),
+                "PassThrough" => return Some("passthrough"),
+                _ => {}
+            }
         }
-        cur = classes
-            .get(name)
-            .copied()
-            .and_then(|parent| parent.extends_name.as_deref());
-        depth += 1;
-        if depth > 32 {
-            break;
-        }
+        cur = classes.get(name).copied()?;
     }
     None
 }
