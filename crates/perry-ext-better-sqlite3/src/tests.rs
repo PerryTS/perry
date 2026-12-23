@@ -542,7 +542,7 @@ fn bound(value: JsValue) -> (String, String) {
     let conn = Connection::open_in_memory().unwrap();
     conn.query_row(
         "SELECT typeof(v), quote(v) FROM (SELECT ? AS v)",
-        [parameter_value(value)],
+        [parameter_value(value).unwrap()],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
     .unwrap()
@@ -581,12 +581,25 @@ fn bigints_and_buffers_bind_their_value() {
         let value = bigint_value(alloc_bigint_from_str(n));
         assert_eq!(
             parameter_value(value),
-            SqliteValue::Integer(n.parse().unwrap())
+            Ok(SqliteValue::Integer(n.parse().unwrap()))
         );
     }
     let bytes = perry_ffi::bytes::from_slice(perry_ffi::bytes::Brand::Buffer, b"ab");
-    assert_eq!(parameter_value(bytes), SqliteValue::Blob(b"ab".to_vec()));
+    assert_eq!(
+        parameter_value(bytes),
+        Ok(SqliteValue::Blob(b"ab".to_vec()))
+    );
     assert_eq!(limbs_to_i64(&[1 << 63, 0]), None);
     assert_eq!(limbs_to_i64(&[u64::MAX, 0]), None);
     assert_eq!(limbs_to_i64(&[0, u64::MAX]), None);
+}
+
+#[test]
+fn a_value_without_a_sqlite_type_is_an_error() {
+    perry_ffi::initialize_runtime_fixture();
+    let array = JsValue::from_object_ptr(unsafe { js_array_alloc(0) });
+    let buffer = perry_ffi::bytes::from_slice(perry_ffi::bytes::Brand::ArrayBuffer, b"ab");
+    for value in [array, perry_ffi::alloc_object(), buffer] {
+        assert_eq!(parameter_value(value), Err(Unbindable::NoSqliteType));
+    }
 }

@@ -1,5 +1,6 @@
-// What each kind of parameter stores. A string of up to five bytes is inline
-// in Perry's value word, and must bind like any other.
+// What each kind of parameter stores. An ASCII string of up to five bytes is
+// inline in Perry's value word, and must bind like any other. A value SQLite
+// has no type for throws, and stores no row.
 import Database from "better-sqlite3";
 
 const db = new Database(":memory:");
@@ -31,6 +32,27 @@ try {
 } catch (error: any) {
   console.log(error.name, error.message);
 }
+
+const unbindable: [string, any][] = [
+  ["Date", new Date(0)],
+  ["Map", new Map([["a", 1]])],
+  ["RegExp", /x/],
+  ["boxed string", new String("x")],
+  ["function", () => 1],
+  ["symbol", Symbol("s")],
+  ["ArrayBuffer", new ArrayBuffer(2)],
+  ["class instance", new (class Point { x = 1; })()],
+  ["array in an array", [["x"]]],
+];
+for (const [label, value] of unbindable) {
+  try {
+    insert.run(99, value);
+    console.log(label, "bound");
+  } catch (error: any) {
+    console.log(label, error.name, error.message);
+  }
+}
+console.log(JSON.stringify(db.prepare("SELECT count(*) AS n FROM t WHERE id = 99").get()));
 
 // The same values in WHERE, through each reading method.
 const byText = db.prepare("SELECT count(*) AS n FROM t WHERE v = ?");
