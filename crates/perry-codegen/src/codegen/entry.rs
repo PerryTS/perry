@@ -13,8 +13,7 @@ use crate::types::{DOUBLE, I1, I32, I64, I8, PTR, VOID};
 
 use super::helpers::{
     emit_namespace_populator, enable_module_init_shadow_frame, init_static_fields_early,
-    init_static_fields_late, is_macos_triple, register_module_globals_as_gc_roots,
-    write_barriers_enabled,
+    init_static_fields_late, is_macos_triple, write_barriers_enabled,
 };
 use super::opts::CrossModuleCtx;
 
@@ -1513,19 +1512,6 @@ pub(super) fn compile_module_entry(
                     .call_void(&format!("{}__init", module_prefix), &[]);
             }
         } else {
-            // Register every module-level global's ADDRESS as a GC root so
-            // the mark phase can discover pointer-typed values (Maps, Arrays,
-            // user class instances) stored in them. Without this, a Map
-            // held only in a module `const CACHE = new Map<...>()` would be
-            // freed by the next GC cycle because the conservative stack
-            // scan can't see the global's address — only `js_gc_register_global_root`
-            // populates `GLOBAL_ROOTS`, which `mark_global_roots` scans.
-            // Closes issue #36 (pg driver's CONN_STATES Map crash after bulk
-            // decode crossed the malloc-count GC threshold). Safe to register
-            // number-valued globals too — `try_mark_value` + the raw-pointer
-            // fallback both validate against the known-heap-pointer set and
-            // discard non-matching bits.
-            register_module_globals_as_gc_roots(&mut ctx, module_globals);
             // ESM entry (import/export syntax or top-level await — Node's module
             // detection): mark the pending module-evaluation checkpoint so the
             // first microtask drain finishes promise/queueMicrotask jobs before

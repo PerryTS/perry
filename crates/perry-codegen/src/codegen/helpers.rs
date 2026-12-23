@@ -1291,41 +1291,6 @@ pub(crate) fn emit_buffer_alias_metadata(llmod: &mut LlModule) {
     }
 }
 
-pub(super) fn register_module_globals_as_gc_roots(
-    ctx: &mut crate::expr::FnCtx<'_>,
-    module_globals: &HashMap<u32, String>,
-) {
-    // Sort by id for deterministic emit order (helps with diff-testing
-    // the generated IR and matches the existing `class_keys` pattern).
-    let mut entries: Vec<(&u32, &String)> = module_globals.iter().collect();
-    entries.sort_by_key(|(id, _)| **id);
-    // A global of another module (`Module::imported_globals`) is rooted there.
-    let own = format!("perry_global_{}__", ctx.strings.module_prefix());
-    entries.retain(|(_, name)| name.starts_with(&own));
-    for (_, global_name) in entries {
-        let addr = ctx.block().ptrtoint(&format!("@{}", global_name), I64);
-        ctx.block()
-            .call_void("js_gc_register_global_root", &[(I64, &addr)]);
-    }
-
-    // Static class-field globals (`@perry_static_<mod>__<Class>__<field>`)
-    // hold NaN-boxed any-values just like module globals, so they are registered as roots:
-    // when the write-site class-id lookup misses, the global is the ONLY reference. The map
-    // can hold one global under several keys (class name + import alias) — dedupe.
-    // Cross-module duplicates (defining module + importers both register the
-    // same linked address) are harmless: GLOBAL_ROOTS tolerates duplicate
-    // entries (double mark/rewrite is idempotent).
-    let static_names: std::collections::BTreeSet<&String> =
-        ctx.static_field_globals.values().collect();
-    for global_name in static_names {
-        let addr = ctx.block().ptrtoint(&format!("@{}", global_name), I64);
-        ctx.block()
-            .call_void("js_gc_register_global_root", &[(I64, &addr)]);
-    }
-    // Guarded class environments: hand the runtime their state and slots.
-    crate::expr::class_env::register_class_envs(ctx);
-}
-
 /// Issue #100: emit the IR that populates this module's
 /// `@__perry_ns_<module_prefix>` global from the resolved namespace
 /// entry list. Called at the end of `__perry_init_<prefix>` (or `main`
@@ -1535,7 +1500,7 @@ pub(super) fn emit_namespace_populator(
     // Call `js_create_namespace(n, keys, key_lens, values, live_flags)` and store
     // the result into the namespace global. The result is a NaN-boxed
     // POINTER_TAG ObjectHeader; the global is already GC-rooted by
-    // `register_module_globals_as_gc_roots` is NOT — namespace globals
+    // `ModuleRoots` is NOT — namespace globals
     // aren't in `module_globals`. Register the address as a root here
     // so the object survives subsequent GC cycles.
     let n_str = format!("{}", n);

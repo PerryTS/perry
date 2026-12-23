@@ -17,11 +17,13 @@
 //! guarded class publish through the runtime, which only lets the class's
 //! first evaluation reach the slots.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
 use perry_hir::{Class, Expr, Stmt};
 
 use crate::nanbox::double_literal;
-use crate::types::{DOUBLE, I32, PTR};
+use crate::types::{DOUBLE, I32};
 
 use super::{emit_root_nanbox_store_for_expr, lower_expr, FnCtx};
 
@@ -92,7 +94,7 @@ pub(crate) fn store_class_env_slot(
     }
     if let Some(slot) = class_env_global(ctx, class_name, index) {
         // GC_STORE_AUDIT(ROOT): environment slots are registered mutable
-        // roots (`register_module_globals_as_gc_roots` walks every
+        // roots (`ModuleRoots` holds every
         // static-field global, and these live in that map).
         emit_root_nanbox_store_for_expr(ctx, value, &slot, expr);
     }
@@ -199,36 +201,43 @@ fn receiver(ctx: &mut FnCtx<'_>) -> String {
     }
 }
 
-/// Module-init registration of every guarded class environment this module
-/// defines, so the runtime's slow paths can reach the state and slot globals.
-pub(crate) fn register_class_envs(ctx: &mut FnCtx<'_>) {
-    let mut classes: Vec<(String, u32)> = ctx
-        .classes
+/// Every guarded class environment this module defines, for the module's
+/// preparation to register (`codegen::string_pool::ModuleRoots`), so the runtime's slow paths can reach the state and slot globals.
+pub(crate) fn class_env_registrations(
+    classes: &HashMap<String, &Class>,
+    class_ids: &HashMap<String, u32>,
+    static_field_globals: &HashMap<(String, String), String>,
+) -> Vec<ClassEnvRegistration> {
+    let mut guarded: Vec<(&str, u32)> = classes
         .values()
-        .map(|c| (c.name.clone(), class_env_slot_count(c)))
+        .map(|c| (c.name.as_str(), class_env_slot_count(c)))
         .filter(|(_, n)| *n > 0)
         .collect();
-    classes.sort();
-    for (name, slots) in classes {
-        let Some(state) = class_env_state_global(ctx, &name) else {
-            continue;
-        };
-        let Some(cid) = ctx.class_ids.get(&name).copied() else {
-            continue;
-        };
-        let cid = cid.to_string();
-        ctx.block()
-            .call_void("js_class_env_register_state", &[(I32, &cid), (PTR, &state)]);
-        for index in 0..slots {
-            if let Some(slot) = class_env_global(ctx, &name, index) {
-                let idx = index.to_string();
-                ctx.block().call_void(
-                    "js_class_env_register_slot",
-                    &[(I32, &cid), (I32, &idx), (PTR, &slot)],
-                );
-            }
-        }
-    }
+    guarded.sort_unstable();
+    guarded
+        .into_iter()
+        .filter_map(|(name, slots)| {
+            let global = |key: String| static_field_globals.get(&(name.to_string(), key)).cloned();
+            let state = global(perry_hir::cap_fields::class_env_state_key())?;
+            Some(ClassEnvRegistration {
+                cid: *class_ids.get(name)?,
+                state,
+                slots: (0..slots)
+                    .filter_map(|index| {
+                        global(perry_hir::cap_fields::class_env_slot_key(index))
+                            .map(|slot| (index, slot))
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// A guarded class environment: its state global and slot globals.
+pub(crate) struct ClassEnvRegistration {
+    pub(crate) cid: u32,
+    pub(crate) state: String,
+    pub(crate) slots: Vec<(u32, String)>,
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
