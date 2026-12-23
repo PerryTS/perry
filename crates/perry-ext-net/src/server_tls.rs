@@ -31,7 +31,7 @@ pub struct ServerOptions {
     pub cert: Vec<Vec<u8>>,
     /// PEM texts; `None` trusts the default roots.
     pub ca: Option<Vec<Vec<u8>>>,
-    /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; none set allows both.
+    /// Bit 0 is TLS 1.2 and bit 1 TLS 1.3; zero allows both, bit 2 neither.
     pub version_mask: i32,
     pub request_cert: bool,
     /// `rejectUnauthorized: false`.
@@ -73,7 +73,10 @@ impl ServerOptions {
                 key: list(b"key").unwrap_or_default(),
                 cert: list(b"cert").unwrap_or_default(),
                 ca: tls::trusted_ca(Some(field(b"ca"))),
-                version_mask: js_tls_effective_version_mask(options.get()),
+                version_mask: match crate::jsvalue_to_owned_string(field(b"secureProtocol")) {
+                    Some(method) if method.ends_with("_client_method") => 0b100,
+                    _ => js_tls_effective_version_mask(options.get()),
+                },
                 request_cert: is(b"requestCert", perry_ffi::JsValue::TRUE),
                 accept_unauthorized: is(b"rejectUnauthorized", perry_ffi::JsValue::FALSE),
                 unsupported: match (given(b"crl"), given(b"SNICallback")) {
@@ -283,9 +286,16 @@ impl Context {
                 format!("Perry does not support the \"{name}\" option of a server with requestCert: it would accept clients that Node refuses"),
             ));
         }
+        let versions = tls::protocol_versions(options.version_mask);
+        if versions.is_empty() {
+            return Err((
+                "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+                "Perry serves TLS 1.2 and 1.3, and these options allow neither".into(),
+            ));
+        }
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let builder = ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&tls::protocol_versions(options.version_mask))
+            .with_protocol_versions(&versions)
             .map_err(|error| ("ERR_SSL_NO_PROTOCOLS_AVAILABLE", error.to_string()))?;
         let builder = if options.request_cert {
             builder.with_client_cert_verifier(Arc::new(AnyClient {
@@ -302,7 +312,7 @@ impl Context {
         }
         Ok(Self {
             keys: options.certified_keys()?,
-            tls13: tls::protocol_versions(options.version_mask).contains(&&rustls::version::TLS13),
+            tls13: versions.contains(&&rustls::version::TLS13),
             clients: options
                 .request_cert
                 .then(|| Arc::new(NodeVerifier::of_clients(options.ca.as_deref()))),
@@ -355,8 +365,7 @@ impl Accepted {
                 refused: false,
             };
         }
-        let trust = self.selected.get().and_then(|it| it.clients.as_deref());
-        let verdict = match trust {
+        let verdict = match self.trust() {
             Some(trust) if !chain.is_empty() => {
                 permissive::client_verdict(trust, chain, UnixTime::now())
             }
@@ -367,6 +376,11 @@ impl Accepted {
             error: verdict.err(),
             refused: verdict.is_err() && !self.server.accept_unauthorized,
         }
+    }
+
+    /// What judged the client; `None` when the server asked for no certificate.
+    pub(crate) fn trust(&self) -> Option<&NodeVerifier> {
+        self.selected.get().and_then(|it| it.clients.as_deref())
     }
 
     /// The certificate this connection was served, as DER.

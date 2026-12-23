@@ -25,7 +25,7 @@ const clients: Record<string, string | undefined> = {
 const all = Object.keys(clients);
 
 let report: string[] = [];
-const describe = (socket: any) =>
+let describe = (socket: any) =>
   `${socket.authorized} ${socket.authorizationError} ${socket.getPeerCertificate()?.issuer?.CN}`;
 const createServer = (options: any): any => {
   const server = http2.createSecureServer(options, (request, response) =>
@@ -106,6 +106,47 @@ await check("setSecureContext", { ca: cause, requestCert: true }, ["right", "oth
 await check("addContext", { ca: cause, requestCert: true },
   ["right", "other ca", "right @ b.test", "other ca @ b.test"], (server) =>
   server.addContext("b.test", { key, cert, ca: trust }));
+
+// An older protocol method narrows the versions.
+await check("secureProtocol", { ca: cause, requestCert: true, secureProtocol: "TLSv1_2_method" }, ["right", "none"]);
+await check("setSecureContext secureProtocol", { ca: cause, requestCert: true }, ["right"], (server) =>
+  server.setSecureContext({ key, cert, ca: cause, secureProtocol: "SSLv23_method" }));
+for (const options of [
+  { secureProtocol: "TLSv1_2_method", minVersion: "TLSv1.2" },
+  { secureProtocol: "nope", maxVersion: "TLSv1.3" },
+  { secureProtocol: "TLSv1_3_method" },
+  { secureProtocol: "SSLv3_method" },
+]) {
+  try {
+    createServer({ key, cert, ...options });
+    console.log("starts");
+  } catch (error: any) {
+    console.log(error.code, error.message);
+  }
+}
+
+// The whole chain of a client, which ends in what the server trusts.
+const issuers = describe;
+describe = (socket) => {
+  const levels = [`${socket.authorized} ${socket.authorizationError}`];
+  const fields = (it: any) =>
+    `${it.subject?.CN} < ${it.issuer?.CN} ${it.fingerprint256?.slice(0, 8)} ${Object.keys(it).join()}`;
+  levels.push(fields(socket.getPeerCertificate()));
+  let at = socket.getPeerCertificate(true);
+  while (at) {
+    levels.push(fields(at));
+    if (at.issuerCertificate === at) levels.push("itself");
+    at = at.issuerCertificate === at ? undefined : at.issuerCertificate;
+  }
+  return levels.join(" | ");
+};
+const lax = { requestCert: true, rejectUnauthorized: false };
+clients["self-signed"] = cert;
+await check("getPeerCertificate", { ca: cause, ...lax }, [...all, "self-signed"]);
+await check("getPeerCertificate, no ca", lax, ["right", "chain", "self-signed"]);
+await check("getPeerCertificate, setSecureContext", { ca: trust, ...lax }, ["right", "other ca"], (server) =>
+  server.setSecureContext({ key, cert, ca: cause }));
+describe = issuers;
 
 // "*" stands for any characters but a dot, and the last name that matches wins.
 const named = (...names: [string, string][]) => (server: any) =>

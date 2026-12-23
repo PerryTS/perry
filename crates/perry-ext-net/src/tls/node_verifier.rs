@@ -73,9 +73,9 @@ impl NodeVerifier {
         }
     }
 
-    /// The certificates of `ca` that issued the chain a server `sent`, as DER
+    /// The certificates of `ca` that issued the chain a peer `sent`, as DER
     /// one after another.
-    pub(super) fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
+    pub(crate) fn trusted_issuers(&self, sent: &[Vec<u8>]) -> Vec<u8> {
         chain::trusted_issuers(sent, &self.trusted)
     }
 

@@ -3,7 +3,8 @@
   `http2.createSecureServer`, and `request.socket.authorized` was always `true`
   on `https`. Both now ask for the certificate, refuse with `'tlsClientError'`
   the clients that Node refuses, and report `authorized` and
-  `authorizationError`. `minVersion`, `maxVersion`, `setSecureContext` and
+  `authorizationError`. `minVersion`, `maxVersion`, `secureProtocol`,
+  `setSecureContext` and
   `addContext` work on both, with `*` anywhere in a name and a certificate of
   each key type; `crl` and `SNICallback` throw with `requestCert`. Options with
   getters survive a collection. A failed handshake no longer ends the process of

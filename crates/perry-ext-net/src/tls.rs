@@ -502,8 +502,11 @@ impl HandshakeFacts {
     ) -> Self {
         lend_verifier();
         let chain = session.peer_certificates().unwrap_or_default();
-        let verifier = data.and_then(|data| data.verifier.as_deref());
         let accepted = session.accepted();
+        let verifier = match accepted {
+            Some(accepted) => accepted.trust(),
+            None => data.and_then(|data| data.verifier.as_deref()),
+        };
         // A rejecting client session has already verified its peer.
         let client = match (accepted, session.server_name().filter(|_| !verify)) {
             (Some(accepted), _) => accepted.client(&chain),

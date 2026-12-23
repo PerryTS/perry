@@ -162,10 +162,23 @@ certificate with `requestCert: true`, and judge it as Node does:
 each client gets the certificate that it can check. A key in an array may be
 `{ pem }`.
 
+`getPeerCertificate(true)` follows the rules above. Its trusted issuers are those
+of the context that judged the client, also after `addContext`, where Node looks
+in the server's first context.
+
+`minVersion`, `maxVersion` and `secureProtocol` limit the versions. Options that
+allow neither TLS 1.2 nor 1.3 throw `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`; Node
+starts such a server, which refuses every modern client.
+
 Not supported with `requestCert`: `crl` and `SNICallback` throw
 `ERR_FEATURE_UNAVAILABLE_ON_PLATFORM`, because ignoring them would let in clients
-that Node refuses. `ciphers`, `honorCipherOrder`, `sigalgs` and `ecdhCurve` do
-not change what these servers negotiate.
+that Node refuses. These options are ignored, so a server that uses them to
+restrict clients accepts more than in Node: `ciphers`, `sigalgs`, `ecdhCurve`,
+`secureOptions` (use `maxVersion` instead of `SSL_OP_NO_TLSv1_3`) and
+`handshakeTimeout`. `honorCipherOrder`, `dhparam`, `pfx`, `pskCallback`,
+`ALPNCallback` and `certificateCompression` are ignored too, and an encrypted
+`key` with a `passphrase` throws. Without `requestCert`, `SNICallback` is ignored for
+clients of other processes.
 
 ### `http2.createSecureServer({ key, cert }, handler)`
 

@@ -1059,31 +1059,33 @@ fn validate_secure_context_options(options: f64) {
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     };
-    validate_protocol_version(rooted_field(&obj, "minVersion"), "minVersion");
-    validate_protocol_version(rooted_field(&obj, "maxVersion"), "maxVersion");
-    let secure_protocol = rooted_field(&obj, "secureProtocol");
-    if !JSValue::from_bits(secure_protocol.to_bits()).is_undefined() {
-        let Some(protocol) = value_to_string(secure_protocol) else {
-            crate::fs::validate::throw_type_error_with_code(
-                "Invalid TLS protocol method",
-                "ERR_TLS_INVALID_PROTOCOL_METHOD",
-            );
-        };
-        if !matches!(protocol.as_str(), "TLSv1_2_method" | "TLS_method") {
-            crate::fs::validate::throw_type_error_with_code(
-                "Invalid TLS protocol method",
-                "ERR_TLS_INVALID_PROTOCOL_METHOD",
-            );
+    if let Some(method) =
+        strict_string(rooted_field(&obj, "secureProtocol")).filter(|method| !method.is_empty())
+    {
+        for bound in ["minVersion", "maxVersion"] {
+            let version = rooted_field(&obj, bound);
+            let js = JSValue::from_bits(version.to_bits());
+            if !js.is_undefined() && !js.is_null() {
+                let version = value_to_string(version).unwrap_or_default();
+                crate::fs::validate::throw_type_error_with_code(
+                    &format!("TLS protocol version \"{version}\" conflicts with secureProtocol \"{method}\""),
+                    "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
+                );
+            }
         }
-        if !JSValue::from_bits(rooted_field(&obj, "minVersion").to_bits()).is_undefined()
-            || !JSValue::from_bits(rooted_field(&obj, "maxVersion").to_bits()).is_undefined()
-        {
+        if method_versions(&method).is_none() {
+            let message = match method.get(..6) {
+                Some(old @ ("SSLv2_" | "SSLv3_")) => format!("{} methods disabled", &old[..5]),
+                _ => format!("Unknown method: {method}"),
+            };
             crate::fs::validate::throw_type_error_with_code(
-                "TLS protocol version conflict",
-                "ERR_TLS_PROTOCOL_VERSION_CONFLICT",
+                &message,
+                "ERR_TLS_INVALID_PROTOCOL_METHOD",
             );
         }
     }
+    validate_protocol_version(rooted_field(&obj, "minVersion"), "minVersion");
+    validate_protocol_version(rooted_field(&obj, "maxVersion"), "maxVersion");
     validate_algorithm_options(&obj);
     validate_certificate_compression(&obj);
     let passphrase = rooted_field(&obj, "passphrase");
@@ -1250,12 +1252,16 @@ pub extern "C" fn js_tls_validate_positional_connect_options(options: f64) {
 }
 
 fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
+    let given = |value: f64| {
+        let js = JSValue::from_bits(value.to_bits());
+        !js.is_undefined() && !js.is_null()
+    };
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let direct = object_ptr(options.get_nanbox_f64())
         .map(|object| get_field(object, name))
         .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED));
-    if !JSValue::from_bits(direct.to_bits()).is_undefined() {
+    if given(direct) {
         return Some(direct);
     }
     if let Some(context) = object_ptr(options.get_nanbox_f64())
@@ -1263,33 +1269,60 @@ fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
         .and_then(object_ptr)
     {
         let value = get_field(context, name);
-        if !JSValue::from_bits(value.to_bits()).is_undefined() {
+        if given(value) {
             return Some(value);
         }
     }
     None
 }
 
-/// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2 and bit 1 is
-/// TLS 1.3. Per-call options (including a SecureContext) win over mutable
+/// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2, bit 1 is TLS 1.3,
+/// and bit 2 alone means that the options allow neither. Per-call options (including a SecureContext) win over mutable
 /// module defaults.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
-    let min = explicit_tls_option(options.get_nanbox_f64(), "minVersion")
-        .or_else(|| crate::object::native_namespace_prop_override_get("tls", "DEFAULT_MIN_VERSION"))
-        .unwrap_or_else(|| string_value("TLSv1.2"));
-    let min = value_to_string(min).unwrap_or_else(|| "TLSv1.2".to_string());
-    let max = explicit_tls_option(options.get_nanbox_f64(), "maxVersion")
-        .or_else(|| crate::object::native_namespace_prop_override_get("tls", "DEFAULT_MAX_VERSION"))
-        .unwrap_or_else(|| string_value("TLSv1.3"));
-    let max = value_to_string(max).unwrap_or_else(|| "TLSv1.3".to_string());
-    match (min.as_str(), max.as_str()) {
-        ("TLSv1.3", _) => 0b10,
-        (_, "TLSv1.2") => 0b01,
-        _ => 0b11,
+    let method = explicit_tls_option(options.get_nanbox_f64(), "secureProtocol")
+        .and_then(strict_string)
+        .and_then(|method| method_versions(&method));
+    let bound = |name, default_name, default| {
+        explicit_tls_option(options.get_nanbox_f64(), name)
+            .or_else(|| crate::object::native_namespace_prop_override_get("tls", default_name))
+            .and_then(value_to_string)
+            .and_then(|version| VERSIONS.iter().position(|it| *it == version))
+            .unwrap_or(default)
+    };
+    let (min, max) = method.unwrap_or((None, 3));
+    let min = min.unwrap_or_else(|| bound("minVersion", "DEFAULT_MIN_VERSION", 2));
+    let max = match method {
+        Some(_) => max,
+        None => bound("maxVersion", "DEFAULT_MAX_VERSION", 3),
+    };
+    let allows = |version| i32::from((min..=max).contains(&version));
+    match allows(2) | allows(3) << 1 {
+        0 => 0b100,
+        mask => mask,
     }
+}
+
+const VERSIONS: [&str; 4] = ["TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"];
+
+/// The oldest and newest of `VERSIONS` that a `secureProtocol` allows; without
+/// an oldest one, `DEFAULT_MIN_VERSION` holds.
+fn method_versions(method: &str) -> Option<(Option<usize>, usize)> {
+    let method = method.strip_suffix("_method")?;
+    let side = method
+        .strip_suffix("_server")
+        .or(method.strip_suffix("_client"));
+    Some(match side.unwrap_or(method) {
+        "TLS" => (Some(0), 3),
+        "SSLv23" => (None, 2),
+        "TLSv1" => (Some(0), 0),
+        "TLSv1_1" => (Some(1), 1),
+        "TLSv1_2" => (Some(2), 2),
+        _ => return None,
+    })
 }
 
 fn ensure_secure_context_prototype() {
@@ -1377,6 +1410,7 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
         "key",
         "minVersion",
         "maxVersion",
+        "secureProtocol",
         "ALPNProtocols",
     ] {
         let Some(options_obj) = object_ptr(options.get_nanbox_f64()) else {

@@ -347,6 +347,39 @@ fn the_last_name_that_matches_selects() {
     assert_eq!(code.unwrap_err().0, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
 }
 
+/// Node looks for the issuer in the default context; a program that pins it
+/// needs the one that judged.
+#[test]
+fn the_context_that_judged_names_the_issuers() {
+    let _serial = crate::test_serial();
+    let tls = ServerTls::new(options(&["trust-ca"])).unwrap();
+    tls.add_context("a.test".into(), options(&["cause-ca"]))
+        .unwrap();
+    let sent = [chain(&["cause-leaf"])[0].to_vec()];
+    let ca = chain(&["cause-ca"])[0].to_vec();
+    for (name, expected) in [("a.test", ca), ("b.test", Vec::new())] {
+        let (config, accepted) = tls.accept();
+        let mut server = ServerConnection::new(config).unwrap();
+        let name = ServerName::try_from(name).unwrap();
+        let mut client = ClientConnection::new(client(&[], VERSIONS[1]), name).unwrap();
+        let mut wire = Vec::new();
+        client.write_tls(&mut wire).unwrap();
+        server.read_tls(&mut wire.as_slice()).unwrap();
+        server.process_new_packets().unwrap();
+        let issuers = accepted.trust().unwrap().trusted_issuers(&sent);
+        assert_eq!(issuers, expected);
+    }
+}
+
+#[test]
+fn options_that_allow_no_version_do_not_make_a_server() {
+    let error = ServerTls::new(ServerOptions {
+        version_mask: 0b100,
+        ..options(&["cause-ca"])
+    });
+    assert_eq!(error.unwrap_err().0, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
+}
+
 /// The common name of the certificate that `tls` serves to `version`.
 fn served(tls: &Arc<ServerTls>, version: &'static rustls::SupportedProtocolVersion) -> String {
     let (config, accepted) = tls.accept();
