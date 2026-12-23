@@ -26,7 +26,9 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
     // A check build tests what the facts claim of a proven owner: the brand
     // here, the extents below.
     let verify = proven && crate::verify_facts::enabled();
-    let (raw, ok) = if proven && !verify {
+    let (raw, ok) = if verify {
+        proven_owner_guard(ctx, &boxed, kind)
+    } else if proven {
         (
             crate::expr::unbox_to_i64(ctx.block(), &boxed),
             "true".to_owned(),
@@ -131,6 +133,19 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
         shared: None,
         mem: LaneMem::Plain,
     }
+}
+
+/// A check build: is `boxed` a plain owner the facts may claim with `kind`?
+/// The facts give `Buffer.alloc` kind 1, and its cell has the Buffer brand.
+fn proven_owner_guard(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8) -> (String, String) {
+    use crate::expr::byte_cell::{brand_for_kind, owner_guard};
+    let (raw, ok) = owner_guard(ctx, boxed, brand_for_kind(kind));
+    if kind != 1 {
+        return (raw, ok);
+    }
+    let (_, buffer) = owner_guard(ctx, boxed, crate::runtime_abi::GC_TYPE_BUFFER);
+    let ok = ctx.block().or(I1, &ok, &buffer);
+    (raw, ok)
 }
 
 /// `PERRY_REGION_PROOF=0` resolves an unproven receiver at every region
