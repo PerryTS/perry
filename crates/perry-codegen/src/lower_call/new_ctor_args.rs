@@ -83,20 +83,8 @@ pub(crate) fn bind_inline_constructor_params(
         .zip(values.iter())
         .zip(param_proofs.into_iter())
     {
-        let seeded = crate::scope_env::is_seeded_param(ctx.scope_map, param.id);
-        let boxed_param =
-            ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() && !seeded;
-        if seeded {
-            // A fresh value binding: the body's group statement moves it into
-            // this activation's scope object.
-            ctx.prealloc_boxes.remove(&param.id);
-        }
-        let slot = ctx
-            .func
-            .alloca_entry(if boxed_param { I64 } else { DOUBLE });
         // Spill all incoming values before any cell allocation can collect.
-        ctx.block().store(DOUBLE, arg_val, &slot);
-        ctx.locals.insert(param.id, slot);
+        store_inline_constructor_param(ctx, param, arg_val);
         crate::expr::emit_shadow_slot_bind_for_local(ctx, param.id);
         ctx.local_types.insert(param.id, param.ty.clone());
         ctx.proven_local_types.remove(&param.id);
@@ -106,6 +94,39 @@ pub(crate) fn bind_inline_constructor_params(
     }
 
     crate::expr::root_inlined_ctor_pointer_locals(ctx, params, &[]);
+    box_inline_constructor_params(ctx, params);
+
+    crate::codegen::arguments::materialize_arguments_object(
+        ctx,
+        params,
+        None,
+        crate::codegen::arguments::ArgumentsCallee::Undefined,
+    );
+
+    saved
+}
+
+/// Give `param` a slot in this frame and store its argument there.
+/// [`box_inline_constructor_params`] follows once every parameter has one.
+pub(crate) fn store_inline_constructor_param(ctx: &mut FnCtx<'_>, param: &Param, value: &str) {
+    if ctx.scope_map.is_boxed_constructor_param(param.id) {
+        ctx.boxed_vars.insert(param.id);
+    }
+    let seeded = crate::scope_env::is_seeded_param(ctx.scope_map, param.id);
+    let boxed = ctx.boxed_vars.contains(&param.id) && param.arguments_object.is_none() && !seeded;
+    if seeded {
+        // A fresh value binding: the body's group statement moves it into
+        // this activation's scope object.
+        ctx.prealloc_boxes.remove(&param.id);
+    }
+    let slot = ctx.func.alloca_entry(if boxed { I64 } else { DOUBLE });
+    ctx.block().store(DOUBLE, value, &slot);
+    ctx.locals.insert(param.id, slot);
+}
+
+/// Move each parameter that a closure shares with the constructor body into
+/// its cell: the slot holds the argument on entry and the cell afterwards.
+pub(crate) fn box_inline_constructor_params(ctx: &mut FnCtx<'_>, params: &[Param]) {
     for param in params {
         if ctx.boxed_vars.contains(&param.id)
             && param.arguments_object.is_none()
@@ -118,15 +139,6 @@ pub(crate) fn bind_inline_constructor_params(
             ctx.block().store(I64, &cell, &slot);
         }
     }
-
-    crate::codegen::arguments::materialize_arguments_object(
-        ctx,
-        params,
-        None,
-        crate::codegen::arguments::ArgumentsCallee::Undefined,
-    );
-
-    saved
 }
 
 /// Where a synthesized `__perry_cap_<id>` param's value comes from when the

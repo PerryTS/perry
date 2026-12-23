@@ -54,6 +54,8 @@ mod let_object_facts;
 mod let_scalar_new;
 #[cfg(test)]
 mod let_scalar_new_locals_tests;
+#[cfg(test)]
+mod let_scalar_new_param_tests;
 mod let_stmt;
 mod let_stmt_facts;
 #[cfg(test)]
