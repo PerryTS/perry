@@ -197,9 +197,10 @@ extern "C" fn stylize(
     crate::value::boxed_text::create_string_f64(&format!("\x1b[{open}m{shown}\x1b[{close}m"))
 }
 
-/// The hook's third argument: `util.inspect` itself. A program that never
-/// loads `node:util` has no such object to compare it with; it gets a function
-/// that does the same.
+/// The hook's third argument: `util.inspect` itself, once the program has read
+/// it as a value (a direct call `inspect(x)` compiles without the function
+/// object). Before that it is another function that does the same, so only a
+/// comparison with `util.inspect` can tell.
 pub(super) fn inspect_function() -> f64 {
     if crate::object::nm_util_installed() {
         return crate::object::bound_native_callable_export_value("util", "inspect");

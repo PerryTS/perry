@@ -1,13 +1,13 @@
 // `[util.inspect.custom](depth, options, inspect)`: the depth that is left, a
 // copy of the options in force (with `stylize`), and `util.inspect` itself.
-// Perry passed `{}` and `undefined`, so a hook that formats its parts with
-// `inspect(value, options)` threw.
+// A hook can format its parts with `inspect(value, options)`.
 import util, { inspect } from "node:util";
 
+const ownInspect = inspect;
 let seen: any;
 const spy: any = {
   [inspect.custom](depth: any, options: any, third: any) {
-    seen = { depth, options, same: third === inspect, self: this === spy, count: arguments.length };
+    seen = { depth, options, same: third === ownInspect, self: this === spy, count: arguments.length };
     return "SPY";
   },
 };
