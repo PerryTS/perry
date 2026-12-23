@@ -277,15 +277,6 @@ pub(super) mod stringify {
     }
 }
 
-pub(super) mod namespace_override {
-    pub(in super::super) fn depth() -> usize {
-        crate::object::namespace_override_depth()
-    }
-    pub(in super::super) fn push(marker: u32, mark: usize) {
-        crate::object::test_push_catch_namespace_override(marker, mark);
-    }
-}
-
 /// `frame_mark` is read in the frame it is inlined into: an `#[inline(always)]`
 /// helper answers its caller's stack pointer, not a deeper one. A mark taken
 /// in a helper frame that already returned would sit below the owner's later
@@ -361,7 +352,6 @@ fn each_skipped_unwind_turns_its_witness_red() {
         "private_lexical_brand",
         "derived_super_binding",
         "private_member_access_hints",
-        "namespace_override",
         "to_primitive",
         "stringify",
     ]
@@ -538,7 +528,7 @@ fn wasm_checkpoint_restores_nonempty_async_contexts() {
 #[cfg(not(windows))]
 fn catch_stack_record_reads_each_stack_depth() {
     type Field = fn(&super::CatchStackDepths) -> usize;
-    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 12] = [
+    let stacks: [(&str, fn() -> usize, fn(u32, usize), Field); 11] = [
         (
             "async_context",
             async_context::depth,
@@ -581,12 +571,6 @@ fn catch_stack_record_reads_each_stack_depth() {
             private_member_access_hints::depth,
             private_member_access_hints::push,
             |d| d.private_member_access_hints,
-        ),
-        (
-            "namespace_override",
-            namespace_override::depth,
-            namespace_override::push,
-            |d| d.namespace_override,
         ),
         (
             "to_primitive",

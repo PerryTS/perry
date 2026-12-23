@@ -1,0 +1,1 @@
+Calls to a function of a `node:` module that the program replaces (`fs.readFileSync = f`, `crypto.randomUUID = f`) run the replacement with the module as `this`, and an original kept from the module (`const original = fs[name]`) always runs the native function, so a wrapper installed under a run-time key runs once per call.
