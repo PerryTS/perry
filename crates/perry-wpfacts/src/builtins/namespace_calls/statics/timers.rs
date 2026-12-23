@@ -68,7 +68,7 @@ pub(super) fn timer_call(m: &mut Model, call: CallId, name: &str) {
         } else {
             c.arg_list
         };
-        let _ = collections::cb_call_in(m, call, cb, this_arg, args, list, host);
+        collections::cb_run_in(m, call, cb, this_arg, args, list, host);
         // HTML also accepts string handlers (ToString), which may
         // run arbitrary script. Perry/Node only accept functions;
         // no object handler is retained in either case.

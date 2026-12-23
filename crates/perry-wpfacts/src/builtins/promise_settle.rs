@@ -172,7 +172,6 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
     m.add_tok(rn, res);
     let jn = m.node_l("rejecter");
     m.add_tok(jn, rej);
-    let ret = m.node_l("then-ret");
     let then = m.atom("then");
     let call = m.calls.len() as CallId;
     let _call = m.chain_call(
@@ -187,7 +186,8 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
             this: ThisArg::Node(v),
             args: vec![rn, jn],
             spread: vec![],
-            ret,
+            // The job drops what `then` returns (27.2.2.2 step 1.b).
+            ret: crate::model::NO_NODE,
             site: call,
             region: m.thrown,
             fwd_of: None,

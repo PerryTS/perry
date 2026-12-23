@@ -63,3 +63,126 @@ fn a_shared_conversion_throws_into_every_run() {
            (Math as any).outer = function () { return String(b); };"#
     ));
 }
+
+/// The solved model of `src`.
+fn solved(src: &str) -> crate::model::Model {
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(src, "t.ts").unwrap(),
+    ));
+    let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
+    let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
+    g.m.max_work = 50_000_000;
+    g.register_all();
+    g.link_exports();
+    g.walk_all();
+    g.feed_parent_values();
+    g.m.summarize_and_replay();
+    g.m.solve();
+    assert!(!g.m.work_exceeded(), "the solve finishes");
+    g.m
+}
+
+/// Nodes a run made for its call of program code that nothing reads: no
+/// edge or rule leaves the node, and no call has it as its result.
+fn unread_results(m: &crate::model::Model) -> Vec<&'static str> {
+    let results: std::collections::HashSet<_> = m.calls.iter().map(|c| c.ret).collect();
+    (0..m.nodes.len())
+        .filter(|&n| {
+            let l = m.labels[n];
+            (l.ends_with("-ret") || l.ends_with("-result") || l.ends_with("handler result"))
+                && m.nodes[n].succ.is_empty()
+                && m.nodes[n].cons.is_empty()
+                && !results.contains(&(n as u32))
+        })
+        .map(|n| m.labels[n])
+        .collect()
+}
+
+/// `n` runs of `body` (`x`: the run's own receiver) under one program call:
+/// each run's native is called back by a native, so all share one call.
+fn runs(n: usize, body: &str) -> String {
+    let mut s = String::from("const f: any = (v: any) => v; const xs: any[] = [];\n");
+    for i in 0..n {
+        s.push_str(&format!("xs.push([{i}, {{ k{i}: {i} }}]);\n"));
+    }
+    s.push_str(body);
+    s
+}
+
+/// The runs that join a call make no result node of their own for it.
+#[test]
+fn a_joining_run_makes_no_result_node() {
+    for (what, body) in [
+        ("toLocaleString", "console.log(xs.toLocaleString());"),
+        (
+            "array forEach",
+            "const each: any = Function.prototype.call.bind(Array.prototype.forEach);
+             xs.forEach((x) => each(x, f)); [[f]].forEach(each); xs.forEach([].forEach as any, xs);",
+        ),
+        (
+            "forEach of a Set, an iterator and a typed array",
+            "const st: any = new Set(xs); const g: any = st.forEach.bind(st, f); xs.forEach(g);
+             const it: any = xs.values(); const h: any = it.forEach.bind(it, f); xs.forEach(h);
+             const ta: any = new Uint8Array(3); xs.forEach(ta.forEach.bind(ta, f));",
+        ),
+        (
+            "promise jobs and timers",
+            "const th: any = { then(r: any) { r(1); } };
+             const ps: any[] = [th, { then: f }, Promise.resolve(th)];
+             Promise.all(ps); ps.map(Promise.resolve.bind(Promise) as any);
+             ps.forEach(setTimeout as any); setTimeout(setTimeout as any, 0, f);",
+        ),
+        (
+            "emitter",
+            "const ee: any = new (require('events').EventEmitter)(); ee.on('a', f);
+             xs.forEach(ee.emit.bind(ee, 'a'));",
+        ),
+    ] {
+        let m = solved(&runs(6, body));
+        let unread = unread_results(&m);
+        assert!(unread.is_empty(), "{what}: {unread:?}");
+    }
+}
+
+/// Whether the body of `hit` runs in `src`.
+fn hit_runs(src: &str) -> bool {
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &FactsConfig::default());
+    assert!(pf.body_reach.complete, "activated");
+    let id = hir.functions.iter().find(|f| f.name == "hit").unwrap().id;
+    pf.body_reach.bodies.iter().any(|(_, i, _)| *i == id)
+}
+
+/// The conversion of a returned object still runs: an array's element and a
+/// typed array's (ECMA-262 23.2.3.31 runs the same steps). node: `hit` runs.
+#[test]
+fn the_shared_result_is_converted() {
+    let returns = "const r: any = { toString() { return hit(); } };
+        function hit() { return \"x\"; }";
+    assert!(hit_runs(&format!(
+        "{returns} const a: any = [{{ toLocaleString() {{ return r; }} }}];
+         console.log(a.toLocaleString());"
+    )));
+    assert!(hit_runs(&format!(
+        "{returns} (Number.prototype as any).toLocaleString = function () {{ return r; }};
+         const a: any = new Uint8Array(2); console.log(a.toLocaleString());"
+    )));
+}
+
+/// The arguments the native hands on reach the shared call's own nodes, of
+/// every run. node: prints `7` twice.
+#[test]
+fn the_shared_arguments_come_from_every_run() {
+    let pf = facts(
+        "class L { loc = 7; }
+         const o: any = { toLocaleString(l: any) { return String(l.loc); } };
+         const one: any = [o], two: any = [[o]];
+         console.log(one.toLocaleString(new L()), two.toLocaleString(new L()));",
+    );
+    assert!(
+        !matches!(site(&pf, "loc").verdict, Verdict::No(_)),
+        "{}",
+        pf.dump_text()
+    );
+}

@@ -59,8 +59,8 @@ fn step_mcall(
     args: Vec<NodeId>,
     arg_list: ArgList,
     spread: Vec<NodeId>,
-) -> NodeId {
-    step_mcall_named(m, call, disc, recv, key, args, arg_list, spread, None)
+) {
+    step_mcall_named(m, call, disc, recv, key, args, arg_list, spread, None);
 }
 
 /// `step_mcall` of an `emit` whose event is the constant `event` (the
@@ -77,8 +77,7 @@ fn step_mcall_named(
     arg_list: ArgList,
     spread: Vec<NodeId>,
     event: Option<&str>,
-) -> NodeId {
-    let ret = m.node_l("ee-step-ret");
+) {
     let call2 = m.calls.len() as CallId;
     let region = m.calls[call as usize].region;
     let made = m.chain_call(
@@ -93,7 +92,7 @@ fn step_mcall_named(
             this: ThisArg::Node(recv),
             args,
             spread,
-            ret,
+            ret: crate::model::NO_NODE,
             site: call2,
             region,
             fwd_of: None,
@@ -104,7 +103,6 @@ fn step_mcall_named(
         let a = m.atom(e);
         m.call_lit.insert(made, a);
     }
-    ret
 }
 
 /// `Reflect.apply(f, this, args)` of every function in `f`, made by `call`.

@@ -76,15 +76,7 @@ pub(in crate::builtins) fn stream_write(m: &mut Model, h: BuiltinNs, call: CallI
     let host = m.host_report;
     for i in [1, 2] {
         if let Some(&cb) = c.arg(i) {
-            let _ = collections::cb_call_in(
-                m,
-                call,
-                cb,
-                ThisArg::Undef,
-                vec![],
-                ArgList::Complete,
-                host,
-            );
+            collections::cb_run_in(m, call, cb, ThisArg::Undef, vec![], ArgList::Complete, host);
         }
     }
     ret_prim(m, call, prim::BOOL);

@@ -239,7 +239,6 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 m.add_tok(rn, res);
                 let jn = m.node_l("rejecter");
                 m.add_tok(jn, rej);
-                let ret = m.node_l("executor-ret");
                 let call2 = m.calls.len() as CallId;
                 let _call2 = m.chain_call(
                     call,
@@ -253,7 +252,8 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                         this: ThisArg::Undef,
                         args: vec![rn, jn],
                         spread: vec![],
-                        ret,
+                        // 27.2.3.1 step 9: only a throw of it is read.
+                        ret: crate::model::NO_NODE,
                         site: call2,
                         region: pr,
                         fwd_of: None,

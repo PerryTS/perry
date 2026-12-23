@@ -276,7 +276,6 @@ impl WorkerSite for SolveWorker<'_> {
     }
 
     fn host_call(&mut self, this: ThisArg, args: Vec<NodeId>, disc: u32) -> CallId {
-        let ret = self.node("worker-host-ret");
         let target = self.node("worker-host-target");
         let region = self.m.host_report;
         let site = self.m.calls.len() as CallId;
@@ -292,7 +291,7 @@ impl WorkerSite for SolveWorker<'_> {
                 this,
                 args,
                 spread: vec![],
-                ret,
+                ret: crate::model::NO_NODE,
                 site,
                 region,
                 fwd_of: None,

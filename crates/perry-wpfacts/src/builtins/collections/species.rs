@@ -1,6 +1,6 @@
 //! SpeciesConstructor and the results a builtin constructs with it.
 
-use super::calls::{cb_call_in, to_prim};
+use super::calls::{cb_run_in, to_prim};
 use super::iteration::WK_PREFIX;
 use crate::builtins::*;
 
@@ -167,7 +167,7 @@ pub(in crate::builtins) fn capability_executor(
     m.add_prim(ret, prim::UNDEF);
     m.executors.insert((settled, rejected), tok);
     let thrown = m.thrown;
-    let _ = cb_call_in(
+    cb_run_in(
         m,
         by,
         res,
@@ -176,7 +176,7 @@ pub(in crate::builtins) fn capability_executor(
         ArgList::Complete,
         thrown,
     );
-    let _ = cb_call_in(
+    cb_run_in(
         m,
         by,
         rej,

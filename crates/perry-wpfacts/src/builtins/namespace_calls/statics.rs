@@ -143,7 +143,7 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
         None | Some("uncaughtException") => ArgList::Projected,
         Some(_) => ArgList::Complete,
     };
-    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, list, h);
+    collections::cb_run_in(m, call, cb, ThisArg::Undef, args, list, h);
 }
 
 /// The event names perry-runtime and perry-stdlib emit on the process
