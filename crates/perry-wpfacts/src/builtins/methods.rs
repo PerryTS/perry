@@ -734,6 +734,15 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         },
         _ => false,
     };
+    // 10.4.4.6 CreateUnmappedArgumentsObject step 7, 10.4.4.7 step 20: an
+    // arguments object's own `@@iterator` is `%Array.prototype.values%`.
+    if !m.args_iterator_sabotage
+        && name.as_deref() == Some(super::WK_ITERATOR)
+        && matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(m.tmpls[tm as usize].kind, TmplKind::Args { .. }))
+    {
+        return collections::array_method_on(m, t, "values", call);
+    }
     let name = match name {
         Some(n) if n.starts_with(WK_PREFIX) && !described => None,
         n => n,

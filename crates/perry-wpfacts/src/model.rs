@@ -2881,6 +2881,9 @@ pub struct Model {
     /// callback is given a groups object, and every `exec` record of a
     /// literal without group names has one (rule GROUPS-ARG off).
     pub groups_arg_sabotage: bool,
+    /// Sabotage `argsiterator`: `@@iterator` of an arguments object returns
+    /// nothing.
+    pub(crate) args_iterator_sabotage: bool,
     /// Sabotage `nomatchindices`: an `exec` record has no `indices`.
     pub(crate) match_indices_sabotage: bool,
     /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
