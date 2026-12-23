@@ -879,6 +879,10 @@ fn relisten_keeps_children_of_both_listener_incarnations_in_the_ownership_graph(
             destroyed += 1;
         });
         assert_eq!(destroyed, 2);
+        assert_eq!(server::get(owner.get(), "_connections"), 0.0);
+        crate::native_transport::for_each_server_child(owner.get(), |_| {
+            panic!("destroyed child still in the listener group before native close")
+        });
         server::close(owner.get(), p::undefined());
         drop(peers);
         perry_runtime::agent::retire_agent(agent);
