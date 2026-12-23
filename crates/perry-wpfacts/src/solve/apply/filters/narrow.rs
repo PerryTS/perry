@@ -309,57 +309,15 @@ impl Model {
                 self.apply_declared_arm(n, owner, index, Some(proxy), toks, 0);
             }
             Cons::Guard { test, from, dst } => {
-                // The intrinsic buffer constructor a failed `instanceof`
-                // narrows by (`Cons::NotBuffer`): any other value admits.
-                let ctor = match test {
-                    guard::NOT_BUFFER_CTOR => {
-                        Some(self.tok(TokKind::Builtin(BuiltinNs::ArrayBuffer)))
-                    }
-                    guard::NOT_SHARED_BUFFER_CTOR => {
-                        Some(self.tok(TokKind::Builtin(BuiltinNs::SharedArrayBuffer)))
-                    }
-                    guard::NOT_OBJECT_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Object))),
-                    guard::NOT_ERROR_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Error))),
-                    guard::NOT_ARRAY_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Array))),
-                    guard::NOT_DATE_CTOR => Some(self.tok(TokKind::Builtin(BuiltinNs::Date))),
-                    _ => None,
-                };
-                // A marker beside its values is no value (DECISIONS 74):
-                // the test waits for them, and fires if the marker leaves
-                // (75). A marker with none beside it holds anything.
-                let admits = prim & guard::prims(test) != 0
-                    || toks.iter().any(|&t| {
-                        t == TOP
-                            || if self.is_marker(t) {
-                                !self.beside_values(t)
-                            } else if let Some(c) = ctor {
-                                t != c
-                            } else if test == guard::NOT_CALLABLE {
-                                !crate::builtins::surely_callable(self, t)
-                            } else if test == guard::ITER_SELF {
-                                !matches!(
-                                    self.toks[t as usize],
-                                    TokKind::Func(..) | TokKind::BuiltinFn(_) | TokKind::Bound(_)
-                                )
-                            } else if matches!(test, guard::TYPEOF_OBJ | guard::NOT_TYPEOF_FN) {
-                                // R-DEAD-REGION (A): any object but a sure
-                                // function may give "object". A Proxy's
-                                // [[Call]] is found during the solve: it
-                                // admits both sides, so no edge waits on a
-                                // fact that may still change.
-                                matches!(self.toks[t as usize], TokKind::Proxy(_))
-                                    || !self.typeof_function_tok(t)
-                            } else if matches!(test, guard::NOT_TYPEOF_OBJ | guard::TYPEOF_FN) {
-                                // Any object but a sure non-callable one
-                                // may give "function".
-                                matches!(self.toks[t as usize], TokKind::Proxy(_))
-                                    || !crate::builtins::never_callable(self, t)
-                            } else {
-                                guard::objects(test)
-                            }
-                    });
-                if admits {
+                // The verdict: `Model::guard_admit` (rule GUARD-ONCE shares
+                // it between the guards of a node, `solve/guard_once.rs`).
+                let by = self.guard_admit(test, toks, prim);
+                if by.is_some() {
+                    // Written after the edge: an application inside it
+                    // does not answer for this one.
+                    let every = self.guard_every_run(from);
                     self.edge(from, dst);
+                    self.guard_fired = every;
                 } else {
                     for &t in toks {
                         if self.beside_markers.contains(&t) {
@@ -370,6 +328,7 @@ impl Model {
                         }
                     }
                 }
+                self.guard_by = Some(by);
             }
             // Rule RP2: an ordinary Array the runtime takes the array arm
             // for is held back (`solve/record_entry.rs`).

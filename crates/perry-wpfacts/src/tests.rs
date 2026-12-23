@@ -1863,6 +1863,7 @@ mod gl3;
 mod gl4;
 mod global_handed_writes_no_global;
 mod global_unresolved;
+mod guard_once;
 mod guard_presence;
 mod helper_protocols;
 mod host_helpers;
