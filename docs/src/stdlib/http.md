@@ -91,8 +91,8 @@ advertises `[h2, http/1.1]`).
 
 ### Server certificates a client accepts
 
-`tls.connect` and `https.request` / `https.get` accept and refuse a server's
-certificate as Node does, and a refusal has Node's `err.code`:
+`tls.connect`, `https.request` / `https.get` and `http2.connect` accept and
+refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
 
 - `ca` replaces the default roots, which are the operating system's. A falsy
   `ca` (`undefined`, `null`, `""`, `0`) keeps them; `[]` trusts nothing.
@@ -105,10 +105,23 @@ certificate as Node does, and a refusal has Node's `err.code`:
 - The host is compared with the DNS names of the certificate, or with its Common
   Name when it lists none. One `*` may stand for part of the first label, when at
   least two labels follow it. A `checkServerIdentity` function replaces this
-  comparison, and is called only for a trusted chain.
+  comparison, and is called only for a trusted chain. `http2.connect` does not
+  call it: it always makes the comparison above, so a pin in that option has no
+  effect there.
 - With `rejectUnauthorized: false` the connection opens and
   `socket.authorizationError` holds the code.
 - TLS options of an `https.Agent` win over the same options of the request.
+
+`socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
+receives have an `issuerCertificate`: the issuer among the certificates the
+server sent, else among the trusted ones. A self-signed certificate is its own
+issuer, and one whose issuer is unknown has no such property. Unlike Node, Perry
+does not take a certificate for the issuer because it has the issuer's name: its
+key must have made the signature. Only on a connection that is not `authorized`
+can an issuer appear whose signature Perry has no algorithm to check. The default roots
+are the operating system's, so a chain can end in a root that Node's own list
+does not have; pin the server's or an intermediate's `fingerprint256` rather than
+the last certificate when `ca` is not set.
 
 Not supported: certificates with a P-521 or Ed448 key are never authorized.
 

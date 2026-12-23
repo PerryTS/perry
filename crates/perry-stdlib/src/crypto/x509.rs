@@ -1,30 +1,13 @@
 use super::*;
+use perry_runtime::tls::certificate::{
+    attribute_short_name, attribute_value, certificate_object, colon_hex, format_time, info_access,
+    serial_number, subject_alt_name,
+};
 
 pub struct X509Handle {
     der: Vec<u8>,
     cert: x509_cert::Certificate,
     issuer_certificate: Option<Handle>,
-}
-
-/// Short attribute name for an X.500 DN OID, matching Node's subject /
-/// issuer formatting (`CN`, `O`, `C`, …); falls back to the dotted OID.
-pub(super) fn x509_attr_short_name(oid: &str) -> String {
-    match oid {
-        "2.5.4.3" => "CN",
-        "2.5.4.6" => "C",
-        "2.5.4.7" => "L",
-        "2.5.4.8" => "ST",
-        "2.5.4.10" => "O",
-        "2.5.4.11" => "OU",
-        "2.5.4.4" => "SN",
-        "2.5.4.42" => "GN",
-        "2.5.4.5" => "serialNumber",
-        "2.5.4.9" => "STREET",
-        "0.9.2342.19200300.100.1.25" => "DC",
-        "1.2.840.113549.1.9.1" => "emailAddress",
-        other => return other.to_string(),
-    }
-    .to_string()
 }
 
 /// Format an X.500 `Name` the way Node's `cert.subject` / `cert.issuer`
@@ -34,73 +17,11 @@ pub(super) fn x509_format_name(name: &x509_cert::name::Name) -> String {
     for rdn in name.iter_rdn() {
         for atv in rdn.iter() {
             let oid = atv.oid.to_string();
-            let value = x509_attr_value(atv);
-            lines.push(format!("{}={}", x509_attr_short_name(&oid), value));
+            let value = attribute_value(atv);
+            lines.push(format!("{}={}", attribute_short_name(&oid), value));
         }
     }
     lines.join("\n")
-}
-
-fn x509_attr_value(atv: &x509_cert::attr::AttributeTypeAndValue) -> String {
-    use x509_cert::der::Encode;
-
-    // The value is an AttributeValue (ASN.1 Any); decode common string forms.
-    // Fall back to its UTF-8 lossy DER tail.
-    atv.value
-        .decode_as::<x509_cert::der::asn1::Utf8StringRef>()
-        .map(|s| s.as_str().to_string())
-        .or_else(|_| {
-            atv.value
-                .decode_as::<x509_cert::der::asn1::PrintableStringRef>()
-                .map(|s| s.as_str().to_string())
-        })
-        .or_else(|_| {
-            atv.value
-                .decode_as::<x509_cert::der::asn1::Ia5StringRef>()
-                .map(|s| s.as_str().to_string())
-        })
-        .unwrap_or_else(|_| {
-            let bytes = atv.value.to_der().unwrap_or_default();
-            // Skip the 2-byte tag+len header when present.
-            let tail = if bytes.len() > 2 {
-                &bytes[2..]
-            } else {
-                &bytes[..]
-            };
-            String::from_utf8_lossy(tail).to_string()
-        })
-}
-
-/// Format an X.509 validity `Time` as Node does — `MMM D HH:MM:SS YYYY GMT`
-/// with a space-padded day (e.g. `Jan  1 00:00:00 2020 GMT`).
-pub(super) fn x509_format_time(time: &x509_cert::time::Time) -> String {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let dt = time.to_date_time();
-    let month = MONTHS
-        .get((dt.month() as usize).saturating_sub(1))
-        .copied()
-        .unwrap_or("Jan");
-    format!(
-        "{} {:>2} {:02}:{:02}:{:02} {} GMT",
-        month,
-        dt.day(),
-        dt.hour(),
-        dt.minutes(),
-        dt.seconds(),
-        dt.year(),
-    )
-}
-
-/// Uppercase colon-separated hex of a digest, matching Node's
-/// `cert.fingerprint` / `.fingerprint256`.
-pub(super) fn x509_colon_hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|b| format!("{:02X}", b))
-        .collect::<Vec<_>>()
-        .join(":")
 }
 
 fn x509_find_extension<'a>(
@@ -111,47 +32,6 @@ fn x509_find_extension<'a>(
         .extensions()?
         .iter()
         .find(|ext| ext.extn_id.to_string() == oid)
-}
-
-fn x509_format_general_name(name: &x509_cert::ext::pkix::name::GeneralName) -> Option<String> {
-    use x509_cert::ext::pkix::name::GeneralName;
-
-    match name {
-        GeneralName::DnsName(value) => Some(format!("DNS:{}", value.as_str())),
-        GeneralName::Rfc822Name(value) => Some(format!("email:{}", value.as_str())),
-        GeneralName::UniformResourceIdentifier(value) => Some(format!("URI:{}", value.as_str())),
-        GeneralName::IpAddress(value) => {
-            let bytes = value.as_bytes();
-            match bytes.len() {
-                4 => Some(format!(
-                    "IP Address:{}.{}.{}.{}",
-                    bytes[0], bytes[1], bytes[2], bytes[3]
-                )),
-                16 => {
-                    let segments: Vec<String> = bytes
-                        .chunks_exact(2)
-                        .map(|chunk| {
-                            let segment = u16::from_be_bytes([chunk[0], chunk[1]]);
-                            format!("{:x}", segment)
-                        })
-                        .collect();
-                    Some(format!("IP Address:{}", segments.join(":")))
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-fn x509_subject_alt_name(cert: &x509_cert::Certificate) -> Option<String> {
-    let san = x509_decoded_subject_alt_name(cert)?;
-    let names: Vec<String> = san.0.iter().filter_map(x509_format_general_name).collect();
-    if names.is_empty() {
-        None
-    } else {
-        Some(names.join(", "))
-    }
 }
 
 fn x509_decoded_subject_alt_name(
@@ -168,7 +48,7 @@ fn x509_subject_common_names(cert: &x509_cert::Certificate) -> Vec<String> {
     for rdn in cert.tbs_certificate().subject().iter_rdn() {
         for atv in rdn.iter() {
             if atv.oid.to_string() == "2.5.4.3" {
-                names.push(x509_attr_value(atv));
+                names.push(attribute_value(atv));
             }
         }
     }
@@ -187,7 +67,7 @@ fn x509_subject_email_addresses(cert: &x509_cert::Certificate) -> Vec<String> {
     for rdn in cert.tbs_certificate().subject().iter_rdn() {
         for atv in rdn.iter() {
             if atv.oid.to_string() == "1.2.840.113549.1.9.1" {
-                addresses.push(x509_attr_value(atv));
+                addresses.push(attribute_value(atv));
             }
         }
     }
@@ -423,37 +303,6 @@ fn x509_extended_key_usage(cert: &x509_cert::Certificate) -> Option<Vec<String>>
     }
 }
 
-fn x509_info_access_method_name(oid: &str) -> String {
-    match oid {
-        "1.3.6.1.5.5.7.48.1" => "OCSP".to_string(),
-        "1.3.6.1.5.5.7.48.2" => "CA Issuers".to_string(),
-        other => other.to_string(),
-    }
-}
-
-fn x509_info_access(cert: &x509_cert::Certificate) -> Option<String> {
-    use x509_cert::der::Decode;
-
-    let ext = x509_find_extension(cert, "1.3.6.1.5.5.7.1.1")?;
-    let info_access =
-        x509_cert::ext::pkix::AuthorityInfoAccessSyntax::from_der(ext.extn_value.as_bytes())
-            .ok()?;
-    let lines: Vec<String> = info_access
-        .0
-        .iter()
-        .filter_map(|desc| {
-            let method = x509_info_access_method_name(&desc.access_method.to_string());
-            let location = x509_format_general_name(&desc.access_location)?;
-            Some(format!("{} - {}", method, location))
-        })
-        .collect();
-    if lines.is_empty() {
-        None
-    } else {
-        Some(lines.join("\n"))
-    }
-}
-
 fn x509_handle_arg(value: f64) -> Option<i64> {
     let bits = value.to_bits();
     if (bits & 0xFFFF_0000_0000_0000) != perry_runtime::value::HANDLE_TAG {
@@ -605,18 +454,6 @@ fn x509_rsa_signature_digest(cert: &x509_cert::Certificate) -> Option<RsaDigestK
     }
 }
 
-unsafe fn x509_name_legacy_object(name: &x509_cert::name::Name) -> f64 {
-    let attr_count = name.iter().count() as u32;
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, attr_count));
-    for atv in name.iter() {
-        let key = x509_attr_short_name(&atv.oid.to_string());
-        let value = x509_attr_value(atv);
-        set_object_string_field(obj.get_raw_mut_ptr(), key.as_bytes(), &value);
-    }
-    nanbox_ptr(obj.get_raw_mut_ptr::<ObjectHeader>())
-}
-
 fn x509_rsa_public_key(cert: &x509_cert::Certificate) -> Option<(Vec<u8>, RsaPublicKey)> {
     use x509_cert::der::Encode;
 
@@ -630,121 +467,11 @@ fn x509_rsa_public_key(cert: &x509_cert::Certificate) -> Option<(Vec<u8>, RsaPub
     Some((spki_der, public_key))
 }
 
-fn x509_serial_number_hex(cert: &x509_cert::Certificate) -> String {
-    cert.tbs_certificate()
-        .serial_number()
-        .as_bytes()
-        .iter()
-        .map(|b| format!("{:02X}", b))
-        .collect()
-}
-
-unsafe fn set_undefined_field(obj: *mut ObjectHeader, name: &[u8]) {
-    set_object_value_field(obj, name, nanbox_undefined());
-}
-
 fn x509_bool_f64(value: bool) -> f64 {
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 
     f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE })
-}
-
-unsafe fn x509_to_legacy_object(handle: &X509Handle) -> f64 {
-    use sha1::Sha1;
-    use sha2::{Digest, Sha256, Sha512};
-
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_mut_ptr(js_object_alloc(0, 20));
-    let tbs = handle.cert.tbs_certificate();
-
-    let subject = scope.root_nanbox_f64(x509_name_legacy_object(tbs.subject()));
-    set_object_value_field(obj.get_raw_mut_ptr(), b"subject", subject.get_nanbox_f64());
-    let issuer = scope.root_nanbox_f64(x509_name_legacy_object(tbs.issuer()));
-    set_object_value_field(obj.get_raw_mut_ptr(), b"issuer", issuer.get_nanbox_f64());
-    match x509_subject_alt_name(&handle.cert) {
-        Some(value) => set_object_string_field(obj.get_raw_mut_ptr(), b"subjectaltname", &value),
-        None => set_undefined_field(obj.get_raw_mut_ptr(), b"subjectaltname"),
-    }
-    set_undefined_field(obj.get_raw_mut_ptr(), b"infoAccess");
-    set_object_value_field(
-        obj.get_raw_mut_ptr(),
-        b"ca",
-        x509_bool_f64(x509_basic_constraints_ca(&handle.cert)),
-    );
-
-    if let Some((spki_der, public_key)) = x509_rsa_public_key(&handle.cert) {
-        set_object_string_field(
-            obj.get_raw_mut_ptr(),
-            b"modulus",
-            &perry_hex::encode_upper(rsa_n(&public_key).to_bytes_be()),
-        );
-        set_object_string_field(
-            obj.get_raw_mut_ptr(),
-            b"exponent",
-            &format!("0x{}", rsa_e(&public_key).to_str_radix(16)),
-        );
-        let pubkey = scope.root_nanbox_f64(nanbox_ptr(alloc_buffer_from_slice(&spki_der)));
-        set_object_value_field(obj.get_raw_mut_ptr(), b"pubkey", pubkey.get_nanbox_f64());
-        set_object_value_field(
-            obj.get_raw_mut_ptr(),
-            b"bits",
-            rsa_n(&public_key).bits() as f64,
-        );
-    } else {
-        set_undefined_field(obj.get_raw_mut_ptr(), b"modulus");
-        set_undefined_field(obj.get_raw_mut_ptr(), b"exponent");
-        set_undefined_field(obj.get_raw_mut_ptr(), b"pubkey");
-        set_undefined_field(obj.get_raw_mut_ptr(), b"bits");
-    }
-
-    set_object_string_field(
-        obj.get_raw_mut_ptr(),
-        b"valid_from",
-        &x509_format_time(&tbs.validity().not_before),
-    );
-    set_object_string_field(
-        obj.get_raw_mut_ptr(),
-        b"valid_to",
-        &x509_format_time(&tbs.validity().not_after),
-    );
-    set_object_string_field(
-        obj.get_raw_mut_ptr(),
-        b"fingerprint",
-        &x509_colon_hex(&Sha1::digest(&handle.der)),
-    );
-    set_object_string_field(
-        obj.get_raw_mut_ptr(),
-        b"fingerprint256",
-        &x509_colon_hex(&Sha256::digest(&handle.der)),
-    );
-    set_object_string_field(
-        obj.get_raw_mut_ptr(),
-        b"fingerprint512",
-        &x509_colon_hex(&Sha512::digest(&handle.der)),
-    );
-    match x509_extended_key_usage(&handle.cert) {
-        Some(values) => {
-            let usages = scope.root_nanbox_f64(x509_string_array_f64(&values));
-            set_object_value_field(
-                obj.get_raw_mut_ptr(),
-                b"ext_key_usage",
-                usages.get_nanbox_f64(),
-            )
-        }
-        None => set_undefined_field(obj.get_raw_mut_ptr(), b"ext_key_usage"),
-    }
-    set_object_string_field(
-        obj.get_raw_mut_ptr(),
-        b"serialNumber",
-        &x509_serial_number_hex(&handle.cert),
-    );
-    let raw = scope.root_nanbox_f64(nanbox_ptr(alloc_buffer_from_slice(&handle.der)));
-    set_object_value_field(obj.get_raw_mut_ptr(), b"raw", raw.get_nanbox_f64());
-    set_undefined_field(obj.get_raw_mut_ptr(), b"asn1Curve");
-    set_undefined_field(obj.get_raw_mut_ptr(), b"nistCurve");
-
-    nanbox_ptr(obj.get_raw_mut_ptr::<ObjectHeader>())
 }
 
 enum X509PkeyKind {
@@ -1022,15 +749,17 @@ pub unsafe fn dispatch_x509_property(handle: i64, property: &str) -> f64 {
     match property {
         "subject" => x509_string_f64(&x509_format_name(tbs.subject())),
         "issuer" => x509_string_f64(&x509_format_name(tbs.issuer())),
-        "validFrom" => x509_string_f64(&x509_format_time(&tbs.validity().not_before)),
-        "validTo" => x509_string_f64(&x509_format_time(&tbs.validity().not_after)),
+        "validFrom" => x509_string_f64(&format_time(&tbs.validity().not_before)),
+        "validTo" => x509_string_f64(&format_time(&tbs.validity().not_after)),
         "validFromDate" => perry_runtime::date_hook_slots::js_date_new_from_timestamp(
             x509_time_millis(&tbs.validity().not_before),
         ),
         "validToDate" => perry_runtime::date_hook_slots::js_date_new_from_timestamp(
             x509_time_millis(&tbs.validity().not_after),
         ),
-        "serialNumber" => x509_string_f64(&x509_serial_number_hex(&h.cert)),
+        "serialNumber" => x509_string_f64(&serial_number(
+            h.cert.tbs_certificate().serial_number().as_bytes(),
+        )),
         "signatureAlgorithm" => match x509_signature_algorithm_name(&h.cert) {
             Some(value) => x509_string_f64(value),
             None => nanbox_undefined(),
@@ -1038,17 +767,17 @@ pub unsafe fn dispatch_x509_property(handle: i64, property: &str) -> f64 {
         "signatureAlgorithmOid" => x509_string_f64(&x509_signature_algorithm_oid(&h.cert)),
         "fingerprint" => {
             let digest = Sha1::digest(&h.der);
-            x509_string_f64(&x509_colon_hex(&digest))
+            x509_string_f64(&colon_hex(&digest))
         }
         "fingerprint256" => {
             let digest = Sha256::digest(&h.der);
-            x509_string_f64(&x509_colon_hex(&digest))
+            x509_string_f64(&colon_hex(&digest))
         }
         "fingerprint512" => {
             let digest = Sha512::digest(&h.der);
-            x509_string_f64(&x509_colon_hex(&digest))
+            x509_string_f64(&colon_hex(&digest))
         }
-        "subjectAltName" => match x509_subject_alt_name(&h.cert) {
+        "subjectAltName" => match subject_alt_name(&h.cert) {
             Some(value) => x509_string_f64(&value),
             None => nanbox_undefined(),
         },
@@ -1056,8 +785,14 @@ pub unsafe fn dispatch_x509_property(handle: i64, property: &str) -> f64 {
             Some(values) => x509_string_array_f64(&values),
             None => nanbox_undefined(),
         },
-        "infoAccess" => match x509_info_access(&h.cert) {
-            Some(value) => x509_string_f64(&value),
+        "infoAccess" => match info_access(&h.cert, true) {
+            Some(entries) => {
+                let lines: Vec<_> = entries
+                    .iter()
+                    .map(|(access, location)| format!("{access}:{location}"))
+                    .collect();
+                x509_string_f64(&lines.join("\n"))
+            }
             None => nanbox_undefined(),
         },
         "ca" => {
@@ -1084,7 +819,7 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
     };
     match method {
         "toString" | "toJSON" => x509_string_f64(&x509_der_to_pem(&h.der)),
-        "toLegacyObject" => x509_to_legacy_object(h),
+        "toLegacyObject" => certificate_object(&h.der),
         "checkHost" => {
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let name = scope.root_nanbox_f64(ecdh_arg(args, 0));

@@ -71,7 +71,7 @@ fn certificate_raw_output_preserves_der() {
     let der = perry_base64::engine::general_purpose::STANDARD
         .decode(encoded)
         .unwrap();
-    let cert = unsafe { tls_legacy_certificate_object(&der, false) };
+    let cert = certificate::certificate_object(&der);
     let raw = get_field(
         JSValue::from_bits(cert.to_bits())
             .as_pointer::<ObjectHeader>()

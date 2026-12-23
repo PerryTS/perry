@@ -688,9 +688,9 @@ pub fn install_server_tls(
 pub struct ClientTlsMetadata {
     pub servername: String,
     pub verify: bool,
-    /// When `verify` is off, the verifier a rejecting request would run: it
-    /// decides `socket.authorized`. `None` trusts no peer.
-    pub audit: Option<std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier>>,
+    /// The verifier of a rejecting request. When `verify` is off, it decides
+    /// `socket.authorized`.
+    pub verifier: std::sync::Arc<crate::NodeVerifier>,
     pub certificate_pem: Vec<u8>,
 }
 
@@ -706,7 +706,7 @@ pub fn install_client_tls(
         server_name,
         metadata.servername,
         metadata.verify,
-        crate::TlsClientConfigData::for_cached_config(metadata.audit, metadata.certificate_pem),
+        crate::TlsClientConfigData::for_cached_config(metadata.verifier, metadata.certificate_pem),
     )
 }
 /// The request's `checkServerIdentity(host, cert)`, which the handshake runs

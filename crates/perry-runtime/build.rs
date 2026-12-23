@@ -81,6 +81,8 @@ const RUNTIME_BUILD_INPUTS: &[&str] = &[
     "crates/perry-runtime/Cargo.toml",
     "crates/perry-runtime/build.rs",
     "crates/perry-runtime/src",
+    "crates/perry-x509/Cargo.toml",
+    "crates/perry-x509/src",
 ];
 
 /// `cargo package` builds the crate from an isolated directory without the

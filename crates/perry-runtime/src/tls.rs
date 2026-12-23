@@ -3,6 +3,7 @@
 //! Live TLS sockets are implemented in the net/stdlib path. This module covers
 //! Node-compatible helper APIs and SecureContext shape used for feature checks.
 
+pub mod certificate;
 mod roots;
 
 use crate::array::ArrayHeader;
@@ -103,6 +104,13 @@ fn state_field(state: f64, key: &str) -> f64 {
         .map(|object| get_field(object, key))
         .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED))
 }
+fn state_bytes(state: f64, key: &str) -> Option<Vec<u8>> {
+    let value = state_field(state, key);
+    crate::buffer::bytes::no_gc(|scope| {
+        let bytes = crate::buffer::bytes::bytes(value, scope).ok()?;
+        Some(bytes.to_vec())
+    })
+}
 pub fn tls_client_metadata(handle: i64) -> Option<TlsClientMetadata> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(handle));
@@ -111,14 +119,7 @@ pub fn tls_client_metadata(handle: i64) -> Option<TlsClientMetadata> {
         return None;
     }
     let string = |key| strict_string(state_field(state.get_nanbox_f64(), key));
-    let bytes = |key| {
-        let value = state_field(state.get_nanbox_f64(), key);
-        crate::buffer::bytes::no_gc(|scope| {
-            crate::buffer::bytes::bytes(value, scope)
-                .map(<[u8]>::to_vec)
-                .unwrap_or_default()
-        })
-    };
+    let bytes = |key| state_bytes(state.get_nanbox_f64(), key).unwrap_or_default();
     let connected = !JSValue::from_bits(state_field(state.get_nanbox_f64(), "destroyed").to_bits())
         .to_bool()
         && JSValue::from_bits(state_field(state.get_nanbox_f64(), "tlsConnected").to_bits())
@@ -659,100 +660,35 @@ pub extern "C" fn js_tls_client_check_identity(
     })
 }
 
-fn certificate_attr_value(atv: &x509_cert::attr::AttributeTypeAndValue) -> String {
-    use x509_cert::der::Encode;
-    atv.value
-        .decode_as::<x509_cert::der::asn1::Utf8StringRef>()
-        .map(|value| value.as_str().to_string())
-        .or_else(|_| {
-            atv.value
-                .decode_as::<x509_cert::der::asn1::PrintableStringRef>()
-                .map(|value| value.as_str().to_string())
-        })
-        .or_else(|_| {
-            atv.value
-                .decode_as::<x509_cert::der::asn1::Ia5StringRef>()
-                .map(|value| value.as_str().to_string())
-        })
-        .unwrap_or_else(|_| {
-            let bytes = atv.value.to_der().unwrap_or_default();
-            String::from_utf8_lossy(bytes.get(2..).unwrap_or(&bytes)).into_owned()
-        })
-}
-
-unsafe fn certificate_name_object(name: &x509_cert::name::Name) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-    for rdn in name.iter_rdn() {
-        for atv in rdn.iter() {
-            let field = match atv.oid.to_string().as_str() {
-                "2.5.4.3" => "CN".to_string(),
-                "2.5.4.6" => "C".to_string(),
-                "2.5.4.10" => "O".to_string(),
-                "2.5.4.11" => "OU".to_string(),
-                other => other.to_string(),
-            };
-            set_rooted_object_field(&obj, &field, string_value(&certificate_attr_value(atv)));
-        }
-    }
-    obj.with_mut_ptr(|obj: *mut ObjectHeader| ptr_value(obj))
-}
-
-fn certificate_subject_alt_name(cert: &x509_cert::Certificate) -> Option<String> {
-    use x509_cert::der::Decode;
-    use x509_cert::ext::pkix::name::GeneralName;
-    let extension = cert
-        .tbs_certificate()
-        .extensions()?
-        .iter()
-        .find(|extension| extension.extn_id.to_string() == "2.5.29.17")?;
-    let san =
-        x509_cert::ext::pkix::SubjectAltName::from_der(extension.extn_value.as_bytes()).ok()?;
-    let values = san
-        .0
-        .iter()
-        .filter_map(|name| match name {
-            GeneralName::DnsName(value) => Some(format!("DNS:{}", value.as_str())),
-            GeneralName::IpAddress(value) if value.as_bytes().len() == 4 => {
-                let bytes = value.as_bytes();
-                Some(format!(
-                    "IP Address:{}.{}.{}.{}",
-                    bytes[0], bytes[1], bytes[2], bytes[3]
-                ))
-            }
-            GeneralName::IpAddress(value) if value.as_bytes().len() == 16 => {
-                let mut bytes = [0u8; 16];
-                bytes.copy_from_slice(value.as_bytes());
-                Some(format!("IP Address:{}", std::net::Ipv6Addr::from(bytes)))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    (!values.is_empty()).then(|| values.join(", "))
-}
-
-/// Build the legacy certificate shape used by `TLSSocket` and by a custom
-/// `checkServerIdentity` callback. This lives in the runtime (rather than the
-/// TLS stdlib) because the external net archive must also work in optimized
-/// programs whose direct `TLSSocket` use does not enable the stdlib TLS gate.
-/// Decode a Socket-owned DER snapshot without retaining a GC address.
+/// `getPeerCertificate(detailed)`, or `getCertificate()` with `own`, of a TLS
+/// client socket. In the runtime because the external net archive must also
+/// work in programs that do not enable the stdlib's TLS module.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64 {
+pub extern "C" fn js_tls_client_certificate(owner: i64, own: i32, detailed: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let owner_root = scope.root_nanbox_f64(crate::object::handle_receiver_value(owner));
-    let metadata = tls_client_metadata(crate::value::js_nanbox_get_pointer(
-        owner_root.get_nanbox_f64(),
-    ));
-    let bytes = metadata
-        .map(|metadata| {
-            if own != 0 {
-                metadata.own_certificate
-            } else {
-                metadata.peer_certificate
-            }
-        })
-        .unwrap_or_default();
-    tls_legacy_certificate_object(&bytes, JSValue::from_bits(detailed.to_bits()).to_bool())
+    let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(owner));
+    let Some(state) = client_state(owner.get_nanbox_f64(), false) else {
+        return certificate::certificate_object(&[]);
+    };
+    let state = scope.root_nanbox_f64(state);
+    let bytes = |key| state_bytes(state.get_nanbox_f64(), key).unwrap_or_default();
+    if own != 0 {
+        return certificate::certificate_object(&bytes("ownCertificateDer"));
+    }
+    let leaf = bytes("peerCertificateDer");
+    if crate::value::js_is_truthy(detailed) == 0 {
+        return certificate::certificate_object(&leaf);
+    }
+    let is_set = |key| {
+        let value = state_field(state.get_nanbox_f64(), key);
+        JSValue::from_bits(value.to_bits()).to_bool()
+    };
+    let trusted = certificate::Trusted {
+        certificates: &bytes("trustedIssuersDer"),
+        default_roots: is_set("trustsDefaultRoots"),
+        authorized: is_set("chainAuthorized"),
+    };
+    certificate::certificate_chain_object(&leaf, &bytes("sentIssuersDer"), trusted)
 }
 
 /// TLS client transports use the Socket payload, with Node's ordinary
@@ -780,40 +716,6 @@ pub extern "C" fn js_tls_client_attach_socket_prototype(owner: i64) {
     crate::object::js_object_set_prototype_of(owner.get_nanbox_f64(), prototype.get_nanbox_f64());
 }
 
-pub unsafe fn tls_legacy_certificate_object(der: &[u8], detailed: bool) -> f64 {
-    use x509_cert::der::Decode;
-    let Ok(cert) = x509_cert::Certificate::from_der(der) else {
-        return ptr_value(crate::object::js_object_alloc(0, 0));
-    };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let obj = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-    let tbs = cert.tbs_certificate();
-    set_rooted_object_field(&obj, "subject", certificate_name_object(tbs.subject()));
-    set_rooted_object_field(&obj, "issuer", certificate_name_object(tbs.issuer()));
-    if let Some(san) = certificate_subject_alt_name(&cert) {
-        set_rooted_object_field(&obj, "subjectaltname", string_value(&san));
-    }
-    let raw = crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, &der);
-    #[cfg(test)]
-    if crate::buffer::bytes::sabotage("tls_output") {
-        let ptr = JSValue::from_bits(raw.to_bits())
-            .as_pointer::<crate::buffer::BufferHeader>()
-            .cast_mut();
-        crate::buffer::bytes::no_gc(|scope| {
-            crate::buffer::bytes::bytes_mut(crate::value::js_nanbox_pointer(ptr as i64), scope)
-                .unwrap()[0] ^= 1
-        });
-    }
-    set_rooted_object_field(&obj, "raw", raw);
-    set_rooted_object_field(&obj, "valid_from", string_value(""));
-    set_rooted_object_field(&obj, "valid_to", string_value(""));
-    let value = obj.with_mut_ptr(|obj: *mut ObjectHeader| ptr_value(obj));
-    if detailed {
-        set_rooted_object_field(&obj, "issuerCertificate", value);
-    }
-    obj.with_mut_ptr(|obj: *mut ObjectHeader| ptr_value(obj))
-}
-
 /// Run the custom identity callback using the certificate captured by the
 /// native client handshake, without requiring any symbol from perry-stdlib.
 ///
@@ -825,14 +727,15 @@ pub unsafe extern "C" fn js_tls_client_check_identity_from_metadata(
     handle: i64,
     threw: &mut i32,
 ) -> f64 {
-    let Some(metadata) = tls_client_metadata(handle) else {
+    if !is_tls_client_handle(handle) {
         return f64::from_bits(TAG_UNDEFINED);
-    };
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(handle));
-    let certificate = scope.root_nanbox_f64(tls_legacy_certificate_object(
-        &metadata.peer_certificate,
-        true,
+    let certificate = scope.root_nanbox_f64(js_tls_client_certificate(
+        handle,
+        0,
+        f64::from_bits(JSValue::bool(true).bits()),
     ));
     js_tls_client_check_identity(
         crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64()),
@@ -1540,7 +1443,8 @@ pub fn tls_domain_to_ascii(host: &str) -> String {
 }
 
 fn split_dns_name(name: &str) -> Vec<String> {
-    name.trim_end_matches('.')
+    name.strip_suffix('.')
+        .unwrap_or(name)
         .split('.')
         .map(|part| part.to_ascii_lowercase())
         .collect()
@@ -1584,12 +1488,65 @@ pub fn tls_dns_name_matches(host: &str, pattern: &str) -> bool {
         && host_label.ends_with(suffix)
 }
 
-fn san_entries(subject_alt_name: &str, prefix: &str) -> Vec<String> {
-    subject_alt_name
-        .split(',')
-        .filter_map(|part| part.trim().strip_prefix(prefix).map(str::trim))
-        .map(str::to_string)
-        .collect()
+fn san_entries<'a>(names: &'a [String], prefix: &'a str) -> impl Iterator<Item = &'a str> {
+    names
+        .iter()
+        .filter_map(move |name| name.strip_prefix(prefix))
+}
+
+/// Node's `splitEscapedAltNames`. A quoted name is unescaped only after the
+/// list was split around it, so nothing in it can start another entry. `None`
+/// when a quoted part is not a JSON string.
+fn alternative_names(list: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    let mut name = String::new();
+    let mut rest = list;
+    loop {
+        let separator = rest.find(", ").unwrap_or(rest.len());
+        if let Some(quote) = rest.find('"').filter(|quote| *quote < separator) {
+            name.push_str(&rest[..quote]);
+            rest = unescape(&rest[quote + 1..], &mut name)?;
+            continue;
+        }
+        name.push_str(&rest[..separator]);
+        names.push(std::mem::take(&mut name));
+        rest = match rest.get(separator + 2..) {
+            Some(rest) => rest,
+            None => return Some(names),
+        };
+    }
+}
+
+/// Adds the JSON string `text` is inside of to `out`, and returns what follows
+/// its closing quote.
+fn unescape<'a>(text: &'a str, out: &mut String) -> Option<&'a str> {
+    let mut chars = text.chars();
+    loop {
+        let next = match chars.next()? {
+            '"' => return Some(chars.as_str()),
+            '\\' => match chars.next()? {
+                escaped @ ('"' | '\\' | '/') => escaped,
+                'b' => '\u{8}',
+                'f' => '\u{c}',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                'u' => {
+                    let digits = chars.as_str().get(..4)?;
+                    if !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+                        return None;
+                    }
+                    chars = chars.as_str()[4..].chars();
+                    let code = u32::from_str_radix(digits, 16).ok()?;
+                    char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER)
+                }
+                _ => return None,
+            },
+            '\0'..='\u{1f}' => return None,
+            next => next,
+        };
+        out.push(next);
+    }
 }
 
 fn cert_common_names(cert: f64) -> Vec<String> {
@@ -1670,20 +1627,17 @@ pub extern "C" fn js_tls_check_server_identity(hostname: f64, cert: f64) -> f64 
         .map(|ip| ip.to_string())
         .unwrap_or_else(|_| tls_domain_to_ascii(&host));
     let san = value_to_string(get_field(cert_obj, "subjectaltname")).unwrap_or_default();
-    let dns_names = if san.is_empty() {
-        Vec::new()
-    } else {
-        san_entries(&san, "DNS:")
+    let Some(names) = alternative_names(&san) else {
+        crate::process::module_throw_syntax_error_with_code(
+            "Invalid subject alternative name string",
+            "ERR_TLS_CERT_ALTNAME_FORMAT",
+        );
     };
-    let ip_names: Vec<String> = if san.is_empty() {
-        Vec::new()
-    } else {
-        san_entries(&san, "IP Address:")
-            .into_iter()
-            .filter_map(|candidate| candidate.parse::<std::net::IpAddr>().ok())
-            .map(|candidate| candidate.to_string())
-            .collect()
-    };
+    let dns_names: Vec<_> = san_entries(&names, "DNS:").collect();
+    let ip_names: Vec<String> = san_entries(&names, "IP Address:")
+        .filter_map(|candidate| candidate.parse::<std::net::IpAddr>().ok())
+        .map(|candidate| candidate.to_string())
+        .collect();
 
     if let Ok(ip) = match_host.parse::<std::net::IpAddr>() {
         let canonical_ip = ip.to_string();

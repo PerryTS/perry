@@ -390,6 +390,7 @@ fn handshake_failed_record(
             alpn_protocol: None,
             servername: None,
             peer_certificate: Vec::new(),
+            peer_issuers: Vec::new(),
             own_certificate: Vec::new(),
             server_handle: Some(server_id),
         },
@@ -483,10 +484,16 @@ fn established(socket_id: i64, conn: &mut Conn) {
         .as_ref()
         .map(|resolver| resolver.selected(servername.as_deref()).1)
         .unwrap_or_default();
-    let peer_certificate = session
+    perry_runtime::tls::certificate::js_tls_lend_verifier(super::signed_by::signed_by, None);
+    let (peer_certificate, peer_issuers) = session
         .peer_certificates()
-        .and_then(|certificates| certificates.first())
-        .map(|certificate| certificate.as_ref().to_vec())
+        .and_then(|certificates| certificates.split_first())
+        .map(|(leaf, issuers)| {
+            (
+                leaf.to_vec(),
+                issuers.iter().flat_map(|der| der.iter()).copied().collect(),
+            )
+        })
         .unwrap_or_default();
     let authorized = !peer_certificate.is_empty();
     {
@@ -509,6 +516,7 @@ fn established(socket_id: i64, conn: &mut Conn) {
                 alpn_protocol,
                 servername,
                 peer_certificate,
+                peer_issuers,
                 own_certificate,
                 server_handle: Some(conn.server_id),
             },
