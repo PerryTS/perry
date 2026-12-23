@@ -219,22 +219,8 @@ impl Default for X509CheckHostOptions {
     }
 }
 
-unsafe fn x509_object_field(value: f64, name: &[u8]) -> Option<f64> {
-    let js = JSValue::from_bits(value.to_bits());
-    if !js.is_pointer() {
-        return None;
-    }
-    let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    Some(f64::from_bits(
-        js_object_get_field_by_name(js.as_pointer::<ObjectHeader>(), key).bits(),
-    ))
-}
-
 unsafe fn x509_options_bool(opts: f64, name: &[u8], default: bool) -> bool {
-    let Some(value) = x509_object_field(opts, name) else {
-        return default;
-    };
-    let js = JSValue::from_bits(value.to_bits());
+    let js = object_field_value(opts.to_bits(), name);
     if js.is_bool() {
         js.as_bool()
     } else {
@@ -244,14 +230,11 @@ unsafe fn x509_options_bool(opts: f64, name: &[u8], default: bool) -> bool {
 
 unsafe fn x509_check_host_options(args: &[f64]) -> X509CheckHostOptions {
     let mut options = X509CheckHostOptions::default();
-    let opts = args
-        .get(1)
-        .copied()
-        .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
+    // Reading an option can run a getter, which can collect.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(ecdh_arg(args, 1));
 
-    if let Some(subject) =
-        x509_object_field(opts, b"subject").and_then(|value| string_from_jsvalue(value.to_bits()))
-    {
+    if let Some(subject) = object_field_string(opts.get_nanbox_f64().to_bits(), b"subject") {
         options.subject = match subject.as_str() {
             "always" => X509HostSubject::Always,
             "never" => X509HostSubject::Never,
@@ -259,9 +242,10 @@ unsafe fn x509_check_host_options(args: &[f64]) -> X509CheckHostOptions {
         };
     }
 
-    options.wildcards = x509_options_bool(opts, b"wildcards", true);
-    options.partial_wildcards = x509_options_bool(opts, b"partialWildcards", true);
-    options.multi_label_wildcards = x509_options_bool(opts, b"multiLabelWildcards", false);
+    options.wildcards = x509_options_bool(opts.get_nanbox_f64(), b"wildcards", true);
+    options.partial_wildcards = x509_options_bool(opts.get_nanbox_f64(), b"partialWildcards", true);
+    options.multi_label_wildcards =
+        x509_options_bool(opts.get_nanbox_f64(), b"multiLabelWildcards", false);
     options
 }
 
@@ -1000,7 +984,7 @@ pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
         Err(_) => throw_x509_parse_error("error:0680007B:asn1 encoding routines::header too long"),
     };
     crate::crypto::install_at_birth();
-    let handle: Handle = register_handle(X509Handle {
+    let handle: Handle = crate::common::register_reclaimable_handle(X509Handle {
         der,
         cert,
         issuer_certificate: None,
@@ -1026,6 +1010,10 @@ pub unsafe fn dispatch_x509_property(handle: i64, property: &str) -> f64 {
     ) {
         return dispatch_x509_method_property(handle, property);
     }
+    // `raw` allocates from the borrowed payload, and a temporary certificate has
+    // no other root.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(x509_handle_value(handle));
     let h = match get_handle_mut::<X509Handle>(handle) {
         Some(h) => h,
         None => return nanbox_undefined(),
@@ -1098,17 +1086,23 @@ pub unsafe fn dispatch_x509_method(handle: i64, method: &str, args: &[f64]) -> f
         "toString" | "toJSON" => x509_string_f64(&x509_der_to_pem(&h.der)),
         "toLegacyObject" => x509_to_legacy_object(h),
         "checkHost" => {
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let name = scope.root_nanbox_f64(ecdh_arg(args, 0));
+            perry_runtime::validators::validate_string(name.get_nanbox_f64(), "name");
             let options = x509_check_host_options(args);
-            match x509_check_host_value(&h.cert, &x509_required_string_arg(args, "name"), &options)
-            {
+            let name = x509_required_string_arg(&[name.get_nanbox_f64()], "name");
+            match x509_check_host_value(&h.cert, &name, &options) {
                 Some(value) => x509_string_f64(&value),
                 None => nanbox_undefined(),
             }
         }
         "checkEmail" => {
+            let scope = perry_runtime::gc::RuntimeHandleScope::new();
+            let email = scope.root_nanbox_f64(ecdh_arg(args, 0));
+            perry_runtime::validators::validate_string(email.get_nanbox_f64(), "email");
             let subject = x509_check_subject_option(args);
-            match x509_check_email_value(&h.cert, &x509_required_string_arg(args, "email"), subject)
-            {
+            let email = x509_required_string_arg(&[email.get_nanbox_f64()], "email");
+            match x509_check_email_value(&h.cert, &email, subject) {
                 Some(value) => x509_string_f64(&value),
                 None => nanbox_undefined(),
             }

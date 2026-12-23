@@ -44,7 +44,7 @@ pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
     let name = string_from_jsvalue(curve.to_bits()).unwrap_or_default();
     let curve = EcdhCurve::from_ecdh_name(&name).unwrap_or_else(|| throw_invalid_curve());
     crate::crypto::install_at_birth();
-    let handle: Handle = register_handle(EcdhHandle {
+    let handle: Handle = crate::common::register_reclaimable_handle(EcdhHandle {
         curve,
         keys: Default::default(),
     });
