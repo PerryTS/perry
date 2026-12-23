@@ -622,6 +622,62 @@ unsafe fn object_assign_enumerated_source(
     target_is_array: bool,
     source_f64: f64,
 ) {
+    copy_enumerated_source(define, target, target_is_array, source_f64, None);
+}
+
+/// The object an object-rest pattern binds for a source whose properties are
+/// not all slots of its key list: CopyDataProperties without the names and
+/// symbols in `excluded` (an array, or null).
+pub(super) unsafe fn rest_by_key(
+    source: *const ObjectHeader,
+    excluded: *const crate::array::ArrayHeader,
+) -> *mut ObjectHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let excluded_h = scope.root_raw_const_ptr(excluded);
+    // A primitive string arrives as its bare address.
+    let is_string = crate::value::addr_class::try_read_gc_header(source as usize)
+        .is_some_and(|header| header.obj_type == crate::gc::GC_TYPE_STRING);
+    let source_h = scope.root_nanbox_f64(js_object_coerce(if is_string {
+        crate::value::js_nanbox_string(source as i64)
+    } else {
+        crate::value::js_nanbox_pointer(source as i64)
+    }));
+    let rest_h = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
+    let (_, rest) = rest_h.across_mut::<ObjectHeader, _>(|| {
+        rest_h.with_mut_ptr::<ObjectHeader, _>(|rest| {
+            let source = source_h.get_nanbox_f64();
+            copy_enumerated_source(true, rest, false, source, Some(&excluded_h))
+        })
+    });
+    rest
+}
+
+/// Is `key`, a string or a symbol, one of the entries of `excluded`?
+unsafe fn rest_excludes(excluded: &crate::gc::RuntimeHandle<'_>, key: JSValue) -> bool {
+    let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let name = crate::string::js_string_key_bytes(key, &mut short);
+    // Neither the reads nor the comparison can collect.
+    excluded.with_const_ptr::<crate::array::ArrayHeader, _>(|list| {
+        !list.is_null()
+            && (0..crate::array::js_array_length(list)).any(|i| {
+                let entry = crate::array::js_array_get(list, i);
+                match name {
+                    Some(name) => crate::string::js_string_key_matches_bytes(entry, name),
+                    None => entry.bits() == key.bits(),
+                }
+            })
+    })
+}
+
+/// [`object_assign_enumerated_source`] that skips the keys in `excluded`
+/// before it asks the source for their descriptors.
+unsafe fn copy_enumerated_source(
+    define: bool,
+    target: *mut ObjectHeader,
+    target_is_array: bool,
+    source_f64: f64,
+    excluded: Option<&crate::gc::RuntimeHandle<'_>>,
+) {
     // Snapshot all own keys before any getter or target setter runs. Recheck
     // each descriptor below: earlier user code may delete or redefine a key.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -645,6 +701,9 @@ unsafe fn object_assign_enumerated_source(
         let arr = keys_h.get_raw_const_ptr::<crate::array::ArrayHeader>();
         let source_f64 = source_h.get_nanbox_f64();
         let key = crate::array::js_array_get(arr, i);
+        if excluded.is_some_and(|excluded| rest_excludes(excluded, key)) {
+            continue;
+        }
         let iter_scope = crate::gc::RuntimeHandleScope::new();
         let key_h = iter_scope.root_nanbox_u64(key.bits());
         let key_f64 = f64::from_bits(key.bits());
