@@ -3,7 +3,9 @@
 //! the provider names the object and lists its fields; the layout is here.
 
 use super::{
-    format_inspect_property_key, format_jsvalue_for_json, inspect_settings, layout_object_parts,
+    closure_ptr, format_inspect_property_key, format_jsvalue_for_json,
+    inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
+    run_inspect_custom_hook, InspectCustomHook,
 };
 use crate::feature_hooks::Hook;
 
@@ -27,12 +29,48 @@ pub static INSPECT_FETCH_OBJECT: Hook<Describe> = Hook::empty();
 /// Filled by perry-stdlib's `web-fetch` and `bundled-streams` installs.
 pub static INSPECT_WEB_STREAM: Hook<Describe> = Hook::empty();
 
-/// Node's text for `value` when a provider owns it.
-pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
-    let value = subclass_handle(value).unwrap_or(value);
-    let native = [&INSPECT_FETCH_OBJECT, &INSPECT_WEB_STREAM]
+fn describe(value: f64) -> Option<NativeInspect> {
+    [&INSPECT_FETCH_OBJECT, &INSPECT_WEB_STREAM]
         .into_iter()
-        .find_map(|describe| describe.get()?(value))?;
+        .find_map(|describe| describe.get()?(value))
+}
+
+/// Node's `%s` inspects a native object unless the program gave it a `toString`.
+pub(super) fn percent_s_inspects(handle: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
+    let key = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
+    let key = crate::value::js_nanbox_string(key as i64);
+    let own = crate::object::js_object_has_own(handle.get_nanbox_f64(), key);
+    crate::value::js_is_truthy(own) == 0 && describe(handle.get_nanbox_f64()).is_some()
+}
+
+/// The text of the `[util.inspect.custom]` a program put on a native handle.
+/// `this` is the Proxy shown in its place, if any. A heap object's hook is
+/// found by `inspect_custom_hook`.
+pub(super) fn run_own_hook(handle: f64, this: Option<f64>, depth: usize) -> Option<String> {
+    let is_handle = crate::value::JSValue::from_bits(handle.to_bits()).is_handle();
+    if !is_handle || !inspect_settings().custom_inspect {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = this.map(|this| scope.root_nanbox_f64(this));
+    // SAFETY: the symbol read classifies the handle, and `closure_ptr` checks
+    // the GC type of what it returned.
+    unsafe {
+        let hook = InspectCustomHook::Own(closure_ptr(inherited_inspect_custom_closure(handle))?);
+        let this = this.map(|this| this.get_nanbox_f64());
+        Some(run_inspect_custom_hook(hook, this, handle, depth))
+    }
+}
+
+/// Node's text for `value` when a provider owns it or a program's hook prints it.
+pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
+    if let Some(text) = run_own_hook(value, None, depth) {
+        return Some(text);
+    }
+    let value = subclass_handle(value).unwrap_or(value);
+    let native = describe(value)?;
     let name = native.name;
     let settings = inspect_settings();
     let past_limit = depth > settings.depth;
@@ -92,7 +130,7 @@ mod tests {
     use super::*;
     use crate::builtins::formatting::{InspectSettings, InspectSettingsGuard};
 
-    fn describe(value: f64) -> Option<NativeInspect> {
+    fn describe_thing(value: f64) -> Option<NativeInspect> {
         (value == 1.0 || value == 2.0).then_some(NativeInspect {
             name: "Thing",
             past_depth: (value == 1.0).then_some("[Thing]"),
@@ -111,7 +149,7 @@ mod tests {
 
     #[test]
     fn a_provider_names_the_object_and_the_layout_orders_its_fields() {
-        INSPECT_FETCH_OBJECT.set(describe);
+        INSPECT_FETCH_OBJECT.set(describe_thing);
         let default = InspectSettings::DEFAULT;
         let full = Some("Thing { '7': 2, 'b-c': 1, a: 3 }".to_string());
         assert_eq!(text(1.0, 2, default), full);

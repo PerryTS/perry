@@ -145,6 +145,9 @@ unsafe fn util_format_json_object_has_cycle(ptr: *const u8, stack: &mut Vec<usiz
 /// `String()` route.
 unsafe fn util_format_s_inspects(val: f64) -> bool {
     let jv = crate::value::JSValue::from_bits(val.to_bits());
+    if jv.is_handle() {
+        return super::native_object::percent_s_inspects(val);
+    }
     if !jv.is_pointer() {
         return false;
     }

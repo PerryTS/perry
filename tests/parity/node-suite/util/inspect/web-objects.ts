@@ -44,3 +44,8 @@ class MyTransform extends TransformStream {}
 class MyReadable extends ReadableStream {}
 console.log(new MyForm(), new MyWritable(), new MyReadable());
 console.log(new MyTransform());
+
+// A field named __proto__, here and in an ordinary object.
+const proto = new FormData();
+proto.append("__proto__", "x");
+console.log(proto, JSON.parse('{"__proto__":1,"b":2}'));
