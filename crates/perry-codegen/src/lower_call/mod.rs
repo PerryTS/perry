@@ -212,7 +212,8 @@ pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,
 };
 pub(crate) use new_ctor_args::{
-    bind_inline_constructor_params, restore_inline_constructor_scope, CaptureFill,
+    bind_inline_constructor_params, box_inline_constructor_params,
+    restore_inline_constructor_scope, store_inline_constructor_param, CaptureFill,
 };
 // The derived-ctor no-super static-throw predicates (shared with the
 // standalone-ctor-symbol path in `codegen/method.rs`, which is the default
