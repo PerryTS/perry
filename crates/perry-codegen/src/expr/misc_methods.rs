@@ -129,12 +129,46 @@ fn lower_iter_result_i1_payload(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<Opt
     Ok(matches!(lowered.rep, NativeRep::I1).then_some(lowered))
 }
 
+/// `value`'s Number IS the int32 its i32 chain computes. The chain alone
+/// promises ToInt32 of the value: `x + y` of two int32s has 33 bits, a chain
+/// over a local in an i64 slot up to 53, and a product may be `-0`. The slot
+/// is read back as the settled value itself (ECMA-262 27.7.5.2 step 4.e:
+/// Resolve with the completion's value), with no ToInt32 in between.
+///
+/// Negative control `PERRY_FACTS_SABOTAGE=asyncint`: the chain is taken for
+/// the value again; check mode exits 86 at the first settled value it is not.
+fn iter_result_payload_is_int32(ctx: &FnCtx<'_>, value: &Expr) -> bool {
+    if !super::can_lower_expr_as_i32_in_current_region(ctx, value) {
+        return false;
+    }
+    if std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("asyncint") {
+        return true;
+    }
+    super::i32_temps::exact(ctx, value)
+        && (matches!(
+            value,
+            Expr::MathImul(..)
+                | Expr::Unary {
+                    op: UnaryOp::BitNot,
+                    ..
+                }
+        ) || super::typed_element::never_negative_zero(ctx, value))
+}
+
 fn lower_iter_result_i32_payload(
     ctx: &mut FnCtx<'_>,
     value: &Expr,
 ) -> Result<Option<LoweredValue>> {
-    if !super::can_lower_expr_as_i32_in_current_region(ctx, value) {
+    if !iter_result_payload_is_int32(ctx, value) {
         return Ok(None);
+    }
+    if crate::verify_facts::enabled() {
+        // Check mode: the Number itself is stored as an int32 only after the
+        // claim above was tested on it.
+        let number = lower_expr(ctx, value)?;
+        super::int32_operand::witness_int32(ctx, &number, "async result", false);
+        let int = ctx.block().fptosi(DOUBLE, &number, I32);
+        return Ok(Some(LoweredValue::i32(int)));
     }
     let lowered = lower_expr_native(ctx, value, ExpectedNativeRep::I32)?;
     Ok(matches!(lowered.rep, NativeRep::I32).then_some(lowered))
