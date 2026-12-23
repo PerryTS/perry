@@ -10,10 +10,13 @@ string contents and imported extern declarations.
 Every `macro_rules!` invocation that can declare an export is expanded with the
 arms of its definition: repetitions, nested and recursive macros, macros another
 crate shares through `#[macro_export]`, and names built with `concat!`,
-`stringify!` and `env!("CARGO_PKG_NAME")`. An invocation that matches no arm, a
-fragment kind or an export attribute the script does not know, an export macro
-invoked under a `use ... as` name, and a macro that defines an export macro all
-fail the gate.
+`stringify!` and `env!("CARGO_PKG_NAME")`. A macro can export when its body has
+an export attribute or names a macro that can, and an invocation is expanded
+when the macro or one of its arguments can export. A `use ... as` name stands for
+the macro it renames, in any crate. An invocation that matches no arm, a fragment
+kind or an export attribute the script does not know, a macro whose expansion
+defines or renames an export macro, and an export macro passed to a macro that
+another one defines all fail the gate.
 
 This is a source inventory, not a claim that all feature combinations link
 these providers together. It excludes UI platform crates and detects collisions

@@ -142,8 +142,10 @@ def production_tokens(ts):
 class Macro:
     """One `macro_rules!` definition; `arms` parses on first expansion."""
 
-    def __init__(self, crate, path, body, shared=False):
+    def __init__(self, crate, path, body, shared=False, origin=None, local=False):
         self.crate, self.path, self.body, self.shared = crate, path, body, shared
+        self.local = local  # defined in a function, so visible in its file only
+        self.origin = origin or (crate, path)  # a rename's `crate` and `path` are those of its `use`
         self._arms = None
 
     @property
@@ -164,17 +166,21 @@ class Macro:
 
 def macro_definitions(ts, crate="", path=""):
     """The macros `ts` defines, by name, and `ts` without their definitions."""
-    definitions, rest, i, close = defaultdict(list), [], 0, None
+    definitions, rest, i, close, blocks = defaultdict(list), [], 0, None, []
     while i < len(ts):
         if ts[i] == "macro_rules" and ts[i + 1] == "!":
             close = close or pairs(ts)
             end = close[i + 3]
             item = next((k for k in range(len(rest), 0, -1) if rest[k - 1] in (";", "{", "}")), 0)
             shared = "macro_export" in rest[item:]
-            definitions[ts[i + 2]].append(Macro(crate, path, ts[i + 4:end], shared))
+            definitions[ts[i + 2]].append(Macro(crate, path, ts[i + 4:end], shared, local=not all(blocks)))
             rest.append(";")
             i = end + 1
         else:
+            if ts[i] == "{":
+                blocks.append(i > 1 and (ts[i - 2] == "mod" or ts[i - 1] in ("!", "]", "else")))  # `cfg_if!` arms too
+            elif ts[i] == "}" and blocks:
+                blocks.pop()
             rest.append(ts[i])
             i += 1
     return definitions, rest
@@ -427,7 +433,7 @@ def expand(macro, args):
     for matcher, body in macro.arms:
         binds = {}
         if match_nodes(matcher, args, close, 0, len(args), binds) == len(args):
-            return transcribe(body, binds, macro.crate, [])
+            return transcribe(body, binds, macro.origin[0], [])
     return None
 
 
@@ -442,6 +448,15 @@ def invocations(ts):
             yield i, segments
 
 
+def renames(ts):
+    """The (name, other) of each `use name as other`."""
+    in_use = False
+    for i, token in enumerate(ts):
+        in_use = token == "use" or in_use and token != ";"
+        if in_use and token == "as":
+            yield ts[i - 1], ts[i + 1]
+
+
 EXPORT = re.compile(r"\b(?:no_mangle|export_name)\b")
 ALIAS = re.compile(r"\buse\s+(?:::)?(\w+)\s+as\s+(\w+)")
 
@@ -452,7 +467,7 @@ class Workspace:
     def __init__(self, crates):
         """`crates` maps a crate name to its {path: source}."""
         self.crates, self.by_name, self.aliases = crates, defaultdict(list), defaultdict(dict)
-        self.resolved = {}
+        self.resolved, self.made = {}, {}
         self.idents = {name.replace("-", "_"): name for name in crates}
         for crate, sources in crates.items():
             for path, source in sources.items():
@@ -462,28 +477,39 @@ class Workspace:
                 if "macro_rules" in source:
                     for name, macros in macro_definitions(production_tokens(tokens(source))[0], crate, path)[0].items():
                         self.by_name[name] += macros
-        callers, self.exporting, self.callbacks = defaultdict(list), set(), set()
-        pending = []
-        for macros in self.by_name.values():
+        self.define_renames()
+        # A macro can export when its body has an export attribute, or names a
+        # macro that can: to invoke it, or to pass it on.
+        users, self.exporting, self.exporting_names, pending = defaultdict(list), set(), set(), []
+        for name, macros in self.by_name.items():
             for macro in macros:
-                if "no_mangle" in macro.body or "export_name" in macro.body:
-                    pending.append(macro)
-                if any(macro.body[i] == "!" and macro.body[i + 1] in ENDS and
-                       (macro.body[i - 2] == "$" or macro.body[i - 2] == ")" and macro.body[i - 1] in ("*", "+", "?"))
-                       for i in range(2, len(macro.body) - 1)):
-                    self.callbacks.add(macro)
-                for i, segments in invocations(macro.body):
-                    if macro.body[i - 1] != "$":
-                        for callee in self.resolve(macro.body[i], segments, [(macro.crate, macro.path)]):
-                            callers[callee].append(macro)
+                named = {t for i, t in enumerate(macro.body) if not i or macro.body[i - 1] != "$"}
+                if named & {"no_mangle", "export_name"}:
+                    pending.append((name, macro))
+                for used in named & self.by_name.keys():
+                    users[used].append((name, macro))
         while pending:
-            macro = pending.pop()
-            if macro not in self.exporting:
-                self.exporting.add(macro)
-                pending += callers[macro]
-        self.exporting_names = {name for name, macros in self.by_name.items() if self.exporting.intersection(macros)}
-        callback_names = {name for name, macros in self.by_name.items() if self.callbacks.intersection(macros)}
-        self.names = re.compile(r"\b(?:%s)\s*!" % "|".join(sorted(self.exporting_names | callback_names) or ["(?!)"]))
+            name, macro = pending.pop()
+            self.exporting.add(macro)
+            if name not in self.exporting_names:
+                self.exporting_names.add(name)
+                pending += users[name]
+        self.names = re.compile(r"\b(?:%s)\b" % "|".join(sorted(self.exporting_names) or ["(?!)"]))
+
+    def define_renames(self):
+        """Define each macro also under the names a `use` gives it."""
+        found = [(crate, path, *pair) for crate, sources in self.crates.items() for path, source in sources.items()
+                 if any(name in self.by_name for name in re.findall(r"(\w+)\s+as\s", source))
+                 for pair in renames(tokens(source))]
+        seen, size = set(), -1
+        while size != len(seen):  # a renamed macro can be renamed again
+            size = len(seen)
+            for crate, path, name, other in found:
+                for m in list(self.by_name.get(name, ())):
+                    key = (path, other, m.origin, id(m.body))
+                    if (m.crate == crate or m.shared) and key not in seen:
+                        seen.add(key)
+                        self.by_name[other].append(Macro(crate, path, m.body, m.shared, m.origin))
 
     def resolve(self, name, segments, contexts):
         """The definitions `name!` may mean, nearest scope first."""
@@ -502,7 +528,7 @@ class Workspace:
                     crate = segment[7:]
                 else:
                     crate = self.aliases[crate].get(segment) or self.idents.get(segment) or crate
-            local = [m for m in macros if m.crate == crate]
+            local = [m for m in macros if m.crate == crate and (m.path == path or not m.local)]
             if not segments:
                 scope = Path(path).with_suffix("")
                 for parent in (scope, *scope.parents):
@@ -514,24 +540,24 @@ class Workspace:
                 return local
         return [m for m in macros if m.shared]
 
-    def refuse_renames(self, sources):
-        """Fail on an export macro invoked through `use name as other`."""
-        rename = re.compile(r"\buse\s[^;]*?\b(?:%s)\s+as\s" % "|".join(sorted(self.exporting_names) or ["(?!)"]))
-        for path, source in sources.items():
-            if " as " not in source or not rename.search(source):
-                continue
-            ts, in_use = tokens(source), False
-            for i, token in enumerate(ts):
-                in_use = token == "use" or in_use and token != ";"
-                if in_use and token == "as" and ts[i - 1] in self.exporting_names:
-                    called = re.compile(r"\b%s\s*!\s*[(\[{]" % re.escape(ts[i + 1]))
-                    if any(called.search(text) for text in sources.values()):
-                        raise ValueError(f"{path}: export macro {ts[i - 1]} is renamed to {ts[i + 1]}")
+    def made_by_macro(self, name, crate):
+        """Whether the expansion of a macro invoked in `crate` defines `name!`."""
+        if crate not in self.made:
+            made = self.made[crate] = set()
+            makers = {n for n, macros in self.by_name.items() for m in macros if "macro_rules" in m.body}
+            call = re.compile(r"\b(?:%s)\s*!" % ("|".join(sorted(makers)) or "(?!)"))
+            for path, source in self.crates[crate].items():
+                ts = macro_definitions(production_tokens(tokens(source))[0])[1] if call.search(source) else []
+                close = pairs(ts)
+                for i, segments in invocations(ts):
+                    if ts[i] in makers and self.resolve(ts[i], segments, [(crate, path)]):
+                        for body, _ in self.expansions(ts[i], segments, ts[i + 3:close[i + 2]], [(crate, path)]):
+                            made.update(macro_definitions(body)[0])
+        return name in self.made[crate]
 
     def exports(self, crate):
         """The crate's exported symbols, each with the paths declaring it."""
         sources, parsed, excluded = self.crates[crate], {}, set()
-        self.refuse_renames(sources)
         for path, source in sources.items():
             exporting = EXPORT.search(source) or self.names.search(source)
             if not exporting and not ("test" in source and re.search(r"\bmod\s+\w+\s*;", source)):
@@ -570,7 +596,7 @@ class Workspace:
         """Record the exports of `ts`, expanding macros that can declare one."""
         if depth > MAX_DEPTH:
             raise ValueError("macro recursion limit reached")
-        close, i, export, path = pairs(ts), 0, None, contexts[0][1]
+        close, i, export, (crate, path) = pairs(ts), 0, None, contexts[0]
         calls = dict(invocations(ts))
         while i < len(ts):
             token = ts[i]
@@ -585,14 +611,16 @@ class Workspace:
                 args = ts[i + 3:end]
                 if not macros and token in self.exporting_names:
                     raise ValueError(f"cannot find the definition of {token}")
-                if self.exporting.intersection(macros) or (
-                        self.callbacks.intersection(macros) and self.exporting_names.intersection(args)):
+                if not macros and self.exporting_names.intersection(args) and self.made_by_macro(token, crate):
+                    raise ValueError(f"{token}, which a macro defines, receives an export macro")
+                if self.exporting.intersection(macros) or macros and self.exporting_names.intersection(args):
                     for body, macro in self.expansions(token, segments, args, contexts):
                         nested, body = macro_definitions(production_tokens(body)[0])
-                        if any(EXPORT.search(" ".join(m.body)) for ms in nested.values() for m in ms):
+                        if any(EXPORT.search(t) or t in self.exporting_names for ms in nested.values() for m in ms for t in m.body):
                             raise ValueError(f"{token} defines an export macro")
-                        origin = (macro.crate, macro.path)
-                        self.scan(body, contexts if origin in contexts else contexts + [origin], out, depth + 1)
+                        if any(name in self.exporting_names for name, _ in renames(body)):
+                            raise ValueError(f"{token} renames an export macro")
+                        self.scan(body, contexts if macro.origin in contexts else contexts + [macro.origin], out, depth + 1)
                     i = end + 1
                     continue
             if export is not None and token in ("fn", "static"):
@@ -637,7 +665,7 @@ class Workspace:
             return " ".join(args)
         if name == "env" and args == ['"CARGO_PKG_NAME"']:
             return contexts[0][0]
-        results = {self.text(body, contexts + [(macro.crate, macro.path)], depth + 1)
+        results = {self.text(body, contexts + [macro.origin], depth + 1)
                    for body, macro in self.expansions(name, calls[at], args, contexts)}
         if len(results) != 1:
             raise ValueError(f"ambiguous export name from {name}")
@@ -670,7 +698,7 @@ def inventory(root=ROOT):
         if crate.name in ("perry-runtime", "perry-stdlib", "perry-ffi") or crate.name.startswith("perry-ext-"):
             scanned.append(crate.name)
         else:  # contributes only the macros it shares
-            sources = {p: s for p, s in sources.items() if "macro_export" in s}
+            sources = {p: s for p, s in sources.items() if "macro_export" in s or "pub use " in s and " as " in s}
         crates[crate.name] = sources
     workspace = Workspace(crates)
     count = 0
@@ -770,6 +798,12 @@ def self_test():
     }
     for form, (source, expected) in forms.items():
         assert sorted(source_exports({"x": source})) == expected, (form, source_exports({"x": source}))
+    # An export macro reached under another name still exports.
+    call = "macro_rules! call { ($($c:ident)*) => { $($c)*!(js_a); }; } "
+    for form in ("use entry as e; e!(js_a);", "use crate::{x, entry as e}; use e as f; f! { js_a }",
+                 call + "use entry as e; call!(e);", call + "macro_rules! both { () => { call!(entry); }; } both!();",
+                 call + "use call as k; k!(entry);", call + "macro_rules! pass { ($c:ident) => { call!($c); }; } pass!(entry);"):
+        assert set(source_exports({"x": macro + form})) == {"js_a", "js_collision"}, form
     # The arm that matches decides: a macro with an exporting arm may not export.
     arms = 'macro_rules! info { (export $n:ident) => { #[no_mangle] static $n: u8 = 0; }; ($n:path) => { $n }; } info!(a::b);'
     assert not source_exports({"x": arms}) and set(source_exports({"x": arms + "info!(export A);"})) == {"A"}
@@ -778,6 +812,13 @@ def self_test():
         "perry-abi": {"abi": '#[macro_export] macro_rules! decl { ($n:ident) => { $crate::decl!(@ $n); }; (@ $n:ident) => { #[no_mangle] fn $n() {} }; }'},
         "perry-a": {"a": "pub use perry_abi as rt; rt::decl!(js_a);"}, "perry-b": {"b": "perry_abi::decl! { js_a }"}})
     assert set(shared.exports("perry-a")) == set(shared.exports("perry-b")) == {"js_a"}
+    entry = "#[macro_export] " + macro.replace(" entry!(js_collision);", "")
+    for owner in ("perry-ffi", "perry-abi"):
+        renamed = Workspace({owner: {"m": entry, "lib": "pub use crate::entry as e;"}, "perry-b": {"b": owner.replace("-", "_") + "::e!(js_a);"}})
+        assert set(renamed.exports("perry-b")) == {"js_a"}
+    # A function's own macro does not hide the `write!` of another file.
+    hidden = {"a.rs": macro, "b.rs": "fn f() { macro_rules! write { ($a:ident) => {}; } }", "c.rs": 'fn g() { write!(f, "{}", entry); }'}
+    assert set(source_exports(hidden)) == {"js_collision"}
     private = Workspace({"perry-a": {"a": macro}, "perry-b": {"b": "entry!(js_a);"}})
     try:
         private.exports("perry-b")
@@ -785,8 +826,12 @@ def self_test():
         pass
     else:
         raise AssertionError("an export macro without a visible definition went unnoticed")
-    for form in ("use entry as e; e!(a);", "use crate::{x, entry as e}; e! { a }", "entry!(a, b);", "entry!(1);",
+    for form in ("entry!(a, b);", "entry!(1);",
                  'macro_rules! def { ($m:ident) => { macro_rules! $m { () => { #[no_mangle] fn x() {} }; } }; } def!(m);',
+                 'macro_rules! def { ($m:ident) => { macro_rules! $m { () => { entry!(a); }; } }; } def!(m);',
+                 'macro_rules! def { ($m:ident) => { macro_rules! $m { ($c:ident) => { $c!(a); }; } }; } def!(m); m!(entry);',
+                 'macro_rules! def { () => { macro_rules! m { ($c:ident) => { $c!(a); }; } }; } def!(); m!(entry);',
+                 'macro_rules! imp { ($m:ident) => { use $m as e; e!(a); }; } imp!(entry);',
                  '#[export_name = some_const] fn x() {}', '#[wrap(no_mangle)] fn x() {}', "macro_rules! loops { ($n:ident) => { loops!($n); #[no_mangle] fn $n() {} }; } loops!(a);"):
         try:
             source_exports({"x": macro + form})
@@ -809,6 +854,12 @@ def self_test():
         duplicates, count, _ = inventory(root)
         assert count == 2 and list(duplicates) == ["js_collision"]
         assert check(duplicates, {})
+        # The rename lives in a crate that is read only for the macros it shares.
+        for crate, code in (("perry-abi", "pub use crate::entry as e;"), ("perry-ext-test", "perry_abi::e!(js_collision);")):
+            (root / "crates" / crate / "src").mkdir(parents=True, exist_ok=True)
+            (root / "crates" / crate / "src/lib.rs").write_text(code)
+        (root / "crates/perry-abi/src/entry.rs").write_text(entry)
+        assert list(inventory(root)[0]) == ["js_collision"]
         (root / "crates/perry-ext-test/src/lib.rs").write_text('extern "C" { fn js_collision(); }')
         clean, _, _ = inventory(root)
         assert not clean and not check(clean, {})
