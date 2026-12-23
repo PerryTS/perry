@@ -1393,8 +1393,16 @@ fn sabotaged_brand(brand: u8) -> u8 {
     }
 }
 
+/// The address every field of a proven owner is read from: the same value an
+/// element access of it computes ([`emit_owner_proof`]), so that one read of
+/// a header field serves both.
+pub(crate) fn owner_address(blk: &mut crate::block::LlBlock, boxed: &str) -> String {
+    let bits = blk.bitcast_double_to_i64(boxed);
+    super::receiver_range::emit_fused_receiver_test(blk, &bits).biased
+}
+
 /// The receiver's live length (`BYTES_LEN`).
-fn emit_live_len(ctx: &mut FnCtx<'_>, biased: &str) -> String {
+pub(crate) fn emit_live_len(ctx: &mut FnCtx<'_>, biased: &str) -> String {
     let len_ptr = super::receiver_range::emit_field_ptr(
         ctx.block(),
         biased,
