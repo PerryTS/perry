@@ -1,0 +1,14 @@
+slice true
+true
+concat true
+true
+join true
+true
+shift true
+true
+map true
+true
+some true
+true
+every true
+true
