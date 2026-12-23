@@ -58,8 +58,8 @@ Values keep their type, as in `better-sqlite3`:
 
 | JavaScript | SQLite |
 | --- | --- |
-| number, also a whole one | `REAL` |
-| `BigInt` | `INTEGER` |
+| number, also a whole one | `REAL`; SQLite stores `NaN` as `NULL` |
+| `BigInt` | `INTEGER`; one that does not fit in 64 signed bits throws `RangeError` |
 | string | `TEXT` |
 | `Buffer`, typed array | `BLOB` |
 | `null`, `undefined` | `NULL` |

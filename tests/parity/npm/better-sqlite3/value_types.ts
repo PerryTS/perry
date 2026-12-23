@@ -78,6 +78,15 @@ const attempt = (label: string, run: () => any) => {
 };
 attempt("pragma", () => db.pragma("user_version; PRAGMA foreign_keys = OFF"));
 attempt("prepare", () => db.prepare("SELECT ';'; PRAGMA foreign_keys = OFF"));
+for (const first of [
+  "SELECT ';--'",
+  'SELECT 1 AS ";--"',
+  "SELECT 1 AS `;/*`",
+  "SELECT 1 AS [;--]",
+  "SELECT 1 /* ; -- */",
+])
+  attempt(first, () => db.prepare(`${first}; PRAGMA foreign_keys = OFF`));
+attempt("pragma comment", () => db.pragma("user_version /* ; -- */; PRAGMA foreign_keys = OFF"));
 attempt("comment", () => db.pragma("user_version; /* ; */ -- PRAGMA foreign_keys = OFF"));
 attempt("garbage", () => db.prepare("SELECT 1; garbage"));
 show("foreign_keys", db.pragma("foreign_keys", { simple: true }));

@@ -629,6 +629,11 @@ fn a_refused_second_statement_is_not_compiled() {
     for sql in [
         format!("PRAGMA {second}"),
         format!("SELECT ';' /* ; */; -- ;\n;/* ; */ PRAGMA {second}"),
+        "SELECT ';--'; PRAGMA foreign_keys = OFF".into(),
+        "SELECT 1 AS \";--\"; PRAGMA foreign_keys = OFF".into(),
+        "SELECT 1 AS `;/*`; PRAGMA foreign_keys = OFF".into(),
+        "SELECT 1 AS [;--]; PRAGMA foreign_keys = OFF".into(),
+        "PRAGMA user_version /* ; -- */; PRAGMA foreign_keys = OFF".into(),
     ] {
         assert_eq!(prepare_handle(db, Some(sql)).unwrap_err(), more);
     }

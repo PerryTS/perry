@@ -379,11 +379,9 @@ const SKIPPED: [char; 7] = [' ', '\t', '\n', '\x0b', '\x0c', '\r', ';'];
 /// applies a flag pragma when it compiles it, and rusqlite compiles the rest of
 /// the text to learn whether it holds a statement.
 pub(crate) fn check_one_statement(conn: &Connection, sql: &str) -> Result<(), Failure> {
-    // Most SQL ends at its first semicolon, and needs no compilation here.
-    if !sql
-        .split_once(';')
-        .is_some_and(|(_, rest)| has_statement(rest))
-    {
+    // Only SQLite tells a semicolon that ends a statement from one in a string,
+    // a name or a comment.
+    if !sql.trim_end_matches(SKIPPED).contains(';') {
         return Ok(());
     }
     let (length, _) = first_statement(conn, sql)?;
