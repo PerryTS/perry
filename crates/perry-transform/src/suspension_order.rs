@@ -44,14 +44,21 @@ fn runs_code(expr: &Expr) -> bool {
         | Expr::Yield { .. } => true,
         Expr::PropertyGet { object, .. } => runs_code(object),
         Expr::IndexGet { object, index, .. } => runs_code(object) || runs_code(index),
-        Expr::Logical { left, right, .. } => runs_code(left) || runs_code(right),
+        Expr::Logical { left, right, .. }
+        | Expr::Binary { left, right, .. }
+        | Expr::Compare { left, right, .. } => runs_code(left) || runs_code(right),
+        Expr::Unary { operand, .. }
+        | Expr::StringCoerce(operand)
+        | Expr::TemplateStringCoerce(operand) => runs_code(operand),
         Expr::Conditional {
             condition,
             then_expr,
             else_expr,
             ..
         } => runs_code(condition) || runs_code(then_expr) || runs_code(else_expr),
-        Expr::Sequence(parts) => parts.iter().any(runs_code),
+        Expr::Sequence(parts) | Expr::Array(parts, _) => parts.iter().any(runs_code),
+        Expr::Object(props) => props.iter().any(|(_, value)| runs_code(value)),
+        Expr::ArraySpread(_) => true,
         _ => false,
     }
 }
