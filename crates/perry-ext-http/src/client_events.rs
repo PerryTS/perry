@@ -879,24 +879,85 @@ pub(crate) unsafe fn handle_timeout_event(request_handle: Handle) {
 /// Same listener-liveness contract as [`fire_request_event_listeners`].
 pub(crate) unsafe fn handle_flushed_event(request_handle: Handle) {
     unsafe {
-        let (write_cbs, end_cb) =
-            with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
-                (
-                    std::mem::take(&mut req.pending_write_callbacks),
-                    std::mem::replace(&mut req.end_callback, 0),
-                )
-            })
-            .unwrap_or_default();
-        for cb in write_cbs {
-            if cb != 0 {
-                let closure = JsClosure::from_raw(cb as *const RawClosureHeader);
-                let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-            }
-        }
+        let end_cb = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            std::mem::replace(&mut req.end_callback, 0)
+        })
+        .unwrap_or_default();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let end_cb = scope.root_addr(end_cb);
+        run_write_callbacks(request_handle);
         fire_request_event_listeners(request_handle, "finish");
-        if end_cb != 0 {
-            let closure = JsClosure::from_raw(end_cb as *const RawClosureHeader);
+        if end_cb.get() != 0 {
+            let closure = JsClosure::from_raw(end_cb.get() as *const RawClosureHeader);
             let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
+        }
+    }
+}
+
+/// Whether the request can no longer send: it was destroyed, or a transport
+/// error closed it, which does not mark it destroyed.
+pub(crate) fn request_gone(request_handle: Handle) -> bool {
+    client_request_surface::request_destroyed(request_handle)
+        || with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| req.close_emitted)
+            .unwrap_or(true)
+}
+
+/// Run the queued `write(chunk, cb)` callbacks in order. A request that can no
+/// longer send dropped their chunks: they get `ERR_STREAM_DESTROYED`.
+unsafe fn run_write_callbacks(request_handle: Handle) {
+    unsafe {
+        let write_cbs = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            std::mem::take(&mut req.pending_write_callbacks)
+        })
+        .unwrap_or_default();
+        if write_cbs.is_empty() {
+            return;
+        }
+        let scope = perry_ffi::TransientRootScope::enter();
+        let write_cbs = scope.root_addrs(&write_cbs);
+        let error = request_gone(request_handle).then(|| {
+            scope.root_nanbox(f64::from_bits(
+                perry_ffi::error_value_with_code(
+                    "Cannot call write after a stream was destroyed",
+                    "ERR_STREAM_DESTROYED",
+                    perry_ffi::ErrorKind::Error,
+                )
+                .bits(),
+            ))
+        });
+        for cb in &write_cbs {
+            let closure = JsClosure::from_raw(cb.get() as *const RawClosureHeader);
+            let _ = match &error {
+                Some(error) => closure.call1(perry_ffi::JsThis::UNDEFINED, error.get()),
+                None => closure.call0(perry_ffi::JsThis::UNDEFINED),
+            };
+        }
+    }
+}
+
+/// Drain handler for `PendingHttpEvent::Written`: the callbacks of the chunks
+/// `write()` took over, then `'drain'` if a `write()` returned `false`. A
+/// request that has ended or can no longer send emits no `'drain'`, as in Node.
+///
+/// # Safety
+///
+/// Same listener-liveness contract as [`fire_request_event_listeners`].
+pub(crate) unsafe fn handle_written_event(request_handle: Handle) {
+    unsafe {
+        with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            req.written_queued = false;
+        });
+        run_write_callbacks(request_handle);
+        let gone = request_gone(request_handle);
+        let drained = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            let drained = !gone && !req.ended && std::mem::take(&mut req.need_drain);
+            if drained {
+                req.undrained = 0;
+            }
+            drained
+        });
+        if drained == Some(true) {
+            fire_request_event_listeners(request_handle, "drain");
         }
     }
 }
