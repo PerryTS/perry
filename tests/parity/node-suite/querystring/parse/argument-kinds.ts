@@ -49,3 +49,7 @@ for (const [name, make] of kinds) {
   attempt("unescapeBuffer " + name, () => querystring.unescapeBuffer(make()).toString("hex"));
   attempt("unescapeBuffer spaces " + name, () => (querystring as any).unescapeBuffer(make(), true).toString("hex"));
 }
+for (const length of [3, 1, -1, NaN, 1e17]) {
+  const value = { length, toString: () => "%41b" };
+  attempt("unescapeBuffer length " + length, () => querystring.unescapeBuffer(value as any).toString("hex"));
+}
