@@ -109,7 +109,17 @@ impl<'a> Gen<'a> {
             .filter(|f| !f.is_private)
             .map(|f| f.name.as_str())
             .collect();
-        for f in perry_hir::private_names::construction_entries([c.fields.as_slice()]) {
+        for (at, f) in c.fields.iter().enumerate() {
+            // A computed key's entry is defined here too, under a key this
+            // does not name: a birth key no program key equals and nothing
+            // says is present, so neither it nor any key after it, a
+            // subclass's in any module included, has a known slot.
+            if f.key_expr.is_some() {
+                let entry = format!("#<perry:computed-field:{}:{at}>", c.id);
+                let a = self.m.private_atom(&entry);
+                push_unique(&mut keys, a);
+                continue;
+            }
             if let (Some(ph), perry_hir::ClassFieldOrigin::ConstructorStore, false) =
                 (phase.as_ref(), f.origin, f.is_private)
             {
