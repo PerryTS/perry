@@ -15,7 +15,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 wit-parser = "=0.264.0"
 wit-bindgen-c = "=0.64.0"
-wit-bindgen-core = "=0.64.0"
+wit-bindgen-core = "=0.64.1"
 heck = "0.5"
 
 [dev-dependencies]
