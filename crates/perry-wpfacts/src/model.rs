@@ -2985,6 +2985,9 @@ pub struct Model {
     /// of an index yields the elements only (`index_get`), a wrong claim the
     /// callback's input witness must catch.
     pub no_absent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=slicehole`): a `slice` birth
+    /// is dense whatever its receiver holds (`bindings::tok_arr_rep`).
+    pub slice_hole_sabotage: bool,
     /// Verify that every named delete on an intrinsic records absence.
     pub verify_named_delete: bool,
     /// Negative control: omit the named absence effect.

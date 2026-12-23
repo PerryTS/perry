@@ -416,6 +416,8 @@ def main():
         ("absent-key-negative", "absentkey", "absent key"),
         # An absent index a builtin reads by Get alone reaches the callback.
         ("absent-index-negative", "noabsent", "number input"),
+        # A `slice` copies its receiver's holes.
+        ("slice-hole-negative", "slicehole", "array rep"),
         # Activation reach, members on a built-in prototype (class H): the
         # arm turns the rule off, and the body the program enters through
         # the member reports "inactive body".
