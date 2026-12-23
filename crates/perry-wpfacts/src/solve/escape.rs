@@ -2005,12 +2005,26 @@ impl Model {
         // key an own-key test saw before the delete), or the chain's member
         // (`keys_unsure` above). So its any-key field gets `undefined` alone,
         // not every primitive: the object stays unseeded until a mark that
-        // may store a value (`hard_unseeded`).
-        if kind == Hard::E7Delete {
+        // may store a value (`hard_unseeded`). A builtin constructor needs no
+        // seed: the delete is a native write of the key (above) that a read
+        // of a described static asks (`ns_load`), and a key it does not own
+        // reads `undefined` or the chain's member already. So a primitive in
+        // its fields is a program store's (`ns_chain_unstored`). Nor does it
+        // for a freeze, seal or preventExtensions, which write no value
+        // (SetIntegrityLevel 7.3.15, 10.1.4.1).
+        let ctor = matches!(self.toks[t as usize], TokKind::Builtin(_))
+            && crate::builtins::builtin_function(self, t);
+        if kind == Hard::E7Delete && !ctor {
             let any = self.any_key_node(t);
             self.add_prim(any, prim::UNDEF);
         }
-        let seed = seed && kind != Hard::E7Delete;
+        let no_value = kind == Hard::E7Delete
+            || ctor
+                && matches!(
+                    kind,
+                    Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
+                );
+        let seed = seed && !no_value;
         // Rule B1E: an exposed buffer (B1: a `.buffer` read, a view over a
         // buffer another holder has) lets others write the view's BYTES
         // only, read back through an integer index as Numbers (BigInts,

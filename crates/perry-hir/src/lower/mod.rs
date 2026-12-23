@@ -183,10 +183,7 @@ mod typed_parse;
 pub(crate) use typed_parse::{extract_typed_parse_source_order, resolve_typed_parse_ty};
 
 mod array_fold;
-pub(crate) use array_fold::{
-    is_known_array_prototype_method, is_known_namespace_static_function,
-    is_known_object_prototype_method, is_known_string_prototype_method, try_fold_array_method_call,
-};
+pub(crate) use array_fold::{is_known_array_prototype_method, try_fold_array_method_call};
 
 pub mod class_tdz;
 mod lower_module_fn;

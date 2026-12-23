@@ -44,6 +44,8 @@ pub(crate) enum Fact {
     ConstNumber,
     Signature,
     ArrayRep,
+    /// `native_member_calls`: the member read at a `.call`/`.apply` site is the realm's own.
+    NativeMember,
     ConstArray,
     RecordIdentity,
     RecordMutation,
@@ -142,6 +144,7 @@ impl Fact {
             Self::ConstNumber => "constant number",
             Self::Signature => "signature",
             Self::ArrayRep => "array rep",
+            Self::NativeMember => "native member",
             Self::ConstArray => "constant array",
             Self::RecordIdentity => "value record identity",
             Self::RecordMutation => "value record mutation",

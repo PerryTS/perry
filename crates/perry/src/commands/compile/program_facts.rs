@@ -1177,6 +1177,9 @@ fn elision_for(
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
         out.native_member_calls =
             perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on());
+        // The `.call` / `.apply` sites among them that read `Function.prototype`'s.
+        out.function_member_calls =
+            perry_wpfacts::function_member_calls_of(pf, module, namespace_pairs_on());
         // HASOWN6: the `.call` sites proven to call `hasOwnProperty`.
         out.has_own_calls = perry_wpfacts::has_own_calls_of(pf, module);
         // OHOP: the `o.hasOwnProperty(k)` sites proven to call the intrinsic.
@@ -1314,6 +1317,7 @@ fn elision_for(
             .collect()
     };
     out.new_classes.extend(mb.new_classes.iter().copied());
+    out.constructed.extend(mb.constructed.iter().copied());
     for (offset, iv) in &mb.call_arg_ranges {
         out.call_arg_ranges.insert(*offset, iv.clone());
     }
@@ -1479,6 +1483,7 @@ fn elision_for(
             .extend(mb.quiet_ta_store_keys.iter().copied());
         out.numeric_ta_store_keys
             .extend(mb.numeric_ta_store_keys.iter().copied());
+        out.ta_key_miss.extend(mb.ta_key_miss.iter().copied());
         out.primitive_reads
             .extend(mb.primitive_reads.iter().cloned());
         out.primitive_elements
@@ -1754,26 +1759,35 @@ fn elision_for(
             if refused.contains(&at) {
                 continue;
             }
-            let named: Option<Vec<(u32, String)>> = (!s.class_targets.is_empty())
-                .then(|| {
-                    s.class_targets
-                        .iter()
-                        .map(|t| {
-                            pf.module_paths
-                                .get(t.module as usize)
-                                .and_then(|p| {
-                                    holder_symbol(p, t.holder, t.function, &s.key, Member::Method)
-                                })
-                                .map(|(symbol, _)| (t.class, symbol))
-                        })
-                        .collect()
-                })
-                .flatten();
-            match (named, out.class_method_calls.get(&at)) {
-                (Some(n), None) => {
-                    out.class_method_calls.insert(at, n);
+            const NULLISH: u16 =
+                perry_wpfacts::model::prim::NULL | perry_wpfacts::model::prim::UNDEF;
+            let nullish =
+                (!s.top && s.receiver_prims & !NULLISH == 0).then_some(s.receiver_prims != 0);
+            let named: Option<Vec<(u32, String, perry_codegen::DirectAbi)>> = (!s
+                .class_targets
+                .is_empty())
+            .then(|| {
+                s.class_targets
+                    .iter()
+                    .map(|t| {
+                        pf.module_paths
+                            .get(t.module as usize)
+                            .and_then(|p| {
+                                holder_symbol(p, t.holder, t.function, &s.key, Member::Method)
+                            })
+                            .map(|(symbol, abi)| (t.class, symbol, abi))
+                    })
+                    .collect()
+            })
+            .flatten();
+            match (named, out.class_method_calls.get_mut(&at)) {
+                (Some(targets), None) => {
+                    let call = perry_codegen::ClassMethodCall { nullish, targets };
+                    out.class_method_calls.insert(at, call);
                 }
-                (Some(n), Some(prev)) if *prev == n => {}
+                (Some(n), Some(prev)) if prev.targets == n => {
+                    prev.nullish = prev.nullish.zip(nullish).map(|(a, b)| a || b);
+                }
                 _ => {
                     out.class_method_calls.remove(&at);
                     refused.insert(at);

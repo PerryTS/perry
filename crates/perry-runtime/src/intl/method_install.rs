@@ -140,12 +140,3 @@ pub(super) fn install_function_capturing(
     owner.with_mut_ptr(|owner| define_builtin_field(owner, name, value));
     value
 }
-
-pub(super) fn install_function_from_handle(
-    owner: &crate::gc::RuntimeHandle<'_>,
-    name: &str,
-    info: *const crate::closure::JsFunctionInfo,
-    length: u32,
-) -> f64 {
-    owner.with_mut_ptr(|owner| install_function(owner, name, info, length))
-}

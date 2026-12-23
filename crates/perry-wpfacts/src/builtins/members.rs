@@ -1026,6 +1026,22 @@ pub(crate) fn realm_entry(name: &str) -> Option<&'static RealmEntry> {
     static_realm_entry(name).or_else(|| crate::host::current()?.entry(name))
 }
 
+/// Does the row of the method or getter that the realm gives prototype `holder` under
+/// `name` declare it `member = replaceable`
+/// (`Intl.DurationFormat.prototype.format`, `crypto.subtle`)? The runtime does not lock such a
+/// member (DEC 250): no read of it is final.
+pub(super) fn replaceable(holder: &str, name: &str) -> bool {
+    realm_entry(holder)
+        .and_then(|e| e.own.iter().find(|o| o.key == name))
+        .is_some_and(|o| match o.value {
+            RealmOwnValue::Reference(member)
+            | RealmOwnValue::Accessor {
+                get: Some(member), ..
+            } => realm_entry(member).is_some_and(|e| e.facts.contains("\"replaceable\":true")),
+            _ => false,
+        })
+}
+
 /// Perry's own realm declaration `name` (perry_realm_table::REALM).
 pub(crate) fn static_realm_entry(name: &str) -> Option<&'static RealmEntry> {
     let realm = crate::native_effects::realm();
@@ -1912,6 +1928,14 @@ pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> b
         })
 }
 
+/// Does declaration `e` state none of its object's own members? Its only
+/// own property is then `__module__`, the field that names the runtime's
+/// member table (`fs.constants`, `os.constants`: perry-runtime
+/// native_module/constants.rs), which answers a member by name.
+pub(crate) fn members_unstated(e: &RealmEntry) -> bool {
+    matches!(e.own, [p] if p.key == "__module__")
+}
+
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
 pub(crate) fn ns_declares(ns: BuiltinNs, name: &str) -> bool {
     matches!(ns_member(ns, name), Some(Some(_)))
@@ -1959,7 +1983,7 @@ fn described_member(description: NsStatics, name: &str) -> Option<Option<Mem>> {
 /// constructor on its chain (`NsProto::Constructor`: `TypeError`, then
 /// `Error`) hold it? A host or undescribed namespace, or a chain that ends
 /// elsewhere: false.
-pub(super) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
+pub(crate) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
     let mut at = ns;
     loop {
         if is_host(at) {

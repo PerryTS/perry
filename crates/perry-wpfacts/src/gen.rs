@@ -184,7 +184,6 @@ pub struct Gen<'a> {
     pub(crate) mods: Vec<ModInfo>,
     pub path_index: FxHashMap<String, u32>,
     pub exports: FxHashMap<(u32, Atom), NodeId>,
-    pub export_resolving: crate::pts::FxHashSet<(u32, Atom)>,
     /// U8: the key value each `js_object_literal_to_property_key` result
     /// converts (7.1.19 ToPropertyKey: a String key is itself), for the
     /// literal's computed own key (`Cons::OwnComputedKey`).
@@ -429,9 +428,10 @@ pub struct Gen<'a> {
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
-    /// R-NEW-CLASS: `(module, byte offset, callee node)` of each `new f(..)`
-    /// whose callee is a value (`Expr::NewDynamic`;
-    /// `bindings::ModuleBindings::new_classes`).
+    /// `(module, byte offset, callee node)` of each `new f(..)` whose callee
+    /// is a value (`bindings::ModuleBindings::constructed`). R-NEW-CLASS
+    /// (`new_classes`) takes the `Expr::NewDynamic` sites, whose offset is
+    /// not 0.
     pub(crate) new_callees_at: Vec<(u32, u32, NodeId)>,
     /// Rule R-OWNER-CV (`gen/owner_cv.rs`), per module, computed on first use.
     pub(crate) owner_facts: FxHashMap<u32, owner_cv::OwnerFacts>,
@@ -507,13 +507,15 @@ pub struct Gen<'a> {
     /// to that ancestor defines `m`): that ancestor's constructor leaks
     /// `this` for them (`Gen::settle_rule_m`).
     pub m_override_leaks: crate::pts::FxHashSet<TmplId>,
-    pub fn_inst_of: FxHashMap<FnIdx, TmplId>,
     pub field_init_fn: FxHashMap<TmplId, FnIdx>,
     pub static_init_fn: FxHashMap<TmplId, FnIdx>,
     pub prim_const: [NodeId; 9],
     /// One node per integer literal value, holding that Number with its
     /// point interval (`Gen::num_literal`); shared like `prim_const`.
     pub num_lits: FxHashMap<i64, NodeId>,
+    /// The `ClassExprFresh` node (its address) that evaluates each class
+    /// template: rule ONCE holds for a template with one such node only.
+    pub(crate) class_eval_site: FxHashMap<TmplId, usize>,
     pub(crate) shared_closures: shared_closures::SharedClosures<'a>,
     pub walked: crate::pts::FxHashSet<FnIdx>,
     /// DECISIONS 225: the bodies not walked yet because they are not
@@ -550,6 +552,9 @@ pub struct Gen<'a> {
     /// Negative control `uirow`: a perry/ui callback is called with no
     /// arguments (R-UI-ROW).
     pub ui_row_sabotage: bool,
+    /// Negative control `stepreason`: a step's value parameter node does
+    /// not take the error carrier (`StepSplits`).
+    pub step_reason_sabotage: bool,
     /// Negative control `uistack`: a stack's children that are no array
     /// literal are not walked (`ArgKind::Widgets`).
     pub ui_stack_sabotage: bool,
@@ -583,6 +588,15 @@ pub struct Gen<'a> {
     /// Rule ALIAS-GUARD: the `(v, x)` pairs of `let v = x` right before
     /// the early-exit guard being narrowed (`narrow::guard_aliases`).
     pub(crate) guard_aliases: Vec<(u32, u32)>,
+    /// Rule R-DIFF-CLIP: the `(v, d, x)` of `let v = d - x` in the same
+    /// run (`narrow::guard_aliases`' second list).
+    /// The fourth member are the webs (rule WEB) of the let's reads of `d`
+    /// and `x`: the test need not read them, and nothing writes them in
+    /// between, so a read of either at the test would be of that web.
+    pub(crate) guard_diffs: Vec<(u32, narrow::Bound, u32, Vec<(u32, Option<u32>)>)>,
+    /// The negative control of rule R-DIFF-CLIP in force
+    /// (`PERRY_FACTS_SABOTAGE=diffclip-<kind>`).
+    pub diff_clip_sabotage: narrow::DiffSab,
     /// Rule EXIT-ARM (`Gen::exit_arm_begin`): while the early-exit guard
     /// after an `if` is narrowed, the locals the arm that completes may
     /// write, each with the collector of the writes the `if` made.
@@ -671,6 +685,8 @@ pub struct Gen<'a> {
     pub leaving_write_sabotage: bool,
     /// `PERRY_FACTS_SABOTAGE=narrowelse`: exclusive arms (`narrow_arms_join`) keep only the last arm's writes.
     pub narrow_else_sabotage: bool,
+    /// `PERRY_FACTS_SABOTAGE=loopstep`: a `for` update's write of a narrowed local leaves the narrowing to the update's later reads (rule LOOP-STEP).
+    pub loop_step_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=vardeclwrite`): a loop's
     /// `var` declarators are not writes of the local
     /// (`Gen::narrow_enter_loop`).
@@ -834,20 +850,28 @@ pub struct Gen<'a> {
 /// body with a normal completion (`__step_is_error` false: the awaited value,
 /// 27.7.5.3 Await step 3, `gen.next(v)`) or with a throw completion (true: the
 /// awaited promise's reason, step 5, `gen.throw(e)`). One parameter carries
-/// both at run time; the solve keeps them apart: the value carrier is the
-/// parameter, the error carrier is one node per step, read wherever
-/// `__step_value` is read under `if (__step_is_error)` and written by every
-/// resume with `true` (`AsyncStepChain`'s reason, `__step_self(e, true)`).
+/// both at run time, so the parameter's node holds both; what a read of it
+/// sees the solve keeps apart. The error carrier is one node per step, read
+/// wherever `__step_value` is read under `if (__step_is_error)` and written
+/// by every resume with `true` (`AsyncStepChain`'s reason,
+/// `__step_self(e, true)`). The value carrier is one node per step, read in
+/// the `else` arm of that `if`: what the calls pass (the first call's
+/// `undefined`, a fulfilled value) and what the step itself assigns (the
+/// admitted value of a resume in place). A read under neither arm sees the
+/// parameter's node.
 #[derive(Default)]
 pub(crate) struct StepSplits {
     /// (module, `__step_value`) -> the step's error carrier.
     pub(crate) by_value: FxHashMap<(u32, u32), NodeId>,
+    /// (module, `__step_value`) -> the step's value carrier.
+    pub(crate) value: FxHashMap<(u32, u32), NodeId>,
     /// (module, `__step_is_error`) -> its `__step_value`.
     pub(crate) by_flag: FxHashMap<(u32, u32), u32>,
     /// (module, `__step_self`) -> the step's error carrier.
     pub(crate) by_self: FxHashMap<(u32, u32), NodeId>,
-    /// The error arms being walked, innermost last: (module, `__step_value`).
-    pub(crate) arms: Vec<(u32, u32)>,
+    /// The arms of `if (__step_is_error)` being walked, innermost last:
+    /// (module, `__step_value`, whether it is the error arm).
+    pub(crate) arms: Vec<(u32, u32, bool)>,
 }
 
 /// Per-function walking context.
@@ -928,6 +952,7 @@ impl<'a> Gen<'a> {
         }
     }
 
+    #[cfg(test)]
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
         Self::new_observed(modules, relations, explain, false, false)
     }
@@ -1063,7 +1088,6 @@ impl<'a> Gen<'a> {
             mods: Vec::new(),
             path_index,
             exports: FxHashMap::default(),
-            export_resolving: Default::default(),
             prop_key_of: FxHashMap::default(),
             thrown,
             step: StepSplits::default(),
@@ -1185,11 +1209,11 @@ impl<'a> Gen<'a> {
             stand_ins: FxHashMap::default(),
             ctor_phase: FxHashMap::default(),
             m_override_leaks: crate::pts::FxHashSet::default(),
-            fn_inst_of: FxHashMap::default(),
             field_init_fn: FxHashMap::default(),
             static_init_fn: FxHashMap::default(),
             prim_const,
             num_lits: FxHashMap::default(),
+            class_eval_site: FxHashMap::default(),
             walked: Default::default(),
             pending_walk: Default::default(),
             unwalked: Vec::new(),
@@ -1204,6 +1228,7 @@ impl<'a> Gen<'a> {
             ext_result_sabotage: false,
             ext_bytes_sabotage: false,
             ui_row_sabotage: false,
+            step_reason_sabotage: false,
             ui_stack_sabotage: false,
             ui_shape_sabotage: false,
             extern_births: Default::default(),
@@ -1215,6 +1240,8 @@ impl<'a> Gen<'a> {
             guard_ranges: true,
             guard_presence: true,
             guard_aliases: Vec::new(),
+            guard_diffs: Vec::new(),
+            diff_clip_sabotage: narrow::DiffSab::Off,
             exit_arm_written: Vec::new(),
             exit_arm_cells: None,
             exit_narrow_sabotage: false,
@@ -1238,6 +1265,7 @@ impl<'a> Gen<'a> {
             compound_get: None,
             leaving_write_sabotage: false,
             narrow_else_sabotage: false,
+            loop_step_sabotage: false,
             var_decl_write_sabotage: false,
             arg_write_sabotage: false,
             bound_web_sabotage: false,

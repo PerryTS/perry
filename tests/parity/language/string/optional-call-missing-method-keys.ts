@@ -1,0 +1,4 @@
+// `s.m?.(args)` on a string: a missing member gives undefined and its arguments never run (ECMA-262 13.3.9.1).
+const t = (n: string, f: any) => { try { console.log(n, f()); } catch (e: any) { console.log(n, e.message); } }; const s: any = JSON.parse("\"abc\""); const o: any = JSON.parse("{}"); const num: any = JSON.parse("5"); const y: any = Symbol.asyncIterator;
+t("str-opt-opt", () => s?.[Symbol.asyncIterator]?.()); t("str-opt", () => s[Symbol.asyncIterator]?.()); t("obj", () => o?.[Symbol.asyncIterator]?.()); t("num", () => num?.[Symbol.asyncIterator]?.());
+t("iter-missing-obj", () => o[Symbol.iterator]?.()); t("var-key", () => s?.[y]?.()); t("name", () => s?.nope?.()); t("name-key", () => s?.["no" + "pe"]?.()); t("tostringtag", () => s?.[Symbol.toStringTag]?.()); t("arr", () => ([1] as any)?.[Symbol.asyncIterator]?.()); t("u8", () => (new Uint8Array(2) as any)?.[Symbol.asyncIterator]?.()); t("undef", () => (undefined as any)?.[Symbol.asyncIterator]?.());

@@ -147,6 +147,8 @@ mod rest_fields_tests;
 pub(crate) mod stack_guard;
 #[cfg(test)]
 mod stack_guard_leaf_tests;
+#[cfg(test)]
+mod store_order_tests;
 pub(crate) mod tdz_module_check;
 pub(crate) use bitset_test::is_u32_bitset_test;
 pub(crate) mod accessor_literal;
@@ -162,6 +164,9 @@ pub(crate) mod facts_number;
 mod helpers;
 mod i32_fast_path;
 mod index;
+pub(crate) mod loop_carried;
+#[cfg(test)]
+mod loop_carried_tests;
 pub(crate) mod nanbox_inline;
 mod native_memory;
 mod native_record;
@@ -214,10 +219,11 @@ pub(crate) use i32_fast_path::clamp_calls;
 pub(crate) use i32_fast_path::exact as exact_sum;
 pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
-    can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region, flat_const_index_get_target,
-    imul_operand_i32_lowerable_in_current_region, is_exact_int32_write, is_known_i32_range,
-    lower_expr_as_i32, lower_expr_native, lower_imul_operand_i32, lower_packed_u32_loop_index_get,
-    try_flat_const_2d_int, try_lower_flat_const_index_get,
+    bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
+    flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
+    is_exact_int32_write, is_known_i32_range, lower_expr_as_i32, lower_expr_native,
+    lower_imul_operand_i32, lower_packed_u32_loop_index_get, try_flat_const_2d_int,
+    try_lower_flat_const_index_get,
 };
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
@@ -246,8 +252,8 @@ pub(crate) use range_facts::{
     bounds_for_buffer_access_width, effective_alias_state_for_access, forget_var_proofs,
     guarded_buffer_indices_for_condition, int_range_expr, invalidate_local_write_facts,
     local_value_alias_root, record_int_facts_for_let, record_int_facts_for_local_set,
-    record_int_facts_for_update, record_local_value_alias_for_write, while_condition_range_fact,
-    IntRange, IntRangeFact,
+    record_int_facts_for_update, record_local_value_alias_for_write, start_nonnegative,
+    starts_nonnegative, while_condition_range_fact, IntRange, IntRangeFact,
 };
 pub(crate) use range_facts::{facts_local_range, facts_local_ranges};
 pub(crate) use strings::emit_string_literal_global;
@@ -263,8 +269,7 @@ pub(crate) use v8_interop::{
 pub(crate) use write_barrier::{
     emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
     emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
-    emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_scalar_aware_on_block,
-    emit_jsvalue_slot_store_value_tested, emit_jsvalue_slot_store_with_value_bits_on_block,
+    emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_value_tested,
     emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
     emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
     emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier,
@@ -2063,11 +2068,11 @@ pub(crate) struct FnCtx<'a> {
 
     /// (Issue #50) Per-function row aliases. When a function declares
     /// `let krow = X[i]` where `X` is in `flat_const_arrays`, this map
-    /// records `krow_id → (X_id, <cloned row_index expr>)`. The
+    /// records `krow_id → (X_id, <i32 slot of the row>)`. The
     /// `IndexGet` lowering then recognises `krow[j]` as a flat-const
     /// access and emits the same fast path as the inline `X[i][j]`
     /// shape.
-    pub array_row_aliases: std::collections::HashMap<u32, (u32, Box<perry_hir::Expr>)>,
+    pub array_row_aliases: std::collections::HashMap<u32, (u32, String)>,
 
     /// Pre-computed `ptr`-typed data-base-pointer slots for Buffer/Uint8Array
     /// locals. When HIR facts prove a non-mutable local owns a fresh u8 buffer,
@@ -2141,6 +2146,9 @@ pub(crate) struct FnCtx<'a> {
     /// Mutable locals known to be non-negative at the current point. While
     /// guards provide the upper bound; this set supplies the lower bound.
     pub nonnegative_integer_locals: std::collections::HashSet<u32>,
+    /// Those of them that the statement list being lowered made one
+    /// (`range_facts::start_nonnegative`): they end with the list.
+    pub nonnegative_integer_starts: std::collections::HashSet<u32>,
     /// #10509: synthesized `arguments` locals whose slot holds the caller's
     /// raw argument bundle because the prologue proved the Arguments object
     /// unobservable (`codegen::arguments::arguments_elision`). Their

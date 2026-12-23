@@ -341,7 +341,7 @@ fn lower_namespace_block(
             saved_class_bindings
                 .push((name.clone(), ctx.classes_index.insert(name.clone(), index)));
             ctx.class_renames
-                .insert(name, (qualified, class_decl.span().lo.0));
+                .insert(name, (qualified, class_decl.ident.span.lo.0));
         }
     }
 

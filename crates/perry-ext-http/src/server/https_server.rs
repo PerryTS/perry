@@ -25,6 +25,11 @@ perry_ffi::realm_decl! {
         calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result,
+            args = [str("dropRequest"), returned(2), field(returned(2), socket)], throws = host);
+        calls(field(returned(3), writeContinue), this = returned(3), args = [], throws = host);
+        calls(field(returned(3), writeHead), this = returned(3), args = [prim(num)], throws = host);
+        calls(field(returned(3), end), this = returned(3), args = [], throws = host);
+        calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
             args = [str("clientError"), fresh(Error.prototype), fresh(node:net.Socket.prototype)], throws = host);
@@ -63,6 +68,11 @@ perry_ffi::realm_decl! {
                 rejectNonStandardBodyWrites: field(result, rejectNonStandardBodyWrites)})], throws = host);
         calls(field(result, emit), this = result, args = [str("request"), returned(2), returned(3)], throws = host);
         calls(field(result, emit), this = result, args = [str("checkContinue"), returned(2), returned(3)], throws = host);
+        calls(field(result, emit), this = result,
+            args = [str("dropRequest"), returned(2), field(returned(2), socket)], throws = host);
+        calls(field(returned(3), writeContinue), this = returned(3), args = [], throws = host);
+        calls(field(returned(3), writeHead), this = returned(3), args = [prim(num)], throws = host);
+        calls(field(returned(3), end), this = returned(3), args = [], throws = host);
         calls(field(result, emit), this = result,
             args = [str("upgrade"), returned(2), field(returned(2), socket), fresh(Buffer.prototype)], throws = host);
         calls(field(result, emit), this = result,
@@ -146,7 +156,7 @@ pub(super) fn configure(get: impl Fn(&str) -> f64, set: impl Fn(&str, f64)) -> S
     let chain = tls::parse_cert_chain(&cert);
     let certificate_cn = chain
         .first()
-        .and_then(|c| crate::tls_client::certificate_common_name(c.as_ref()));
+        .and_then(|c| perry_ext_net::certificate_common_name(c.as_ref()));
     let mut config = if tls::has_pem_material(&key, &cert) {
         let private = tls::parse_private_key(&key).unwrap_or_else(|| {
             perry_ffi::throw_with_code(

@@ -771,8 +771,16 @@ fn call_count(ir: &str, callee: &str) -> usize {
         .count()
 }
 
+/// `p.apply(receiver, list)` on a Proxy is an ordinary member call: the
+/// `get` trap answers `apply` and that value is called with `this = p`
+/// (ECMA-262 13.3.6.1), so the site goes through `js_native_call_method`
+/// by name, never a shortcut that skips the trap. The proxy is live across
+/// both argument lowerings and the first argument across the second; the
+/// argument buffer is a plain alloca, not a root, so the receiver operand and
+/// every value stored into the buffer must be re-read below the last
+/// allocation.
 #[test]
-fn proxy_function_apply_uses_argument_validation_bridge() {
+fn proxy_function_apply_reads_apply_through_the_get_trap_with_rooted_operands() {
     let ir = compile_body(
         "proxy_function_apply",
         vec![Stmt::Expr(Expr::Call {
@@ -787,11 +795,57 @@ fn proxy_function_apply_uses_argument_validation_bridge() {
             callee_text: None,
         })],
     );
-    require_call_line(&ir, "js_function_apply_proxy");
-    assert!(
-        !ir.contains("call double @js_proxy_apply("),
-        "Function.prototype.apply must validate and convert its argument list"
+    let call = require_call_line(&ir, "js_native_call_method");
+    assert_eq!(
+        call_count(&ir, "js_native_call_method"),
+        1,
+        "one by-name member call, whose Proxy arm runs the get trap\n{ir}"
     );
+    for skipped in ["js_function_apply_proxy", "js_proxy_apply"] {
+        assert!(
+            call_line(&ir, skipped).is_none(),
+            "`p.apply(..)` must not call {skipped}: that skips the get trap\n{ir}"
+        );
+    }
+    assert_eq!(
+        call_operand(&ir, "js_native_call_method", 4),
+        "2",
+        "both arguments reach the member call\n{ir}"
+    );
+    assert_operand_survives_the_window(
+        &ir,
+        "js_native_call_method",
+        0,
+        "the proxy is live across both argument lowerings",
+    );
+    let alloc = last_alloc_before(&ir, call);
+    let stored: Vec<String> = ir
+        .lines()
+        .enumerate()
+        .skip(alloc + 1)
+        .take(call - alloc - 1)
+        .filter_map(|(_, l)| l.trim_start().strip_prefix("store double "))
+        .map(|rest| {
+            rest.split(',')
+                .next()
+                .expect("a store has a value")
+                .trim()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        stored.len(),
+        2,
+        "both arguments are stored into the buffer below the last allocation\n{ir}"
+    );
+    for reg in &stored {
+        let def = require_definition_line(&ir, reg);
+        assert!(
+            def > alloc,
+            "argument {reg} stored into the buffer is defined at line {def}, ABOVE the \
+             allocation at line {alloc}: carried across the window instead of re-read\n{ir}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

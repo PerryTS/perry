@@ -1,0 +1,15 @@
+Crypto.prototype.randomUUID =: TypeError: Cannot replace built-in member Crypto.prototype.randomUUID: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Crypto.prototype.randomUUID define: TypeError: Cannot redefine built-in member Crypto.prototype.randomUUID: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete Crypto.prototype.randomUUID: TypeError: Cannot delete built-in member Crypto.prototype.randomUUID: built-in objects are read-only in a compiled program (adding a new member is allowed)
+Crypto.prototype.randomUUID still built-in: true
+36
+Crypto.prototype call: ok
+added Crypto.prototype
+SubtleCrypto.prototype.digest =: TypeError: Cannot replace built-in member SubtleCrypto.prototype.digest: built-in objects are read-only in a compiled program (adding a new member is allowed)
+SubtleCrypto.prototype.digest define: TypeError: Cannot redefine built-in member SubtleCrypto.prototype.digest: built-in objects are read-only in a compiled program (adding a new member is allowed)
+delete SubtleCrypto.prototype.digest: TypeError: Cannot delete built-in member SubtleCrypto.prototype.digest: built-in objects are read-only in a compiled program (adding a new member is allowed)
+SubtleCrypto.prototype.digest still built-in: true
+object
+SubtleCrypto.prototype call: ok
+added SubtleCrypto.prototype
+polyfill Crypto.prototype.randomUUID (test passes): ok

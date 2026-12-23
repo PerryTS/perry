@@ -89,6 +89,58 @@ chains all parse). ALPN defaults to `http/1.1` only — programs that want
 HTTP/2 should reach for `node:http2`'s `createSecureServer` (which always
 advertises `[h2, http/1.1]`).
 
+### Agents
+
+`req.agent` is the agent a request runs on: `options.agent`, else the module's
+current `globalAgent`. A request whose protocol its agent does not speak throws
+`ERR_INVALID_PROTOCOL`, so `http.request("https://...")` needs an `https.Agent`,
+as in Node. An agent's `defaultPort` is the port of a request that names none;
+as in Node, a URL that spells out its scheme's own port (`http://host:80/`) names
+none, and `port: 80` in the options does.
+
+Each `https.Agent`, an instance of a subclass included, resumes only its own TLS
+sessions, and only for the same server name, port and TLS options. A request with
+`agent: false` resumes none, and `maxCachedSessions: 0` turns resumption off. Unlike Node, Perry keeps those sessions in the TLS library:
+`agent._sessionCache` and its methods work, but hold only what the program puts
+there. `ALPNProtocols` on the request or the agent is what the client offers;
+without it, none is.
+
+### Server certificates a client accepts
+
+`tls.connect`, `https.request` / `https.get` and `http2.connect` accept and
+refuse a server's certificate as Node does, and a refusal has Node's `err.code`:
+
+- `ca` replaces the default roots, which are the operating system's. A falsy
+  `ca` (`undefined`, `null`, `""`, `0`) keeps them; `[]` trusts nothing.
+- The chain must end in a self-signed certificate that is trusted. An
+  intermediate alone in `ca` is not enough.
+- Every issuer must be a CA whose key usage, when present, allows signing. A
+  server's own certificate may be a CA too.
+- A certificate that cannot be read, or with an extension that cannot, makes no
+  chain.
+- The host is compared with the DNS names of the certificate, or with its Common
+  Name when it lists none. One `*` may stand for part of the first label, when at
+  least two labels follow it. A `checkServerIdentity` function replaces this
+  comparison, and is called only for a trusted chain. `http2.connect` does not
+  call it: it always makes the comparison above, so a pin in that option has no
+  effect there.
+- With `rejectUnauthorized: false` the connection opens and
+  `socket.authorizationError` holds the code.
+- TLS options of an `https.Agent` win over the same options of the request.
+
+`socket.getPeerCertificate(true)` and the certificate that `checkServerIdentity`
+receives have an `issuerCertificate`: the issuer among the certificates the
+server sent, else among the trusted ones. A self-signed certificate is its own
+issuer, and one whose issuer is unknown has no such property. Unlike Node, Perry
+does not take a certificate for the issuer because it has the issuer's name: its
+key must have made the signature. Only on a connection that is not `authorized`
+can an issuer appear whose signature Perry has no algorithm to check. The default roots
+are the operating system's, so a chain can end in a root that Node's own list
+does not have; pin the server's or an intermediate's `fingerprint256` rather than
+the last certificate when `ca` is not set.
+
+Not supported: certificates with a P-521 or Ed448 key are never authorized.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test

@@ -342,6 +342,36 @@ fn enable_react_automatic_jsx(module: &mut Module, ctx: &mut LoweringContext) {
 /// value can seed that binding instead of a later var pre-scan creating a
 /// separate, undefined local that shadows it. The statement walker deliberately
 /// descends through blocks/loops/try/switch but not nested functions or classes.
+/// The mutable module local of a function declaration whose binding can hold
+/// another value, seeded with the function at module entry (hoisting).
+fn seed_function_binding(
+    ctx: &mut LoweringContext,
+    module: &mut Module,
+    func_name: &str,
+    func_id: crate::types::FuncId,
+    ident_span: swc_common::Span,
+    byte_offset: u32,
+    var_hoisted: bool,
+) {
+    let local_id = ctx
+        .lookup_local(func_name)
+        .unwrap_or_else(|| ctx.define_local(func_name.to_string(), Type::Any));
+    ctx.record_local_source_span(local_id, ident_span);
+    ctx.function_valued_locals.insert(local_id);
+    if var_hoisted {
+        ctx.var_hoisted_ids.insert(local_id);
+    }
+    module.init.push(Stmt::Let {
+        lexical: false,
+        byte_offset,
+        id: local_id,
+        name: func_name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::FuncRef(func_id)),
+    });
+}
+
 fn collect_module_var_binding_names(ast_module: &ast::Module) -> HashSet<String> {
     let mut names = Vec::new();
     for item in &ast_module.body {
@@ -861,6 +891,14 @@ pub fn lower_module_full_with_browser_context(
                     continue;
                 }
 
+                // A declared global function that the program may rebind
+                // (`declare function gc(): void; globalThis.gc = f`) is the
+                // global binding, not an external symbol: every read and call
+                // resolves it as an undeclared one does.
+                if crate::patched_builtins::global_function_patched(&func_name) {
+                    continue;
+                }
+
                 // No implementation exists - treat as external FFI declaration
                 // Extract parameter types for FFI signature
                 let param_types: Vec<Type> =
@@ -895,23 +933,15 @@ pub fn lower_module_full_with_browser_context(
                 // order so duplicate function declarations leave the last
                 // function installed at entry, then let any source-position
                 // `var f = value` overwrite that same slot when it executes.
-                let local_id = ctx
-                    .lookup_local(&func_name)
-                    .unwrap_or_else(|| ctx.define_local(func_name.clone(), Type::Any));
-                ctx.record_local_source_span(local_id, fn_decl.ident.span);
-                ctx.function_valued_locals.insert(local_id);
-                if module_var_binding_names.contains(&func_name) {
-                    ctx.var_hoisted_ids.insert(local_id);
-                }
-                module.init.push(Stmt::Let {
-                    lexical: false,
-                    byte_offset: fn_decl.function.span.lo.0,
-                    id: local_id,
-                    name: func_name.clone(),
-                    ty: Type::Any,
-                    mutable: true,
-                    init: Some(Expr::FuncRef(func_id)),
-                });
+                seed_function_binding(
+                    &mut ctx,
+                    &mut module,
+                    &func_name,
+                    func_id,
+                    fn_decl.ident.span,
+                    fn_decl.function.span.lo.0,
+                    module_var_binding_names.contains(&func_name),
+                );
             }
 
             // Pre-register return type annotation for call-site type inference
@@ -944,7 +974,20 @@ pub fn lower_module_full_with_browser_context(
                         let func_name = ident.sym.to_string();
                         if ctx.lookup_func(&func_name).is_none() {
                             let func_id = ctx.fresh_func();
-                            ctx.register_func(func_name, func_id);
+                            ctx.register_func(func_name.clone(), func_id);
+                            // The declaration binds `foo` like any other: an
+                            // assigned one lives in a mutable module local.
+                            if ctx.assigned_bindings.module.contains(&func_name) {
+                                seed_function_binding(
+                                    &mut ctx,
+                                    &mut module,
+                                    &func_name,
+                                    func_id,
+                                    ident.span,
+                                    fn_expr.function.span.lo.0,
+                                    false,
+                                );
+                            }
                         }
                     }
                 }
@@ -1274,11 +1317,8 @@ pub fn lower_module_full_with_browser_context(
             // `defaults()` → `{ Minimatch: class Minimatch extends … }`)
             // doesn't hijack its ClassId in `lower_class_from_ast`.
             // Earlier closures and the declaration must share one mutable
-            // binding. Export declarations use the class lexical slot.
-            if matches!(item, ast::ModuleItem::Stmt(_))
-                && ctx.assigned_bindings.module.contains(&name)
-                && ctx.lookup_local(&name).is_none()
-            {
+            // binding, whether or not the declaration is exported.
+            if ctx.assigned_bindings.module.contains(&name) && ctx.lookup_local(&name).is_none() {
                 ctx.define_local(name.clone(), Type::Any);
             }
             ctx.module_class_decl_names.insert(name.clone());

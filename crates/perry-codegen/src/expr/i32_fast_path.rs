@@ -22,12 +22,15 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 mod bits_tests;
 pub(crate) mod clamp_calls;
 pub(crate) mod exact;
+#[cfg(test)]
+mod missed_read_tests;
 mod native_narrow;
 pub(crate) mod temps;
 
 mod flat_const;
 pub(crate) use flat_const::{
-    flat_const_index_get_target, try_flat_const_2d_int, try_lower_flat_const_index_get,
+    bind_flat_const_row, flat_const_index_get_target, try_flat_const_2d_int,
+    try_lower_flat_const_index_get,
 };
 mod int_slot;
 use int_slot::int_slot_operand_bits;
@@ -227,7 +230,7 @@ fn const_number_magnitude_bits(v: f64) -> Option<u32> {
 struct I32ChainEnv<'a> {
     i32_slots: &'a std::collections::HashMap<u32, String>,
     flat_const_arrays: &'a std::collections::HashMap<u32, FlatConstInfo>,
-    array_row_aliases: &'a std::collections::HashMap<u32, (u32, Box<Expr>)>,
+    array_row_aliases: &'a std::collections::HashMap<u32, (u32, String)>,
     integer_locals: &'a std::collections::HashSet<u32>,
     const_number_locals: &'a std::collections::HashMap<u32, f64>,
     clamp3_fns: &'a std::collections::HashSet<u32>,
@@ -495,7 +498,7 @@ pub(crate) fn can_lower_expr_as_i32(
     e: &Expr,
     i32_slots: &std::collections::HashMap<u32, String>,
     flat_const_arrays: &std::collections::HashMap<u32, FlatConstInfo>,
-    array_row_aliases: &std::collections::HashMap<u32, (u32, Box<Expr>)>,
+    array_row_aliases: &std::collections::HashMap<u32, (u32, String)>,
     integer_locals: &std::collections::HashSet<u32>,
     const_number_locals: &std::collections::HashMap<u32, f64>,
     clamp3_fns: &std::collections::HashSet<u32>,
@@ -1892,7 +1895,14 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
                 v.to_string()
             } else {
                 let d = lower_expr(ctx, e)?;
-                ctx.block().fptosi(DOUBLE, &d, I32)
+                if ctx.native_facts.int_valued_ta_locals().contains(id) {
+                    // Every write is an int32 or an element read that may miss,
+                    // so the double slot may hold `undefined`: ToInt32 gives 0
+                    // where a bare `fptosi` is poison.
+                    ctx.toint32_wrap(&d)
+                } else {
+                    ctx.block().fptosi(DOUBLE, &d, I32)
+                }
             }
         }
         // Math.imul(a, b) → single `mul i32` instruction.

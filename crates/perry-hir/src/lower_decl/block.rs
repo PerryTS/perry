@@ -54,7 +54,7 @@ fn lower_block_contents(
     // block, and the matching key makes this call a no-op rather than a second
     // alias — which would strand that function's end-of-body capture
     // re-registration on the now-stale key.
-    let saved_class_renames = enter_class_rename_scope(ctx, span.lo.0, stmts);
+    let saved_class_renames = enter_class_rename_scope(ctx, stmts);
     let saved_forward_classes = enter_forward_class_scope(ctx, stmts);
     let lowered = lower_stmts_using_aware(ctx, stmts);
     exit_forward_class_scope(ctx, saved_forward_classes);
@@ -756,7 +756,7 @@ fn lower_fn_body_block_stmt_inner(
             // Disambiguate a distinct same-named class declared in this body so
             // its references don't bind to a colliding `class X` elsewhere in
             // the bundled module (see `class_renames`).
-            ctx.maybe_rename_colliding_class(class_decl.ident.sym.as_str(), span.lo.0);
+            ctx.maybe_rename_colliding_class(&class_decl.ident);
             let cname = class_decl.ident.sym.to_string();
             // Record the (shallowest) scope depth this class is declared at so a
             // later bare-ident reference can compare it against a same-named
@@ -1274,7 +1274,7 @@ pub fn lower_block_stmt_scoped(
     let mark = ctx.push_block_scope();
     // #9466: this path does not route through `lower_block_stmt`, so bracket
     // block-scoped class disambiguation here.
-    let saved_class_renames = enter_class_rename_scope(ctx, block.span.lo.0, &block.stmts);
+    let saved_class_renames = enter_class_rename_scope(ctx, &block.stmts);
     let saved_forward_classes = enter_forward_class_scope(ctx, &block.stmts);
     let stmts = lower_block_fn_decls(ctx, block);
     exit_forward_class_scope(ctx, saved_forward_classes);
@@ -1428,7 +1428,6 @@ pub(crate) type ClassRenameScopeSave = Vec<(String, Option<(String, u32)>)>;
 /// by an enclosing scope survives the block.
 pub(crate) fn enter_class_rename_scope(
     ctx: &mut LoweringContext,
-    scope_key: u32,
     stmts: &[ast::Stmt],
 ) -> ClassRenameScopeSave {
     let mut saved = ClassRenameScopeSave::new();
@@ -1436,9 +1435,8 @@ pub(crate) fn enter_class_rename_scope(
         let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt else {
             continue;
         };
-        let name = class_decl.ident.sym.as_str();
-        if let Some(displaced) = ctx.mint_class_rename(name, scope_key) {
-            saved.push((name.to_string(), displaced));
+        if let Some(displaced) = ctx.mint_class_rename(&class_decl.ident) {
+            saved.push((class_decl.ident.sym.to_string(), displaced));
         }
     }
     saved

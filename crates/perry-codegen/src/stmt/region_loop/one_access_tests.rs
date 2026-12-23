@@ -83,3 +83,20 @@ fn a_two_access_body_keeps_its_region() {
         "two bare accesses keep the region:\n{two}"
     );
 }
+
+/// The guard of `o.m?.()` tests the method read, as a method callee it is no
+/// own-slot read: the optional call versions no loop, like the plain one.
+#[test]
+fn an_optional_method_call_opens_no_region() {
+    let ir = ir(r#"
+function opt(s: any, n: number): number {
+  let r = 0;
+  for (let i = 0; i < n; i++) { r += s.toUpperCase?.().length; }
+  return r;
+}
+console.log(opt("ab", 3));
+"#);
+    let opt = function_body(&ir, "__opt");
+    assert!(!has_label(&opt, "rloop."), "{opt}");
+    assert!(has_label(&opt, "optcall.short"), "{opt}");
+}

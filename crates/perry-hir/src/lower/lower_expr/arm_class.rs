@@ -40,7 +40,7 @@ pub(crate) fn lower_class_expr(
         Some(n)
             if (ctx.module_class_decl_names.contains(&n)
                 || ctx.lookup_class(&n).is_some()
-                || ctx.lookup_imported_func(&n).is_some()
+                || ctx.names_import(&n)
                 // A named class expression's identifier is visible only in
                 // its ClassBody.  When the surrounding binding has a different
                 // name (or there is no inferred binding), never publish that
@@ -71,7 +71,8 @@ pub(crate) fn lower_class_expr(
             match inferred {
                 // First class expression to claim this inferred binding name —
                 // reuse it directly as the registration key (and thus `.name`).
-                Some(name) if ctx.lookup_class(&name).is_none() => {
+                // An imported name stays the import's outside this binding's scope.
+                Some(name) if ctx.lookup_class(&name).is_none() && !ctx.names_import(&name) => {
                     // Record that this binding's local holds ITS OWN class, so
                     // `new <name>()` keeps the exact static construct path
                     // (see `inferred_class_bindings`).

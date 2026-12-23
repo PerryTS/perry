@@ -540,3 +540,78 @@ wrap<boolean>(Promise.resolve(true));
     assert!(!active("wrap"));
     assert!(active("hit"));
 }
+
+/// The primitive kinds of each binding `name` a specialization declares, in
+/// function order, and whether one of them is claimed a constant.
+fn specialized(src: &str, name: &str, sabotage: Option<&str>) -> (Vec<u16>, bool) {
+    let module = perry_parser::parse_typescript(src, "t.ts").unwrap();
+    let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+    perry_hir::monomorphize_module(&mut hir);
+    let mut ids = Vec::new();
+    for f in hir.functions.iter().filter(|f| f.name.contains('$')) {
+        perry_hir::tdz_check::for_each_stmt_deep(&f.body, &mut |s| match s {
+            perry_hir::Stmt::Let { id, name: n, .. } if n == name => ids.push(*id),
+            _ => {}
+        });
+    }
+    assert!(!ids.is_empty(), "no specialization declares {name}");
+    let cfg = FactsConfig {
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    let pf = crate::compute(&[("t.ts".into(), &hir)], &cfg);
+    let mb = pf.bindings_for("t.ts").unwrap();
+    let kinds = ids.iter().map(|id| {
+        let b = mb.locals.iter().find(|(i, _)| i == id).expect("facts");
+        assert!(!b.1.top, "{name} is unknown");
+        b.1.prims
+    });
+    let constant = mb.const_numbers.iter().any(|(id, _)| ids.contains(id));
+    (kinds.collect(), constant)
+}
+
+/// ECMA-262 10.2.3 and 9.1.1.1.5: the closure's store is a store of the
+/// binding of the frame that created it.
+#[test]
+fn a_store_in_a_shared_closure_body_reaches_the_specializations_binding() {
+    use crate::model::prim::{NUM, STR};
+    let src = r#"
+function last<T>(xs: T[]): any { let v: any = 0; xs.forEach((x) => { v = x; }); return v; }
+console.log(last<string>(["a"]));
+"#;
+    assert_eq!(specialized(src, "v", None), (vec![NUM | STR], false));
+    let nested = r#"
+function last<T>(xs: T[]): any {
+  let v: any = 0;
+  xs.forEach((x) => { xs.forEach((y) => { v = y; }); });
+  return v;
+}
+console.log(last<string>(["a"]));
+"#;
+    assert_eq!(specialized(nested, "v", None), (vec![NUM | STR], false));
+    let counter = r#"
+function count<T>(xs: T[]): number { let n = 0; xs.forEach(() => { n++; }); return n; }
+console.log(count<string>(["a", "b"]));
+"#;
+    assert_eq!(specialized(counter, "n", None), (vec![NUM], false));
+    // Negative control: without the edge the initializer is all there is.
+    let cut = Some("sharedcapture");
+    assert_eq!(specialized(src, "v", cut), (vec![NUM], true));
+    assert_eq!(specialized(counter, "n", cut), (vec![NUM], true));
+}
+
+/// A capture the body only reads stays one-way: the specializations share
+/// the body, not their bindings.
+#[test]
+fn a_read_only_capture_keeps_each_specializations_values_apart() {
+    use crate::model::prim::{NUM, STR};
+    let src = r#"
+function read<T>(x: T): any { const v: any = x; const get = () => v; get(); return v; }
+console.log(read<number>(1), read<string>("a"));
+"#;
+    let (mut kinds, _) = specialized(src, "v", None);
+    kinds.sort_unstable();
+    let mut want = vec![NUM, STR];
+    want.sort_unstable();
+    assert_eq!(kinds, want);
+}

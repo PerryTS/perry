@@ -788,15 +788,16 @@ pub fn inline_calls_in_stmts(
                         **init_stmt = init_stmts.remove(0);
                     }
                 }
-                if let Some(cond) = condition {
-                    let mut empty_facts = ExactReceiverFacts::new();
-                    let mut condition_candidate = cond.clone();
+                // Neither has a place for setup statements, so a call that
+                // needs them stays.
+                for expr in [condition.as_mut(), update.as_mut()].into_iter().flatten() {
+                    let mut candidate = expr.clone();
                     let hoisted = inline_calls_in_expr(
-                        &mut condition_candidate,
+                        &mut candidate,
                         func_candidates,
                         method_candidates,
                         local_types,
-                        &mut empty_facts,
+                        &mut ExactReceiverFacts::new(),
                         next_local_id,
                         census,
                         enclosing_class,
@@ -804,23 +805,8 @@ pub fn inline_calls_in_stmts(
                         preserve_loop_closures,
                     );
                     if hoisted.is_empty() {
-                        *cond = condition_candidate;
+                        *expr = candidate;
                     }
-                }
-                if let Some(upd) = update {
-                    let mut empty_facts = ExactReceiverFacts::new();
-                    let _hoisted = inline_calls_in_expr(
-                        upd,
-                        func_candidates,
-                        method_candidates,
-                        local_types,
-                        &mut empty_facts,
-                        next_local_id,
-                        census,
-                        enclosing_class,
-                        class_field_types,
-                        preserve_loop_closures,
-                    );
                 }
                 let mut for_extra: Vec<&Expr> = Vec::new();
                 if let Some(c) = condition.as_ref() {

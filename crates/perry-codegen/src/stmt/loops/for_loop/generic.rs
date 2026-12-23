@@ -18,6 +18,7 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     try_dynamic_bound: bool,
     overflow_exit: Option<&OverflowExitLoop>,
 ) -> Result<()> {
+    crate::expr::loop_carried::enter(ctx, condition, update, body);
     let loop_proof_scope_id = ctx.next_loop_proof_scope_id();
     let byte_view_fallback = std::mem::take(&mut ctx.byte_view_fallback_loop);
 

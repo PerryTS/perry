@@ -112,8 +112,8 @@ fn key_unwrap_rejects_at_update_and_final_needs_a_good_update() {
     let data = perry_runtime::value::js_nanbox_pointer(buffer(&wrapped));
     let plain = step(handle, "update", &[data]).expect("unwrap at update");
     assert_eq!(
-        unsafe { bytes_from_ptr(arg_ptr(plain)) },
-        hex("00112233445566778899aabbccddeeff")
+        unsafe { bytes_from_value_bits(plain.to_bits()) },
+        Some(hex("00112233445566778899aabbccddeeff"))
     );
     assert!(step(handle, "update", &[data]).is_err());
     assert!(step(handle, "final", &[]).is_ok());

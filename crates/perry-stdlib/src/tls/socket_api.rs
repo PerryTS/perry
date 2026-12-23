@@ -1,6 +1,7 @@
 //! TLSSocket negotiated-state and certificate inspection methods.
 
 use super::*;
+use perry_runtime::tls::certificate::{certificate_chain_object, certificate_object, Trusted};
 
 fn original_servernames() -> &'static Mutex<HashMap<i64, std::collections::VecDeque<String>>> {
     static NAMES: OnceLock<Mutex<HashMap<i64, std::collections::VecDeque<String>>>> =
@@ -54,27 +55,29 @@ pub unsafe extern "C" fn js_tls_socket_get_cipher(handle: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, _detailed: f64) -> f64 {
+pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, detailed: f64) -> f64 {
     if !is_tls_socket_handle(handle) {
         return undefined();
     }
-    let certificate = perry_runtime::tls::tls_client_metadata(handle)
-        .map(|metadata| metadata.peer_certificate)
-        .or_else(|| {
-            sockets()
-                .lock()
-                .unwrap()
-                .get(&handle)
-                .map(|socket| socket.peer_certificate.clone())
-        })
-        .unwrap_or_default();
-    if certificate.is_empty() {
-        return json_value_from_str("{}");
+    if perry_runtime::tls::is_tls_client_handle(handle) {
+        return perry_runtime::tls::js_tls_client_certificate(handle, 0, detailed);
     }
-    perry_runtime::tls::tls_legacy_certificate_object(
-        &certificate,
-        perry_runtime::value::js_is_truthy(_detailed) != 0,
-    )
+    let certificates = sockets()
+        .lock()
+        .unwrap()
+        .get(&handle)
+        .map(|socket| (socket.peer_certificate.clone(), socket.peer_issuers.clone()));
+    let (certificate, issuers) = certificates.unwrap_or_default();
+    if perry_runtime::value::js_is_truthy(detailed) == 0 {
+        return certificate_object(&certificate);
+    }
+    let trusted = Trusted {
+        certificates: &[],
+        default_roots: false,
+        // The server refuses a client whose chain it cannot verify.
+        authorized: true,
+    };
+    certificate_chain_object(&certificate, &issuers, trusted)
 }
 
 #[unsafe(no_mangle)]
@@ -92,11 +95,7 @@ pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
                 .map(|socket| socket.own_certificate.clone())
         })
         .unwrap_or_default();
-    if certificate.is_empty() {
-        json_value_from_str("{}")
-    } else {
-        perry_runtime::tls::tls_legacy_certificate_object(&certificate, false)
-    }
+    certificate_object(&certificate)
 }
 
 #[unsafe(no_mangle)]
@@ -361,9 +360,7 @@ unsafe fn tls_socket_get_x509_certificate(handle: i64, peer: bool) -> f64 {
             return undefined();
         }
         let buffer = buffer_from_bytes(&der);
-        return crate::crypto::js_crypto_x509_new(
-            (buffer.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64,
-        );
+        return crate::crypto::js_crypto_x509_new(buffer);
     }
     #[cfg(not(feature = "crypto"))]
     {

@@ -217,11 +217,6 @@ impl FactsIndex {
         self.find(*key).map(|i| &self.slots()[i].ids)
     }
 
-    #[inline]
-    pub(super) fn get_mut(&mut self, key: &u64) -> Option<&mut IdList> {
-        self.find(*key).map(|i| &mut self.slots_mut()[i].ids)
-    }
-
     /// The bucket of `key`, entered empty when absent; the caller stores a
     /// word into it before the next index operation (an empty list is a
     /// vacant slot).
@@ -253,6 +248,7 @@ impl FactsIndex {
 
     /// Remove `key`'s bucket (backward-shift deletion keeps every probe
     /// path unbroken).
+    #[cfg(test)]
     pub(super) fn remove(&mut self, key: &u64) -> bool {
         let Some(row) = self.find(*key) else {
             return false;

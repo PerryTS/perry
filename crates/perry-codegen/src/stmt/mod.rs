@@ -62,7 +62,7 @@ pub(crate) use crate::expr::index_get::descriptor_read::scoped as cold_scoped;
 pub(crate) use loops::bounded_poll;
 pub(crate) use loops::create_poll_refreshed_receiver_cache;
 pub(crate) use loops::this_field_fast_off;
-pub(crate) use loops::NopollPrivate;
+pub(crate) use loops::{block_successors, NopollPrivate};
 mod masked_window_region;
 mod number_local_loop;
 pub(crate) use number_local_loop::numeric_callbacks;
@@ -234,7 +234,16 @@ fn lower_stmts_from(
     crate::verify_facts::life::list_begin(ctx, stmts);
     crate::verify_facts::life_measure::list_begin(ctx, stmts);
     let iom = crate::expr::int_or_miss::list_enter(ctx, stmts);
+    let nonnegative = ctx.nonnegative_integer_locals.clone();
+    let starts = std::mem::take(&mut ctx.nonnegative_integer_starts);
     let lowered = lower_stmts_list(ctx, stmts, emit_shadow_clears, version_tails);
+    // The list may be one branch of several, not run at all, or be left in the
+    // middle (`break`, a throw into `catch`): the code after it keeps only what
+    // held in front of it and never ended in it. What ended and started again
+    // is among the starts.
+    let started = std::mem::replace(&mut ctx.nonnegative_integer_starts, starts);
+    ctx.nonnegative_integer_locals
+        .retain(|id| nonnegative.contains(id) && !started.contains(id));
     crate::expr::int_or_miss::list_exit(ctx, iom);
     crate::verify_facts::life::list_end(ctx, stmts, lowered.is_ok());
     crate::verify_facts::life_measure::list_end(ctx, stmts, lowered.is_ok());
@@ -492,7 +501,14 @@ pub(crate) fn lower_stmt(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
         stmt,
         Stmt::For { .. } | Stmt::While { .. } | Stmt::DoWhile { .. }
     ) && crate::expr::ta_hold::enter_loop(ctx, stmt);
+    let starts = match stmt {
+        Stmt::Expr(expr) => crate::expr::starts_nonnegative(ctx, expr),
+        _ => None,
+    };
     let lowered = lower_stmt_family(ctx, stmt);
+    if let Some(id) = starts {
+        crate::expr::start_nonnegative(ctx, id);
+    }
     if held {
         crate::expr::ta_hold::exit_loop(ctx);
     }

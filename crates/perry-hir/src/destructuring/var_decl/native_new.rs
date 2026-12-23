@@ -364,7 +364,7 @@ fn native_instance_for_new_ident(
     // lower.rs).
     let module_name = match (class_name, module_name.as_deref()) {
         ("StringDecoder", Some("string_decoder")) => None,
-        ("DiffieHellman" | "DiffieHellmanGroup", Some("crypto" | "node:crypto")) => None,
+        _ if ctx.crypto_handle_constructor(local_name).is_some() => None,
         _ => module_name,
     };
     module_name.map(|module| (module, class_name.to_string()))

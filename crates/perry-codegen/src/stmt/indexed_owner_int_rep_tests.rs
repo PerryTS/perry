@@ -81,6 +81,9 @@ fn ir(src: &str, locals: &[(&str, (i64, i64))]) -> String {
         elision.int64_ranges.insert(id, *range);
     }
     let opts = CompileOptions {
+        // The assertions read x86-64 IR: Apple arm64 converts to int32 in one
+        // instruction and names the slow edge after another block.
+        target: Some("x86_64-unknown-linux-gnu".into()),
         emit_ir_only: true,
         program_facts: ProgramFactsView {
             elision: Arc::new(elision),

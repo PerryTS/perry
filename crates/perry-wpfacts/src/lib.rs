@@ -97,8 +97,8 @@ pub use bindings::{
 };
 pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
 pub use derive::native_calls::{
-    has_own_calls_of, has_own_methods_of, native_member_calls_of, pure_reads_of,
-    url_getter_reads_of,
+    function_member_calls_of, has_own_calls_of, has_own_methods_of, native_member_calls_of,
+    pure_reads_of, url_getter_reads_of,
 };
 pub use derive::{
     Access, ClassTarget, DispatchObligation, ElementFacts, ElementKey, ElementOp, FieldFacts,
@@ -659,6 +659,7 @@ fn generate<'a>(
     g.ext_result_sabotage = cfg.sabotage.as_deref() == Some("extresult");
     g.ext_bytes_sabotage = cfg.sabotage.as_deref() == Some("extbytes");
     g.ui_row_sabotage = cfg.sabotage.as_deref() == Some("uirow");
+    g.step_reason_sabotage = cfg.sabotage.as_deref() == Some("stepreason");
     g.ui_stack_sabotage = cfg.sabotage.as_deref() == Some("uistack");
     g.ui_shape_sabotage = cfg.sabotage.as_deref() == Some("uishape");
     g.m.ext_callee_sabotage = cfg.sabotage.as_deref() == Some("extcallee");
@@ -691,11 +692,15 @@ fn generate<'a>(
     g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
+    g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
+    g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");
+    g.m.shared_capture_sabotage = cfg.sabotage.as_deref() == Some("sharedcapture");
     g.m.elem_undef = !cfg.no_elem_undef;
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
+    g.m.ns_own_acc_sabotage = cfg.sabotage.as_deref() == Some("nsownacc");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
     g.m.defcls_sabotage = cfg.sabotage.as_deref() == Some("defcls");
     g.m.late_accessor_sabotage = cfg.sabotage.as_deref() == Some("lateaccessor");
@@ -706,6 +711,7 @@ fn generate<'a>(
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
+    g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
     g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
     g.m.thiscallable_sabotage = cfg.sabotage.as_deref() == Some("thiscallable");
     g.m.effectread_sabotage = cfg.sabotage.as_deref() == Some("effectread");
@@ -847,11 +853,13 @@ fn generate<'a>(
     g.trip_bound = !cfg.no_trip_bound;
     g.leaving_write_sabotage = cfg.sabotage.as_deref() == Some("leavingwrite");
     g.narrow_else_sabotage = cfg.sabotage.as_deref() == Some("narrowelse");
+    g.loop_step_sabotage = cfg.sabotage.as_deref() == Some("loopstep");
     g.var_decl_write_sabotage = cfg.sabotage.as_deref() == Some("vardeclwrite");
     g.exit_narrow_sabotage = cfg.sabotage.as_deref() == Some("exitnarrow");
     g.arg_write_sabotage = cfg.sabotage.as_deref() == Some("assertw");
     g.bound_web_sabotage = cfg.sabotage.as_deref() == Some("boundweb");
     g.alias_write_sabotage = cfg.sabotage.as_deref() == Some("aliaswrite");
+    g.diff_clip_sabotage = r#gen::narrow::DiffSab::of(cfg.sabotage.as_deref());
     g.cell_guard_on = std::env::var("PERRY_FACTS_CELL_GUARD").as_deref() != Ok("0");
     g.cell_guard_sabotage = cfg.sabotage.as_deref() == Some("cellguard");
     g.and_join_sabotage = cfg.sabotage.as_deref() == Some("andjoin");

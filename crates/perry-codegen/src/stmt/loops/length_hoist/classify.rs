@@ -128,11 +128,25 @@ pub(in crate::stmt::loops) fn classify_for_length_hoist_impl(
         _ => return None,
     };
     let has_strict_bound = matches!(op, CompareOp::Lt) && lhs_addend == 0;
-    // The bound's own read: `a.length` of a receiver that may run a getter
-    // or a trap for it is read at every step.
-    if names.quiet && !crate::quiet::site(ctx, right) {
-        named_len::quiet_diag(ctx, arr_id, "refused:length-read");
-        return None;
+    // The loop's test runs before every step. Its bound's read may run a
+    // getter or a trap, and `<` / `<=` converts both operands (ECMA-262
+    // 7.2.13 IsLessThan: ToPrimitive, then ToNumeric), as does the `+` / `-`
+    // of the left one: a `valueOf` there may change the length as well.
+    if names.quiet {
+        if !crate::quiet::site(ctx, right) {
+            named_len::quiet_diag(ctx, arr_id, "refused:length-read");
+            return None;
+        }
+        // The kept length is compared as an `i32`: a data slot named
+        // `length` may hold "3", 2.5, `true` or Infinity.
+        if !crate::type_analysis::expression_has_numeric_length(ctx, &Expr::LocalGet(arr_id)) {
+            named_len::quiet_diag(ctx, arr_id, "refused:length-value");
+            return None;
+        }
+        if !crate::quiet::site(ctx, left) || !crate::quiet::site(ctx, cond) {
+            named_len::quiet_diag(ctx, arr_id, "refused:test-operand");
+            return None;
+        }
     }
     let preserved = |names: &named_len::Names| {
         body.iter().all(|s| {

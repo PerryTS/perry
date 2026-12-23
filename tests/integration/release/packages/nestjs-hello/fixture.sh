@@ -7,7 +7,7 @@
 # packages, not a hand-rolled DI mock.
 #
 # Acceptance (all four must pass for PASS):
-#   - `npm install` resolves @nestjs/* into node_modules
+#   - `npm ci` installs @nestjs/* into node_modules
 #   - `perry entry.ts -o ./out` exits 0
 #   - `./out` reaches the "listening on <port>" marker within startup budget
 #   - `curl http://localhost:<port>/` returns status 200 with body "Hello Perry"

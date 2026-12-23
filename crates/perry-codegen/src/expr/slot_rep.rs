@@ -149,7 +149,7 @@ pub(crate) enum SlotRep {
 ///   an unrolled init declares fresh bindings, same as an unrolled function.
 /// * **Entry-only emission** (`emit_namespace_populator`,
 ///   `init_static_fields_*`, `emit_script_global_function_decls`,
-///   `register_module_globals_as_gc_roots`) reads `@perry_global_*` cells and
+///   `ModuleRoots`) reads `@perry_global_*` cells and
 ///   never `ctx.locals`.
 ///
 /// ## `Ptr<Shape>` receiver proofs

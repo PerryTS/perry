@@ -472,6 +472,8 @@ mod ta_site;
 
 #[path = "ta_int_tests.rs"]
 mod ta_int;
+#[path = "ta_key_tests.rs"]
+mod ta_key;
 
 #[path = "ta_kind_update_tests.rs"]
 mod ta_kind_update;

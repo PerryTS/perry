@@ -184,6 +184,7 @@ const fn make_declaration(
         external: false,
         no_prototype: false,
         statics: &[],
+        lock: None,
         phase_b: false,
         realm_seals_prototype: false,
         realm_seals_namespace: false,

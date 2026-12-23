@@ -1745,7 +1745,7 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
             install_webcrypto_proto_getter(
                 proto_obj,
                 "subtle",
-                crate::fn_info!(#[realm("Crypto.prototype.subtle.<get>", effects = { returns(namespace("node:crypto.subtle")) })] export crate::object::global_this::ctor_thunks::webcrypto_subtle_getter_thunk, 0; with_name("get subtle"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("Crypto.prototype.subtle.<get>", member = replaceable, effects = { returns(namespace("node:crypto.subtle")) })] export crate::object::global_this::ctor_thunks::webcrypto_subtle_getter_thunk, 0; with_name("get subtle"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
             );
             install_webcrypto_proto_method(
                 proto_obj,

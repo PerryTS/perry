@@ -703,7 +703,10 @@ impl<'a> Gen<'a> {
                     let _ = it;
                     vs.push(v);
                 }
-                let (t, n) = self.bobj_view(mi, "TypedArray");
+                // Each makes a Buffer (lib/buffer.js `new FastBuffer(..)`:
+                // `Buffer.from(ab, off, len)`, `slice`, `concat`), as the
+                // calls of the same statics by value do (`buffer_statics`).
+                let (t, n) = self.bobj_view(mi, "Buffer");
                 // Its buffer (`VIEWED_BUFFER`): `Buffer.from(ab, ...)` views
                 // ab, a Buffer slice its receiver's, a concatenation may
                 // view the pool (lib/buffer.js `allocUnsafe`).

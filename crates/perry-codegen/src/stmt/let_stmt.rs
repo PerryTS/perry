@@ -306,11 +306,12 @@ pub(crate) fn lower_let(
     }
 
     // Issue #50: row-alias detection. When `let krow = X[i]` where
-    // `X` is a folded flat-const 2D int array, record
-    // `krow_id → (X_id, i)` so a later `krow[j]` can lower through
-    // the same flat `[N x i32]` load path as an inline `X[i][j]`.
-    // Only fires for non-mutable lets (reassignment would invalidate
-    // the alias relationship).
+    // `X` is a folded flat-const 2D int array, evaluate the row `i`
+    // here (once, before anything can change its operands) and record
+    // `krow_id → (X_id, row slot)` so a later `krow[j]` can lower
+    // through the same flat `[N x i32]` load path as an inline
+    // `X[i][j]`. Only fires for non-mutable lets (reassignment would
+    // invalidate the alias relationship).
     if !mutable {
         if let Some(
             perry_hir::Expr::IndexGet { object, index, .. }
@@ -319,8 +320,7 @@ pub(crate) fn lower_let(
         {
             if let perry_hir::Expr::LocalGet(const_id) = object.as_ref() {
                 if ctx.flat_const_arrays.contains_key(const_id) {
-                    ctx.array_row_aliases
-                        .insert(id, (*const_id, Box::new((**index).clone())));
+                    crate::expr::bind_flat_const_row(ctx, id, *const_id, index)?;
                 }
             }
         }
@@ -1000,6 +1000,18 @@ pub(crate) fn lower_let(
     // then store. Same for stack-local lets.
     if let Some(global_name) = ctx.module_globals.get(&id).cloned() {
         ctx.local_types.insert(id, refined_ty.clone());
+        // A function binding initialized at link time already holds its
+        // function, or whatever a cycle partner made the module assign since.
+        if let Some(perry_hir::Expr::FuncRef(func)) = init {
+            if ctx
+                .strings
+                .link_function_bindings
+                .get(&id)
+                .is_some_and(|(linked, _, _)| linked == func)
+            {
+                return Ok(());
+            }
+        }
         if let Some(init_expr) = init {
             let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
             let g_ref = format!("@{}", global_name);

@@ -807,7 +807,7 @@ mod tests {
         let text = o.section_id(StandardSection::Text);
         let data = o.section_id(StandardSection::ReadOnlyDataWithRel);
         let ret = [0xc0, 0x03, 0x5f, 0xd6];
-        let mut sym = |o: &mut Writer, name: &str, section, value, kind, flags| {
+        let sym = |o: &mut Writer, name: &str, section, value, kind, flags| {
             o.add_symbol(Symbol {
                 name: name.as_bytes().to_vec(),
                 value,

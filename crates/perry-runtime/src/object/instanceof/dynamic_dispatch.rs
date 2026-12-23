@@ -413,19 +413,6 @@ pub extern "C" fn js_instanceof_dynamic(value: f64, mut type_ref: f64) -> f64 {
     if primitive && !matches!(rhs.kind, RhsKind::NonCallable) {
         return f64::from_bits(TAG_FALSE);
     }
-    // Native http(s).Agent handles have no heap prototype chain. After any own
-    // override above has had first refusal, retain their native brand check.
-    if let Some((module, method)) = unsafe { bound_native_callable_module_and_method(type_ref) } {
-        if matches!(module.as_str(), "http" | "https") && method == "Agent" {
-            let matched = small_native_handle_id(value)
-                .zip(crate::object::http_agent_handle_probe())
-                .is_some_and(|(handle, probe)| unsafe { probe(handle) });
-            if matched || ordinary_has_instance_prototype_walk(value, type_ref) {
-                return f64::from_bits(crate::value::TAG_TRUE);
-            }
-            return f64::from_bits(TAG_FALSE);
-        }
-    }
     // Legacy HTTP handles still use the registry brand check.
     if let Some((module, "Server")) = unsafe { bound_native_callable_module_and_method(type_ref) }
         .as_ref()
@@ -860,7 +847,10 @@ unsafe fn linked_chain_may_hook(
     hi_sym: usize,
 ) -> bool {
     let Some(mut bits) = crate::closure::closure_static_prototype(closure as usize) else {
-        return false;
+        // A lazy family's constructor gets its link at the family's birth, so
+        // an unborn `Uint8Array` does not name `%TypedArray%` yet. The full
+        // read births it.
+        return crate::object::global_this::is_unborn_lazy_constructor(closure as usize);
     };
     // `%Function.prototype%` itself, by identity (no by-name realm lookup).
     let fp = crate::value::js_nanbox_pointer(crate::array::intrinsic_prototype_addr(

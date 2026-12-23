@@ -1,0 +1,25 @@
+plain function function function function number undefined
+plain call function function function undefined
+plain proto function function function function function function number
+plain global function function function function function function object undefined number
+alias number number false 5
+alias string string undefined
+alias run-time key object
+alias assign bigint
+module data number number false
+module object object number undefined
+module undefined undefined true
+module accessor number 1
+module accessor without get undefined
+module delete true undefined undefined
+store undefined undefined
+define boolean
+delete undefined
+put back function 3
+Promise delete undefined false undefined false
+Promise subclass undefined function true undefined
+global data number number
+global undefined undefined
+global accessor string
+global delete true undefined undefined
+global constructor number

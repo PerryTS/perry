@@ -79,6 +79,23 @@ pub(crate) fn response_body_stream(resp_id: usize) -> f64 {
     stream.value()
 }
 
+/// The stream `util.inspect` prints for a response's body, without the effect
+/// of a `body` read: a body no one has read yet shows an equivalent stream.
+pub(crate) fn response_body_view(resp_id: usize) -> f64 {
+    let (stream, used) = {
+        let guard = FETCH_RESPONSES.lock().unwrap();
+        match guard.get(&resp_id) {
+            Some(r) if r.body_present => (r.body_stream.or(r.cached_body_stream), r.body_used),
+            _ => return f64::from_bits(TAG_NULL),
+        }
+    };
+    match stream {
+        Some(bits) => crate::streams::RsRef::from_bits(bits).value(),
+        None if used => crate::streams::alloc_read_body_stream().value(),
+        None => crate::streams::alloc_readable_from_bytes(vec![0]).value(),
+    }
+}
+
 /// `response.body` — `ReadableStream | null` per the Web Fetch spec. The
 /// returned handle is a stream-band registry handle (`streams::stream_value`)
 /// so the #1545 runtime machinery answers `typeof`/`instanceof`/method

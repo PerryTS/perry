@@ -113,24 +113,3 @@ pub fn compile_run(root: &Path, env: &[(&str, &str)], out: &str) -> (Option<i32>
         String::from_utf8_lossy(&output.stdout).into_owned(),
     )
 }
-
-/// The compiler's output for `main.ts` of `root` when it refuses it.
-pub fn compile_fails(root: &Path) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
-        .current_dir(root)
-        .env(
-            "PERRY_WORKSPACE_ROOT",
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
-        )
-        .env("PERRY_ALLOW_PERRY_FEATURES", "1")
-        .args(["compile", "main.ts", "--no-cache", "-o"])
-        .arg(root.join("refused"))
-        .output()
-        .expect("compile");
-    assert!(!output.status.success(), "the compile is refused");
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}

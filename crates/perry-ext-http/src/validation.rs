@@ -43,9 +43,9 @@ pub(crate) fn validate_client_url_string(raw: &str) {
 }
 
 /// Validate the options bag shared by `http.request` / `http.get` /
-/// `new ClientRequest(...)`. `default_protocol` is `"http"` or `"https"`,
-/// identifying which factory was called (the protocol must match it).
-pub(crate) fn validate_client_options(opts: &serde_json::Value, default_protocol: &str) {
+/// `new ClientRequest(...)`. `request_agent::check_protocol` checks the
+/// protocol, which depends on the agent and the URL.
+pub(crate) fn validate_client_options(opts: &serde_json::Value) {
     let obj = match opts.as_object() {
         Some(o) => o,
         None => return,
@@ -70,22 +70,6 @@ pub(crate) fn validate_client_options(opts: &serde_json::Value, default_protocol
             throw_with_code(
                 "The \"timeout\" argument must be of type number.",
                 "ERR_INVALID_ARG_TYPE",
-                ErrorKind::TypeError,
-            );
-        }
-    }
-
-    // `protocol`, when present, must match the factory's protocol. Node's
-    // `http.request` agent only speaks `http:`, `https.request` only
-    // `https:`; anything else (incl. `mailto:` / `ftp:` from `url.parse`)
-    // throws `ERR_INVALID_PROTOCOL`.
-    if let Some(proto) = obj.get("protocol").and_then(|v| v.as_str()) {
-        let normalized = format!("{}:", proto.trim_end_matches(':'));
-        let expected = format!("{default_protocol}:");
-        if normalized != expected {
-            throw_with_code(
-                &format!("Protocol \"{normalized}\" not supported. Expected \"{expected}\""),
-                "ERR_INVALID_PROTOCOL",
                 ErrorKind::TypeError,
             );
         }

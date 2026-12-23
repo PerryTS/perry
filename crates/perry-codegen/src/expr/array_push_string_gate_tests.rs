@@ -6,10 +6,12 @@
 //! takes today's full sequence. No arm marks the string held: a store never
 //! does (the compiled read of an append target does).
 
+use crate::testing::{past_stack_guard, NATIVE_TARGETS};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module as HirModule, Stmt};
 
-fn push_ir(value: Expr) -> String {
+/// The IR of `pushes() { const a = []; a.push(value); return a; }`.
+fn push_ir(target: &str, value: Expr) -> String {
     let mut hir = HirModule::new("apush_string_gate_test");
     hir.functions.push(Function {
         byte_offset: 0,
@@ -46,6 +48,7 @@ fn push_ir(value: Expr) -> String {
         construct_only: false,
     });
     let opts = crate::CompileOptions {
+        target: Some(target.to_string()),
         emit_ir_only: true,
         ..Default::default()
     };
@@ -91,20 +94,38 @@ const NOTE_CALLS: [&str; 2] = ["@js_gc_note_slot_layout(", "@js_array_note_numer
 const HELD_MARK: &str = "call void @js_string_addref_if_heap_string(";
 
 /// The admission branch: `br i1 %c, label %apush.pointer_layout.done...,
-/// label %apush.pointer_layout.bookkeeping...`.
+/// label %apush.pointer_layout.bookkeeping...`. The bookkeeping arm makes
+/// calls, so a stack check may stand in front of it.
 fn admission_branch(ir: &str) -> &str {
-    ir.lines()
+    let pushes = ir
+        .split("\ndefine ")
+        .find(|f| f.contains("\napush.pointer_layout.done"))
+        .unwrap_or_else(|| panic!("no pointer push:\n{ir}"));
+    pushes
+        .lines()
         .find(|line| {
-            line.contains("br i1")
-                && line.contains("label %apush.pointer_layout.done")
-                && line.contains("label %apush.pointer_layout.bookkeeping")
+            let Some((_, slow)) = line
+                .trim_start()
+                .strip_prefix("br i1 ")
+                .and_then(|rest| rest.split_once(", label %apush.pointer_layout.done"))
+                .and_then(|(_, rest)| rest.split_once("label %"))
+            else {
+                return false;
+            };
+            let slow = slow.split([',', ' ']).next().unwrap_or("");
+            past_stack_guard(pushes, slow).starts_with("apush.pointer_layout.bookkeeping")
         })
         .unwrap_or_else(|| panic!("no admission branch:\n{ir}"))
 }
 
 #[test]
 fn a_string_push_has_one_header_test_and_no_note_calls_on_the_admitted_arm() {
-    let ir = push_ir(Expr::String("x".to_string()));
+    for target in NATIVE_TARGETS {
+        one_header_test_and_no_note_calls(&push_ir(target, Expr::String("x".to_string())));
+    }
+}
+
+fn one_header_test_and_no_note_calls(ir: &str) {
     // The header proof (mask 0xF880 == 63616, expected 0xA000 == 40960) is
     // tested once, beside the value-tag test.
     assert_eq!(
@@ -114,14 +135,20 @@ fn a_string_push_has_one_header_test_and_no_note_calls_on_the_admitted_arm() {
     );
     assert_eq!(ir.matches(", 40960").count(), 1, "{ir}");
     // The admitted value goes straight to the join.
-    admission_branch(&ir);
-    // The slow arm is today's exact sequence.
-    let slow = block(&ir, "apush.pointer_layout.bookkeeping");
-    for call in NOTE_CALLS {
+    admission_branch(ir);
+    // The slow arms make both calls: the kind note before the barrier, the
+    // layout note after it.
+    for (arm, call) in [
+        "apush.pointer_layout.bookkeeping",
+        "apush.pointer_layout.kind.",
+    ]
+    .into_iter()
+    .zip(NOTE_CALLS)
+    {
+        let slow = block(ir, arm);
         assert!(slow.contains(call), "slow arm must keep {call}:\n{slow}");
     }
-    // The barrier is untouched: still gated on the parent's header after the
-    // bookkeeping blocks.
+    // The barrier stays gated on the parent's header, between the two.
     assert!(
         ir.contains("apush.barrier."),
         "write barrier arm missing:\n{ir}"
@@ -134,8 +161,10 @@ fn no_push_marks_its_value_held() {
         Expr::String("x".to_string()),
         Expr::Object(vec![("v".to_string(), Expr::Number(1.0))]),
     ] {
-        let ir = push_ir(value);
-        assert!(!ir.contains(HELD_MARK), "{ir}");
+        for target in NATIVE_TARGETS {
+            let ir = push_ir(target, value.clone());
+            assert!(!ir.contains(HELD_MARK), "{ir}");
+        }
     }
 }
 
@@ -151,15 +180,20 @@ fn def_of<'a>(ir: &'a str, reg: &str) -> &'a str {
 /// leaves a branch on the tag test only and turns this red.
 #[test]
 fn the_admission_branch_is_conditioned_on_the_header_proof() {
-    let ir = push_ir(Expr::String("x".to_string()));
-    let branch = admission_branch(&ir);
+    for target in NATIVE_TARGETS {
+        admission_needs_the_header_proof(&push_ir(target, Expr::String("x".to_string())));
+    }
+}
+
+fn admission_needs_the_header_proof(ir: &str) {
+    let branch = admission_branch(ir);
     let condition = branch
         .split_whitespace()
         .nth(2)
         .unwrap()
         .trim_end_matches(',')
         .to_string();
-    let def = def_of(&ir, &condition);
+    let def = def_of(ir, &condition);
     assert!(
         def.contains("and i1"),
         "admission must conjoin its tests: {def}"
@@ -173,7 +207,7 @@ fn the_admission_branch_is_conditioned_on_the_header_proof() {
         .collect();
     assert!(
         operands.iter().any(|reg| {
-            let d = def_of(&ir, reg);
+            let d = def_of(ir, reg);
             d.contains("icmp eq i16") && d.trim_end().ends_with(", 40960")
         }),
         "the header proof must be one operand of the admission test: {def}\n{ir}"

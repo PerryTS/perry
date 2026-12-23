@@ -1831,6 +1831,8 @@ fn emit_descriptor(
 #[cfg(test)]
 mod comdat_tests;
 #[cfg(test)]
+mod function_run_facts_tests;
+#[cfg(test)]
 mod gc_plan_tests;
 
 impl FamilyAdd {

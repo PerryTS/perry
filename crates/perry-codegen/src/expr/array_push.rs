@@ -67,8 +67,7 @@ use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
 
 use super::{
     array_store_needs_layout_note, array_store_needs_write_barrier,
-    emit_array_numeric_write_note_on_block, emit_jsvalue_slot_store_on_block,
-    emit_jsvalue_slot_store_with_value_bits_on_block, emit_layout_note_slot_on_block,
+    emit_array_numeric_write_note_on_block, emit_layout_note_slot_on_block,
     emit_may_carry_heap_pointer_check, emit_root_nanbox_store_on_block,
     emit_typed_feedback_register_site, emit_write_barrier_slot_generation_tested,
     expr_has_numeric_pointer_free_array_layout, lower_expr, lower_expr_native,
@@ -145,7 +144,7 @@ fn guarded_numeric_add_push_candidate(ctx: &FnCtx<'_>, value: &Expr) -> bool {
 /// `js_gc_note_slot_layout` does real work for a **non-pointer** value stored
 /// into a `GC_TYPE_ARRAY`. Every other state that function can be in is a
 /// provable no-op for such a value (see
-/// [`emit_numeric_push_store_pointer_tested`]).
+/// [`emit_numeric_push_bookkeeping_pointer_tested`]).
 ///
 /// * `0x0007` `FROZEN|SEALED|NO_EXTEND` — the integrity bits. Element
 ///   descriptors (a non-writable `length`) and an own `push` live in the
@@ -195,46 +194,45 @@ const ARRAY_PUSH_NUMERIC_CLEAN_I16: &str = "14343";
 const ARRAY_PUSH_POINTER_LAYOUT_MASK_I16: &str = "63616";
 const ARRAY_PUSH_POINTER_LAYOUT_EXPECT_I16: &str = "40960";
 
-/// Store a dynamically typed append value and bypass redundant bookkeeping
-/// when the value and receiver's live header jointly prove the pointer-only
-/// case. The write barrier is intentionally not handled here: an all-pointer
+/// The slot an inline push fills: `(length, element address)`.
+fn push_slot(blk: &mut LlBlock, arr_handle: &str) -> (String, String) {
+    let length = admitted_length_load(blk, arr_handle);
+    let length_i64 = blk.zext(I32, &length, I64);
+    let byte_offset = blk.shl(I64, &length_i64, "3");
+    let elements_addr = blk.array_elements_addr(arr_handle);
+    let element_addr = blk.add(I64, &elements_addr, &byte_offset);
+    (length, element_addr)
+}
+
+/// The bookkeeping of a dynamically typed append, all of it before the store
+/// (the caller writes the slot and the length in the continuation): the kind
+/// note, the generation-tested write barrier, then the layout note. Both notes
+/// are bypassed when the value and receiver's live header jointly prove the
+/// pointer-only case. The barrier is not part of that bypass: an all-pointer
 /// layout says which slots the collector scans, not that an old parent cannot
-/// receive a young child, so the caller retains its generation-tested barrier.
-fn emit_dynamic_pointer_push_store(
+/// receive a young child.
+fn emit_dynamic_pointer_push_bookkeeping(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
     value_double: &str,
     value_bits_override: Option<&str>,
     object_flags: &str,
     layout_note_needed: bool,
-) -> (String, String, String) {
+    write_barrier_needed: bool,
+) -> (String, String) {
     let (length, element_addr, value_bits) = {
         let blk = ctx.block();
-        let length = admitted_length_load(blk, arr_handle);
-        let length_i64 = blk.zext(I32, &length, I64);
-        let byte_offset = blk.shl(I64, &length_i64, "3");
-        let elements_addr = blk.array_elements_addr(arr_handle);
-        let element_addr = blk.add(I64, &elements_addr, &byte_offset);
-        let element_ptr = blk.inttoptr(I64, &element_addr);
-        // GC_STORE_AUDIT(BARRIERED): the common store remains unconditional;
-        // only proven no-op bookkeeping is bypassed below, and the caller
-        // still emits the generation-tested write barrier.
-        blk.store(DOUBLE, value_double, &element_ptr);
+        let (length, element_addr) = push_slot(blk, arr_handle);
         let value_bits = value_bits_override
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double));
         (length, element_addr, value_bits)
     };
-
-    let bookkeeping_idx = ctx.new_block("apush.pointer_layout.bookkeeping");
-    let done_idx = ctx.new_block("apush.pointer_layout.done");
-    let bookkeeping_label = ctx.block_label(bookkeeping_idx);
-    let done_label = ctx.block_label(done_idx);
     // A heap string is pointer-bearing exactly like an object pointer, so it
     // is admitted by the same header proof. `layout_pointer_bearing_bits`
     // accepts a `STRING_TAG` payload iff it is non-zero; a string below the
     // `>= 0x1000` floor takes the full sequence.
-    {
+    let fast = {
         let blk = ctx.block();
         let top16 = blk.lshr(I64, &value_bits, "48");
         let is_object_pointer = blk.icmp_eq(I64, &top16, crate::nanbox::POINTER_TAG_TOP16_I64);
@@ -245,24 +243,46 @@ fn emit_dynamic_pointer_push_store(
         let admitted_value = blk.or(I1, &is_object_pointer, &string_ok);
         let proof_bits = blk.and(I16, object_flags, ARRAY_PUSH_POINTER_LAYOUT_MASK_I16);
         let pointer_layout = blk.icmp_eq(I16, &proof_bits, ARRAY_PUSH_POINTER_LAYOUT_EXPECT_I16);
-        let fast = blk.and(I1, &admitted_value, &pointer_layout);
-        blk.cond_br(&fast, &done_label, &bookkeeping_label);
+        blk.and(I1, &admitted_value, &pointer_layout)
+    };
+    // The kind note. This helper is selected only for a value whose static
+    // construction cannot prove numeric, so the note is owed whenever the
+    // joint live proof fails.
+    let kind_idx = ctx.new_block("apush.pointer_layout.kind");
+    let kind_done_idx = ctx.new_block("apush.pointer_layout.kind_done");
+    let kind_label = ctx.block_label(kind_idx);
+    let kind_done_label = ctx.block_label(kind_done_idx);
+    ctx.block().cond_br(&fast, &kind_done_label, &kind_label);
+    ctx.current_block = kind_idx;
+    emit_array_numeric_write_note_on_block(ctx.block(), arr_handle, &value_bits);
+    ctx.block().br(&kind_done_label);
+    ctx.current_block = kind_done_idx;
+    if write_barrier_needed {
+        // `arr_handle` reached this block through the `nofwd` header test, so
+        // it is a live, non-forwarded GC array user pointer, the precondition
+        // for reading its header byte.
+        emit_write_barrier_slot_generation_tested(
+            ctx,
+            arr_handle,
+            arr_handle,
+            &element_addr,
+            &value_bits,
+            "apush",
+        );
     }
-
-    ctx.current_block = bookkeeping_idx;
-    {
-        let blk = ctx.block();
-        if layout_note_needed {
-            emit_layout_note_slot_on_block(blk, arr_handle, &length, &value_bits);
-        }
-        // This helper is selected only for a value whose static construction
-        // cannot prove numeric. The generic path therefore carried this note
-        // before, and still does whenever the joint live proof fails.
-        emit_array_numeric_write_note_on_block(blk, arr_handle, &value_bits);
-        blk.br(&done_label);
+    if layout_note_needed {
+        // Last: it describes the array with the pushed element in it.
+        let note_idx = ctx.new_block("apush.pointer_layout.bookkeeping");
+        let done_idx = ctx.new_block("apush.pointer_layout.done");
+        let note_label = ctx.block_label(note_idx);
+        let done_label = ctx.block_label(done_idx);
+        ctx.block().cond_br(&fast, &done_label, &note_label);
+        ctx.current_block = note_idx;
+        emit_layout_note_slot_on_block(ctx.block(), arr_handle, &length, &value_bits);
+        ctx.block().br(&done_label);
+        ctx.current_block = done_idx;
     }
-    ctx.current_block = done_idx;
-    (length, element_addr, value_bits)
+    (length, element_addr)
 }
 
 /// #7839 — the inline array append's GC bookkeeping behind ONE live test.
@@ -299,26 +319,20 @@ fn emit_dynamic_pointer_push_store(
 /// paying the predicate for a test it always fails. That also keeps
 /// `js_array_note_numeric_write` out of the picture: it is already statically
 /// elided for exactly this class of value.
-fn emit_numeric_push_store_pointer_tested(
+///
+/// All of it runs before the store: the barrier, then the layout note. The
+/// caller writes the slot and the length in the continuation.
+fn emit_numeric_push_bookkeeping_pointer_tested(
     ctx: &mut FnCtx<'_>,
     arr_handle: &str,
     value_double: &str,
     value_bits_override: Option<&str>,
     layout_note_needed: bool,
     write_barrier_needed: bool,
-) -> (String, String, Option<String>) {
+) -> (String, String) {
     let (length, element_addr, value_bits) = {
         let blk = ctx.block();
-        let length = admitted_length_load(blk, arr_handle);
-        let length_i64 = blk.zext(I32, &length, I64);
-        let byte_offset = blk.shl(I64, &length_i64, "3");
-        let elements_addr = blk.array_elements_addr(arr_handle);
-        let element_addr = blk.add(I64, &elements_addr, &byte_offset);
-        let element_ptr = blk.inttoptr(I64, &element_addr);
-        // GC_STORE_AUDIT(BARRIERED): the slot write itself is unconditional;
-        // only the bookkeeping moves behind the live test below, and the
-        // barrier's own first test is a subset of that predicate.
-        blk.store(DOUBLE, value_double, &element_ptr);
+        let (length, element_addr) = push_slot(blk, arr_handle);
         let value_bits = value_bits_override
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| blk.bitcast_double_to_i64(value_double));
@@ -334,12 +348,6 @@ fn emit_numeric_push_store_pointer_tested(
         blk.cond_br(&may_carry_pointer, &bookkeeping_label, &done_label);
     }
     ctx.current_block = bookkeeping_idx;
-    {
-        let blk = ctx.block();
-        if layout_note_needed {
-            emit_layout_note_slot_on_block(blk, arr_handle, &length, &value_bits);
-        }
-    }
     if write_barrier_needed {
         // `arr_handle` reached here through the `nofwd` header test, so it is a
         // live, non-forwarded GC array user pointer — the precondition for
@@ -354,9 +362,12 @@ fn emit_numeric_push_store_pointer_tested(
             "apush",
         );
     }
+    if layout_note_needed {
+        emit_layout_note_slot_on_block(ctx.block(), arr_handle, &length, &value_bits);
+    }
     ctx.block().br(&done_label);
     ctx.current_block = done_idx;
-    (length, element_addr, None)
+    (length, element_addr)
 }
 
 fn emit_array_handle_length(
@@ -864,7 +875,7 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 value_is_numeric && expr_has_numeric_pointer_free_array_layout(ctx, &array_expr);
             // #7839 — the inline append's GC-bookkeeping calls behind ONE
             // live test of the stored bits, exactly #7511's class-field shape.
-            // See `emit_numeric_push_store_pointer_tested` for why each call is
+            // See `emit_numeric_push_bookkeeping_pointer_tested` for why each call is
             // dead when the test says "no pointer, no watched layout state",
             // and why the gate is `value_is_numeric` rather than unconditional.
             let guarded_numeric_bookkeeping = value_is_numeric
@@ -1391,7 +1402,7 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                         // `_reserved` states in which `js_gc_note_slot_layout`
                         // does real work for a NON-pointer value, so the store's
                         // guard has only the value left to test. See
-                        // `emit_numeric_push_store_pointer_tested`.
+                        // `emit_numeric_push_bookkeeping_pointer_tested`.
                         let admitted_bits = blk.and(I16, &obj_flags, ARRAY_PUSH_NUMERIC_CLEAN_I16);
                         blk.icmp_eq(I16, &admitted_bits, "0")
                     } else {
@@ -1491,22 +1502,19 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
 
                 // Inline store: arr+8+length*8 = value, length++.
                 ctx.current_block = inbounds_idx;
-                // #7511: the barrier is emitted separately, behind an inline
-                // live test of the PARENT's generation, so the store emitter
-                // below is told not to emit it. Everything else about the store
-                // — the slot write, the layout note, and their ordering — is
-                // unchanged.
                 //
-                // `js_write_barrier_slot` still lands in exactly the position it
-                // did before (after the layout note, before the numeric-write
-                // note and the length bump), because a collection reached
-                // between the store and the barrier would run with the
-                // old→young edge unrecorded. The block is split here rather
-                // than the call being sunk to the end of the block.
+                // Kind note, barrier, layout note, slot, length, in that order.
+                // Every call comes before the first write, and the block that
+                // writes the slot and the length holds none. The layout note
+                // is the last call because it describes the array with the
+                // pushed element in it.
+                //
+                // #7511: the barrier sits behind an inline live test of the
+                // PARENT's generation.
                 let dynamic_pointer_bookkeeping =
                     !declared_all_pointer && !value_is_statically_numeric && layout_note_needed;
-                let (length, element_addr, barrier_value_bits) = if guarded_numeric_bookkeeping {
-                    emit_numeric_push_store_pointer_tested(
+                let (length, element_addr) = if guarded_numeric_bookkeeping {
+                    emit_numeric_push_bookkeeping_pointer_tested(
                         ctx,
                         &payload,
                         &v,
@@ -1515,65 +1523,17 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                         write_barrier_needed,
                     )
                 } else if dynamic_pointer_bookkeeping {
-                    let (length, element_addr, value_bits) = emit_dynamic_pointer_push_store(
+                    emit_dynamic_pointer_push_bookkeeping(
                         ctx,
                         &payload,
                         &v,
                         v_bits.as_deref(),
                         &live_object_flags,
                         layout_note_needed,
-                    );
-                    (
-                        length,
-                        element_addr,
-                        write_barrier_needed.then_some(value_bits),
+                        write_barrier_needed,
                     )
                 } else {
-                    let blk = ctx.block();
-                    let length = admitted_length_load(blk, &payload);
-                    let length_i64 = blk.zext(I32, &length, I64);
-                    let byte_offset = blk.shl(I64, &length_i64, "3");
-                    let elements_addr = blk.array_elements_addr(&payload);
-                    let element_addr = blk.add(I64, &elements_addr, &byte_offset);
-                    let element_ptr = blk.inttoptr(I64, &element_addr);
-                    let value_bits = if let Some(value_bits) = v_bits.as_deref() {
-                        emit_jsvalue_slot_store_with_value_bits_on_block(
-                            blk,
-                            &element_ptr,
-                            &v,
-                            value_bits,
-                            &payload,
-                            &length,
-                            layout_note_needed,
-                            &payload,
-                            &element_addr,
-                            false,
-                        )
-                    } else {
-                        emit_jsvalue_slot_store_on_block(
-                            blk,
-                            &element_ptr,
-                            &v,
-                            &payload,
-                            &length,
-                            layout_note_needed,
-                            &payload,
-                            &element_addr,
-                            false,
-                        )
-                    };
-                    // The store emitter only hands back the bits when it needed
-                    // them itself; the barrier needs them whenever it is
-                    // emitted, so materialize them here otherwise.
-                    let barrier_value_bits = if write_barrier_needed {
-                        Some(
-                            value_bits
-                                .clone()
-                                .unwrap_or_else(|| blk.bitcast_double_to_i64(&v)),
-                        )
-                    } else {
-                        None
-                    };
+                    let (length, element_addr) = push_slot(ctx.block(), &payload);
                     // #7469: provably dead under `declared_all_pointer` — the
                     // `nofwd` admission test proved both raw-f64 bits already
                     // clear, and clearing them is this call's only effect.
@@ -1583,27 +1543,56 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                     // the runtime note inspect every stored tag and revoke a
                     // dynamically active numeric layout on strings, booleans,
                     // undefined, and all other non-number values.
-                    if !value_is_statically_numeric && !declared_all_pointer {
-                        let value_bits = barrier_value_bits
+                    let kind_note_needed = !value_is_statically_numeric && !declared_all_pointer;
+                    if write_barrier_needed || layout_note_needed || kind_note_needed {
+                        let value_bits = v_bits
                             .clone()
-                            .or(value_bits)
-                            .unwrap_or_else(|| blk.bitcast_double_to_i64(&v));
-                        emit_array_numeric_write_note_on_block(blk, &payload, &value_bits);
+                            .unwrap_or_else(|| ctx.block().bitcast_double_to_i64(&v));
+                        if kind_note_needed {
+                            emit_array_numeric_write_note_on_block(
+                                ctx.block(),
+                                &payload,
+                                &value_bits,
+                            );
+                        }
+                        if write_barrier_needed {
+                            // `payload` reached this block through the `nofwd`
+                            // header test, so it is a live, non-forwarded GC
+                            // array user pointer — the precondition for
+                            // reading its header byte.
+                            emit_write_barrier_slot_generation_tested(
+                                ctx,
+                                &payload,
+                                &payload,
+                                &element_addr,
+                                &value_bits,
+                                "apush",
+                            );
+                        }
+                        if layout_note_needed {
+                            emit_layout_note_slot_on_block(
+                                ctx.block(),
+                                &payload,
+                                &length,
+                                &value_bits,
+                            );
+                        }
+                        if kind_note_needed || layout_note_needed {
+                            // The writes get a block without a call.
+                            let store_idx = ctx.new_block("apush.store");
+                            let store_label = ctx.block_label(store_idx);
+                            ctx.block().br(&store_label);
+                            ctx.current_block = store_idx;
+                        }
                     }
-                    (length, element_addr, barrier_value_bits)
+                    (length, element_addr)
                 };
-                if let Some(child_bits) = barrier_value_bits {
-                    // `arr_handle` reached this block through the `nofwd` header
-                    // test, so it is a live, non-forwarded GC array user
-                    // pointer — the precondition for reading its header byte.
-                    emit_write_barrier_slot_generation_tested(
-                        ctx,
-                        &payload,
-                        &payload,
-                        &element_addr,
-                        &child_bits,
-                        "apush",
-                    );
+                {
+                    let blk = ctx.block();
+                    let element_ptr = blk.inttoptr(I64, &element_addr);
+                    // GC_STORE_AUDIT(BARRIERED): the generation-tested barrier
+                    // above, unless the value is no pointer by construction.
+                    blk.store(DOUBLE, &v, &element_ptr);
                 }
                 {
                     let blk = ctx.block();

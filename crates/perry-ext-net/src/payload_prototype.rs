@@ -238,8 +238,9 @@ method0!(tls_protocol, |owner| {
     }
 });
 method0!(tls_session_reused, |owner| {
-    let value = p::record_get(socket::state(owner), "sessionSupplied");
-    f64::from_bits(JsValue::from_bool(JsValue::from_bits(value.to_bits()).to_bool()).bits())
+    let state = socket::state(owner);
+    let set = |key| JsValue::from_bits(p::record_get(state, key).to_bits()).to_bool();
+    f64::from_bits(JsValue::from_bool(set("sessionReused") || set("sessionSupplied")).bits())
 });
 method0!(tls_session, |owner| {
     let scope = TransientRootScope::enter();

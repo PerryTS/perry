@@ -2682,6 +2682,11 @@ pub struct Model {
     /// sentinel visits the sentinel's own token, as before the rule
     /// (`Model::global_holder`).
     pub globget_sabotage: bool,
+    /// Negative control of rule NS-OWN-ACC (`PERRY_FACTS_SABOTAGE=nsownacc`,
+    /// verify-facts must stop): a read of a builtin object's own declared
+    /// property ends at the realm's value and asks no accessor the program
+    /// defined over it, as before the rule (`Model::load_from`).
+    pub ns_own_acc_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nsinherit`, verify-facts must
     /// stop): a builtin constructor counts a key its parent constructor or
     /// its chain holds as its own, as before `builtins::namespace_inherits`.
@@ -2713,6 +2718,10 @@ pub struct Model {
     /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
     /// lacks the accessor names of its object.
     pub desckey_wrong: bool,
+    /// Negative control of rule R-DESC-OBJ (`PERRY_FACTS_SABOTAGE=descobj`):
+    /// a declared own value that is a record has no representation, so the
+    /// descriptor read of its holder is unknown.
+    pub desc_obj_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
@@ -3191,11 +3200,10 @@ pub struct Model {
     pub proto_objects_of: FxHashMap<NodeId, NodeId>,
     pub implicit_done: crate::pts::FxHashMap<(Tok, Protocol), NodeId>,
     /// Rule R2: the inspect depth limit a console call with default options
-    /// may run under (0: the default, 2). The runtime's limit holds for the
-    /// dynamic extent of the call that set it (`InspectDepthLimitGuard`), so
-    /// a console call run by a hook or getter inside `console.dir(x, opts)`
-    /// or `%o` formats under that limit: the join of the raised limits
-    /// whose touches may run program code (`Model::raise_inspect_limit`).
+    /// may run under (0: the default, 2). It is the join of the raised limits
+    /// whose touches may run program code (`Model::raise_inspect_limit`), an
+    /// over-approximation: the runtime starts a hook or getter from the
+    /// default limit.
     pub inspect_raised: u8,
     /// Every console request (node, reason, shown, region, own floor),
     /// re-issued when `inspect_raised` rises (`Model::console_inspect`).
@@ -4632,6 +4640,19 @@ pub struct Model {
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
     pub assign_pairs_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protomay`): with
+    /// `--allow-computed-proto-writes` a store's key that may be the String
+    /// `"__proto__"` without knowing it relinks nothing
+    /// (`Model::store_key_names_proto` asks the known strings only).
+    pub proto_may_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignkey`): a copy's Set of
+    /// a key the model does not name on a builtin object makes no property
+    /// write record (rule ASSIGN-KEY off: `Model::note_copied_key`).
+    pub assign_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sharedcapture`): a store of a
+    /// shared closure body stays off the creating frame's binding
+    /// (`gen::shared_closures`).
+    pub shared_capture_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,

@@ -97,7 +97,8 @@ fn type_is_class_instance(
     // fast-path doesn't swallow `coll.find(filter)` etc.
     let is_imported_class_name = |n: &str| -> bool {
         if let Some(c) = n.chars().next() {
-            if c.is_uppercase() && ctx.lookup_imported_func(n).is_some() {
+            // `n` is a type name, which no value binding shadows.
+            if c.is_uppercase() && ctx.imported_functions_index.contains_key(n) {
                 return true;
             }
         }
@@ -456,7 +457,9 @@ pub(super) fn try_local_array_methods(
                                 return Ok(Ok(Expr::Call {
                                     byte_end: 0,
                                     callee: Box::new(Expr::PropertyGet {
-                                        byte_end: 0,
+                                        // The source callee's span: it names
+                                        // the call to the facts.
+                                        byte_end: member.span.hi.0,
                                         object: Box::new(Expr::LocalGet(array_id)),
                                         property: "push".to_string(),
                                         byte_offset: crate::lower::call_token(call),

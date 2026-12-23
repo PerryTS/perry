@@ -31,12 +31,53 @@ pub enum LockHolder {
     StringIterator,
     /// `%RegExpStringIteratorPrototype%`.
     RegExpStringIterator,
+    /// A prototype the runtime builds for a built-in constructor that is not
+    /// a [`BuiltinProto`] family and whose realm row declares `lock`
+    /// (`FormData`, `Temporal.*`, `Intl.ListFormat`, ...): its image members
+    /// are locked, adds stay open, like the generator prototypes. What else is
+    /// refused follows from how its instances read it.
+    Runtime(InstanceReads),
     /// A namespace holder (`Math`, `JSON`, `Reflect`, `Atomics`, `Intl`, a
     /// constructor's statics) or the realm global, when INTERPRETED code
     /// writes it (R-INTERP-NS, owner 2026-12-13): its image members are
     /// final for that code, which may still add members. Compiled code
     /// writes these holders freely (owner ruling 2026-11-03).
     Namespace,
+}
+
+/// How far a member read on a genuine instance of a [`LockHolder::Runtime`]
+/// family goes into the program's changes of the prototype. The lock refuses
+/// what no such read honors, and nothing else (an instance of a program
+/// subclass is not a genuine instance).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstanceReads {
+    /// Built-in members by name; every other key through the prototype and
+    /// its chain: a relink and an own `__proto__` are honored.
+    Chain,
+    /// Built-in members by name; every other key among the prototype's own
+    /// keys, never past it: a relink is ignored, so refused.
+    Own,
+    /// By name only: a relink and an own `__proto__` are ignored, so refused.
+    Name,
+}
+
+/// What the realm row of a runtime-built prototype declares about its lock
+/// (`FormData.prototype, lock = name`): the runtime's build script makes the
+/// constant from the row, the installer that builds the prototype hands it to
+/// the lock. A row without the attribute declares no lock: the prototype takes
+/// the program's member, as in node.
+///
+/// A prototype is declared locked where every read on a genuine instance
+/// answers its built-in members by name, so that a replaced member was stored
+/// and ignored. One with a member that some instance or some spelling of the
+/// call reads is not (`%TypedArray%`, shared by every element kind; `Headers`,
+/// `URLSearchParams`, `TextDecoder`, `ReadableStream`, `WeakRef`, ... through
+/// an `any` receiver).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PrototypeLock {
+    pub reads: InstanceReads,
+    /// Its string-keyed members whose rows declare `member = replaceable`.
+    pub replaceable: &'static [&'static str],
 }
 
 impl LockHolder {
@@ -72,6 +113,12 @@ pub enum LockKey {
     Constructor,
     /// An own key the realm image gave the prototype.
     Image,
+    /// An own key the realm image gave the prototype whose realm row declares
+    /// it `member = replaceable` (`Intl.DurationFormat.prototype.format`, owner
+    /// 2026-12-22; `crypto.subtle`), or a symbol-keyed one of a
+    /// [`LockHolder::Runtime`] prototype ([`read_by_protocol`]): the program
+    /// replaces, redefines and deletes it freely.
+    Replaceable,
     /// An array index the image does not give the prototype.
     Index,
     /// `"__proto__"` when the image does not give it to the prototype: no
@@ -104,15 +151,18 @@ pub enum LockMutation {
 #[inline(always)]
 pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -> bool {
     match (key, mutation) {
-        (_, LockMutation::Relink) => true,
-        (LockKey::Constructor, _) => false,
+        (_, LockMutation::Relink) => !matches!(holder, LockHolder::Runtime(InstanceReads::Chain)),
+        (LockKey::Constructor | LockKey::Replaceable, _) => false,
         (LockKey::Image, _) => true,
         // Not own: nothing to replace, delete or redefine.
         (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Replace)
         | (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Delete)
         | (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Redefine) => false,
         (LockKey::Index, LockMutation::Add) => holder.index_locked(),
-        (LockKey::Proto, LockMutation::Add) => true,
+        (LockKey::Proto, LockMutation::Add) => !matches!(
+            holder,
+            LockHolder::Runtime(InstanceReads::Chain | InstanceReads::Own)
+        ),
         (LockKey::Absent, LockMutation::Add) => holder.add_locked(),
     }
 }
@@ -124,7 +174,7 @@ pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -
 #[inline(always)]
 pub const fn final_on(holder: LockHolder, key: LockKey) -> bool {
     match key {
-        LockKey::Constructor => false,
+        LockKey::Constructor | LockKey::Replaceable => false,
         LockKey::Image => {
             refuses(holder, key, LockMutation::Replace)
                 && refuses(holder, key, LockMutation::Delete)
@@ -134,6 +184,14 @@ pub const fn final_on(holder: LockHolder, key: LockKey) -> bool {
             refuses(holder, key, LockMutation::Add)
         }
     }
+}
+
+/// Is member `key` (a realm key: `subtle`, `@@iterator`) of a
+/// [`LockHolder::Runtime`] prototype symbol-keyed? A protocol reads such a
+/// member through the property, never by name: the program's replacement
+/// answers, as in node, so its key is [`LockKey::Replaceable`].
+pub fn read_by_protocol(key: &str) -> bool {
+    key.starts_with("@@")
 }
 
 #[cfg(test)]
@@ -159,6 +217,9 @@ mod tests {
             LockHolder::SetIterator,
             LockHolder::StringIterator,
             LockHolder::RegExpStringIterator,
+            LockHolder::Runtime(InstanceReads::Chain),
+            LockHolder::Runtime(InstanceReads::Own),
+            LockHolder::Runtime(InstanceReads::Name),
         ];
         for h in all {
             for m in [
@@ -168,15 +229,25 @@ mod tests {
             ] {
                 assert!(refuses(h, LockKey::Image, m));
                 assert!(!refuses(h, LockKey::Constructor, m));
+                assert!(!refuses(h, LockKey::Replaceable, m));
                 assert!(!refuses(h, LockKey::Absent, m));
             }
-            assert!(refuses(h, LockKey::Absent, LockMutation::Relink));
-            assert!(refuses(h, LockKey::Proto, LockMutation::Add));
+            let reads = match h {
+                LockHolder::Runtime(reads) => reads,
+                _ => InstanceReads::Name,
+            };
+            assert_eq!(
+                refuses(h, LockKey::Absent, LockMutation::Relink),
+                reads != InstanceReads::Chain
+            );
+            let proto_add = reads == InstanceReads::Name;
+            assert_eq!(refuses(h, LockKey::Proto, LockMutation::Add), proto_add);
             assert!(!refuses(h, LockKey::Proto, LockMutation::Redefine));
-            assert!(final_on(h, LockKey::Proto));
+            assert_eq!(final_on(h, LockKey::Proto), proto_add);
             assert!(!refuses(h, LockKey::Constructor, LockMutation::Add));
             assert!(final_on(h, LockKey::Image));
             assert!(!final_on(h, LockKey::Constructor));
+            assert!(!final_on(h, LockKey::Replaceable));
         }
         for h in [
             object,
@@ -196,6 +267,9 @@ mod tests {
             LockHolder::SetIterator,
             LockHolder::StringIterator,
             LockHolder::RegExpStringIterator,
+            LockHolder::Runtime(InstanceReads::Chain),
+            LockHolder::Runtime(InstanceReads::Own),
+            LockHolder::Runtime(InstanceReads::Name),
         ] {
             assert!(!refuses(h, LockKey::Absent, LockMutation::Add));
             assert!(!final_on(h, LockKey::Absent));

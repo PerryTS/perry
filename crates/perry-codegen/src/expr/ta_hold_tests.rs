@@ -30,12 +30,16 @@ fn ir(module: &Module) -> String {
 }
 
 fn read(offset: u32) -> Expr {
+    read_at(offset, 4)
+}
+
+fn read_at(offset: u32, key: u32) -> Expr {
     Expr::IndexGet {
         element_offset: offset,
         byte_offset: 0,
         byte_end: 0,
         object: Box::new(Expr::LocalGet(1)),
-        index: Box::new(Expr::LocalGet(4)),
+        index: Box::new(Expr::LocalGet(key)),
     }
 }
 
@@ -120,7 +124,10 @@ fn held(module: &Module) -> bool {
 
 #[test]
 fn a_proven_loop_holds_and_refreshes_after_every_collecting_call() {
-    let ir = ir(&scan(Vec::new(), &[READ_A, READ_B], params(), |_| {}));
+    // A read keyed by the parameter `n`, which may be any value, keeps its
+    // runtime exit; one keyed by the counter misses inline (R-TA-KEY-EXACT).
+    let extra = vec![Stmt::Expr(read_at(READ_A, 2))];
+    let ir = ir(&scan(extra, &[READ_A, READ_B], params(), |_| {}));
     let f = body(&ir, "scan");
     assert!(
         f.contains("; ta.hold.entry"),
@@ -178,6 +185,81 @@ fn a_raw_call_in_a_live_region_fails_the_region_proof() {
         err.contains("R-TA-HOLD region proof failed") && err.contains("@js_gc_collect"),
         "unexpected error: {err}"
     );
+}
+
+/// `for (let i = 0; i < n; i++) s = s + b[i];` over a module's `const b`: a
+/// call-free region, whose miss path is lowered once in the polling copy and
+/// once in the call-free copy. (The second copy admits a parameter itself.)
+fn counted() -> Module {
+    let number = vec![param(2, "n", Type::Number)];
+    let mut module = scan(Vec::new(), &[READ_A], number, |_| {});
+    module.init = vec![Stmt::Let {
+        lexical: true,
+        byte_offset: 0,
+        id: 1,
+        name: "b".to_string(),
+        ty: Type::Named("Uint8Array".to_string()),
+        mutable: false,
+        init: Some(Expr::Undefined),
+    }];
+    let Stmt::While {
+        condition,
+        mut body,
+    } = module.functions[0].body.remove(2)
+    else {
+        panic!("the loop of `scan`");
+    };
+    body.truncate(1);
+    let init = module.functions[0].body.remove(1);
+    module.functions[0].body.insert(
+        1,
+        Stmt::For {
+            init: Some(Box::new(init)),
+            condition: Some(condition),
+            update: Some(Expr::Update {
+                id: 4,
+                op: perry_hir::UpdateOp::Increment,
+                prefix: false,
+            }),
+            body,
+        },
+    );
+    module
+}
+
+/// The blocks of `f` (label, text) whose label starts with `prefix`.
+fn blocks<'a>(f: &'a str, prefix: &str) -> Vec<&'a str> {
+    f.split("\n\n")
+        .filter(|b| b.trim_start().starts_with(prefix))
+        .collect()
+}
+
+/// Each copy of the loop computes the hold on its own miss path. A copy that
+/// did not would read the frame's 0 as the length, and every element would be
+/// past the end (`undefined`, R-TA-OOB-QUIET).
+#[test]
+fn every_copy_of_a_loop_computes_the_hold_its_miss_path_reads() {
+    let ir = ir(&counted());
+    let f = body(&ir, "scan");
+    let slow = blocks(f, "indexed.owner.slow.");
+    assert_eq!(slow.len(), 2, "two copies of the region:\n{f}");
+    for b in slow {
+        assert!(b.contains("; ta.hold.entry"), "{b}\n{f}");
+    }
+    assert_eq!(f.matches("; ta.hold.entry").count(), 2, "{f}");
+}
+
+/// A path to a held read that no moved computation covers puts the
+/// computation back where the loop starts (`ta_hold::restore_entry`).
+#[test]
+fn an_uncovered_read_puts_the_computation_back_at_the_entry() {
+    crate::expr::ta_hold::SKIP_COPY_ENTRY.with(|c| c.set(true));
+    let ir = ir(&counted());
+    crate::expr::ta_hold::SKIP_COPY_ENTRY.with(|c| c.set(false));
+    let f = body(&ir, "scan");
+    let before_the_copies = f.split("nopoll.generic.").next().expect("the entry");
+    assert!(before_the_copies.contains("; ta.hold.entry"), "{f}");
+    assert_eq!(f.matches("; ta.hold.entry").count(), 2, "{f}");
 }
 
 /// A binding with a proven VIEW site (R-TA-VIEW: the receiver may be a

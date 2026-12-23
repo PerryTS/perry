@@ -10,7 +10,7 @@
 # helpers and prints their typeof, byte-for-byte matching Node.
 #
 # Acceptance:
-#   - `npm install` resolves hono into ./node_modules
+#   - `npm ci` installs hono into ./node_modules
 #   - `perry entry.ts -o ./out` exits 0 (the regression: it failed at LINK)
 #   - `./out` produces stdout matching expected.txt byte-for-byte
 #   - `node --experimental-strip-types entry.ts` ALSO produces that same
@@ -19,32 +19,22 @@
 
 set -uo pipefail
 cd "$(dirname "$0")"
+. "../_fixture_lib.sh"
 
 NAME="hono-jsx-imports"
-PERRY_BIN="${PERRY_BIN:-../../../target/release/perry}"
 
-# 1. Resolve dependencies. node_modules is gitignored at the repo level
-# so first run on a fresh checkout pulls hono. Subsequent runs are fast.
-if [[ ! -d node_modules/hono ]]; then
-    echo "  [1/4] npm install hono..."
-    npm install --silent --no-audit --no-fund > install.log 2>&1
-    if [[ ! -d node_modules/hono ]]; then
-        echo "FAIL $NAME — npm install did not produce node_modules/hono"
-        sed 's/^/    /' install.log
-        exit 1
-    fi
-fi
+fixture_setup "$NAME" || exit 1
 
-# 2. Compile with Perry. This is where #1671 regressed (link failure).
-echo "  [2/4] perry compile entry.ts..."
+# 1. Compile with Perry. This is where #1671 regressed (link failure).
+echo "  [1/3] perry compile entry.ts..."
 if ! "$PERRY_BIN" entry.ts -o ./out > perry-compile.log 2>&1; then
     echo "FAIL $NAME — perry compile errored"
     sed 's/^/    /' perry-compile.log | tail -40
     exit 1
 fi
 
-# 3. Run the compiled binary and capture stdout.
-echo "  [3/4] ./out..."
+# 2. Run the compiled binary and capture stdout.
+echo "  [2/3] ./out..."
 if ! ./out > perry-out.txt 2> perry-run.log; then
     echo "FAIL $NAME — perry binary exited non-zero"
     sed 's/^/    /' perry-run.log | tail -40
@@ -53,9 +43,9 @@ if ! ./out > perry-out.txt 2> perry-run.log; then
     exit 1
 fi
 
-# 4. Diff against expected.txt. Optionally re-run Node to verify
+# 3. Diff against expected.txt. Optionally re-run Node to verify
 # expected.txt is still accurate against the pinned hono version.
-echo "  [4/4] diff against expected.txt..."
+echo "  [3/3] diff against expected.txt..."
 if ! diff -u expected.txt perry-out.txt > diff.log; then
     echo "FAIL $NAME — perry output diverges from expected.txt"
     sed 's/^/    /' diff.log

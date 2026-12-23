@@ -592,7 +592,10 @@ fn generic_helper(helper: &str) -> bool {
         || helper.starts_with("js_put_value_")
         || helper == "js_super_put_value_set"
         || helper == "js_object_super_put_value_set"
-        || helper.starts_with("js_bm_call")
+        || helper.starts_with("js_call_value")
+        || helper.starts_with("js_apply_value")
+        || helper.starts_with("js_call_member")
+        || helper.starts_with("js_apply_member")
         || helper.starts_with("js_closure_call")
         || helper.starts_with("js_closure_unbox_callee_checked")
         || helper.starts_with("js_native_call_method")
@@ -672,7 +675,12 @@ pub(crate) fn record(block: &str, helper: &str) -> Option<(u64, u64)> {
             }
             c.guard = "own-layout presence or inherited property lookup".into();
         }
-        if helper.starts_with("js_closure_call") || helper.starts_with("js_bm_call") {
+        if helper.starts_with("js_closure_call")
+            || helper.starts_with("js_call_value")
+            || helper.starts_with("js_apply_value")
+            || helper.starts_with("js_call_member")
+            || helper.starts_with("js_apply_member")
+        {
             if let Some(cause) = &s.callee_cause {
                 c.refusals.push(cause.clone());
             }
@@ -692,7 +700,12 @@ pub(crate) fn record(block: &str, helper: &str) -> Option<(u64, u64)> {
                 "birth"
             } else if helper.contains("set") {
                 "store"
-            } else if helper.contains("method") || helper.starts_with("js_bm_call") {
+            } else if helper.contains("method")
+                || helper.starts_with("js_call_value")
+                || helper.starts_with("js_apply_value")
+                || helper.starts_with("js_call_member")
+                || helper.starts_with("js_apply_member")
+            {
                 "method call"
             } else if helper.contains("call") {
                 "call"

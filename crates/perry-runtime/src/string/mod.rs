@@ -410,6 +410,18 @@ pub fn asymmetric_key_meta(value: f64) -> Option<(u8, u8)> {
     })
 }
 
+/// What an asymmetric `KeyObject` prints as in an error message. Its string holds
+/// the key itself, which no message may contain.
+pub fn key_object_inspected(value: f64) -> Option<&'static str> {
+    asymmetric_key_meta(value).map(|(kind, _)| {
+        if kind == 1 {
+            "PublicKeyObject [KeyObject] {}"
+        } else {
+            "PrivateKeyObject [KeyObject] {}"
+        }
+    })
+}
+
 /// Complete a successful checked regex binding's header proof. Legacy byte
 /// producers may have counted WTF-8 without deriving the surrogate flag; the
 /// newly shared proof must certify that flag too before permitting `&str`.

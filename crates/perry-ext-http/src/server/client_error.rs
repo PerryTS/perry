@@ -188,13 +188,7 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             ignore_socket_errors(&socket);
             let name = perry_ffi::alloc_string("clientError");
             let name = f64::from_bits(JsValue::from_string_ptr(name.as_raw()).bits());
-            let handled = unsafe {
-                perry_ffi::runtime_call(owner.get(), b"emit", &[name, value.get(), socket.value()])
-            };
-            unsafe extern "C" {
-                fn js_is_truthy(v: f64) -> i32;
-            }
-            unsafe { js_is_truthy(handled) != 0 }
+            object::emit(owner.get(), &[name, value.get(), socket.value()])
         } else if listeners.is_empty() {
             false
         } else {

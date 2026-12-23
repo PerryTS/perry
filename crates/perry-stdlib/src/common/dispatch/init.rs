@@ -322,6 +322,9 @@ pub(super) unsafe fn install_fetch_registrations() {
     );
     js_register_global_headers_entries_json(crate::fetch::js_headers_setheaders_entries_json);
     js_register_global_headers_prototype(crate::fetch::install_headers_prototype);
+    perry_runtime::builtins::INSPECT_FETCH_OBJECT.set(crate::fetch::inspect::describe);
+    // A response's body prints as a stream, streams install or not.
+    perry_runtime::builtins::INSPECT_WEB_STREAM.set(crate::streams::inspect::describe);
     perry_runtime::object::register_blob_prototype(crate::fetch::blob::install_prototype);
     perry_runtime::object::register_fetch_prototypes(
         crate::fetch::prototypes::install_prototype,
@@ -354,15 +357,6 @@ pub(super) unsafe fn install_events_registrations() {
 
 #[cfg(feature = "external-http-client-pump")]
 pub(super) unsafe fn install_http_client_registrations() {
-    {
-        unsafe extern "C" {
-            fn js_register_http_agent_handle_probe(f: unsafe extern "C" fn(i64) -> bool);
-        }
-        unsafe extern "C" fn http_agent_probe(handle: i64) -> bool {
-            js_ext_http_agent_is_handle(handle) != 0
-        }
-        js_register_http_agent_handle_probe(http_agent_probe);
-    }
     SET_HTTP_AGENT.set(set_http_agent);
 }
 
@@ -520,6 +514,7 @@ pub(super) unsafe fn install_streams_registrations() {
         false
     }
     STREAM_PROPERTY_BAG.set(stream_property_bag);
+    perry_runtime::builtins::INSPECT_WEB_STREAM.set(crate::streams::inspect::describe);
 
     // RSTREAM R5: the ReadableStream families' prototype members and
     // `ReadableStream.from`, both installed by the family's lazy birth.
@@ -660,8 +655,7 @@ unsafe fn prototype_crypto(handle: i64) -> Option<f64> {
     if crate::common::handle::with_handle::<crate::crypto::X509Handle, bool, _>(handle, |_| true)
         .unwrap_or(false)
     {
-        let constructor =
-            perry_runtime::object::bound_native_callable_export_value("crypto", "X509Certificate");
+        let constructor = perry_runtime::object::x509_certificate_export_value(0);
         let constructor = perry_runtime::JSValue::from_bits(constructor.to_bits());
         if constructor.is_pointer() {
             return Some(perry_runtime::closure::closure_get_dynamic_prop(

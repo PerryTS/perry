@@ -282,10 +282,10 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         let parent = crate::object::builtin_constructor_value("SyntaxError");
         return link_parent(ctor.get_nanbox_f64(), parent);
     }
-    if matches!(module, "http" | "https" | "tls") && name == "Server" {
+    if matches!((module, name), ("http" | "https" | "tls", "Server") | ("https", "Agent")) {
         let proto = prototype(ctor.get_nanbox_f64());
         let proto = scope.root_nanbox_f64(proto);
-        if module == "http" {
+        if (module, name) == ("http", "Server") {
             crate::object::builtin_proto::name_runtime_prototype(
                 crate::value::js_nanbox_get_pointer(proto.get_nanbox_f64()) as *mut ObjectHeader,
                 crate::closure::shape::INTRINSIC_SERIAL_HTTP_SERVER_PROTOTYPE,
@@ -295,7 +295,8 @@ pub(crate) fn link_parent(value: f64, parent: f64) -> f64 {
         if !provider.is_null() {
             let dispatch: unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const f64, usize) -> f64
                 = std::mem::transmute(provider);
-            let name = b"#Server.prototype";
+            let name: &[u8] =
+                if name == "Agent" { b"#Agent.prototype" } else { b"#Server.prototype" };
             dispatch(module.as_ptr(), module.len(), name.as_ptr(), name.len(), &proto.get_nanbox_f64(), 1);
         }
     }

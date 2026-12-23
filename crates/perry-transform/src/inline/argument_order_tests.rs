@@ -392,6 +392,35 @@ fn a_loop_condition_over_a_written_local_is_inlined() {
     assert!(reads_m(condition), "{condition:?}");
 }
 
+/// `for (;; g(m), n = m) {}`: a `for` update has no place for a `let` either.
+#[test]
+fn a_loop_update_keeps_a_call_that_needs_setup() {
+    let mut stmts = vec![Stmt::For {
+        init: None,
+        condition: None,
+        update: Some(Expr::Sequence(vec![
+            call(Expr::FuncRef(G), vec![Expr::LocalGet(M)]),
+            Expr::LocalSet(50, Box::new(Expr::LocalGet(M))),
+        ])),
+        body: Vec::new(),
+    }];
+    let before = format!("{stmts:?}");
+    inline_calls_in_stmts(
+        &mut stmts,
+        &g_expr_body(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &mut HashMap::new(),
+        &mut ExactReceiverFacts::new(),
+        &mut 1000,
+        &census(true),
+        None,
+        &HashMap::new(),
+        false,
+    );
+    assert_eq!(format!("{stmts:?}"), before);
+}
+
 /// `sq(a) { return a * a }`: both reads come before `*` converts.
 #[test]
 fn two_reads_before_the_operator_are_substituted() {

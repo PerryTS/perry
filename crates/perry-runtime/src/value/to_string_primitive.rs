@@ -406,7 +406,7 @@ pub(crate) unsafe fn function_chain_reaches_function_prototype(value: f64) -> bo
     let mut cur = value;
     loop {
         let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
-        if !JSValue::from_bits(proto.to_bits()).is_pointer() {
+        if !JSValue::from_bits(proto.to_bits()).is_reference() {
             return false;
         }
         if crate::proxy_hooks::proxy_is_proxy(proto) != 0

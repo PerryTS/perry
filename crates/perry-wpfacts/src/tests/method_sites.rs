@@ -519,3 +519,123 @@ const r7 = p7[i]; const g7 = r7.get("h");
         }
     }
 }
+
+/// The member facts beside `null` / `undefined` and over strings: a proven
+/// family member holds them, a receiver with its own member, a relinked
+/// chain, a Proxy or a program write under the key does not.
+mod member_or_nullish {
+    use crate::FactsConfig;
+    use perry_hir::folded_call::*;
+
+    fn flags(src: &str, key: &str) -> u16 {
+        let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+        let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+        let cfg = FactsConfig {
+            max_work: Some(50_000_000),
+            ..FactsConfig::default()
+        };
+        let pf = crate::compute(&[("t.ts".to_string(), &hir)], &cfg);
+        pf.bindings[0]
+            .method_sites
+            .iter()
+            .filter(|(site, k, _)| matches!(site, Site::Callee(_)) && k == key)
+            .map(|(_, _, f)| *f)
+            .fold(0, |a, b| a | b)
+    }
+
+    fn call(values: &str, call: &str, key: &str) -> u16 {
+        flags(
+            &format!(
+                "const vs: any[] = [{values}]; const i = Math.random() < 0.5 ? 1 : 0;\n\
+                 const r: any = vs[i]; const out: any = r.{call};\n"
+            ),
+            key,
+        )
+    }
+
+    #[test]
+    fn a_nullish_value_beside_one_family_keeps_the_member() {
+        for (value, text, key, exact, or_nullish) in [
+            (
+                "[1]",
+                "push(1, 2)",
+                "push",
+                SITE_ARRAY_MEMBER,
+                SITE_ARRAY_MEMBER_OR_NULLISH,
+            ),
+            (
+                "new Set([1])",
+                "has(1)",
+                "has",
+                SITE_SET,
+                SITE_SET_MEMBER_OR_NULLISH,
+            ),
+            (
+                "new Map()",
+                "get(1)",
+                "get",
+                SITE_MAP,
+                SITE_MAP_MEMBER_OR_NULLISH,
+            ),
+            (
+                "\"s\"",
+                "startsWith(\"s\")",
+                "startsWith",
+                SITE_STRING_MEMBER,
+                SITE_STRING_MEMBER_OR_NULLISH,
+            ),
+        ] {
+            let nullish = call(&format!("{value}, null"), text, key);
+            assert_eq!(
+                nullish & (exact | or_nullish),
+                or_nullish,
+                "{text}: {nullish}"
+            );
+            let only = call(&format!("{value}, {value}"), text, key);
+            assert_ne!(only & or_nullish, 0, "{text}: {only}");
+            let mixed = call(&format!("{value}, {{ {key}() {{}} }}"), text, key);
+            assert_eq!(mixed & (exact | or_nullish), 0, "{text}: {mixed}");
+        }
+    }
+
+    #[test]
+    fn a_shadowed_member_holds_no_fact() {
+        let any = SITE_ARRAY_MEMBER | SITE_ARRAY_MEMBER_OR_NULLISH;
+        for setup in [
+            "a.push = function () { return 0; };",
+            "Object.setPrototypeOf(a, { push() { return 0; } });",
+            "Object.defineProperty(a, \"push\", { get() { return () => 0; } });",
+            "a.__defineGetter__(\"push\", () => () => 0);",
+            "Object.defineProperty(a, String(process.argv[2]), { get() { return () => 0; } });",
+        ] {
+            let f = flags(
+                &format!("const a: any = [1]; {setup} const n = a.push(1, 2);"),
+                "push",
+            );
+            assert_eq!(f & any, 0, "{setup}: {f}");
+        }
+        let proxy = flags("const a: any = new Proxy([1], {}); a.push(1, 2);", "push");
+        assert_eq!(proxy & any, 0, "{proxy}");
+        // A subclass's own method, and an own member of its instance.
+        for setup in [
+            "class A extends Array<any> { push() { return 0; } } const a: any = new A();",
+            "class A extends Array<any> {} const a: any = new A(); a.push = () => 0;",
+            "class A extends Array<any> {} const a: any = new A(); Object.defineProperty(a, \"push\", { get() { return () => 0; } });",
+        ] {
+            let f = flags(&format!("{setup} const n = a.push(1, 2);"), "push");
+            assert_eq!(f & any, 0, "{setup}: {f}");
+        }
+    }
+
+    /// The runtime refuses a write to a built-in prototype's own member
+    /// (DEC 250, a TypeError): after a caught one the member is still the
+    /// built-in, and the fact holds.
+    #[test]
+    fn a_refused_prototype_write_keeps_the_fact() {
+        let f = flags(
+            "const a: any = [1]; try { (Array.prototype as any).push = () => 0; } catch {} a.push(1, 2);",
+            "push",
+        );
+        assert_ne!(f & SITE_ARRAY_MEMBER, 0, "{f}");
+    }
+}

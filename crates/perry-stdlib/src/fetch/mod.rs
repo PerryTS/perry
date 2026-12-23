@@ -35,6 +35,7 @@ pub use abort_bridge::*;
 // below hands its request to it; a request it cannot build rejects (see the
 // bridge's module note).
 mod headers;
+pub(crate) mod inspect;
 mod request_handle;
 mod scheme_fetch;
 mod transport_error;

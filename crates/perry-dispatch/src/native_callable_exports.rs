@@ -1200,6 +1200,21 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The `node:crypto` constructors whose instances are native handles: the
+/// compiler types them as such and the runtime constructs them.
+pub const CRYPTO_HANDLE_CONSTRUCTORS: [&str; 10] = [
+    "Cipheriv",
+    "Decipheriv",
+    "DiffieHellman",
+    "DiffieHellmanGroup",
+    "ECDH",
+    "Hash",
+    "Hmac",
+    "KeyObject",
+    "Sign",
+    "Verify",
+];
+
 /// Export bodies use the same module dispatch implementation with constant
 /// module/member operands. The runtime specializes away the other arms.
 pub fn export_bucket(module: &str) -> Option<&'static str> {

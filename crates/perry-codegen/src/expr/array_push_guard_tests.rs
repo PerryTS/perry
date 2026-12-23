@@ -35,6 +35,7 @@ const HELD_MARK_CALL: &str = "call void @js_string_addref_if_heap_string(";
 const NUMERIC_NOTE_CALL: &str = "call void @js_array_note_numeric_write(";
 /// `ARRAY_PUSH_NUMERIC_CLEAN_I16` as it appears in the `nofwd` admission test.
 const WIDENED_ADMISSION_MASK: &str = "14343";
+const POINTER_KIND_BLOCK: &str = "apush.pointer_layout.kind.";
 const POINTER_LAYOUT_BLOCK: &str = "apush.pointer_layout.bookkeeping";
 const POINTER_LAYOUT_MASK: &str = "63616";
 
@@ -390,7 +391,7 @@ fn a_dynamic_push_consumes_a_live_all_pointer_array_proof() {
     let ir = ir_for(module);
     let inbounds = inbounds_block(&ir);
     assert!(
-        inbounds.contains(POINTER_LAYOUT_BLOCK),
+        inbounds.contains(POINTER_KIND_BLOCK) && ir.contains(POINTER_LAYOUT_BLOCK),
         "a dynamically typed append never emitted the live pointer/layout guard:\n{inbounds}"
     );
     assert!(

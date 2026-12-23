@@ -969,7 +969,7 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // the ToString write instead of aliasing element 0), so the #5544 perf
     // win stands.
     // The receiver's type first: an array store opens no scope here.
-    if let Some(idx_u32) = finite_nonnegative_u32_index(index).filter(|_| unsafe {
+    if let Some(idx_u32) = finite_nonnegative_u32_index(index).filter(|_| {
         crate::object::is_arguments_object(raw_ptr as *const crate::object::ObjectHeader)
     }) {
         // The value as it is after the store: only the key's allocation can
