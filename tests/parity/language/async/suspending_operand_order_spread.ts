@@ -75,7 +75,39 @@ async function awaits(): Promise<void> {
   show("super spread", await new Derived().viaSuperSpread());
 }
 
+// The callee, or the receiver of a method, runs before the arguments.
+async function callees(): Promise<void> {
+  const fn = (name: string): any => step(name, list);
+  const object = (name: string): any => step(name, { m(...xs: any[]) { return [this === last, ...xs]; }, in: { m: list } });
+  let last: any;
+  const kept = (name: string): any => (last = object(name));
+  show("callee", fn("f")(step("a"), await step("b")));
+  show("callee spread", fn("f")(...[step("a")], await step("b")));
+  show("callee awaited", (await fn("f"))(step("a"), await step("b")));
+  show("callee chosen", (step("c", true) ? fn("f") : fn("g"))(step("a"), await step("b")));
+  show("receiver", kept("o").m(step("a"), await step("b")));
+  show("receiver spread", kept("o").m(...[step("a")], await step("b")));
+  show("receiver path", object("o").in.m(step("a"), await step("b")));
+  show("receiver key", object("o")[step("k", "m")](step("a"), await step("b")).length);
+  show("optional", kept("o")?.m(step("a"), await step("b")));
+  show("new", new (step("c", Base))(step("a"), await step("b")).values);
+  show("native", step("s", "x").padStart(step("n", 3), await step("p", "-")));
+  show("array", [step("a", 1), 2].concat(step("b", 3), await step("c", 4)));
+  try {
+    list(...(null as any), step("a"), await step("b"));
+  } catch (error: any) {
+    show("null spread", error.name);
+  }
+  try {
+    step("u", undefined)(step("a"), await step("b"));
+  } catch (error: any) {
+    show("no function", error.name);
+  }
+}
+
 function* yields(): any {
+  show("yield callee", step("f", list)(step("a"), yield step("b")));
+  show("yield receiver", step("o", { m: list }).m(step("a"), yield step("b")));
   show("yield spread", list(...items(), yield step("b"), step("c")));
   show("yield math", Math.min(step("a", 1), yield step("b")));
 }
@@ -83,6 +115,7 @@ function* yields(): any {
 async function main(): Promise<void> {
   await patterns();
   await awaits();
+  await callees();
   const it = yields();
   for (let r = it.next(); !r.done; r = it.next(7));
 }
