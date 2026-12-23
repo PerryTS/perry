@@ -366,13 +366,13 @@ pub(crate) const CTOR_CAPS_KEY: &[u8] = b"__perry_ctor_caps";
 /// A static method's own function object for one evaluation: it runs the
 /// declaration's closure-convention entry `code`; its one capture, its home
 /// class object, is installed next with [`set_static_method_home`].
-pub(super) unsafe fn static_method_value(code: usize) -> *mut crate::closure::ClosureHeader {
+pub(crate) unsafe fn static_method_value(code: usize) -> *mut crate::closure::ClosureHeader {
     crate::closure::js_closure_alloc(code as *const crate::closure::JsFunctionInfo, 1)
 }
 
 /// Give `f`, fresh from [`static_method_value`] with no allocation since,
 /// its home class object `home` (NaN-boxed).
-pub(super) unsafe fn set_static_method_home(f: *mut crate::closure::ClosureHeader, home: f64) {
+pub(crate) unsafe fn set_static_method_home(f: *mut crate::closure::ClosureHeader, home: f64) {
     crate::closure::closure_install_boxed_captures(f, &[home.to_bits()]);
 }
 

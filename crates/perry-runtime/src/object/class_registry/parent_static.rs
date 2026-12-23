@@ -1506,11 +1506,21 @@ pub unsafe extern "C" fn js_class_static_method_call(
             } else {
                 std::slice::from_raw_parts(args_ptr, args_len)
             });
-            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-            let member = crate::object::js_object_get_property_key(
-                receiver.get_nanbox_f64(),
-                crate::value::js_nanbox_string(key as i64),
-            );
+            // A private name is no property: reading it as one finds the
+            // by-name stub, which dispatches back here.
+            let member = if name.starts_with('#') {
+                super::super::field_get_set::private_static_method_value(
+                    owner_id,
+                    name,
+                    receiver.get_nanbox_f64(),
+                )
+            } else {
+                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+                crate::object::js_object_get_property_key(
+                    receiver.get_nanbox_f64(),
+                    crate::value::js_nanbox_string(key as i64),
+                )
+            };
             let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
             return crate::closure::js_native_call_value(
                 member,
