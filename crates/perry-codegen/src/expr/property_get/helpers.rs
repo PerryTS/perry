@@ -24,7 +24,7 @@ use perry_hir::Expr;
 
 use crate::native_value::{BoundsState, BufferAccessMode, LoweredValue, NativeRep, SemanticKind};
 use crate::type_analysis::receiver_class_name;
-use crate::types::{DOUBLE, I64, I8, PTR};
+use crate::types::{DOUBLE, I64, I8};
 
 /// Can a member whose key the compiler does not know intercept `this.x` on an
 /// instance of `class_name`? Only an instance accessor with an evaluated key,
