@@ -4159,6 +4159,15 @@
    ],
    "verdict": "no_heap_address",
    "why": "The C runtime's argc and argv as the generated main received them (js_set_process_args). argv points into the process's initial argument block, set up before main and alive until exit; it is never a GC heap or arena address, and no thread owns it."
+  },
+  {
+   "file": "crates/perry-runtime/src/tls/certificate.rs",
+   "names": [
+    "SIGNED_BY",
+    "ISSUING_ROOT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Code addresses of two extern \"C\" functions of perry-ext-net or perry-stdlib, lent by js_tls_lend_verifier; function pointers."
   }
  ]
 }

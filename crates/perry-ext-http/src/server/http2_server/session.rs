@@ -498,16 +498,12 @@ pub(crate) mod tests {
 
     /// The options object of `http2.connect(url, { ca })`.
     fn ca_of(ca: JsValue) -> Option<Vec<Vec<u8>>> {
-        let (packed, shape_id) = perry_ffi::build_object_shape(&["ca"]);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let ca = scope.root_nanbox(f64::from_bits(ca.bits()));
+        let options = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         unsafe {
-            let options = perry_ffi::js_object_alloc_with_shape(
-                shape_id,
-                1,
-                packed.as_ptr(),
-                packed.len() as u32,
-            );
-            perry_ffi::js_object_set_field(options, 0, ca);
-            client_ca_material(f64::from_bits(JsValue::from_object_ptr(options).bits()))
+            perry_ffi::runtime_set(options.get(), b"ca", ca.get());
+            client_ca_material(options.get())
         }
     }
 
