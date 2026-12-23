@@ -1,0 +1,1 @@
+- `buffer.fill(string, …, encoding)` and `Buffer.alloc(size, string, encoding)` check the encoding as Node does: a value that is not a string throws `ERR_INVALID_ARG_TYPE` and an unknown name throws `ERR_UNKNOWN_ENCODING`. `fill` ignored a value that is not a string, and an unknown literal name in `Buffer.alloc` did not compile.
