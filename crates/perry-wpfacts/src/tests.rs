@@ -2058,6 +2058,7 @@ mod global_define_value_call;
 mod global_self_store;
 mod globget;
 mod groups_arg;
+mod default_import_namespace;
 mod gs1;
 mod gs2;
 mod guardsound1;

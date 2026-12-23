@@ -18,6 +18,8 @@ pub use native_function_source::{
 };
 mod constants;
 mod decl;
+mod export_names;
+pub use export_names::{default_import_binds_namespace, module_exports_name};
 mod expr;
 mod module;
 mod object_literal;

@@ -1,0 +1,1 @@
+Program facts: a function of an ES module that CommonJS code calls through `require` is no longer claimed never to run. A default import of a module without a `default` export binds the namespace in the facts by the same test as in the compiler.

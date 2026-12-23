@@ -181,3 +181,27 @@ pub(super) fn build<'a>(
         all_module_export_origin_names,
     }
 }
+
+/// Whether `import x from` the module at `path` binds its namespace
+/// (`perry_hir::default_import_binds_namespace`, the test the program facts
+/// bind the same import by). `exports`, the names the symbol tables hold,
+/// agree with it.
+pub(super) fn default_import_binds_namespace(
+    ctx: &CompilationContext,
+    path: &str,
+    exports: &BTreeMap<String, BTreeMap<String, String>>,
+) -> bool {
+    let binds = perry_hir::default_import_binds_namespace(
+        &PathBuf::from(path),
+        &|p: &PathBuf| ctx.native_modules.get(p),
+        &|p: &PathBuf, source: &str| {
+            resolve_import_with_context(source, p, ctx).map(|(target, _)| target)
+        },
+    );
+    debug_assert_eq!(
+        binds,
+        !exports.get(path).is_some_and(|e| e.contains_key("default")),
+        "the export table of {path} disagrees about `default`"
+    );
+    binds
+}

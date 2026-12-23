@@ -145,9 +145,11 @@ pub(super) fn add(
             let namespace_like_local: Option<&String> = match spec {
                 perry_hir::ImportSpecifier::Namespace { local } => Some(local),
                 perry_hir::ImportSpecifier::Default { local }
-                    if !all_module_exports
-                        .get(&resolved_path_str)
-                        .is_some_and(|exports| exports.contains_key("default")) =>
+                    if super::super::super::export_tables::default_import_binds_namespace(
+                        ctx,
+                        &resolved_path_str,
+                        all_module_exports,
+                    ) =>
                 {
                     Some(local)
                 }
