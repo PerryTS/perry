@@ -1264,24 +1264,33 @@ pub(super) fn writev_record_chunk(chunk: f64, enc: f64) -> (f64, f64) {
     }
 }
 
-pub(super) fn build_writev_chunks(buffered: *const crate::array::ArrayHeader, len: u32) -> f64 {
-    let mut chunks = crate::array::js_array_alloc(0);
+pub(super) fn build_writev_chunks(records: f64, len: u32) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let records = scope.root_nanbox_f64(records);
+    let at = |i: u32| {
+        let records = raw_ptr_from_value(records.get_nanbox_f64());
+        crate::array::js_array_get_f64(records as *const crate::array::ArrayHeader, i)
+    };
+    // Allocated at its full length, so no push moves it.
+    let chunks = box_pointer(crate::array::js_array_alloc(len / 4) as *const u8);
+    let chunks = scope.root_nanbox_f64(chunks);
     let mut i = 0;
     while i < len {
-        let chunk = crate::array::js_array_get_f64(buffered, i);
-        let enc = if i + 1 < len {
-            crate::array::js_array_get_f64(buffered, i + 1)
-        } else {
-            f64::from_bits(TAG_UNDEFINED)
-        };
-        let (chunk, encoding) = writev_record_chunk(chunk, enc);
-        let record = crate::object::js_object_alloc(0, 2);
-        js_object_set_field_by_name(record, hidden_key(b"chunk"), chunk);
-        js_object_set_field_by_name(record, hidden_key(b"encoding"), encoding);
-        chunks = crate::array::js_array_push_f64(chunks, box_pointer(record as *const u8));
+        let (chunk, encoding) = writev_record_chunk(at(i), at(i + 1));
+        let chunk = scope.root_nanbox_f64(chunk);
+        let encoding = scope.root_nanbox_f64(encoding);
+        let record = box_pointer(crate::object::js_object_alloc(0, 2) as *const u8);
+        let record = scope.root_nanbox_f64(record);
+        for (name, value) in [(&b"chunk"[..], &chunk), (&b"encoding"[..], &encoding)] {
+            let key = hidden_key(name);
+            let record = raw_ptr_from_value(record.get_nanbox_f64()) as *mut ObjectHeader;
+            js_object_set_field_by_name(record, key, value.get_nanbox_f64());
+        }
+        let list = raw_ptr_from_value(chunks.get_nanbox_f64()) as *mut crate::array::ArrayHeader;
+        crate::array::js_array_push_f64(list, record.get_nanbox_f64());
         i += 4;
     }
-    box_pointer(chunks as *const u8)
+    chunks.get_nanbox_f64()
 }
 
 fn option_hook(

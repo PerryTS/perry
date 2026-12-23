@@ -235,6 +235,61 @@ fn do_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: f64) {
     set_flag(s.get_nanbox_f64(), WRITABLE_SYNC_KEY, false);
 }
 
+/// node's `doWrite` for the records of a `writev`: one write in flight, whose
+/// completion calls the callback of every record.
+fn do_writev(stream: f64, records: f64, len: u32) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let s = scope.root_nanbox_f64(stream);
+    let records = scope.root_nanbox_f64(records);
+    let at = |i: u32| {
+        let records = raw_ptr_from_value(records.get_nanbox_f64());
+        crate::array::js_array_get_f64(records as *const crate::array::ArrayHeader, i)
+    };
+    set_flag(s.get_nanbox_f64(), WRITABLE_WRITING_KEY, true);
+    set_flag(s.get_nanbox_f64(), WRITABLE_SYNC_KEY, true);
+    let chunks = scope.root_nanbox_f64(build_writev_chunks(records.get_nanbox_f64(), len));
+    let mut total = 0.0;
+    let mut callback = scope.root_nanbox_f64(f64::from_bits(TAG_UNDEFINED));
+    for i in (0..len).step_by(4) {
+        total += at(i + 2);
+        if is_callable_value(at(i + 3)) && !is_callable_value(callback.get_nanbox_f64()) {
+            let all =
+                js_closure_alloc(crate::fn_info!(ns_writev_callbacks, 1; with_declared(1)), 1);
+            js_closure_set_capture_f64(all, 0, records.get_nanbox_f64());
+            callback = scope.root_nanbox_f64(box_pointer(all as *const u8));
+        }
+    }
+    invoke_writable_writev(
+        s.get_nanbox_f64(),
+        chunks.get_nanbox_f64(),
+        total,
+        callback.get_nanbox_f64(),
+    );
+    for i in (0..len).step_by(4) {
+        emit_writable_chunk(s.get_nanbox_f64(), at(i));
+    }
+    set_flag(s.get_nanbox_f64(), WRITABLE_SYNC_KEY, false);
+}
+
+/// The one callback of a `writev`: that of each of its records, with its error.
+extern "C" fn ns_writev_callbacks(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    err: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let records = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0));
+    let err = scope.root_nanbox_f64(err);
+    let raw = || raw_ptr_from_value(records.get_nanbox_f64()) as *const crate::array::ArrayHeader;
+    for i in (0..crate::array::js_array_length(raw())).step_by(4) {
+        let callback = crate::array::js_array_get_f64(raw(), i + 3);
+        if is_callable_value(callback) {
+            call_write_callback(callback, err.get_nanbox_f64());
+        }
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
 /// node's `onwrite`: the write in flight completed (`err` undefined / null on
 /// success).
 pub(super) fn complete_writable_write(stream: f64, len: f64, callback: f64, err: f64) {
@@ -373,23 +428,9 @@ pub(super) fn clear_buffer(stream: f64) {
             box_pointer(crate::array::js_array_alloc(0) as *const u8),
         );
         if len > 4 && writable_hidden_writev(st.get_nanbox_f64()).is_some() {
-            set_flag(st.get_nanbox_f64(), WRITABLE_WRITING_KEY, true);
-            let chunks = build_writev_chunks(arr(), len);
-            invoke_writable_writev(st.get_nanbox_f64(), chunks);
-            set_flag(st.get_nanbox_f64(), WRITABLE_WRITING_KEY, false);
-            let mut i = 0;
-            while i < len {
-                let chunk = crate::array::js_array_get_f64(arr(), i);
-                let write_len = crate::array::js_array_get_f64(arr(), i + 2);
-                let callback = crate::array::js_array_get_f64(arr(), i + 3);
-                emit_writable_chunk(st.get_nanbox_f64(), chunk);
-                complete_writable_write(
-                    st.get_nanbox_f64(),
-                    write_len,
-                    callback,
-                    f64::from_bits(TAG_UNDEFINED),
-                );
-                i += 4;
+            do_writev(st.get_nanbox_f64(), records.get_nanbox_f64(), len);
+            if writable_writing(st.get_nanbox_f64()) || stream_destroyed(st.get_nanbox_f64()) {
+                break;
             }
             continue;
         }

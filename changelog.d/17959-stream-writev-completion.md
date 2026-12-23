@@ -1,0 +1,1 @@
+fix(stream): a `_writev` is waited for, and its failure is reported. Every write of the batch was called back as done as soon as `_writev` had been called, so a failed or slow batch looked written and `'finish'` could come before the data.

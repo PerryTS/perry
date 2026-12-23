@@ -1260,8 +1260,6 @@ extern "C" fn ns_uncork0(closure: *const ClosureHeader, this: crate::closure::Js
     uncork_stream(this_value(closure, this))
 }
 
-use crate::closure::body_call::native_noop0 as writable_write_callback_noop;
-
 fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
@@ -1300,22 +1298,35 @@ fn invoke_writable_write(stream: f64, chunk: f64, enc: f64, len: f64, callback: 
     }
 }
 
-fn invoke_writable_writev(stream: f64, chunks: f64) {
-    if let Some(writev) = writable_hidden_writev(stream) {
-        let cb = js_closure_alloc(
-            crate::fn_info!(writable_write_callback_noop, 0; with_declared(0)),
-            0,
+/// node's `stream._writev(chunks, state.onwrite)`: one write of `len` whose
+/// completion, like that of `_write`, is `onwrite`.
+fn invoke_writable_writev(stream: f64, chunks: f64, len: f64, callback: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let chunks = scope.root_nanbox_f64(chunks);
+    let callback = scope.root_nanbox_f64(callback);
+    set_hidden_value(stream.get_nanbox_f64(), StateData::WritableWriteLen, len);
+    set_hidden_value(
+        stream.get_nanbox_f64(),
+        Slot::WritableWriteCallback,
+        callback.get_nanbox_f64(),
+    );
+    let state = scope.root_nanbox_f64(
+        crate::runtime_state_key!(b"_writableState").read_value(stream.get_nanbox_f64()),
+    );
+    let cb = crate::runtime_state_key!(b"onwrite").read_value(state.get_nanbox_f64());
+    let cb = scope.root_nanbox_f64(cb);
+    let Some(writev) = writable_hidden_writev(stream.get_nanbox_f64()) else {
+        return;
+    };
+    let args = [chunks.get_nanbox_f64(), cb.get_nanbox_f64()];
+    unsafe {
+        let _ = crate::closure::native_call_value_this(
+            writev,
+            crate::closure::JsThis::from_f64(stream.get_nanbox_f64()),
+            args.as_ptr(),
+            args.len(),
         );
-        let cb_value = f64::from_bits(JSValue::pointer(cb as *const u8).bits());
-        let args = [chunks, cb_value];
-        unsafe {
-            let _ = crate::closure::native_call_value_this(
-                writev,
-                crate::closure::JsThis::from_f64(stream),
-                args.as_ptr(),
-                args.len(),
-            );
-        }
     }
 }
 
