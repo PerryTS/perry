@@ -615,3 +615,75 @@ console.log(read<number>(1), read<string>("a"));
     want.sort_unstable();
     assert_eq!(kinds, want);
 }
+
+/// The bindings the statements of `f` itself declare (closure bodies not
+/// entered).
+fn frame_declarations(f: &perry_hir::Function) -> Vec<u32> {
+    let mut ids = Vec::new();
+    perry_hir::tdz_check::for_each_stmt_shallow(&f.body, &mut |s| match s {
+        perry_hir::Stmt::Let { id, .. } => ids.push(*id),
+        perry_hir::Stmt::PreallocateBoxes(b) | perry_hir::Stmt::PreallocateTdzBoxes(b) => {
+            ids.extend(b.iter().copied())
+        }
+        _ => {}
+    });
+    ids
+}
+
+/// ECMA-262 10.2.3 (OrdinaryFunctionCreate): a step body names the bindings
+/// of the frame that created it. The generator lowering declares a local
+/// that lives across a step in the frame and initializes it in the step
+/// body; each specialization's frame has its own. Under one id the never
+/// called template owned the binding of `f`, and the call `f(x)` after the
+/// step had no callee.
+#[test]
+fn a_local_function_of_a_generic_step_function_runs() {
+    let forms = [
+        (
+            "generator",
+            "function* run<T>(xs: T[]): Generator<any> { const f = (x: T) => { hit(); }; for (const x of xs) { f(x); yield 1; } }
+             console.log([...run<number>([1, 2])].length);",
+        ),
+        (
+            "generator, the function calls itself",
+            "function* run<T>(xs: T[]): Generator<any> { const f = (x: T, d: number = 1) => { if (d > 0) { f(x, d - 1); return; } hit(); }; for (const x of xs) { f(x); yield 1; } }
+             console.log([...run<number>([1, 2])].length);",
+        ),
+        (
+            "async function",
+            "async function run<T>(xs: T[]): Promise<number> { const f = (x: T) => { hit(); }; for (const x of xs) { await null; f(x); } return xs.length; }
+             run<number>([1, 2]).then((n) => console.log(n));",
+        ),
+        (
+            "async generator",
+            "async function* run<T>(xs: T[]): AsyncGenerator<any> { const f = (x: T) => { hit(); }; for (const x of xs) { await null; f(x); yield 1; } }
+             (async () => { for await (const v of run<number>([1, 2])) console.log(v); })();",
+        ),
+    ];
+    for (name, body) in forms {
+        let src = format!("function hit() {{ console.log(\"called\"); }}\n{body}");
+        let module = perry_parser::parse_typescript(&src, "t.ts").unwrap();
+        let mut hir = perry_hir::lower_module(&module, "t", "t.ts").unwrap();
+        perry_transform::transform_async_to_generator(&mut hir);
+        perry_transform::transform_generators(&mut hir);
+        perry_hir::monomorphize_module(&mut hir);
+        let frames: Vec<_> = hir
+            .functions
+            .iter()
+            .filter(|f| f.name == "run" || f.name.starts_with("run$"))
+            .collect();
+        assert_eq!(frames.len(), 2, "{name}: a template and a specialization");
+        let (a, b) = (frame_declarations(frames[0]), frame_declarations(frames[1]));
+        assert!(a.len() > 1, "{name}: the frame declares its step locals");
+        for id in &a {
+            assert!(!b.contains(id), "{name}: two frames declare local {id}");
+        }
+        let pf = crate::compute(&[("t.ts".into(), &hir)], &FactsConfig::default());
+        assert!(pf.body_reach.complete, "{name}");
+        let hit = hir.functions.iter().find(|f| f.name == "hit").unwrap();
+        assert!(
+            pf.body_reach.bodies.iter().any(|(_, id, _)| *id == hit.id),
+            "{name}: the local function's body is held never to run"
+        );
+    }
+}
