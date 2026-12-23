@@ -40,6 +40,11 @@ code("validator throws           ", () => assert.throws(boom, () => { throw new 
 class Hooked { static [Symbol.hasInstance](): boolean { throw new RangeError("from the hook"); } }
 code("instance check throws      ", () => assert.throws(boom, Hooked));
 code("other throw passes through ", () => assert.doesNotThrow(boom, TypeError));
+code("object matcher, no throw   ", () => assert.doesNotThrow(boom, { message: "other" } as any));
+code("regexp matcher, no throw   ", () => assert.doesNotThrow(boom, /other/));
+code("falsy matcher, no throw    ", () => assert.doesNotThrow(boom, 0 as any));
+code("falsy matcher              ", () => assert.throws(boom, 0 as any));
+code("named like the class       ", () => assert.throws(() => { throw { name: "TypeError" }; }, TypeError));
 async function main(): Promise<void> {
   await assert.rejects(async () => { throw new Custom("c"); }, (e: unknown) => e instanceof Custom).then(() => console.log("rejects arrow    ok"));
   await assert.rejects(async () => { throw new Error("c"); }, "label").then(() => console.log("rejects string   ok"));
@@ -49,6 +54,7 @@ async function main(): Promise<void> {
   await settles("rejects, validator throws      ", assert.rejects(reject, () => { throw new RangeError("v"); }));
   await settles("rejects, getter throws         ", assert.rejects(reject, { get status(): number { throw new RangeError("g"); } }));
   await settles("rejects, label is the message  ", assert.rejects(reject, "c"));
+  await settles("rejects, synchronous throw     ", assert.rejects((() => { throw new WithStatus("c", 503); }) as any, { status: 503 }));
   await settles("rejects, fulfilled             ", assert.rejects(async () => {}, "label"));
   await settles("doesNotReject, other class     ", assert.doesNotReject(reject, TypeError));
   await settles("doesNotReject, validator throws", assert.doesNotReject(reject, () => { throw new RangeError("v"); }));

@@ -62,7 +62,10 @@ fn check_error_argument(thrown: Option<f64>, expected: f64, message: f64) {
     }
     if is_string_value(expected) && is_null_or_undefined(message) {
         let Some(thrown) = thrown else { return };
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let thrown = scope.root_nanbox_f64(thrown);
         let label = value_to_string(expected);
+        let thrown = thrown.get_nanbox_f64();
         let (what, text) = if is_non_null_object(thrown) {
             ("error message", read_property(thrown, "message"))
         } else {
@@ -78,13 +81,12 @@ fn check_error_argument(thrown: Option<f64>, expected: f64, message: f64) {
         }
         return;
     }
-    check_matcher_type("error", "Error, RegExp, or Object", expected);
+    if !is_non_null_object(expected) && !is_function_value(expected) {
+        invalid_matcher("error", "Error, RegExp, or Object", expected);
+    }
 }
 
-fn check_matcher_type(argument: &str, classes: &str, matcher: f64) {
-    if is_non_null_object(matcher) || is_function_value(matcher) {
-        return;
-    }
+fn invalid_matcher(argument: &str, classes: &str, matcher: f64) -> ! {
     let text = format!(
         "The \"{argument}\" argument must be of type function or an instance of {classes}. Received {}",
         crate::fs::validate::describe_received(matcher)
@@ -126,11 +128,14 @@ fn regexp_ptr(pattern: f64) -> Option<*const crate::regex::RegExpHeader> {
 
 #[cfg(feature = "regex-engine")]
 fn regex_test_value(pattern: f64, input: f64) -> Option<bool> {
-    let re = regexp_ptr(pattern)?;
+    regexp_ptr(pattern)?;
+    // `String(input)` can run a `toString` and move the RegExp.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let pattern = scope.root_nanbox_f64(pattern);
     let input_string = value_to_string(input);
     let input_ptr =
         crate::string::js_string_from_bytes(input_string.as_ptr(), input_string.len() as u32);
-    Some(crate::regex::hooked::test(re, input_ptr) != 0)
+    Some(crate::regex::hooked::test(regexp_ptr(pattern.get_nanbox_f64())?, input_ptr) != 0)
 }
 
 /// Regex engine gated off: no RegExp value can exist, so `expected` is never a
@@ -254,60 +259,6 @@ fn object_matcher_matches(actual: f64, expected: f64) -> bool {
     })
 }
 
-fn constructor_name_matches_builtin_error(thrown: f64, expected: f64) -> bool {
-    // The realm's original constructors: node compares `expected` by
-    // identity, never through the global binding.
-    fn global_builtin(name: &'static [u8]) -> f64 {
-        crate::object::builtin_constructor_value(
-            std::str::from_utf8(name).expect("a static ASCII constructor name"),
-        )
-    }
-
-    let expected_name = if expected.to_bits() == global_builtin(b"Error").to_bits() {
-        "Error"
-    } else if expected.to_bits() == global_builtin(b"TypeError").to_bits() {
-        "TypeError"
-    } else if expected.to_bits() == global_builtin(b"RangeError").to_bits() {
-        "RangeError"
-    } else if expected.to_bits() == global_builtin(b"ReferenceError").to_bits() {
-        "ReferenceError"
-    } else if expected.to_bits() == global_builtin(b"SyntaxError").to_bits() {
-        "SyntaxError"
-    } else if expected.to_bits() == global_builtin(b"EvalError").to_bits() {
-        "EvalError"
-    } else if expected.to_bits() == global_builtin(b"URIError").to_bits() {
-        "URIError"
-    } else if expected.to_bits() == global_builtin(b"AggregateError").to_bits() {
-        "AggregateError"
-    } else {
-        let expected_name = read_property(expected, "name");
-        if is_null_or_undefined(expected_name) {
-            return false;
-        }
-        let expected_name = value_to_string(expected_name);
-        if !matches!(
-            expected_name.as_str(),
-            "Error"
-                | "TypeError"
-                | "RangeError"
-                | "ReferenceError"
-                | "SyntaxError"
-                | "EvalError"
-                | "URIError"
-                | "AggregateError"
-        ) {
-            return false;
-        }
-        let thrown_name = read_property(thrown, "name");
-        return !is_null_or_undefined(thrown_name) && value_to_string(thrown_name) == expected_name;
-    };
-    if expected_name == "Error" && crate::error::is_error_instance(thrown) {
-        return true;
-    }
-    let thrown_name = read_property(thrown, "name");
-    !is_null_or_undefined(thrown_name) && value_to_string(thrown_name) == expected_name
-}
-
 fn expected_error_matches(thrown: f64, expected: f64) -> bool {
     if is_null_or_undefined(expected) {
         return true;
@@ -315,8 +266,8 @@ fn expected_error_matches(thrown: f64, expected: f64) -> bool {
     // A RegExp matcher is a complete, terminal matcher category: Node tests it
     // against `String(thrown)` and nothing else, and a non-match is an
     // AssertionError — never a fallthrough to the instanceof /
-    // constructor-name / validation-function checks below (`instanceof`
-    // against a RegExp throws a TypeError). Retrying the pattern against
+    // validation-function checks below (`instanceof` against a RegExp throws a
+    // TypeError). Retrying the pattern against
     // `thrown.message` was a second, non-Node chance that wrongly accepted
     // anchored patterns: `/^nope/` matched `new Error("nope")` even though
     // `String(err)` is `"Error: nope"`. A RegExp *value on a validator key*
@@ -325,10 +276,7 @@ fn expected_error_matches(thrown: f64, expected: f64) -> bool {
     if let Some(matches_thrown) = regex_test_value(expected, thrown) {
         return matches_thrown;
     }
-    // An object validator is a property matcher, never a constructor: it does
-    // not reach the instanceof / builtin-constructor checks below, which can
-    // accept any error (a validator with `name: "Error"`) and hide a wrong
-    // `code`.
+    // An object validator is a property matcher, never a constructor.
     if is_property_matcher(expected) {
         return object_matcher_matches(thrown, expected);
     }
@@ -357,9 +305,6 @@ fn expected_error_matches(thrown: f64, expected: f64) -> bool {
         if crate::value::js_is_truthy(is_instance) != 0 {
             return true;
         }
-    }
-    if constructor_name_matches_builtin_error(thrown.get_nanbox_f64(), expected.get_nanbox_f64()) {
-        return true;
     }
     // Any other Error class is a class the thrown value is no instance of. A
     // function that is none is a validator: it matches by returning `true`,
@@ -628,40 +573,24 @@ fn promise_value_from_ptr(promise: *mut crate::promise::Promise) -> f64 {
 }
 
 fn rejected_promise(reason: f64) -> *mut crate::promise::Promise {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let reason = scope.root_nanbox_f64(reason);
     let promise = crate::promise::js_promise_new();
-    crate::promise::js_promise_reject(promise, reason);
+    crate::promise::js_promise_reject(promise, reason.get_nanbox_f64());
     promise
 }
 
-struct AssertAsyncInput {
-    promise: *mut crate::promise::Promise,
-    validation_error: bool,
-}
-
-fn promise_from_assert_async_input(input: f64) -> AssertAsyncInput {
+/// Node's `waitForActual`: the promise to watch, or the reason the assertion
+/// rejects with unchecked, which includes what a function throws synchronously.
+fn promise_from_assert_async_input(input: f64) -> Result<*mut crate::promise::Promise, f64> {
     if let Some(promise) = promise_ptr_from_value(input) {
-        return AssertAsyncInput {
-            promise,
-            validation_error: false,
-        };
+        return Ok(promise);
     }
     if !is_function_value(input) {
-        return AssertAsyncInput {
-            promise: rejected_promise(invalid_promise_fn_argument(input)),
-            validation_error: true,
-        };
+        return Err(invalid_promise_fn_argument(input));
     }
-    let (promise, validation_error) = match call_block_capturing_throw(input) {
-        Ok(value) => match promise_ptr_from_value(value) {
-            Some(promise) => (promise, false),
-            None => (rejected_promise(invalid_promise_fn_return(value)), true),
-        },
-        Err(reason) => (rejected_promise(reason.value()), false),
-    };
-    AssertAsyncInput {
-        promise,
-        validation_error,
-    }
+    let value = call_block_capturing_throw(input).map_err(|reason| reason.value())?;
+    promise_ptr_from_value(value).ok_or_else(|| invalid_promise_fn_return(value))
 }
 
 /// Node's `expectsError`: throw unless `thrown`, what the block threw or the
@@ -708,9 +637,12 @@ fn expects_no_error(thrown: f64, expected: f64, message: f64, operator: &str, fa
     let (expected, message) = split_string_matcher(expected, message);
     let expected = scope.root_nanbox_f64(expected);
     let message = scope.root_nanbox_f64(message);
-    if !is_null_or_undefined(expected.get_nanbox_f64()) {
-        check_matcher_type("expected", "RegExp", expected.get_nanbox_f64());
-        if !expected_error_matches(thrown.get_nanbox_f64(), expected.get_nanbox_f64()) {
+    let matcher = expected.get_nanbox_f64();
+    if crate::value::js_is_truthy(matcher) != 0 {
+        if !is_function_value(matcher) && regexp_ptr(matcher).is_none() {
+            invalid_matcher("expected", "RegExp", matcher);
+        }
+        if !expected_error_matches(thrown.get_nanbox_f64(), matcher) {
             return;
         }
     }
@@ -817,11 +749,10 @@ fn assert_async(
     let scope = crate::gc::RuntimeHandleScope::new();
     let expected = scope.root_nanbox_f64(expected);
     let message = scope.root_nanbox_f64(message);
-    let source = promise_from_assert_async_input(input);
-    if source.validation_error {
-        return promise_value_from_ptr(source.promise);
-    }
-    let source = scope.root_raw_mut_ptr(source.promise);
+    let source = match promise_from_assert_async_input(input) {
+        Ok(source) => scope.root_raw_mut_ptr(source),
+        Err(reason) => return promise_value_from_ptr(rejected_promise(reason)),
+    };
     let result = scope.root_raw_mut_ptr(crate::promise::js_promise_new());
     let on_fulfilled =
         scope.root_raw_const_ptr(closure3(on_fulfilled, &result, &expected, &message));
