@@ -1086,6 +1086,15 @@ impl ImportedCtor {
     pub(crate) fn stops_constructor_walk(&self) -> bool {
         self.param_count > 0 || self.has_own_constructor || self.has_instance_fields
     }
+
+    /// The parameters before the trailing lists (`...rest`, `arguments`).
+    /// `None` when the constructor takes no list.
+    pub(crate) fn fixed_params(&self) -> Option<usize> {
+        match usize::from(self.has_rest) + usize::from(self.has_synthetic_arguments) {
+            0 => None,
+            lists => self.param_count.checked_sub(lists),
+        }
+    }
 }
 
 /// Cross-module import context, bundled into a single struct to avoid

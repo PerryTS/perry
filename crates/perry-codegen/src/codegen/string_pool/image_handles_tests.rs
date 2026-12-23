@@ -35,6 +35,7 @@ fn emitted_for_output(target: &str, agent_strings_tls: bool, output: &str) -> St
         &HashMap::new(),
         &HashMap::new(),
         &HashMap::new(),
+        &HashMap::new(),
         &HashSet::new(),
         &HashMap::new(),
         &HashSet::new(),
