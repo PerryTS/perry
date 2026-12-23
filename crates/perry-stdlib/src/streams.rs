@@ -365,6 +365,7 @@ mod controller;
 mod from_source;
 mod gc;
 mod idalloc;
+pub(crate) mod inspect;
 mod native;
 mod objects;
 mod pipe;

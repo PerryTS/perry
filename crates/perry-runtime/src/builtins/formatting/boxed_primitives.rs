@@ -34,6 +34,16 @@ pub(super) unsafe fn boxed_primitive_base_for_object(
                 }
             ))
         }
+        CLASS_ID_BOXED_SYMBOL | CLASS_ID_BOXED_BIGINT => {
+            // The caller holds `obj_ptr` raw, and rendering can allocate.
+            let _no_move = crate::gc::GcSuppressScope::new();
+            let name = if class_id == CLASS_ID_BOXED_SYMBOL {
+                "Symbol"
+            } else {
+                "BigInt"
+            };
+            Some(format!("[{name}: {}]", super::format_jsvalue(payload, 1)))
+        }
         _ => None,
     }
 }

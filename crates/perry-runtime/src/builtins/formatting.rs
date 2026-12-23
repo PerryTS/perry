@@ -35,6 +35,8 @@ mod circular;
 pub(crate) use circular::{retire_inspect_runs, scan_inspect_runs_mut};
 mod collections;
 mod frame_stack;
+mod native_object;
+pub use native_object::{NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM};
 mod settings;
 pub(crate) use settings::{
     inspect_settings, retire_inspect_settings, InspectSettings, InspectSettingsGuard,
@@ -668,11 +670,10 @@ pub(crate) fn format_jsvalue(value: f64, depth: usize) -> String {
                 // is smaller than an ObjectHeader).
                 s
             } else if crate::value::addr_class::is_handle_band(ptr as usize) {
-                // Refs #421: Web Fetch (and other) handles are NaN-boxed
-                // POINTER_TAG values whose payload is a small registry id, NOT
-                // a heap pointer — reading the GC header at `ptr - 8` would
-                // SIGSEGV. Placeholder distinguishes it from "{}".
-                "{}".to_string()
+                // The payload is a registry id, not a heap pointer: there is
+                // no GC header to read at `ptr - 8`.
+                native_object::format_native_object(value, depth)
+                    .unwrap_or_else(|| "{}".to_string())
             } else {
                 // Use GC header to determine the actual type of the object.
                 // The GC header is located GC_HEADER_SIZE bytes before the user pointer.
@@ -829,6 +830,10 @@ unsafe fn format_object_value(
         if let Some(hook) = inspect_custom_hook(&mut obj_ptr) {
             return run_inspect_custom_hook(hook, None, obj_ptr, depth);
         }
+    }
+    let value = crate::value::js_nanbox_pointer(obj_ptr as i64);
+    if let Some(text) = native_object::format_native_object(value, depth) {
+        return text;
     }
     if let Err(back_edge) = circular::enter(obj_ptr as usize) {
         return back_edge;
@@ -1878,7 +1883,8 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                     // Temporal value inside an inspected object → `Temporal.X <iso>`.
                     s
                 } else if crate::value::addr_class::is_handle_band(ptr as usize) {
-                    "[object Object]".to_string()
+                    native_object::format_native_object(value, depth)
+                        .unwrap_or_else(|| "[object Object]".to_string())
                 } else if crate::symbol::is_registered_symbol(ptr as usize)
                     || crate::regex::regexp_data_of(crate::value::js_nanbox_pointer(
                         (ptr as usize) as i64,
