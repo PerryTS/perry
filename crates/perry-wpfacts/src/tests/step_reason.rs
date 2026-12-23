@@ -82,7 +82,11 @@ fn check(src: &str) {
     // What `await` delivers stays apart from the reasons.
     for name in ["__val", "__gen_sent"] {
         for b in facts(src, name) {
-            assert!(!holds_reason(&b), "{name} holds a reason: {:?}", b.class_ids);
+            assert!(
+                !holds_reason(&b),
+                "{name} holds a reason: {:?}",
+                b.class_ids
+            );
             assert!(b.prims & prim::NUM != 0, "{name}: {:#x}", b.prims);
             assert!(b.prims & prim::UNDEF != 0, "{name}: {:#x}", b.prims);
         }
@@ -101,7 +105,10 @@ fn a_rejected_await_reaches_the_step_parameter_of_a_function() {
 
 #[test]
 fn a_step_without_a_rejection_still_takes_the_first_call() {
-    for src in ["await 0; await 2; console.log(1);", "async function f() { await 0; await 2; } f();"] {
+    for src in [
+        "await 0; await 2; console.log(1);",
+        "async function f() { await 0; await 2; } f();",
+    ] {
         for b in facts(src, "__step_value") {
             assert!(b.prims & prim::UNDEF != 0, "{src}: {:#x}", b.prims);
         }

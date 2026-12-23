@@ -768,7 +768,8 @@ impl<'a> Gen<'a> {
         let passed = self.entry_args.get(&(mi, v.id)).copied();
         // The driver's first call is `step(undefined, false)`
         // (`Expr::AsyncFirstCall`, the HIR's definition).
-        self.m.add_prim(passed.unwrap_or(n), crate::model::prim::UNDEF);
+        self.m
+            .add_prim(passed.unwrap_or(n), crate::model::prim::UNDEF);
         if !self.step_reason_sabotage {
             self.m.edge(err, n);
         }
