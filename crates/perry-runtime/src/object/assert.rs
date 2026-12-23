@@ -245,7 +245,7 @@ fn object_matcher_matches(actual: f64, expected: f64, labelled: bool) -> bool {
     let keys = scope.root_raw_mut_ptr(crate::object::js_object_keys_value(
         expected.get_nanbox_f64(),
     ));
-    let length = || keys.with_const_ptr(crate::array::js_array_length);
+    let length = || keys.with_const_ptr(|keys| crate::array::js_array_length(keys));
     if crate::error::is_error_like(expected.get_nanbox_f64()) {
         for name in ["name", "message"] {
             let name = string_f64(name);
