@@ -1038,13 +1038,11 @@ pub struct LoweringContext {
     /// the body's X is renamed `X$<n>` and `X -> X$<n>` recorded so every
     /// reference in that body binds to the lexically-correct class.
     ///
-    /// The value is `(registration key, scope key)`, where the scope key is the
-    /// source span of the LEXICAL SCOPE that minted the alias. #9466: without
-    /// it there was one alias per NAME — a nested body inherited the enclosing
-    /// body's alias, saw "already renamed", and registered its own `class X`
-    /// under the OUTER body's key, so the two classes shared one ClassId and
-    /// the inner body was silently dropped. With it there is one alias per
-    /// (name, scope), which is what a lexical declaration actually is.
+    /// The value is `(registration key, offset of the declared identifier)`.
+    /// #9466: the offset gives one alias per DECLARATION. With one per NAME, a
+    /// nested body's `class X` would take the enclosing body's key, and the
+    /// two classes would share one ClassId. It also keys
+    /// `lexical_forward_decls`, which holds the declaration's forward cell.
     ///
     /// Bracketed at every scope that can declare a class: the function-body
     /// Phase-1.5 scans in `lower_fn_body_block_stmt` / `lower_fn_expr`

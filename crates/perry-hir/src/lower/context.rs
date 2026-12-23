@@ -216,17 +216,17 @@ impl LoweringContext {
     /// caller can restore exactly what it replaced — and `None` when no rename
     /// was needed.
     ///
-    /// #9466: the "already renamed" guard is per SCOPE, not per name: `class_renames`
+    /// #9466: the "already renamed" guard is per DECLARATION, not per name: `class_renames`
     /// inherits every enclosing body's aliases, so a name-keyed guard would register a
     /// NESTED body's class under the OUTER body's key.
-    /// Keying on `scope_key` (the declaring scope's source span) gives one alias per
+    /// Keying on the declared identifier's offset gives one alias per
     /// scope, so a scope scanned twice (a function body: Phase-1.5, then `lower_block_stmt`)
     /// mints exactly once — while letting each nested scope mint its own.
     pub(crate) fn mint_class_rename(
         &mut self,
-        name: &str,
-        scope_key: u32,
+        ident: &swc_ecma_ast::Ident,
     ) -> Option<Option<(String, u32)>> {
+        let (name, declaration) = (ident.sym.as_str(), ident.span.lo.0);
         // A class that shadows a global built-in constructor (`function f() {
         // class MessageChannel {} }`) is scope-local too: registered under its
         // plain name, it captured every `new MessageChannel()` of the module,
@@ -245,7 +245,7 @@ impl LoweringContext {
         if self
             .class_renames
             .get(name)
-            .is_some_and(|(_, key)| *key == scope_key)
+            .is_some_and(|(_, at)| *at == declaration)
         {
             return None;
         }
@@ -253,14 +253,26 @@ impl LoweringContext {
         self.next_class_rename_id += 1;
         Some(
             self.class_renames
-                .insert(name.to_string(), (unique, scope_key)),
+                .insert(name.to_string(), (unique, declaration)),
         )
     }
 
     /// Single-name entry point for the function-body Phase-1.5 class scans,
     /// which snapshot and restore the whole `class_renames` map themselves.
-    pub(crate) fn maybe_rename_colliding_class(&mut self, name: &str, scope_key: u32) {
-        let _ = self.mint_class_rename(name, scope_key);
+    pub(crate) fn maybe_rename_colliding_class(&mut self, ident: &swc_ecma_ast::Ident) {
+        let _ = self.mint_class_rename(ident);
+    }
+
+    /// Does the local `name` hold the renamed class `name` denotes here, whose
+    /// declaration an earlier closure forward-captured and is not lowered yet?
+    /// That cell keeps the source name, and reading it early throws.
+    pub(crate) fn renamed_class_has_forward_cell(&self, name: &str) -> bool {
+        self.class_renames
+            .get(name)
+            .is_some_and(|(_, declaration)| {
+                let cell = self.lexical_forward_decls.get(declaration).copied();
+                cell.is_some() && cell == self.lookup_local(name)
+            })
     }
 
     /// Is `name` a user-declared `interface`? Interfaces are not classes, so

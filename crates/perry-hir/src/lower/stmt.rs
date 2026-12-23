@@ -1899,20 +1899,14 @@ fn lower_stmt_inner(
             // `lower_block_stmt` — re-bind their pre-registered
             // forward-captured lets here (all cases up front: one scope), and
             // (#9466) disambiguate the `class` declarations they hold for the
-            // same reason. Every case shares ONE lexical scope, so they take
-            // one shared scope key: a second case re-declaring the name is a
-            // redeclaration, not a shadow.
+            // same reason. Every case shares ONE lexical scope.
             let mut saved_class_renames = Vec::new();
             let mut saved_forward_classes = Vec::new();
             let mut tdz_boxes = Vec::new();
             crate::lower_decl::register_switch_case_tdz_lets(ctx, &switch_stmt.cases);
             for case in &switch_stmt.cases {
                 tdz_boxes.extend(rebind_nested_forward_scope_lets(ctx, &case.cons));
-                saved_class_renames.extend(enter_class_rename_scope(
-                    ctx,
-                    switch_stmt.span.lo.0,
-                    &case.cons,
-                ));
+                saved_class_renames.extend(enter_class_rename_scope(ctx, &case.cons));
                 saved_forward_classes.extend(enter_forward_class_scope(ctx, &case.cons));
             }
 
