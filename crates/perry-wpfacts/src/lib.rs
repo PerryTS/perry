@@ -707,6 +707,7 @@ fn generate<'a>(
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
+    g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
     g.m.accrecv_sabotage = cfg.sabotage.as_deref() == Some("accrecv");
     g.m.thiscallable_sabotage = cfg.sabotage.as_deref() == Some("thiscallable");
     g.m.effectread_sabotage = cfg.sabotage.as_deref() == Some("effectread");
