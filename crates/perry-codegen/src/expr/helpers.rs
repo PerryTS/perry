@@ -563,6 +563,7 @@ pub(crate) fn is_global_this_builtin_name(name: &str) -> bool {
             | "clearInterval"
             | "setImmediate"
             | "clearImmediate"
+            | "gc"
             | "queueMicrotask"
             // #2905: standard global helper functions (typeof === "function").
             | "parseInt"

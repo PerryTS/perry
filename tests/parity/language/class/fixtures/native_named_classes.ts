@@ -1,0 +1,12 @@
+export class EventEmitter { who() { return "imported"; } }
+export class EventEmitterAsyncResource { who() { return "imported"; } }
+export class AsyncLocalStorage { who() { return "imported"; } }
+export class AsyncResource { who() { return "imported"; } }
+export class Readable { who() { return "imported"; } }
+export class Writable { who() { return "imported"; } }
+export class Duplex { who() { return "imported"; } }
+export class Transform { who() { return "imported"; } }
+export class PassThrough { who() { return "imported"; } }
+export class ReadableStream { who() { return "imported"; } }
+export class WritableStream { who() { return "imported"; } }
+export class TransformStream { who() { return "imported"; } }

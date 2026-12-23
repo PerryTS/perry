@@ -222,6 +222,62 @@ pub(crate) fn declared_data_view(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     named
 }
 
+/// An accessor call of a DataView binding with a static byte order, of a
+/// Number kind with an inline lane.
+pub(crate) struct ViewAccess<'a> {
+    pub receiver: u32,
+    pub offset: &'a Expr,
+    /// The stored value; `None` for a get.
+    pub value: Option<&'a Expr>,
+    /// The element-kind code (0 Int8 to 7 Float64).
+    pub kind: i32,
+    /// The bytes the access touches.
+    pub width: u32,
+    pub little: bool,
+    callee: &'a Expr,
+}
+
+impl ViewAccess<'_> {
+    /// The facts or the declared type name the receiver a DataView. A
+    /// selector, as for the inline arm: the live cell decides.
+    pub(crate) fn selected(&self, ctx: &FnCtx<'_>) -> bool {
+        declared_data_view(ctx, &Expr::LocalGet(self.receiver))
+            || crate::builtin_proto::native_member_proven(ctx, self.callee)
+    }
+}
+
+/// `e` as a [`ViewAccess`], from its shape alone.
+pub(crate) fn view_access(e: &Expr) -> Option<ViewAccess<'_>> {
+    let Expr::Call { callee, args, .. } = e else {
+        return None;
+    };
+    let Expr::PropertyGet {
+        object, property, ..
+    } = callee.as_ref()
+    else {
+        return None;
+    };
+    let Expr::LocalGet(receiver) = object.as_ref() else {
+        return None;
+    };
+    let (is_set, kind @ 0..=7) = classify_data_view_accessor(property)? else {
+        return None;
+    };
+    let order = if is_set { 2 } else { 1 };
+    if args.len() < order || args.len() > order + 1 {
+        return None;
+    }
+    Some(ViewAccess {
+        receiver: *receiver,
+        offset: &args[0],
+        value: is_set.then(|| &args[1]),
+        kind,
+        width: inline_width(kind)?,
+        little: static_little(args, order)?,
+        callee,
+    })
+}
+
 /// Try to lower `object.<property>(args)` as a DataView accessor call.
 /// Returns `Ok(None)` when the method/arity doesn't match the direct form —
 /// the generic dispatch path then handles it (missing REQUIRED arguments stay
@@ -313,7 +369,7 @@ pub(super) fn try_emit_data_view_accessor(
 /// logical-not operators over such operands when both are proven Numbers (no
 /// ToPrimitive, no BigInt mix). Converting the value (ToIndex, ToBoolean,
 /// ToNumber) is GetViewValue's / SetViewValue's work after the receiver test.
-fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+pub(crate) fn inert_operand(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     use perry_hir::{BinaryOp, UnaryOp};
     let numeric = |e: &Expr| inert_operand(ctx, e) && crate::type_analysis::is_numeric_expr(ctx, e);
     match e {

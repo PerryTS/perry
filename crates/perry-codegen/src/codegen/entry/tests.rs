@@ -1044,6 +1044,22 @@ fn module_stack_identity_is_static_without_startup_registration() {
     );
 }
 
+/// #17245: the runtime cannot bind the static record bounds on Mach-O, so a
+/// module that publishes no callable keeps its registration there, or its
+/// frame renders as `at <anonymous>`.
+#[test]
+fn module_stack_identity_registers_on_mach_o() {
+    let mut opts = entry_opts("executable");
+    opts.target = Some("aarch64-apple-darwin".into());
+    opts.app_metadata.module_source_path = Some("/app/main.mts".into());
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+    assert!(ir.contains("file:///app/main.mts"), "{ir}");
+    assert!(
+        ir.contains("call void @js_register_function_metadata"),
+        "{ir}"
+    );
+}
+
 /// The link drops a function record with its body on every target: no record
 /// is `@llvm.used`, which would make each one a root of the link (wasm:
 /// `inprocess::function_layout` has the body name its record instead).
@@ -1150,8 +1166,15 @@ fn native_worker_image_is_a_browser_script_with_agent_local_state() {
 /// check.
 #[test]
 fn the_start_of_a_module_with_folded_imports_checks_their_modules() {
+    for target in crate::testing::NATIVE_TARGETS {
+        folded_imports_are_checked_at_the_start(target);
+    }
+}
+
+fn folded_imports_are_checked_at_the_start(target: &str) {
     let ir_of = |has_tla: bool, has_worker: bool, owners: &[(&str, &str)]| {
         let mut opts = entry_opts("executable");
+        opts.target = Some(target.to_string());
         opts.is_entry_module = false;
         opts.program_has_tla = has_tla;
         opts.program_has_worker = has_worker;
@@ -1184,7 +1207,21 @@ fn the_start_of_a_module_with_folded_imports_checks_their_modules() {
     assert!(call < start.find("store i8 1").unwrap(), "{start}");
 
     let ir = ir_of(false, true, &owners[..1]);
-    assert!(ir.contains("@__perry_init_done_keys_ts = external thread_local(localexec) global i64"));
+    // With a Worker every agent evaluates the graph, so the state is the
+    // thread's own. The declaration has the model of the owner's definition
+    // (this module defines its own state the same way): local-exec in an ELF
+    // executable; Mach-O has one model, the thread-local variable descriptor.
+    let tls = if target.contains("apple") {
+        "thread_local"
+    } else {
+        "thread_local(localexec)"
+    };
+    for state in [
+        format!("@__perry_init_done_keys_ts = external {tls} global i64\n"),
+        format!("_ts = {tls} global i64 0\n"),
+    ] {
+        assert!(ir.contains(&state), "{target}: {state}{ir}");
+    }
 
     let ir = ir_of(true, false, &owners[..1]);
     let check = body_of(&ir, "__import_const_owners()");

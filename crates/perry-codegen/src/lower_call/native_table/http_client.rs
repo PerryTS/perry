@@ -479,7 +479,7 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         class_filter: Some("Agent"),
         runtime: "js_http_agent_protocol",
         args: &[],
-        ret: NR_STR,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http",
@@ -496,7 +496,7 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         method: "__set_protocol",
         class_filter: Some("Agent"),
         runtime: "js_http_agent_set_protocol",
-        args: &[NA_STR],
+        args: &[NA_F64],
         ret: NR_VOID,
     },
     // Bare-name dispatch for the same property reads. Mirrors the
@@ -556,7 +556,7 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         class_filter: Some("Agent"),
         runtime: "js_http_agent_protocol",
         args: &[],
-        ret: NR_STR,
+        ret: NR_F64,
     },
     NativeModSig {
         module: "http",

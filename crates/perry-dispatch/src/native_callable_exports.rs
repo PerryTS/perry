@@ -503,7 +503,6 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
     (
         "http2",
         &[
-            "Server",
             "connect",
             "createSecureServer",
             "createServer",
@@ -557,7 +556,10 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "post",
         ],
     ),
-    ("inspector/promises", &["Session"]),
+    (
+        "inspector/promises",
+        &["Session", "close", "open", "url", "waitForDebugger"],
+    ),
     (
         "inspector/promises.Session",
         &[
@@ -781,6 +783,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "getuid",
             "hasUncaughtExceptionCaptureCallback",
             "hrtime",
+            "hrtime.bigint",
             "initgroups",
             "kill",
             "listenerCount",
@@ -1198,6 +1201,21 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "zstdDecompressSync",
         ],
     ),
+];
+
+/// The `node:crypto` constructors whose instances are native handles: the
+/// compiler types them as such and the runtime constructs them.
+pub const CRYPTO_HANDLE_CONSTRUCTORS: [&str; 10] = [
+    "Cipheriv",
+    "Decipheriv",
+    "DiffieHellman",
+    "DiffieHellmanGroup",
+    "ECDH",
+    "Hash",
+    "Hmac",
+    "KeyObject",
+    "Sign",
+    "Verify",
 ];
 
 /// Export bodies use the same module dispatch implementation with constant

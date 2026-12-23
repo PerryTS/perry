@@ -44,6 +44,11 @@ fn let_id(m: &Module, name: &str) -> u32 {
 
 /// The IR of `src` with each named local `I64` in its interval.
 fn ir(src: &str, locals: &[(&str, (i64, i64))]) -> String {
+    ir_for(None, src, locals)
+}
+
+/// [`ir`] for `target` (`None`: the host).
+fn ir_for(target: Option<&str>, src: &str, locals: &[(&str, (i64, i64))]) -> String {
     let m = lower(src);
     let mut elision = ElisionFacts::default();
     for (name, range) in locals {
@@ -53,6 +58,7 @@ fn ir(src: &str, locals: &[(&str, (i64, i64))]) -> String {
         elision.int64_ranges.insert(id, *range);
     }
     let opts = CompileOptions {
+        target: target.map(str::to_string),
         emit_ir_only: true,
         program_facts: ProgramFactsView {
             elision: Arc::new(elision),
@@ -181,6 +187,12 @@ fn a_local_past_uint32_or_stepped_keeps_its_i64() {
 
 #[test]
 fn a_mixed_signed_and_unsigned_scalar_stays_a_double() {
+    for target in crate::testing::NATIVE_TARGETS {
+        a_mixed_scalar_stays_a_double(target);
+    }
+}
+
+fn a_mixed_scalar_stays_a_double(target: &str) {
     let src = "export function f(u: Uint32Array, n: number): number {\n\
                let s = 0;\n\
                for (let i = 0; i < n; i++) {\n\
@@ -188,15 +200,17 @@ fn a_mixed_signed_and_unsigned_scalar_stays_a_double() {
                s = (s ^ u[i & 1023]) | 0;\n\
                }\n\
                return s;\n}\n";
-    let ir = ir(src, &[]);
-    // ToInt32 is one block under jscvt (arm64 macOS) and a toint32.fast /
-    // .exact / .merge diamond elsewhere; `s` is stored as a double in the
-    // merge block there.
-    let fast = format!(
-        "{}{}",
-        blocks(&ir, "indexed.owner.fast"),
-        blocks(&ir, "toint32.")
-    );
+    let ir = ir_for(Some(target), src, &[]);
+    // ToInt32 is one instruction of the loop's block under jscvt (arm64
+    // macOS) and a toint32.fast / .exact / .merge diamond elsewhere; `s` is
+    // stored as a double in the merge block there.
+    let mut fast = blocks(&ir, "indexed.owner.fast");
+    if target.starts_with("arm64") {
+        assert!(fast.contains("@llvm.aarch64.fjcvtzs(double"), "{fast}");
+        assert!(!ir.contains("\ntoint32."), "{ir}");
+    } else {
+        fast.push_str(&blocks(&ir, "toint32."));
+    }
     assert!(fast.contains("store double"), "{fast}");
     // Every store into the slot `s` is read from is a double (the counter's
     // `store i32` goes to its own slot).

@@ -24,7 +24,7 @@ use perry_hir::Expr;
 
 use crate::native_value::{BoundsState, BufferAccessMode, LoweredValue, NativeRep, SemanticKind};
 use crate::type_analysis::receiver_class_name;
-use crate::types::{DOUBLE, I64, I8, PTR};
+use crate::types::{DOUBLE, I64, I8};
 
 /// Can a member whose key the compiler does not know intercept `this.x` on an
 /// instance of `class_name`? Only an instance accessor with an evaluated key,
@@ -135,7 +135,7 @@ pub(crate) fn builtin_prototype_method_read<'a>(
         .then_some((builtin_name.as_str(), property))
 }
 
-pub(crate) fn is_global_builtin_value_expr(expr: &Expr, name: &str) -> bool {
+fn is_global_builtin_value_expr(expr: &Expr, name: &str) -> bool {
     matches!(
         expr,
         Expr::PropertyGet { object, property, .. }
@@ -160,31 +160,6 @@ pub(crate) fn promise_static_function_length_expr(expr: &Expr) -> Option<u32> {
         "resolve" | "reject" | "all" | "race" | "allSettled" | "any" | "try" => Some(1),
         _ => None,
     }
-}
-
-pub(crate) fn lower_global_builtin_static_value(
-    ctx: &mut FnCtx<'_>,
-    builtin: &str,
-    property: &str,
-) -> Result<String> {
-    if builtin == "Promise" {
-        let key_idx = ctx.strings.intern(property);
-        let key_bytes_global = format!("@{}", ctx.strings.entry(key_idx).bytes_global);
-        let key_len = property.len().to_string();
-        return Ok(ctx.block().call(
-            DOUBLE,
-            "js_promise_static_function_value",
-            &[(PTR, &key_bytes_global), (I64, &key_len)],
-        ));
-    }
-
-    let receiver = Expr::PropertyGet {
-        byte_end: 0,
-        object: Box::new(Expr::GlobalGet(0)),
-        property: builtin.to_string(),
-        byte_offset: 0,
-    };
-    super::lower_generic_property_get(ctx, &receiver, property, 0)
 }
 
 pub(crate) fn lower_raw_f64_class_field_get_for_number_context(

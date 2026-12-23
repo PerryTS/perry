@@ -1718,6 +1718,7 @@ fn build_eval_completion_iife(
     // unresolvable reference throws ReferenceError, etc.).
     let outer_strict = ctx.current_strict;
     ctx.current_strict = strict;
+    ctx.next_scope_runs_in_place = true;
     let lowered = lower_expr(ctx, &ast::Expr::Arrow(arrow));
     ctx.current_strict = outer_strict;
     let closure = match lowered {

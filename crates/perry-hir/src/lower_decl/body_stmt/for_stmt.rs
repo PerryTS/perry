@@ -33,7 +33,12 @@ pub(super) fn lower_for_stmt(
                                 .transpose()?
                                 .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?;
                             let stmts = crate::destructuring::lower_pattern_binding(
-                                ctx, &decl.name, init_expr, true, true,
+                                ctx,
+                                &decl.name,
+                                init_expr,
+                                &crate::lower::for_init_source(decl),
+                                true,
+                                true,
                             )?;
                             for stmt in &stmts {
                                 if let Stmt::Let { id, .. } = stmt {
@@ -98,7 +103,12 @@ pub(super) fn lower_for_stmt(
                                 .transpose()?
                                 .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?;
                             let stmts = crate::destructuring::lower_pattern_binding(
-                                ctx, &decl.name, init_expr, true, false,
+                                ctx,
+                                &decl.name,
+                                init_expr,
+                                &crate::lower::for_init_source(decl),
+                                true,
+                                false,
                             )?;
                             for stmt in &stmts {
                                 crate::lower_decl::collect_let_decls_in_stmt(
@@ -147,8 +157,19 @@ pub(super) fn lower_for_stmt(
                                 .transpose()?
                                 .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?;
                             let stmts = crate::destructuring::lower_pattern_binding(
-                                ctx, &decl.name, init_expr, true, false,
+                                ctx,
+                                &decl.name,
+                                init_expr,
+                                &crate::lower::for_init_source(decl),
+                                true,
+                                false,
                             )?;
+                            for stmt in &stmts {
+                                crate::lower_decl::collect_let_decls_in_stmt(
+                                    stmt,
+                                    &mut ctx.classic_for_lexical_bindings,
+                                );
+                            }
                             result.extend(stmts);
                             None
                         } else {

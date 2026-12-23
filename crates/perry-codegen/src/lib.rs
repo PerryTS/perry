@@ -183,21 +183,24 @@ pub use codegen::{
     compile_module_owned, context_free_ctor_abi, context_free_ctor_param_count, decode_static_seed,
     encode_static_seed, module_birth_shapes, namespace_member_class_key, namespace_member_func_key,
     namespace_member_var_key, resolve_target_triple, take_module_static_seeds, target_os_of,
-    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, CompileOptions,
-    ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts,
-    ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass,
-    FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
-    FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
-    FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
-    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod, ModuleBirth,
-    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds,
-    ProgramFactsView, ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
+    user_function_symbol, AccessorKind, AppMetadata, BirthProto, BirthShape, ClassMethodCall,
+    CompileOptions, ConstFnBirth, ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi,
+    ElisionFacts, ExportReceiver, ExportedObjectLiteralCapability, FactsArrRep, FactsBody,
+    FactsClass, FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall,
+    FactsIndexedOwner, FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth,
+    FactsRecordFn, FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume,
+    FactsSignature, FpContractMode, ImportedClass, ImportedObjectLiteral,
+    ImportedObjectLiteralMethod, ModuleBirth, NamespaceEntry, NamespaceEntryKind,
+    ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
+    ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
 };
 // The `.next/server/**` predicate the driver and the entry seed share.
 pub use codegen::is_nextjs_runtime_module;
 // #10399: worker entries supplied by the driver before module codegen.
 pub use codegen::{set_worker_entries, worker_entries};
 pub use collectors::CjsPreambleCensus;
+// #10073: proper tail calls (`--platform bun`), set by the driver.
+pub use function::{program_proper_tail_calls, set_program_proper_tail_calls};
 // Function layout from a recorded first-execution order, set by the driver.
 pub use function_order::{
     program_function_layout, program_function_layout_key, set_program_function_layout,

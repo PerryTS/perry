@@ -50,6 +50,9 @@ fn request(closed: bool) -> Handle {
         ended: true,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: closed,
         timeout_fired: false,
@@ -67,11 +70,11 @@ fn request(closed: bool) -> Handle {
         connect_options_bits: 0,
         tls: crate::tls_client::TlsOptions::default(),
         refused_identity_bits: 0,
-        refused_identity_threw: false,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
     let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(noop_listener, 0), 1);
     unsafe {
@@ -183,6 +186,28 @@ fn a_held_request_keeps_its_response() {
 }
 
 #[test]
+fn a_held_request_keeps_its_agent_value() {
+    on_mutator(|| {
+        let scope = RuntimeHandleScope::new();
+        let req = request(true);
+        // Any reclaimable handle stands for a JS agent `req.agent` names.
+        let agent = request(true);
+        with_handle_mut::<ClientRequestHandle, _, _>(req, |request| {
+            request.agent_bits = client_payloads::handle_word(agent);
+        });
+        let root = scope.root_nanbox_u64(client_payloads::handle_word(req));
+        client_payloads::park_client_exchange(agent);
+        client_payloads::park_client_exchange(req);
+        collect();
+        collect();
+        assert!(handle_exists(req) && handle_exists(agent));
+        root.set_nanbox_u64(UNDEFINED);
+        collect();
+        assert!(!handle_exists(req) && !handle_exists(agent));
+    });
+}
+
+#[test]
 fn a_queued_event_names_its_parked_request() {
     on_mutator(|| {
         let req = request(true);
@@ -278,5 +303,34 @@ fn a_lease_defers_reissue_of_a_collected_request_id() {
         assert!(pool.publish(identity));
         assert!(pool.begin_retirement_of(identity));
         assert!(pool.finish_retirement_reusable(identity));
+    });
+}
+
+#[test]
+fn a_fired_once_listener_leaves_no_once_target() {
+    on_mutator(|| {
+        let req = request(true);
+        let res = response(req);
+        let scope = RuntimeHandleScope::new();
+        let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(noop_listener, 0), 0);
+        let listener = scope.root_nanbox_u64(perry_ffi::JsValue::from_object_ptr(listener).bits());
+        let event = perry_ffi::alloc_string("aborted");
+        let listener = (listener.get_nanbox_u64() & PTR_MASK) as i64;
+        unsafe { crate::js_http_once(res, event.as_raw(), listener) };
+        let wrapper = perry_ffi::with_handle::<IncomingMessageHandle, _, _>(res, |m| {
+            assert_eq!(m.read.once_targets.len(), 1);
+            m.listeners["aborted"][0]
+        })
+        .unwrap();
+        let this = client_incoming_read::this_value(res);
+        unsafe { perry_ffi::JsClosure::from_raw(wrapper as *const RawClosureHeader).call0(this) };
+        let left = perry_ffi::with_handle::<IncomingMessageHandle, _, _>(res, |m| {
+            (m.listeners["aborted"].len(), m.read.once_targets.len())
+        });
+        assert_eq!(
+            left,
+            Some((0, 0)),
+            "the fired wrapper and its target are gone"
+        );
     });
 }

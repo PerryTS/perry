@@ -1,0 +1,183 @@
+//! `util.inspect` of the objects perry-stdlib implements natively (`Response`,
+//! `Blob`, `Headers`, `ReadableStream`). Their state lives in the provider, so
+//! the provider names the object and lists its fields; the layout is here.
+
+use super::{
+    closure_ptr, format_inspect_property_key, format_jsvalue_for_json,
+    inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
+    run_inspect_custom_hook, InspectCustomHook,
+};
+use crate::feature_hooks::Hook;
+
+/// What Node's own `[util.inspect.custom]` of a native class prints.
+pub struct NativeInspect {
+    /// The class name, which a subclass instance prints too.
+    pub name: &'static str,
+    /// What prints past the depth limit. `None`: the class formats its fields
+    /// with a fresh depth, so the limit never hides it.
+    pub past_depth: Option<&'static str>,
+    /// Passes each field and its value to the callback, in print order. The
+    /// callback runs user code and collects, so no raw value is held over it.
+    pub fields: fn(f64, &mut dyn FnMut(&str, f64)),
+}
+
+/// Describes a value its provider owns, without allocating on the GC heap.
+type Describe = fn(f64) -> Option<NativeInspect>;
+
+/// Filled by perry-stdlib's `web-fetch` install.
+pub static INSPECT_FETCH_OBJECT: Hook<Describe> = Hook::empty();
+/// Filled by perry-stdlib's `web-fetch` and `bundled-streams` installs.
+pub static INSPECT_WEB_STREAM: Hook<Describe> = Hook::empty();
+
+fn describe(value: f64) -> Option<NativeInspect> {
+    [&INSPECT_FETCH_OBJECT, &INSPECT_WEB_STREAM]
+        .into_iter()
+        .find_map(|describe| describe.get()?(value))
+}
+
+/// Node's `%s` inspects a native object unless the program gave it a `toString`.
+pub(super) fn percent_s_inspects(handle: f64) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let handle = scope.root_nanbox_f64(handle);
+    let key = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
+    let key = crate::value::js_nanbox_string(key as i64);
+    let own = crate::object::js_object_has_own(handle.get_nanbox_f64(), key);
+    crate::value::js_is_truthy(own) == 0 && describe(handle.get_nanbox_f64()).is_some()
+}
+
+/// The text of the `[util.inspect.custom]` a program put on a native handle.
+/// `this` is the Proxy shown in its place, if any. A heap object's hook is
+/// found by `inspect_custom_hook`.
+pub(super) fn run_own_hook(handle: f64, this: Option<f64>, depth: usize) -> Option<String> {
+    let is_handle = crate::value::JSValue::from_bits(handle.to_bits()).is_handle();
+    if !is_handle || !inspect_settings().custom_inspect {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let this = this.map(|this| scope.root_nanbox_f64(this));
+    // SAFETY: the symbol read classifies the handle, and `closure_ptr` checks
+    // the GC type of what it returned.
+    unsafe {
+        let hook = InspectCustomHook::Own(closure_ptr(inherited_inspect_custom_closure(handle))?);
+        let this = this.map(|this| this.get_nanbox_f64());
+        Some(run_inspect_custom_hook(hook, this, handle, depth))
+    }
+}
+
+/// Node's text for `value` when a provider owns it or a program's hook prints it.
+pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
+    if let Some(text) = run_own_hook(value, None, depth) {
+        return Some(text);
+    }
+    let value = subclass_handle(value).unwrap_or(value);
+    let native = describe(value)?;
+    let name = native.name;
+    let settings = inspect_settings();
+    let past_limit = depth > settings.depth;
+    if !settings.custom_inspect {
+        return Some(if past_limit {
+            format!("[{name}]")
+        } else {
+            format!("{name} {{}}")
+        });
+    }
+    let depth = match native.past_depth {
+        Some(text) if past_limit => return Some(text.to_string()),
+        // Node formats these fields afresh with a limit one lower.
+        Some(_) if settings.depth == 0 => return Some(format!("{name} [Object]")),
+        Some(_) => 1,
+        None => 0,
+    };
+
+    let mut entries: Vec<(String, String)> = Vec::new();
+    (native.fields)(value, &mut |key, field| {
+        let text = format_jsvalue_for_json(field, depth + 1);
+        let line = format!("{}: {text}", format_inspect_property_key(key));
+        entries.push((key.to_string(), line));
+    });
+    if entries.is_empty() {
+        return Some(format!("{name} {{}}"));
+    }
+    if settings.sorted {
+        crate::cold_sort::sort_by(&mut entries, |(_, left), (_, right)| left.cmp(right));
+    } else {
+        crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
+            crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
+        });
+    }
+    let parts: Vec<String> = entries.into_iter().map(|(_, line)| line).collect();
+    // Node measures the fields as a plain object and puts the name before it.
+    Some(format!(
+        "{name} {}",
+        layout_object_parts(&parts, None, None)
+    ))
+}
+
+/// The handle a `class X extends Response` or `WritableStream` instance keeps
+/// its state in.
+fn subclass_handle(value: f64) -> Option<f64> {
+    let obj = crate::value::js_nanbox_get_pointer(value) as usize;
+    // SAFETY: the probe classifies the address before it reads it.
+    if let Some(id) = unsafe { crate::object::fetch_subclass_handle_id(obj) } {
+        return Some(crate::value::js_nanbox_handle(id));
+    }
+    let stream = crate::object::js_stream_subclass_handle_get(value);
+    (stream.to_bits() != crate::value::TAG_UNDEFINED).then_some(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtins::formatting::{InspectSettings, InspectSettingsGuard};
+
+    fn describe_thing(value: f64) -> Option<NativeInspect> {
+        (value == 1.0 || value == 2.0).then_some(NativeInspect {
+            name: "Thing",
+            past_depth: (value == 1.0).then_some("[Thing]"),
+            fields: |_, emit| {
+                emit("b-c", 1.0);
+                emit("7", 2.0);
+                emit("a", 3.0);
+            },
+        })
+    }
+
+    fn text(value: f64, depth: usize, settings: InspectSettings) -> Option<String> {
+        let _guard = InspectSettingsGuard::new(settings);
+        format_native_object(value, depth)
+    }
+
+    #[test]
+    fn a_provider_names_the_object_and_the_layout_orders_its_fields() {
+        INSPECT_FETCH_OBJECT.set(describe_thing);
+        let default = InspectSettings::DEFAULT;
+        let full = Some("Thing { '7': 2, 'b-c': 1, a: 3 }".to_string());
+        assert_eq!(text(1.0, 2, default), full);
+        assert_eq!(text(1.0, 3, default).as_deref(), Some("[Thing]"));
+        assert_eq!(text(2.0, 3, default), full);
+        assert_eq!(text(3.0, 0, default), None);
+
+        let shallow = InspectSettings {
+            depth: 0,
+            ..default
+        };
+        assert_eq!(text(1.0, 0, shallow).as_deref(), Some("Thing [Object]"));
+        assert_eq!(text(2.0, 0, shallow), full);
+
+        let sorted = InspectSettings {
+            sorted: true,
+            ..default
+        };
+        assert_eq!(
+            text(1.0, 0, sorted).as_deref(),
+            Some("Thing { '7': 2, 'b-c': 1, a: 3 }")
+        );
+
+        let plain = InspectSettings {
+            custom_inspect: false,
+            ..default
+        };
+        assert_eq!(text(2.0, 0, plain).as_deref(), Some("Thing {}"));
+        assert_eq!(text(2.0, 3, plain).as_deref(), Some("[Thing]"));
+    }
+}

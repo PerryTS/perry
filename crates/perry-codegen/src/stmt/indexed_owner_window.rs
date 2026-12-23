@@ -205,35 +205,71 @@ fn bits_of(v: i64) -> u32 {
     64 - v.unsigned_abs().leading_zeros()
 }
 
+/// One node of an admitted index: the only forms [`Plan::window`] bounds and
+/// [`Windows::interval`] tests.
+enum Node<'a> {
+    /// Every value lies in this window.
+    Static(i64, i64),
+    /// `x * c` with a literal `c >= 0`.
+    Scaled(&'a Expr, i64),
+    Counter,
+    /// A nested counter with this bound.
+    Nested(i64),
+    /// An invariant local.
+    Local(u32),
+    /// `left + right`, or `left - right` when `minus`.
+    Sum {
+        left: &'a Expr,
+        right: &'a Expr,
+        minus: bool,
+    },
+    /// Another invariant: `index_value` computes it as this double.
+    Opaque,
+}
+
 impl Plan {
-    /// The magnitude bound, in bits, of every value of the index `e` once the
-    /// entry tests of [`interval`] pass; `None` when `e` is not admitted.
-    pub(super) fn window(&self, e: &Expr) -> Option<u32> {
-        let bits = if let Some((lo, hi)) = static_window(e) {
-            bits_of(lo).max(bits_of(hi))
-        } else if let Some((x, c)) = scaled(e) {
-            self.window(x)? + bits_of(c)
-        } else {
-            match e {
-                Expr::LocalGet(id) if *id == self.counter || self.nested.contains_key(id) => 32,
-                Expr::LocalGet(_) if self.invariant(e) => 32,
-                Expr::Binary {
-                    op: BinaryOp::Add | BinaryOp::Sub,
-                    left,
-                    right,
-                    ..
-                } => self.window(left)?.max(self.window(right)?) + 1,
-                Expr::Binary {
-                    op: BinaryOp::Mul, ..
-                }
-                | Expr::MathMin(_)
-                | Expr::MathMax(_)
-                    if self.invariant(e) =>
-                {
-                    32
-                }
-                _ => return None,
+    /// The form of the index node `e`; `None` when no index may hold it.
+    fn node<'a>(&self, e: &'a Expr) -> Option<Node<'a>> {
+        if let Some((lo, hi)) = static_window(e) {
+            return Some(Node::Static(lo, hi));
+        }
+        if let Some((x, c)) = scaled(e) {
+            return Some(Node::Scaled(x, c));
+        }
+        match e {
+            Expr::LocalGet(id) if *id == self.counter => Some(Node::Counter),
+            Expr::LocalGet(id) => match self.nested.get(id) {
+                Some(n) => Some(Node::Nested(*n)),
+                None => self.invariant(e).then_some(Node::Local(*id)),
+            },
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub),
+                left,
+                right,
+                ..
+            } => Some(Node::Sum {
+                left,
+                right,
+                minus: matches!(op, BinaryOp::Sub),
+            }),
+            Expr::Binary {
+                op: BinaryOp::Mul, ..
             }
+            | Expr::MathMin(_)
+            | Expr::MathMax(_) => self.invariant(e).then_some(Node::Opaque),
+            _ => None,
+        }
+    }
+
+    /// The magnitude bound, in bits, of every value of the index `e` once the
+    /// entry tests of [`Windows::interval`] pass; `None` when `e` is not
+    /// admitted.
+    pub(super) fn window(&self, e: &Expr) -> Option<u32> {
+        let bits = match self.node(e)? {
+            Node::Static(lo, hi) => bits_of(lo).max(bits_of(hi)),
+            Node::Scaled(x, c) => self.window(x)? + bits_of(c),
+            Node::Counter | Node::Nested(_) | Node::Local(_) | Node::Opaque => 32,
+            Node::Sum { left, right, .. } => self.window(left)?.max(self.window(right)?) + 1,
         };
         (bits <= MAX_BITS).then_some(bits)
     }
@@ -262,51 +298,54 @@ pub(super) struct Windows<'a> {
 impl Windows<'_> {
     /// The interval of the admitted index `e` ([`Plan::window`]), as i64.
     pub(super) fn interval(&mut self, ctx: &mut FnCtx<'_>, p: &Plan, e: &Expr) -> (String, String) {
-        if let Some((lo, hi)) = static_window(e) {
-            return (lo.to_string(), hi.to_string());
-        }
-        if let Some((x, c)) = scaled(e) {
-            let (lo, hi) = self.interval(ctx, p, x);
-            let c = c.to_string();
-            return (ctx.block().mul(I64, &lo, &c), ctx.block().mul(I64, &hi, &c));
-        }
-        match e {
-            Expr::LocalGet(id) if *id == p.counter => self.counter.clone(),
-            Expr::LocalGet(id) if p.nested.contains_key(id) => {
-                ("0".into(), p.nested[id].saturating_sub(1).to_string())
+        match p.node(e).expect("an admitted index") {
+            Node::Static(lo, hi) => (lo.to_string(), hi.to_string()),
+            Node::Scaled(x, c) => {
+                let (lo, hi) = self.interval(ctx, p, x);
+                let c = c.to_string();
+                (ctx.block().mul(I64, &lo, &c), ctx.block().mul(I64, &hi, &c))
             }
-            Expr::LocalGet(id) => {
-                if let Some(v) = self.leaves.get(id) {
+            Node::Counter => self.counter.clone(),
+            Node::Nested(n) => ("0".into(), n.saturating_sub(1).to_string()),
+            Node::Local(id) => {
+                if let Some(v) = self.leaves.get(&id) {
                     return (v.clone(), v.clone());
                 }
-                let n = self.values[id].f64(ctx);
-                let v = exact_i32(ctx, &n, self.slow);
-                let v = ctx.block().sext(I32, &v, I64);
-                self.leaves.insert(*id, v.clone());
+                // R-REGION-INT-REP: a leaf held as an integer is an int32 by
+                // its range, or its i64 is compared with its own low word.
+                let v = if let Some((min, max)) = self.values[&id].integer_range() {
+                    let wide = self.values[&id].wide(ctx);
+                    if min < f64::from(i32::MIN) || max > f64::from(i32::MAX) {
+                        let low = ctx.block().trunc(I64, &wide, I32);
+                        let back = ctx.block().sext(I32, &low, I64);
+                        let exact = ctx.block().icmp_eq(I64, &wide, &back);
+                        branch_guard(ctx, &exact, self.slow);
+                    }
+                    wide
+                } else {
+                    let n = self.values[&id].f64(ctx);
+                    let v = exact_i32(ctx, &n, self.slow);
+                    ctx.block().sext(I32, &v, I64)
+                };
+                self.leaves.insert(id, v.clone());
                 (v.clone(), v)
             }
-            Expr::Binary {
-                op: op @ (BinaryOp::Add | BinaryOp::Sub),
-                left,
-                right,
-                ..
-            } => {
+            Node::Sum { left, right, minus } => {
                 let (ll, lh) = self.interval(ctx, p, left);
                 let (rl, rh) = self.interval(ctx, p, right);
-                if matches!(op, BinaryOp::Add) {
-                    (
-                        ctx.block().add(I64, &ll, &rl),
-                        ctx.block().add(I64, &lh, &rh),
-                    )
-                } else {
+                if minus {
                     (
                         ctx.block().sub(I64, &ll, &rh),
                         ctx.block().sub(I64, &lh, &rl),
                     )
+                } else {
+                    (
+                        ctx.block().add(I64, &ll, &rl),
+                        ctx.block().add(I64, &lh, &rh),
+                    )
                 }
             }
-            // An opaque invariant: `index_value` computes it as this double.
-            _ => {
+            Node::Opaque => {
                 let n = invariant_value(ctx, e, self.values);
                 let v = exact_i32(ctx, &n, self.slow);
                 let v = ctx.block().sext(I32, &v, I64);
@@ -315,10 +354,20 @@ impl Windows<'_> {
         }
     }
 
-    /// Every value of `index` addresses an element of a receiver of `len`
-    /// elements, or the original loop runs.
-    pub(super) fn guard(&mut self, ctx: &mut FnCtx<'_>, p: &Plan, index: &Expr, len: &str) {
-        let (lo, hi) = self.interval(ctx, p, index);
+    /// Every value of `index`, and the `reach` elements past it, address an
+    /// element of a receiver of `len` elements, or the original loop runs.
+    pub(super) fn guard(
+        &mut self,
+        ctx: &mut FnCtx<'_>,
+        p: &Plan,
+        index: &Expr,
+        reach: u32,
+        len: &str,
+    ) {
+        let (lo, mut hi) = self.interval(ctx, p, index);
+        if reach != 0 {
+            hi = ctx.block().add(I64, &hi, &reach.to_string());
+        }
         let len = ctx.block().zext(I32, len, I64);
         let low = ctx.block().icmp_sge(I64, &lo, "0");
         let high = ctx.block().icmp_slt(I64, &hi, &len);

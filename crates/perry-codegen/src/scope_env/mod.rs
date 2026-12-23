@@ -67,7 +67,7 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Expr, Module as HirModule, Param, Stmt};
 
-pub(crate) use analysis::collect_shallow_prealloc_ids;
+pub(crate) use analysis::{collect_shallow_prealloc_ids, for_each_closure_in_stmts};
 pub use pass::group_scope_boxes;
 
 /// Upper bound on one scope object's slot count. Mirrors the runtime's
@@ -357,6 +357,17 @@ pub(crate) fn for_each_body(hir: &HirModule, f: &mut dyn FnMut(&[Param], &[Stmt]
             for_each_body_in_closure(params, body, f)
         });
     }
+}
+
+/// The parameters of `hir` with a default. The facts of one describe its value
+/// after the default (wpfacts `default_args`), not the argument that the
+/// default's own `p === undefined` test reads.
+pub(crate) fn defaulted_params(hir: &HirModule) -> HashSet<u32> {
+    let mut out = HashSet::new();
+    for_each_body(hir, &mut |params, _| {
+        out.extend(params.iter().filter(|p| p.default.is_some()).map(|p| p.id));
+    });
+    out
 }
 
 fn for_each_body_in_closure(params: &[Param], body: &[Stmt], f: &mut dyn FnMut(&[Param], &[Stmt])) {

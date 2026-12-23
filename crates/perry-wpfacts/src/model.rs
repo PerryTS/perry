@@ -83,6 +83,10 @@ pub const IDX_ENUM_CHAIN: u16 = 66;
 pub const IDX_HOLE_IN: u16 = 67;
 /// `Model::instanceof_walk`: the chain walk of one `instanceof` left side.
 pub const IDX_INSTANCEOF_WALK: u16 = 68;
+/// `Model::instanceof_prototype`: the Get of `prototype` of one right side.
+pub const IDX_INSTANCEOF_PROTO: u16 = 75;
+/// `builtins::concat_operand`: the Gets of one `concat` argument.
+pub const IDX_CONCAT_OPERAND: u16 = 76;
 /// R-B1-CONV: the watch of one view's buffer (`Model::conv_buffer_watch`).
 pub const IDX_CONV_BUFFER_WATCH: u16 = 74;
 pub const IDX_OWN_PRIM: u16 = 46;
@@ -2143,7 +2147,7 @@ pub struct Model {
     /// default, DECISIONS 217): a `proto_checked` site never stores under
     /// `"__proto__"`; the program checks it.
     pub computed_proto_writes: bool,
-    /// `FactsConfig::json_positions`: `JSON.parse` results are position
+    /// `!FactsConfig::no_json_positions`: `JSON.parse` results are position
     /// classes (`solve::json_pos`); off, one token per parse.
     pub json_positions: bool,
     /// `FactsConfig::node_addons`: a computed `require` may load a `.node`
@@ -2214,6 +2218,13 @@ pub struct Model {
     /// `__proto__` and a unit's stores included, and over HARD and escapes
     /// (`seal_setter_sabotage`): the seal kept although a setter exists.
     pub seal_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protodef`): no object of the
+    /// prototype chain takes a store (`chain_takes_set`), and a key a
+    /// definition put on a program prototype while solving does not count
+    /// as a key of the chain (`proto_defined_key`), so a store on an
+    /// instance is taken to make an own data property (the claim before
+    /// the 10.1.9.2 chain check).
+    pub protodef_sabotage: bool,
     /// Rule R-SEAL-NAME (TASEAL1): the typed array templates a named store
     /// wrote under a kept name (`Model::seal_name`). Their owner entry says
     /// so (`IndexedOwner::named`): an inherited setter of that name may run.
@@ -2521,6 +2532,10 @@ pub struct Model {
     /// token, the last step) -> the class's object and array tokens.
     /// Compiler-internal: nothing of it reaches the binary.
     pub json_class: FxHashMap<(Tok, JsonStep), (Tok, Tok)>,
+    /// Rule R-JSON-NAME-TEXT (`json_names`): the property names the program
+    /// text names. Set once, before generation: the same set whatever the
+    /// order of the solve.
+    pub json_names: crate::pts::FxHashSet<Box<str>>,
     /// A parse's result pair (object, array) -> the one inner pair of that
     /// parse birth (`Model::json_inner`, FRESHSITE R2).
     pub json_inner_of: FxHashMap<(Tok, Tok), (Tok, Tok)>,
@@ -2642,6 +2657,9 @@ pub struct Model {
     /// Rule M8: each regex literal template whose `source` is its pattern
     /// text (`regex_tail::source_is_pattern`).
     pub(crate) regexp_source_of: crate::pts::FxHashMap<TmplId, String>,
+    /// Each regex literal template without the `d` flag: its `exec` records
+    /// have no `indices` (`Model::regexp_may_have_indices`).
+    pub(crate) regexp_no_indices: crate::pts::FxHashSet<TmplId>,
     /// `Model::arr_len`: the node of an Array token's `length`.
     pub arr_len: FxHashMap<Tok, NodeId>,
     /// Rule R-LEN (`solve::arr_len`, `PERRY_FACTS_LEN_U32=0` turns it
@@ -2671,6 +2689,15 @@ pub struct Model {
     /// sentinel visits the sentinel's own token, as before the rule
     /// (`Model::global_holder`).
     pub globget_sabotage: bool,
+    /// Negative control of rule NS-OWN-ACC (`PERRY_FACTS_SABOTAGE=nsownacc`,
+    /// verify-facts must stop): a read of a builtin object's own declared
+    /// property ends at the realm's value and asks no accessor the program
+    /// defined over it, as before the rule (`Model::load_from`).
+    pub ns_own_acc_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nsinherit`, verify-facts must
+    /// stop): a builtin constructor counts a key its parent constructor or
+    /// its chain holds as its own, as before `builtins::namespace_inherits`.
+    pub nsinherit_sabotage: bool,
     /// `PERRY_FACTS_SABOTAGE=lateaccessor`: R-LATE-SLOTS keeps the late keys
     /// of a literal an accessor is defined on (negative control).
     pub late_accessor_sabotage: bool,
@@ -2698,6 +2725,10 @@ pub struct Model {
     /// (`PERRY_FACTS_SABOTAGE=desckey-wrong`, verify-facts must stop): a map
     /// lacks the accessor names of its object.
     pub desckey_wrong: bool,
+    /// Negative control of rule R-DESC-OBJ (`PERRY_FACTS_SABOTAGE=descobj`):
+    /// a declared own value that is a record has no representation, so the
+    /// descriptor read of its holder is unknown.
+    pub desc_obj_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=accrecv` (`acc_result`).
     pub accrecv_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=thiscallable`: the `this`
@@ -2716,6 +2747,9 @@ pub struct Model {
     pub dv_kind_sabotage: bool,
     /// Wrong-fact control: a nested concatenation names a different key.
     pub concat_sabotage: bool,
+    /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
+    /// a string product past the prefix limit keeps no head, as before the rule.
+    pub pfx_head_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
@@ -2851,6 +2885,14 @@ pub struct Model {
     /// callback is given a groups object, and every `exec` record of a
     /// literal without group names has one (rule GROUPS-ARG off).
     pub groups_arg_sabotage: bool,
+    /// Sabotage `argsiterator`: `@@iterator` of an arguments object returns
+    /// nothing.
+    pub(crate) args_iterator_sabotage: bool,
+    /// Sabotage `nomatchindices`: an `exec` record has no `indices`.
+    pub(crate) match_indices_sabotage: bool,
+    /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
+    /// another new target calls no `set` / `add`.
+    pub(crate) new_target_adder_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
@@ -2939,12 +2981,35 @@ pub struct Model {
     /// a hole (`hole`, `mark_hole`): its iteration never yields the
     /// `undefined` of one, a wrong claim the read's witness must catch.
     pub no_hole_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noabsent`): a builtin's Get
+    /// of an index yields the elements only (`index_get`), a wrong claim the
+    /// callback's input witness must catch.
+    pub no_absent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=slicehole`): a `slice` birth
+    /// is dense whatever its receiver holds (`bindings::tok_arr_rep`).
+    pub slice_hole_sabotage: bool,
     /// Verify that every named delete on an intrinsic records absence.
     pub verify_named_delete: bool,
     /// Negative control: omit the named absence effect.
     pub named_delete_sabotage: bool,
     /// Negative control: omit the stores of a path copy.
     pub path_copy_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinownget`): the copy of a
+    /// subject's own for-in key reads through the whole chain again.
+    pub forin_own_get_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignindex`): a copy stores
+    /// the elements of an Array source under any key of the target.
+    pub assign_index_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=forinmeet`): the for-in path
+    /// gate never sees the store's receiver meet a holder of the path.
+    pub forin_meet_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonwildparent`): the
+    /// wildcard children of every JSON object of a parse are one class.
+    pub json_wild_parent_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=jsonnametext`): a JSON
+    /// object's field under a name the program text does not name holds no
+    /// child of the parse.
+    pub json_name_text_sabotage: bool,
     /// Negative control: skip the iterator protocol call.
     pub iter_record_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=usingdispose`): a `using`
@@ -2956,6 +3021,9 @@ pub struct Model {
     pub declined_sabotage: bool,
     /// Negative control `PERRY_FACTS_SABOTAGE=nochan`: no rule CHAN.
     pub chan_sabotage: bool,
+    /// Tests only (`sabotage: protorecv`): `builtins::methods::object_proto_holds`
+    /// takes every declared key as `Object.prototype`'s, the prototype's own too.
+    pub proto_recv_sabotage: bool,
     /// `(site, holder, lo, hi)` index intervals already judged.
     pub len_index_done: crate::pts::FxHashSet<(SiteId, NodeId, i64, i64)>,
     /// `(call, specifier value)` a computed `require` already resolved
@@ -2963,6 +3031,9 @@ pub struct Model {
     pub require_spec_done: crate::pts::FxHashSet<(CallId, Option<Atom>)>,
     /// `builtins::arr_iterated`: what iterating Array `t` yields.
     pub arr_iterated: FxHashMap<Tok, NodeId>,
+    /// `Model::index_get`: what a builtin's Get of an index below its entry
+    /// length reads from `t`, one node per token.
+    pub index_gets: FxHashMap<Tok, NodeId>,
     /// `builtins::species_from`: the `constructor` ArraySpeciesCreate
     /// reads off receiver `t`.
     pub species_ctor: FxHashMap<Tok, NodeId>,
@@ -3067,6 +3138,12 @@ pub struct Model {
     /// the layout holds keeps the layout claims (negative control of
     /// `layout_exit`; verify-facts must stop).
     pub defcls_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noinstproto`): `instanceof`
+    /// does not read the right side's `prototype` (`instanceof_prototype`).
+    pub no_inst_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=noconcatget`): `concat` reads
+    /// nothing of an argument but its elements (`builtins::concat_operand`).
+    pub no_concat_get_sabotage: bool,
     /// Rule BD-A: the attribute entry of each birth key a class's
     /// constructor defines with a literal data descriptor
     /// (`CtorPhase::birth_defines`), on the defining class's template.
@@ -3116,6 +3193,11 @@ pub struct Model {
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
     pub prim_eq_sabotage: bool,
+    /// Negative control (`FactsConfig::sabotage` = `primeqsym`): rule
+    /// R-PRIM-EQ-SYM never finds a Symbol equal to a well-known Symbol
+    /// literal (`prim_equal`), so an arm such a compare opens is declared
+    /// dead.
+    pub prim_eq_sym_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `switchtotal`): rule
     /// R-SWITCH-TOTAL never opens (`prim_none_of`), so a body that leaves
     /// its total `switch` unmatched is said never to return `undefined`.
@@ -3152,11 +3234,10 @@ pub struct Model {
     pub proto_objects_of: FxHashMap<NodeId, NodeId>,
     pub implicit_done: crate::pts::FxHashMap<(Tok, Protocol), NodeId>,
     /// Rule R2: the inspect depth limit a console call with default options
-    /// may run under (0: the default, 2). The runtime's limit holds for the
-    /// dynamic extent of the call that set it (`InspectDepthLimitGuard`), so
-    /// a console call run by a hook or getter inside `console.dir(x, opts)`
-    /// or `%o` formats under that limit: the join of the raised limits
-    /// whose touches may run program code (`Model::raise_inspect_limit`).
+    /// may run under (0: the default, 2). It is the join of the raised limits
+    /// whose touches may run program code (`Model::raise_inspect_limit`), an
+    /// over-approximation: the runtime starts a hook or getter from the
+    /// default limit.
     pub inspect_raised: u8,
     /// Every console request (node, reason, shown, region, own floor),
     /// re-issued when `inspect_raised` rises (`Model::console_inspect`).
@@ -3368,6 +3449,9 @@ pub struct Model {
     /// that link alone.
     pub forin_copy_done: crate::pts::FxHashSet<(Tok, Tok, NodeId, SiteId)>,
     pub forin_copy_get: FxHashMap<(Tok, Atom), NodeId>,
+    /// R-FORIN-OWN-GET: (subject, own enumerable key) -> the enumerable
+    /// read of that key on the subject (`Model::forin_copy_named`).
+    pub forin_copy_own_get: FxHashMap<(Tok, Atom), NodeId>,
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
@@ -3658,6 +3742,13 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
     /// taken as the length.
     pub ta_birth_len_sabotage: bool,
+    /// Rule R-ABUF-LEN off (`PERRY_FACTS_ABUF_LEN=0`): a buffer constructor
+    /// called through a value shares its argument's bytes, as before the
+    /// rule (`builtins::constructors::new_builtin_ns`).
+    pub abuf_len_off: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=abufview`): a view constructor
+    /// called through a value shares nothing with its argument either.
+    pub abuf_view_sabotage: bool,
     /// R-TA-VIEW: the views a typed array's method makes over the memory of
     /// its receiver, by the view's template: whether the view keeps the
     /// receiver's kind (`subarray`, 23.2.3.29, default species), and the
@@ -4520,6 +4611,10 @@ pub struct Model {
     /// Negative control `px_iter_self` (rule PX-ITER-SELF): GetIterator
     /// keeps a Proxy as its own iterator again (`Cons::IterSelf` on a Proxy).
     pub px_iter_self_sabotage: bool,
+    /// Negative control `px_native_this` (rule PXNT-ARRAY): an
+    /// `Array.prototype` method on a Proxy `this` it reached through a
+    /// receiver node (`Cons::NativeThis`) is the escape again.
+    pub px_native_this_sabotage: bool,
     /// Negative control `px_key_num` (rule PX-KEY-NUM): a Number-keyed
     /// access passes a Proxy trap any String or Symbol again
     /// (`Model::proxy_key_arg`).
@@ -4579,6 +4674,19 @@ pub struct Model {
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
     pub assign_pairs_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protomay`): with
+    /// `--allow-computed-proto-writes` a store's key that may be the String
+    /// `"__proto__"` without knowing it relinks nothing
+    /// (`Model::store_key_names_proto` asks the known strings only).
+    pub proto_may_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=assignkey`): a copy's Set of
+    /// a key the model does not name on a builtin object makes no property
+    /// write record (rule ASSIGN-KEY off: `Model::note_copied_key`).
+    pub assign_key_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=sharedcapture`): a store of a
+    /// shared closure body stays off the creating frame's binding
+    /// (`gen::shared_closures`).
+    pub shared_capture_sabotage: bool,
     /// Negative control (`FactsConfig::sabotage` = `work`): the old work
     /// accounting, without the BOUND1 R-WORK charges (`charge_step`).
     pub work_sabotage: bool,
@@ -5223,8 +5331,20 @@ pub const NO_NODE: NodeId = u32::MAX;
 pub enum JsonStep {
     Root,
     Named(Atom),
-    Any,
+    /// The children under a key no read names, by their parent.
+    Any(JsonParent),
     Elem,
+}
+
+/// R-JSON-WILD-PARENT: the parent of a wildcard child class, by the last
+/// step of the parent's own path: a name the program reads, the root of
+/// the parse, or anything else (a parent that is itself a wildcard child
+/// or an array element).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JsonParent {
+    Named(Atom),
+    Root,
+    Other,
 }
 
 /// A JSON position class: the root object token of its parse, the last

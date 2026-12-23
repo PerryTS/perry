@@ -19,6 +19,7 @@ use icu::{
 mod calendar_option_tests;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod combined_date_time_tests;
+mod day_period;
 mod icu_full;
 #[cfg(all(test, feature = "intl-datetime"))]
 mod locale_time_tests;
@@ -500,9 +501,30 @@ fn fallback_parts_with_dtf_obj(
             let second_opt = get_string_field(obj, KEY_SECOND);
             let weekday_opt = get_string_field(obj, KEY_WEEKDAY);
             let era_opt = get_string_field(obj, KEY_ERA);
-            let day_period_opt = get_string_field(obj, KEY_DAY_PERIOD);
+            let day_period_opt = day_period::effective(
+                get_string_field(obj, KEY_DAY_PERIOD),
+                hour_opt.is_some(),
+                hour_cycle_eff,
+            );
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
+            let has_date = [&year_opt, &month_opt, &day_opt, &weekday_opt, &era_opt]
+                .iter()
+                .any(|o| o.is_some());
+            if let Some(parts) = day_period::flexible_parts(
+                &locale,
+                (hour, minute, second),
+                [
+                    hour_opt.as_deref(),
+                    minute_opt.as_deref(),
+                    second_opt.as_deref(),
+                ],
+                day_period_opt.as_deref(),
+                hour_cycle_eff,
+                has_date || fractional_digits.is_some(),
+            ) {
+                return parts;
+            }
             if let Some(parts) = dtf_icu_component_parts(
                 &locale,
                 (year, month, day),
@@ -1531,9 +1553,30 @@ fn fallback_format_with_dtf_obj(
                 };
             let weekday_opt = get_string_field(obj, KEY_WEEKDAY);
             let era_opt = get_string_field(obj, KEY_ERA);
-            let day_period_opt = get_string_field(obj, KEY_DAY_PERIOD);
+            let day_period_opt = day_period::effective(
+                get_string_field(obj, KEY_DAY_PERIOD),
+                hour_opt.is_some(),
+                hour_cycle_eff,
+            );
             let fractional_digits =
                 get_number_field(obj, KEY_FRACTIONAL).map(|n| (n as u8).clamp(1, 3));
+            let has_date = [&year_opt, &month_opt, &day_opt, &weekday_opt, &era_opt]
+                .iter()
+                .any(|o| o.is_some());
+            if let Some(parts) = day_period::flexible_parts(
+                &locale,
+                (hour, minute, second),
+                [
+                    hour_opt.as_deref(),
+                    minute_opt.as_deref(),
+                    second_opt.as_deref(),
+                ],
+                day_period_opt.as_deref(),
+                hour_cycle_eff,
+                has_date || fractional_digits.is_some(),
+            ) {
+                return parts.into_iter().map(|(_, value)| value).collect();
+            }
             if let Some(parts) = dtf_icu_component_parts(
                 &locale,
                 (year, month, day),

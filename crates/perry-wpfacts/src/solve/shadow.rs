@@ -250,7 +250,128 @@ impl Model {
                 }
             }
         }
-        self.shadows(t, a)
+        self.shadows(t, a) && !self.chain_takes_set(t, a)
+    }
+
+    /// ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor: the [[Set]] that
+    /// would make own key `a` on an object `t` denotes (`this.a = v`) asks
+    /// the object's prototype chain while the key is not own (step 1.b). A
+    /// property found there decides it: an accessor takes the value (its
+    /// setter runs, or the store fails without one, steps 5-7) and a
+    /// non-writable data property refuses it (step 2.a). In both cases the
+    /// object gains no own `a`, and a [[Get]] (10.1.8.1) is answered by the
+    /// chain. True when some object the chain may pass (`proto_node`, from
+    /// the birth chain on) may hold such a property under `a`:
+    /// an accessor or a descriptor-defined key (`accessor_keys` of the
+    /// object, the accessors and computed members of its template,
+    /// `defined_keys`), an object a HARD operation met (defineProperty
+    /// under a computed key, freeze / seal: its keys' attributes are no
+    /// longer known), one the model does not hold (⊤, a marker), or an
+    /// object whose [[Set]] is not the ordinary one or that holds
+    /// non-writable keys from birth (a Proxy, a function, a native object).
+    /// `%Object.prototype%` and the realm's prototypes are `shadows`'s
+    /// (`reshaped_keys`, `objproto_accessor`). Nothing here is filed by
+    /// event: `settle_own_stopped` re-checks every lookup an own key
+    /// answered once the worklist is empty.
+    fn chain_takes_set(&self, t: Tok, a: Atom) -> bool {
+        if self.protodef_sabotage {
+            return false;
+        }
+        let star = self.atom_index.get(crate::STAR_KEY).copied();
+        let mut work: Vec<Tok> = Vec::new();
+        let class_proto = |m: &Self, c: TmplId, work: &mut Vec<Tok>| {
+            if let Some(&p) = m.tok_index.get(&TokKind::Proto(c)) {
+                work.push(p);
+            }
+        };
+        match self.virt_protos.get(&t) {
+            Some(cs) => {
+                for &c in cs {
+                    class_proto(self, c, &mut work);
+                }
+            }
+            None => {
+                if let Some(c) = self.tmpl_of(t) {
+                    class_proto(self, c, &mut work);
+                }
+                if let Some(&pn) = self.proto_node.get(&t) {
+                    work.extend(self.nodes[pn as usize].pts.to_sorted());
+                }
+            }
+        }
+        let mut seen: Vec<Tok> = Vec::new();
+        while let Some(o) = work.pop() {
+            if seen.contains(&o) {
+                continue;
+            }
+            seen.push(o);
+            if o == TOP || self.is_marker(o) {
+                return true;
+            }
+            if matches!(self.toks[o as usize], TokKind::ObjectProto)
+                || builtins::realm_proto_of(self, o).is_some()
+            {
+                continue;
+            }
+            if self.hard.contains_key(&o)
+                || self.accessor_keys.get(&o).is_some_and(|ks| {
+                    self.accessor_key_in(ks, a) || star.is_some_and(|s| ks.contains(&s))
+                })
+            {
+                return true;
+            }
+            // Only an ordinary object passes the store on by 10.1.9.2. A
+            // Proxy's [[Set]] is its handler's (10.5.9); a function object
+            // holds `name` and `length` as non-writable data (20.2.4); a
+            // native object's [[Set]] is its own (10.4).
+            match &self.toks[o as usize] {
+                TokKind::Proxy(_)
+                | TokKind::Func(..)
+                | TokKind::Bound(_)
+                | TokKind::ClassObj(_)
+                | TokKind::BuiltinFn(_) => return true,
+                TokKind::Obj(c, _)
+                    if matches!(self.tmpls[*c as usize].kind, TmplKind::BObj { .. }) =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            if let TokKind::Proto(c) | TokKind::Obj(c, _) = self.toks[o as usize] {
+                let tp = &self.tmpls[c as usize];
+                if tp.accessor_keys.contains(&a)
+                    || tp.has_computed_members
+                    || self.defined_keys.get(&c).is_some_and(|ks| ks.contains(&a))
+                {
+                    return true;
+                }
+                // The birth link of a class prototype: its parent's.
+                if let (TokKind::Proto(_), Some(p)) = (&self.toks[o as usize], tp.parent) {
+                    class_proto(self, p, &mut work);
+                }
+            }
+            if let Some(&pn) = self.proto_node.get(&o) {
+                work.extend(self.nodes[pn as usize].pts.to_sorted());
+            }
+        }
+        false
+    }
+
+    /// Once the worklist is empty: the lookups an own key answered
+    /// (`own_stopped`) whose key is no longer surely an own data property
+    /// (`surely_own_data`: the chain gained an object, or an object of it a
+    /// key, that takes the store) run again in full. True when that made
+    /// new work.
+    pub(crate) fn settle_own_stopped(&mut self) -> bool {
+        if self.own_stopped.is_empty() {
+            return false;
+        }
+        let mut toks: Vec<Tok> = self.own_stopped.keys().copied().collect();
+        toks.sort_unstable();
+        for t in toks {
+            self.flush_own_stopped(t);
+        }
+        !self.wl.is_empty()
     }
 
     /// A lookup `act` of own key `a` on `t` answered by the own field alone
@@ -323,6 +444,26 @@ impl Model {
     fn flush_shadowed_key(&mut self, a: Atom) {
         let toks = self.shadowed_by_key.get(&a).cloned().unwrap_or_default();
         self.flush_shadowed_toks(toks);
+    }
+
+    /// Prototype `t` of a program class gained `key` as a defined key
+    /// (`proto_defined_key`): `surely_own_data` and `class_holds` turn
+    /// false for that key on every instance whose chain passes `t`, so the
+    /// lookups an own key answered run again in full, chain and accessors
+    /// included. Under the any-key or the numeric class every filed
+    /// receiver is re-checked (each keeps the lookups that still hold).
+    pub(crate) fn note_proto_key_defined(&mut self, t: Tok, key: Atom) {
+        if !matches!(self.toks[t as usize], TokKind::Proto(_)) {
+            return;
+        }
+        let k = &self.atoms[key as usize];
+        if k == crate::STAR_KEY || k == crate::model::NUM_KEY {
+            let mut toks: Vec<Tok> = self.shadowed.keys().copied().collect();
+            toks.extend(self.own_stopped.keys().copied());
+            self.flush_shadowed_toks(toks);
+        } else {
+            self.flush_shadowed_key(key);
+        }
     }
 
     /// The shadowed lookups whose `shadows` consults one of classes `cs`

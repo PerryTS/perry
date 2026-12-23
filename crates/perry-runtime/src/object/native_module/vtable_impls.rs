@@ -133,8 +133,17 @@ pub(super) unsafe fn vt_get_own_field(
 /// generic keys_array path. Also reused by `Object.getOwnPropertyNames`
 /// (#5268): a native-module object must enumerate its export surface there
 /// too, not the internal `__module__` sentinel.
-pub(crate) unsafe fn vt_own_keys_array(
+pub(super) unsafe fn vt_own_keys_array(
     obj: *const ObjectHeader,
+) -> Option<*mut crate::array::ArrayHeader> {
+    own_keys_array(obj, true)
+}
+
+/// The own string keys in property order: array indices ascending, then the
+/// module's members, then the program's additions.
+pub(super) unsafe fn own_keys_array(
+    obj: *const ObjectHeader,
+    enumerable_only: bool,
 ) -> Option<*mut crate::array::ArrayHeader> {
     // This hook is also offered to arbitrary values by getOwnPropertyNames.
     // Read the namespace brand from the shape before interpreting field zero
@@ -148,11 +157,24 @@ pub(crate) unsafe fn vt_own_keys_array(
     }
     let module_name = read_native_module_name(obj)?;
     let keys = native_module_enumerable_keys(&module_name)?;
+    let mut added = native_namespace_added_props(&module_name, keys);
+    if enumerable_only {
+        added.retain(|prop| native_namespace_own_enumerable(obj, &module_name, prop));
+    }
+    let index = |prop: &String| super::field_get_set::enumeration::canonical_array_index(prop);
+    // Stable: the names that are no index keep their creation order.
+    added.sort_by_key(|prop| index(prop).map_or(u64::MAX, u64::from));
+    let named = added.split_off(added.partition_point(|prop| index(prop).is_some()));
     let include_permission = matches!(
         module_name.as_str(),
         "process" | "process.namespace" | "process.default"
     ) && crate::process::process_permission_enabled();
     let out = crate::array::js_array_alloc(keys.len() as u32 + include_permission as u32);
+    // `js_array_push` roots `out` across each key allocation.
+    for prop in added {
+        let key_str = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
+        crate::array::js_array_push(out, JSValue::string_ptr(key_str));
+    }
     for key_bytes in keys {
         if native_namespace_member_absent(
             &module_name,
@@ -167,6 +189,13 @@ pub(crate) unsafe fn vt_own_keys_array(
     if include_permission {
         let key_str =
             crate::string::js_string_from_bytes(b"permission".as_ptr(), b"permission".len() as u32);
+        crate::array::js_array_push(out, JSValue::string_ptr(key_str));
+    }
+    for prop in named {
+        if include_permission && prop == "permission" {
+            continue;
+        }
+        let key_str = crate::string::js_string_from_bytes(prop.as_ptr(), prop.len() as u32);
         crate::array::js_array_push(out, JSValue::string_ptr(key_str));
     }
     Some(out)

@@ -252,10 +252,7 @@ macro_rules! check_field {
     // object. An object that carries the class id on an ordinary record was
     // born off the family (its delete compacts, its late keys take the next
     // free slot) and is refused.
-    let admitted = ids.iter().any(|&c| {
-        crate::object::layout_desc::word_is_on_class_family(word, c)
-            || (c == cid && !crate::object::layout_desc::class_has_literal_family(c))
-    });
+    let admitted = ids.iter().any(|&c| is_on_class(cid, word, c));
     if !admitted {
         field_failure!(site, key, key_name,
             "F4 receiver set",
@@ -448,6 +445,44 @@ pub extern "C" fn perry_wpfacts_check_call_miss(
         "callee set",
         format!("body info {info:p} is not a proven body"),
     );
+}
+
+/// Is an object with class id `cid` and layout word `word` one of class
+/// `class`, on the layout the facts give it?
+fn is_on_class(cid: u32, word: u32, class: u32) -> bool {
+    crate::object::layout_desc::word_is_on_class_family(word, class)
+        || (class == cid && !crate::object::layout_desc::class_has_literal_family(class))
+}
+
+/// Can `value` be an object of class `class` (1 or 0)? This is a claim about
+/// the value alone, not about its layout: an object of a literal family that
+/// left the family names no class, so it is accepted for any such class.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wpfacts_is_class_object(value: f64, class: i32) -> i32 {
+    use crate::object::layout_desc::{class_has_literal_family, word_is_off_families};
+    let bits = value.to_bits();
+    if bits & TAG_MASK != POINTER_TAG {
+        return 0;
+    }
+    let addr = (bits & POINTER_MASK) as usize;
+    if crate::value::addr_class::is_handle_band(addr)
+        || unsafe {
+            crate::value::addr_class::try_read_tracked_gc_header_of_type(
+                addr,
+                crate::gc_object_type_pat!(),
+            )
+        }
+        .is_none()
+    {
+        return 0;
+    }
+    let (cid, word) = unsafe {
+        let h = &*(addr as *const ObjectHeader);
+        (h.class_id, h.parent_class_id)
+    };
+    let class = class as u32;
+    let left_family = cid == 0 && class_has_literal_family(class) && word_is_off_families(word);
+    i32::from(is_on_class(cid, word, class) || left_family)
 }
 
 /// A site whose lowering checked its proof inline (a method switch over the

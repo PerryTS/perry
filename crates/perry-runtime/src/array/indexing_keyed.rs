@@ -159,27 +159,11 @@ pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64
         if n.is_finite() && n.trunc() == n && n >= 0.0 && n < u32::MAX as f64 {
             return js_array_get_f64(arr, n as u32);
         }
-        if n.is_finite() && n.trunc() == n {
-            // A plain array has no negative own keys, and pristine Array and
-            // Object prototypes have none either. All uncertain/mutated
-            // shapes retain the complete property lookup below.
-            if n < 0.0 && negative_integer_key_is_absent(arr) {
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
-            }
-            let key = if n == 0.0 {
-                "0".to_string()
-            } else {
-                format!("{:.0}", n)
-            };
-            // #6935: `js_string_from_bytes` ALLOCATES, so it can trigger a GC
-            // that evacuates the receiver; `arr` is a bare Rust local.
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let arr_handle = scope.root_raw_const_ptr(arr);
-            // Allocating key build + receiver re-read as one combinator (#7341).
-            let (key_ptr, arr_now) = arr_handle.across_const::<ArrayHeader, _>(|| {
-                crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32)
-            });
-            return array_get_property_by_key(arr_now, key_ptr);
+        // A plain array has no negative own keys, and pristine Array and
+        // Object prototypes have none either. Every other number is looked up
+        // below under its JavaScript spelling, the one a write stores.
+        if n < 0.0 && n.is_finite() && n.trunc() == n && negative_integer_key_is_absent(arr) {
+            return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
     }
 

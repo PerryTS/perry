@@ -281,6 +281,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
+        | Cons::MemberOf { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
  | Cons::RecordEntry { .. }
@@ -460,6 +461,7 @@ fn array_use(c: &Cons, m: &Model) -> Use {
         | Cons::StackOverride { .. }
         | Cons::NotObjectProto { .. }
         | Cons::NotInstance { .. }
+        | Cons::MemberOf { .. }
         | Cons::NotRegExp { .. }
         | Cons::NotNull { .. }
         | Cons::RecordEntry { .. }
@@ -1405,6 +1407,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                                     | Cons::StackOverride { .. }
                                     | Cons::NotObjectProto { .. }
                                     | Cons::NotInstance { .. }
+                                    | Cons::MemberOf { .. }
                                     | Cons::NotRegExp { .. }
                                     | Cons::NotNull { .. }
                                     | Cons::RecordEntry { .. }
@@ -1986,6 +1989,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::NotNull { .. }
                 | Cons::RecordEntry { .. }

@@ -119,10 +119,16 @@ mod fn_metadata;
 pub(crate) mod fn_metadata_owner;
 mod retained_source;
 pub(crate) use fn_metadata_owner::function_registries_census;
+mod deep_equal;
+pub use deep_equal::js_util_is_deep_strict_equal;
+pub(crate) use deep_equal::{deep_equal, Mode as DeepEqualMode};
 mod formatting;
 mod function_definition;
 pub(crate) use formatting::custom_inspect_params;
-pub(crate) use formatting::install_json_format;
+pub(crate) use formatting::{
+    inspect_table_cell, install_json_format, retire_inspect_runs, retire_inspect_settings,
+    rooted_array, scan_inspect_runs_mut,
+};
 pub use function_definition::{perry_function_definition_copy_v2, PerryFunctionDefinitionV1};
 mod globals;
 mod numbers;
@@ -178,8 +184,8 @@ pub use fn_metadata_owner::js_register_function_metadata;
 pub use formatting::{
     js_array_print, js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new,
     js_boxed_string_new, js_boxed_symbol_new, js_util_format, js_util_format_with_options,
-    js_util_inspect, js_util_is_deep_strict_equal, js_util_is_deep_strict_equal_skip_prototype,
-    js_util_strip_vt_control_characters,
+    js_util_inspect, js_util_strip_vt_control_characters, NativeInspect, INSPECT_FETCH_OBJECT,
+    INSPECT_WEB_STREAM,
 };
 
 #[cfg(test)]
@@ -187,9 +193,8 @@ pub(crate) use formatting::test_boxed_primitive_allocation_count;
 pub(crate) use formatting::{
     boxed_primitive_json_value, boxed_primitive_payload, boxed_primitive_to_string_tag,
     boxed_string_wrapper_utf16_len, format_finite_number_js, format_jsvalue, format_view,
-    is_array_hole, is_negative_zero, jsvalue_string_content, InspectCompactGuard,
-    InspectCustomInspectGuard, InspectDepthLimitGuard, InspectGettersGuard, InspectShowHiddenGuard,
-    InspectSortedGuard, INT_EXACT_FASTPATH_LIMIT,
+    is_array_hole, is_negative_zero, jsvalue_string_content, InspectSettings, InspectSettingsGuard,
+    INT_EXACT_FASTPATH_LIMIT,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use formatting::{native_boolean_object, native_number_object, native_string_object};

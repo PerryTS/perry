@@ -73,18 +73,14 @@ pub(crate) fn arm_crypto_hkdf_sync_alg(
     let info_box = arg_values[3].clone();
     let len_box = arg_values[4].clone();
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
-    let ikm_handle = unbox_ffi_str_arg(blk, &ikm_box);
-    let salt_handle = unbox_ffi_str_arg(blk, &salt_box);
-    let info_handle = unbox_ffi_str_arg(blk, &info_box);
     let buf_handle = blk.call(
         I64,
         "js_crypto_hkdf_bytes_alg",
         &[
-            (I64, &alg_handle),
-            (I64, &ikm_handle),
-            (I64, &salt_handle),
-            (I64, &info_handle),
+            (DOUBLE, &alg_box),
+            (DOUBLE, &ikm_box),
+            (DOUBLE, &salt_box),
+            (DOUBLE, &info_box),
             (DOUBLE, &len_box),
         ],
     );
@@ -111,18 +107,14 @@ pub(crate) fn arm_crypto_hkdf_async_alg(
     let len_box = arg_values[4].clone();
     let cb_box = arg_values[5].clone();
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
-    let ikm_handle = unbox_ffi_str_arg(blk, &ikm_box);
-    let salt_handle = unbox_ffi_str_arg(blk, &salt_box);
-    let info_handle = unbox_ffi_str_arg(blk, &info_box);
     let result = blk.call(
         DOUBLE,
         "js_crypto_hkdf_async_alg",
         &[
-            (I64, &alg_handle),
-            (I64, &ikm_handle),
-            (I64, &salt_handle),
-            (I64, &info_handle),
+            (DOUBLE, &alg_box),
+            (DOUBLE, &ikm_box),
+            (DOUBLE, &salt_box),
+            (DOUBLE, &info_box),
             (DOUBLE, &len_box),
             (DOUBLE, &cb_box),
         ],
@@ -188,33 +180,21 @@ pub(crate) fn arm_crypto_pbkdf2_sync(
     let iter_box = arg_values[2].clone();
     let keylen_box = arg_values[3].clone();
     // Node's `pbkdf2Sync` requires the digest: a four-argument call is
-    // `ERR_INVALID_ARG_TYPE`, not a SHA-256 default. Validate the missing
-    // argument instead of forwarding the null sentinel, so the static
-    // lowering and `js_crypto_native_dispatch`'s `pbkdf2Sync` arm agree.
+    // `ERR_INVALID_ARG_TYPE`, not a SHA-256 default.
     let digest_box = match args.get(4) {
         Some(_) => arg_values[4].clone(),
         None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
     };
-    // #2013/#3146: node validates iterations (int >= 1), keylen
-    // (int >= 0), then the digest (string) before deriving — and a
-    // non-string digest would otherwise mask into a bogus pointer and
-    // segfault `bytes_from_ptr`.
-    emit_validate_integer_arg(ctx, &iter_box, "iterations", 1.0, i32::MAX as f64);
-    emit_validate_integer_arg(ctx, &keylen_box, "keylen", 0.0, i32::MAX as f64);
-    emit_validate_string_arg(ctx, &digest_box, "digest");
     let blk = ctx.block();
-    let pwd_handle = unbox_ffi_str_arg(blk, &pwd_box);
-    let salt_handle = unbox_ffi_str_arg(blk, &salt_box);
-    let digest_handle = unbox_ffi_str_arg(blk, &digest_box);
     let buf_handle = blk.call(
         I64,
         "js_crypto_pbkdf2_bytes",
         &[
-            (I64, &pwd_handle),
-            (I64, &salt_handle),
+            (DOUBLE, &pwd_box),
+            (DOUBLE, &salt_box),
             (DOUBLE, &iter_box),
             (DOUBLE, &keylen_box),
-            (I64, &digest_handle),
+            (DOUBLE, &digest_box),
         ],
     );
     let result = nanbox_pointer_inline(blk, &buf_handle);
@@ -240,18 +220,15 @@ pub(crate) fn arm_crypto_pbkdf2_async(
     let alg_box = arg_values[4].clone();
     let cb_box = arg_values[5].clone();
     let blk = ctx.block();
-    let pwd_handle = unbox_ffi_str_arg(blk, &pwd_box);
-    let salt_handle = unbox_ffi_str_arg(blk, &salt_box);
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
     let result = blk.call(
         DOUBLE,
         "js_crypto_pbkdf2_async_alg",
         &[
-            (I64, &pwd_handle),
-            (I64, &salt_handle),
+            (DOUBLE, &pwd_box),
+            (DOUBLE, &salt_box),
             (DOUBLE, &iter_box),
             (DOUBLE, &keylen_box),
-            (I64, &alg_handle),
+            (DOUBLE, &alg_box),
             (DOUBLE, &cb_box),
         ],
     );

@@ -1,5 +1,8 @@
 use super::*;
 
+/// The value `%Promise%` holds now for the builtin static `name`: its own
+/// statics are installed with the constructor, so a missing or `undefined`
+/// one is the program's doing and stays that.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_promise_static_function_value(name_ptr: *const u8, name_len: usize) -> f64 {
     if name_ptr.is_null() || name_len == 0 {
@@ -9,38 +12,11 @@ pub extern "C" fn js_promise_static_function_value(name_ptr: *const u8, name_len
     let Ok(name) = std::str::from_utf8(name_bytes) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
-    let Some((info, spec_length)) = super::bigint_promise::promise_static_function_info(name)
-    else {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    };
-
-    let ctor_value = super::builtin_constructor_value("Promise");
-    let ctor_ptr =
-        crate::value::js_nanbox_get_pointer(ctor_value) as *mut crate::closure::ClosureHeader;
-    if !ctor_ptr.is_null() {
-        let existing = crate::closure::closure_get_dynamic_prop(ctor_ptr as usize, name);
-        if existing.to_bits() != crate::value::TAG_UNDEFINED {
-            return existing;
-        }
-    }
-
-    let closure = crate::closure::js_closure_alloc(info, 0);
-    if closure.is_null() {
+    if super::bigint_promise::promise_static_function_info(name).is_none() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    super::super::native_module::set_bound_native_closure_metadata(closure, name, spec_length);
-    super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
-
-    let value = crate::value::js_nanbox_pointer(closure as i64);
-    if !ctor_ptr.is_null() {
-        crate::closure::closure_define_dynamic_prop(ctor_ptr as usize, name, value);
-        super::super::set_builtin_property_attrs(
-            ctor_ptr as usize,
-            name.to_string(),
-            super::super::PropertyAttrs::new(true, false, true),
-        );
-    }
-    value
+    let ctor = crate::value::js_nanbox_get_pointer(super::builtin_constructor_value("Promise"));
+    crate::closure::closure_get_dynamic_prop(ctor as usize, name)
 }
 
 extern "C" fn abort_signal_abort_thunk(

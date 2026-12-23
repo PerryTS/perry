@@ -401,6 +401,9 @@ fn invalid_arg_value_received(value: f64) -> String {
     if js_value.is_bool() {
         return if js_value.as_bool() { "true" } else { "false" }.to_string();
     }
+    if let Some(text) = crate::string::key_object_inspected(value) {
+        return text.to_string();
+    }
     if let Some(s) = js_string_to_rust(value) {
         return format!("'{s}'");
     }

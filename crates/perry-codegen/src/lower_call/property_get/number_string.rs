@@ -105,8 +105,7 @@ pub(crate) fn try_lower_number_string_methods(
             // the string is the radix (ToNumber-coerced at runtime, #2864), not
             // an encoding. Disambiguation is by receiver type at runtime.
             // #11789 sweep: the receiver is held across the argument.
-            let (v, arg_vals, enc_group) =
-                crate::lower_call::lower_operands_rooted(ctx, object, &args[..1])?;
+            let (v, arg_vals, enc_group) = lower_receiver_and_argument(ctx, object, &args[..1])?;
             let arg_box = arg_vals[0].clone();
             let enc_tag_i32 = if let Expr::String(s) = &args[0] {
                 let lower = s.to_ascii_lowercase();
@@ -126,20 +125,20 @@ pub(crate) fn try_lower_number_string_methods(
                 blk.call(I32, "js_encoding_tag_from_value", &[(DOUBLE, &arg_box)])
             };
             let blk = ctx.block();
-            let handle = blk.call(
-                I64,
+            let boxed = blk.call(
+                DOUBLE,
                 "js_value_to_string_with_encoding_or_radix",
                 &[(DOUBLE, &v), (I32, &enc_tag_i32), (DOUBLE, &arg_box)],
             );
-            let boxed = nanbox_string_result(blk, &handle);
             enc_group.release(ctx);
             return Ok(Some(boxed));
         }
     }
     // Number.prototype.toString(radix) — special case where the
     // single arg is the radix (2..36). Routes through
-    // js_jsvalue_to_string_radix so `(255).toString(16)` returns
-    // "ff" instead of "255".
+    // js_value_to_string_method_arg so `(255).toString(16)` returns
+    // "ff" instead of "255"; a receiver that is no number at runtime gets
+    // an ordinary method call there.
     if property == "toString"
         && args.len() == 1
         && !is_string_expr(ctx, object)
@@ -170,15 +169,14 @@ pub(crate) fn try_lower_number_string_methods(
             // silently collapse NaN/Infinity/string radices to 0 or garbage.
             // #11789 sweep: the receiver is held across the radix expression.
             let (v, radix_vals, radix_group) =
-                crate::lower_call::lower_operands_rooted(ctx, object, &args[..1])?;
+                lower_receiver_and_argument(ctx, object, &args[..1])?;
             let radix_v = radix_vals[0].clone();
             let blk = ctx.block();
-            let handle = blk.call(
-                I64,
-                "js_jsvalue_to_string_radix",
+            let boxed = blk.call(
+                DOUBLE,
+                "js_value_to_string_method_arg",
                 &[(DOUBLE, &v), (DOUBLE, &radix_v)],
             );
-            let boxed = nanbox_string_result(blk, &handle);
             radix_group.release(ctx);
             return Ok(Some(boxed));
         }
@@ -198,3 +196,28 @@ pub(crate) fn try_lower_number_string_methods(
     }
     Ok(None)
 }
+
+/// The receiver and the argument of `receiver.toString(arg)`. The runtime
+/// entry throws for a `null` or `undefined` receiver, which is after the
+/// argument ran: the member read comes first (ECMA-262 13.3.6.1), so an
+/// argument that can run code is evaluated behind a test of the receiver.
+fn lower_receiver_and_argument<'a>(
+    ctx: &mut FnCtx<'_>,
+    object: &'a Expr,
+    args: &'a [Expr],
+) -> Result<(String, Vec<String>, crate::rooting::RootedGroup<'a>)> {
+    let mut nullish_test = |ctx: &mut FnCtx<'_>, recv: &str| {
+        let bits = ctx.block().bitcast_double_to_i64(recv);
+        crate::expr::property_set::emit_nullish_write_guard(ctx, &bits, "toString", "tostring");
+    };
+    let inert = args
+        .iter()
+        .all(|a| crate::lower_call::dataview_intrinsic::inert_operand(ctx, a));
+    let check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)> =
+        if inert { None } else { Some(&mut nullish_test) };
+    crate::lower_call::lower_operands_rooted_checked(ctx, object, args, check)
+}
+
+#[cfg(test)]
+#[path = "number_string_tests.rs"]
+mod tests;

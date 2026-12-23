@@ -26,15 +26,15 @@
 //! ## Compatibility layer
 //!
 //! - `checkServerIdentity` is a JS callback that can't run inside the
-//!   rustls handshake. We disable the backend hostname check, then invoke
-//!   the callback on the main thread before dispatch and surface a returned
-//!   `Error` through the request's normal asynchronous error path.
-//! - rustls's webpki verifier requires a SAN match and does **not** fall back
-//!   to the certificate Common Name. A verifier wrapper retains webpki chain
-//!   and signature validation while leaving the final hostname decision to
-//!   the Node-compatible Common Name layer. It also accepts an explicitly
-//!   trusted self-signed CA when that exact certificate is the endpoint leaf,
-//!   matching OpenSSL's behavior without disabling verification globally.
+//!   rustls handshake. We disable the backend hostname check, and the socket
+//!   invokes the callback once the handshake is done and the chain verified,
+//!   before anything of the request leaves.
+//! - The certificate rules where Node and webpki differ live in
+//!   `perry_ext_net::NodeVerifier`, which `tls.connect` shares.
+
+use perry_ext_net::{certificate_common_name, NodeVerifier};
+use perry_ffi::JsValue;
+use rustls::client::danger::ServerCertVerifier;
 
 static INTERNAL_HTTPS_SERVERS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<u16, InternalHttpsServer>>,
@@ -106,14 +106,15 @@ pub(crate) struct TlsOptions {
     /// `true` for https).
     pub(crate) reject_unauthorized: Option<bool>,
     /// PEM byte blobs from `options.ca` (string / Buffer / array of
-    /// either). Each blob may itself be a multi-cert bundle.
-    pub(crate) ca_pems: Vec<Vec<u8>>,
+    /// either). Each blob may itself be a multi-cert bundle. `None` = the
+    /// default roots; an empty list trusts nothing.
+    pub(crate) ca_pems: Option<Vec<Vec<u8>>>,
     /// Raw, GC-rooted `options.checkServerIdentity` closure pointer. Zero
     /// means the option was not supplied.
     pub(crate) check_server_identity_callback: i64,
-    /// True when the callback came from Agent constructor defaults. Node only
-    /// re-runs that callback when a fresh TLS session is verified; an explicit
-    /// per-request callback still runs for every request.
+    /// True when the callback came from Agent constructor defaults: a pooled
+    /// connection or a resumed session it accepted needs no new verdict. An
+    /// explicit per-request callback runs for every request.
     pub(crate) check_server_identity_from_agent: bool,
     /// Explicit TLS identity from `options.servername`: sent as SNI and used
     /// for the hostname decision, which the Node compatibility layer makes
@@ -128,6 +129,9 @@ pub(crate) struct TlsOptions {
     /// peer-certificate compatibility facade.
     pub(crate) client_pfx: Vec<(Vec<u8>, String)>,
     pub(crate) peer_certificate_cn: Option<String>,
+    /// `options.ALPNProtocols`, in preference order. An Agent's empty list
+    /// replaces the request's.
+    pub(crate) alpn_protocols: Option<Vec<Vec<u8>>>,
 }
 
 impl TlsOptions {
@@ -156,8 +160,9 @@ impl TlsOptions {
         self.reject_unauthorized == Some(false)
             || self.check_server_identity_callback != 0
             || self.servername.is_some()
-            || !self.ca_pems.is_empty()
+            || self.ca_pems.is_some()
             || !self.client_pfx.is_empty()
+            || self.alpn_protocols.is_some()
             || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
@@ -177,347 +182,49 @@ impl TlsOptions {
     /// One verifier stack covers every combination:
     /// an explicit `ca` replaces the public roots and environment CAs
     /// (`NODE_EXTRA_CA_CERTS`) extend them; `servername` selects the name the
-    /// chain is verified against; a `checkServerIdentity` callback (run on the
-    /// main thread before dispatch) replaces only the hostname decision;
+    /// chain is verified against; a `checkServerIdentity` callback (run by the
+    /// socket after the handshake) replaces only the hostname decision;
     /// `rejectUnauthorized: false` accepts any chain; a PKCS#12 identity
     /// becomes the client certificate. Without any of them this is webpki's
     /// public roots with hostname verification — plus the Node Common-Name
     /// fallback for certificates that carry no Subject Alternative Name.
-    pub(crate) fn client_config(&self) -> Result<rustls::ClientConfig, String> {
-        let environment = perry_ffi::node_tls_client_environment();
-        let has_explicit_ca = !self.ca_pems.is_empty();
-        let accept_invalid_certs = self.accept_invalid_certs();
-        // An unverified chain needs no roots; reqwest ignored unparseable CA
-        // material in that case too, so it is not read at all.
-        let ca_pems: &[Vec<u8>] = if accept_invalid_certs && self.client_pfx.is_empty() {
-            &[]
-        } else if has_explicit_ca {
-            self.ca_pems.as_slice()
+    ///
+    /// `verifier` is this request's [`Self::node_verifier`].
+    pub(crate) fn client_config(
+        &self,
+        verifier: std::sync::Arc<NodeVerifier>,
+    ) -> Result<rustls::ClientConfig, String> {
+        let verifier: std::sync::Arc<dyn ServerCertVerifier> = if self.accept_invalid_certs() {
+            std::sync::Arc::new(perry_ext_net::AcceptAnyChain)
         } else {
-            environment.ca_pems()
+            verifier
         };
-        build_node_tls_config(
-            ca_pems,
-            !has_explicit_ca,
-            self.servername.clone().filter(|name| !name.is_empty()),
-            self.check_server_identity_callback != 0,
-            accept_invalid_certs,
-            self.client_pfx.first(),
+        let mut config = build_node_tls_config(verifier, self.client_pfx.first())?;
+        config.alpn_protocols = self.alpn_protocols.clone().unwrap_or_default();
+        Ok(config)
+    }
+
+    /// The verifier a rejecting request with these options runs.
+    pub(crate) fn node_verifier(&self) -> NodeVerifier {
+        let skip_hostname = self.check_server_identity_callback != 0;
+        if let Some(ca) = &self.ca_pems {
+            return NodeVerifier::new(rustls::RootCertStore::empty().into(), ca, skip_hostname);
+        }
+        let public = webpki_roots::TLS_SERVER_ROOTS.iter().cloned();
+        let environment = perry_ffi::node_tls_client_environment();
+        NodeVerifier::new(
+            std::sync::Arc::new(public.collect()),
+            environment.ca_pems(),
+            skip_hostname,
         )
     }
 }
 
-#[derive(Debug)]
-struct NodeCaVerifier {
-    inner: std::sync::Arc<rustls::client::WebPkiServerVerifier>,
-    exact_trust: Vec<Vec<u8>>,
-    expected_server_name: Option<String>,
-    skip_hostname: bool,
-}
-
-#[derive(Debug)]
-struct AcceptInvalidCertificates;
-
-fn webpki_certificate_error(error: &rustls::Error) -> Option<&rustls_webpki::Error> {
-    let rustls::Error::InvalidCertificate(rustls::CertificateError::Other(other)) = error else {
-        return None;
-    };
-    other.0.downcast_ref::<rustls_webpki::Error>()
-}
-
-impl rustls::client::danger::ServerCertVerifier for AcceptInvalidCertificates {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        vec![
-            rustls::SignatureScheme::RSA_PKCS1_SHA1,
-            rustls::SignatureScheme::ECDSA_SHA1_Legacy,
-            rustls::SignatureScheme::RSA_PKCS1_SHA256,
-            rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
-            rustls::SignatureScheme::RSA_PKCS1_SHA384,
-            rustls::SignatureScheme::ECDSA_NISTP384_SHA384,
-            rustls::SignatureScheme::RSA_PKCS1_SHA512,
-            rustls::SignatureScheme::ECDSA_NISTP521_SHA512,
-            rustls::SignatureScheme::RSA_PSS_SHA256,
-            rustls::SignatureScheme::RSA_PSS_SHA384,
-            rustls::SignatureScheme::RSA_PSS_SHA512,
-            rustls::SignatureScheme::ED25519,
-            rustls::SignatureScheme::ED448,
-        ]
-    }
-}
-
-impl rustls::client::danger::ServerCertVerifier for NodeCaVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &rustls::pki_types::CertificateDer<'_>,
-        intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        server_name: &rustls::pki_types::ServerName<'_>,
-        ocsp_response: &[u8],
-        now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        let expected_name = self
-            .expected_server_name
-            .as_ref()
-            .and_then(|name| rustls::pki_types::ServerName::try_from(name.clone()).ok());
-        let verification_name = expected_name.as_ref().unwrap_or(server_name);
-        match self.inner.verify_server_cert(
-            end_entity,
-            intermediates,
-            verification_name,
-            ocsp_response,
-            now,
-        ) {
-            Ok(verified) => Ok(verified),
-            Err(error) => {
-                let chain_was_valid = matches!(
-                    error,
-                    rustls::Error::InvalidCertificate(
-                        rustls::CertificateError::NotValidForName
-                            | rustls::CertificateError::NotValidForNameContext { .. }
-                    )
-                );
-                let exact_ca_leaf = self
-                    .exact_trust
-                    .iter()
-                    .any(|trusted| trusted.as_slice() == end_entity.as_ref())
-                    && matches!(
-                        webpki_certificate_error(&error),
-                        Some(rustls_webpki::Error::CaUsedAsEndEntity)
-                    );
-                let legacy_direct_chain = intermediates.is_empty()
-                    && matches!(
-                        webpki_certificate_error(&error),
-                        Some(rustls_webpki::Error::UnsupportedCertVersion)
-                    )
-                    && self.exact_trust.iter().any(|trusted| {
-                        legacy_direct_certificate_is_valid(end_entity.as_ref(), trusted, now)
-                    });
-                let hostname_valid = self.skip_hostname
-                    || certificate_matches_hostname(
-                        end_entity.as_ref(),
-                        verification_name.to_str().as_ref(),
-                    );
-                if hostname_valid && (chain_was_valid || exact_ca_leaf || legacy_direct_chain) {
-                    Ok(rustls::client::danger::ServerCertVerified::assertion())
-                } else {
-                    Err(error)
-                }
-            }
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        match self.inner.verify_tls12_signature(message, cert, dss) {
-            Err(error)
-                if matches!(
-                    webpki_certificate_error(&error),
-                    Some(rustls_webpki::Error::UnsupportedCertVersion)
-                ) && legacy_handshake_signature_is_valid(message, cert.as_ref(), dss) =>
-            {
-                Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-            }
-            result => result,
-        }
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &rustls::pki_types::CertificateDer<'_>,
-        dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        match self.inner.verify_tls13_signature(message, cert, dss) {
-            Err(error)
-                if matches!(
-                    webpki_certificate_error(&error),
-                    Some(rustls_webpki::Error::UnsupportedCertVersion)
-                ) && legacy_handshake_signature_is_valid(message, cert.as_ref(), dss) =>
-            {
-                Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-            }
-            result => result,
-        }
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        self.inner.supported_verify_schemes()
-    }
-}
-
-fn legacy_handshake_signature_is_valid(
-    message: &[u8],
-    certificate_der: &[u8],
-    signed: &rustls::DigitallySignedStruct,
-) -> bool {
-    use x509_cert::der::Decode;
-
-    let algorithm: &dyn ring::signature::VerificationAlgorithm = match signed.scheme {
-        rustls::SignatureScheme::RSA_PKCS1_SHA1 => {
-            &ring::signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY
-        }
-        rustls::SignatureScheme::RSA_PKCS1_SHA256 => &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-        rustls::SignatureScheme::RSA_PKCS1_SHA384 => &ring::signature::RSA_PKCS1_2048_8192_SHA384,
-        rustls::SignatureScheme::RSA_PKCS1_SHA512 => &ring::signature::RSA_PKCS1_2048_8192_SHA512,
-        rustls::SignatureScheme::RSA_PSS_SHA256 => &ring::signature::RSA_PSS_2048_8192_SHA256,
-        rustls::SignatureScheme::RSA_PSS_SHA384 => &ring::signature::RSA_PSS_2048_8192_SHA384,
-        rustls::SignatureScheme::RSA_PSS_SHA512 => &ring::signature::RSA_PSS_2048_8192_SHA512,
-        _ => return false,
-    };
-    let Ok(certificate) = x509_cert::Certificate::from_der(certificate_der) else {
-        return false;
-    };
-    let Some(public_key) = certificate
-        .tbs_certificate()
-        .subject_public_key_info()
-        .subject_public_key
-        .as_bytes()
-    else {
-        return false;
-    };
-    ring::signature::UnparsedPublicKey::new(algorithm, public_key)
-        .verify(message, signed.signature())
-        .is_ok()
-}
-
-/// webpki intentionally rejects pre-v3 endpoint certificates. Node/OpenSSL
-/// still accepts the v1 certificates in the Node v22 fixture corpus, so retain
-/// a narrow fallback for a leaf signed directly by a caller-supplied CA. The
-/// fallback verifies validity, issuer identity, and the RSA signature; all
-/// other chain shapes and algorithms continue to fail closed.
-fn legacy_direct_certificate_is_valid(
-    endpoint_der: &[u8],
-    trusted_ca_der: &[u8],
-    now: rustls::pki_types::UnixTime,
-) -> bool {
-    use x509_cert::der::{Decode, Encode};
-
-    let Ok(endpoint) = x509_cert::Certificate::from_der(endpoint_der) else {
-        return false;
-    };
-    let Ok(trusted_ca) = x509_cert::Certificate::from_der(trusted_ca_der) else {
-        return false;
-    };
-    if endpoint.tbs_certificate().version() != x509_cert::Version::V1
-        || endpoint.tbs_certificate().issuer() != trusted_ca.tbs_certificate().subject()
-    {
-        return false;
-    }
-    let now = now.as_secs();
-    for certificate in [&endpoint, &trusted_ca] {
-        let validity = certificate.tbs_certificate().validity();
-        if now < validity.not_before.to_unix_duration().as_secs()
-            || now > validity.not_after.to_unix_duration().as_secs()
-        {
-            return false;
-        }
-    }
-
-    let algorithm: &dyn ring::signature::VerificationAlgorithm =
-        match endpoint.signature_algorithm().oid.to_string().as_str() {
-            "1.2.840.113549.1.1.5" => {
-                &ring::signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY
-            }
-            "1.2.840.113549.1.1.11" => &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-            "1.2.840.113549.1.1.12" => &ring::signature::RSA_PKCS1_2048_8192_SHA384,
-            "1.2.840.113549.1.1.13" => &ring::signature::RSA_PKCS1_2048_8192_SHA512,
-            _ => return false,
-        };
-    let Some(public_key) = trusted_ca
-        .tbs_certificate()
-        .subject_public_key_info()
-        .subject_public_key
-        .as_bytes()
-    else {
-        return false;
-    };
-    let Some(signature) = endpoint.signature().as_bytes() else {
-        return false;
-    };
-    let Ok(message) = endpoint.tbs_certificate().to_der() else {
-        return false;
-    };
-    ring::signature::UnparsedPublicKey::new(algorithm, public_key)
-        .verify(&message, signature)
-        .is_ok()
-}
-
 fn build_node_tls_config(
-    ca_pems: &[Vec<u8>],
-    include_default_roots: bool,
-    expected_server_name: Option<String>,
-    skip_hostname: bool,
-    accept_invalid_certs: bool,
+    verifier: std::sync::Arc<dyn ServerCertVerifier>,
     client_pfx: Option<&(Vec<u8>, String)>,
 ) -> Result<rustls::ClientConfig, String> {
-    let mut roots = rustls::RootCertStore::empty();
-    if include_default_roots {
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    }
-    let mut exact_trust = Vec::new();
-    for pem in ca_pems {
-        let mut cursor = std::io::Cursor::new(pem);
-        for certificate in rustls_pemfile::certs(&mut cursor).flatten() {
-            exact_trust.push(certificate.as_ref().to_vec());
-            roots
-                .add(certificate)
-                .map_err(|error| format!("https: invalid CA certificate: {error}"))?;
-        }
-    }
-    if !ca_pems.is_empty() && exact_trust.is_empty() {
-        return Err("https: CA option contained no certificates".to_string());
-    }
-
     let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
-    let verifier: std::sync::Arc<dyn rustls::client::danger::ServerCertVerifier> =
-        if accept_invalid_certs {
-            std::sync::Arc::new(AcceptInvalidCertificates)
-        } else {
-            let inner = rustls::client::WebPkiServerVerifier::builder_with_provider(
-                std::sync::Arc::new(roots),
-                provider.clone(),
-            )
-            .build()
-            .map_err(|error| format!("https: invalid CA verifier: {error}"))?;
-            std::sync::Arc::new(NodeCaVerifier {
-                inner,
-                exact_trust,
-                expected_server_name,
-                skip_hostname,
-            })
-        };
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|error| format!("https: build TLS config: {error}"))
@@ -548,75 +255,6 @@ fn build_node_tls_config(
     )))
 }
 
-/// Node/OpenSSL falls back to the subject Common Name only when a certificate
-/// has no relevant DNS/IP Subject Alternative Name. webpki intentionally omits
-/// that legacy fallback, so apply the narrow compatibility rule after it has
-/// already validated the chain and returned only a name mismatch.
-fn certificate_matches_hostname(certificate_der: &[u8], expected: &str) -> bool {
-    use x509_cert::der::Decode;
-    use x509_cert::ext::pkix::{name::GeneralName, SubjectAltName};
-
-    let Ok(certificate) = x509_cert::Certificate::from_der(certificate_der) else {
-        return false;
-    };
-    if let Some(san_extension) = certificate
-        .tbs_certificate()
-        .extensions()
-        .and_then(|extensions| {
-            extensions
-                .iter()
-                .find(|extension| extension.extn_id.to_string() == "2.5.29.17")
-        })
-    {
-        let Ok(subject_alt_name) = SubjectAltName::from_der(san_extension.extn_value.as_bytes())
-        else {
-            return false;
-        };
-        let expected_ip = expected.parse::<std::net::IpAddr>().ok();
-        let mut has_relevant_name = false;
-        for name in &subject_alt_name.0 {
-            let matched = match name {
-                GeneralName::DnsName(dns) if expected_ip.is_none() => {
-                    has_relevant_name = true;
-                    dns_name_matches(dns.as_str(), expected)
-                }
-                GeneralName::IpAddress(bytes) if expected_ip.is_some() => {
-                    has_relevant_name = true;
-                    expected_ip.is_some_and(|ip| match ip {
-                        std::net::IpAddr::V4(ip) => bytes.as_bytes() == ip.octets(),
-                        std::net::IpAddr::V6(ip) => bytes.as_bytes() == ip.octets(),
-                    })
-                }
-                _ => false,
-            };
-            if matched {
-                return true;
-            }
-        }
-        if has_relevant_name {
-            return false;
-        }
-    }
-
-    expected.parse::<std::net::IpAddr>().is_err()
-        && certificate_common_name(certificate_der)
-            .is_some_and(|common_name| dns_name_matches(&common_name, expected))
-}
-
-fn dns_name_matches(pattern: &str, expected: &str) -> bool {
-    let pattern = pattern.trim_end_matches('.').to_ascii_lowercase();
-    let expected = expected.trim_end_matches('.').to_ascii_lowercase();
-    if pattern == expected {
-        return true;
-    }
-    let Some(suffix) = pattern.strip_prefix("*.") else {
-        return false;
-    };
-    expected
-        .strip_suffix(suffix)
-        .is_some_and(|prefix| prefix.ends_with('.') && !prefix[..prefix.len() - 1].contains('.'))
-}
-
 /// Parse the client TLS options off a NaN-boxed request options object.
 /// `ca` / `rejectUnauthorized` survive the JSON round-trip used by
 /// [`super::parse_options_object`]; `checkServerIdentity` is a function
@@ -629,14 +267,14 @@ fn dns_name_matches(pattern: &str, expected: &str) -> bool {
 pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
     unsafe {
         let mut tls = TlsOptions::default();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(opts_f64);
 
-        if let Some(opts) = super::parse_options_object(opts_f64) {
+        if let Some(opts) = super::parse_options_object(options.get()) {
             if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
                 tls.reject_unauthorized = Some(b);
             }
-            if let Some(ca) = opts.get("ca") {
-                collect_pems(ca, &mut tls.ca_pems);
-            }
+            tls.ca_pems = opts.get("ca").and_then(explicit_ca);
             let default_passphrase = opts
                 .get("passphrase")
                 .and_then(|value| value.as_str())
@@ -681,15 +319,25 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
         // `passphrase` through ordinary/prototype property lookup while its JSON
         // form drops the passphrase. Prefer the live values whenever they are
         // readable so the private key is decrypted with the caller's password.
-        if let Some(client_pfx) = live_pfx_entries(opts_f64) {
+        if let Some(client_pfx) = live_pfx_entries(options.get()) {
             tls.client_pfx = client_pfx;
         }
 
-        tls.check_server_identity_callback = closure_field(opts_f64, "checkServerIdentity");
+        if JsValue::from_bits(options.get().to_bits()).is_pointer() {
+            let alpn = perry_ffi::object_field_by_name(
+                JsValue::from_bits(options.get().to_bits()),
+                "ALPNProtocols",
+            );
+            if alpn.is_pointer() {
+                tls.alpn_protocols = Some(perry_ext_net::parse_alpn(f64::from_bits(alpn.bits())));
+            }
+        }
         tls.peer_certificate_cn = tls
             .client_pfx
             .iter()
             .find_map(|(der, passphrase)| pfx_common_name(der, passphrase));
+        // Last: a raw address, and every other read can move what it names.
+        tls.check_server_identity_callback = closure_field(options.get(), "checkServerIdentity");
 
         tls
     }
@@ -779,36 +427,34 @@ unsafe fn live_pfx_entries(options: f64) -> Option<Vec<(Vec<u8>, String)>> {
     }
 }
 
-/// Merge Agent-constructor TLS defaults into request-local options. Fields
-/// explicitly present on the request win, matching Node's option layering.
-pub(crate) fn merge_defaults(defaults: &TlsOptions, request: &mut TlsOptions) {
-    if request.reject_unauthorized.is_none() {
-        request.reject_unauthorized = defaults.reject_unauthorized;
+/// Layer the Agent's own TLS options over the request's: Node's
+/// `Agent.addRequest` spreads `agent.options` last, so the Agent wins.
+pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
+    if agent.reject_unauthorized.is_some() {
+        request.reject_unauthorized = agent.reject_unauthorized;
     }
-    if request.ca_pems.is_empty() {
-        request.ca_pems = defaults.ca_pems.clone();
+    if agent.ca_pems.is_some() {
+        request.ca_pems = agent.ca_pems.clone();
     }
-    if request.client_pfx.is_empty() {
-        request.client_pfx = defaults.client_pfx.clone();
-        request.peer_certificate_cn = defaults.peer_certificate_cn.clone();
+    if !agent.client_pfx.is_empty() {
+        request.client_pfx = agent.client_pfx.clone();
+        request.peer_certificate_cn = agent.peer_certificate_cn.clone();
     }
-    if request.check_server_identity_callback == 0 {
-        request.check_server_identity_callback = defaults.check_server_identity_callback;
-        request.check_server_identity_from_agent = defaults.check_server_identity_callback != 0;
+    if agent.check_server_identity_callback != 0 {
+        request.check_server_identity_callback = agent.check_server_identity_callback;
+        request.check_server_identity_from_agent = true;
     }
-    if request.servername.is_none() {
-        request.servername = defaults.servername.clone();
+    if agent.servername.is_some() {
+        request.servername = agent.servername.clone();
     }
-    for (field, value) in &defaults.session_identity {
-        if !request
+    if agent.alpn_protocols.is_some() {
+        request.alpn_protocols = agent.alpn_protocols.clone();
+    }
+    for (field, value) in &agent.session_identity {
+        request.session_identity.retain(|(name, _)| name != field);
+        request
             .session_identity
-            .iter()
-            .any(|(request_field, _)| request_field == field)
-        {
-            request
-                .session_identity
-                .push((field.clone(), value.clone()));
-        }
+            .push((field.clone(), value.clone()));
     }
 }
 
@@ -894,25 +540,6 @@ fn pfx_private_keys(pfx: &p12::PFX, passphrase: &str) -> Result<Vec<Vec<u8>>, St
     Ok(keys)
 }
 
-pub(crate) fn certificate_common_name(certificate_der: &[u8]) -> Option<String> {
-    use x509_cert::der::Decode;
-
-    let certificate = x509_cert::Certificate::from_der(certificate_der).ok()?;
-    for rdn in certificate.tbs_certificate().subject().iter_rdn() {
-        for attribute in rdn.iter() {
-            if attribute.oid.to_string() != "2.5.4.3" {
-                continue;
-            }
-            if let Ok(value) =
-                x509_cert::ext::pkix::name::DirectoryString::try_from(&attribute.value)
-            {
-                return Some(value.value().into_owned());
-            }
-        }
-    }
-    None
-}
-
 fn pfx_certificate_and_key(
     der: &[u8],
     passphrase: &str,
@@ -931,39 +558,18 @@ fn pfx_certificate_and_key(
     Ok((certificates, private_key))
 }
 
-/// Run `checkServerIdentity(host, cert)` and return the value that refuses the
-/// peer. As in Node's `onConnectSecure`, every truthy result refuses, whatever
-/// its type, and that value is what the program's `'error'` listener gets.
-/// `Err` is what the callback threw. The value is unrooted: store it before the
-/// next allocation.
-pub(crate) unsafe fn check_server_identity_refusal(
-    options: &TlsOptions,
-    host: &str,
-) -> Option<Result<f64, f64>> {
-    unsafe {
-        let callback = options.check_server_identity_callback;
-        if callback == 0 {
-            return None;
-        }
-        unsafe extern "C" {
-            fn js_is_truthy(value: f64) -> i32;
-        }
-        let scope = perry_ffi::TransientRootScope::enter();
-        let callback = scope.root_addr(callback);
-        let host = scope.root_nanbox(f64::from_bits(
-            perry_ffi::JsValue::from_string_ptr(perry_ffi::alloc_string(host).as_raw()).bits(),
-        ));
-        let cert = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
-        let closure =
-            perry_ffi::JsClosure::from_raw(callback.get() as *const perry_ffi::RawClosureHeader);
-        let called = crate::server::call_catching(|| {
-            closure.call2(perry_ffi::JsThis::UNDEFINED, host.get(), cert.get())
-        });
-        match called.thrown {
-            Some(thrown) => Some(Err(thrown)),
-            None => (js_is_truthy(called.value) != 0).then_some(Ok(called.value)),
-        }
+/// Node reads a falsy `ca` as absent.
+fn explicit_ca(ca: &serde_json::Value) -> Option<Vec<Vec<u8>>> {
+    use serde_json::Value;
+    if matches!(ca, Value::Null | Value::Bool(false))
+        || ca.as_str() == Some("")
+        || ca.as_f64() == Some(0.0)
+    {
+        return None;
     }
+    let mut pems = Vec::new();
+    collect_pems(ca, &mut pems);
+    Some(pems)
 }
 
 /// Flatten a JSON `ca` value (string PEM, Node `Buffer` shape, a raw
@@ -1160,7 +766,7 @@ mod tests {
         assert!(!t.accept_invalid_certs());
 
         let mut t = TlsOptions::default();
-        t.ca_pems.push(b"pem".to_vec());
+        t.ca_pems = Some(vec![b"pem".to_vec()]);
         assert!(t.needs_custom_client());
         // ca alone does NOT bypass verification — it replaces the trust roots.
         assert!(!t.accept_invalid_certs());
@@ -1189,7 +795,7 @@ mod tests {
                 client_pfx: vec![(identity.clone(), "sample".to_string())],
                 ..TlsOptions::default()
             };
-            let built = options.client_config();
+            let built = options.client_config(options.node_verifier().into());
             assert!(built.is_ok(), "{:?}", built.err());
         }
     }
@@ -1209,49 +815,60 @@ mod tests {
     }
 
     #[test]
-    fn builds_node_ca_config_for_explicit_endpoint_certificate() {
-        let certificate = fixture(include_str!("../tests/fixtures/rsa_cert.crt.b64"));
-        assert!(
-            build_node_tls_config(&[certificate.clone()], false, None, false, false, None,).is_ok()
-        );
-        let certificate_der = rustls_pemfile::certs(&mut std::io::Cursor::new(&certificate))
-            .next()
-            .expect("fixture contains a certificate")
-            .expect("fixture certificate is valid");
-        assert!(certificate_matches_hostname(
-            certificate_der.as_ref(),
-            "localhost"
-        ));
-        assert!(!certificate_matches_hostname(
-            certificate_der.as_ref(),
-            "example.com"
-        ));
+    fn a_falsy_ca_keeps_the_default_roots() {
+        for absent in [json!(null), json!(""), json!(false), json!(0), json!(0.0)] {
+            assert_eq!(explicit_ca(&absent), None, "{absent}");
+        }
+        assert_eq!(explicit_ca(&json!([])), Some(Vec::new()));
+        assert_eq!(explicit_ca(&json!("a")), Some(vec![b"a".to_vec()]));
     }
 
     #[test]
-    fn verifies_directly_trusted_legacy_v1_certificate() {
+    fn the_agent_wins_over_the_request() {
+        let options = |name: &str, callback, reject| TlsOptions {
+            reject_unauthorized: Some(reject),
+            ca_pems: Some(vec![name.into()]),
+            check_server_identity_callback: callback,
+            servername: Some(name.to_string()),
+            session_identity: vec![("ciphers".to_string(), name.to_string())],
+            ..TlsOptions::default()
+        };
+        let request = options("request", 1, false);
+        let mut merged = request.clone();
+        merge_defaults(&TlsOptions::default(), &mut merged);
+        assert_eq!(merged, request);
+        merge_defaults(&options("agent", 2, true), &mut merged);
+        let expected = TlsOptions {
+            check_server_identity_from_agent: true,
+            ..options("agent", 2, true)
+        };
+        assert_eq!(merged, expected);
+    }
+
+    #[test]
+    fn verifies_directly_trusted_version_1_certificate() {
         let endpoint = fixture(include_str!("../tests/fixtures/agent3-cert.pem.b64"));
-        let trusted_ca = fixture(include_str!("../tests/fixtures/ca2-cert.pem.b64"));
-        let endpoint = rustls_pemfile::certs(&mut std::io::Cursor::new(&endpoint))
+        let endpoint = rustls_pemfile::certs(&mut endpoint.as_slice())
             .next()
             .unwrap()
             .unwrap();
-        let trusted_ca = rustls_pemfile::certs(&mut std::io::Cursor::new(&trusted_ca))
-            .next()
-            .unwrap()
-            .unwrap();
-        assert!(legacy_direct_certificate_is_valid(
-            endpoint.as_ref(),
-            trusted_ca.as_ref(),
-            rustls::pki_types::UnixTime::now(),
-        ));
-    }
-
-    #[test]
-    fn dns_name_matching_limits_wildcards_to_one_label() {
-        assert!(dns_name_matches("*.example.com", "api.example.com"));
-        assert!(!dns_name_matches("*.example.com", "a.b.example.com"));
-        assert!(!dns_name_matches("*.example.com", "example.com"));
+        let ca2 = fixture(include_str!("../tests/fixtures/ca2-cert.pem.b64"));
+        let verify = |ca: Vec<Vec<u8>>, name: &'static str| {
+            let options = TlsOptions {
+                ca_pems: Some(ca),
+                ..TlsOptions::default()
+            };
+            options.node_verifier().verify_server_cert(
+                &endpoint,
+                &[],
+                &name.try_into().unwrap(),
+                &[],
+                rustls::pki_types::UnixTime::now(),
+            )
+        };
+        assert!(verify(vec![ca2.clone()], "agent3").is_ok());
+        assert!(verify(vec![ca2], "example.com").is_err());
+        assert!(verify(Vec::new(), "agent3").is_err());
     }
 }
 

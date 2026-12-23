@@ -1,0 +1,3 @@
+before function function function function true
+after number function undefined string false
+true 5 replaced

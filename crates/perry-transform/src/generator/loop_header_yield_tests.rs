@@ -342,3 +342,145 @@ fn async_generator_yield_star_pulls_are_await_states() {
         "no delegated pull may remain an inline await"
     );
 }
+
+/// A builder closure in a loop condition is replayed by the linearizer, after
+/// the locals of the source body are collected. Its seed is written before the
+/// yield and read after it, so it needs storage that outlives the resume step.
+#[test]
+fn header_builder_locals_outlive_the_yield() {
+    let seed = 5;
+    let builder = Expr::Closure {
+        type_params: Vec::new(),
+        byte_offset: 0,
+        func_id: 9,
+        params: vec![Param {
+            byte_offset: 0,
+            id: seed,
+            name: "seed".to_string(),
+            ty: Type::Any,
+            default: None,
+            decorators: Vec::new(),
+            is_rest: false,
+            arguments_object: None,
+        }],
+        return_type: Type::Any,
+        body: vec![
+            Stmt::Expr(yield_num(1.0)),
+            Stmt::Return(Some(Expr::LocalGet(seed)), 0),
+        ],
+        captures: Vec::new(),
+        mutable_captures: Vec::new(),
+        captures_this: false,
+        captures_new_target: false,
+        construct_only: false,
+        enclosing_class: None,
+        is_arrow: true,
+        is_async: false,
+        is_generator: false,
+        is_strict: false,
+    };
+    let out = transformed(
+        vec![Stmt::While {
+            condition: Expr::Call {
+                callee: Box::new(builder),
+                args: vec![Expr::GlobalGet(0)],
+                type_args: Vec::new(),
+                byte_offset: 0,
+                byte_end: 0,
+                callee_text: None,
+            },
+            body: vec![],
+        }],
+        false,
+    );
+    assert_eq!(residual_yields(&out), 0, "{out:?}");
+    assert!(
+        out.iter()
+            .any(|s| matches!(s, Stmt::Let { id, .. } if *id == seed)),
+        "the generator frame must hold the seed: {out:?}"
+    );
+}
+
+/// A finally whose error an enclosing `try` handles becomes states, where a
+/// throw is routed like any other; the outermost one stays inlined. Closing a
+/// `for...of` never throws into a plain async function's handler.
+#[test]
+fn a_finally_with_an_enclosing_handler_is_linearized() {
+    let guarded = |body, forof_completion| Stmt::Try {
+        byte_offset: 0,
+        body,
+        catch: None,
+        finally: Some(vec![Stmt::Expr(Expr::Integer(1))]),
+        forof_completion,
+    };
+    let linearized = |plain_async, forof| {
+        super::linearize::set_linearize_plain_async(plain_async);
+        let suspend = Stmt::Expr(Expr::Yield {
+            byte_offset: 0,
+            value: None,
+            delegate: false,
+        });
+        let inner = guarded(vec![suspend], forof);
+        let (mut states, mut current) = (Vec::new(), Vec::new());
+        let (mut state_num, mut next_id) = (0, 100);
+        let (mut catches, mut finallys) = (Vec::new(), Vec::new());
+        linearize_body(
+            &[guarded(vec![inner], None)],
+            &mut states,
+            &mut current,
+            &mut state_num,
+            90,
+            &mut next_id,
+            91,
+            &mut catches,
+            &mut finallys,
+        );
+        super::linearize::set_linearize_plain_async(false);
+        finallys.iter().map(|f| f.linearized).collect::<Vec<_>>()
+    };
+    // Innermost first.
+    assert_eq!(linearized(false, None), [true, false]);
+    assert_eq!(linearized(false, Some(7)), [true, false]);
+    assert_eq!(linearized(true, None), [true, false]);
+    assert_eq!(linearized(true, Some(7)), [false, false]);
+}
+
+/// A suspending `finally` inside a suspending `finally` has a completion
+/// record of its own; one after it takes the record of the first again.
+#[test]
+fn a_nested_suspending_finally_has_its_own_record() {
+    let suspend = || {
+        Stmt::Expr(Expr::Yield {
+            byte_offset: 0,
+            value: None,
+            delegate: false,
+        })
+    };
+    let guarded = |finally| Stmt::Try {
+        byte_offset: 0,
+        body: vec![suspend()],
+        catch: None,
+        finally: Some(finally),
+        forof_completion: None,
+    };
+    let (mut states, mut current) = (Vec::new(), Vec::new());
+    let (mut state_num, mut next_id) = (0, 100);
+    let (mut catches, mut finallys) = (Vec::new(), Vec::new());
+    linearize_body(
+        &[
+            guarded(vec![guarded(vec![suspend()])]),
+            guarded(vec![suspend()]),
+        ],
+        &mut states,
+        &mut current,
+        &mut state_num,
+        90,
+        &mut next_id,
+        91,
+        &mut catches,
+        &mut finallys,
+    );
+    // Innermost first.
+    let depths: Vec<_> = finallys.iter().map(|f| f.depth).collect();
+    assert_eq!(depths, [1, 0, 0]);
+}

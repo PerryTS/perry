@@ -437,6 +437,19 @@ fn coff_archive_dedup_drops_only_fully_provided_members() {
     let symbols = collect_archive_symbols_flat(&llvm_nm, &trimmed);
     assert!(symbols.contains("ui_only_symbol"));
     assert!(!symbols.contains("runtime_canonical"));
+
+    // The path of an install without LLVM's binutils.
+    let lib_exe = super::find_msvc_lib_exe().expect("Windows MSVC must provide lib.exe");
+    let written = temp.path().join("written.lib");
+    super::coff_archive::write_with_lib_exe(
+        &lib_exe,
+        &written,
+        temp.path(),
+        std::slice::from_ref(&current_rustc_cgu),
+    )
+    .unwrap();
+    let symbols = collect_archive_symbols_flat(Path::new("no-such-nm"), &written);
+    assert!(symbols.contains("ui_only_symbol"));
 }
 
 #[cfg(target_os = "windows")]

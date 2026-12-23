@@ -1255,6 +1255,64 @@ pub(crate) fn push_spec_declined(arr: *mut ArrayHeader, value: f64) -> *mut Arra
     js_array_push_f64(cleaned, value)
 }
 
+/// `arr.push(...items)` with any number of items, for a receiver proven an
+/// Array whose `push` is the realm's (23.1.3.23): one length read, one Set per
+/// item, one length Set. Returns the (possibly reallocated) head. An
+/// integrity level or a read-only `length` throws before anything is written.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_push_variadic(
+    arr: *mut ArrayHeader,
+    items: *const f64,
+    count: u32,
+) -> *mut ArrayHeader {
+    let arr = clean_arr_ptr_mut(arr);
+    if arr.is_null() {
+        crate::collection_iter::throw_type_error("Array.prototype.push called on no Array");
+    }
+    // The items are read once, into roots, before anything can collect.
+    let scope = gc::RuntimeHandleScope::new();
+    let arr_handle = scope.root_raw_mut_ptr(arr);
+    let args = super::generic_object::root_args(&scope, items, count as usize);
+    if crate::array::array_iteration_is_exotic(arr) {
+        // An indexed accessor or prototype index can run code between the
+        // Sets: the generic algorithm, over one length read.
+        let values: Vec<f64> = args.iter().map(|a| a.get_nanbox_f64()).collect();
+        let recv = f64::from_bits(crate::value::JSValue::pointer(arr as *mut u8).bits());
+        push_guard(arr, count);
+        super::generic_object::object_push(recv, values.as_ptr(), values.len());
+        return clean_arr_ptr_mut(arr_handle.get_raw_mut_ptr::<ArrayHeader>());
+    }
+    push_guard(arr, count);
+    for arg in &args {
+        let head = js_array_push_f64_spec(
+            arr_handle.get_raw_mut_ptr::<ArrayHeader>(),
+            arg.get_nanbox_f64(),
+        );
+        arr_handle.set_raw_mut_ptr(head);
+    }
+    arr_handle.get_raw_mut_ptr::<ArrayHeader>()
+}
+
+/// [`js_array_push_variadic`] over the elements of `list`, the argument list
+/// a spread call collected (a dense array no program code has seen).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_push_list(
+    arr: *mut ArrayHeader,
+    list: *const ArrayHeader,
+) -> *mut ArrayHeader {
+    let list = clean_arr_ptr(list);
+    if list.is_null() {
+        return js_array_push_variadic(arr, ptr::null(), 0);
+    }
+    let (items, count) = unsafe {
+        (
+            crate::array::array_elements_ptr(list) as *const f64,
+            (*list).length,
+        )
+    };
+    js_array_push_variadic(arr, items, count)
+}
+
 /// The observable Set/Set-length path for push when indexed descriptors,
 /// sparse storage, or prototype indices make the dense append inequivalent.
 fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
@@ -2358,3 +2416,13 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
 #[used(compiler)]
 static KEEP_UNSHIFT_VARIADIC: extern "C" fn(*mut ArrayHeader, *const f64, u32) -> *mut ArrayHeader =
     js_array_unshift_variadic;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_PUSH_VARIADIC: extern "C" fn(*mut ArrayHeader, *const f64, u32) -> *mut ArrayHeader =
+    js_array_push_variadic;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_PUSH_LIST: extern "C" fn(*mut ArrayHeader, *const ArrayHeader) -> *mut ArrayHeader =
+    js_array_push_list;

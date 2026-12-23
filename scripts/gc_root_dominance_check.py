@@ -1854,6 +1854,7 @@ POLL_CAPABLE_RUNTIME = {
     "js_symbol_new",
     "js_text_decoder_new",
     "js_url_coerce_base", "js_url_coerce_string",
+    "js_value_to_string_method_arg",
     "js_value_to_string_with_encoding",
     "js_value_to_string_with_encoding_or_radix",
     "js_writable_stream_new_from_sink_object",

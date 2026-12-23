@@ -35,6 +35,7 @@ Native Executable
 | `perry-codegen-js` | Legacy JavaScript code generator (still present for the JS minifier; `perry-codegen-wasm` serves `--target web-legacy`) |
 | `perry-codegen-swiftui` | SwiftUI code generation for WidgetKit extensions |
 | `perry-math` | `Math.*` as Node computes it (V8 fdlibm, glibc `pow`), shared by constant folding in `perry-hir` and the runtime |
+| `perry-x509` | OpenSSL's rules on which certificate issued which, shared by the TLS verifier in `perry-ext-net` and the certificate object in `perry-runtime` |
 | `perry-runtime` | Runtime library: NaN-boxed values, GC, arena allocator, objects, arrays, strings |
 | `perry-wasm-host-native` | WebAssembly engine linked by native renderers that enable `perry-runtime/native-host-wasm`. The runtime uses host jobs for asynchronous operations and keeps engine-owned memory alive through ArrayBuffer leases. |
 | `perry-ffi` | Stable interface used by native binding crates |
@@ -101,6 +102,6 @@ program names `DisplayNames` (as a property, a computed key or a string, includi
 `new Function` body). Dynamic code alone does not select it. A program that selects it grows by about 7 MB of data (3.7 MB of `perry-intl-data` names,
 date fields and parent locales, 3.3 MB of ICU4X language, script, variant and currency names); every other
 program links none of it, and `of` then returns its `fallback`.
-The default `intl-datetime` feature adds the CLDR date-time interval patterns `formatRange` uses, for every calendar, and the Gregorian `dateStyle` patterns (about 450 KB), linked only by programs that install `Intl.DateTimeFormat`.
+The default `intl-datetime` feature adds the CLDR date-time interval patterns `formatRange` uses, for every calendar, the Gregorian `dateStyle` patterns, and the flexible day periods and rules a `dayPeriod` option writes (about 530 KB), linked only by programs that install `Intl.DateTimeFormat`.
 All of them select data from the `perry-intl-data` workspace member. Its README describes the
 Unicode data versions and regeneration commands.

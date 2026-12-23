@@ -36,6 +36,7 @@ fn dispose(this: JsThis, resolves_when_not_listening: bool) -> f64 {
             result.get_nanbox_f64(),
             close,
             receiver.get_nanbox_f64(),
+            &[],
         );
     });
     if let Err(reason) = outcome {

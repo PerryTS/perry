@@ -386,6 +386,7 @@ jobs:
         run: |
           python3 tests/tooling/infrastructure/test_release_pipeline.py
           python3 tests/tooling/infrastructure/test_strip_archive_members.py
+          python3 tests/tooling/infrastructure/test_release_fixture_deps.py
           python3 -m unittest discover -s tests/tooling/infrastructure -p 'test_runtime_test_batches.py'
           node --test tests/tooling/publish/platform-visibility.test.mjs
 
@@ -4998,6 +4999,8 @@ jobs:
         if: matrix.os == 'macos-15'
         env:
           RUST_TEST_THREADS: '1'
+          # `@AppIntent(schema:)` first ships in the Xcode 26 SDKs.
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: PERRY_RUNTIME_DIR="$PWD/target/release" cargo test --release -p perry --test macos_app_bundle
 
       - name: Pre-build Apple UI libs for cross-compile (macOS only)

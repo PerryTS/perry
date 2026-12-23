@@ -276,8 +276,8 @@ struct LazyRefs {
 
 /// Visit every global symbol of an object or archive as `(name, defined)`,
 /// with the name as the object format spells it. A file with a member the
-/// native reader does not parse (LLVM bitcode, a COFF import member) goes to
-/// `nm` whole, which reports nothing for a file it cannot read either.
+/// native reader does not parse (LLVM bitcode) goes to `nm` whole, which
+/// reports nothing for a file it cannot read either.
 #[cfg(test)]
 fn global_symbols(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bool)) {
     global_symbols_and_weak(path, nm, &mut |name, defined, weak| {
@@ -312,13 +312,21 @@ fn global_symbols_and_weak(path: &Path, nm: &str, visit: &mut dyn FnMut(&str, bo
     }
 }
 
+/// The native objects of a file. A COFF short import member is left out: it
+/// defines a DLL's function, never a Perry symbol.
 fn parse_members(data: &[u8]) -> Option<Vec<object::File<'_>>> {
     let Ok(archive) = object::read::archive::ArchiveFile::parse(data) else {
         return Some(vec![object::File::parse(data).ok()?]);
     };
     archive
         .members()
-        .map(|member| object::File::parse(member.ok()?.data(data).ok()?).ok())
+        .filter_map(|member| {
+            let member = member.ok().and_then(|member| member.data(data).ok());
+            match member {
+                Some(bytes) if object::read::coff::ImportFile::parse(bytes).is_ok() => None,
+                member => Some(member.and_then(|bytes| object::File::parse(bytes).ok())),
+            }
+        })
         .collect()
 }
 
@@ -404,6 +412,22 @@ mod tests {
             assert_eq!(has("soft", true), weak_counts);
             assert_eq!(has("export_a", true), file == "lib.a");
         }
+    }
+
+    #[test]
+    fn a_short_import_member_does_not_send_an_archive_to_nm() {
+        let mut import = vec![0, 0, 0xff, 0xff, 0, 0, 0x64, 0x86, 0, 0, 0, 0];
+        let names = b"GetTickCount\0KERNEL32.dll\0";
+        import.extend((names.len() as u32).to_le_bytes());
+        import.extend([0, 0, 1 << 2, 0]);
+        import.extend(names);
+        let mut archive = b"!<arch>\n".to_vec();
+        archive.extend(format!("{:<48}{:<10}`\n", "KERNEL32.dll/", import.len()).bytes());
+        archive.extend(import);
+        assert_eq!(
+            parse_members(&archive).map(|members| members.len()),
+            Some(0)
+        );
     }
 
     /// One unreadable member must not hide the definitions of the others.

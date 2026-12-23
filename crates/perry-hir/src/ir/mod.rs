@@ -18,6 +18,8 @@ pub use native_function_source::{
 };
 mod constants;
 mod decl;
+mod export_names;
+pub use export_names::{default_import_binds_namespace, module_exports_name};
 mod expr;
 mod module;
 mod object_literal;
@@ -62,8 +64,8 @@ pub use source_text::SourceText;
 
 // ---- tool.rs ----
 pub use tool::{
-    tool_json_type, tools_manifest, tools_markdown, tools_mcp_schema, ToolDecl, ToolParam,
-    TOOL_GENERATED_KEYS,
+    tool_json_type, tool_result_nullable, tools_manifest, tools_markdown, tools_mcp_schema,
+    ToolDecl, ToolParam, APPLE_SEARCH_SCHEMA, TOOL_GENERATED_KEYS,
 };
 
 // ---- widget.rs ----

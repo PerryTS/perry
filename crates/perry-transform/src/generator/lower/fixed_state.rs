@@ -112,6 +112,7 @@ pub(super) fn state_local_ids(
     }
     for route in finallys {
         force_persistent.extend(refs(&route.body));
+        force_persistent.extend(route.forof_completion);
     }
     for route in delegations {
         force_persistent.extend([route.iter_id, route.result_id]);

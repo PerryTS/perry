@@ -57,6 +57,16 @@
 //! (`PERRY_FACTS_DUMP`) prints one `# quiet` line per site:
 //! `kind=read|element|value|elemvalue module= offset= verdict=quiet`, or
 //! `refused=<why>`.
+//!
+//! - **a typed-array key that may be `undefined`** (`ta_key_miss`, rule
+//!   R-TA-KEY-MISS, `derive::ta_key_miss`; an element read by its offset):
+//!   at every copy that may run (every HIR copy sharing the offset, every
+//!   summary instance's copy) the key is a Number, `undefined` or a BigInt
+//!   (for which nothing is claimed), at one of them it may be `undefined`,
+//!   and no receiver nor any object of a receiver's chain can hold a
+//!   property named "undefined", so the read under that key is `undefined`
+//!   and runs no code. Dump line `kind=ta-key-miss`; negative control `takeymiss`
+//!   (the key's kinds alone).
 
 use crate::bindings::{owner_metadata_written, ModuleBindings};
 use crate::derive::{SiteFacts, Verdict};
@@ -145,6 +155,7 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let string_sabotage = sabotage == Some("quiet-strings");
+    let key_miss_sabotage = sabotage == Some("takeymiss");
     let sabotage = sabotage == Some("quiet");
     let strings = strings_enabled() || string_sabotage;
     let m = &g.m;
@@ -204,6 +215,10 @@ pub(crate) fn collect(
     let mut elements: Sites<()> = BTreeMap::new();
     let mut stores: Sites<()> = BTreeMap::new();
     let mut numeric: Sites<()> = BTreeMap::new();
+    // R-TA-KEY-MISS: the key copies of each read site, of every HIR copy
+    // that may run. The fact is per (module, offset), so it is judged over
+    // all of them at once, after the loop.
+    let mut read_keys: BTreeMap<(u32, u32), Vec<NodeId>> = BTreeMap::new();
     // Element sites whose every receiver copy holds Strings alone.
     let mut string_elements: BTreeMap<(u32, u32), bool> = BTreeMap::new();
     // (module, offset) -> the receiver copies of the site that may run
@@ -248,6 +263,12 @@ pub(crate) fn collect(
                 (!(number || proven(false))).then_some("key:may-intercept"),
             );
         }
+        if e.op == crate::derive::ElementOp::Read && !dead_copy {
+            read_keys
+                .entry((e.module, e.byte_offset))
+                .or_default()
+                .extend(with_copies(e.idx));
+        }
         if strings {
             let all = string_sabotage || with_copies(e.recv).all(|n| strings_only(m, n));
             *string_elements
@@ -263,6 +284,39 @@ pub(crate) fn collect(
                 .or_insert(None),
             why,
         );
+    }
+    // R-TA-KEY-MISS: the sites some copy of whose key may be `undefined`
+    // (Numbers alone need no claim and get no line). Every copy is asked,
+    // also one whose key holds no `undefined`: a dropped key or one of
+    // another kind refuses the site, as does the first refusal of any
+    // (receiver, key) pair.
+    let mut key_miss: Sites<()> = BTreeMap::new();
+    for ((mi, offset), keys) in read_keys {
+        if !keys
+            .iter()
+            .any(|&i| m.nodes[i as usize].prim & prim::UNDEF != 0)
+        {
+            continue;
+        }
+        let live = &live_recvs[&(mi, offset)];
+        // No receiver copy holds anything: no pair below would be judged on
+        // an object, and nothing is claimed for a read that never runs.
+        let mut why = live
+            .iter()
+            .all(|&n| m.holds_nothing(n))
+            .then_some("receiver:empty");
+        for &idx in &keys {
+            for &recv in live {
+                match crate::derive::ta_key_miss(m, recv, idx) {
+                    Ok(_) => {}
+                    // Negative control: the key's kinds alone, the absence
+                    // of the property not asked.
+                    Err(w) if key_miss_sabotage && !w.starts_with("key:") => {}
+                    Err(w) => join(&mut why, Some(w)),
+                }
+            }
+        }
+        key_miss.insert((mi, offset, ()), why);
     }
     let mut values: Sites<String> = BTreeMap::new();
     for &(mi, offset, key, dst) in &g.load_sites {
@@ -338,10 +392,14 @@ pub(crate) fn collect(
         ("element", elements),
         ("ta-store-key", stores),
         ("ta-numeric-key", numeric),
+        ("ta-key-miss", key_miss),
         ("elemvalue", elem_values),
     ] {
         for ((mi, offset, ()), why) in map {
             let by_string = kind == "elemvalue" && string_elem_values.contains(&(mi, offset));
+            // The control `quiet` claims no key-miss site: that fact has
+            // its own control (`takeymiss`).
+            let sabotage = sabotage && kind != "ta-key-miss";
             let why = why.filter(|_| !sabotage);
             line(kind, mi, offset, "", why, by_string);
             if let (None, Some(mb)) = (why, bindings.get_mut(mi as usize)) {
@@ -349,6 +407,7 @@ pub(crate) fn collect(
                     "element" => mb.quiet_elements.push(offset),
                     "ta-store-key" => mb.quiet_ta_store_keys.push(offset),
                     "ta-numeric-key" => mb.numeric_ta_store_keys.push(offset),
+                    "ta-key-miss" => mb.ta_key_miss.push(offset),
                     _ => mb.primitive_elements.push(offset),
                 }
             }

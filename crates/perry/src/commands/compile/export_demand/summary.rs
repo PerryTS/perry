@@ -510,6 +510,15 @@ impl Visit for Mentions<'_> {
         }
         m.visit_children_with(self);
     }
+    /// A Solid directive `use:focus` reads the binding `focus` once the JSX
+    /// is expanded, which happens after this walk (#17238).
+    fn visit_jsx_attr_name(&mut self, name: &ast::JSXAttrName) {
+        if let ast::JSXAttrName::JSXNamespacedName(n) = name {
+            if &*n.ns.sym == "use" {
+                self.ident(&n.name.sym);
+            }
+        }
+    }
 }
 
 /// What the plan needs to order an item's reads: which names are hoisted

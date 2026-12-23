@@ -178,7 +178,7 @@
       "crates/perry-stdlib/src/sqlite/better.rs"
     ],
     "js_sqlite_close": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
+      "crates/perry-ext-better-sqlite3/src/database.rs",
       "crates/perry-stdlib/src/sqlite/better.rs"
     ],
     "js_sqlite_commit": [
@@ -201,14 +201,6 @@
     "js_sqlite_is_stmt_handle": [
       "crates/perry-ext-better-sqlite3/src/lib.rs",
       "crates/perry-stdlib/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_open": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
-      "crates/perry-stdlib/src/sqlite/better.rs"
-    ],
-    "js_sqlite_pragma": [
-      "crates/perry-ext-better-sqlite3/src/lib.rs",
       "crates/perry-stdlib/src/sqlite/better.rs"
     ],
     "js_sqlite_prepare": [

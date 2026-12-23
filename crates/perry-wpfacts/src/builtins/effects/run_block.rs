@@ -160,7 +160,7 @@ pub(super) fn run_block(
                         // The elements of a value read off a slot
                         // (`elems(field(arg(0), pathname))`): a load of any
                         // key on those values, which runs their getters.
-                        [_, .., RealmSlotStep::Elems] => {
+                        [_, .., RealmSlotStep::Elems | RealmSlotStep::Got] => {
                             let v = run.slot(m, s);
                             let ek = m.elem_key();
                             let dst = m.node_l("native-elems-read");
@@ -882,6 +882,7 @@ pub(super) fn slot_text(s: &RealmSlot) -> String {
     for st in s.steps.iter() {
         out = match st {
             RealmSlotStep::Elems => format!("elems({out})"),
+            RealmSlotStep::Got => format!("got({out})"),
             RealmSlotStep::Iterated => format!("iterated({out})"),
             RealmSlotStep::OwnValues => format!("values({out})"),
             RealmSlotStep::StrKey => format!("strkey({out})"),

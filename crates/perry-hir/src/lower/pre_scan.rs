@@ -146,6 +146,9 @@ pub(crate) fn pre_register_enum(e: &ast::TsEnumDecl, ctx: &mut LoweringContext) 
     if !e.declare && ctx.lookup_local(&name).is_none() {
         ctx.define_local(name.clone(), crate::types::Type::Any);
         ctx.pre_registered_module_vars.insert(name.clone());
-        ctx.pre_registered_module_var_decls.insert(name);
+        ctx.pre_registered_module_var_decls.insert(name.clone());
+    }
+    if !e.declare {
+        ctx.enum_locals.extend(ctx.lookup_local(&name));
     }
 }

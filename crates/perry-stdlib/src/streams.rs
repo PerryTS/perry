@@ -353,6 +353,7 @@ unsafe fn settle_stream_action_promise(promise: *mut Promise, actions: &[*mut Pr
 }
 
 mod byob;
+mod byte_transfer;
 mod state;
 #[cfg(test)]
 pub(crate) use state::stream_registry_presence_for_test;
@@ -365,6 +366,7 @@ mod controller;
 mod from_source;
 mod gc;
 mod idalloc;
+pub(crate) mod inspect;
 mod native;
 mod objects;
 mod pipe;
@@ -391,7 +393,9 @@ pub use from_source::{
     js_jsx_render_stream_from_value, js_readable_stream_from_blob,
     js_readable_stream_from_iterable, js_readable_stream_from_response,
 };
-pub(crate) use readable::{alloc_closed_readable, alloc_readable_from_bytes};
+pub(crate) use readable::{
+    alloc_closed_readable, alloc_errored_readable, alloc_readable_from_bytes,
+};
 pub use readable::{
     js_readable_stream_cancel, js_readable_stream_deferred_byte_source,
     js_readable_stream_get_reader, js_readable_stream_get_reader_with_options,
@@ -626,6 +630,14 @@ pub(crate) fn stream_id(value: f64) -> usize {
     }
 }
 
+/// The reason of a stream already in the errored state (no chunk left to read).
+pub(crate) fn errored_readable_reason(stream: RsRef) -> Option<f64> {
+    with_rs(stream, |s| {
+        (s.state == ReadableState::Errored).then(|| f64::from_bits(s.error_value()))
+    })
+    .flatten()
+}
+
 /// The error a readable stream ended with, if any. A stream built from an
 /// iterable that threw keeps it in `pending_error_after_chunks` until a reader
 /// has popped the queued chunks, so check both.
@@ -743,17 +755,6 @@ unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
     } else {
         None
     }
-}
-
-unsafe fn is_byte_stream_enqueue_chunk(chunk_bits: u64) -> bool {
-    let Some(addr) = raw_pointer_addr(chunk_bits) else {
-        return false;
-    };
-    perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
-        || perry_runtime::buffer::is_data_view(addr)
-        || perry_runtime::buffer::is_uint8array_buffer(addr)
-        || (perry_runtime::buffer::is_registered_buffer(addr)
-            && !perry_runtime::buffer::is_any_array_buffer(addr))
 }
 
 unsafe fn make_error_with_message(msg: &str) -> u64 {
@@ -919,10 +920,10 @@ pub(super) unsafe fn acquire_reader(r: RsRef, byob: bool) -> Result<ReaderRef, A
     if s.reader_handle().is_some() {
         return Err(AcquireError::Locked);
     }
-    let (state, error) = (s.state, s.error_value());
+    let (state, error, drained) = (s.state, s.error_value(), s.chunks_empty());
     drop(rec);
     let closed_p = internal_promise();
-    if state == ReadableState::Closed {
+    if state == ReadableState::Closed && drained {
         js_promise_resolve(closed_p, f64::from_bits(TAG_UNDEFINED));
     } else if state == ReadableState::Errored {
         js_promise_reject(closed_p, f64::from_bits(error));

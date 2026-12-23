@@ -228,6 +228,7 @@ pub(super) fn family_member(
             m.add_tok(dst, bf);
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         // An error object's template does not keep its kind (`error_tok`,
         // the runtime's errors): its `constructor` is any Error-family one.
         Some(Mem::Ctor) => {
@@ -432,7 +433,7 @@ fn wrapper_member(m: &mut Model, t: Option<Tok>, protos: &[&str], name: &str, ds
                 .named(at.name, m)
                 .and_then(|h| m.declarations.property(h, name, m))
                 .and_then(|p| p.native),
-            None => None,
+            Some(members::RealmFind::Unstated) | None => None,
         };
         let f = match identity {
             Some(identity) => m.tok(TokKind::BuiltinFn(Native::Member {
@@ -560,6 +561,7 @@ fn realm_chain_load(
     };
     match members::realm_chain_find(start, name) {
         members::RealmFind::Absent => m.add_prim(dst, prim::UNDEF),
+        members::RealmFind::Unstated => return false,
         members::RealmFind::Own(p, holder) => {
             if let Some(k) = realm_prim(p) {
                 m.add_prim(dst, k);
@@ -588,7 +590,7 @@ fn realm_chain_load(
                 // A reference to an intrinsic the realm declares
                 // (`%AsyncGeneratorFunctionPrototype%.prototype` is
                 // `%AsyncGeneratorPrototype%`, ECMA-262 27.4.3.2): its token.
-                if declared_data_value(m, p, dst) {
+                if declared_data_value(m, p, None, dst) {
                     return true;
                 }
                 // Provider object references use the provider's birth token.
@@ -599,6 +601,25 @@ fn realm_chain_load(
         }
     }
     true
+}
+
+/// A realm data record is the same ordinary object on every read. Use
+/// the nullrecord model for its fields, writes and absent prototype, and
+/// the realm birth identity so writes through any alias reach every read.
+fn realm_null_record(m: &mut Model, name: &'static str, dst: NodeId) {
+    if let Some((_, tokens)) = m.host_births.iter().find(|(birth, _)| *birth == name) {
+        m.add_tok(dst, tokens[0]);
+        return;
+    }
+    let entry = members::realm_entry(name).expect("declared null-prototype record");
+    let t = anon_tmpl(m, "nullrecord");
+    m.host_births.push((name, vec![t]));
+    for p in entry.own {
+        let a = m.atom(p.key);
+        let field = m.field(t, a);
+        m.add_prim(field, realm_prim(p).expect("primitive record field"));
+    }
+    m.add_tok(dst, t);
 }
 
 /// The primitive kind of the realm's own data property `p`; `None` for
@@ -1088,12 +1109,16 @@ pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: No
     let Some(entry) = descriptor_prototype(m, t) else {
         return false;
     };
+    let holder = match m.toks[t as usize] {
+        TokKind::NativeProto(_, Some(ns)) => proto_family(ns).map(|(family, _, _)| family),
+        _ => None,
+    };
     let mut complete = true;
     for p in entry.own {
         if !descriptor_key_matches(m, key, p) || matches!(p.value, V::Accessor { .. }) {
             continue;
         }
-        complete &= declared_data_value(m, p, dst);
+        complete &= declared_data_value(m, p, holder, dst);
     }
     super::native_protocol::observe_descriptor_writes(m, t, key, dst, DescriptorPart::Value);
     complete
@@ -1102,9 +1127,21 @@ pub(crate) fn prototype_descriptor_data(m: &mut Model, t: Tok, key: Key, dst: No
 /// `dst` gets the value the realm declares for data property `p`: a
 /// primitive of its kind, a declared prototype or native function. `false`
 /// for a value the declaration does not represent.
+///
+/// Rule R-DESC-OBJ: the [[Value]] of an own data property is the value a
+/// [[Get]] of it on its holder gives (ECMA-262 10.1.5.1
+/// OrdinaryGetOwnProperty step 5, 10.1.8.1 OrdinaryGet step 3). So where
+/// a read of `p` on a prototype of family `holder` gives the realm's
+/// null-prototype record (`Mem::NullRecord`, `realm_null_record`:
+/// `Array.prototype[@@unscopables]`, 23.1.3.41, an ordinary object with a
+/// null [[Prototype]] and Boolean data properties), the descriptor read
+/// (20.1.2.8, 20.1.2.9) gives that same object: its keys and value kinds
+/// are the realm declaration's, and a store through either read is a
+/// store on the one token.
 fn declared_data_value(
     m: &mut Model,
     p: &perry_hir::realm_manifest::RealmOwn,
+    holder: Option<Family>,
     dst: NodeId,
 ) -> bool {
     use perry_hir::realm_manifest::{RealmKind as K, RealmOwnValue as V};
@@ -1124,10 +1161,39 @@ fn declared_data_value(
             identity: value.name,
             holder: None,
         })),
+        K::Namespace if !m.desc_obj_sabotage && read_gives_record(holder, p, value) => {
+            realm_null_record(m, value.name, dst);
+            return true;
+        }
         _ => return false,
     };
     m.add_tok(dst, token);
     true
+}
+
+/// Does a read of the realm's own property `p` on a prototype of family
+/// `holder` give the null-prototype record the realm declares as `value`
+/// (`members::member`, the model of that read), every own property of the
+/// declaration a primitive data property under a String key?
+fn read_gives_record(
+    holder: Option<Family>,
+    p: &perry_hir::realm_manifest::RealmOwn,
+    value: &perry_hir::realm_manifest::RealmEntry,
+) -> bool {
+    let Some(family) = holder else {
+        return false;
+    };
+    let name = match (p.symbol, p.key.strip_prefix("@@")) {
+        (true, Some(wk)) => format!("{WK_PREFIX}{wk}"),
+        (true, None) => return false,
+        (false, _) => p.key.to_string(),
+    };
+    members::member(family, &name) == Some(Mem::NullRecord(value.name))
+        && value.proto.is_none()
+        && value
+            .own
+            .iter()
+            .all(|q| !q.symbol && realm_prim(q).is_some())
 }
 
 /// The realm declaration of native prototype token `t` when the realm
@@ -1184,7 +1250,9 @@ fn realm_proto_computed(
                 }
                 None if !symbols.contains(&p.key) => {
                     symbols.push(p.key);
-                    if matches!(p.value, V::Accessor { .. }) || !declared_data_value(m, p, dst) {
+                    if matches!(p.value, V::Accessor { .. })
+                        || !declared_data_value(m, p, None, dst)
+                    {
                         opaque_member(m, dst);
                     }
                 }
@@ -1419,6 +1487,7 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
             m.add_tok(dst, bf);
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         // `@@species` is the constructor itself; `constructor` is the
         // chain's (`Function` for a constructor, `Object` for a namespace).
         Some(Mem::Ctor) if name == "@@__perry_wk_species" => m.add_tok(dst, t),
@@ -1577,6 +1646,7 @@ pub fn prim_load(m: &mut Model, prim: u16, key: Key, dst: NodeId) {
             m.len_u32_into(dst)
         }
         Some(Mem::Prim(p)) => m.add_prim(dst, p),
+        Some(Mem::NullRecord(name)) => realm_null_record(m, name, dst),
         Some(Mem::Ctor) => {
             for fam in members::prim_families(prim) {
                 family_ctor(m, fam, dst);

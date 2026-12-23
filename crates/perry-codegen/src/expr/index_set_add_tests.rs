@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
+use crate::testing::past_stack_guard;
 use crate::{compile_module, CompileOptions};
 
 const SRC: &str = "export function storeAny(a: any[], i: number, v: any): void { a[i] = v; }\n\
@@ -26,6 +27,11 @@ const GROWABLE: FactsArrRep = FactsArrRep {
 /// IR of `SRC`; with `rep`, `storeNum`'s `a` is `Arr(rep)`, and with `key`
 /// every `a[i]` site has that key interval.
 fn ir(rep: Option<FactsArrRep>, key: Option<(i64, i64)>) -> String {
+    ir_for(None, rep, key)
+}
+
+/// [`ir`] for `target` (`None`: the host).
+fn ir_for(target: Option<&str>, rep: Option<FactsArrRep>, key: Option<(i64, i64)>) -> String {
     let src = SRC.to_string();
     let m = std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
@@ -56,6 +62,7 @@ fn ir(rep: Option<FactsArrRep>, key: Option<(i64, i64)>) -> String {
         }
     }
     let opts = CompileOptions {
+        target: target.map(str::to_string),
         emit_ir_only: true,
         program_facts: ProgramFactsView {
             elision: Arc::new(elision),
@@ -117,10 +124,20 @@ fn branch(b: &str) -> &str {
 
 #[test]
 fn the_guarded_store_appends_at_the_length_inline() {
-    let f = body(&ir(None, None), "storeAny");
-    // The hole arm admits `idx <=u length` and stores `length = idx + 1`
-    // only on the append edge.
-    assert!(f.contains("idxset.runtime_key.add"), "{f}");
+    for target in crate::testing::NATIVE_TARGETS {
+        the_guarded_store_appends_inline(target);
+    }
+}
+
+fn the_guarded_store_appends_inline(target: &str) {
+    let f = body(&ir_for(Some(target), None, None), "storeAny");
+    // The hole arm admits `idx <=u length`; behind the store, `length = idx +
+    // 1` is written only over a hole at the length.
+    let publish = block(&f, "idxset.runtime_key.publish");
+    assert!(
+        publish.contains("load i32") && publish.contains("icmp eq i32"),
+        "{publish}"
+    );
     assert!(f.contains("icmp ule i32"), "{f}");
     let append = block(&f, "idxset.runtime_key.append");
     assert!(
@@ -152,14 +169,21 @@ fn the_guarded_store_appends_at_the_length_inline() {
         claim.matches(", 10240").count(),
         "{f}"
     );
-    // The claim branches to the block that makes the note call.
+    // The claim branches to the block that makes the note call, past the
+    // stack check that may stand in front of a call. Block labels are unique
+    // within one clone of the function only.
+    let clone = f
+        .split("\ndefine ")
+        .find(|clone| clone.contains("\nidxset.runtime_key.laynote.add."))
+        .expect("the claim's function");
     let noted = branch(&claim);
     let target = noted
         .split("label %")
         .nth(1)
         .and_then(|t| t.split(',').next())
         .expect("the claim's taken edge");
-    let note = block(&f, target);
+    let target = past_stack_guard(clone, target);
+    let note = block(clone, &target);
     assert!(
         note.contains("@js_gc_note_slot_layout_aware("),
         "{target}: {note}"

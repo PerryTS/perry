@@ -34,7 +34,7 @@ pub(super) fn emit_record(
     let accessor = llmod.define_function(&format!("{prefix}__async_record"), I64, vec![]);
     let blk = accessor.create_block("entry");
     // Cyclic dependencies can call hoisted functions before this module's
-    // body. Literal preparation contains no user statements or class statics.
+    // body. Module preparation contains no user statements or class statics.
     blk.call_void(&format!("__perry_prepare_literals_{prefix}"), &[]);
     let addr = format!("ptrtoint (ptr @{record} to i64)");
     blk.call_void(

@@ -11,22 +11,26 @@ pub unsafe extern "C" fn js_webcrypto_sign(
     key_bits: f64,
     data_bits: f64,
 ) -> *mut Promise {
-    let algo_name = match extract_hmac_or_hash(algo_bits.to_bits()) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_f64(algo_bits);
+    let key_bits = arguments.root_nanbox_f64(key_bits);
+    let data_bits = arguments.root_nanbox_f64(data_bits);
+    let algo_name = match extract_hmac_or_hash(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
         }
     };
     let algo_upper = algo_name.to_ascii_uppercase();
-    let key_addr = strip_ptr(key_bits.to_bits());
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
             return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
         }
     };
-    let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
-    let data_bytes = bytes_from_jsvalue(data_bits.to_bits());
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
     let sig = if algo_upper == "HMAC" {
         if mat.algo != KeyAlgo::Hmac || mat.kind != KeyKind::Secret {
             return reject_with_dom_exception(
@@ -60,12 +64,12 @@ pub unsafe extern "C" fn js_webcrypto_sign(
         {
             return reject_with_dom_exception(name, message);
         }
-        let output_length = match kmac_output_length(algo_bits.to_bits()) {
+        let output_length = match kmac_output_length(algo_bits.get_nanbox_u64()) {
             Ok(length) => length,
             Err((name, message)) => return reject_with_dom_exception(name, message),
         };
-        let customization =
-            object_field_bytes(algo_bits.to_bits(), b"customization").unwrap_or_else(Vec::new);
+        let customization = object_field_bytes(algo_bits.get_nanbox_u64(), b"customization")
+            .unwrap_or_else(Vec::new);
         match compute_kmac(
             key_algo,
             &key_bytes,
@@ -156,7 +160,8 @@ pub unsafe extern "C" fn js_webcrypto_sign(
         {
             return reject_with_dom_exception(name, message);
         }
-        let context = object_field_bytes(algo_bits.to_bits(), b"context").unwrap_or_default();
+        let context =
+            object_field_bytes(algo_bits.get_nanbox_u64(), b"context").unwrap_or_default();
         match ml_dsa_sign(key_algo, &key_bytes, &data_bytes, &context) {
             Some(signature) => signature,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -210,7 +215,7 @@ pub unsafe extern "C" fn js_webcrypto_sign(
         {
             return reject_with_dom_exception(name, message);
         }
-        let salt_len = object_field_bits(algo_bits.to_bits(), b"saltLength")
+        let salt_len = object_field_bits(algo_bits.get_nanbox_u64(), b"saltLength")
             .and_then(number_from_bits)
             .unwrap_or(32) as usize;
         let private_key = match RsaPrivateKey::from_pkcs8_der(&key_bytes) {
@@ -235,23 +240,28 @@ pub unsafe extern "C" fn js_webcrypto_verify(
     sig_bits: f64,
     data_bits: f64,
 ) -> *mut Promise {
-    let algo_name = match extract_hmac_or_hash(algo_bits.to_bits()) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_f64(algo_bits);
+    let key_bits = arguments.root_nanbox_f64(key_bits);
+    let sig_bits = arguments.root_nanbox_f64(sig_bits);
+    let data_bits = arguments.root_nanbox_f64(data_bits);
+    let algo_name = match extract_hmac_or_hash(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
             return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
         }
     };
     let algo_upper = algo_name.to_ascii_uppercase();
-    let key_addr = strip_ptr(key_bits.to_bits());
+    let key_addr = strip_ptr(key_bits.get_nanbox_u64());
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
             return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
         }
     };
-    let key_bytes = bytes_from_jsvalue(key_bits.to_bits());
-    let data_bytes = bytes_from_jsvalue(data_bits.to_bits());
-    let provided_sig = bytes_from_jsvalue(sig_bits.to_bits());
+    let key_bytes = bytes_from_jsvalue(key_bits.get_nanbox_u64());
+    let data_bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());
+    let provided_sig = bytes_from_jsvalue(sig_bits.get_nanbox_u64());
     let ok = if algo_upper == "HMAC" {
         if mat.algo != KeyAlgo::Hmac || mat.kind != KeyKind::Secret {
             return reject_with_dom_exception(
@@ -286,7 +296,7 @@ pub unsafe extern "C" fn js_webcrypto_verify(
         {
             return reject_with_dom_exception(name, message);
         }
-        let output_length = match kmac_output_length(algo_bits.to_bits()) {
+        let output_length = match kmac_output_length(algo_bits.get_nanbox_u64()) {
             Ok(length) => length,
             Err((name, message)) => return reject_with_dom_exception(name, message),
         };
@@ -294,28 +304,28 @@ pub unsafe extern "C" fn js_webcrypto_verify(
             // An explicitly empty KMAC result verifies only a valid empty byte
             // source, never the generic bytes_from_jsvalue error sentinel.
             let valid_empty_signature = perry_runtime::buffer::bytes::no_gc(|scope| {
-                let signature = JSValue::from_bits(sig_bits.to_bits());
+                let signature = JSValue::from_bits(sig_bits.get_nanbox_u64());
                 if signature.is_pointer()
                     && perry_runtime::buffer::buffer_brand(signature.as_pointer::<u8>() as usize)
                         == Some(perry_runtime::buffer::BufferBrand::KeyMaterial)
                 {
                     return false;
                 }
-                perry_runtime::buffer::bytes::bytes(sig_bits, scope)
+                perry_runtime::buffer::bytes::bytes(sig_bits.get_nanbox_f64(), scope)
                     .is_ok_and(|signature| signature.is_empty())
             });
             if valid_empty_signature {
                 // The lossy data_bytes conversion above is not BufferSource
                 // admission. Prove data before the zero-output success exit.
                 let valid_data = perry_runtime::buffer::bytes::no_gc(|scope| {
-                    let data = JSValue::from_bits(data_bits.to_bits());
+                    let data = JSValue::from_bits(data_bits.get_nanbox_u64());
                     if data.is_pointer()
                         && perry_runtime::buffer::buffer_brand(data.as_pointer::<u8>() as usize)
                             == Some(perry_runtime::buffer::BufferBrand::KeyMaterial)
                     {
                         return false;
                     }
-                    perry_runtime::buffer::bytes::bytes(data_bits, scope).is_ok()
+                    perry_runtime::buffer::bytes::bytes(data_bits.get_nanbox_f64(), scope).is_ok()
                 });
                 if !valid_data {
                     let message = b"The \"data\" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.";
@@ -329,8 +339,8 @@ pub unsafe extern "C" fn js_webcrypto_verify(
             }
             return resolve_with_bool_provider(valid_empty_signature, "SIGNREQUEST");
         }
-        let customization =
-            object_field_bytes(algo_bits.to_bits(), b"customization").unwrap_or_else(Vec::new);
+        let customization = object_field_bytes(algo_bits.get_nanbox_u64(), b"customization")
+            .unwrap_or_else(Vec::new);
         let expected_sig = match compute_kmac(
             key_algo,
             &key_bytes,
@@ -437,7 +447,8 @@ pub unsafe extern "C" fn js_webcrypto_verify(
         {
             return reject_with_dom_exception(name, message);
         }
-        let context = object_field_bytes(algo_bits.to_bits(), b"context").unwrap_or_default();
+        let context =
+            object_field_bytes(algo_bits.get_nanbox_u64(), b"context").unwrap_or_default();
         match ml_dsa_verify(key_algo, &key_bytes, &data_bytes, &context, &provided_sig) {
             Some(ok) => ok,
             None => return reject_with_dom_exception("OperationError", "The operation failed"),
@@ -496,7 +507,7 @@ pub unsafe extern "C" fn js_webcrypto_verify(
         {
             return reject_with_dom_exception(name, message);
         }
-        let salt_len = object_field_bits(algo_bits.to_bits(), b"saltLength")
+        let salt_len = object_field_bits(algo_bits.get_nanbox_u64(), b"saltLength")
             .and_then(number_from_bits)
             .unwrap_or(32) as usize;
         let public_key = match rsa_public_key_from_spki_der(&key_bytes) {
@@ -516,12 +527,7 @@ pub(super) unsafe fn extract_hmac_or_hash(bits: u64) -> Option<String> {
     if let Some(s) = string_from_jsvalue(bits) {
         return Some(s);
     }
-    let obj_ptr = strip_ptr(bits) as *const perry_runtime::ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = perry_runtime::js_string_from_bytes(b"name".as_ptr(), 4);
-    let name_val = perry_runtime::js_object_get_field_by_name(obj_ptr, key_ptr);
+    let name_val = object_field_value(bits, b"name");
     string_from_jsvalue(name_val.bits())
 }
 
@@ -561,7 +567,10 @@ pub(super) unsafe fn ecdh_shared_secret_bytes(
     algo_bits: u64,
     base_key_bits: u64,
 ) -> Option<Vec<u8>> {
-    let algo_name = match extract_algo_name(algo_bits) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let base_key_bits = arguments.root_nanbox_u64(base_key_bits);
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(name) => name,
         None => return None,
     };
@@ -569,15 +578,15 @@ pub(super) unsafe fn ecdh_shared_secret_bytes(
     if algo_upper != "ECDH" && algo_upper != "X25519" && algo_upper != "X448" {
         return None;
     }
-    let public_bits = object_field_bits(algo_bits, b"public")?;
+    let public_bits = object_field_bits(algo_bits.get_nanbox_u64(), b"public")?;
     let public_addr = strip_ptr(public_bits);
     let public_mat = lookup_crypto_key(public_addr)?;
-    let base_key_addr = strip_ptr(base_key_bits);
+    let base_key_addr = strip_ptr(base_key_bits.get_nanbox_u64());
     let base_mat = lookup_crypto_key(base_key_addr)?;
     if public_mat.kind != KeyKind::Public || base_mat.kind != KeyKind::Private {
         return None;
     }
-    let private_bytes = bytes_from_jsvalue(base_key_bits);
+    let private_bytes = bytes_from_jsvalue(base_key_bits.get_nanbox_u64());
     let public_bytes = bytes_from_jsvalue(public_bits);
     if algo_upper == "X25519" {
         if public_mat.algo != KeyAlgo::X25519 || base_mat.algo != KeyAlgo::X25519 {
@@ -628,14 +637,17 @@ pub(super) unsafe fn ecdh_public_private_curve_mismatch(
     algo_bits: u64,
     base_key_bits: u64,
 ) -> bool {
-    let algo_name = match extract_algo_name(algo_bits) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let base_key_bits = arguments.root_nanbox_u64(base_key_bits);
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(name) => name,
         None => return false,
     };
     if algo_name.to_ascii_uppercase() != "ECDH" {
         return false;
     }
-    let public_bits = match object_field_bits(algo_bits, b"public") {
+    let public_bits = match object_field_bits(algo_bits.get_nanbox_u64(), b"public") {
         Some(bits) => bits,
         None => return false,
     };
@@ -643,7 +655,7 @@ pub(super) unsafe fn ecdh_public_private_curve_mismatch(
         Some(mat) => mat,
         None => return false,
     };
-    let base_mat = match lookup_crypto_key(strip_ptr(base_key_bits)) {
+    let base_mat = match lookup_crypto_key(strip_ptr(base_key_bits.get_nanbox_u64())) {
         Some(mat) => mat,
         None => return false,
     };
@@ -707,7 +719,9 @@ unsafe fn argon2_derive(
     base_key: &[u8],
     byte_len: usize,
 ) -> Result<Option<Vec<u8>>, (&'static str, &'static str)> {
-    let algo_name = match extract_algo_name(algo_bits) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(name) => name,
         None => return Ok(None),
     };
@@ -722,7 +736,7 @@ unsafe fn argon2_derive(
         return Err(("OperationError", "length must be >= 32"));
     }
 
-    let nonce = match object_field_bytes(algo_bits, b"nonce") {
+    let nonce = match object_field_bytes(algo_bits.get_nanbox_u64(), b"nonce") {
         Some(bytes) => bytes,
         None => {
             return Err((
@@ -734,7 +748,7 @@ unsafe fn argon2_derive(
     if nonce.len() < 8 {
         return Err(("OperationError", "nonce must be at least 8 bytes"));
     }
-    let parallelism = match object_field_number(algo_bits, b"parallelism") {
+    let parallelism = match object_field_number(algo_bits.get_nanbox_u64(), b"parallelism") {
         Some(value) => value,
         None => {
             return Err((
@@ -746,7 +760,7 @@ unsafe fn argon2_derive(
     if parallelism == 0 || parallelism > 0xFF_FFFF {
         return Err(("OperationError", "parallelism must be > 0 and <= 16777215"));
     }
-    let memory = match object_field_number(algo_bits, b"memory") {
+    let memory = match object_field_number(algo_bits.get_nanbox_u64(), b"memory") {
         Some(value) => value,
         None => {
             return Err((
@@ -761,7 +775,7 @@ unsafe fn argon2_derive(
             "memory must be at least 8 times the degree of parallelism",
         ));
     }
-    let passes = match object_field_number(algo_bits, b"passes") {
+    let passes = match object_field_number(algo_bits.get_nanbox_u64(), b"passes") {
         Some(value) => value,
         None => {
             return Err((
@@ -773,13 +787,14 @@ unsafe fn argon2_derive(
     if passes == 0 {
         return Err(("OperationError", "passes must be > 0"));
     }
-    let version = object_field_number(algo_bits, b"version").unwrap_or(0x13);
+    let version = object_field_number(algo_bits.get_nanbox_u64(), b"version").unwrap_or(0x13);
     if version != 0x13 {
         return Err(("OperationError", "version must be 0x13"));
     }
 
-    let associated_data = object_field_bytes(algo_bits, b"associatedData").unwrap_or_default();
-    let secret = object_field_bytes(algo_bits, b"secretValue").unwrap_or_default();
+    let associated_data =
+        object_field_bytes(algo_bits.get_nanbox_u64(), b"associatedData").unwrap_or_default();
+    let secret = object_field_bytes(algo_bits.get_nanbox_u64(), b"secretValue").unwrap_or_default();
 
     let mut builder = argon2::ParamsBuilder::new();
     builder
@@ -815,12 +830,15 @@ pub(super) unsafe fn kdf_derive_bytes(
     base_key_bits: u64,
     byte_len: usize,
 ) -> Result<Option<Vec<u8>>, (&'static str, &'static str)> {
-    let algo_name = match extract_algo_name(algo_bits) {
+    let arguments = perry_runtime::gc::RuntimeHandleScope::new();
+    let algo_bits = arguments.root_nanbox_u64(algo_bits);
+    let base_key_bits = arguments.root_nanbox_u64(base_key_bits);
+    let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(name) => name,
         None => return Ok(None),
     };
     let algo_upper = algo_name.to_ascii_uppercase();
-    let base_key_addr = strip_ptr(base_key_bits);
+    let base_key_addr = strip_ptr(base_key_bits.get_nanbox_u64());
     let base_mat = match lookup_crypto_key(base_key_addr) {
         Some(mat) => mat,
         None => return Ok(None),
@@ -828,8 +846,8 @@ pub(super) unsafe fn kdf_derive_bytes(
     if base_mat.kind != KeyKind::Secret {
         return Ok(None);
     }
-    let base_key = bytes_from_jsvalue(base_key_bits);
-    if let Some(bytes) = argon2_derive(algo_bits, base_mat, &base_key, byte_len)? {
+    let base_key = bytes_from_jsvalue(base_key_bits.get_nanbox_u64());
+    if let Some(bytes) = argon2_derive(algo_bits.get_nanbox_u64(), base_mat, &base_key, byte_len)? {
         return Ok(Some(bytes));
     }
     let mut out = vec![0u8; byte_len];
@@ -837,9 +855,9 @@ pub(super) unsafe fn kdf_derive_bytes(
         if base_mat.algo != KeyAlgo::Hkdf {
             return Ok(None);
         }
-        let hash = extract_algorithm_hash(algo_bits, base_mat.hash);
-        let salt = object_field_bytes(algo_bits, b"salt").unwrap_or_default();
-        let info = object_field_bytes(algo_bits, b"info").unwrap_or_default();
+        let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), base_mat.hash);
+        let salt = object_field_bytes(algo_bits.get_nanbox_u64(), b"salt").unwrap_or_default();
+        let info = object_field_bytes(algo_bits.get_nanbox_u64(), b"info").unwrap_or_default();
         if hkdf_expand(hash, &base_key, &salt, &info, &mut out) {
             return Ok(Some(out));
         }
@@ -849,9 +867,9 @@ pub(super) unsafe fn kdf_derive_bytes(
         if base_mat.algo != KeyAlgo::Pbkdf2 {
             return Ok(None);
         }
-        let hash = extract_algorithm_hash(algo_bits, base_mat.hash);
-        let salt = object_field_bytes(algo_bits, b"salt").unwrap_or_default();
-        let iterations = match object_field_number(algo_bits, b"iterations") {
+        let hash = extract_algorithm_hash(algo_bits.get_nanbox_u64(), base_mat.hash);
+        let salt = object_field_bytes(algo_bits.get_nanbox_u64(), b"salt").unwrap_or_default();
+        let iterations = match object_field_number(algo_bits.get_nanbox_u64(), b"iterations") {
             Some(value) => value,
             None => return Ok(None),
         };

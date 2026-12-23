@@ -81,6 +81,8 @@ mod deferred_namespace;
 mod fetch_userland_tests;
 #[cfg(test)]
 mod number_local_root_tests;
+#[cfg(test)]
+mod param_cell_root_order_tests;
 mod shared_class_method_bodies;
 pub use constructor_contracts::{ConstructorContracts, ResolvedConstructorContracts};
 mod ctor_arity;
@@ -147,6 +149,7 @@ mod method;
 mod method_registry;
 mod method_trampolines;
 mod module_globals_emit;
+pub(crate) use module_globals_emit::module_global_runtime_type;
 pub(crate) mod namespace_value_getters;
 mod native_browser_entry;
 mod native_class_image;
@@ -160,8 +163,8 @@ mod number_exactness_tests;
 mod opts;
 mod program_facts_view;
 pub use program_facts_view::{
-    AccessorKind, DirectAbi, ElisionFacts, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
-    FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
+    AccessorKind, ClassMethodCall, DirectAbi, ElisionFacts, FactsArrRep, FactsBody, FactsClass,
+    FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
     FactsRecordLanes, FactsRecordLayout, FactsRecv, FactsRep, FactsResume, FactsSignature,
     ProgramFactsView,
@@ -1129,6 +1132,7 @@ fn lower_module(
         local_generator_funcs,
         fixed_generator_funcs,
         async_step_closures: hir.async_step_closures.iter().copied().collect(),
+        defaulted_params: crate::scope_env::defaulted_params(hir),
         module_global_proven_types: std::collections::HashMap::new(),
         module_global_transfers: std::collections::HashMap::new(),
         funcs_reading_dynamic_this,
@@ -1299,83 +1303,42 @@ fn lower_module(
         option_stable_bindings: Default::default(),
         loop_pushed_arrays: Default::default(),
         definite_init: Default::default(),
+        var_proof_scopes: Default::default(),
         disable_buffer_fast_path,
         flat_const_arrays: {
             // Issue #50: fold module-level `const X: number[][] = [[int, ...], ...]`
             // into a flat `[N x i32]` LLVM constant so `X[i][j]` / `krow[j]` can
             // load directly from `.rodata` instead of chasing the arena array
-            // header. Qualifying locals are `Let { mutable: false }`, have a
-            // rectangular int-literal 2D init, and are used only by direct
-            // element reads or read-only row aliases. Any observable row value
-            // or write keeps the normal heap representation authoritative.
+            // header. Admitted only when every use in the module is an element
+            // read with both keys proven in range (`flat_const_tables`); any
+            // other use keeps the heap array authoritative for every read.
+            let facts = |id: u32| opts.program_facts.elision.int32_ranges.get(&id).copied();
             let mut map: std::collections::HashMap<u32, crate::expr::FlatConstInfo> =
                 std::collections::HashMap::new();
-            for s in logical_entry_stmts.iter().copied() {
-                if let perry_hir::Stmt::Let {
-                    id,
-                    init: Some(init),
-                    mutable: false,
-                    ..
-                } = s
-                {
-                    if let Some((rows, cols, vals)) = crate::expr::try_flat_const_2d_int(init) {
-                        let mut safe =
-                            crate::collectors::flat_const_array_uses_are_read_only(&hir.init, *id);
-                        if safe {
-                            for f in &hir.functions {
-                                if !crate::collectors::flat_const_array_uses_are_read_only(
-                                    &f.body, *id,
-                                ) {
-                                    safe = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if safe {
-                            'outer: for c in &hir.classes {
-                                for m in &c.methods {
-                                    if !crate::collectors::flat_const_array_uses_are_read_only(
-                                        &m.body, *id,
-                                    ) {
-                                        safe = false;
-                                        break 'outer;
-                                    }
-                                }
-                                if let Some(ctor) = &c.constructor {
-                                    if !crate::collectors::flat_const_array_uses_are_read_only(
-                                        &ctor.body, *id,
-                                    ) {
-                                        safe = false;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        if safe {
-                            let gname = format!("perry_flat_{}__{}", module_prefix, id);
-                            let init_str = format!(
-                                "[{}]",
-                                vals.iter()
-                                    .map(|v| format!("i32 {}", v))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            );
-                            let ty = format!("[{} x i32]", rows * cols);
-                            llmod.add_raw_global(format!(
-                                "@{} = private unnamed_addr constant {} {}",
-                                gname, ty, init_str
-                            ));
-                            map.insert(
-                                *id,
-                                crate::expr::FlatConstInfo {
-                                    global_name: gname,
-                                    rows,
-                                    cols,
-                                },
-                            );
-                        }
-                    }
-                }
+            for table in crate::collectors::flat_const_tables(hir, &logical_entry_stmts, &facts) {
+                let gname = format!("perry_flat_{}__{}", module_prefix, table.id);
+                let init_str = format!(
+                    "[{}]",
+                    table
+                        .vals
+                        .iter()
+                        .map(|v| format!("i32 {}", v))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                let ty = format!("[{} x i32]", table.rows * table.cols);
+                llmod.add_raw_global(format!(
+                    "@{} = private unnamed_addr constant {} {}",
+                    gname, ty, init_str
+                ));
+                map.insert(
+                    table.id,
+                    crate::expr::FlatConstInfo {
+                        global_name: gname,
+                        rows: table.rows,
+                        cols: table.cols,
+                    },
+                );
             }
             map
         },
@@ -1521,6 +1484,18 @@ fn lower_module(
         func_signatures,
         func_synthetic_arguments,
     } = func_registry::build_func_registry(hir, &module_prefix);
+    // Function bindings initialized at link time (16.2.1.7.3.1): their value
+    // is stored by the literal preparation every module runs before the first
+    // module body, not by their declaration statement.
+    strings.link_function_bindings = hir
+        .link_time_function_bindings_in(entry_outline::logical_entry_stmts(hir))
+        .into_iter()
+        .filter_map(|(local, func)| {
+            let global = module_globals.get(&local)?.clone();
+            let wrapper = format!("__perry_wrap_{}", func_names.get(&func)?);
+            Some((local, (func, global, wrapper)))
+        })
+        .collect();
     // Every body's kind bits before the first body compiles: a closure's
     // birth sizes its own slots from them (`body_kinds`).
     body_kinds::note_body_kinds(&llmod, hir, &module_prefix, &func_names, &closures);
@@ -1548,6 +1523,7 @@ fn lower_module(
             &cross_module.wpfacts,
             &cross_module.local_generator_funcs,
             &cross_module.async_step_closures,
+            &cross_module.defaulted_params,
             &|id| i32_controls.contains(&id) || i1_controls.contains(&id),
         );
         cross_module.scope_map.admit_int_cells(cells);
@@ -1559,6 +1535,7 @@ fn lower_module(
     cross_module.capture_type_proofs =
         crate::collectors::typed_locals::capture_proofs(hir, &module_boxed_vars, &module_globals);
     cross_module.definite_init = crate::collectors::definite_init::collect(hir);
+    cross_module.var_proof_scopes = crate::collectors::var_proof_scope::collect(hir);
     // #6369: the *receiver-type oracle* for closure bodies — every module-wide
     // `Stmt::Let` type, with NO representation-driven filtering. `FnCtx.
     // local_types` is what `static_type_of` / `is_array_expr` /
@@ -1640,6 +1617,8 @@ fn lower_module(
 
     crate::layout_desc::function_families::collect(
         hir,
+        &cross_module.wpfacts.constructed,
+        &func_names,
         &module_prefix,
         &module_globals,
         &closures,

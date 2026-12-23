@@ -1,0 +1,1 @@
+A declaration used only as a Solid directive (`use:focus={...}`) is no longer dropped by export demand: the walk that decides which module-scope declarations are reachable now counts a `use:` attribute as a read of the binding it names, which the Solid JSX expansion later turns into one. The opentui-solid fixture no longer throws `ReferenceError: focus is not defined`.

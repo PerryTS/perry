@@ -102,6 +102,7 @@ impl Model {
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
+            | Cons::MemberOf { .. }
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
             Cons::FieldTruthy { .. }
             | Cons::Objects { .. }

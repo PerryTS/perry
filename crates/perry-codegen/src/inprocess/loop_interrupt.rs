@@ -44,7 +44,7 @@ pub(crate) const PLACE_SAFEPOINTS_OPTIONS: [&str; 3] =
 /// is inlined, so no unit ever exports it.
 // Inkwell 0.9 on Windows requires the input terminator to be present.
 // A C string keeps that precondition in the type, including after IR edits.
-const POLL_IR: &std::ffi::CStr = cr#"
+pub(super) const POLL_IR: &std::ffi::CStr = cr#"
 @PERRY_LOOP_INTERRUPT_ARMED = external global i32
 declare void @js_loop_interrupt() #0
 define void @gc.safepoint_poll() {

@@ -179,9 +179,9 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_agent_max_total_sockets", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_keep_alive_msecs", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_keep_alive", DOUBLE, &[I64]);
-    module.declare_function("js_http_agent_protocol", I64, &[I64]);
+    module.declare_function("js_http_agent_protocol", DOUBLE, &[I64]);
     module.declare_function("js_http_agent_default_port", DOUBLE, &[I64]);
-    module.declare_function("js_http_agent_set_protocol", VOID, &[I64, I64]);
+    module.declare_function("js_http_agent_set_protocol", VOID, &[I64, DOUBLE]);
     // #2154
     module.declare_function("js_http_agent_destroy", I64, &[I64]);
     module.declare_function("js_http_agent_destroyed", DOUBLE, &[I64]);

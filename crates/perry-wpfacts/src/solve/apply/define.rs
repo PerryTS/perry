@@ -103,6 +103,7 @@ impl Model {
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
+                                self.note_proto_key_defined(t, key);
                             }
                         }
                         _ => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
@@ -223,6 +224,7 @@ impl Model {
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
+                                self.note_proto_key_defined(t, key);
                             }
                         }
                         // Defining NAMED `key` on a realm prototype
@@ -499,14 +501,18 @@ impl Model {
             // Rule PXASSIGN: on a Proxy target the copy's [[Set]] of some
             // key is the Proxy's (10.5.9, `store_into`), once a value of an
             // unnamed key is there.
-            Cons::UnnamedSet { target, site }
+            Cons::UnnamedSet { target, site, .. }
                 if matches!(self.toks[target as usize], TokKind::Proxy(_)) =>
             {
                 if !toks.is_empty() || prim != 0 {
                     self.store_into(target, Key::any(), n, site);
                 }
             }
-            Cons::UnnamedSet { target, .. } => {
+            Cons::UnnamedSet {
+                target,
+                site,
+                index,
+            } => {
                 // A store walk of any key already runs every setter on its
                 // chain with an unknown value: the program's, or the escape
                 // walk of unknown code (kind 6, `shared_act`).
@@ -514,7 +520,13 @@ impl Model {
                     self.walk_nodes
                         .contains_key(&(target, target, Key::any(), k))
                 });
-                if !walked && (!toks.is_empty() || prim != 0) {
+                let held = !toks.is_empty() || prim != 0;
+                if held {
+                    // The walk runs the setters; the own property the Set
+                    // makes where none refuses it is the copy's write.
+                    self.note_copied_key(target, site, index);
+                }
+                if !walked && held {
                     self.accessor_walk(target, target, Key::any(), ChainAct::Store(n, self.thrown));
                     self.note_unnamed_set(target);
                 }

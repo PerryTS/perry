@@ -234,7 +234,7 @@ const NATIVE_CHUNK_KEY: Slot = Slot::NativeChunk;
 const NATIVE_LEN_KEY: Slot = Slot::NativeLen;
 const NATIVE_CB_KEY: Slot = Slot::NativeCb;
 const NATIVE_CONSUMED_KEY: Slot = Slot::NativeConsumed;
-const NATIVE_FLUSH_KIND_KEY: Slot = Slot::NativeFlushKind;
+const NATIVE_RECORD_DETAIL_KEY: Slot = Slot::NativeFlushKind;
 /// The record's input is fully consumed but its completion is held because
 /// the readable side is full (node's Transform `kCallback`).
 const NATIVE_DONE_KEY: Slot = Slot::NativeDone;
@@ -340,6 +340,8 @@ pub(super) fn begin_write(
     let flush_kind = JSValue::from_bits(enc.to_bits())
         .is_number()
         .then(|| jsvalue_as_f64(enc).unwrap_or(0.0));
+    let detail =
+        flush_kind.unwrap_or_else(|| crate::buffer::js_encoding_tag_from_value(enc).into());
     install_record(
         s.get_nanbox_f64(),
         if flush_kind.is_some() {
@@ -350,7 +352,7 @@ pub(super) fn begin_write(
         chunk.get_nanbox_f64(),
         len,
         callback.get_nanbox_f64(),
-        flush_kind.unwrap_or(0.0),
+        detail,
     );
     drive(s.get_nanbox_f64(), hooks);
 }
@@ -390,7 +392,9 @@ pub(crate) fn request_flush(stream: f64, kind: i32, callback: f64) {
     );
 }
 
-fn install_record(stream: f64, op: f64, chunk: f64, len: f64, callback: f64, flush_kind: f64) {
+/// `detail` is the kind of a flush record, or the encoding tag of a write
+/// record, which applies when its chunk is a string.
+fn install_record(stream: f64, op: f64, chunk: f64, len: f64, callback: f64, detail: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let s = scope.root_nanbox_f64(stream);
     let chunk = scope.root_nanbox_f64(chunk);
@@ -399,7 +403,7 @@ fn install_record(stream: f64, op: f64, chunk: f64, len: f64, callback: f64, flu
     super::set_internal_value(s.get_nanbox_f64(), NATIVE_CB_KEY, callback.get_nanbox_f64());
     super::set_internal_value(s.get_nanbox_f64(), NATIVE_LEN_KEY, len);
     super::set_internal_value(s.get_nanbox_f64(), NATIVE_CONSUMED_KEY, 0.0);
-    super::set_internal_value(s.get_nanbox_f64(), NATIVE_FLUSH_KIND_KEY, flush_kind);
+    super::set_internal_value(s.get_nanbox_f64(), NATIVE_RECORD_DETAIL_KEY, detail);
     set_flag(s.get_nanbox_f64(), NATIVE_DONE_KEY, false);
     super::set_internal_value(s.get_nanbox_f64(), NATIVE_OP_KEY, op);
 }
@@ -424,7 +428,7 @@ pub(crate) fn init_runner_slots(stream: f64) {
     );
     super::set_internal_value(s.get_nanbox_f64(), NATIVE_LEN_KEY, 0.0);
     super::set_internal_value(s.get_nanbox_f64(), NATIVE_CONSUMED_KEY, 0.0);
-    super::set_internal_value(s.get_nanbox_f64(), NATIVE_FLUSH_KIND_KEY, 0.0);
+    super::set_internal_value(s.get_nanbox_f64(), NATIVE_RECORD_DETAIL_KEY, 0.0);
     for key in [
         NATIVE_DONE_KEY,
         NATIVE_PARKED_KEY,
@@ -530,7 +534,8 @@ pub(super) fn resume_parked(stream: f64) {
 }
 
 /// Is the readable side at or above its highWaterMark (node's
-/// `rState.length >= rState.highWaterMark` in Transform's `_write`)?
+/// `rState.length >= rState.highWaterMark` in Transform's `_write`)? An empty
+/// buffer never is: nothing would drain it, so nothing would resume the codec.
 fn readable_full(stream: f64) -> bool {
     #[cfg(test)]
     if stream_sabotage("never_park") {
@@ -541,7 +546,7 @@ fn readable_full(stream: f64) -> bool {
     }
     let length = get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0);
     let hwm = get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false));
-    length >= hwm
+    length > 0.0 && length >= hwm
 }
 
 /// The bytes of `chunk` from `from` on: a Buffer / Uint8Array's storage, or a
@@ -593,9 +598,10 @@ pub(crate) fn run_native_steps(stream: f64) {
             .unwrap_or(f64::from_bits(TAG_UNDEFINED));
         // Strings may need materialization, which precedes the no_gc borrow.
         let string = if op == REC_WRITE && JSValue::from_bits(chunk.to_bits()).is_any_string() {
-            let mut bytes = Vec::new();
-            append_chunk_bytes(chunk, &mut bytes, 0);
-            Some(bytes)
+            let encoding = number_slot(s.get_nanbox_f64(), NATIVE_RECORD_DETAIL_KEY) as i32;
+            crate::string::with_string_value_bytes(chunk, |text| {
+                crate::buffer::string_bytes_in_encoding(text, encoding).into_owned()
+            })
         } else {
             None
         };
@@ -635,7 +641,11 @@ pub(crate) fn run_native_steps(stream: f64) {
                 } else {
                     StreamOp::FINAL
                 },
-                flush_kind: number_slot(s.get_nanbox_f64(), NATIVE_FLUSH_KIND_KEY) as i32,
+                flush_kind: if op == REC_FLUSH {
+                    number_slot(s.get_nanbox_f64(), NATIVE_RECORD_DETAIL_KEY) as i32
+                } else {
+                    0
+                },
                 input: unsafe { base.add(start) },
                 len: total - start,
             };

@@ -14,7 +14,7 @@ use crate::types::{DOUBLE, I32, I64};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Lane {
     F64,
-    /// Every write is an int32 (`& | ^ << >>`).
+    /// Every write is an int32 (`& | ^ << >>`, `Math.imul`).
     I32,
     /// R-U32-LANE: every write is a uint32 (`>>>`): its bits, read unsigned.
     U32,
@@ -43,7 +43,8 @@ impl Lane {
                     | BinaryOp::Shl
                     | BinaryOp::Shr,
                 ..
-            } => Lane::I32,
+            }
+            | Expr::MathImul(..) => Lane::I32,
             Expr::Binary {
                 op: BinaryOp::UShr, ..
             } if crate::expr::exact_local::enabled() => Lane::U32,
@@ -77,6 +78,27 @@ impl Lane {
                 min: min as f64,
                 max: max as f64,
             },
+        }
+    }
+    /// R-REGION-INT-REP: the lane of a local the function holds in an integer
+    /// slot ([`super::integer_slot`]): the integer of that slot. Every value
+    /// the local takes is one of its representation, inside the region as
+    /// outside, so each write converts as the ordinary store into the slot
+    /// does and no iteration rebuilds a double of it.
+    pub(super) fn of_slot(ctx: &FnCtx<'_>, id: u32) -> Option<Self> {
+        if !super::integer_slot(ctx, id) {
+            return None;
+        }
+        if let Some(range) = crate::expr::int64_local::range(ctx, id) {
+            return Some(Lane::I64 {
+                min: range.min,
+                max: range.max,
+            });
+        }
+        match ctx.local_slot_reps.get(&id) {
+            Some(crate::expr::SlotRep::I32) => Some(Lane::I32),
+            Some(crate::expr::SlotRep::U32) => Some(Lane::U32),
+            _ => None,
         }
     }
     /// The value local `id` enters the region with lies in this lane by its

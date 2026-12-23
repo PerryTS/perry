@@ -128,6 +128,10 @@ pub extern "C" fn js_put_value_set(
         // The preceding arm's String key cannot hit this lane: named-field
         // misses continue straight to their key-add proof below.
         return stored;
+    } else if target_bits == receiver.to_bits() {
+        if let Some(value) = crate::array::try_append(target, key, value) {
+            return value;
+        }
     }
     let (target, key, value, receiver) = {
         let mut refreshed = None;

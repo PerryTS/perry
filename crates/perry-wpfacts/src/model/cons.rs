@@ -129,14 +129,32 @@ pub struct SameCopy {
     pub origin: Option<Tok>,
 }
 
-/// The literals of `Cons::PrimEqual`: `undefined`, `null`, `true`,
-/// `false`, and a String literal as `STR0` + its atom.
-pub mod prim_lit {
-    pub const UNDEF: u32 = 0;
-    pub const NULL: u32 = 1;
-    pub const TRUE: u32 = 2;
-    pub const FALSE: u32 = 3;
-    pub const STR0: u32 = 4;
+/// The literal of `Cons::PrimEqual`: `undefined`, `null`, `true`, `false`,
+/// a String literal (its constant atom) or a well-known Symbol (its
+/// identity atom `@@__perry_wk_<name>`, the atom `Node::syms` holds for
+/// that Symbol: ECMA-262 6.1.5.1, one value shared by all realms).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PrimLit {
+    Undef,
+    Null,
+    True,
+    False,
+    Str(Atom),
+    Sym(Atom),
+}
+
+/// The spelling in the solver's line and packet dumps.
+impl std::fmt::Display for PrimLit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            PrimLit::Undef => f.write_str("0"),
+            PrimLit::Null => f.write_str("1"),
+            PrimLit::True => f.write_str("2"),
+            PrimLit::False => f.write_str("3"),
+            PrimLit::Str(a) => write!(f, "{}", 4 + u64::from(a)),
+            PrimLit::Sym(a) => write!(f, "sym{a}"),
+        }
+    }
 }
 
 /// Complex constraints, attached to the node whose new tokens trigger them.
@@ -159,11 +177,12 @@ pub enum Cons {
     /// Strict equality to a declared integer literal.
     IntegerEqual { value: i32, dst: NodeId },
     /// Rule R-PRIM-EQ: `x === lit` (`x !== lit` when `ne`) with `lit` a
-    /// String, Boolean, `null` or `undefined` literal (`prim_lit`):
-    /// IsStrictlyEqual (ECMA-262 7.2.15) decided per value of `x`. `dst`
-    /// holds only the Booleans the values give, so an arm the compare
-    /// guards opens when a value that may equal `lit` arrives, not before.
-    PrimEqual { lit: u32, ne: bool, dst: NodeId },
+    /// String, Boolean, `null` or `undefined` literal, or a well-known
+    /// Symbol (R-PRIM-EQ-SYM) (`PrimLit`): IsStrictlyEqual (ECMA-262
+    /// 7.2.15) decided per value of `x`. `dst` holds only the Booleans the
+    /// values give, so an arm the compare guards opens when a value that
+    /// may equal `lit` arrives, not before.
+    PrimEqual { lit: PrimLit, ne: bool, dst: NodeId },
     /// Rule R-SWITCH-TOTAL: the node is the discriminant of a `switch`
     /// without a `default` clause whose case tests are the literals
     /// `kinds` (the `prim` bits of its `undefined`, `null`, `true` and
@@ -606,6 +625,23 @@ pub enum Cons {
         hook: NodeId,
         dst: NodeId,
     },
+    /// Rule R-IDX-MEMBER (ECMA-262 23.1.3.17 Array.prototype.indexOf steps
+    /// 9-10: an index is returned only when IsStrictlyEqual(searchElement,
+    /// Get(O, Pk)); 23.1.3.16 includes: SameValueZero): `dst` holds the
+    /// values of `src` that a read of an index of `arr` (`elems`) may give.
+    /// On `src`, `arr`, `callee` and `elems`: it re-runs from each. Every
+    /// value of `src` passes when `callee` (the `indexOf` / `includes` the
+    /// receiver finds) may be anything but the intrinsic Array method, when
+    /// `arr` may be a primitive (a String searches for a substring), and
+    /// when an element may be any value.
+    MemberOf {
+        src: NodeId,
+        arr: NodeId,
+        callee: NodeId,
+        elems: NodeId,
+        dst: NodeId,
+        includes: bool,
+    },
     /// The pattern operand of the RegExp constructor as ECMA-262 22.2.4.1
     /// steps 4-6 convert it: an object with a [[RegExpMatcher]] slot gives
     /// its [[OriginalSource]] and [[OriginalFlags]] (no `source`/`flags`
@@ -776,8 +812,14 @@ pub enum Cons {
     /// The node is a copy source's unnamed-key field (`field_any`): once it
     /// holds a value the source has an own key the model does not name, a
     /// [[Set]] of some key on `target` (Object.assign, `spread_into`) at
-    /// the copy's store site `site`.
-    UnnamedSet { target: Tok, site: SiteId },
+    /// the copy's store site `site`. `index`: every key the node's values
+    /// sit under is a canonical numeric name (the elements of an Array or
+    /// a typed array, `Model::elems_apart`).
+    UnnamedSet {
+        target: Tok,
+        site: SiteId,
+        index: bool,
+    },
     /// The node is the prototype closure of `origin`: an unknown (⊤)
     /// prototype may hold a setter, so the stored value and `origin` escape.
     StoreTopProto { origin: Tok, src: NodeId },
@@ -1550,6 +1592,7 @@ impl Cons {
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1631,6 +1674,7 @@ impl Cons {
                 | Cons::StackOverride { .. }
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
+                | Cons::MemberOf { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1720,6 +1764,7 @@ impl Cons {
             Cons::StackOverride { .. } => "stackoverride",
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotInstance { .. } => "notinstance",
+            Cons::MemberOf { .. } => "memberof",
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
@@ -1895,6 +1940,7 @@ impl Cons {
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
+            | Cons::MemberOf { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

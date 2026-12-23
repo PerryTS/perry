@@ -23,6 +23,8 @@ pub enum IntentsFormat {
     Markdown,
     /// An MCP `tools/list` result with a JSON Schema per tool.
     Mcp,
+    /// A Swift App Intents source calling `perry_intent_dispatch`.
+    Swift,
 }
 
 /// JavaScript host compatibility surface exposed to compiled code.
@@ -887,6 +889,8 @@ pub struct CompilationContext {
     pub(crate) uses_navigator: bool,
     /// A module declares a `@tool` method.
     pub(crate) declares_tools: bool,
+    /// The Swift App Intents of an app bundle built from a program with tools.
+    pub(crate) app_intents_swift: Option<String>,
     pub(crate) uses_typedarray: bool,
     /// An import of anything but local files and `perry/ui` can hand the
     /// program values whose kind its source never names.
@@ -1597,6 +1601,10 @@ pub struct CompilationContext {
     /// Gates CJS-wrap source mapping capture for debug symbols and text opt
     /// reports, so the default build never records `cjs_wrap_debug_sources`.
     pub debug_symbols: bool,
+    /// Off under `--emit-types`: an inlined call no longer reaches its
+    /// callee, so the facts the annotations come from would miss its
+    /// arguments. The inliner's other passes still run.
+    pub inline_functions: bool,
     /// Worker threads that prepare module sources ahead of the module walk.
     /// `None` sizes them from the available parallelism; `Some(0)` prepares
     /// every module on the walk thread. Output is the same either way.
@@ -1638,7 +1646,7 @@ pub enum SideEffects {
 
 /// #2309 (Stage 2): a build-time `define` value. Parsed from `perry.define`
 /// (JSON value) into a folded HIR literal.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum DefineValue {
     Str(String),
     Bool(bool),
@@ -1740,6 +1748,7 @@ impl CompilationContext {
             uses_event_target: false,
             uses_navigator: false,
             declares_tools: false,
+            app_intents_swift: None,
             uses_typedarray: false,
             has_opaque_imports: false,
             uses_promises: false,
@@ -1909,6 +1918,7 @@ impl CompilationContext {
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
+            inline_functions: true,
             source_prep_workers: None,
         }
     }

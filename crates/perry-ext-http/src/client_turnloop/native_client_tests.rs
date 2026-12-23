@@ -88,6 +88,9 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         ended: true,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
@@ -105,15 +108,15 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         connect_options_bits: 0,
         tls: crate::tls_client::TlsOptions::default(),
         refused_identity_bits: 0,
-        refused_identity_threw: false,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
         agent_false: false,
+        agent_bits: 0,
     });
     crate::ensure_gc_scanner_registered();
     let options = crate::tls_client::TlsOptions {
-        ca_pems: vec![CERT.to_vec()],
+        ca_pems: Some(vec![CERT.to_vec()]),
         ..Default::default()
     };
     Outbound {

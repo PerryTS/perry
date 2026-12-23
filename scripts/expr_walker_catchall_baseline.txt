@@ -136,7 +136,6 @@
 1 literal  # crates/perry-codegen/src/expr/write_barrier.rs:139
 1 literal_selection_range  # crates/perry-codegen/src/expr/range_facts.rs:576
 9 lower  # crates/perry-codegen/src/expr/bigint_set.rs:394
-1 lower_expr_native_i32  # crates/perry-codegen/src/expr/i32_fast_path.rs:1689
 1 lower_expr_native_u32  # crates/perry-codegen/src/expr/i32_fast_path.rs:2051
 1 lower_guarded_numeric_arg_fast  # crates/perry-codegen/src/lower_call/scalar_method.rs:150
 1 lower_typed_f64_expr_with_env  # crates/perry-codegen/src/codegen/typed_abi/lower.rs:17

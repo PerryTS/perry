@@ -24,7 +24,6 @@ perry-ext-net.workspace = true
 turnloop-http.workspace = true
 http = "1"
 rustls = { workspace = true, features = ["std", "ring", "tls12"] }
-rustls_webpki = { package = "rustls-webpki", version = "0.103" }
 rustls-pemfile.workspace = true
 # The client transport (`client_turnloop`): the rustls session that runs
 # `https:` above a turnloop socket, and the URL type requests are parsed into.
@@ -39,7 +38,6 @@ p12 = "0.6"
 pkcs5 = { version = "0.8", features = ["alloc", "pbes2"] }
 ring = "0.17"
 webpki-roots = "1"
-x509-cert = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 # GC and async test shims call runtime internals; production code uses only perry-ffi.

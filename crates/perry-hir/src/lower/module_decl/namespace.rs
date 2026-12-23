@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use crate::types::Type;
 use anyhow::Result;
-use swc_common::{Globals, Mark, Spanned, SyntaxContext, DUMMY_SP, GLOBALS};
+use swc_common::{Globals, Mark, SyntaxContext, DUMMY_SP, GLOBALS};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
@@ -341,7 +341,7 @@ fn lower_namespace_block(
             saved_class_bindings
                 .push((name.clone(), ctx.classes_index.insert(name.clone(), index)));
             ctx.class_renames
-                .insert(name, (qualified, class_decl.span().lo.0));
+                .insert(name, (qualified, class_decl.ident.span.lo.0));
         }
     }
 

@@ -81,7 +81,9 @@ unsafe fn format_error_array(arr_ptr: *const crate::array::ArrayHeader, depth: u
     }
     // The same entries (hole runs included) as any inspected Array, one per
     // line; a sparse Array's far elements come from its named layout.
-    let parts = super::value_repr::array_entries(arr_ptr, |elem| {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(arr_ptr as i64));
+    let parts = super::value_repr::array_entries(&arr, |elem| {
         super::value_repr::ArrayEntry::new(format_jsvalue_for_json(elem, depth + 1), false)
     });
     let mut out = String::from("[");
@@ -99,6 +101,13 @@ pub(super) unsafe fn format_error_value(
     error_ptr: *const crate::error::ErrorHeader,
     depth: usize,
 ) -> String {
+    match circular::enter(error_ptr as usize) {
+        Err(back_edge) => back_edge,
+        Ok(()) => circular::finish(format_error_body(error_ptr, depth)),
+    }
+}
+
+unsafe fn format_error_body(error_ptr: *const crate::error::ErrorHeader, depth: usize) -> String {
     // Headline lookup consults the ordinary expando bag and may allocate.
     // Keep the native Error live and re-read its address for every later slot.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -106,13 +115,20 @@ pub(super) unsafe fn format_error_value(
     let headline = error_h.with_const_ptr::<crate::error::ErrorHeader, _>(|error_ptr| {
         format_error_headline(error_ptr)
     });
-    let mut entries: Vec<(String, String)> = error_h
+    let props: Vec<_> = error_h
         .with_const_ptr::<crate::error::ErrorHeader, _>(|error_ptr| {
             crate::node_submodules::error_user_props(error_ptr as usize)
         })
         .into_iter()
         .filter(|(key, _)| key != "cause" && key != "errors" && key != "name")
-        .map(|(key, value)| (key, format_jsvalue_for_json(value, depth + 1)))
+        .map(|(key, value)| (key, scope.root_nanbox_f64(value)))
+        .collect();
+    let mut entries: Vec<(String, String)> = props
+        .into_iter()
+        .map(|(key, value)| {
+            let value = format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1);
+            (key, value)
+        })
         .collect();
 
     let cause =

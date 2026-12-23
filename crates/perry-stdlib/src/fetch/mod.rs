@@ -35,6 +35,7 @@ pub use abort_bridge::*;
 // below hands its request to it; a request it cannot build rejects (see the
 // bridge's module note).
 mod headers;
+pub(crate) mod inspect;
 mod request_handle;
 mod scheme_fetch;
 mod transport_error;
@@ -361,7 +362,13 @@ struct FetchResponse {
     /// downstream pulls (TanStack Start / React SSR relies on that).
     /// The stream's value bits (traced by the fetch GC scanner).
     body_stream: Option<u64>,
+    /// A `Bun.file(path)` body whose read failed: the path and OS error
+    /// number, raised when the body is sent (`js_bun_http_response_body_error`).
+    file_error: Option<BodyFileError>,
 }
+
+/// The path and OS error number of a `Bun.file` body that could not be read.
+type BodyFileError = (String, i32);
 
 /// Return the one `Headers` registry handle that backs `response.headers`.
 ///
@@ -425,8 +432,9 @@ thread_local! {
     // A binary BodyInit (Buffer / typed array / ArrayBuffer / Blob /
     // IncomingMessage) copied to its raw bytes. Carried here, like a stream
     // body, instead of as a StringHeader: a body may be longer than the
-    // maximum string length, which only `text()` / `json()` refuse.
-    static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Vec<u8>>> =
+    // maximum string length, which only `text()` / `json()` refuse. `Err` is a
+    // `Bun.file` body whose read failed.
+    static PENDING_FETCH_BODY_BYTES: std::cell::RefCell<Option<Result<Vec<u8>, BodyFileError>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -443,13 +451,43 @@ pub(super) fn reset_pending_fetch_body_init() {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None));
 }
 
+pub(super) fn set_pending_fetch_body_file_error(error: BodyFileError) {
+    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(Some(Err(error))));
+}
+
+/// Consume a response whose `Bun.file` body could not be read and return the
+/// error reading it raises (node's fs error for `open`, as Bun reports it), or
+/// `None` for any other response, which is left untouched.
+pub(super) fn take_response_file_error(id: usize) -> Option<f64> {
+    let error = take_file_error(id, true)?;
+    Some(file_error_value(error))
+}
+
+pub(super) fn take_file_error(id: usize, consume_body: bool) -> Option<BodyFileError> {
+    let mut guard = FETCH_RESPONSES.lock().unwrap();
+    let resp = guard.get_mut(&id)?;
+    let error = resp.file_error.take()?;
+    resp.body_used |= consume_body;
+    Some(error)
+}
+
+/// Allocates, so no caller holds the registry's lock (the collector takes it).
+pub(super) fn file_error_value((path, errno): BodyFileError) -> f64 {
+    perry_runtime::bun_compat::bun_file_read_error(&path, errno)
+}
+
 pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {
-    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(bytes));
+    PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(bytes.map(Ok)));
 }
 
 /// The bytes of a binary body classified by `js_response_body_init_ptr`
-/// (which then returned a null body pointer), if any.
+/// (which then returned a null body pointer), if any: none of them for a file
+/// that could not be read.
 fn take_pending_fetch_body_bytes() -> Option<Vec<u8>> {
+    take_pending_fetch_body().map(Result::unwrap_or_default)
+}
+
+fn take_pending_fetch_body() -> Option<Result<Vec<u8>, BodyFileError>> {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None))
 }
 

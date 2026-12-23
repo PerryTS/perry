@@ -54,16 +54,10 @@ pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
             // `typeof enc === "object"` holds (mirrors `Expr::TextEncoderNew`).
             return crate::value::js_nanbox_pointer(crate::text::js_text_encoder_new());
         }
+        // Every init shape `new URLSearchParams(init)` accepts: a record, a
+        // pairs iterable and another URLSearchParams as well as a string.
         BuiltinConstructorIdentity::URLSearchParams => {
-            let init = args.first().copied();
-            let init_str = match init {
-                Some(v) if crate::value::JSValue::from_bits(v.to_bits()).is_any_string() => {
-                    crate::value::js_get_string_pointer_unified(v) as *mut crate::StringHeader
-                }
-                _ => std::ptr::null_mut(),
-            };
-            let params = crate::url_hooks::url_search_params_new(init_str);
-            return crate::value::js_nanbox_pointer(params as i64);
+            return construct_search_params(args, f64::from_bits(crate::value::TAG_UNDEFINED));
         }
         BuiltinConstructorIdentity::DisposableStack => {
             let stack = crate::disposable::js_disposable_stack_new();
@@ -90,3 +84,17 @@ pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
         _ => f64::from_bits(crate::value::TAG_UNDEFINED),
     }
 }
+
+/// A URLSearchParams for an instance of `prototype`; `undefined` is the intrinsic one.
+pub(super) fn construct_search_params(args: &[f64], prototype: f64) -> f64 {
+    let init = args
+        .first()
+        .copied()
+        .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+    let params = crate::url_hooks::url_search_params_new_for(init, prototype);
+    crate::value::js_nanbox_pointer(params as i64)
+}
+
+#[cfg(test)]
+#[path = "builtin_alias_construct_tests.rs"]
+mod tests;

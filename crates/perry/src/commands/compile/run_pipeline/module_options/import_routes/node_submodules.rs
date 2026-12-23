@@ -42,8 +42,12 @@ pub(super) fn add(hir_module: &perry_hir::Module, routes: &mut ImportRoutes) {
                     // `setTimeout(fn, delay, ...args)` varargs form).
                     // Routing them through the submodule thunk here
                     // would drop varargs — only the `import * as`
-                    // namespace shape uses the submodule.
-                    if submod_key != "timers" {
+                    // namespace shape uses the submodule. `promises` has
+                    // no global to fall back on: it is the
+                    // `node:timers/promises` object (#16344).
+                    if let Some(route) = timers_named_route(&submod_key, imported) {
+                        import_function_node_submodule.insert(local.clone(), route);
+                    } else if submod_key != "timers" {
                         // Register ONLY the local binding. For an
                         // aliased import (`import { setTimeout as ac5 }
                         // from "node:timers/promises"`) the in-scope
@@ -76,5 +80,29 @@ pub(super) fn add(hir_module: &perry_hir::Module, routes: &mut ImportRoutes) {
                 }
             }
         }
+    }
+}
+
+/// The submodule export a named import from `node:timers` binds to, when it
+/// does not keep the global timer fast-path.
+fn timers_named_route(submod_key: &str, imported: &str) -> Option<(String, String)> {
+    (submod_key == "timers" && imported == "promises")
+        .then(|| ("timers_promises".to_string(), "default".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::timers_named_route;
+
+    #[test]
+    fn timers_promises_binds_the_timers_promises_object() {
+        assert_eq!(
+            timers_named_route("timers", "promises"),
+            Some(("timers_promises".to_string(), "default".to_string()))
+        );
+        for imported in ["setTimeout", "setImmediate", "clearTimeout"] {
+            assert_eq!(timers_named_route("timers", imported), None);
+        }
+        assert_eq!(timers_named_route("timers_promises", "promises"), None);
     }
 }

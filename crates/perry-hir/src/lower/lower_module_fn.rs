@@ -342,6 +342,36 @@ fn enable_react_automatic_jsx(module: &mut Module, ctx: &mut LoweringContext) {
 /// value can seed that binding instead of a later var pre-scan creating a
 /// separate, undefined local that shadows it. The statement walker deliberately
 /// descends through blocks/loops/try/switch but not nested functions or classes.
+/// The mutable module local of a function declaration whose binding can hold
+/// another value, seeded with the function at module entry (hoisting).
+fn seed_function_binding(
+    ctx: &mut LoweringContext,
+    module: &mut Module,
+    func_name: &str,
+    func_id: crate::types::FuncId,
+    ident_span: swc_common::Span,
+    byte_offset: u32,
+    var_hoisted: bool,
+) {
+    let local_id = ctx
+        .lookup_local(func_name)
+        .unwrap_or_else(|| ctx.define_local(func_name.to_string(), Type::Any));
+    ctx.record_local_source_span(local_id, ident_span);
+    ctx.function_valued_locals.insert(local_id);
+    if var_hoisted {
+        ctx.var_hoisted_ids.insert(local_id);
+    }
+    module.init.push(Stmt::Let {
+        lexical: false,
+        byte_offset,
+        id: local_id,
+        name: func_name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::FuncRef(func_id)),
+    });
+}
+
 fn collect_module_var_binding_names(ast_module: &ast::Module) -> HashSet<String> {
     let mut names = Vec::new();
     for item in &ast_module.body {
@@ -861,6 +891,14 @@ pub fn lower_module_full_with_browser_context(
                     continue;
                 }
 
+                // A declared global function that the program may rebind
+                // (`declare function gc(): void; globalThis.gc = f`) is the
+                // global binding, not an external symbol: every read and call
+                // resolves it as an undeclared one does.
+                if crate::patched_builtins::global_function_patched(&func_name) {
+                    continue;
+                }
+
                 // No implementation exists - treat as external FFI declaration
                 // Extract parameter types for FFI signature
                 let param_types: Vec<Type> =
@@ -895,23 +933,15 @@ pub fn lower_module_full_with_browser_context(
                 // order so duplicate function declarations leave the last
                 // function installed at entry, then let any source-position
                 // `var f = value` overwrite that same slot when it executes.
-                let local_id = ctx
-                    .lookup_local(&func_name)
-                    .unwrap_or_else(|| ctx.define_local(func_name.clone(), Type::Any));
-                ctx.record_local_source_span(local_id, fn_decl.ident.span);
-                ctx.function_valued_locals.insert(local_id);
-                if module_var_binding_names.contains(&func_name) {
-                    ctx.var_hoisted_ids.insert(local_id);
-                }
-                module.init.push(Stmt::Let {
-                    lexical: false,
-                    byte_offset: fn_decl.function.span.lo.0,
-                    id: local_id,
-                    name: func_name.clone(),
-                    ty: Type::Any,
-                    mutable: true,
-                    init: Some(Expr::FuncRef(func_id)),
-                });
+                seed_function_binding(
+                    &mut ctx,
+                    &mut module,
+                    &func_name,
+                    func_id,
+                    fn_decl.ident.span,
+                    fn_decl.function.span.lo.0,
+                    module_var_binding_names.contains(&func_name),
+                );
             }
 
             // Pre-register return type annotation for call-site type inference
@@ -944,7 +974,20 @@ pub fn lower_module_full_with_browser_context(
                         let func_name = ident.sym.to_string();
                         if ctx.lookup_func(&func_name).is_none() {
                             let func_id = ctx.fresh_func();
-                            ctx.register_func(func_name, func_id);
+                            ctx.register_func(func_name.clone(), func_id);
+                            // The declaration binds `foo` like any other: an
+                            // assigned one lives in a mutable module local.
+                            if ctx.assigned_bindings.module.contains(&func_name) {
+                                seed_function_binding(
+                                    &mut ctx,
+                                    &mut module,
+                                    &func_name,
+                                    func_id,
+                                    ident.span,
+                                    fn_expr.function.span.lo.0,
+                                    false,
+                                );
+                            }
                         }
                     }
                 }
@@ -1062,6 +1105,9 @@ pub fn lower_module_full_with_browser_context(
                         }
                         ctx.pre_registered_module_vars.insert(name);
                         if var_decl.kind == ast::VarDeclKind::Var {
+                            // A nested `var` of the name writes this binding
+                            // even when it runs first (`var_binding`).
+                            ctx.var_hoisted_ids.insert(pre_id);
                             ctx.pre_registered_module_var_decls
                                 .insert(ident.id.sym.to_string());
                         }
@@ -1090,6 +1136,7 @@ pub fn lower_module_full_with_browser_context(
                             }
                             ctx.pre_registered_module_vars.insert(name.clone());
                             if var_decl.kind == ast::VarDeclKind::Var {
+                                ctx.var_hoisted_ids.insert(leaf_id);
                                 ctx.pre_registered_module_var_decls.insert(name);
                             }
                         }
@@ -1108,6 +1155,7 @@ pub fn lower_module_full_with_browser_context(
     // `var_hoisted_ids` so the nested `Stmt::Let` reuses them (see the
     // `is_var_decl` reuse path in destructuring/var_decl.rs) and block-scope
     // pops preserve them.
+    let mut nested_vars = Vec::new();
     for item in &ast_module.body {
         let stmt = match item {
             ast::ModuleItem::Stmt(stmt) => stmt,
@@ -1127,6 +1175,7 @@ pub fn lower_module_full_with_browser_context(
             if ctx.lookup_local(&name).is_none() {
                 let id = ctx.define_local(name.clone(), Type::Any);
                 ctx.var_hoisted_ids.insert(id);
+                nested_vars.push(id);
                 // Emit an explicit undefined-initialised slot at the top of
                 // module init. Codegen creates local storage at the first
                 // `Stmt::Let` it sees for an id; without this, a read
@@ -1270,11 +1319,8 @@ pub fn lower_module_full_with_browser_context(
             // `defaults()` → `{ Minimatch: class Minimatch extends … }`)
             // doesn't hijack its ClassId in `lower_class_from_ast`.
             // Earlier closures and the declaration must share one mutable
-            // binding. Export declarations use the class lexical slot.
-            if matches!(item, ast::ModuleItem::Stmt(_))
-                && ctx.assigned_bindings.module.contains(&name)
-                && ctx.lookup_local(&name).is_none()
-            {
+            // binding, whether or not the declaration is exported.
+            if ctx.assigned_bindings.module.contains(&name) && ctx.lookup_local(&name).is_none() {
                 ctx.define_local(name.clone(), Type::Any);
             }
             ctx.module_class_decl_names.insert(name.clone());
@@ -1702,7 +1748,7 @@ pub fn lower_module_full_with_browser_context(
     // those captures to a one-element array box first — the array is captured by
     // pointer, so all sides share the same `[0]` cell. Runs before the boxing
     // pass so the rewritten capture is seen as a by-reference array.
-    shared_mutable_capture::desugar_shared_mutable_captures(&mut module);
+    let class_cells = shared_mutable_capture::desugar_shared_mutable_captures(&mut module);
 
     // Post-pass: widen `mutable_captures` across sibling closures. When two
     // closures in the same scope share a capture and one of them assigns to
@@ -1710,27 +1756,15 @@ pub fn lower_module_full_with_browser_context(
     // also go through the box so they observe each other's writes. Without
     // this pass, a `get: () => value` sibling of `inc: () => value++` captures
     // the raw initial value instead of the shared boxed binding.
-    widen_mutable_captures_stmts(&mut module.init);
-    for func in &mut module.functions {
-        widen_mutable_captures_stmts(&mut func.body);
-    }
-    for class in &mut module.classes {
-        for method in &mut class.methods {
-            widen_mutable_captures_stmts(&mut method.body);
-        }
-        for (_, getter) in &mut class.getters {
-            widen_mutable_captures_stmts(&mut getter.body);
-        }
-        for (_, setter) in &mut class.setters {
-            widen_mutable_captures_stmts(&mut setter.body);
-        }
-        for static_method in &mut class.static_methods {
-            widen_mutable_captures_stmts(&mut static_method.body);
-        }
-        if let Some(ref mut ctor) = class.constructor {
-            widen_mutable_captures_stmts(&mut ctor.body);
-        }
-    }
+    crate::walker::module_for_each_code_root_mut(&mut module, &mut |root| {
+        widen_mutable_captures_stmts(root.stmts)
+    });
+
+    // A classic `for` head binding that is written after a closure captured it:
+    // one binding per iteration. Reads the prelude ids, so take them now, and
+    // runs after the widening above, which would list the cells as written.
+    module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
+    loop_head_cells::share_written_head_bindings(&mut module, &class_cells);
 
     // Post-pass: widen declared types lied about by later assignments
     // (`var x = 2; … set foo(v){ x = this; }` must not leave `x: Number`,
@@ -1739,62 +1773,17 @@ pub fn lower_module_full_with_browser_context(
     // the `Stmt::Let` can live in different bodies), then rewrite.
     {
         let mut widening = crate::lower::type_widening::TypeWidening::from_module(&module);
-        widening.collect(&module.init);
-        for func in &module.functions {
-            widening.collect(&func.body);
-        }
-        for class in &module.classes {
-            for method in &class.methods {
-                widening.collect_in_class(&class.name, &method.body);
+        crate::walker::module_for_each_code_root_mut(&mut module, &mut |root| {
+            // Static members bind `this` to the constructor, not an instance:
+            // only instance members get instance-style `this`/`super` facts.
+            match root.instance_class {
+                Some(class) => widening.collect_in_class(class, root.stmts),
+                None => widening.collect(root.stmts),
             }
-            // `getters`/`setters` hold both instance and static accessors
-            // (static ones flagged in `static_accessor_fn_ids`). Static
-            // accessors bind `this` to the constructor, not an instance, so
-            // only instance accessors get instance-style `this`/`super` facts.
-            for (_, getter) in &class.getters {
-                if class.static_accessor_fn_ids.contains(&getter.id) {
-                    widening.collect(&getter.body);
-                } else {
-                    widening.collect_in_class(&class.name, &getter.body);
-                }
-            }
-            for (_, setter) in &class.setters {
-                if class.static_accessor_fn_ids.contains(&setter.id) {
-                    widening.collect(&setter.body);
-                } else {
-                    widening.collect_in_class(&class.name, &setter.body);
-                }
-            }
-            // Static methods bind `this` to the constructor, not an instance,
-            // so instance-member resolution would be wrong — keep it bare.
-            for static_method in &class.static_methods {
-                widening.collect(&static_method.body);
-            }
-            if let Some(ref ctor) = class.constructor {
-                widening.collect_in_class(&class.name, &ctor.body);
-            }
-        }
-        widening.apply(&mut module.init);
-        for func in &mut module.functions {
-            widening.apply(&mut func.body);
-        }
-        for class in &mut module.classes {
-            for method in &mut class.methods {
-                widening.apply(&mut method.body);
-            }
-            for (_, getter) in &mut class.getters {
-                widening.apply(&mut getter.body);
-            }
-            for (_, setter) in &mut class.setters {
-                widening.apply(&mut setter.body);
-            }
-            for static_method in &mut class.static_methods {
-                widening.apply(&mut static_method.body);
-            }
-            if let Some(ref mut ctor) = class.constructor {
-                widening.apply(&mut ctor.body);
-            }
-        }
+        });
+        crate::walker::module_for_each_code_root_mut(&mut module, &mut |root| {
+            widening.apply(root.stmts)
+        });
     }
 
     // Post-pass: infer `extends_name` from `extends_expr` for the bare-factory
@@ -1829,6 +1818,7 @@ pub fn lower_module_full_with_browser_context(
             lexical_ids: &ctx.module_lexical_ids,
             class_positions: &ctx.class_def_positions,
             exports_may_run_early,
+            nested_vars: &nested_vars,
         },
     );
 
@@ -1842,7 +1832,6 @@ pub fn lower_module_full_with_browser_context(
     }
 
     module.local_source_spans = std::mem::take(&mut ctx.local_source_spans);
-    module.classic_for_lexical_bindings = std::mem::take(&mut ctx.classic_for_lexical_bindings);
     module.module_lexical_ids = ctx.module_lexical_ids.clone();
 
     Ok((module, ctx.next_class_id))

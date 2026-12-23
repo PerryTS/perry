@@ -662,10 +662,9 @@ CODEGEN_BARRIERED_BINDINGS = {
     # (`emit_satb_numeric_overwrite_barrier`): the numeric arm the
     # `capture_set` witness walks (`verify_numeric_arms`).
     "crates/perry-codegen/src/expr/literals_vars.rs": ("capture_set", 2),
-    # Two markers: the original generation-tested push store and, since #8872,
-    # the unconditional element store inside `emit_dynamic_pointer_push_store`,
-    # which the same `apush`-stem caller barriers after its layout bookkeeping.
-    "crates/perry-codegen/src/expr/array_push.rs": ("apush", 2),
+    # One marker: the inline push's element store, which every bookkeeping tier
+    # reaches after its `apush`-stem barrier.
+    "crates/perry-codegen/src/expr/array_push.rs": ("apush", 1),
     # The compact append and both coloured-key store arms each have a live
     # census witness, including the constructor-run arm in layout_read.
     "crates/perry-codegen/src/expr/array_append.rs": ("append", 1),
@@ -1661,8 +1660,7 @@ def run_self_tests() -> int:
                 "}\n"
             ),
             "crates/perry-codegen/src/expr/array_push.rs": (
-                "// GC_STORE_AUDIT(BARRIERED): planted\n"
-                "// GC_STORE_AUDIT(BARRIERED): planted store\n" + codegen_calls
+                "// GC_STORE_AUDIT(BARRIERED): planted\n" + codegen_calls
             ),
             "crates/perry-codegen/src/expr/array_append.rs": (
                 "// GC_STORE_AUDIT(BARRIERED): planted append\n"

@@ -1,0 +1,5 @@
+true function function function function function function
+number undefined undefined object
+number
+number string undefined
+both

@@ -1264,6 +1264,7 @@ mod ambient_declare;
 mod unresolved_new_global;
 
 mod global_this_new_shadowed;
+mod import_names_shadowed;
 mod nested_class_name_outside_its_scope;
 
 mod capture_stash;
@@ -1271,9 +1272,11 @@ mod class_member_var_captures;
 mod function_ctor_runtime_routing;
 mod mixin_parent_chain;
 mod native_module_sync;
+mod native_parent_binding;
 
 mod class_expr_subclass_captures;
 mod nullish_over_optional_chain;
+mod optional_call_guard;
 mod subclass_ctor_inherited_method;
 mod ui_widget_add_child;
 

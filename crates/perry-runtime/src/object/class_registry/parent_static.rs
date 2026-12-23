@@ -1351,13 +1351,42 @@ pub(crate) unsafe fn call_static_method(
     }
 }
 
+/// The `FN_REST_*` flags of the body of `class_id`'s own static method `name`.
+pub(crate) fn own_static_method_rest_flags(class_id: u32, name: &str) -> u32 {
+    class_own_static_method_code(class_id, name).map_or(0, |info| {
+        // SAFETY: a registered static method's code is its immortal info.
+        let flags = unsafe { (*(info as *const crate::closure::JsFunctionInfo)).flags };
+        flags & crate::closure::FN_REST_MASK
+    })
+}
+
+/// Call a static method body with the arrays it declares after its fixed
+/// parameters: `...rest`, a synthetic `arguments`, or both in that order.
+/// `has_rest` is set for each of the three; `rest_flags`
+/// ([`own_static_method_rest_flags`]) tells them apart.
 pub(crate) unsafe fn call_registered_static_method(
     func_ptr: usize,
     args_ptr: *const f64,
     args_len: usize,
     param_count: u32,
     has_rest: bool,
+    rest_flags: u32,
 ) -> f64 {
+    let both = rest_flags & crate::closure::FN_REST_USER_AND_ARGUMENTS != 0;
+    if both || rest_flags & crate::closure::FN_REST_SYNTHETIC_ARGUMENTS != 0 {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let args = scope.root_args_raw(args_ptr, args_len);
+        let fixed = (param_count as usize).saturating_sub(1 + usize::from(both));
+        let values = |from: usize| (from..args.len()).map(|i| args.at(i)).collect::<Vec<f64>>();
+        let rest = both.then(|| {
+            scope.root_nanbox_f64(crate::closure::build_rest_array(&values(fixed), false))
+        });
+        let all = crate::closure::build_rest_array(&values(0), true);
+        let mut buf: Vec<f64> = (0..fixed).map(|j| args.at(j)).collect();
+        buf.extend(rest.map(|rest| rest.get_nanbox_f64()));
+        buf.push(all);
+        return call_static_method(func_ptr, buf.as_ptr(), buf.len(), param_count);
+    }
     if has_rest {
         // The rest array's allocation can collect: the arguments are rooted
         // first, and the rest and fixed values are read from their roots
@@ -1506,11 +1535,21 @@ pub unsafe extern "C" fn js_class_static_method_call(
             } else {
                 std::slice::from_raw_parts(args_ptr, args_len)
             });
-            let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-            let member = crate::object::js_object_get_property_key(
-                receiver.get_nanbox_f64(),
-                crate::value::js_nanbox_string(key as i64),
-            );
+            // A private name is no property: reading it as one finds the
+            // by-name stub, which dispatches back here.
+            let member = if name.starts_with('#') {
+                super::super::field_get_set::private_static_method_value(
+                    owner_id,
+                    name,
+                    receiver.get_nanbox_f64(),
+                )
+            } else {
+                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+                crate::object::js_object_get_property_key(
+                    receiver.get_nanbox_f64(),
+                    crate::value::js_nanbox_string(key as i64),
+                )
+            };
             let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
             return crate::closure::js_native_call_value(
                 member,
@@ -1530,8 +1569,18 @@ pub unsafe extern "C" fn js_class_static_method_call(
         // as-is, then bundle the remaining call args into a JS array for the
         // rest slot — matching JS `arguments`/rest semantics and the
         // direct-call (#1787 / #915) static-dispatch path.
-        let result =
-            call_registered_static_method(func_ptr, args_ptr, args_len, param_count, has_rest);
+        let result = call_registered_static_method(
+            func_ptr,
+            args_ptr,
+            args_len,
+            param_count,
+            has_rest,
+            if has_rest {
+                own_static_method_rest_flags(owner_id, name)
+            } else {
+                0
+            },
+        );
         crate::object::static_this_disarm();
         crate::object::static_private_owner_pop();
         return result;

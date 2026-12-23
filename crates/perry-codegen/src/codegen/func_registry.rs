@@ -57,6 +57,20 @@ pub(crate) fn build_func_registry(hir: &HirModule, module_prefix: &str) -> FuncR
             used_fn_symbols.entry(sym).or_insert(1);
         }
     }
+    // A variable export owns its LOCAL spelling as well: the forwarding
+    // getter beside a renamed export (`module_globals_emit`) is defined under
+    // it. A written function declaration is such a variable
+    // (`function f() {}; f = g; export { f as h }`): its body must not take
+    // the symbol its own binding's getter is published under.
+    for export in &hir.exports {
+        if let perry_hir::Export::Named { local, exported } = export {
+            if local != exported && hir.exported_objects.contains(local) {
+                for sym in export_symbol_spellings(module_prefix, local) {
+                    used_fn_symbols.entry(sym).or_insert(1);
+                }
+            }
+        }
+    }
     let function_ids: std::collections::HashSet<u32> = hir.functions.iter().map(|f| f.id).collect();
     for f in &hir.functions {
         let base = scoped_fn_name(module_prefix, &f.name);

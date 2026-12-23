@@ -1,0 +1,1 @@
+A `var` read outside the statement list of its declarator (`if (c) { var w = 3 } w === undefined`) is no longer compiled for the type that declarator proved. `=== undefined`, `== null`, arithmetic, `.length` and method calls on such a `var` see `undefined` when the declarator did not run, and the other value when another declarator of the same name ran.

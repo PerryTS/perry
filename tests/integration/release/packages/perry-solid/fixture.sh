@@ -4,13 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 source ../_fixture_lib.sh
 fixture_dir="$PWD"
-package_dir="$(cd ../../../../packages/perry-solid && pwd)"
+package_dir="$(cd ../../../../../packages/perry-solid && pwd)"
 mkdir -p work
 cp "$package_dir/package.json" "$package_dir/package-lock.json" work/
 cp -R "$package_dir/src" "$package_dir/test" work/
 cd work
-npm ci --ignore-scripts --no-audit --no-fund > install.log 2>&1
-fixture_setup perry-solid
+fixture_setup perry-solid --ignore-scripts
 node --conditions=browser test/renderer.test.ts > node-out.txt
 diff -u "$fixture_dir/expected.txt" node-out.txt
 PERRY_DISABLE_BUILD_CACHE=1 fixture_compile_run_diff perry-solid test/renderer.test.ts "$fixture_dir/expected.txt"

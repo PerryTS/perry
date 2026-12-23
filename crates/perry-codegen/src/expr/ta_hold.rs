@@ -56,7 +56,21 @@
 //! - a hold is served once one iteration reaches one of its sites: with no
 //!   call on the main path (above) nothing refreshes it, so the entry
 //!   computation (a few loads, paid once per entry) replaces the receiver
-//!   test, length load and base select of every access after the first.
+//!   test, length load and base select of every access after the first;
+//! - R-TA-HOLD-COND: a loop whose calls all stand in a branch (the arms of an
+//!   `if`, the cases of a `switch`; never a loop condition or update, an
+//!   `if` test at the top of the trip, or a loop inside the trip) is a live
+//!   region when one trip can save more than it can pay (`trip_price`), in
+//!   instructions: every site of a served hold outside the inner loops saves
+//!   its header path (`SITE_*`), every inner loop that reads a hold saves the
+//!   entry computation it would make as a region of its own (`COMPUTE_*`),
+//!   a hold carried across an inner loop that does not read it costs its two
+//!   slots (`ACROSS_LOOP`); against that every call the trip can make pays
+//!   the refresh of every served hold (`COMPUTE_OWNER`, `REFRESH_VIEW`).
+//!   Both sides take the most one path reaches, as the site count above
+//!   does. The price decides only whether the region opens: the refresh and
+//!   the region proof are those of every other region.
+//!   `PERRY_TA_HOLD_COND=0` keeps such loops refused (A/B arm).
 //!
 //! **Refresh.** While a region is open, on the returning edge of every call
 //! that may collect or write (`LlBlock::refresh_ta_holds_after_call`, reached
@@ -140,6 +154,40 @@ fn const_enabled() -> bool {
     )
 }
 
+/// `PERRY_TA_HOLD_RMW=0`: a read-modify-write takes no held slots and
+/// `x[k]++` is no hold site: main before R-TA-HOLD covered them (A/B arm).
+pub(crate) fn rmw_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_TA_HOLD_RMW").ok().as_deref(),
+        Some("0") | Some("off") | Some("false")
+    )
+}
+
+/// `PERRY_TA_HOLD_COND=0`: a loop with a call in a branch is no live region
+/// (R-TA-HOLD-COND off: the A/B arm).
+fn cond_enabled() -> bool {
+    !matches!(
+        std::env::var("PERRY_TA_HOLD_COND").ok().as_deref(),
+        Some("0") | Some("off") | Some("false")
+    )
+}
+
+/// R-TA-HOLD-COND prices, in instructions (x86-64, counted on the emitted
+/// code of the two forms). The header path a held access leaves out: binding
+/// load, handle test, length load, storage flag test and base load of an
+/// owner; a site a view may reach also tests the view bit.
+const SITE_OWNER: i64 = 9;
+const SITE_VIEW: i64 = 11;
+/// `emit_compute` of an owner hold: the entry computation and the refresh.
+const COMPUTE_OWNER: i64 = 18;
+/// `view_pair` inline (the entry of a view hold) and through its helper
+/// (the refresh: the call, the helper's body, two extracts, two stores).
+const COMPUTE_VIEW: i64 = 100;
+const REFRESH_VIEW: i64 = 108;
+/// A held pair kept across an inner loop that does not read it: two slots
+/// stored before the loop and loaded after it.
+const ACROSS_LOOP: i64 = 4;
+
 fn diag() -> bool {
     std::env::var("PERRY_TA_HOLD_DIAG").as_deref() == Ok("1")
 }
@@ -203,6 +251,13 @@ fn site(e: &Expr) -> Option<(u32, u32)> {
             element_offset,
             ..
         } => (object, *element_offset),
+        // `id[k]++`: its admitted arm reads and writes the element through
+        // the held slots (`typed_element::rmw_held`).
+        Expr::IndexUpdate {
+            object,
+            element_offset,
+            ..
+        } if rmw_enabled() => (object, *element_offset),
         // `a[i] = v` where `a` has no static type: the computed store keeps
         // its PutValue form and reaches the same proven element store
         // (`proxy_reflect` -> `index_set`) with `target` as the receiver.
@@ -693,19 +748,28 @@ fn sites_in(stmts: &[Stmt], id: u32) -> u32 {
     n
 }
 
-fn sites_in_expr(e: &Expr, id: u32) -> u32 {
-    sites_in(&[Stmt::Expr(e.clone())], id)
+/// What a path through one trip adds up: `plain` for the statements and
+/// conditions of the trip itself, `nested` for a loop inside it.
+struct Count<'a> {
+    plain: &'a dyn Fn(&[Stmt]) -> i64,
+    nested: &'a dyn Fn(&Stmt) -> i64,
 }
 
-/// The most sites of `id` one path reaches: `through` falls off the end,
-/// `out` leaves by break/continue/return/throw. `None`: no such path.
+impl Count<'_> {
+    fn expr(&self, e: &Expr) -> i64 {
+        (self.plain)(&[Stmt::Expr(e.clone())])
+    }
+}
+
+/// The most one path adds up: `through` falls off the end, `out` leaves by
+/// break/continue/return/throw. `None`: no such path.
 #[derive(Clone, Copy)]
 struct Paths {
-    through: Option<u32>,
-    out: Option<u32>,
+    through: Option<i64>,
+    out: Option<i64>,
 }
 
-fn max_opt(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+fn max_opt(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.max(b)),
         (a, None) => a,
@@ -713,33 +777,33 @@ fn max_opt(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     }
 }
 
-fn seq_paths(stmts: &[Stmt], id: u32) -> Paths {
-    let mut through = Some(0u32);
+fn seq_paths(stmts: &[Stmt], count: &Count<'_>) -> Paths {
+    let mut through = Some(0i64);
     let mut out = None;
     for s in stmts {
         let Some(before) = through else { break };
-        let p = stmt_paths(s, id);
+        let p = stmt_paths(s, count);
         out = max_opt(out, p.out.map(|o| before + o));
         through = p.through.map(|t| before + t);
     }
     Paths { through, out }
 }
 
-fn stmt_paths(s: &Stmt, id: u32) -> Paths {
+fn stmt_paths(s: &Stmt, count: &Count<'_>) -> Paths {
     match s {
         Stmt::If {
             condition,
             then_branch,
             else_branch,
         } => {
-            let c = sites_in_expr(condition, id);
-            let t = seq_paths(then_branch, id);
+            let c = count.expr(condition);
+            let t = seq_paths(then_branch, count);
             let e = else_branch.as_ref().map_or(
                 Paths {
                     through: Some(0),
                     out: None,
                 },
-                |b| seq_paths(b, id),
+                |b| seq_paths(b, count),
             );
             Paths {
                 through: max_opt(t.through, e.through).map(|n| n + c),
@@ -752,26 +816,22 @@ fn stmt_paths(s: &Stmt, id: u32) -> Paths {
         },
         Stmt::Return(..) | Stmt::Throw(..) => Paths {
             through: None,
-            out: Some(sites_in(std::slice::from_ref(s), id)),
+            out: Some((count.plain)(std::slice::from_ref(s))),
         },
-        // A nested loop repeats its sites.
-        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => {
-            let n = 2 * sites_in(std::slice::from_ref(s), id);
-            Paths {
-                through: Some(n),
-                out: None,
-            }
-        }
-        Stmt::Labeled { body, .. } => stmt_paths(body, id),
+        Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => Paths {
+            through: Some((count.nested)(s)),
+            out: None,
+        },
+        Stmt::Labeled { body, .. } => stmt_paths(body, count),
         Stmt::Switch {
             discriminant,
             cases,
             ..
         } => {
-            let c = sites_in_expr(discriminant, id);
-            let mut best = Some(0u32);
+            let c = count.expr(discriminant);
+            let mut best = Some(0i64);
             for case in cases {
-                let p = seq_paths(&case.body, id);
+                let p = seq_paths(&case.body, count);
                 best = max_opt(best, max_opt(p.through, p.out));
             }
             Paths {
@@ -780,17 +840,17 @@ fn stmt_paths(s: &Stmt, id: u32) -> Paths {
             }
         }
         _ => Paths {
-            through: Some(sites_in(std::slice::from_ref(s), id)),
+            through: Some((count.plain)(std::slice::from_ref(s))),
             out: None,
         },
     }
 }
 
-/// The most sites of `id` one iteration of `stmt` (a loop) reaches.
-fn per_iteration(stmt: &Stmt, id: u32) -> u32 {
-    let (head, body): (u32, &[Stmt]) = match stmt {
+/// The most one iteration of `stmt` (a loop) adds up.
+fn trip_most(stmt: &Stmt, count: &Count<'_>) -> i64 {
+    let (head, body): (i64, &[Stmt]) = match stmt {
         Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            (sites_in_expr(condition, id), body)
+            (count.expr(condition), body)
         }
         Stmt::For {
             condition,
@@ -798,14 +858,147 @@ fn per_iteration(stmt: &Stmt, id: u32) -> u32 {
             body,
             ..
         } => (
-            condition.as_ref().map_or(0, |c| sites_in_expr(c, id))
-                + update.as_ref().map_or(0, |u| sites_in_expr(u, id)),
+            condition.as_ref().map_or(0, |c| count.expr(c))
+                + update.as_ref().map_or(0, |u| count.expr(u)),
             body,
         ),
         _ => return 0,
     };
-    let p = seq_paths(body, id);
+    let p = seq_paths(body, count);
     head + max_opt(p.through, p.out).unwrap_or(0)
+}
+
+/// The most sites of `id` one iteration of `stmt` (a loop) reaches. A nested
+/// loop repeats its sites.
+fn per_iteration(stmt: &Stmt, id: u32) -> u32 {
+    trip_most(
+        stmt,
+        &Count {
+            plain: &|stmts| i64::from(sites_in(stmts, id)),
+            nested: &|s| 2 * i64::from(sites_in(std::slice::from_ref(s), id)),
+        },
+    ) as u32
+}
+
+/// Calls (`main_path_call`) anywhere in `stmts`.
+fn calls_in(ctx: &FnCtx<'_>, stmts: &[Stmt]) -> u32 {
+    let mut n = 0;
+    crate::collectors::for_each_expr_in_stmts(stmts, &mut |e| {
+        if main_path_call(ctx, e) {
+            n += 1;
+        }
+    });
+    n
+}
+
+/// R-TA-HOLD-COND: the most calls one pass over `stmts` makes when every
+/// call stands in a branch (`in_branch`: these statements are an arm of an
+/// `if` or a `switch` case already). `None`: a call runs outside every
+/// branch, or inside a loop of the trip (any number of times).
+fn branch_calls(ctx: &FnCtx<'_>, stmts: &[Stmt], in_branch: bool) -> Option<u32> {
+    let mut most = 0u32;
+    for s in stmts {
+        most += match s {
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let test = calls_in(ctx, &[Stmt::Expr(condition.clone())]);
+                if test > 0 && !in_branch {
+                    return None;
+                }
+                let then = branch_calls(ctx, then_branch, true)?;
+                let other = match else_branch {
+                    Some(b) => branch_calls(ctx, b, true)?,
+                    None => 0,
+                };
+                test + then.max(other)
+            }
+            Stmt::Switch { cases, .. } => {
+                // A case can fall into the next one: the cases add up. A
+                // call that is in no case body is in the discriminant or in
+                // a case test and runs before the branch.
+                let mut in_bodies = 0;
+                let mut bodies = 0;
+                for case in cases {
+                    in_bodies += calls_in(ctx, &case.body);
+                    bodies += branch_calls(ctx, &case.body, true)?;
+                }
+                let before = calls_in(ctx, std::slice::from_ref(s)) - in_bodies;
+                if before > 0 && !in_branch {
+                    return None;
+                }
+                before + bodies
+            }
+            Stmt::Labeled { body, .. } => {
+                branch_calls(ctx, std::slice::from_ref(body.as_ref()), in_branch)?
+            }
+            Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => {
+                if calls_in(ctx, std::slice::from_ref(s)) > 0 {
+                    return None;
+                }
+                0
+            }
+            other => {
+                let n = calls_in(ctx, std::slice::from_ref(other));
+                if n > 0 && !in_branch {
+                    return None;
+                }
+                n
+            }
+        };
+    }
+    Some(most)
+}
+
+/// R-TA-HOLD-COND: what one trip of the loop `stmt` can save with `holds`
+/// served and what it can pay for their refreshes (module docs, admission).
+/// `None`: a call of the loop does not stand in a branch.
+fn trip_price(ctx: &FnCtx<'_>, stmt: &Stmt, holds: &[(u32, bool)]) -> Option<(i64, i64)> {
+    let calls = match stmt {
+        Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
+            if calls_in(ctx, &[Stmt::Expr(condition.clone())]) > 0 {
+                return None;
+            }
+            branch_calls(ctx, body, false)?
+        }
+        Stmt::For { body, .. } => {
+            let mut head = stmt.clone();
+            if let Stmt::For { body, .. } = &mut head {
+                body.clear();
+            }
+            if calls_in(ctx, std::slice::from_ref(&head)) > 0 {
+                return None;
+            }
+            branch_calls(ctx, body, false)?
+        }
+        _ => return None,
+    };
+    let mut saved = 0i64;
+    let mut refresh = 0i64;
+    for (id, view) in holds {
+        let (site, compute) = if *view {
+            (SITE_VIEW, COMPUTE_VIEW)
+        } else {
+            (SITE_OWNER, COMPUTE_OWNER)
+        };
+        saved += trip_most(
+            stmt,
+            &Count {
+                plain: &|stmts| site * i64::from(sites_in(stmts, *id)),
+                nested: &|s| {
+                    if sites_in(std::slice::from_ref(s), *id) > 0 {
+                        compute
+                    } else {
+                        -ACROSS_LOOP
+                    }
+                },
+            },
+        );
+        refresh += if *view { REFRESH_VIEW } else { COMPUTE_OWNER };
+    }
+    Some((saved, i64::from(calls) * refresh))
 }
 
 /// Before a loop statement is lowered: open a live region when this is the
@@ -871,6 +1064,22 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
         })
         .map(|(id, _)| *id)
         .collect();
+    // R-TA-HOLD-COND: calls in branches only, and a trip saves more than
+    // their refreshes cost.
+    let mut price = None;
+    if call.is_some() && cond_enabled() {
+        let holds: Vec<(u32, bool)> = serving_ids
+            .iter()
+            .filter_map(|id| {
+                let (_, hold) = candidates.iter().find(|(c, _)| c == id)?;
+                Some((*id, hold.view))
+            })
+            .collect();
+        price = trip_price(ctx, stmt, &holds);
+        if price.is_some_and(|(saved, paid)| saved > paid) {
+            call = None;
+        }
+    }
     let admitted = !serving_ids.is_empty() && call.is_none() && !ctx.block().is_terminated();
     let mut serving: Vec<TaHold> = Vec::new();
     for id in &serving_ids {
@@ -892,7 +1101,7 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
     }
     if diag() {
         eprintln!(
-            "[perry ta hold loop] fn={} candidates={} serving={} per_iter={:?} call={}",
+            "[perry ta hold loop] fn={} candidates={} serving={} per_iter={:?} price={:?} call={}",
             ctx.func.name,
             candidates.len(),
             serving.len(),
@@ -900,6 +1109,7 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
                 .iter()
                 .map(|(id, _)| (*id, per_iteration(stmt, *id)))
                 .collect::<Vec<_>>(),
+            price,
             call.as_deref().unwrap_or("-")
         );
     }
@@ -926,6 +1136,7 @@ pub(crate) fn enter_loop(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> bool {
         holds: serving.clone(),
         compute: (ctx.current_block == compute_block)
             .then(|| (compute_block, compute_start..ctx.block().insts().len())),
+        sunk: None,
     };
     ctx.ta_hold_regions.push(region);
     #[cfg(test)]
@@ -987,6 +1198,7 @@ pub(crate) fn exit_loop(ctx: &mut FnCtx<'_>) {
     // loop's exit) is after the loop, where nothing is held.
     ctx.block()
         .emit_raw(format!("; ta.hold.region.end {index}"));
+    restore_entry(ctx, index);
     let labels: Vec<String> = ctx.func.blocks()[ctx.ta_hold_regions[index].first_block..end]
         .iter()
         .map(|b| b.label.clone())
@@ -1007,6 +1219,29 @@ pub(crate) struct Region {
     /// Where the entry computation and the marker were emitted, while they
     /// may still move ([`sink_entry`]).
     compute: Option<(usize, std::ops::Range<usize>)>,
+    /// Set once the entry computation moved ([`sink_entry`]): the place it
+    /// left, and the labels of the blocks that now begin with one.
+    sunk: Option<((usize, usize), Vec<String>)>,
+}
+
+impl Region {
+    fn slots(&self) -> Vec<&str> {
+        self.holds
+            .iter()
+            .flat_map(|h| [h.len_slot.as_str(), h.data_slot.as_str()])
+            .collect()
+    }
+}
+
+/// Whether `inst` names one of `slots`, other than to store to it.
+fn reads_slot(inst: &crate::inst::LlInst, slots: &[&str]) -> bool {
+    if matches!(inst, crate::inst::LlInst::Store { ptr, .. } if slots.contains(&ptr.as_str())) {
+        return false;
+    }
+    let mut text = String::new();
+    inst.render_into(&mut text);
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || "%._$".contains(c)))
+        .any(|word| slots.contains(&word))
 }
 
 /// `PERRY_TA_HOLD_SINK=0` computes every hold where its loop statement starts.
@@ -1028,7 +1263,9 @@ fn sink_enabled() -> bool {
 /// What moves reads the binding's home and the cell's header; the copy has
 /// written neither (its entry tests only read), so the values are the same.
 /// The region then starts at the marker's new place; every block made since
-/// the first entry stays under the region proof.
+/// the first entry stays under the region proof. A further copy of the loop
+/// computes the holds on its own miss path, and [`restore_entry`] checks the
+/// whole region once it is lowered.
 pub(crate) fn sink_entry(ctx: &mut FnCtx<'_>) {
     if !sink_enabled()
         || ctx.func.reg_counter().ta_hold_depth() != 1
@@ -1037,44 +1274,95 @@ pub(crate) fn sink_entry(ctx: &mut FnCtx<'_>) {
         return;
     }
     let to = ctx.current_block;
+    let label = ctx.block_label(to);
     let Some(region) = ctx.ta_hold_regions.last_mut() else {
         return;
     };
     let Some((from, range)) = region.compute.take() else {
+        // The loop is lowered more than once (`nopoll_clone`): this is the
+        // miss path of a further copy, which the moved computation does not
+        // dominate. It gets its own.
+        #[cfg(test)]
+        if SKIP_COPY_ENTRY.with(|c| c.get()) {
+            return;
+        }
+        if let Some((_, computed)) = region.sunk.as_mut() {
+            computed.push(label);
+            for hold in region.holds.clone() {
+                ctx.block().emit_raw("; ta.hold.entry");
+                emit_compute(ctx.block(), &hold);
+            }
+        }
         return;
     };
-    let slots: Vec<String> = region
-        .holds
-        .iter()
-        .flat_map(|h| [h.len_slot.clone(), h.data_slot.clone()])
-        .collect();
     let first = region.first_block;
+    let slots = region.slots();
     // A store to a slot (the refresh after an entry poll) is dead once the
     // computation runs after it.
-    let reads_slot = |inst: &crate::inst::LlInst| {
-        if matches!(inst, crate::inst::LlInst::Store { ptr, .. } if slots.contains(ptr)) {
-            return false;
-        }
-        let mut text = String::new();
-        inst.render_into(&mut text);
-        text.split(|c: char| !(c.is_ascii_alphanumeric() || "%._$".contains(c)))
-            .any(|word| slots.iter().any(|s| s == word))
-    };
     let blocks = ctx.func.blocks();
-    let used = blocks[from].insts()[range.end..].iter().any(reads_slot)
-        || blocks[first..]
-            .iter()
-            .any(|b| b.insts().iter().any(reads_slot));
+    let used = blocks[from].insts()[range.end..]
+        .iter()
+        .chain(blocks[first..].iter().flat_map(|b| b.insts()))
+        .any(|inst| reads_slot(inst, &slots));
     if used || to < first || range.is_empty() {
         return;
     }
-    let label = ctx.block_label(to);
-    if let Some(region) = ctx.ta_hold_regions.last_mut() {
-        region.entry = label;
-    }
+    region.entry = label.clone();
+    region.sunk = Some(((from, range.start), vec![label]));
     let source = ctx.func.block_mut(from).expect("the entry block exists");
     let moved: Vec<_> = source.insts_mut().drain(range).collect();
     ctx.block().insts_mut().extend(moved);
+}
+
+/// [`sink_entry`] saw only the blocks emitted before it. Once the region is
+/// whole: when a slot is read on a path from the entry that passes none of
+/// the moved computations, the pair there is still the frame's 0, which a
+/// site takes for "past the end" (R-TA-OOB-QUIET answers `undefined`). The
+/// entry then computes the holds again, for every path.
+fn restore_entry(ctx: &mut FnCtx<'_>, index: usize) {
+    let region = &ctx.ta_hold_regions[index];
+    let Some(((from, at), computed)) = &region.sunk else {
+        return;
+    };
+    let (from, at) = (*from, *at);
+    let slots = region.slots();
+    let blocks = ctx.func.blocks();
+    let by_label: std::collections::HashMap<&str, usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(b, block)| (block.label.as_str(), b))
+        .collect();
+    let mut seen = std::collections::HashSet::from([from]);
+    let mut open = vec![(from, at)];
+    let mut unset = false;
+    while let Some((b, start)) = open.pop() {
+        if blocks[b].insts()[start..]
+            .iter()
+            .any(|inst| reads_slot(inst, &slots))
+        {
+            unset = true;
+            break;
+        }
+        for next in crate::stmt::block_successors(&blocks[b]) {
+            let Some(&n) = by_label.get(next.as_str()) else {
+                continue;
+            };
+            if !computed.contains(&next) && seen.insert(n) {
+                open.push((n, 0));
+            }
+        }
+    }
+    if !unset {
+        return;
+    }
+    let holds = region.holds.clone();
+    let block = ctx.func.block_mut(from).expect("the entry block exists");
+    block.emit_before(at, |block| {
+        for hold in &holds {
+            block.emit_raw("; ta.hold.entry");
+            emit_compute(block, hold);
+        }
+    });
 }
 
 /// Run the region proof (`prove_region`) on every live region of the
@@ -1102,6 +1390,9 @@ thread_local! {
     /// Test hook: put a raw collecting call line into the region right after
     /// its entry computation (the proof must refuse the function).
     pub(crate) static INJECT_RAW_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test hook: a further copy of a loop does not compute the holds on its
+    /// miss path (`restore_entry` must then compute them for every path).
+    pub(crate) static SKIP_COPY_ENTRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// SOUNDNESS of a held pair, proved on the emitted IR (as the nopoll copy's

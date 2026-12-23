@@ -241,6 +241,22 @@ pub(in crate::builtins) fn declared_array(
     m.site_tok(tm, ctx)
 }
 
+/// One of the several objects of kind `what` a builtin's one call makes
+/// beside its result: part `part` of the operation that makes it, a template
+/// of its own per (site, part).
+pub(in crate::builtins) fn site_part(
+    m: &mut Model,
+    call: CallId,
+    what: &'static str,
+    hole_free: bool,
+    part: (&'static str, usize),
+) -> Tok {
+    let site = m.calls[call as usize].site;
+    let tm = site_template(m, site, what, hole_free, false, Some(part));
+    let ctx = m.birth_ctx(call);
+    m.site_tok(tm, ctx)
+}
+
 /// The template of `what` born at source site `site` (`site_tmpl_born`).
 fn site_template(
     m: &mut Model,

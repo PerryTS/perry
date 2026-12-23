@@ -636,7 +636,7 @@ pub(crate) const NODE_CORE_UTIL_BUFFER_ROWS: &[NativeModSig] = &[
         method: "fromBase64",
         class_filter: None,
         runtime: "js_u8_from_base64",
-        args: &[NA_STR, NA_F64],
+        args: &[NA_JSV, NA_F64],
         ret: NR_GCPTR,
     },
     NativeModSig {
@@ -645,7 +645,7 @@ pub(crate) const NODE_CORE_UTIL_BUFFER_ROWS: &[NativeModSig] = &[
         method: "fromHex",
         class_filter: None,
         runtime: "js_u8_from_hex",
-        args: &[NA_STR],
+        args: &[NA_JSV],
         ret: NR_GCPTR,
     },
     NativeModSig {

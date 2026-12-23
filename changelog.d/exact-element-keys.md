@@ -1,0 +1,1 @@
+Element keys such as `a[page * 1024 + 6 + i]` are computed in integer registers when their value is exact, and a Number key that names no element of a typed array is decided without a call (R-TA-KEY-EXACT, R-IOM-KEY). `PERRY_TA_KEY_EXACT=0` and `PERRY_IOM_KEYS=0` turn the rules off.

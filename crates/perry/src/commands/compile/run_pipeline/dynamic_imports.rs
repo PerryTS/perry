@@ -168,9 +168,13 @@ pub(super) fn build(
                 // even when no dynamic import happens to request it too.
                 let static_namespace = import.specifiers.iter().any(|specifier| match specifier {
                     perry_hir::ImportSpecifier::Namespace { .. } => true,
-                    perry_hir::ImportSpecifier::Default { .. } => !all_module_exports
-                        .get(rp)
-                        .is_some_and(|exports| exports.contains_key("default")),
+                    perry_hir::ImportSpecifier::Default { .. } => {
+                        super::export_tables::default_import_binds_namespace(
+                            ctx,
+                            rp,
+                            all_module_exports,
+                        )
+                    }
                     _ => false,
                 });
                 if import.is_dynamic || import.is_dynamic_target || static_namespace {
@@ -323,11 +327,13 @@ pub(super) fn build(
                     }
                 }
             } else if fe.source_module == target_name {
-                // Local binding — find what kind it is in target_hir.
+                // Local binding — find what kind it is in target_hir. A
+                // declaration is the export only while it `is_exported`: a
+                // written one is exported as its mutable local (a getter).
                 if let Some(func) = target_hir
                     .functions
                     .iter()
-                    .find(|f| f.name == fe.source_local)
+                    .find(|f| f.name == fe.source_local && f.is_exported)
                 {
                     perry_codegen::NamespaceEntryKind::LocalFunction {
                         wrap_symbol: namespace_local_function_wrapper_symbol(
@@ -338,7 +344,7 @@ pub(super) fn build(
                 } else if let Some(class) = target_hir
                     .classes
                     .iter()
-                    .find(|c| c.name == fe.source_local)
+                    .find(|c| c.name == fe.source_local && c.is_exported)
                 {
                     perry_codegen::NamespaceEntryKind::LocalClass { class_id: class.id }
                 } else if let Some(global) = target_hir
@@ -390,14 +396,20 @@ pub(super) fn build(
                 // singleton path; otherwise treat as a foreign var
                 // (`perry_fn_<src>__<local>()` getter).
                 if let Some(src) = source_mod {
-                    if let Some(func) = src.functions.iter().find(|f| f.name == fe.source_local) {
+                    if let Some(func) = src
+                        .functions
+                        .iter()
+                        .find(|f| f.name == fe.source_local && f.is_exported)
+                    {
                         perry_codegen::NamespaceEntryKind::ForeignFunction {
                             source_prefix: source_prefix.clone(),
                             source_local: fe.source_local.clone(),
                             param_count: func.params.len(),
                         }
-                    } else if let Some(class) =
-                        src.classes.iter().find(|c| c.name == fe.source_local)
+                    } else if let Some(class) = src
+                        .classes
+                        .iter()
+                        .find(|c| c.name == fe.source_local && c.is_exported)
                     {
                         perry_codegen::NamespaceEntryKind::LocalClass { class_id: class.id }
                     } else if let Some(func) = src

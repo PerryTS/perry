@@ -10,23 +10,23 @@
 //!
 //! # Configs are cached, and that is load-bearing
 //!
-//! rustls keeps its TLS session-resumption store inside the `ClientConfig`.
-//! reqwest's per-agent client cache is what let a second request resume the
-//! first one's session (`tls_compat.rs`), so a fresh config per request would
-//! silently disable resumption. Configs are therefore memoized per
-//! option-identity for the life of the process, like the reqwest clients were.
+//! rustls resumes a session only under the verifier and client identity that
+//! made it, compared by address, so a fresh config per request would silently
+//! disable resumption. Configs are therefore memoized per option identity for
+//! the life of the process. The sessions themselves belong to the request's
+//! Agent ([`TlsPlan::with_resumption`]).
 //!
 //! # ALPN
 //!
-//! None is offered. Node's `https` client sends no ALPN extension by default
-//! and only ever speaks HTTP/1.1, while reqwest's default connector offered
-//! `h2` — so a server that also spoke HTTP/2 used to negotiate it and report
-//! `res.httpVersion === '2.0'` where Node reports `'1.1'`.
+//! Only `ALPNProtocols` from the request or its Agent is offered. Without it
+//! Node's `https` client sends no ALPN extension: this lane speaks HTTP/1.1, so
+//! offering `h2` would let a server pick a protocol it cannot run.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use perry_ext_net::NodeVerifier;
 use rustls::pki_types::ServerName;
 
 use crate::tls_client::TlsOptions;
@@ -39,8 +39,31 @@ pub(crate) struct TlsPlan {
     pub(super) metadata: perry_ext_net::native_transport::ClientTlsMetadata,
 }
 
-fn configs() -> &'static Mutex<HashMap<u64, Arc<rustls::ClientConfig>>> {
-    static CONFIGS: OnceLock<Mutex<HashMap<u64, Arc<rustls::ClientConfig>>>> = OnceLock::new();
+impl TlsPlan {
+    /// Resume from, and save to, `store` instead of the shared config's own.
+    pub(super) fn with_resumption(mut self, store: rustls::client::Resumption) -> Self {
+        let mut config = (*self.config).clone();
+        config.resumption = store;
+        self.config = Arc::new(config);
+        self
+    }
+
+    /// The host `checkServerIdentity` is asked about: the `servername`, or the
+    /// URL host when it is empty.
+    pub(super) fn verified_host(&self) -> String {
+        Some(&self.metadata.servername)
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .unwrap_or_else(|| self.server_name.to_str().into_owned())
+    }
+}
+
+/// A config and the verifier of a rejecting request, which also decides
+/// `socket.authorized` when the config accepts any chain.
+type Config = (Arc<rustls::ClientConfig>, Arc<NodeVerifier>);
+
+fn configs() -> &'static Mutex<HashMap<u64, Config>> {
+    static CONFIGS: OnceLock<Mutex<HashMap<u64, Config>>> = OnceLock::new();
     CONFIGS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -57,6 +80,10 @@ pub(super) fn identity(options: &TlsOptions) -> u64 {
         if canonical.reject_unauthorized == Some(true) {
             canonical.reject_unauthorized = None;
         }
+        // The verifier only knows whether there is a callback, whose address
+        // changes when the collector moves it.
+        canonical.check_server_identity_callback =
+            i64::from(canonical.check_server_identity_callback != 0);
         canonical.hash(&mut hasher);
         environment.accepts_invalid_certificates().hash(&mut hasher);
         environment.ca_pems().hash(&mut hasher);
@@ -77,15 +104,16 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
         .unwrap_or_else(|e| e.into_inner())
         .get(&key)
         .cloned();
-    let config = match cached {
-        Some(config) => config,
+    let (config, verifier) = match cached {
+        Some(cached) => cached,
         None => {
-            let mut built = options.client_config()?;
+            let verifier = Arc::new(options.node_verifier());
+            let mut built = options.client_config(verifier.clone())?;
             // `servername: ''` is Node's way of sending no SNI at all.
             if options.servername.as_deref() == Some("") {
                 built.enable_sni = false;
             }
-            let built = Arc::new(built);
+            let built = (Arc::new(built), verifier);
             configs()
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -103,12 +131,6 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
         .unwrap_or(url_host);
     let server_name = ServerName::try_from(name.to_string())
         .map_err(|_| format!("ERR_TLS_CERT_ALTNAME_INVALID: invalid servername {name:?}"))?;
-    let environment = perry_ffi::node_tls_client_environment();
-    let ca = if !options.ca_pems.is_empty() {
-        Some(options.ca_pems.clone())
-    } else {
-        (!environment.ca_pems().is_empty()).then(|| environment.ca_pems().to_vec())
-    };
     Ok(TlsPlan {
         config,
         server_name,
@@ -118,7 +140,7 @@ pub(crate) fn plan(options: &TlsOptions, url_host: &str) -> Result<TlsPlan, Stri
                 .clone()
                 .unwrap_or_else(|| name.to_string()),
             verify: !options.accept_invalid_certs(),
-            ca,
+            verifier,
             certificate_pem: options.client_certificate_pem()?,
         },
     })
@@ -145,6 +167,22 @@ mod tests {
             ..TlsOptions::default()
         };
         assert_ne!(identity(&a), identity(&custom));
+    }
+
+    #[test]
+    fn a_moved_identity_callback_keeps_its_config() {
+        let with = |callback, from_agent| {
+            identity(&TlsOptions {
+                check_server_identity_callback: callback,
+                check_server_identity_from_agent: from_agent,
+                ..TlsOptions::default()
+            })
+        };
+        assert_eq!(with(0x1000, true), with(0x2000, true));
+        // A connection its own request's callback accepted is not one the
+        // Agent's callback, or no callback, accepted.
+        assert_ne!(with(0x1000, true), with(0x1000, false));
+        assert_ne!(with(0x1000, false), with(0, false));
     }
 
     #[test]

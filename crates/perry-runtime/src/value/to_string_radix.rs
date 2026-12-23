@@ -215,37 +215,36 @@ fn next_double(x: f64) -> f64 {
     f64::from_bits(next)
 }
 
+/// `receiver.method` on `null` or `undefined` throws the member read's
+/// TypeError. A method entry that codegen calls without reading the method
+/// from its receiver asks here first.
+#[inline]
+fn reject_nullish_receiver(receiver: f64, method: &'static str) {
+    let receiver = JSValue::from_bits(receiver.to_bits());
+    if receiver.is_undefined() || receiver.is_null() {
+        crate::error::js_throw_type_error_property_access(
+            receiver.is_null() as u32,
+            method.as_ptr(),
+            method.len(),
+        );
+    }
+}
+
 /// Convert a NaN-boxed f64 value to a string with the given radix argument.
 /// `radix_value` is the *raw* NaN-boxed radix argument (number/string/bool/
 /// undefined); it is ToNumber/ToInteger-coerced and validated to `2..=36`
-/// here, throwing `RangeError` for out-of-range values (#2864). Handles
-/// BigInt (uses bigint_to_string_radix), numbers, strings, etc.
+/// here, throwing `RangeError` for out-of-range values (#2864). The receiver
+/// is a Number, a BigInt or a boxed Number; an arbitrary receiver is
+/// [`js_value_to_string_method_arg`]'s.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_jsvalue_to_string_radix(
     value: f64,
     radix_value: f64,
 ) -> *mut crate::string::StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
+    reject_nullish_receiver(value, "toString");
 
-    // A Temporal value's `toString` takes an *options object*, not a radix —
-    // the codegen routes any single-arg `.toString(x)` here. Dispatch back to
-    // the Temporal method router so the options bag flows through, instead of
-    // ToNumber-coercing it as a radix (which throws a spurious RangeError).
-    if crate::temporal::is_temporal_value(value) {
-        let result = crate::temporal::hooked::call_method(value, "toString", &[radix_value]);
-        let rv = JSValue::from_bits(result.to_bits());
-        if rv.is_string() {
-            return rv.as_string_ptr() as *mut crate::string::StringHeader;
-        }
-        return js_jsvalue_to_string(result);
-    }
-
-    // Numeric receivers (Number / BigInt / Int32 / boxed Number): the second
-    // argument is a radix — coerce + validate it (throws on out-of-range). Other
-    // object receivers (Date, user `toString(opts)` methods) reach this with a
-    // non-radix argument, so we lazily validate the radix only on the numeric
-    // arms and otherwise dispatch the receiver's own `toString` with the
-    // argument forwarded — never ToNumber-coercing an options object as a radix.
+    // Only a numeric receiver coerces and validates the radix.
     macro_rules! radix {
         () => {
             match unsafe { coerce_validate_radix(radix_value) } {
@@ -263,12 +262,9 @@ pub extern "C" fn js_jsvalue_to_string_radix(
     } else if jsval.is_number() {
         number_to_radix_string(value, radix!())
     } else {
-        // Pointer / object receiver. `Number.prototype.toString` brand
-        // semantics (ECMA-262 21.1.3): a boxed `Number` exposes its
-        // [[NumberData]]; `Number.prototype` itself has [[NumberData]] +0;
-        // any other object has no number value and dispatches its own
-        // `toString` with the argument forwarded (so a Temporal/Date receiver
-        // honours its options bag instead of treating it as a radix).
+        // `Number.prototype.toString` brand semantics (ECMA-262 21.1.3): a
+        // boxed `Number` exposes its [[NumberData]], and `Number.prototype`
+        // itself has [[NumberData]] +0.
         const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
         if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value) {
             if cid == CLASS_ID_BOXED_NUMBER {
@@ -278,29 +274,33 @@ pub extern "C" fn js_jsvalue_to_string_radix(
         if value.to_bits() == crate::object::builtin_prototype_value("Number").to_bits() {
             return number_to_radix_string(0.0, radix!());
         }
-        // Forward the argument to the receiver's own `toString`. A Temporal
-        // value routes to its options-aware `toString`; a plain object falls
-        // back to `Object.prototype.toString` ([object Object]).
-        if jsval.is_reference() {
-            let args = [radix_value];
-            let result = unsafe {
-                crate::object::js_native_call_method(
-                    value,
-                    b"toString".as_ptr() as *const i8,
-                    8,
-                    args.as_ptr(),
-                    1,
-                )
-            };
-            let rjv = JSValue::from_bits(result.to_bits());
-            if rjv.is_string() {
-                return rjv.as_string_ptr() as *mut crate::string::StringHeader;
-            }
-            if rjv.is_short_string() {
-                return crate::string::js_string_materialize_to_heap(result);
-            }
-        }
         js_jsvalue_to_string(value)
+    }
+}
+
+/// `receiver.toString(arg)` for a receiver codegen has no proof about. A
+/// primitive Number or BigInt takes `arg` as its radix. Any other receiver gets
+/// the method call the program wrote: its own, class or inherited `toString`
+/// reads `arg` as it is, and the call's result is what that method returned,
+/// a string or not.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_value_to_string_method_arg(value: f64, arg: f64) -> f64 {
+    let receiver = JSValue::from_bits(value.to_bits());
+    if receiver.is_number() || receiver.is_bigint() {
+        let text = js_jsvalue_to_string_radix(value, arg);
+        return f64::from_bits(JSValue::string_ptr(text).bits());
+    }
+    reject_nullish_receiver(value, "toString");
+    let args = [arg];
+    // SAFETY: the name and the argument buffer outlive the call.
+    unsafe {
+        crate::object::js_native_call_method(
+            value,
+            b"toString".as_ptr() as *const i8,
+            8,
+            args.as_ptr(),
+            1,
+        )
     }
 }
 
@@ -327,6 +327,44 @@ fn number_to_radix_string(n: f64, radix: i32) -> *mut crate::string::StringHeade
 #[cfg(test)]
 mod radix_tostring_tests {
     use super::*;
+
+    #[test]
+    fn a_nullish_receiver_throws() {
+        for tag in [crate::value::TAG_UNDEFINED, crate::value::TAG_NULL] {
+            let receiver = f64::from_bits(tag);
+            let thrown =
+                crate::exception::catch_js_throw(|| js_jsvalue_to_string_radix(receiver, 16.0));
+            assert!(thrown.is_err(), "receiver {tag:#x} gave a string");
+        }
+    }
+
+    #[test]
+    fn a_method_result_is_returned_unchanged() {
+        extern "C" fn echo(
+            _closure: *const crate::closure::ClosureHeader,
+            _this: crate::closure::JsThis,
+            arg: f64,
+        ) -> f64 {
+            arg
+        }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let object = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::object::js_object_alloc(0, 0) as i64,
+        ));
+        let key =
+            scope.root_string_ptr(crate::string::js_string_from_bytes(b"toString".as_ptr(), 8));
+        let method =
+            crate::closure::js_closure_alloc(crate::fn_info!(echo, 1; with_declared(1)), 0);
+        crate::object::js_object_set_field_by_name(
+            JSValue::from_bits(object.get_nanbox_u64()).as_pointer::<u8>() as *mut _,
+            key.get_raw_const_ptr(),
+            crate::value::js_nanbox_pointer(method as i64),
+        );
+        assert_eq!(
+            js_value_to_string_method_arg(object.get_nanbox_f64(), 7.0),
+            7.0
+        );
+    }
 
     #[test]
     fn integer_radix_formatting() {

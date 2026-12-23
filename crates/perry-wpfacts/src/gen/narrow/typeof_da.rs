@@ -97,6 +97,10 @@ pub(super) fn typeof_member_test<'e>(
 /// clip, whose bound may name other locals, writes no local at all.
 pub(super) fn holds_past(f: &Implied, right: &Expr) -> bool {
     match f {
+        // Rule R-IDX-MEMBER: the filter also reads the array binding.
+        Implied::Present(id, Presence::Member(array, _)) => !expr_has(right, &mut |e| {
+            writes(e, *id) || matches!(array.as_ref(), Expr::LocalGet(a) if writes(e, *a))
+        }),
         Implied::Present(id, _) => !expr_has(right, &mut |e| writes(e, *id)),
         _ => !expr_has(right, &mut |e| written_local(e).is_some()),
     }
@@ -311,39 +315,117 @@ pub(crate) fn asserts_of(f: &perry_hir::Function) -> Option<(&[perry_hir::Param]
 /// the value `x` holds: the let copied it (ECMA-262 14.3.1.2), and nothing
 /// between writes either (a let of a local read, a test without a write,
 /// a branch that always leaves and so never reaches here). So what the
-/// test implies of `v` it implies of `x` (a closure that writes `x` keeps
-/// `x` out of the narrowing, `scope_locals`). The inliner binds a
+/// test implies of `v` it implies of `x`.
+///
+/// "Nothing between writes either" is of the text of the run only where
+/// no other code can write the binding. A test may call (a function, a
+/// getter, a `valueOf`/`toString`, a Proxy trap) or suspend (`await`,
+/// `yield`), and the code that runs then may write `v` through a closure
+/// (9.1.1.1.5 SetMutableBinding): the test then reads the written value,
+/// which `x` never held. So a pair is taken only for a `v` no code but the
+/// run's own text can write: a `const` (its initialization is its one
+/// write, 14.3.1.2 / 9.1.1.1.4; a read before it throws), or a binding
+/// `own` holds of (the body's narrowing scope, `scope_locals`: no closure
+/// writes it and no hoisted box holds it). `x` is under the same condition
+/// where the fact is applied (`Gen::narrow_guard_facts`: outside the scope
+/// it is a cell, and no cell is narrowed through a copy). Each pair of a
+/// chain (`let v = x; let w = v`) is judged alone. A `var` declarator
+/// stores into the binding that exists (14.3.2.1: `var v = x; var v = y`
+/// leaves `v` holding `y`'s value; `var v = x; var x = z` rewrites `x`),
+/// so a pair is not taken when a statement of the run nearer the guard
+/// declares its `v` or its `x` again. The inliner binds a
 /// parameter so: `validateString(path)` becomes `let value = path; if
 /// (typeof value !== "string") throw ..`.
-pub(crate) fn guard_aliases(ss: &[Stmt], i: usize) -> Vec<(u32, u32)> {
+/// `PERRY_FACTS_SABOTAGE=aliaswrite` takes every pair (`own` always true).
+///
+/// Rule R-DIFF-CLIP, the second list: the `(v, d, x)` of the statements
+/// `let v = d - x` of the same run (`d` a Number literal or a local other
+/// than `x`). Where the test runs `v` holds the difference of the values
+/// `d` and `x` held at the let, and `x` still holds its value, when no
+/// statement of the run after that let declares `v`, `x` or `d` again (a
+/// `var` declarator stores into the existing binding) and no closure
+/// writes `v` or `x` (`Gen::narrow_guard_skip` checks both as scope
+/// locals where the alias is used; `d` it reads off the whole local
+/// otherwise). The subtraction itself writes nothing: an operand whose
+/// conversion could run code has no interval, and then nothing is
+/// clipped. `run_sabotage` (`PERRY_FACTS_SABOTAGE=diffclip-run`): the
+/// differences are collected across every statement before the guard.
+/// The fourth member is the let's index in `ss`.
+pub(crate) fn guard_aliases(
+    ss: &[Stmt],
+    i: usize,
+    own: &dyn Fn(u32) -> bool,
+    run_sabotage: bool,
+) -> (Vec<(u32, u32)>, Vec<(u32, Bound, u32, usize)>) {
     let writes = |c: &Expr| {
         expr_has(c, &mut |x| {
             written_local(x).is_some() || matches!(x, Expr::Closure { .. })
         })
     };
     let mut out = Vec::new();
+    let mut diffs = Vec::new();
     let Some(Stmt::If { condition, .. }) = ss.get(i) else {
-        return out;
+        return (out, diffs);
     };
     if writes(condition) {
-        return out;
+        return (out, diffs);
     }
-    for st in ss[..i].iter().rev() {
+    // The locals the statements already seen (nearer the guard) declare.
+    let mut later: Vec<u32> = Vec::new();
+    let mut run = true;
+    for (j, st) in ss[..i].iter().enumerate().rev() {
         match st {
             Stmt::Let {
                 id,
+                mutable,
                 init: Some(Expr::LocalGet(x)),
                 ..
-            } => out.push((*id, *x)),
+            } if run => {
+                if (!*mutable || own(*id)) && !later.contains(id) && !later.contains(x) {
+                    out.push((*id, *x))
+                }
+                later.push(*id);
+            }
+            Stmt::Let {
+                id,
+                init:
+                    Some(Expr::Binary {
+                        op: perry_hir::BinaryOp::Sub,
+                        left,
+                        right,
+                        ..
+                    }),
+                ..
+            } if diff_clip_on() => {
+                let d = match left.as_ref() {
+                    Expr::Integer(v) => Some(Bound::Lit(*v as f64)),
+                    Expr::Number(v) => Some(Bound::Lit(*v)),
+                    Expr::LocalGet(l) => Some(Bound::Local(*l)),
+                    _ => None,
+                };
+                let (Some(d), Expr::LocalGet(x)) = (d, right.as_ref()) else {
+                    if run_sabotage {
+                        continue;
+                    }
+                    break;
+                };
+                let again = |l: &u32| later.contains(l) && !run_sabotage;
+                let d_again = matches!(&d, Bound::Local(l) if again(l) || l == x || l == id);
+                if !(again(id) || again(x) || d_again || id == x) {
+                    diffs.push((*id, d, *x, j));
+                }
+                later.push(*id);
+            }
             Stmt::If {
                 condition,
                 then_branch,
                 else_branch: None,
             } if always_exits(then_branch) && !writes(condition) => {}
+            _ if run_sabotage => run = false,
             _ => break,
         }
     }
-    out
+    (out, diffs)
 }
 
 /// Statements that leave, when they leave, only by `throw`: no `return`,
@@ -635,7 +717,7 @@ impl<'a> Gen<'a> {
         let done: Vec<_> = self.def_collect.drain(at..).collect();
         let done_webs: Vec<Option<u32>> = self.def_collect_web.drain(at..).collect();
         if let Stmt::If { condition, .. } = s {
-            for &(mi, id, f, start) in &done {
+            for (&(mi, id, f, start), &web) in done.iter().zip(&done_webs) {
                 if da_stmt(s, id, false) == Da::Assigns {
                     continue;
                 }
@@ -644,10 +726,9 @@ impl<'a> Gen<'a> {
                 };
                 let g = self.narrow_guard(fx, condition, positive);
                 let prev = std::mem::replace(&mut self.m.cur_fn, f);
-                let src = match self.narrowed_read(mi, id, None) {
-                    Some(n) => n,
-                    None => self.local(mi, id),
-                };
+                // Rule WEB: the value the other arm keeps reaches the reads
+                // the statement's writes reach, so it is of their web.
+                let src = self.web_read(mi, id, web);
                 self.m.edge(src, start);
                 self.m.cur_fn = prev;
                 self.narrow_pop(g);
@@ -678,6 +759,7 @@ impl<'a> Gen<'a> {
                 end,
                 written: false,
                 in_update: false,
+                stepped: false,
                 jumps: self.jumps,
                 tries: self.tries,
                 below_length: None,

@@ -470,6 +470,18 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
     match callee_expr {
         ast::Expr::Ident(ident) => {
             let source_class_name = ident.sym.as_str();
+            // A binding in its dead zone reaches here only inside a `with`,
+            // whose object may hold the constructor.
+            if ctx.dead_binding_named(source_class_name).is_some() {
+                return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
+                    byte_end: 0,
+                    callee: Box::new(lower_expr(ctx, callee_expr)?),
+                    args: lower_optional_args(ctx, new_expr.args.as_deref())?,
+                    byte_offset: new_byte_offset,
+                    callee_text: None,
+                });
+            }
             // #11142: inside a per-evaluation class declaration, `new C()`
             // constructs this evaluation, as `new C()` outside the body does.
             if !force_global_intrinsic {
@@ -600,7 +612,9 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 // loses that evaluation and constructs the first prototype.
                 // Run-once block declarations retain their template-keyed
                 // local, which must keep shadowing an outer source-name local.
-                let binding_name = if ctx.per_evaluation_class_decls.contains(&class_name) {
+                let binding_name = if ctx.per_evaluation_class_decls.contains(&class_name)
+                    || ctx.renamed_class_has_forward_cell(source_class_name)
+                {
                     source_class_name
                 } else {
                     &class_name
@@ -664,32 +678,21 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 });
             }
 
-            let crypto_constructor_export =
-                ctx.lookup_native_module(&class_name)
-                    .and_then(|(module_name, export_name)| {
-                        if matches!(module_name, "crypto" | "node:crypto")
-                            && matches!(export_name, Some("DiffieHellman" | "DiffieHellmanGroup"))
-                        {
-                            export_name.map(str::to_string)
-                        } else {
-                            None
-                        }
-                    });
-            if let Some(method_name) = crypto_constructor_export {
-                let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
-                return Ok(Expr::Call {
-                    byte_end: 0,
-                    callee: Box::new(Expr::PropertyGet {
-                        byte_end: 0,
-                        byte_offset: new_byte_offset,
-                        object: Box::new(Expr::NativeModuleRef("crypto".to_string())),
-                        property: method_name,
-                    }),
-                    args,
-                    type_args: Vec::new(),
-                    byte_offset: new_byte_offset,
-                    callee_text: None,
-                });
+            // The member form constructs through the export's own [[Construct]].
+            // The typed X509Certificate path takes one positional argument.
+            let crypto_export = match ctx.lookup_native_module(&class_name) {
+                Some(("crypto" | "node:crypto", Some(export @ "X509Certificate"))) => new_expr
+                    .args
+                    .as_deref()
+                    .is_some_and(|args| args.iter().any(|arg| arg.spread.is_some()))
+                    .then_some(export),
+                _ => ctx.crypto_handle_constructor(&class_name),
+            };
+            if let Some(export) = crypto_export
+                .filter(|_| !shadowed_by_user_binding)
+                .map(str::to_string)
+            {
+                return lower_module_export_new(ctx, new_expr, "crypto", &export);
             }
 
             if let Some(expr) = lower_imported_worker_threads_new(ctx, &class_name, new_expr)? {

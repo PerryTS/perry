@@ -198,6 +198,11 @@ unsafe fn value_is_null_proto_object(value: f64) -> bool {
     if (obj as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
         return false;
     }
+    // A namespace keeps its `[[Prototype]]` outside its shape (`os.constants`'s is null).
+    if (*obj).class_id == crate::object::native_module::NATIVE_MODULE_CLASS_ID {
+        return crate::object::js_object_get_prototype_of(value).to_bits()
+            == crate::value::TAG_NULL;
+    }
     crate::object::shapes::cell_prototype_is_null(obj as usize)
 }
 
@@ -401,7 +406,7 @@ pub(crate) unsafe fn function_chain_reaches_function_prototype(value: f64) -> bo
     let mut cur = value;
     loop {
         let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
-        if !JSValue::from_bits(proto.to_bits()).is_pointer() {
+        if !JSValue::from_bits(proto.to_bits()).is_reference() {
             return false;
         }
         if crate::proxy_hooks::proxy_is_proxy(proto) != 0

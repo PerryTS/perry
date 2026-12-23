@@ -21,6 +21,15 @@ pub(crate) fn arm_crypto_create_hmac(
     let (arg_values, arg_group) = crate::lower_call::lower_call_args_rooted(ctx, args)?;
     let alg_box = arg_values[0].clone();
     let key_box = arg_values[1].clone();
+    if let Some(options) = arg_values.get(2) {
+        let result = ctx.block().call(
+            DOUBLE,
+            "js_crypto_create_hmac_options",
+            &[(DOUBLE, &alg_box), (DOUBLE, &key_box), (DOUBLE, options)],
+        );
+        arg_group.release(ctx);
+        return Ok(result);
+    }
     // #2013/#3146: validate algorithm (then key) before unboxing.
     emit_validate_string_arg(ctx, &alg_box, "hmac");
     emit_validate_crypto_key_arg(ctx, &key_box, "key");
@@ -157,19 +166,18 @@ pub(crate) fn arm_crypto_create_sign_verify(
     } else {
         unreachable!()
     };
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
-    let alg_box = lower_expr(ctx, &args[0])?;
+    let alg_box = match args.first() {
+        Some(algorithm) => lower_expr(ctx, algorithm)?,
+        None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    };
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
     let fname = if property == "createSign" {
         "js_crypto_create_sign"
     } else {
         "js_crypto_create_verify"
     };
     // Returns an already-NaN-boxed f64 (POINTER_TAG + handle id).
-    Ok(blk.call(DOUBLE, fname, &[(I64, &alg_handle)]))
+    Ok(blk.call(DOUBLE, fname, &[(DOUBLE, &alg_box)]))
 }
 
 /// Phase H crypto: `crypto.randomBytes(n)` as a Buffer.
@@ -288,79 +296,32 @@ pub(crate) fn arm_crypto_prime(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let property = if let Expr::PropertyGet { property, .. } = callee {
         property.as_str()
     } else {
         unreachable!()
     };
     let is_async = matches!(property, "generatePrime" | "checkPrime");
-    // The callback forms are `(value, callback)` or
-    // `(value, options, callback)`.  Treating the second argument as options
-    // unconditionally accidentally routed the common two-argument form to
-    // the synchronous implementation and returned the generated value.
-    //
-    // #11789 sweep: the value, the options and the callback are each held
-    // across the ones after them.
-    let has_options = args.len() >= 2 && (!is_async || args.len() >= 3);
-    let has_callback = is_async && args.len() >= 2;
-    let mut operands: Vec<&Expr> = vec![&args[0]];
-    if has_options {
-        operands.push(&args[1]);
-    }
-    if has_callback {
-        operands.push(&args[args.len().min(3) - 1]);
-    }
-    let (operand_values, operand_group) =
-        crate::lower_call::lower_operand_list_rooted(ctx, &operands)?;
-    let mut operand_values = operand_values.into_iter();
-    let first_box = operand_values.next().expect("value operand");
-    let options_box = if has_options {
-        operand_values.next().expect("options operand")
-    } else {
-        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
+    let (mut values, group) = crate::lower_call::lower_call_args_rooted(ctx, args)?;
+    // The callback forms take `(value, callback)` or `(value, options,
+    // callback)`; the runtime tells them apart.
+    let arity = if is_async { 3 } else { 2 };
+    values.resize(
+        arity,
+        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+    );
+    let fname = match property {
+        "generatePrime" => "js_crypto_generate_prime_async",
+        "generatePrimeSync" => "js_crypto_generate_prime_sync",
+        "checkPrime" => "js_crypto_check_prime_async",
+        _ => "js_crypto_check_prime_sync",
     };
-    let callback_box = if has_callback {
-        operand_values.next()
-    } else {
-        None
-    };
-    let blk = ctx.block();
-    let is_generate = property == "generatePrime" || property == "generatePrimeSync";
-    if let Some(callback_box) = callback_box {
-        let fname = if is_generate {
-            "js_crypto_generate_prime_async"
-        } else {
-            "js_crypto_check_prime_async"
-        };
-        let result = blk.call(
-            DOUBLE,
-            fname,
-            &[
-                (DOUBLE, &first_box),
-                (DOUBLE, &options_box),
-                (DOUBLE, &callback_box),
-            ],
-        );
-        operand_group.release(ctx);
-        return Ok(result);
-    }
-    let result = if is_generate {
-        blk.call(
-            DOUBLE,
-            "js_crypto_generate_prime_sync",
-            &[(DOUBLE, &first_box), (DOUBLE, &options_box)],
-        )
-    } else {
-        blk.call(
-            DOUBLE,
-            "js_crypto_check_prime_sync",
-            &[(DOUBLE, &first_box), (DOUBLE, &options_box)],
-        )
-    };
-    operand_group.release(ctx);
+    let operands: Vec<_> = values
+        .iter()
+        .map(|value| (DOUBLE, value.as_str()))
+        .collect();
+    let result = ctx.block().call(DOUBLE, fname, &operands);
+    group.release(ctx);
     Ok(result)
 }
 
@@ -463,15 +424,13 @@ pub(crate) fn arm_crypto_sign(
         None
     };
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
     if let Some(callback_box) = callback_box {
         let result = blk.call(
             DOUBLE,
             "js_crypto_sign_async",
             &[
-                (I64, &alg_handle),
-                (I64, &data_handle),
+                (DOUBLE, &alg_box),
+                (DOUBLE, &data_box),
                 (DOUBLE, &key_box),
                 (DOUBLE, &callback_box),
             ],
@@ -482,7 +441,7 @@ pub(crate) fn arm_crypto_sign(
     let buf_handle = blk.call(
         I64,
         "js_crypto_sign_rsa_sha256",
-        &[(I64, &alg_handle), (I64, &data_handle), (DOUBLE, &key_box)],
+        &[(DOUBLE, &alg_box), (DOUBLE, &data_box), (DOUBLE, &key_box)],
     );
     let result = nanbox_pointer_inline(blk, &buf_handle);
     arg_group.release(ctx);
@@ -510,18 +469,15 @@ pub(crate) fn arm_crypto_verify(
         None
     };
     let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
-    let sig_handle = unbox_ffi_str_arg(blk, &sig_box);
     if let Some(callback_box) = callback_box {
         let result = blk.call(
             DOUBLE,
             "js_crypto_verify_async",
             &[
-                (I64, &alg_handle),
-                (I64, &data_handle),
+                (DOUBLE, &alg_box),
+                (DOUBLE, &data_box),
                 (DOUBLE, &key_box),
-                (I64, &sig_handle),
+                (DOUBLE, &sig_box),
                 (DOUBLE, &callback_box),
             ],
         );
@@ -532,10 +488,10 @@ pub(crate) fn arm_crypto_verify(
         DOUBLE,
         "js_crypto_verify_rsa_sha256",
         &[
-            (I64, &alg_handle),
-            (I64, &data_handle),
+            (DOUBLE, &alg_box),
+            (DOUBLE, &data_box),
             (DOUBLE, &key_box),
-            (I64, &sig_handle),
+            (DOUBLE, &sig_box),
         ],
     );
     arg_group.release(ctx);
@@ -548,9 +504,6 @@ pub(crate) fn arm_crypto_public_private_crypt(
     callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.len() < 2 {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let property = if let Expr::PropertyGet { property, .. } = callee {
         property.as_str()
     } else {
@@ -558,16 +511,16 @@ pub(crate) fn arm_crypto_public_private_crypt(
     };
     let (arg_values, arg_group) =
         crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-    let key_box = arg_values[0].clone();
-    let data_box = arg_values[1].clone();
-    let blk = ctx.block();
-    let key_converter = match property {
-        "publicEncrypt" | "publicDecrypt" => "js_crypto_create_public_key_value",
-        "privateDecrypt" | "privateEncrypt" => "js_crypto_create_private_key_value",
-        _ => unreachable!(),
+    // The runtime checks both arguments, an absent one included.
+    let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let argument = |i: usize| {
+        arg_values
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| undefined.clone())
     };
-    let key_handle = blk.call(I64, key_converter, &[(DOUBLE, &key_box)]);
-    let data_handle = unbox_ffi_str_arg(blk, &data_box);
+    let (key_box, buffer_box) = (argument(0), argument(1));
+    let blk = ctx.block();
     let fname = match property {
         "publicEncrypt" => "js_crypto_public_encrypt",
         "privateDecrypt" => "js_crypto_private_decrypt",
@@ -575,7 +528,7 @@ pub(crate) fn arm_crypto_public_private_crypt(
         "publicDecrypt" => "js_crypto_public_decrypt",
         _ => unreachable!(),
     };
-    let buf_handle = blk.call(I64, fname, &[(I64, &key_handle), (I64, &data_handle)]);
+    let buf_handle = blk.call(I64, fname, &[(DOUBLE, &key_box), (DOUBLE, &buffer_box)]);
     let result = nanbox_pointer_inline(blk, &buf_handle);
     arg_group.release(ctx);
     Ok(result)
@@ -587,28 +540,22 @@ pub(crate) fn arm_crypto_create_secret_key(
     _callee: &Expr,
     args: &[Expr],
 ) -> Result<String> {
-    if args.is_empty() {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let (arg_values, arg_group) =
         crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
-    let key_box = arg_values[0].clone();
-    let enc_box = if args.len() >= 2 {
-        Some(arg_values[1].clone())
-    } else {
-        None
+    // The runtime checks the key, an absent one included.
+    let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let argument = |i: usize| {
+        arg_values
+            .get(i)
+            .cloned()
+            .unwrap_or_else(|| undefined.clone())
     };
+    let (key_box, encoding_box) = (argument(0), argument(1));
     let blk = ctx.block();
-    let key_handle = unbox_ffi_str_arg(blk, &key_box);
-    let enc_handle = if let Some(enc) = enc_box {
-        unbox_ffi_str_arg(blk, &enc)
-    } else {
-        "0".to_string()
-    };
     let buf_handle = blk.call(
         I64,
         "js_crypto_create_secret_key",
-        &[(I64, &key_handle), (I64, &enc_handle)],
+        &[(DOUBLE, &key_box), (DOUBLE, &encoding_box)],
     );
     let result = nanbox_pointer_inline(blk, &buf_handle);
     arg_group.release(ctx);

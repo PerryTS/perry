@@ -171,6 +171,13 @@ fn inline_hmac_chain_with_no_digest_encoding_is_rewritten() {
 }
 
 #[test]
+fn an_hmac_with_options_keeps_the_handle() {
+    let create = call(crypto(), "createHmac", vec![s("sha1"), s("key"), x()]);
+    let chain = call(call(create, "update", vec![x()]), "digest", vec![s("hex")]);
+    assert_unchanged(vec![Stmt::Return(Some(chain), 0)]);
+}
+
+#[test]
 fn literal_sha256_fast_path_is_left_to_its_direct_helper() {
     let chain = call(
         call(create_hash("sha256"), "update", vec![s("abc")]),

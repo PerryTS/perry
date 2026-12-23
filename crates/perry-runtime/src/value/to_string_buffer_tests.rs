@@ -54,6 +54,25 @@ fn array_buffer_backed_values_use_their_object_tags() {
     );
 }
 
+/// A short string's payload is its text, not an address to read a buffer at.
+#[test]
+fn a_short_string_receiver_is_not_read_as_a_buffer() {
+    let argument = f64::from_bits(JSValue::short_string_unchecked(b"hex").bits());
+    for bytes in [&b""[..], b"a", b"txt", b"abcde"] {
+        let value = f64::from_bits(JSValue::short_string_unchecked(bytes).bits());
+        let expected = std::str::from_utf8(bytes).unwrap();
+        assert_eq!(
+            text(crate::buffer::js_value_to_string_with_encoding(value, 1)),
+            expected
+        );
+        let result = crate::buffer::js_value_to_string_with_encoding_or_radix(value, 1, argument);
+        assert_eq!(
+            text(crate::value::js_get_string_pointer_unified(result) as *const _),
+            expected
+        );
+    }
+}
+
 #[test]
 fn buffer_dispatch_to_string_uses_object_tags_for_non_indexed_views() {
     use crate::buffer::BufferHeader;

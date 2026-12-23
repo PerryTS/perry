@@ -550,9 +550,15 @@ fn global_agent_listener_value(is_https: bool, once: bool) -> f64 {
     crate::value::js_nanbox_pointer(closure as i64)
 }
 
+fn agent_class_prototype(is_https: bool) -> f64 {
+    let module = if is_https { "https" } else { "http" };
+    crate::object::object_ops::native_export_prototype_value(module, "Agent")
+}
+
 unsafe fn global_agent_prototype(is_https: bool, agent: *mut ObjectHeader) -> f64 {
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent.<prototype>", members = { keepSocketAlive; reuseSocket; getName; addRequest; destroy; on; once; }; "node:https.globalAgent.<prototype>", members = { keepSocketAlive; reuseSocket; getName; addRequest; destroy; on; once; }; } };
+    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:http.globalAgent.<prototype>", extends = "node:http.Agent.prototype", members = { keepSocketAlive; reuseSocket; getName; addRequest; destroy; on; once; }; "node:https.globalAgent.<prototype>", extends = "node:https.Agent.prototype", members = { keepSocketAlive; reuseSocket; getName; addRequest; destroy; on; once; }; } };
     let proto_value = crate::value::js_nanbox_pointer(proto as i64);
+    crate::object::js_object_set_prototype_of(proto_value, agent_class_prototype(is_https));
     let attrs = super::PropertyAttrs::new(true, false, true);
     for (name, value) in [
         (
@@ -608,15 +614,6 @@ unsafe fn global_agent_prototype(is_https: bool, agent: *mut ObjectHeader) -> f6
         set_property_attrs(proto as usize, name.to_string(), attrs);
     }
     proto_value
-}
-
-/// Return the user-assigned `https.globalAgent`, if one exists. Ext-http uses
-/// this to route requests without `options.agent` through an assigned native
-/// Agent handle instead of the built-in Agent.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_https_global_agent_override_value() -> f64 {
-    native_namespace_prop_override_get("https", "globalAgent")
-        .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()))
 }
 
 /// Replace the built-in global Agent's public lifecycle maps with the values
@@ -707,6 +704,10 @@ pub(crate) unsafe fn https_global_agent_object() -> f64 {
         return f64::from_bits(bits);
     }
 
+    // The class is born first; the raw addresses below then outlive no move.
+    agent_class_prototype(true);
+    let _no_move = crate::gc::GcSuppressScope::new();
+
     let field_names = [
         "defaultPort",
         "protocol",
@@ -723,7 +724,7 @@ pub(crate) unsafe fn https_global_agent_object() -> f64 {
         field_names.len() as u32,
         packed.as_ptr(),
         packed.len() as u32,
-    ); realm { "node:https.globalAgent", kind = namespace, extends = "node:https.globalAgent.<prototype>", members = { defaultPort = 443.0, attrs = writable | enumerable | configurable; protocol = "https:", attrs = writable | enumerable | configurable; keepAlive = true, attrs = writable | enumerable | configurable; maxSockets = Infinity, attrs = writable | enumerable | configurable; maxFreeSockets = 256.0, attrs = writable | enumerable | configurable; sockets, attrs = writable | enumerable | configurable; freeSockets, attrs = writable | enumerable | configurable; requests, attrs = writable | enumerable | configurable; }; } };
+    ); realm { "node:https.globalAgent", kind = namespace, extends = "node:https.globalAgent.<prototype>", members = { maxCachedSessions = 100.0, attrs = writable | enumerable | configurable; _sessionCache, attrs = writable | enumerable | configurable; defaultPort = 443.0, attrs = writable | enumerable | configurable; protocol = "https:", attrs = writable | enumerable | configurable; keepAlive = true, attrs = writable | enumerable | configurable; maxSockets = Infinity, attrs = writable | enumerable | configurable; maxFreeSockets = 256.0, attrs = writable | enumerable | configurable; sockets, attrs = writable | enumerable | configurable; freeSockets, attrs = writable | enumerable | configurable; requests, attrs = writable | enumerable | configurable; }; } };
     if obj.is_null() {
         return f64::from_bits(JSValue::undefined().bits());
     }
@@ -745,6 +746,21 @@ pub(crate) unsafe fn https_global_agent_object() -> f64 {
 
     let result = crate::value::js_nanbox_pointer(obj as i64);
     crate::object::js_object_set_prototype_of(result, global_agent_prototype(true, obj));
+    let cache = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache", kind = namespace, members = { map, attrs = writable | enumerable | configurable; list, attrs = writable | enumerable | configurable; }; } };
+    let map = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "node:https.globalAgent._sessionCache.map", kind = namespace, members = { }; } };
+    let list = crate::realm_decl! { birth crate::array::realm_string_array(&[], false); realm { "node:https.globalAgent._sessionCache.list", value = dynamic, elements = string } };
+    let set = |target: *mut ObjectHeader, name: &str, value: f64| {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        js_object_set_field_by_name(target, key, value);
+    };
+    set(cache, "map", crate::value::js_nanbox_pointer(map as i64));
+    set(cache, "list", list);
+    set(obj, "maxCachedSessions", 100.0);
+    set(
+        obj,
+        "_sessionCache",
+        crate::value::js_nanbox_pointer(cache as i64),
+    );
     NATIVE_MODULE_NAMESPACES.with(|cache| {
         cache
             .borrow_mut()
@@ -762,6 +778,10 @@ pub(crate) unsafe fn http_global_agent_object() -> f64 {
     {
         return f64::from_bits(bits);
     }
+
+    // The class is born first; the raw addresses below then outlive no move.
+    agent_class_prototype(false);
+    let _no_move = crate::gc::GcSuppressScope::new();
 
     let field_names = [
         "defaultPort",

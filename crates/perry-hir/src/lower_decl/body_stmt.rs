@@ -7,8 +7,8 @@ use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
 use crate::lower::{
-    collect_for_of_pattern_leaves, emit_for_of_pattern_binding, labeled_body_targets_loop,
-    lower_expr, LoweringContext,
+    collect_for_of_pattern_leaves, dead_zone, emit_for_of_pattern_binding,
+    labeled_body_targets_loop, lower_expr, LoweringContext,
 };
 use crate::lower_patterns::*;
 
@@ -79,12 +79,17 @@ pub fn lower_body_stmt(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<Ve
         // #12663: a loop/switch is the target of unlabeled jumps inside it;
         // one that crosses a labeled block names it by a synthetic label.
         let Some(kind) = crate::lower::jump_frame_kind(stmt) else {
-            return lower_body_stmt_impl(ctx, stmt);
+            dead_zone::before_statement(ctx, stmt);
+            let lowered = lower_body_stmt_impl(ctx, stmt);
+            dead_zone::after_statement(ctx, stmt);
+            return lowered;
         };
+        let head = dead_zone::enter_loop_head(ctx, stmt);
         let depth = ctx.push_jump_frame(kind, Some(stmt));
         let lowered = lower_body_stmt_impl(ctx, stmt);
         let label = ctx.pop_jump_frame(depth);
         let mut lowered = lowered?;
+        dead_zone::leave(ctx, head, &mut lowered);
         if let Some(label) = label {
             crate::lower::label_lowered_loop(&mut lowered, label);
         }
@@ -451,13 +456,11 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                     if !matches!(pat, ast::Pat::Ident(_)) {
                         let mut leaves = Vec::new();
                         collect_for_of_pattern_leaves(ctx, pat, &mut leaves);
-                        let mut idx = 0usize;
-                        emit_for_of_pattern_binding(
+                        crate::lower::emit_catch_pattern_binding(
                             ctx,
                             pat,
                             Expr::LocalGet(param_id),
                             &leaves,
-                            &mut idx,
                             &mut binding_stmts,
                         )?;
                     }
@@ -530,9 +533,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
             // `lower_block_stmt` — re-bind their pre-registered
             // forward-captured lets here (all cases up front: one scope), and
             // (#9466) disambiguate the `class` declarations they hold for the
-            // same reason. Every case shares ONE lexical scope, so they take
-            // one shared scope key: a second case re-declaring the name is a
-            // redeclaration, not a shadow.
+            // same reason. Every case shares ONE lexical scope.
             let mut saved_class_renames = Vec::new();
             let mut saved_forward_classes = Vec::new();
             let mut tdz_boxes = Vec::new();
@@ -541,16 +542,14 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 tdz_boxes.extend(crate::lower_decl::rebind_nested_forward_scope_lets(
                     ctx, &case.cons,
                 ));
-                saved_class_renames.extend(crate::lower_decl::enter_class_rename_scope(
-                    ctx,
-                    switch_stmt.span.lo.0,
-                    &case.cons,
-                ));
+                saved_class_renames
+                    .extend(crate::lower_decl::enter_class_rename_scope(ctx, &case.cons));
                 saved_forward_classes.extend(crate::lower_decl::enter_forward_class_scope(
                     ctx, &case.cons,
                 ));
             }
 
+            let zone = dead_zone::enter(ctx, dead_zone::case_items(&switch_stmt.cases));
             for case in &switch_stmt.cases {
                 let test = case.test.as_ref().map(|e| lower_expr(ctx, e)).transpose()?;
 
@@ -562,6 +561,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 cases.push(SwitchCase { test, body });
             }
 
+            dead_zone::leave_switch(ctx, zone, &mut cases);
             crate::lower_decl::exit_forward_class_scope(ctx, saved_forward_classes);
             crate::lower_decl::exit_class_rename_scope(ctx, saved_class_renames);
             exit_interface_scope(ctx, interfaces);

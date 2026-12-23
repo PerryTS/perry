@@ -22,12 +22,15 @@ use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
 mod bits_tests;
 pub(crate) mod clamp_calls;
 pub(crate) mod exact;
+#[cfg(test)]
+mod missed_read_tests;
 mod native_narrow;
 pub(crate) mod temps;
 
 mod flat_const;
 pub(crate) use flat_const::{
-    flat_const_index_get_target, try_flat_const_2d_int, try_lower_flat_const_index_get,
+    bind_flat_const_row, flat_const_index_get_target, try_flat_const_2d_int,
+    try_lower_flat_const_index_get,
 };
 mod int_slot;
 use int_slot::int_slot_operand_bits;
@@ -227,7 +230,7 @@ fn const_number_magnitude_bits(v: f64) -> Option<u32> {
 struct I32ChainEnv<'a> {
     i32_slots: &'a std::collections::HashMap<u32, String>,
     flat_const_arrays: &'a std::collections::HashMap<u32, FlatConstInfo>,
-    array_row_aliases: &'a std::collections::HashMap<u32, (u32, Box<Expr>)>,
+    array_row_aliases: &'a std::collections::HashMap<u32, (u32, String)>,
     integer_locals: &'a std::collections::HashSet<u32>,
     const_number_locals: &'a std::collections::HashMap<u32, f64>,
     clamp3_fns: &'a std::collections::HashSet<u32>,
@@ -495,7 +498,7 @@ pub(crate) fn can_lower_expr_as_i32(
     e: &Expr,
     i32_slots: &std::collections::HashMap<u32, String>,
     flat_const_arrays: &std::collections::HashMap<u32, FlatConstInfo>,
-    array_row_aliases: &std::collections::HashMap<u32, (u32, Box<Expr>)>,
+    array_row_aliases: &std::collections::HashMap<u32, (u32, String)>,
     integer_locals: &std::collections::HashSet<u32>,
     const_number_locals: &std::collections::HashMap<u32, f64>,
     clamp3_fns: &std::collections::HashSet<u32>,
@@ -910,7 +913,10 @@ fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<
         .or_else(|| lane_local_operand_bits(ctx, op, e))
         .or_else(|| {
             is_toint32_operand_op(op)
-                .then(|| super::int_or_miss::local_toint32_bits(ctx, e))
+                .then(|| {
+                    super::int_or_miss::local_toint32_bits(ctx, e)
+                        .or_else(|| super::int_or_miss::toint32_operand_bits(ctx, e))
+                })
                 .flatten()
         })
         .or_else(|| int_slot_operand_bits(ctx, e))
@@ -1003,13 +1009,16 @@ pub(crate) fn try_lower_toint32_only_operand(
 ) -> Result<Option<String>> {
     // The six operators admit the same operands; `|` stands for them.
     let op = BinaryOp::BitOr;
-    if !matches!(e, Expr::Call { .. } | Expr::Conditional { .. })
-        || region_i32_chain_magnitude_bits(ctx, e).is_some()
+    if !matches!(
+        e,
+        Expr::Call { .. } | Expr::Conditional { .. } | Expr::Binary { .. } | Expr::Logical { .. }
+    ) || region_i32_chain_magnitude_bits(ctx, e).is_some()
     {
         return Ok(None);
     }
     if data_view_read_operand_bits(ctx, op, e).is_some()
         || conditional_operand_bits(ctx, op, e).is_some()
+        || super::int_or_miss::toint32_operand_bits(ctx, e).is_some()
     {
         return lower_chain_operand_i32(ctx, op, e).map(Some);
     }
@@ -1130,6 +1139,10 @@ fn lower_chain_operand_i32(ctx: &mut FnCtx<'_>, op: BinaryOp, e: &Expr) -> Resul
         }
         if let Some(args) = crate::lower_call::atomics_inline::load_leaf(ctx, e) {
             return crate::lower_call::atomics_inline::lower_load_i32(ctx, args);
+        }
+        // R-INT-ADD: an integer sum over element reads.
+        if is_toint32_operand_op(op) && super::int_or_miss::toint32_operand_bits(ctx, e).is_some() {
+            return super::int_or_miss::lower_toint32_operand(ctx, e);
         }
     }
     Ok(lower_expr_native_i32(ctx, e)?.value)
@@ -1882,7 +1895,14 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
                 v.to_string()
             } else {
                 let d = lower_expr(ctx, e)?;
-                ctx.block().fptosi(DOUBLE, &d, I32)
+                if ctx.native_facts.int_valued_ta_locals().contains(id) {
+                    // Every write is an int32 or an element read that may miss,
+                    // so the double slot may hold `undefined`: ToInt32 gives 0
+                    // where a bare `fptosi` is poison.
+                    ctx.toint32_wrap(&d)
+                } else {
+                    ctx.block().fptosi(DOUBLE, &d, I32)
+                }
             }
         }
         // Math.imul(a, b) → single `mul i32` instruction.

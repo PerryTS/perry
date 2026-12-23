@@ -39,7 +39,7 @@ pub(crate) mod builder_fold;
 mod context;
 mod context_new;
 pub(crate) use context::perry_ui_factory_returns_handle;
-mod call_site_text;
+pub(crate) mod call_site_text;
 pub(crate) mod class_capture_scope;
 pub(crate) mod expr_assign;
 mod expr_call;
@@ -98,8 +98,8 @@ pub(crate) fn native_host_builds_web_object(
 }
 
 pub(crate) use expr_member::{
-    is_fetch_response_getter_name, private_storage_property, wrap_private_guard, PRIV_OP_READ,
-    PRIV_OP_WRITE,
+    is_fetch_response_getter_name, private_storage_property, unwrap_transparent,
+    wrap_private_guard, PRIV_OP_READ, PRIV_OP_WRITE,
 };
 mod expr_misc;
 /// The Web constructors exported by node:buffer and the argument index
@@ -141,12 +141,14 @@ mod pre_scan;
 pub(crate) use pre_scan::*;
 mod closure_analysis;
 mod const_fold_fn;
+pub(crate) mod dead_zone;
 mod enum_image;
 mod eval_super_scan;
 pub(crate) mod fn_ctor_env;
 mod global_eval_hoist;
 mod run_once;
 pub use run_once::class_names as run_once_class_names;
+mod loop_head_cells;
 pub(crate) mod shared_mutable_capture;
 pub(crate) mod type_widening;
 pub(crate) mod unrebound_params;
@@ -182,10 +184,7 @@ mod typed_parse;
 pub(crate) use typed_parse::{extract_typed_parse_source_order, resolve_typed_parse_ty};
 
 mod array_fold;
-pub(crate) use array_fold::{
-    is_known_array_prototype_method, is_known_namespace_static_function,
-    is_known_object_prototype_method, is_known_string_prototype_method, try_fold_array_method_call,
-};
+pub(crate) use array_fold::{is_known_array_prototype_method, try_fold_array_method_call};
 
 pub mod class_tdz;
 mod lower_module_fn;
@@ -239,6 +238,8 @@ mod proxy_binding_tests;
 mod reflect_metadata_install_tests;
 #[cfg(test)]
 mod shim_named_import_tests;
+#[cfg(test)]
+mod suspending_destructuring_tests;
 #[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]

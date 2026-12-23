@@ -71,9 +71,5 @@ fn an_element_of_a_per_run_parse_is_an_object_with_positions() {
         THROUGH_A_MAP,
         "const v = r.get(\"a\"); if (v) console.log(v);",
     );
-    let cfg = FactsConfig {
-        json_positions: true,
-        ..FactsConfig::default()
-    };
-    sees_nested(&src, cfg, "list");
+    sees_nested(&src, FactsConfig::default(), "list");
 }

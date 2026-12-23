@@ -201,6 +201,69 @@ fn install_builtin_iterator_symbol(proto_obj: *mut ObjectHeader, value: f64) {
     install_builtin_well_known_symbol_method(proto_obj, "iterator", value);
 }
 
+/// Array.prototype [ @@unscopables ] is a mutable null-prototype object.
+/// Its keys are enumerable even though the symbol on the prototype is not.
+fn install_array_unscopables(proto_obj: *mut ObjectHeader) {
+    let names = [
+        "at",
+        "copyWithin",
+        "entries",
+        "fill",
+        "find",
+        "findIndex",
+        "findLast",
+        "findLastIndex",
+        "flat",
+        "flatMap",
+        "includes",
+        "keys",
+        "toReversed",
+        "toSorted",
+        "toSpliced",
+        "values",
+    ];
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_raw_mut_ptr(crate::realm_decl! {
+        birth crate::object::js_object_alloc_null_proto(0, names.len() as u32);
+        realm {
+            "Array.prototype[\"@@unscopables\"]", kind = namespace, members = {
+                at = true, attrs = writable | enumerable | configurable;
+                copyWithin = true, attrs = writable | enumerable | configurable;
+                entries = true, attrs = writable | enumerable | configurable;
+                fill = true, attrs = writable | enumerable | configurable;
+                find = true, attrs = writable | enumerable | configurable;
+                findIndex = true, attrs = writable | enumerable | configurable;
+                findLast = true, attrs = writable | enumerable | configurable;
+                findLastIndex = true, attrs = writable | enumerable | configurable;
+                flat = true, attrs = writable | enumerable | configurable;
+                flatMap = true, attrs = writable | enumerable | configurable;
+                includes = true, attrs = writable | enumerable | configurable;
+                keys = true, attrs = writable | enumerable | configurable;
+                toReversed = true, attrs = writable | enumerable | configurable;
+                toSorted = true, attrs = writable | enumerable | configurable;
+                toSpliced = true, attrs = writable | enumerable | configurable;
+                values = true, attrs = writable | enumerable | configurable;
+            };
+        }
+    });
+    for name in names {
+        let key = crate::string::static_key_atom(name.as_bytes());
+        object.with_mut_ptr(|raw| {
+            crate::object::js_object_set_field_by_name(
+                raw,
+                key,
+                f64::from_bits(crate::value::TAG_TRUE),
+            )
+        });
+    }
+    install_builtin_well_known_symbol_value(
+        proto_obj,
+        "unscopables",
+        object.with_mut_ptr(|raw: *mut ObjectHeader| crate::value::js_nanbox_pointer(raw as i64)),
+        crate::object::PropertyAttrs::new(false, false, true),
+    );
+}
+
 /// `proto[Symbol.<symbol_name>] = value` as a method alias (`{ writable,
 /// configurable }`): the same function object as the named member.
 pub(crate) fn install_builtin_well_known_symbol_method(
@@ -503,6 +566,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
     // thunks, so `WeakRef.prototype.deref.call(wr)`, `wr.deref.bind(wr)` and
     // `typeof wr.deref` resolve instead of answering `undefined`.
     if super::super::weakref_proto_thunks::install_weakref_proto_methods(builtin_name, proto_obj) {
+        set_intrinsic_to_string_tag(proto_obj, builtin_name);
         return;
     }
     // #4795: TC39 explicit-resource-management stacks.
@@ -713,22 +777,22 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
                 ),
                 (
                     "find",
-                    crate::fn_info!(#[realm(Array.prototype.find, effects = { reads(this); calls(arg(0), this = arg(1), args = [elems(this), prim(num), this]); stores(fresh); returns(elems(this)); returns(prim(undefined)) })] export native_args crate::object::global_this::array_error::array_proto_find_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Array.prototype.find, effects = { reads(this); calls(arg(0), this = arg(1), args = [got(this), prim(num), this]); stores(fresh); returns(elems(this)); returns(prim(undefined)) })] export native_args crate::object::global_this::array_error::array_proto_find_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                 ),
                 (
                     "findIndex",
-                    crate::fn_info!(#[realm(Array.prototype.findIndex)] export native_args crate::object::global_this::array_error::array_proto_findIndex_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Array.prototype.findIndex, effects = { reads(this); calls(arg(0), this = arg(1), args = [got(this), prim(num), this]); stores(fresh); returns(prim(num)) })] export native_args crate::object::global_this::array_error::array_proto_findIndex_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                 ),
                 (
                     "findLast",
-                    crate::fn_info!(#[realm(Array.prototype.findLast)] export native_args crate::object::global_this::array_error::array_proto_findLast_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Array.prototype.findLast, effects = { reads(this); calls(arg(0), this = arg(1), args = [got(this), prim(num), this]); stores(fresh); returns(elems(this)); returns(prim(undefined)) })] export native_args crate::object::global_this::array_error::array_proto_findLast_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                 ),
                 (
                     "findLastIndex",
-                    crate::fn_info!(#[realm(Array.prototype.findLastIndex)] export native_args crate::object::global_this::array_error::array_proto_findLastIndex_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Array.prototype.findLastIndex, effects = { reads(this); calls(arg(0), this = arg(1), args = [got(this), prim(num), this]); stores(fresh); returns(prim(num)) })] export native_args crate::object::global_this::array_error::array_proto_findLastIndex_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                 ),
                 (
@@ -778,6 +842,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
                 crate::fn_info!(#[realm(Array.prototype.concat)] export native_args crate::object::global_this::array_error::array_prototype_concat_thunk, 1; with_name("concat"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
+            install_array_unscopables(proto_obj);
         }
         "ArrayBuffer" => {
             // node's own-key order: constructor byteLength slice maxByteLength
@@ -1680,7 +1745,7 @@ pub(super) fn web_webcrypto_proto_methods(builtin_name: &str, proto_obj: *mut Ob
             install_webcrypto_proto_getter(
                 proto_obj,
                 "subtle",
-                crate::fn_info!(#[realm("Crypto.prototype.subtle.<get>", effects = { returns(namespace("node:crypto.subtle")) })] export crate::object::global_this::ctor_thunks::webcrypto_subtle_getter_thunk, 0; with_name("get subtle"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm("Crypto.prototype.subtle.<get>", member = replaceable, effects = { returns(namespace("node:crypto.subtle")) })] export crate::object::global_this::ctor_thunks::webcrypto_subtle_getter_thunk, 0; with_name("get subtle"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
             );
             install_webcrypto_proto_method(
                 proto_obj,

@@ -1,6 +1,6 @@
 use super::*;
 
-use perry_runtime::validators::{validate_integer, validate_string};
+use perry_runtime::validators::validate_string;
 
 /// The `crypto.randomBytes` size check (perry-runtime
 /// `random_bytes_size`), shared by the hex form.
@@ -393,8 +393,14 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             super::hash_handles::adopt_digest_prototype(family, arg(0));
             undefined
         }
+        "createECDH" | "ECDH" => js_crypto_create_ecdh(arg(0)),
+        "X509Certificate" => js_crypto_x509_new(arg(0)),
+        "KeyObject" => super::mac::throw_key_object_construct(arg(0), arg(1)),
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
-        "createHash" => js_crypto_create_hash_options(str_ptr(0), arg(1)),
+        "createHash" | "Hash" => {
+            validate_string(arg(0), "algorithm");
+            js_crypto_create_hash_options(str_ptr(0), arg(1))
+        }
         // #11617: one-shot `crypto.hash(alg, data, enc = "hex")` reached
         // through a namespace value. The static lowering expands it to
         // `createHash(alg).update(data).digest(enc)`; do the same here.
@@ -403,30 +409,32 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
                 .then(|| arg(2));
             crypto_hash_one_shot(str_ptr(0), arg(1), encoding)
         }
-        "createSign" | "Sign" => js_crypto_create_sign(str_ptr(0)),
-        "createVerify" | "Verify" => js_crypto_create_verify(str_ptr(0)),
+        "createSign" | "Sign" => js_crypto_create_sign(arg(0)),
+        "createVerify" | "Verify" => js_crypto_create_verify(arg(0)),
         // One-shot `crypto.sign(alg, data, key[, cb])` / `crypto.verify(alg,
         // data, key, sig[, cb])` reached through a CommonJS `require('crypto')`
         // receiver or as a detached value. Without these arms both fell to
         // `_ => undefined` while the static-receiver lowering worked.
-        "sign" if args_len >= 4 => js_crypto_sign_async(str_ptr(0), bytes_ptr(1), arg(2), arg(3)),
-        "sign" => {
-            pointer_value(js_crypto_sign_rsa_sha256(str_ptr(0), bytes_ptr(1), arg(2)) as *mut u8)
+        "sign" if args_len >= 4 => js_crypto_sign_async(arg(0), arg(1), arg(2), arg(3)),
+        "sign" => pointer_value(js_crypto_sign_rsa_sha256(arg(0), arg(1), arg(2)) as *mut u8),
+        "verify" if args_len >= 5 => js_crypto_verify_async(arg(0), arg(1), arg(2), arg(3), arg(4)),
+        "verify" => js_crypto_verify_rsa_sha256(arg(0), arg(1), arg(2), arg(3)),
+        "publicEncrypt" => pointer_value(js_crypto_public_encrypt(arg(0), arg(1)) as *mut u8),
+        "publicDecrypt" => pointer_value(js_crypto_public_decrypt(arg(0), arg(1)) as *mut u8),
+        "privateEncrypt" => pointer_value(js_crypto_private_encrypt(arg(0), arg(1)) as *mut u8),
+        "privateDecrypt" => pointer_value(js_crypto_private_decrypt(arg(0), arg(1)) as *mut u8),
+        "createHmac" | "Hmac" => js_crypto_create_hmac_options(arg(0), arg(1), arg(2)),
+        "createCipheriv" | "Cipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
+        "createDecipheriv" | "Decipheriv" => {
+            js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3))
         }
-        "verify" if args_len >= 5 => {
-            js_crypto_verify_async(str_ptr(0), bytes_ptr(1), arg(2), bytes_ptr(3), arg(4))
-        }
-        "verify" => js_crypto_verify_rsa_sha256(str_ptr(0), bytes_ptr(1), arg(2), bytes_ptr(3)),
-        "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
-        "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
-        "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
         "createDiffieHellman" | "DiffieHellman" => {
-            js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2))
+            js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2), arg(3))
         }
         "createDiffieHellmanGroup" | "getDiffieHellman" | "DiffieHellmanGroup" => {
             js_crypto_get_diffie_hellman(arg(0))
         }
-        "diffieHellman" => pointer_value(js_crypto_diffie_hellman(arg(0)) as *mut u8),
+        "diffieHellman" => js_crypto_diffie_hellman(arg(0), arg(1)),
         "encapsulate" if args_len >= 2 => js_crypto_encapsulate_async(arg(0), arg(1)),
         "encapsulate" => pointer_value(js_crypto_encapsulate(arg(0)) as *mut u8),
         "decapsulate" if args_len >= 3 => js_crypto_decapsulate_async(arg(0), arg(1), arg(2)),
@@ -460,41 +468,17 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         // The missing throw left `secretOrPrivateKey` undefined and crashed at
         // `secretOrPrivateKey.type` ("Cannot read properties of undefined").
         // The runtime helpers throw on invalid material, matching Node.
-        "createSecretKey" => {
-            let encoding = if args_len >= 2 && JSValue::from_bits(arg(1).to_bits()).is_any_string()
-            {
-                str_ptr(1)
-            } else {
-                0
-            };
-            pointer_value(js_crypto_create_secret_key(bytes_ptr(0), encoding) as *mut u8)
-        }
+        "createSecretKey" => pointer_value(js_crypto_create_secret_key(arg(0), arg(1)) as *mut u8),
         "createPrivateKey" => {
             f64::from_bits(JSValue::string_ptr(js_crypto_create_private_key_value(arg(0))).bits())
         }
         "createPublicKey" => {
             f64::from_bits(JSValue::string_ptr(js_crypto_create_public_key_value(arg(0))).bits())
         }
-        "generatePrime" if args_len >= 3 => js_crypto_generate_prime_async(arg(0), arg(1), arg(2)),
-        "generatePrime"
-            if args_len == 2
-                && perry_runtime::closure::is_closure_ptr(
-                    perry_runtime::value::js_nanbox_get_pointer(arg(1)) as usize,
-                ) =>
-        {
-            js_crypto_generate_prime_async(arg(0), undefined, arg(1))
-        }
-        "generatePrime" | "generatePrimeSync" => js_crypto_generate_prime_sync(arg(0), arg(1)),
-        "checkPrime" if args_len >= 3 => js_crypto_check_prime_async(arg(0), arg(1), arg(2)),
-        "checkPrime"
-            if args_len == 2
-                && perry_runtime::closure::is_closure_ptr(
-                    perry_runtime::value::js_nanbox_get_pointer(arg(1)) as usize,
-                ) =>
-        {
-            js_crypto_check_prime_async(arg(0), undefined, arg(1))
-        }
-        "checkPrime" | "checkPrimeSync" => js_crypto_check_prime_sync(arg(0), arg(1)),
+        "generatePrime" => js_crypto_generate_prime_async(arg(0), arg(1), arg(2)),
+        "generatePrimeSync" => js_crypto_generate_prime_sync(arg(0), arg(1)),
+        "checkPrime" => js_crypto_check_prime_async(arg(0), arg(1), arg(2)),
+        "checkPrimeSync" => js_crypto_check_prime_sync(arg(0), arg(1)),
         // #11046: the inventory helpers are reached through this dispatcher
         // whenever the receiver is not a statically-known `node:crypto`
         // reference — `let crypto; crypto = require('node:crypto');
@@ -512,21 +496,10 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "getFips" => 0.0,
         "setFips" => undefined,
         "secureHeapUsed" => pointer_value(js_crypto_secure_heap_used() as *mut u8),
-        "hkdf" => js_crypto_hkdf_async_alg(
-            str_ptr(0),
-            bytes_ptr(1),
-            bytes_ptr(2),
-            bytes_ptr(3),
-            arg(4),
-            arg(5),
+        "hkdf" => js_crypto_hkdf_async_alg(arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)),
+        "hkdfSync" => pointer_value(
+            js_crypto_hkdf_bytes_alg(arg(0), arg(1), arg(2), arg(3), arg(4)) as *mut u8,
         ),
-        "hkdfSync" => pointer_value(js_crypto_hkdf_bytes_alg(
-            str_ptr(0),
-            bytes_ptr(1),
-            bytes_ptr(2),
-            bytes_ptr(3),
-            arg(4),
-        ) as *mut u8),
         // `crypto.pbkdf2(password, salt, iterations, keylen, digest, callback)`
         // reached as a VALUE — a named import (`import { pbkdf2 } from
         // "crypto"`) or `util.promisify(crypto.pbkdf2)`. The direct
@@ -541,38 +514,18 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             // The callback is always the final argument; the digest is the
             // arg immediately before it when present (>= 6 args).
             let (digest, callback) = if args_len >= 6 {
-                (str_ptr(4), arg(5))
+                (arg(4), arg(5))
             } else {
-                // No digest supplied (rare) — pass a null digest pointer
-                // (the runtime defaults to SHA-256) and take the last arg
-                // as the callback.
-                (0i64, arg(args_len.saturating_sub(1)))
+                // No digest supplied (rare) — pass undefined (the runtime
+                // defaults to SHA-256) and take the last arg as the callback.
+                (undefined, arg(args_len.saturating_sub(1)))
             };
-            js_crypto_pbkdf2_async_alg(bytes_ptr(0), bytes_ptr(1), arg(2), arg(3), digest, callback)
+            js_crypto_pbkdf2_async_alg(arg(0), arg(1), arg(2), arg(3), digest, callback)
         }
-        // #13619: `pbkdf2Sync` reached as a VALUE — `import { pbkdf2Sync }
-        // from "node:crypto"` in a program that also imports `node:module`, a
-        // detached reference, or `util.promisify`. The direct call site is
-        // lowered to `js_crypto_pbkdf2_bytes` with codegen-emitted validation;
-        // here the arguments arrive raw, so run the same checks first and
-        // derive from the numbers `validate_integer` returns — codegen hands
-        // some registers over INT32-tagged, where casting the boxed bits would
-        // read NaN and derive with zero rounds. Node rejects a missing digest
-        // instead of defaulting to SHA-256, so the fifth argument is always
-        // validated rather than defaulted here.
         "pbkdf2Sync" => {
-            let iterations = validate_integer(arg(2), "iterations", 1.0, i32::MAX as f64);
-            let keylen = validate_integer(arg(3), "keylen", 0.0, i32::MAX as f64);
-            validate_string(arg(4), "digest");
-            pointer_value(js_crypto_pbkdf2_bytes(
-                bytes_ptr(0),
-                bytes_ptr(1),
-                iterations,
-                keylen,
-                str_ptr(4),
-            ) as *mut u8)
+            pointer_value(js_crypto_pbkdf2_bytes(arg(0), arg(1), arg(2), arg(3), arg(4)) as *mut u8)
         }
-        // #13619: the same for argon2. The algorithm is validated as a string
+        // #13619: argon2 reached as a VALUE. The algorithm is validated as a string
         // first: `str_ptr` on an object returns the object pointer, which
         // `bytes_from_ptr` would then read as a `StringHeader`.
         "argon2Sync" => {
@@ -788,57 +741,6 @@ pub unsafe extern "C" fn js_crypto_random_fill_async(
     f64::from_bits(JSValue::undefined().bits())
 }
 
-/// Best-effort extract a non-negative integer from a NaN-boxed `f64`.
-/// `undefined`, `null`, NaN, negatives → `None` (caller picks default).
-pub(super) fn nanboxed_to_usize(bits: f64) -> Option<usize> {
-    let raw = bits.to_bits();
-    // Undefined / null / false / true sentinels.
-    if matches!(raw, 0x7FFC_0000_0000_0001 | 0x7FFC_0000_0000_0002) {
-        return None;
-    }
-    // Otherwise treat as plain f64.
-    if bits.is_nan() || bits.is_sign_negative() || bits.is_infinite() {
-        return None;
-    }
-    Some(bits as usize)
-}
-
-pub(super) unsafe fn crypto_value_bytes(bits: f64) -> Vec<u8> {
-    bytes_from_value_bits(bits.to_bits()).unwrap_or_default()
-}
-
-pub(super) fn bytes_to_u128(bytes: &[u8]) -> Option<u128> {
-    if bytes.len() > 16 {
-        return None;
-    }
-    let mut n = 0u128;
-    for &b in bytes {
-        n = (n << 8) | b as u128;
-    }
-    Some(n)
-}
-
-pub(super) unsafe fn object_field_bool(obj_bits: u64, name: &[u8]) -> Option<bool> {
-    if (obj_bits >> 48) as u16 != 0x7FFD {
-        return None;
-    }
-    let obj_ptr = (obj_bits & 0x0000_FFFF_FFFF_FFFF) as *const ObjectHeader;
-    if (obj_ptr as usize) < 0x1000 {
-        return None;
-    }
-    let key_ptr = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    match js_object_get_field_by_name(obj_ptr, key_ptr).bits() {
-        0x7FFC_0000_0000_0004 => Some(true),
-        0x7FFC_0000_0000_0003 => Some(false),
-        _ => None,
-    }
-}
-
-pub(super) unsafe fn object_field_u128(obj_bits: u64, name: &[u8]) -> Option<u128> {
-    let bits = object_field_bits(obj_bits, name)?;
-    bytes_to_u128(&crypto_value_bytes(f64::from_bits(bits)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,16 +766,17 @@ mod tests {
         for text in ["a", "abc", "abcde"] {
             let bits = perry_runtime::JSValue::short_string_unchecked(text.as_bytes()).bits();
             unsafe {
-                assert_eq!(crypto_value_bytes(f64::from_bits(bits)), text.as_bytes());
                 assert_eq!(
-                    crypto_key_input_to_private_pem(bits)
-                        .as_deref()
-                        .map(String::as_str),
-                    Some(text)
+                    bytes_from_value_bits(bits).as_deref(),
+                    Some(text.as_bytes())
                 );
-                assert_eq!(
-                    crypto_key_input_to_public_pem(bits),
-                    None,
+                let value = f64::from_bits(bits);
+                let pem = crypto_key_input_to_private_pem(value, KeyArg::PRIVATE);
+                assert_eq!(pem.as_str(), text);
+                assert!(
+                    catch_runtime_throw(|| {
+                        crypto_key_input_to_public_pem(value, KeyArg::PUBLIC);
+                    }),
                     "{text} is no public key"
                 );
             }
@@ -1174,6 +1077,28 @@ mod tests {
     fn js_str(s: &str) -> f64 {
         let ptr = perry_runtime::js_string_from_bytes(s.as_ptr(), s.len() as u32);
         f64::from_bits(perry_runtime::JSValue::string_ptr(ptr).bits())
+    }
+
+    #[test]
+    fn check_prime_with_a_callback_runs_on_the_pool() {
+        let _agent = OwnAgent::enter();
+        reset_record();
+        let method = b"checkPrime";
+        let args = [
+            boxed_ptr(unsafe { alloc_buffer_from_slice(&[7]) } as *const u8),
+            make_record_callback(),
+        ];
+        let submitted = perry_runtime::turnloop_pool::submitted_total();
+        unsafe {
+            js_crypto_native_dispatch(method.as_ptr(), method.len(), args.as_ptr(), args.len());
+        }
+        assert_eq!(
+            perry_runtime::turnloop_pool::submitted_total(),
+            submitted + 1
+        );
+        assert!(!CB_FIRED.with(|f| f.get()));
+        pump_event_loop_until_fired();
+        assert!(CB_FIRED.with(|f| f.get()) && CB_ERR_NULLISH.with(|f| f.get()));
     }
 
     #[test]

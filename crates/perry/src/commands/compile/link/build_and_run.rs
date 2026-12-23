@@ -175,6 +175,11 @@ pub(crate) fn build_and_run_link(
     for obj_path in obj_paths {
         cmd.arg(obj_path);
     }
+    if let Some(platform) = super::super::app_intents_build::platform(target) {
+        cmd.args(super::super::app_intents_build::link_inputs(
+            ctx, &platform,
+        )?);
+    }
     cmd.args(super::link_pad_args());
 
     // HarmonyOS: pick up native C objects that build.rs scripts emitted
@@ -516,7 +521,7 @@ pub(crate) fn build_and_run_link(
                 },
                 prepare_well_known,
             );
-            // ld64 can satisfy js_sqlite_open/prepare from the full stdlib even
+            // ld64 can satisfy js_sqlite_prepare from the full stdlib even
             // with the chosen wrapper first. Root a wrapper-exclusive entry so
             // those handles and their registered property getter have one owner.
             if is_macos

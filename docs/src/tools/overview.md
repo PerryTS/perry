@@ -2,9 +2,10 @@
 
 `perry/tools` marks class methods as tools an external agent can call with
 typed parameters: App Intents on Apple platforms and MCP on every platform.
-The manifests, the runtime dispatch table and the `--mcp-server` mode are
-implemented; the Swift App Intent codegen is not yet available
-([#3888](https://github.com/PerryTS/perry/issues/3888)).
+The manifests, the runtime dispatch table, the `--mcp-server` mode and the
+Swift App Intents are implemented, and a macOS or iOS app built from the
+program carries its intents. A tool can opt into an
+[Apple Intelligence schema](#assistant-schemas).
 
 ```typescript,no-test
 import { tool, param } from "perry/tools";
@@ -193,3 +194,82 @@ per tool with its id, result type, description and a parameter table. Titles,
 descriptions and table cells are written on one line (line breaks become
 spaces), and a description starting with `#` is escaped, so each tool stays
 one section.
+
+## App Intents
+
+A program with tools built as an app bundle, a `perry/ui` app on macOS or any
+`--target ios` / `--target ios-simulator` build, compiles its intents into the
+app: `swiftc` builds them into the executable and `appintentsmetadataprocessor`
+writes the `Metadata.appintents` the system reads to list them into the
+bundle's resources, before the bundle is signed. Both come from Xcode. A tool
+the rules below reject, which fails `--intents-format swift` (the JSON format
+accepts it), leaves the app without intents and prints a warning. An app built
+on a host other than macOS, or linked as a library through
+`PERRY_EXTRA_LINK_ARGS`, gets no intents.
+
+`--intents-format swift` writes the same Swift source, one `AppIntent` per
+tool (iOS 16, macOS 13), for an app Perry does not bundle. Add it to the app
+target that links the program, for example an Xcode project linking
+`--output-type staticlib`:
+
+```sh
+perry compile app.ts --output-type staticlib -o libapp.a \
+  --emit-intents Intents.swift --intents-format swift
+```
+
+- `GitTools.runGit` becomes `GitToolsRunGitIntent`. A class or method name
+  that is not ASCII, or two tools with the same intent name, fail the build.
+- The intent's `title` and `description` come from the tool's `apple` object
+  when present and from the top level otherwise; the intent title falls back
+  to the method name.
+- Parameters of type `string`, `number`, `integer` and `boolean` become
+  `String`, `Double`, `Int` and `Bool` parameters, optional when the tool's
+  parameter is not required; any other parameter type fails the build, and
+  so does a parameter named `perform` or containing `$`.
+- A `string`, `number`, `integer` or `boolean` result is returned with the
+  same Swift type, optional when the result type admits `null` or `undefined`
+  (`string | null`), a `void` result returns nothing, and any other result is
+  returned as its JSON text. An error the tool throws is thrown as
+  `PerryToolError`, whose `message` is the error's text.
+- `perform()` runs on the main actor and calls `perry_intent_dispatch`, so the
+  program must run on the main thread, as it does in a Perry app. The host
+  calls `perry_module_init` before the first intent runs.
+- A tool's `phrases` become an `AppShortcutsProvider`. Apple requires the
+  app's name in each phrase and accepts only entity or enum parameters there,
+  so a phrase is kept only when its one interpolation is
+  `\(.applicationName)`. More than ten tools with phrases fail the build.
+- `category` and `domain` are not used.
+
+### Assistant schemas
+
+`apple.schema` declares that a tool does what one of Apple's assistant schemas
+describes, so Siri and Apple Intelligence can route a matching request to it.
+Its intent is emitted as `@AppIntent(schema: ...)`:
+
+```typescript,no-test
+class Notes {
+  @tool({ title: "Find Notes", apple: { schema: "system.search" } })
+  static find(@param({ title: "Query" }) query: string): void {
+    showResults(query);
+  }
+}
+```
+
+| Schema | Parameters |
+| --- | --- |
+| `system.search` | exactly one, a required `string` of any name: the search term |
+| `camera.switchDevice` | none required |
+| `camera.stopCapture` | none required |
+| `journal.createAudioEntry` | none required |
+
+- Any other schema, or parameters that do not fit the table, fails the build on
+  every target. Apple's other schemas require entity and enum types that a
+  tool's parameters cannot express.
+- The intent exists from iOS 18, macOS 15 and visionOS 2; older systems do not
+  list the tool, and watchOS and tvOS have no schemas. The program's other
+  intents keep their own minimum versions. Compiling the Swift source needs
+  Xcode 26 or later, whose SDKs have that macro.
+- A tool with a schema cannot have `phrases`, because App Shortcuts are
+  declared for the older systems too. Set `apple: { phrases: [] }` to keep
+  top-level `phrases` for the manifest only.
+- `system.search` opens the app before it runs the tool.

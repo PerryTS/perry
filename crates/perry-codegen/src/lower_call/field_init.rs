@@ -862,7 +862,11 @@ pub(crate) fn apply_field_initializers_recursive(
                 .get(&class_name_in_chain)
                 .is_some_and(|cid| ctx.program_layouts.families.contains_key(cid));
         for field in &class_fields {
-            if field.origin.is_reservation() || family_stub {
+            // The defining module's constructor makes an imported entry.
+            if field.origin.is_reservation()
+                || field.origin == perry_hir::ClassFieldOrigin::ImportedEntry
+                || family_stub
+            {
                 continue;
             }
             // Closed literals publish their positional keys and undefined fills

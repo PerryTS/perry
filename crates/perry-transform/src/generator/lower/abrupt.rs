@@ -5,6 +5,17 @@
 
 use super::*;
 
+/// How the `try` that entered a suspending `finally` completed, kept while the
+/// `finally` runs. Every entry writes `kind`: a `finally` finishes the
+/// completion it was entered with, never one an earlier `finally` left.
+#[derive(Clone, Copy)]
+pub(crate) struct PendingCompletion {
+    /// 0 = normal, 1 = throw, 2 = return.
+    pub kind: LocalId,
+    /// The error or the returned value.
+    pub value: LocalId,
+}
+
 /// The single routing for an error delivered into a suspended activation:
 /// a sync generator's `.throw(e)`, an async generator's error resume, and a
 /// plain async function resumed by a rejected `await` (#12632). Spec-wise the
@@ -23,8 +34,7 @@ pub(crate) fn build_throw_routing(
     state_id: LocalId,
     done_id: LocalId,
     throw_param_id: LocalId,
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    pending: &[PendingCompletion],
     hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
     let mut fallback = vec![Stmt::Expr(Expr::LocalSet(
@@ -42,8 +52,7 @@ pub(crate) fn build_throw_routing(
         catches,
         finallys,
         state_id,
-        pending_type_id,
-        pending_value_id,
+        pending,
         &Expr::LocalGet(throw_param_id),
         true,
         1.0,
@@ -141,21 +150,22 @@ pub(crate) fn finally_abrupt_condition(
 /// completion-check state. After the finally runs, a pending throw is re-thrown
 /// (and re-routed by the dispatch wrapper to an enclosing handler, or propagated
 /// when unhandled) and a pending return completes the generator with its value.
-/// On the normal path (`pending_type == 0`) both checks are skipped.
+/// On the normal path (`kind == 0`) both checks are skipped.
 pub(crate) fn build_completion_resume_stmts(
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    route: &FinallyRoute,
+    pending: &[PendingCompletion],
     done_id: LocalId,
     state_id: LocalId,
     finallys: &[FinallyRoute],
     hoisted_ids: &std::collections::HashSet<LocalId>,
     fn_offset: u32,
 ) -> Vec<Stmt> {
+    let own = pending[route.depth];
     // Finishing an awaited close still has to unwind enclosing finalizers.
     // Returning here directly would skip, for example, MongoDB's outer
     // command cleanup after the inner event iterator's return has settled.
     let mut return_fallback = vec![Stmt::Expr(Expr::LocalSet(
-        pending_type_id,
+        own.kind,
         Box::new(Expr::Number(0.0)),
     ))];
     return_fallback.extend(build_finally_run_stmts(
@@ -169,16 +179,15 @@ pub(crate) fn build_completion_resume_stmts(
         Box::new(Expr::Bool(true)),
     )));
     return_fallback.push(Stmt::Return(
-        Some(make_iter_result(Expr::LocalGet(pending_value_id), true)),
+        Some(make_iter_result(Expr::LocalGet(own.value), true)),
         fn_offset,
     ));
     let resume_return = build_abrupt_routing(
         &[],
         finallys,
         state_id,
-        pending_type_id,
-        pending_value_id,
-        &Expr::LocalGet(pending_value_id),
+        pending,
+        &Expr::LocalGet(own.value),
         false,
         2.0,
         true,
@@ -191,12 +200,12 @@ pub(crate) fn build_completion_resume_stmts(
             condition: Expr::Compare {
                 byte_offset: fn_offset,
                 op: CompareOp::Eq,
-                left: Box::new(Expr::LocalGet(pending_type_id)),
+                left: Box::new(Expr::LocalGet(own.kind)),
                 right: Box::new(Expr::Number(1.0)),
             },
             then_branch: vec![
-                Stmt::Expr(Expr::LocalSet(pending_type_id, Box::new(Expr::Number(0.0)))),
-                Stmt::Throw(Expr::LocalGet(pending_value_id)),
+                Stmt::Expr(Expr::LocalSet(own.kind, Box::new(Expr::Number(0.0)))),
+                Stmt::Throw(Expr::LocalGet(own.value)),
             ],
             else_branch: None,
         },
@@ -204,7 +213,7 @@ pub(crate) fn build_completion_resume_stmts(
             condition: Expr::Compare {
                 byte_offset: fn_offset,
                 op: CompareOp::Eq,
-                left: Box::new(Expr::LocalGet(pending_type_id)),
+                left: Box::new(Expr::LocalGet(own.kind)),
                 right: Box::new(Expr::Number(2.0)),
             },
             then_branch: resume_return,
@@ -232,8 +241,7 @@ pub(crate) fn build_abrupt_routing(
     catches: &[CatchRoute],
     finallys: &[FinallyRoute],
     state_id: LocalId,
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    pending: &[PendingCompletion],
     value_src: &Expr,
     include_catch: bool,
     pending_kind: f64,
@@ -288,20 +296,25 @@ pub(crate) fn build_abrupt_routing(
             )
         } else {
             let route = &finallys[*idx];
-            let a = vec![
+            let own = pending[route.depth];
+            let mut a = vec![
                 Stmt::Expr(Expr::LocalSet(
-                    pending_type_id,
+                    own.kind,
                     Box::new(Expr::Number(pending_kind)),
                 )),
-                Stmt::Expr(Expr::LocalSet(
-                    pending_value_id,
-                    Box::new(value_src.clone()),
-                )),
+                Stmt::Expr(Expr::LocalSet(own.value, Box::new(value_src.clone()))),
                 Stmt::Expr(Expr::LocalSet(
                     state_id,
                     Box::new(Expr::Number(route.finally_entry_state.unwrap() as f64)),
                 )),
             ];
+            // The loop-close finally reads which completion left the loop.
+            if let (true, Some(completion)) = (pending_kind == 2.0, route.forof_completion) {
+                a.push(Stmt::Expr(Expr::LocalSet(
+                    completion,
+                    Box::new(Expr::Number(1.0)),
+                )));
+            }
             (
                 finally_abrupt_condition(route, state_id, inclusive_lower),
                 a,
@@ -332,8 +345,7 @@ pub(crate) fn wrap_dispatch_loop(
     finallys: &[FinallyRoute],
     state_id: LocalId,
     done_id: LocalId,
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    pending: &[PendingCompletion],
     err_id: LocalId,
     hoisted_ids: &std::collections::HashSet<LocalId>,
     fn_offset: u32,
@@ -343,8 +355,7 @@ pub(crate) fn wrap_dispatch_loop(
         finallys,
         state_id,
         done_id,
-        pending_type_id,
-        pending_value_id,
+        pending,
         err_id,
         hoisted_ids,
     );
@@ -370,8 +381,7 @@ pub(crate) fn build_dispatch_catch_handler(
     finallys: &[FinallyRoute],
     state_id: LocalId,
     done_id: LocalId,
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    pending: &[PendingCompletion],
     err_id: LocalId,
     hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
@@ -393,8 +403,7 @@ pub(crate) fn build_dispatch_catch_handler(
         catches,
         finallys,
         state_id,
-        pending_type_id,
-        pending_value_id,
+        pending,
         &Expr::LocalGet(err_id),
         true,
         1.0,
@@ -411,8 +420,8 @@ pub(crate) fn build_dispatch_catch_handler(
 /// (`state > protected_start && state <= post_finally`). A `return X` inside
 /// a finally is rewritten to `return {value: X, done: true}` so it supersedes
 /// the abrupt completion value; a `throw` inside a finally is left intact and
-/// propagates out of the closure. Finallys that themselves yield/await
-/// (`has_yields`) can't be inlined synchronously and are skipped.
+/// propagates out of the closure, so a finally with an enclosing handler is not
+/// among them: it is `linearized`, like one that itself yields or awaits.
 pub(crate) fn build_finally_run_stmts(
     finallys: &[FinallyRoute],
     state_id: LocalId,
@@ -443,7 +452,7 @@ pub(crate) fn build_finally_run_stmts_inner_to(
     hoisted_ids: &std::collections::HashSet<LocalId>,
 ) -> Vec<Stmt> {
     let mut out = Vec::new();
-    for route in finallys.iter().filter(|r| !r.has_yields && r.seq < seq) {
+    for route in finallys.iter().filter(|r| !r.linearized && r.seq < seq) {
         let mut body = route.body.clone();
         rewrite_hoisted_lets_in_stmts(&mut body, hoisted_ids);
         rewrite_catch_returns_to_iter_result(&mut body);
@@ -567,8 +576,7 @@ pub(crate) fn build_yield_star_return_routes(
     next_local_id: &mut u32,
     catches: &[CatchRoute],
     finallys: &[FinallyRoute],
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    pending: &[PendingCompletion],
     hoisted_ids: &std::collections::HashSet<LocalId>,
     return_threw_id: Option<LocalId>,
 ) -> Vec<Stmt> {
@@ -759,8 +767,7 @@ pub(crate) fn build_yield_star_return_routes(
                     catches,
                     finallys,
                     state_id,
-                    pending_type_id,
-                    pending_value_id,
+                    pending,
                     &Expr::LocalGet(error_id),
                     true,
                     1.0,
@@ -841,8 +848,7 @@ pub(crate) fn build_yield_star_throw_routes(
     finallys: &[FinallyRoute],
     state_id: LocalId,
     throw_param_id: LocalId,
-    pending_type_id: LocalId,
-    pending_value_id: LocalId,
+    pending: &[PendingCompletion],
     hoisted_ids: &std::collections::HashSet<LocalId>,
     next_local_id: &mut u32,
     fallback: Vec<Stmt>,
@@ -1052,8 +1058,7 @@ pub(crate) fn build_yield_star_throw_routes(
             catches,
             if route.is_async { &[] } else { finallys },
             state_id,
-            pending_type_id,
-            pending_value_id,
+            pending,
             &Expr::LocalGet(de_id),
             true,
             1.0,
@@ -1135,8 +1140,7 @@ mod sync_delegation_result_tests {
             &mut next_local_id,
             &[],
             &[],
-            6,
-            7,
+            &[],
             &std::collections::HashSet::new(),
             None,
         );
@@ -1177,8 +1181,7 @@ mod sync_delegation_result_tests {
             &[],
             3,
             4,
-            6,
-            7,
+            &[],
             &std::collections::HashSet::new(),
             &mut next_local_id,
             vec![Stmt::Throw(Expr::LocalGet(4))],

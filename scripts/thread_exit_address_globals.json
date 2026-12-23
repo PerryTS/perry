@@ -585,22 +585,14 @@
    "why": "Handle id -> TlsSocketState, whose fields are Rust-owned (bools, Strings, Vec<u8> certs, SocketAddr) plus server_handle, an id from the process-global NEXT_TLS_HANDLE_ID; no heap addresses."
   },
   {
-   "file": "crates/perry-stdlib/src/tls.rs",
+   "file": "crates/perry-stdlib/src/tls/listeners.rs",
    "names": [
     "TLS_LISTENERS"
    ],
    "verdict": "thread_exit_invalidated",
-   "why": "Per-handle, per-event lists of raw listener closure addresses from whichever thread called .on()/.once(); freed addresses are removed at thread exit.",
-   "hook": "release_tls_tables_in_freed_ranges"
-  },
-  {
-   "file": "crates/perry-stdlib/src/tls.rs",
-   "names": [
-    "TLS_ONCE_FLAGS"
-   ],
-   "verdict": "thread_exit_invalidated",
-   "why": "Sets of raw once-listener closure addresses matched by address; freed addresses are removed and empty maps pruned at thread exit.",
-   "hook": "release_tls_tables_in_freed_ranges"
+   "why": "Per-handle listener lists with raw closure addresses and symbol event names from whichever thread called .on()/.once(); release_listeners drops the freed ones at thread exit.",
+   "hook": "release_tls_tables_in_freed_ranges",
+   "hook_file": "crates/perry-stdlib/src/tls.rs"
   },
   {
    "file": "crates/perry-stdlib/src/tls.rs",
@@ -921,10 +913,10 @@
   {
    "file": "crates/perry-runtime/src/object/class_handles.rs",
    "names": [
-    "HTTP_AGENT_HANDLE_PROBE_PTR"
+    "HTTP_CLIENT_HANDLE_KIND_PROBE_PTR"
    ],
    "verdict": "no_heap_address",
-   "why": "AtomicPtr holding a single extern \"C\" probe/dispatch function pointer, written only by its js_register_* entry point (`HTTP_AGENT_HANDLE_PROBE_PTR.store(f as *mut ())`, class_handles.rs:655); code address."
+   "why": "AtomicPtr holding a single extern \"C\" probe/dispatch function pointer, written only by its js_register_* entry point (`HTTP_CLIENT_HANDLE_KIND_PROBE_PTR.store(f as *mut ())`, class_handles.rs:645); code address."
   },
   {
    "file": "crates/perry-runtime/src/object/class_handles.rs",
@@ -2273,14 +2265,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Holds an extern \"C\" fn pointer to a perry-stdlib fetch helper, stored only by its register fn (global_fetch.rs:464) and transmuted back to a fn type at call sites; code address."
-  },
-  {
-   "file": "crates/perry-runtime/src/object/global_fetch.rs",
-   "names": [
-    "GLOBAL_HEADERS_OBJECT_JSON"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Holds an extern \"C\" fn pointer to a perry-stdlib fetch helper, stored only by its register fn (global_fetch.rs:480) and transmuted back to a fn type at call sites; code address."
   },
   {
    "file": "crates/perry-runtime/src/object/global_fetch.rs",
@@ -4159,6 +4143,15 @@
    ],
    "verdict": "no_heap_address",
    "why": "The C runtime's argc and argv as the generated main received them (js_set_process_args). argv points into the process's initial argument block, set up before main and alive until exit; it is never a GC heap or arena address, and no thread owns it."
+  },
+  {
+   "file": "crates/perry-runtime/src/tls/certificate.rs",
+   "names": [
+    "SIGNED_BY",
+    "ISSUING_ROOT"
+   ],
+   "verdict": "no_heap_address",
+   "why": "Code addresses of two extern \"C\" functions of perry-ext-net or perry-stdlib, lent by js_tls_lend_verifier; function pointers."
   }
  ]
 }

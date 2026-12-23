@@ -25,7 +25,35 @@ pub(crate) fn namespace_owns(m: &Model, t: Tok, a: Atom) -> bool {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
-    m.native_property(t, name).is_some() || members::ns_own_member(ns, name)
+    (m.native_property(t, name).is_some() || members::ns_own_member(ns, name))
+        && !namespace_inherits(m, t, ns, name)
+}
+
+/// Does constructor namespace 't' find 'name' past itself: its
+/// [[Prototype]] is another builtin constructor ('ns_parent': 'Error' for
+/// 'TypeError', '%TypedArray%' for 'Uint8Array') and 't' does not own the
+/// key, so OrdinaryGet (ECMA-262 10.1.8.1 step 2) asks that parent, an
+/// ordinary object the program may store onto, define on, delete from or
+/// give another prototype? Not own: the namespace's own statics do not
+/// list it, and what its declared shape names under it is the function its
+/// parent holds under the same key ('TypeError.captureStackTrace' is
+/// 'Error.captureStackTrace') or only its chain's end describes it
+/// ('TypeError.apply': '%Function.prototype%', past 'Error'). Such a read
+/// is the chain walk's: neither present at 't' nor ended there.
+pub(crate) fn namespace_inherits(m: &Model, t: Tok, ns: BuiltinNs, name: &str) -> bool {
+    let Some(parent) = ns_parent(ns) else {
+        return false;
+    };
+    if m.nsinherit_sabotage || members::ns_own_member(ns, name) {
+        return false;
+    }
+    match m.native_property(t, name) {
+        Some(p) => {
+            p.native.is_some()
+                && m.namespace_property(parent, name).and_then(|q| q.native) == p.native
+        }
+        None => true,
+    }
 }
 
 /// Read the function reference from this receiver's declared property shape.
@@ -87,6 +115,9 @@ pub(crate) fn declared_present(m: &Model, t: Tok, a: Atom) -> bool {
                 && n != "constructor"
                 && namespace_native(m, t, ns, n).is_some()
                 && !namespace_receiver_getter(m, t, n)
+                // Found on a parent constructor or past it: not this
+                // object's own property (`namespace_inherits`).
+                && !namespace_inherits(m, t, ns, n)
         }
         // BUFCALL: a realm function's own declared function property (the
         // declaration `<identity>.<key>`: `Buffer.from`, `URL.canParse`),
@@ -250,5 +281,75 @@ pub(crate) fn ns_native(m: &Model, t: Tok, ns: BuiltinNs, a: Atom, call: bool) -
         Some(Some(Mem::Proto)) => !call && name == "prototype",
         _ => false,
     };
-    own && !native_written(m, t, a)
+    own && !native_written(m, t, a) && ns_chain_unstored(m, ns, a)
+}
+
+/// Does no program store, accessor, definition or relink reach key `a` on
+/// builtin namespace `ns` or on a constructor of its chain (`ns_parent`)
+/// passed before the key's holder? [[Get]] (10.1.8.1) asks each in turn, so
+/// `Error.apply = g` is what `TypeError.apply` reads, and after
+/// `Object.setPrototypeOf(Error, P)` so is `P`'s. A store on a builtin
+/// constructor is in its fields only (`solve::store` records no native write
+/// for a `builtin_function`). A constructor no value names (no token) is
+/// written by nothing. Writes through ⊤ are `native_written`'s.
+///
+/// Any stored value refuses, a primitive (`Array.from = 5`) and one under a
+/// key that may name `a` too: a static function is writable (clause 17). A
+/// delete or a freeze stores none here (`mark_hard_effects`). Only a holder's
+/// own non-writable data property refuses the store itself, so a primitive
+/// there does not count: `length` and `name` (clause 17), `prototype`,
+/// `BYTES_PER_ELEMENT` (23.2.6.1), the constants of `Number` (21.1.2);
+/// `@@species` has no setter. V8's `Error.stackTraceLimit` is writable.
+pub(crate) fn ns_chain_unstored(m: &Model, ns: BuiltinNs, a: Atom) -> bool {
+    let name = m.atoms[a as usize].as_str();
+    let empty = |n: Option<&NodeId>| {
+        n.is_none_or(|&n| {
+            let nd = &m.nodes[n as usize];
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
+        })
+    };
+    let mut at = Some(ns);
+    while let Some(ns) = at {
+        let own = members::ns_own_member(ns, name);
+        if let Some(&t) = m.tok_index.get(&TokKind::Builtin(ns)) {
+            let field = m.fields.get(&(t, a));
+            let constant = own
+                && match members::ns_member(ns, name) {
+                    Some(Some(Mem::Prim(_))) => {
+                        ns == BuiltinNs::Number
+                            || matches!(name, "length" | "name" | "BYTES_PER_ELEMENT")
+                    }
+                    Some(Some(Mem::Proto | Mem::Ctor)) => true,
+                    _ => false,
+                };
+            let stored = if constant {
+                field.is_some_and(|&n| !m.nodes[n as usize].pts.is_empty())
+            } else {
+                !empty(field)
+                    || !empty(m.field_any.get(&t))
+                    || m.shaped_of.get(&t).is_some_and(|v| {
+                        v.iter().any(|&(k, _, _)| {
+                            m.shaped_stores.contains_key(&(t, k)) && m.key_may_name(Key::Any(k), a)
+                        })
+                    })
+                    || (!own && m.super_relink.contains(&t))
+            };
+            if stored
+                || native_written(m, t, a)
+                || m.accessor_keys.get(&t).is_some_and(|k| {
+                    m.accessor_key_in(k, a)
+                        || m.atom_index
+                            .get(crate::STAR_KEY)
+                            .is_some_and(|s| k.contains(s))
+                })
+            {
+                return false;
+            }
+        }
+        if own {
+            return true;
+        }
+        at = ns_parent(ns);
+    }
+    true
 }

@@ -1,7 +1,9 @@
 //! Lowering of destructuring assignment statements (e.g. `[a, b] = expr` as a statement).
 
 use super::array_fast::{self, ArraySource};
-use super::pattern_binding::runtime_iterator_call;
+use super::pattern_binding::{
+    close_on_generator_return, require_object_coercible, runtime_iterator_call,
+};
 use super::*;
 use crate::tdz_check::extern_call;
 use swc_common::Spanned;
@@ -54,7 +56,19 @@ pub(crate) fn lower_destructuring_assignment_stmt(
             return Ok(result);
         }
     }
-    let rhs_expr = lower_expr(ctx, rhs)?;
+    let source = match rhs {
+        ast::Expr::Ident(ident) if ident.sym == crate::lower::expr_assign::DESTRUCT_SOURCE => {
+            ctx.used_assignment_source.take()
+        }
+        _ => None,
+    };
+    let source = source.unwrap_or_else(|| AssignmentSource::of(rhs));
+    let mut rhs_expr = lower_expr(ctx, rhs)?;
+    if let ast::AssignTargetPat::Object(obj_pat) = pat {
+        if source.may_be_nullish && source.name.assignment_needs_check(obj_pat) {
+            rhs_expr = require_object_coercible(rhs_expr, obj_pat, &source.name);
+        }
+    }
     let (tmp_id, tmp_name) = fresh_destruct_local(ctx, "destruct", Type::Any);
 
     let mut result = vec![Stmt::Let {
@@ -67,9 +81,12 @@ pub(crate) fn lower_destructuring_assignment_stmt(
         init: Some(rhs_expr),
     }];
 
-    result.extend(lower_destructuring_assignment_stmt_from_local(
-        ctx, pat, tmp_id,
-    )?);
+    result.extend(match pat {
+        ast::AssignTargetPat::Object(obj_pat) => {
+            lower_object_assignment_from_local(ctx, obj_pat, tmp_id, &source.name)?
+        }
+        _ => lower_destructuring_assignment_stmt_from_local(ctx, pat, tmp_id)?,
+    });
     Ok(result)
 }
 
@@ -86,7 +103,8 @@ pub(crate) fn lower_destructuring_assignment_stmt_from_local(
             ArraySource::Iterator(Expr::LocalGet(source_id)),
         ),
         ast::AssignTargetPat::Object(obj_pat) => {
-            lower_object_assignment_from_expr(ctx, obj_pat, Expr::LocalGet(source_id))
+            let source = Expr::LocalGet(source_id);
+            lower_object_assignment_from_expr(ctx, obj_pat, source, &PatternSource::Unnamed)
         }
         ast::AssignTargetPat::Invalid(_) => Err(anyhow!("Invalid assignment target pattern")),
     }
@@ -175,6 +193,7 @@ fn lower_array_assignment_from_expr(
                 ctx,
                 target,
                 Expr::LocalGet(rest_id),
+                &PatternSource::Unnamed,
             )?);
             break;
         }
@@ -204,7 +223,8 @@ fn lower_array_assignment_from_expr(
             );
             body.extend(source.pull(idx, value_id, pull));
             let assigned = value_with_default(ctx, Expr::LocalGet(value_id), default_value)?;
-            body.extend(assign_prepared_target(ctx, target, assigned)?);
+            let source_name = value_source(elem_pat, PatternSource::Unnamed);
+            body.extend(assign_prepared_target(ctx, target, assigned, &source_name)?);
         } else {
             let pull = iterator_next_value_stmts(
                 ctx,
@@ -224,6 +244,8 @@ fn lower_array_assignment_from_expr(
         vec![Expr::LocalGet(iter_id), Expr::LocalGet(done_id)],
         arr_pat.span.lo.0,
     )));
+    let (finally, forof_completion) =
+        close_on_generator_return(ctx, arr_pat, &source, iter_id, done_id, &mut body);
     let (exc_id, exc_name) = fresh_destruct_local(ctx, "destruct_error", Type::Any);
     result.push(Stmt::Try {
         byte_offset: arr_pat.span.lo.0,
@@ -243,8 +265,8 @@ fn lower_array_assignment_from_expr(
                 Stmt::Throw(Expr::LocalGet(exc_id)),
             ],
         }),
-        finally: None,
-        forof_completion: None,
+        finally,
+        forof_completion,
     });
     result.push(close_stmt);
     result.extend(source.release(&[iter_id, next_id]));
@@ -339,11 +361,54 @@ fn iterator_next_value_stmts(
     }]
 }
 
+/// What the value assigned to `target` is called: its default, else `source`.
+fn value_source(target: &ast::Pat, source: PatternSource) -> PatternSource {
+    match target {
+        ast::Pat::Assign(assign) => PatternSource::of(&assign.right),
+        _ => source,
+    }
+}
+
+/// Assigns from `source`, evaluated once.
 fn lower_object_assignment_from_expr(
     ctx: &mut LoweringContext,
     obj_pat: &ast::ObjectPat,
     source: Expr,
+    source_name: &PatternSource,
 ) -> Result<Vec<Stmt>> {
+    let init = if source_name.assignment_needs_check(obj_pat) {
+        require_object_coercible(source, obj_pat, source_name)
+    } else if let Expr::LocalGet(id) = source {
+        return lower_object_assignment_from_local(ctx, obj_pat, id, source_name);
+    } else {
+        source
+    };
+    let (id, name) = fresh_destruct_local(ctx, "destruct", Type::Any);
+    let mut result = vec![Stmt::Let {
+        lexical: false,
+        byte_offset: obj_pat.span.lo.0,
+        id,
+        name,
+        ty: Type::Any,
+        mutable: false,
+        init: Some(init),
+    }];
+    result.extend(lower_object_assignment_from_local(
+        ctx,
+        obj_pat,
+        id,
+        source_name,
+    )?);
+    Ok(result)
+}
+
+fn lower_object_assignment_from_local(
+    ctx: &mut LoweringContext,
+    obj_pat: &ast::ObjectPat,
+    source_id: LocalId,
+    source_name: &PatternSource,
+) -> Result<Vec<Stmt>> {
+    let source = Expr::LocalGet(source_id);
     let mut result = Vec::new();
     let mut computed_key_temps: Vec<LocalId> = Vec::new();
 
@@ -372,7 +437,8 @@ fn lower_object_assignment_from_expr(
                     init: Some(get_value),
                 });
                 let assigned = value_with_default(ctx, Expr::LocalGet(value_id), default_value)?;
-                result.extend(assign_prepared_target(ctx, target, assigned)?);
+                let value_name = value_source(&kv.value, source_name.property(&kv.key));
+                result.extend(assign_prepared_target(ctx, target, assigned, &value_name)?);
             }
             ast::ObjectPatProp::Assign(assign) => {
                 let name = assign.key.sym.to_string();
@@ -442,7 +508,8 @@ fn lower_object_assignment_from_expr(
                 // default.
                 let (prepare, target, _default) = prepare_target_with_default(ctx, &rest.arg)?;
                 result.extend(prepare);
-                result.extend(assign_prepared_target(ctx, target, rest_expr)?);
+                let rest_name = PatternSource::Unnamed;
+                result.extend(assign_prepared_target(ctx, target, rest_expr, &rest_name)?);
             }
         }
     }
@@ -483,7 +550,7 @@ fn object_property_get_expr(
                 byte_end: 0,
                 byte_offset: key.span().lo.0,
                 object: Box::new(source),
-                property: n.value.to_string(),
+                property: crate::js_number_to_string(n.value),
             },
         )),
         ast::PropName::Computed(computed) => {
@@ -513,7 +580,15 @@ fn object_property_get_expr(
                 },
             ))
         }
-        _ => Ok((Vec::new(), Expr::Undefined)),
+        ast::PropName::BigInt(n) => Ok((
+            Vec::new(),
+            Expr::PropertyGet {
+                byte_end: 0,
+                byte_offset: key.span().lo.0,
+                object: Box::new(source),
+                property: n.value.to_string(),
+            },
+        )),
     }
 }
 
@@ -553,7 +628,15 @@ fn prepare_assignment_target(
         ast::Pat::Object(nested_obj) => {
             Ok((Vec::new(), PreparedTarget::Object(nested_obj.clone()), None))
         }
-        ast::Pat::Expr(inner_expr) => match inner_expr.as_ref() {
+        ast::Pat::Expr(inner_expr) => match crate::lower::unwrap_transparent(inner_expr) {
+            ast::Expr::Ident(ident) => Ok((
+                Vec::new(),
+                PreparedTarget::Ident {
+                    name: ident.sym.to_string(),
+                    byte_offset: ident.span.lo.0,
+                },
+                None,
+            )),
             ast::Expr::Member(member) => {
                 let mut prepare = Vec::new();
                 let (object_id, object_name) =
@@ -655,6 +738,7 @@ fn assign_prepared_target(
     ctx: &mut LoweringContext,
     target: PreparedTarget,
     value: Expr,
+    source_name: &PatternSource,
 ) -> Result<Vec<Stmt>> {
     match target {
         PreparedTarget::Ident { name, byte_offset } => Ok(vec![Stmt::Expr(
@@ -695,7 +779,9 @@ fn assign_prepared_target(
             )?);
             Ok(setup)
         }
-        PreparedTarget::Object(obj) => lower_object_assignment_from_expr(ctx, &obj, value),
+        PreparedTarget::Object(obj) => {
+            lower_object_assignment_from_expr(ctx, &obj, value, source_name)
+        }
         PreparedTarget::Skip => Ok(Vec::new()),
     }
 }

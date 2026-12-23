@@ -5,11 +5,12 @@ use swc_ecma_ast as ast;
 use crate::analysis::*;
 use crate::destructuring::*;
 use crate::ir::*;
-use crate::lower::LoweringContext;
+use crate::lower::{dead_zone, LoweringContext};
 
 use super::*;
 
 mod closure_ident_scan;
+mod early_reach;
 mod forward_class_bindings;
 mod head_var_capture;
 #[cfg(test)]
@@ -18,9 +19,10 @@ mod switch_case_tdz;
 mod var_names;
 
 pub(crate) use closure_ident_scan::cic_function;
-use closure_ident_scan::{cic_expr, cic_stmt, class_binding_reads_stmt, reads_class};
+use closure_ident_scan::{cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, reads_class};
+pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
-    is_hidden_pending_binding, take_forward_class_binding,
+    hidden_name, is_hidden_pending_binding, take_forward_class_binding,
     with_pending_forward_class_bindings_hidden,
 };
 pub(crate) use switch_case_tdz::register_switch_case_tdz_lets;
@@ -30,14 +32,10 @@ pub(crate) use var_names::{
 };
 
 pub fn lower_block_stmt(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Result<Vec<Stmt>> {
-    lower_block_contents(ctx, block.span, &block.stmts)
+    lower_block_contents(ctx, &block.stmts)
 }
 
-fn lower_block_contents(
-    ctx: &mut LoweringContext,
-    span: swc_common::Span,
-    stmts: &[ast::Stmt],
-) -> Result<Vec<Stmt>> {
+fn lower_block_contents(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Result<Vec<Stmt>> {
     let interfaces = enter_interface_scope(ctx, stmts)?;
     let tdz_boxes = rebind_nested_forward_scope_lets(ctx, stmts);
     // #9466: `class` is block-scoped, so a `class X` here is a DISTINCT class
@@ -47,12 +45,12 @@ fn lower_block_contents(
     // `rebind_nested_forward_scope_lets` documents. Bracketed so the alias dies
     // with the block.
     //
-    // Keyed on the block's span: a FUNCTION body arrives here after
+    // Keyed on each class's own offset: a FUNCTION body arrives here after
     // `lower_fn_body_block_stmt`'s Phase-1.5 scan already aliased this same
     // block, and the matching key makes this call a no-op rather than a second
     // alias — which would strand that function's end-of-body capture
     // re-registration on the now-stale key.
-    let saved_class_renames = enter_class_rename_scope(ctx, span.lo.0, stmts);
+    let saved_class_renames = enter_class_rename_scope(ctx, stmts);
     let saved_forward_classes = enter_forward_class_scope(ctx, stmts);
     let lowered = lower_stmts_using_aware(ctx, stmts);
     exit_forward_class_scope(ctx, saved_forward_classes);
@@ -136,6 +134,7 @@ pub(crate) fn rebind_nested_forward_scope_lets(
 }
 
 fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) {
+    ctx.early_reached_decls.extend(early_reached_decls(stmts));
     let mut seen_closure_refs = hoisted_fn_decl_refs(stmts);
     let mut registered_here = std::collections::HashSet::new();
     // What the closures created so far read as a class binding (see
@@ -164,10 +163,12 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
             ) {
                 for decl in &var_decl.decls {
                     // A declarator's initializer may create a closure that
-                    // captures that declarator or a later sibling declarator.
+                    // captures that declarator or a later sibling declarator, and
+                    // so may a default or a computed key of its pattern.
                     if let Some(init) = &decl.init {
                         cic_expr(init, false, &mut seen_closure_refs);
                     }
+                    cic_pat(&decl.name, &mut seen_closure_refs);
                     if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
                         continue;
                     }
@@ -181,8 +182,7 @@ fn pre_register_forward_captured_lets_in_scope(ctx: &mut LoweringContext, stmts:
                             continue;
                         }
                         let id = ctx.fresh_local();
-                        ctx.var_hoisted_ids.insert(id);
-                        ctx.tdz_forward_ids.insert(id);
+                        ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                         ctx.nested_forward_scope_ids.insert(id);
                         ctx.lexical_forward_decls.insert(span_lo, id);
                         registered_here.insert(name);
@@ -299,6 +299,8 @@ pub(crate) fn pre_register_forward_captured_lets(
         for stmt in scope_stmts {
             push_nested_block_stmt_lists(stmt, &mut fwd_worklist);
         }
+        ctx.early_reached_decls
+            .extend(early_reached_decls(scope_stmts));
         let mut seen_closure_refs: std::collections::HashSet<String> =
             hoisted_fn_decl_refs(scope_stmts);
         // Names already pre-registered in THIS scope (a `let`/`const` name can
@@ -375,10 +377,13 @@ pub(crate) fn pre_register_forward_captured_lets(
                         // (the minified `new Promise` executor shape — without
                         // it the `resolve` never fires and the awaiting caller
                         // hangs). Cross-statement forward-refs are handled by
-                        // the trailing `cic_stmt`.
+                        // the trailing `cic_stmt`. A closure in a default or a
+                        // computed key of the pattern reaches a later leaf the
+                        // same way.
                         if let Some(init) = &decl.init {
                             cic_expr(init, false, &mut seen_closure_refs);
                         }
+                        cic_pat(&decl.name, &mut seen_closure_refs);
                         // #10363: an ambient declarator binds nothing.
                         if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
                             continue;
@@ -394,8 +399,7 @@ pub(crate) fn pre_register_forward_captured_lets(
                                 // Hidden id: name-visibility is scoped to the
                                 // block via `rebind_nested_forward_scope_lets`.
                                 let id = ctx.fresh_local();
-                                ctx.var_hoisted_ids.insert(id);
-                                ctx.tdz_forward_ids.insert(id);
+                                ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                                 ctx.nested_forward_scope_ids.insert(id);
                                 ctx.lexical_forward_decls.insert(span_lo, id);
                                 registered_here.insert(name);
@@ -406,11 +410,7 @@ pub(crate) fn pre_register_forward_captured_lets(
                                     .is_some();
                                 if !already_in_scope {
                                     let id = ctx.define_local(name.clone(), Type::Any);
-                                    ctx.var_hoisted_ids.insert(id);
-                                    // Lexical let/const forward-decl: mark TDZ-eligible
-                                    // so its box is seeded with the TAG_TDZ sentinel and
-                                    // a read before the declaration throws.
-                                    ctx.tdz_forward_ids.insert(id);
+                                    ctx.mark_forward_lexical(id, var_decl.kind, span_lo);
                                     forward_boxed_ids.push(id);
                                     ctx.lexical_forward_decls.insert(span_lo, id);
                                     registered_here.insert(name);
@@ -511,7 +511,7 @@ fn push_nested_block_stmt_lists<'a>(
     }
 }
 
-fn collect_pat_forward_idents(pat: &ast::Pat, out: &mut Vec<(String, u32)>) {
+pub(crate) fn collect_pat_forward_idents(pat: &ast::Pat, out: &mut Vec<(String, u32)>) {
     match pat {
         ast::Pat::Ident(i) => out.push((i.id.sym.to_string(), i.id.span.lo.0)),
         ast::Pat::Array(arr) => arr
@@ -752,7 +752,7 @@ fn lower_fn_body_block_stmt_inner(
             // Disambiguate a distinct same-named class declared in this body so
             // its references don't bind to a colliding `class X` elsewhere in
             // the bundled module (see `class_renames`).
-            ctx.maybe_rename_colliding_class(class_decl.ident.sym.as_str(), span.lo.0);
+            ctx.maybe_rename_colliding_class(&class_decl.ident);
             let cname = class_decl.ident.sym.to_string();
             // Record the (shallowest) scope depth this class is declared at so a
             // later bare-ident reference can compare it against a same-named
@@ -797,7 +797,7 @@ fn lower_fn_body_block_stmt_inner(
 
     // Phase 2: lower the body. The inner FnDecl arm in `lower_body_stmt`
     // calls `lookup_local(name)` and reuses our pre-defined id.
-    let mut body = match lower_block_contents(ctx, span, stmts) {
+    let mut body = match lower_block_contents(ctx, stmts) {
         Ok(body) => body,
         Err(err) => {
             ctx.body_class_expr_captures
@@ -1270,7 +1270,7 @@ pub fn lower_block_stmt_scoped(
     let mark = ctx.push_block_scope();
     // #9466: this path does not route through `lower_block_stmt`, so bracket
     // block-scoped class disambiguation here.
-    let saved_class_renames = enter_class_rename_scope(ctx, block.span.lo.0, &block.stmts);
+    let saved_class_renames = enter_class_rename_scope(ctx, &block.stmts);
     let saved_forward_classes = enter_forward_class_scope(ctx, &block.stmts);
     let stmts = lower_block_fn_decls(ctx, block);
     exit_forward_class_scope(ctx, saved_forward_classes);
@@ -1382,54 +1382,27 @@ fn lower_block_fn_decls(ctx: &mut LoweringContext, block: &ast::BlockStmt) -> Re
 /// body throw (or an earlier dispose throw) is followed by another dispose
 /// throw, the later error is wrapped in a `SuppressedError` whose `.suppressed`
 /// is the accumulated completion (spec `DisposeResources`).
-/// #6062: record a block's DIRECT `let`/`const`/`class` declaration names (not
-/// nested blocks — those own their scope) in `ctx.forward_lexical_names`, so a
-/// `typeof <name>` lowered before the declarator throws a TDZ `ReferenceError`
-/// instead of yielding `"undefined"`. Returns the names this call newly
-/// inserted, for removal on block exit (a name already present belongs to an
-/// enclosing scope and must survive this block).
-fn register_block_forward_lexicals(ctx: &mut LoweringContext, stmts: &[ast::Stmt]) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for stmt in stmts {
-        match stmt {
-            ast::Stmt::Decl(ast::Decl::Var(var_decl))
-                if matches!(
-                    var_decl.kind,
-                    ast::VarDeclKind::Let | ast::VarDeclKind::Const
-                ) =>
-            {
-                for decl in &var_decl.decls {
-                    if crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
-                        continue;
-                    }
-                    let mut idents: Vec<(String, u32)> = Vec::new();
-                    collect_pat_forward_idents(&decl.name, &mut idents);
-                    names.extend(idents.into_iter().map(|(n, _)| n));
+/// The names (with their span offsets) `stmt` itself declares with a dead
+/// zone: `let`, `const`, `class`, `using` and `await using`.
+pub(crate) fn direct_lexical_idents(stmt: &ast::Stmt, out: &mut Vec<(String, u32)>) {
+    match stmt {
+        ast::Stmt::Decl(ast::Decl::Var(var_decl)) if var_decl.kind != ast::VarDeclKind::Var => {
+            for decl in &var_decl.decls {
+                if !crate::lower::ambient::declarator_binds_nothing(var_decl, decl) {
+                    collect_pat_forward_idents(&decl.name, out);
                 }
             }
-            ast::Stmt::Decl(ast::Decl::Class(class_decl)) => {
-                names.push(class_decl.ident.sym.to_string());
-            }
-            // `using` / `await using` are block-scoped bindings with the same
-            // TDZ semantics as `let`/`const` (a read before the declarator
-            // throws), so `typeof <forward using>` must throw too.
-            ast::Stmt::Decl(ast::Decl::Using(using_decl)) => {
-                for decl in &using_decl.decls {
-                    let mut idents: Vec<(String, u32)> = Vec::new();
-                    collect_pat_forward_idents(&decl.name, &mut idents);
-                    names.extend(idents.into_iter().map(|(n, _)| n));
-                }
-            }
-            _ => {}
         }
-    }
-    let mut newly = Vec::new();
-    for name in names {
-        if ctx.forward_lexical_names.insert(name.clone()) {
-            newly.push(name);
+        ast::Stmt::Decl(ast::Decl::Class(class_decl)) => {
+            out.push((class_decl.ident.sym.to_string(), class_decl.ident.span.lo.0));
         }
+        ast::Stmt::Decl(ast::Decl::Using(using_decl)) => {
+            for decl in &using_decl.decls {
+                collect_pat_forward_idents(&decl.name, out);
+            }
+        }
+        _ => {}
     }
-    newly
 }
 
 /// What one [`enter_class_rename_scope`] bracket displaced, keyed by source
@@ -1447,13 +1420,10 @@ pub(crate) type ClassRenameScopeSave = Vec<(String, Option<(String, u32)>)>;
 /// two sibling `{ class X { … } }` blocks would register one ClassId between them and the
 /// second block would silently run the first's body (#9466).
 ///
-/// Deliberately mirrors [`register_block_forward_lexicals`] (#6062), which
-/// brackets this same boundary for TDZ names: record only what this call
-/// changed and undo exactly that, so an alias owned by an enclosing scope
-/// survives the block.
+/// Record only what this call changed and undo exactly that, so an alias owned
+/// by an enclosing scope survives the block.
 pub(crate) fn enter_class_rename_scope(
     ctx: &mut LoweringContext,
-    scope_key: u32,
     stmts: &[ast::Stmt],
 ) -> ClassRenameScopeSave {
     let mut saved = ClassRenameScopeSave::new();
@@ -1461,9 +1431,8 @@ pub(crate) fn enter_class_rename_scope(
         let ast::Stmt::Decl(ast::Decl::Class(class_decl)) = stmt else {
             continue;
         };
-        let name = class_decl.ident.sym.as_str();
-        if let Some(displaced) = ctx.mint_class_rename(name, scope_key) {
-            saved.push((name.to_string(), displaced));
+        if let Some(displaced) = ctx.mint_class_rename(&class_decl.ident) {
+            saved.push((class_decl.ident.sym.to_string(), displaced));
         }
     }
     saved
@@ -1531,16 +1500,10 @@ pub fn lower_stmts_using_aware(
     ctx: &mut LoweringContext,
     stmts: &[ast::Stmt],
 ) -> Result<Vec<Stmt>> {
-    // #6062: register this block's forward lexicals before lowering any
-    // statement (so a `typeof z` preceding `const z` sees `z`), then remove
-    // exactly what we added once the block is lowered — via a wrapper so the
-    // cleanup runs on every early return inside the inner lowering.
-    let newly = register_block_forward_lexicals(ctx, stmts);
-    let r = lower_stmts_using_aware_inner(ctx, stmts);
-    for name in &newly {
-        ctx.forward_lexical_names.remove(name);
-    }
-    r
+    let zone = dead_zone::enter(ctx, stmts.iter().map(dead_zone::Item::Stmt));
+    let mut lowered = lower_stmts_using_aware_inner(ctx, stmts)?;
+    dead_zone::leave(ctx, zone, &mut lowered);
+    Ok(lowered)
 }
 
 fn lower_stmts_using_aware_inner(

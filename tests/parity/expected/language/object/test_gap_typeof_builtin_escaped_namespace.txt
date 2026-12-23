@@ -1,0 +1,6 @@
+before function 2
+function function MINE function
+number number false
+TypeError
+JSON function 4
+deleted undefined

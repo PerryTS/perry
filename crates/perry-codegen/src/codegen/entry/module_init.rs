@@ -414,6 +414,7 @@ pub(super) fn compile_module_init(
         typed_locals: std::collections::HashMap::new(),
         code_unit_locals: std::collections::HashSet::new(),
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
@@ -613,6 +614,7 @@ pub(super) fn compile_module_init(
         branch_test: None,
         nopoll_stride: None,
         nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
@@ -757,9 +759,11 @@ pub(super) fn compile_module_init(
         number_shadow_plan: std::collections::HashSet::new(),
         number_shadows: std::collections::HashMap::new(),
         int_twins: Default::default(),
+        var_heads: Default::default(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
+        nonnegative_integer_starts: HashSet::new(),
         elided_arguments: HashMap::new(),
         native_rep_records: Vec::new(),
         known_noalias_buffer_locals: init_native_facts.known_noalias_buffer_locals(),
@@ -767,13 +771,6 @@ pub(super) fn compile_module_init(
         late_exposed_buffer_locals: init_native_facts.late_exposed_buffer_locals(),
         buffer_alias_scopes,
     };
-    // Register every module-level global's ADDRESS as a GC root —
-    // same reason as the entry-module branch above (issue #36). For
-    // non-entry modules the registration runs inside their __init
-    // function, which the entry main calls in topological order
-    // right after js_gc_init, so by the time any user code executes
-    // every module's globals are already GC-rooted.
-    register_module_globals_as_gc_roots(&mut ctx, module_globals);
     // Issue #894: split into early/late around top-level lowering so a
     // computed-Symbol-key static field whose key/init reference
     // top-level module lets (e.g. effect's `make()` factory:
@@ -963,8 +960,8 @@ pub(super) fn compile_module_init(
 /// shared by the guarded evaluate record and the browser V2 eval entry.
 fn emit_module_eval_prologue(blk: &mut crate::block::LlBlock, module_prefix: &str) {
     // Cyclic dependencies may call our hoisted functions before
-    // our body. Prepare literal infrastructure without evaluating
-    // declared classes or any user statement ahead of dependencies.
+    // our body. Prepare the module's literals, class records and roots
+    // without evaluating any user statement ahead of dependencies.
     let prepare_addr = format!(
         "ptrtoint (ptr @__perry_prepare_literals_{} to i64)",
         module_prefix

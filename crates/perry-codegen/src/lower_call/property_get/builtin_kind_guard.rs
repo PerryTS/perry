@@ -10,16 +10,16 @@
 //! The direct builtin call is kept for a receiver the compiler has proven to be
 //! a Date / number. Any other receiver without a known class is evaluated once
 //! with its arguments, then its runtime kind selects the builtin or the
-//! universal method dispatcher, which finds an own or inherited user method and
-//! still reaches the builtin through the prototype for a Date, a number or an
-//! array. Known class receivers are left to the class dispatch tower.
+//! ordinary method site (`expr/method_site.rs`), which finds an own or inherited
+//! user method and still reaches the builtin through the prototype for a Date, a
+//! number or an array. Known class receivers are left to the class dispatch tower.
 //!
 //! A matching KIND is not the whole condition either (#11493). A Date or an
 //! array is an object and can carry an own property that shadows the builtin:
 //! `const d: any = new Date(0); d.getTime = () => 42; d.getTime()` passed the
 //! Date check and returned `0`. So a heap receiver of the right kind asks the
 //! #10943 own-override test before it takes the builtin, and one that may own
-//! the name takes the dispatcher instead. A number or a Symbol is a primitive
+//! the name takes the method site instead. A number or a Symbol is a primitive
 //! and owns nothing, so those arms go straight to the builtin as before.
 
 use anyhow::Result;
@@ -390,7 +390,7 @@ fn guarded_call(
     // primitive (a number, a `toLocaleString()` primitive or Symbol) has no
     // own test, so the byte joins the kind test: the Number byte, or for
     // `toLocaleString()` — six families — the one "anything modified" byte.
-    // A failed proof takes the generic arm, the universal dispatcher, which
+    // A failed proof takes the generic arm, the ordinary method site, which
     // performs the real `Get` and call. No new block, no new arm.
     let heap_label = own_label.as_deref().unwrap_or(&builtin_label);
     let pristine = match kind {
@@ -455,7 +455,9 @@ fn guarded_call(
 
     ctx.current_block = generic_idx;
     let (generic_recv, generic_args) = reread(ctx)?;
-    let generic_value = super::super::console_promise::emit_native_method_str_dispatch_plain(
+    // A user method of the builtin's name (dayjs's `toISOString`, decimal.js's
+    // `toFixed`) is an ordinary method call: the ordinary method site (#10594).
+    let generic_value = super::super::console_promise::emit_native_method_str_dispatch(
         ctx,
         property,
         call_byte_offset,

@@ -1282,6 +1282,20 @@ fn copy_block<'a>(ir: &'a str, prefix: &str) -> &'a str {
     &body[..body.find("\n\n").unwrap_or(body.len())]
 }
 
+/// The copy that starts at `label`, with the blocks converting a value to an
+/// int32 splits it into (x86-64; Apple arm64 converts in one instruction).
+fn with_conversions(ir: &str, label: &str) -> String {
+    let start = ir.find(&format!("\n{label}")).expect("the copy") + 1;
+    let mut lines = ir[start..].lines();
+    let first = lines.next().expect("its label");
+    let rest =
+        lines.take_while(|l| l.starts_with("toint32.") || l.is_empty() || l.starts_with(' '));
+    std::iter::once(first)
+        .chain(rest)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// R-SAB-VIEW: a declared receiver may be a view over a SharedArrayBuffer.
 /// The loop has a second copy for it: the same instructions with every lane
 /// `unordered`, while the copy for private storage keeps plain lanes.
@@ -1296,7 +1310,7 @@ fn shared_storage_runs_its_own_copy_with_unordered_lanes() {
     ] {
         let ir = ir(kind, rmw());
         let fast = copy_block(&ir, "indexed.owner.fast.");
-        let shared = copy_block(&ir, "indexed.owner.shared.");
+        let shared = with_conversions(&ir, "indexed.owner.shared.");
         assert!(!fast.contains("atomic"), "{kind}: plain copy:\n{fast}");
         assert!(fast.contains(&format!("load {ty}, ptr")), "{kind}:\n{fast}");
         for access in [
@@ -1362,4 +1376,54 @@ fn an_index_read_from_an_element_is_read_once() {
     let shared = copy_block(&ir, "indexed.owner.shared.");
     let loads = shared.matches("load atomic i32").count();
     assert_eq!(loads, 1, "one read of a[i & 3]:\n{shared}");
+}
+
+/// The type bytes the owner checks of `ir` accept, in ascending order.
+fn accepted_brands(ir: &str) -> Vec<u8> {
+    let mask = (0xffu64 | (1 << 16) | (1 << 24) | (1 << 30)).to_string();
+    let mut brands = Vec::new();
+    for line in ir.lines().filter(|l| l.ends_with(&format!(", {mask}"))) {
+        let value = line.trim().split(' ').next().unwrap();
+        let test = format!("icmp eq i64 {value}, ");
+        let brand = ir.lines().find_map(|l| l.split_once(&test)).unwrap().1;
+        brands.push(brand.trim().parse().unwrap());
+    }
+    brands.sort_unstable();
+    brands
+}
+
+/// A check build accepts each brand a proven owner of the kind can have and
+/// stops on every other. `Buffer.alloc` is a kind 1 owner with its own brand.
+#[test]
+fn check_mode_accepts_the_brands_of_a_proven_owner_and_no_other() {
+    // SAFETY: each test runs in its own process (`panic-abort-tests`).
+    unsafe { std::env::set_var("PERRY_VERIFY_FACTS", "1") };
+    for (name, kind) in [
+        ("Int8Array", 0u8),
+        ("Uint8Array", 1),
+        ("Int16Array", 2),
+        ("Uint32Array", 5),
+        ("Float32Array", 6),
+        ("Float64Array", 7),
+    ] {
+        let mut facts = u8_owner(1, 4);
+        facts.indexed_owners.get_mut(&1).unwrap().kind = kind;
+        let ir = ir_with_facts(name, rmw(), facts);
+        let own = crate::expr::byte_cell::brand_for_kind(kind);
+        let expected = match kind {
+            1 => vec![own, crate::runtime_abi::GC_TYPE_BUFFER],
+            _ => vec![own],
+        };
+        assert_eq!(accepted_brands(&ir), expected, "{name}:\n{ir}");
+        assert_eq!(fast_blocks(&ir).len(), 1, "{name}: region entered");
+        assert!(ir.contains("indexed.owner.verify_miss"), "{name}:\n{ir}");
+    }
+}
+
+/// Negative control: a normal build does not test a proven owner's brand.
+#[test]
+fn a_normal_build_does_not_test_a_proven_owner_brand() {
+    let ir = ir_with_facts("Uint8Array", rmw(), u8_owner(1, 4));
+    assert_eq!(fast_blocks(&ir).len(), 1);
+    assert!(accepted_brands(&ir).is_empty(), "{ir}");
 }

@@ -225,22 +225,37 @@ pub(crate) fn locked_chain_defines(m: &Model, t: Tok, a: Atom) -> bool {
 /// `holder` is its realm-table name (`%GeneratorPrototype%`,
 /// `%MapIteratorPrototype%` …, the same declaration the runtime seals) and
 /// its lock holder; the lock's one decision (`perry_abi::lock::final_on`)
-/// classes the key: `constructor` stays writable, an image member is locked,
-/// an absent key may be added.
+/// classes the key ([`lock_key`]): `constructor` and a member its row declares
+/// replaceable stay writable, any other image member is locked, an absent key
+/// may be added.
 fn image_member(m: &Model, (holder, lock): (&str, LockHolder), name: &str) -> bool {
-    use perry_abi::lock::{final_on, LockKey};
-    let key = if name == "constructor" {
-        LockKey::Constructor
-    } else if m
+    let image = m
         .declarations
         .named(holder, m)
-        .is_some_and(|h| m.declarations.property(h, name, m).is_some())
-    {
-        LockKey::Image
-    } else {
-        LockKey::Absent
-    };
-    final_on(lock, key)
+        .is_some_and(|h| m.declarations.property(h, name, m).is_some());
+    perry_abi::lock::final_on(lock, lock_key(lock, holder, name, image))
+}
+
+/// The lock's class of key `name` of the declared intrinsic prototype `holder`
+/// (`image`: the realm declares the member), as the runtime that builds the
+/// prototype from the same realm rows treats it.
+pub(crate) fn lock_key(
+    lock: LockHolder,
+    holder: &str,
+    name: &str,
+    image: bool,
+) -> perry_abi::lock::LockKey {
+    use perry_abi::lock::{read_by_protocol, LockKey};
+    match image {
+        _ if name == "constructor" => LockKey::Constructor,
+        true if members::replaceable(holder, name)
+            || (matches!(lock, LockHolder::Runtime(_)) && read_by_protocol(name)) =>
+        {
+            LockKey::Replaceable
+        }
+        true => LockKey::Image,
+        false => LockKey::Absent,
+    }
 }
 
 /// The family whose intrinsic chain the lock sees on `t`: `seed_family`'s,

@@ -296,3 +296,137 @@ fn a_class_value_replay_inside_an_evaluation_replay_ignores_the_outer_pin() {
         class_ref(BASE).to_bits(),
     );
 }
+
+/// A class object of template `template` whose own pin names `parent`.
+fn class_object_with_heritage(template: u32, parent: u32) -> *mut crate::ObjectHeader {
+    let class = crate::object::js_object_alloc(template, 0);
+    crate::object::class_registry::js_object_mark_class(class as i64);
+    js_register_class_parent_dynamic(template, class_ref(parent));
+    unsafe {
+        super::super::parent_static::class_object_define_members(
+            class,
+            template,
+            0,
+            super::super::parent_static::template_dynamic_parent_value(template),
+            &|_, _| {},
+        );
+    }
+    assert!(super::super::parent_static::class_object_pinned_parent(class).is_some());
+    class
+}
+
+fn own_key_count(obj: *const crate::ObjectHeader) -> u32 {
+    unsafe { crate::object::object_keys(obj).count() }
+}
+
+fn store(obj: *mut crate::ObjectHeader, name: &str, value: f64) {
+    let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+    crate::object::js_object_set_field_by_name(obj, key, value);
+}
+
+/// ECMA-262 10.1.12/10.1.13: the instance a class evaluation constructs has
+/// no own properties. The evaluation that built it is its evaluation brand,
+/// so the first key the constructor stores owns the first slot.
+#[test]
+fn the_constructing_class_of_an_instance_is_its_brand_not_a_property() {
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    const TEMPLATE: u32 = 0x0936_41C0;
+    const PARENT: u32 = 0x0936_41C1;
+    register(TEMPLATE);
+    register(PARENT);
+    let class = class_object_with_heritage(TEMPLATE, PARENT);
+    let class_bits = crate::value::js_nanbox_pointer(class as i64).to_bits();
+
+    let inst = crate::object::js_object_alloc(TEMPLATE, 0);
+    assert!(!unsafe { crate::object::layout_desc::is_family_object(inst) });
+    assert_eq!(super::instance_pinned_constructing_class(inst), None);
+    super::pin_instance_constructing_class(inst, f64::from_bits(class_bits));
+
+    assert_eq!(own_key_count(inst), 0, "the pin adds no own key");
+    assert_eq!(
+        super::instance_pinned_constructing_class(inst).map(f64::to_bits),
+        Some(class_bits)
+    );
+    assert_eq!(
+        unsafe { crate::object::shapes::object_evaluation_brand(inst) },
+        class_bits
+    );
+    store(inst, "isNode", 7.0);
+    assert_eq!(own_key_count(inst), 1);
+    assert_eq!(
+        unsafe { crate::object::key_attrs::object_slot_data(inst, 0) }.bits(),
+        7.0f64.to_bits(),
+        "the constructor's first store owns slot 0"
+    );
+    assert_eq!(
+        super::instance_pinned_constructing_class(inst).map(f64::to_bits),
+        Some(class_bits),
+        "the record survives the instance's own key transitions"
+    );
+}
+
+/// The first (most derived) constructing class object stays: a later
+/// `super()` leg into an ancestor evaluation does not replace it.
+#[test]
+fn a_deeper_ancestor_evaluation_does_not_replace_the_instances_brand() {
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    const DERIVED: u32 = 0x0936_42C0;
+    const MIDDLE: u32 = 0x0936_42C1;
+    const BASE: u32 = 0x0936_42C2;
+    register(DERIVED);
+    register(MIDDLE);
+    register(BASE);
+    let derived = class_object_with_heritage(DERIVED, MIDDLE);
+    let middle = class_object_with_heritage(MIDDLE, BASE);
+    let derived_bits = crate::value::js_nanbox_pointer(derived as i64).to_bits();
+    let middle_bits = crate::value::js_nanbox_pointer(middle as i64).to_bits();
+
+    let inst = crate::object::js_object_alloc(DERIVED, 0);
+    super::pin_instance_constructing_class(inst, f64::from_bits(derived_bits));
+    super::pin_instance_constructing_class(inst, f64::from_bits(middle_bits));
+    assert_eq!(own_key_count(inst), 0);
+    assert_eq!(
+        super::instance_pinned_constructing_class(inst).map(f64::to_bits),
+        Some(derived_bits)
+    );
+}
+
+/// A heritage-less class object has nothing to disambiguate: its instance
+/// is branded by the construct path and still answers `None` here.
+#[test]
+fn a_heritage_less_class_object_records_no_constructing_class() {
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    const TEMPLATE: u32 = 0x0936_43C0;
+    register(TEMPLATE);
+    super::CLASS_OBJECT_HERITAGE_PIN_LATCH.arm();
+    let class = crate::object::js_object_alloc(TEMPLATE, 0);
+    crate::object::class_registry::js_object_mark_class(class as i64);
+    let class_bits = crate::value::js_nanbox_pointer(class as i64).to_bits();
+    assert!(super::super::parent_static::class_object_pinned_parent(class).is_none());
+
+    let inst = crate::object::js_object_alloc(TEMPLATE, 0);
+    super::pin_instance_constructing_class(inst, f64::from_bits(class_bits));
+    assert_eq!(own_key_count(inst), 0);
+    assert_eq!(
+        unsafe { crate::object::shapes::object_evaluation_brand(inst) },
+        0,
+        "the pin of a heritage-less class object is a no-op"
+    );
+    unsafe {
+        crate::object::field_get_set::stamp_private_birth_evaluation_brand(
+            inst,
+            f64::from_bits(class_bits),
+        );
+        assert_eq!(
+            crate::object::shapes::object_evaluation_brand(inst),
+            class_bits
+        );
+    }
+    assert_eq!(super::instance_pinned_constructing_class(inst), None);
+}

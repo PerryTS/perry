@@ -215,24 +215,37 @@ impl Model {
             // `__lookupGetter__` / `__lookupSetter__` its [[GetOwnProperty]] /
             // [[GetPrototypeOf]] loop (B.2.2.2-5: `annexb_define`,
             // `annexb_lookup`, the PXANNEXB arms below).
+            //
+            // Rule PXNT-ARRAY: an `Array.prototype` method on a Proxy `this`
+            // (ECMA-262 23.1.3: each is generic, ToObject( this ) is the
+            // Proxy, 7.1.18) runs its algorithm on the Proxy: every step that
+            // touches `this` is one of its internal methods, each with its PX
+            // arm on the node that holds it (`array_method_on`,
+            // `array_like_model`): LengthOfArrayLike is p.[[Get]]( "length",
+            // p ) (7.3.19, 10.5.8: the get trap, then ToLength of its
+            // answer), an element read p.[[Get]]( ! ToString( 𝔽( k ) ), p ),
+            // an element write p.[[Set]]( ! ToString( 𝔽( k ) ), v, p )
+            // (10.5.9) and the `length` write beside it, `kPresent`
+            // p.[[HasProperty]] (10.5.7), DeletePropertyOrThrow p.[[Delete]]
+            // (10.5.10), ArraySpeciesCreate p.[[Get]]( "constructor" )
+            // (10.4.2.4: IsArray of a Proxy is its target's, 7.2.2),
+            // `toString` Invoke( p, "join" ) (23.1.3.36), `concat` p.[[Get]](
+            // @@isConcatSpreadable ) (23.1.3.2.1). The key each trap gets is
+            // the algorithm's own: "length" or an index String (PX-KEY-NUM),
+            // never another name. The same run as the method called on the
+            // Proxy directly (`native_call`). Negative control
+            // `PERRY_FACTS_SABOTAGE=px_native_this`: the escape again.
             Cons::NativeThis { call, f }
                 if matches!(
                     self.toks[f as usize],
                     TokKind::Builtin(BuiltinNs::ObjectProtoMethod) | TokKind::BuiltinFn(Native::StackGetter(_) | Native::StackFrameMethod(_))
-                ) || builtins::native_model(self, f)
-                    .is_some_and(|(fam, _, name)| Self::proxy_this_model(fam, name)) =>
+                ) || builtins::native_model(self, f).is_some_and(|(fam, what, name)| {
+                    Self::proxy_this_model(fam, name)
+                        || (fam == builtins::Family::Array && what.is_none() && !self.px_native_this_sabotage)
+                }) =>
             {
                 let t = self.tok(TokKind::Proxy(p));
                 self.native_this(call, f, Tokens::Slice(&[t]), 0);
-            }
-            // Rule PXPUSH: `Array.prototype.push` on a Proxy `this`
-            // (`proxy_array_push`).
-            Cons::NativeThis { call, f }
-                if builtins::native_model(self, f)
-                    .is_some_and(|(fam, _, name)| fam == builtins::Family::Array && name == "push")
-                    && self.calls[call as usize].spread.is_empty() =>
-            {
-                self.proxy_array_push(p, call);
             }
             // Rule PXANNEXB: `p.__defineGetter__( k, f )` /
             // `__defineSetter__` (B.2.2.2 / B.2.2.3): DefinePropertyOrThrow(
@@ -675,6 +688,7 @@ impl Model {
             | Cons::StackOverride { .. }
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
+            | Cons::MemberOf { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

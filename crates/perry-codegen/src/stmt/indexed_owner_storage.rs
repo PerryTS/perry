@@ -26,7 +26,9 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
     // A check build tests what the facts claim of a proven owner: the brand
     // here, the extents below.
     let verify = proven && crate::verify_facts::enabled();
-    let (raw, ok) = if proven && !verify {
+    let (raw, ok) = if verify {
+        proven_owner_guard(ctx, &boxed, kind)
+    } else if proven {
         (
             crate::expr::unbox_to_i64(ctx.block(), &boxed),
             "true".to_owned(),
@@ -62,15 +64,28 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
     if !proven {
         branch_guard(ctx, &plain, slow);
     }
-    let ptr = ctx.block().inttoptr(I64, &raw);
-    let live = ctx.block().load(I32, &ptr);
+    let extents = owner_proof(ctx, id, kind).map(|o| (o.min_len, o.exact_len));
+    // R-REGION-HEADER: a proven owner's length and data pointer are read the
+    // way an element access reads them, so an access in front of the loop
+    // and the entry share the loads. The data word is only read of an owner
+    // with an element.
+    let shared =
+        (proven && !verify && region_header() && extents.is_some_and(|(min_len, _)| min_len > 0))
+            .then(|| crate::expr::typed_element::owner_address(ctx.block(), &boxed));
+    let live = match &shared {
+        Some(address) => crate::expr::typed_element::emit_live_len(ctx, address),
+        None => {
+            let ptr = ctx.block().inttoptr(I64, &raw);
+            ctx.block().load(I32, &ptr)
+        }
+    };
     // The facts' extents (`min_len`, `exact_len`) are birth lengths. A
     // detach clears the live length to 0 and frees out-of-line bytes, and
     // the facts do not see every detach route (a `buffer` getter called
     // through its descriptor, a byte stream). A proven owner is never
     // resizable, so its birth extents hold exactly while the live length
     // still reaches the proven minimum: test that once at entry.
-    let len = match owner_proof(ctx, id, kind).map(|o| (o.min_len, o.exact_len)) {
+    let len = match extents {
         Some((min_len, exact_len)) => {
             if verify {
                 // A detach clears the length to 0 (the region's own exit
@@ -120,7 +135,10 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
         }
         None => live,
     };
-    let data = crate::expr::byte_cell::owner_data(ctx, &raw, &word, "indexed.owner.data");
+    let data = match &shared {
+        Some(address) => crate::expr::typed_element::emit_data_base(ctx.block(), address),
+        None => crate::expr::byte_cell::owner_data(ctx, &raw, &word, "indexed.owner.data"),
+    };
     Storage {
         owner: raw.clone(),
         raw,
@@ -131,6 +149,26 @@ pub(super) fn admit_owner(ctx: &mut FnCtx<'_>, id: u32, kind: u8, slow: &str) ->
         shared: None,
         mem: LaneMem::Plain,
     }
+}
+
+/// A check build: is `boxed` a plain owner the facts may claim with `kind`?
+/// The facts give `Buffer.alloc` kind 1, and its cell has the Buffer brand.
+fn proven_owner_guard(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8) -> (String, String) {
+    use crate::expr::byte_cell::{brand_for_kind, owner_guard};
+    let (raw, ok) = owner_guard(ctx, boxed, brand_for_kind(kind));
+    if kind != 1 {
+        return (raw, ok);
+    }
+    let (_, buffer) = owner_guard(ctx, boxed, crate::runtime_abi::GC_TYPE_BUFFER);
+    let ok = ctx.block().or(I1, &ok, &buffer);
+    (raw, ok)
+}
+
+/// `PERRY_REGION_HEADER=0` reads a proven owner's header at a region entry
+/// through the plain address, apart from the element accesses around it.
+fn region_header() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| switch_on("PERRY_REGION_HEADER"))
 }
 
 /// `PERRY_REGION_PROOF=0` resolves an unproven receiver at every region
@@ -272,7 +310,8 @@ pub(super) fn reads_lane(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 | Expr::RegionOut { .. }
                 | Expr::Uint8ArrayGet { .. }
                 | Expr::BufferIndexGet { .. }
-        ) || crate::lower_call::atomics_inline::region_load(ctx, e).is_some();
+        ) || crate::lower_call::atomics_inline::region_load(ctx, e).is_some()
+            || crate::lower_call::dataview_intrinsic::view_access(e).is_some();
     });
     found
 }
@@ -289,7 +328,7 @@ pub(super) fn disjoint_storage(
     for (id, s) in storage.iter() {
         let wide = ctx.block().zext(I32, &s.len, I64);
         let shift = match s.kind {
-            0 | 1 | 8 | STRING_KIND => 0,
+            0 | 1 | 8 | STRING_KIND | DATA_VIEW_KIND => 0,
             2 | 3 | 11 => 1,
             4..=6 => 2,
             _ => 3,

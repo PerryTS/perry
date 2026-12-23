@@ -105,13 +105,12 @@ extern "C" fn closing(_closure: *const ClosureHeader, this: JsThis) -> f64 {
 
 /// `set(key, value)` / `add(value)`: the named collection point, then a throw.
 extern "C-unwind" fn collecting_throwing_adder(
-    closure: *const ClosureHeader,
+    _closure: *const ClosureHeader,
     _this: JsThis,
     key: f64,
     value: f64,
 ) -> f64 {
     let scope = RuntimeHandleScope::new();
-    let iterator = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 0));
     ADDER_CALLS.with(|calls| calls.set(calls.get() + 1));
     let (key, value) = (scope.root_nanbox_f64(key), scope.root_nanbox_f64(value));
     let id = |v: &RuntimeHandle<'_>| {

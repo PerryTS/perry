@@ -1047,3 +1047,48 @@ fn guarded_private_accessor_reads_bypass_public_property_lookup() {
     assert!(!ir.contains("call double @perry_probe_get_binding("));
     assert!(!ir.contains("call double @js_object_get_field_value("));
 }
+
+/// `typeof o.m` is the type of the value the read gives. A member name says
+/// nothing about it: an own property shadows a builtin method, and a native
+/// module's exports object is an ordinary mutable object.
+#[test]
+fn typeof_of_a_member_read_classifies_the_value_the_read_gives() {
+    let generic = |base: &str| perry_hir::types::Type::Generic {
+        base: base.to_string(),
+        type_args: vec![perry_hir::types::Type::Number; if base == "Map" { 2 } else { 1 }],
+    };
+    let local = |ty, init| Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id: 20,
+        name: "o".to_string(),
+        ty,
+        mutable: false,
+        init: Some(init),
+    };
+    let set = local(generic("Set"), Expr::SetNew);
+    let map = local(generic("Map"), Expr::MapNew);
+    let fs = || Expr::NativeModuleRef("fs".to_string());
+    for (binding, object, property) in [
+        (Some(set), Expr::LocalGet(20), "has"),
+        (Some(map), Expr::LocalGet(20), "get"),
+        (None, fs(), "readFile"),
+    ] {
+        let mut module = Module::new("typeof_member.ts");
+        module.init_kind = ModuleInitKind::Eager;
+        module.init.extend(binding);
+        module
+            .init
+            .push(Stmt::Expr(Expr::TypeOf(Box::new(Expr::PropertyGet {
+                byte_end: 0,
+                object: Box::new(object),
+                property: property.to_string(),
+                byte_offset: 0,
+            }))));
+        let ir = String::from_utf8(compile_module(&module, ir_opts(false, None)).unwrap()).unwrap();
+        assert!(
+            ir.contains("call i64 @js_value_typeof(double"),
+            "typeof .{property} must classify the value read:\n{ir}"
+        );
+    }
+}

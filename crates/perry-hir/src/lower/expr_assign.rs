@@ -11,7 +11,6 @@ use anyhow::{anyhow, Result};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
-use crate::destructuring::lower_destructuring_assignment;
 use crate::ir::{BinaryOp, Expr, LogicalOp, Stmt};
 use crate::lower_patterns::{expr_ident_name, lower_assign_target_to_expr};
 
@@ -101,7 +100,7 @@ fn throw_restricted_function_property_assignment(byte_offset: u32) -> Expr {
     }
 }
 
-fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -> Expr {
+pub(crate) fn throw_reference_error_unresolvable_assignment(name: &str, byte_offset: u32) -> Expr {
     Expr::Call {
         byte_end: 0,
         callee: Box::new(Expr::ExternFuncRef {
@@ -517,6 +516,10 @@ pub(super) fn lower_assign(ctx: &mut LoweringContext, assign: &ast::AssignExpr) 
           // here — preferable to a silent runtime error path. No catch-all.
     };
 
+    if matches!(assign.left, ast::AssignTarget::Pat(_)) {
+        ctx.used_assignment_source =
+            Some(crate::destructuring::AssignmentSource::of(&assign.right));
+    }
     lower_assignment_target(ctx, &assign.left, value, assign.span.lo.0)
 }
 
@@ -624,6 +627,7 @@ pub(crate) fn lower_ident_assignment(
                 *ty = Type::Any;
             }
         }
+        let value = Box::new(ctx.guard_store(id, &name, *value, byte_offset));
         let local_set = Expr::LocalSet(id, value);
         let mirrors_script_var = super::lower_expr::global_script_this_enabled()
             && ctx.script_var_decl_names.contains(&name)
@@ -1182,8 +1186,7 @@ fn lower_assignment_target(
                 })
             }
         }
-        ast::AssignTarget::Pat(pat) if !suspends(pat) => assignment_iife(ctx, pat, value),
-        ast::AssignTarget::Pat(pat) => lower_destructuring_assignment(ctx, pat, value),
+        ast::AssignTarget::Pat(pat) => assignment_iife(ctx, pat, value),
         // Unwrap TypeScript type annotations and parentheses for assignment
         ast::AssignTarget::Simple(ast::SimpleAssignTarget::Paren(paren)) => {
             lower_expr_assignment(ctx, &paren.expr, value, byte_offset)
@@ -1205,14 +1208,16 @@ fn lower_assignment_target(
 }
 
 /// Not spellable in source, so no target of the pattern can resolve to it.
-const DESTRUCT_SOURCE: &str = "#destruct_source";
+pub(crate) const DESTRUCT_SOURCE: &str = "#destruct_source";
 
-/// A destructuring assignment whose value is used reads its source once per
-/// target, array destructuring needs the iterator protocol, and an object rest
-/// beside a computed key needs the key in a temp; only the statement lowering
-/// emits these (it needs `try`, `if` and `let`). It runs as
-/// `((s) => { <pat> = s; return s; })(value)`: the arrow keeps `this`,
-/// `arguments` and `super` lexical, and the source is evaluated once.
+/// A destructuring assignment whose value is used needs the statement
+/// lowering: one read of the source, the iterator protocol for an array
+/// pattern, and a temp for a computed key beside an object rest (it needs
+/// `try`, `if` and `let`). It runs as `((s) => { <pat> = s; return s; })(value)`:
+/// the arrow keeps `this`, `arguments` and `super` lexical, and the source is
+/// evaluated once. A pattern holding an `await` or `yield` of the enclosing
+/// function keeps the same builder: the suspension passes replay its
+/// statements in that function (`perry_transform::suspending_iife`).
 fn assignment_iife(
     ctx: &mut LoweringContext,
     pat: &ast::AssignTargetPat,
@@ -1241,6 +1246,7 @@ fn assignment_iife(
         })),
         ..Default::default()
     };
+    ctx.next_scope_runs_in_place = true;
     Ok(Expr::Call {
         callee: Box::new(super::expr_function::lower_arrow(ctx, &arrow)?),
         args: vec![*value],
@@ -1253,23 +1259,36 @@ fn assignment_iife(
 
 /// `node` holds an `await` or `yield` of the function being lowered (not of
 /// a nested function). Only statements order a suspension against the code
-/// around it: an assignment pattern keeps the element-read lowering, and a
-/// spread object literal keeps the builder, whose statements the suspension
-/// passes replay in the enclosing function (`perry_transform::suspending_iife`).
+/// around it: a spread object literal keeps the builder, whose statements the
+/// suspension passes replay in the enclosing function
+/// (`perry_transform::suspending_iife`).
 pub(super) fn suspends<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
-    let mut scan = SuspendScan(false);
+    let mut scan = SuspendScan::default();
     node.visit_with(&mut scan);
-    scan.0
+    scan.awaits || scan.yields
 }
 
-pub(super) struct SuspendScan(bool);
+/// `node` holds a `yield` of the function being lowered: a generator's
+/// `return()` can end the evaluation there.
+pub(crate) fn yields<N: swc_ecma_visit::VisitWith<SuspendScan>>(node: &N) -> bool {
+    let mut scan = SuspendScan::default();
+    node.visit_with(&mut scan);
+    scan.yields
+}
+
+#[derive(Default)]
+pub(crate) struct SuspendScan {
+    awaits: bool,
+    yields: bool,
+}
 
 impl swc_ecma_visit::Visit for SuspendScan {
-    fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
-        self.0 = true;
+    fn visit_await_expr(&mut self, node: &ast::AwaitExpr) {
+        self.awaits = true;
+        swc_ecma_visit::VisitWith::visit_children_with(node, self);
     }
     fn visit_yield_expr(&mut self, _: &ast::YieldExpr) {
-        self.0 = true;
+        self.yields = true;
     }
     fn visit_function(&mut self, _: &ast::Function) {}
     fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}

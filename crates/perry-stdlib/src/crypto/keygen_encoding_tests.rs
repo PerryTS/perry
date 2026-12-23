@@ -24,13 +24,17 @@ fn refusal(key_type: &str, format: &str) -> Option<String> {
         scope.root_nanbox_f64(nanbox_str(ptr))
     };
     let (format, cipher, passphrase) = (text(format), text("aes-256-cbc"), text("secret phrase"));
+    let curve = text("prime256v1");
+    let encoding_type = text("pkcs8");
     let encoding = object(&[
         (b"format", format.get_nanbox_f64()),
+        (b"type", encoding_type.get_nanbox_f64()),
         (b"cipher", cipher.get_nanbox_f64()),
         (b"passphrase", passphrase.get_nanbox_f64()),
     ]);
     let options = scope.root_nanbox_f64(object(&[
         (b"modulusLength", 1024.0),
+        (b"namedCurve", curve.get_nanbox_f64()),
         (b"privateKeyEncoding", encoding),
     ]));
     let name = scope.root_raw_mut_ptr(js_string_from_bytes(
@@ -52,16 +56,13 @@ fn refusal(key_type: &str, format: &str) -> Option<String> {
 #[test]
 fn keygen_never_drops_an_encryption_request() {
     for key_type in ["rsa", "ec", "ed25519", "x25519", "ml-dsa-44", "ml-kem-512"] {
-        for (format, code) in [
-            ("jwk", "ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS"),
-            ("der", "ERR_CRYPTO_UNSUPPORTED_OPERATION"),
-        ] {
-            assert_eq!(
-                refusal(key_type, format).as_deref(),
-                Some(code),
-                "{key_type} {format}"
-            );
+        assert_eq!(
+            refusal(key_type, "jwk").as_deref(),
+            Some("ERR_CRYPTO_INCOMPATIBLE_KEY_OPTIONS"),
+            "{key_type}"
+        );
+        for format in ["pem", "der"] {
+            assert_eq!(refusal(key_type, format), None, "{key_type} {format}");
         }
-        assert_eq!(refusal(key_type, "pem"), None, "{key_type} pem");
     }
 }

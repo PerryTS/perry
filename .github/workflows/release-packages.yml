@@ -646,7 +646,7 @@ jobs:
     permissions:
       contents: read
     runs-on: macos-15-intel
-    timeout-minutes: 330
+    timeout-minutes: 360
     continue-on-error: true
     steps:
       - name: Checkout repository (inline git)
@@ -1040,7 +1040,9 @@ jobs:
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
-          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
+          # The UI archive bundles the runtime too: only this invocation gives it
+          # the stdlib's build of it (scripts/check_ui_runtime_build.sh).
+          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static -p perry-ui-windows ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if cargo build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
             exit 0
@@ -1334,13 +1336,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: mbx build --profile prod --target ${{ matrix.target }} -p perry-ui-gtk4
 
-      - name: Build UI library (Windows)
-        if: runner.os == 'Windows'
-        # lto=false: see "Build UI library (macOS)".
-        env:
-          CARGO_PROFILE_PROD_LTO: "false"
-        run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-ui-windows
-
       # Closes #872 / #4823: cross-compile the Android runtime libs (and the
       # perry-ui-android UI backend) on the Windows leg so the WinGet zip
       # includes `libperry_runtime.a` / `libperry_stdlib.a` /
@@ -1499,10 +1494,22 @@ jobs:
             exit 1
           fi
           for dir in $dirs; do
+            if [ -f "$dir/perry_stdlib.lib" ]; then
+              # The vendored OpenSSL is compiled by OpenSSL's own MSVC
+              # Configure target, which hardcodes `/Zi` and has no switch to
+              # turn it off; the CodeView records (about 37 MB) point at a PDB
+              # that is not shipped. Drop them with the std bitcode before the
+              # sidecar is computed: it is keyed to the archive's exact bytes,
+              # and perry ignores a sidecar of other bytes.
+              python scripts/strip-archive-members.py --strip-debug "$dir/perry_stdlib.lib"
+            fi
             echo "::group::sidecars $dir"
             time ./scripts/gc_call_effects/sidecars.sh "$dir"
             echo "::endgroup::"
           done
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+          fi
 
       - name: Verify runtime archives are fresh (#4856)
         shell: bash
@@ -1515,6 +1522,9 @@ jobs:
           fi
           # shellcheck disable=SC2086
           ./scripts/check_runtime_symbols.sh $libs
+          for lib in $(find -H target -path "*/prod/perry_stdlib.lib"); do
+            ./scripts/check_coff_layout_readers.sh "$lib"
+          done
 
       - name: Download the matching WASI runtime
         if: env.PERRY_RELEASE_WASI == '1'
@@ -2224,13 +2234,18 @@ jobs:
             export OPENSSL_SRC_PERL
             echo "OPENSSL_SRC_PERL=$OPENSSL_SRC_PERL"
           fi
-          ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
-          ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
           # UI crate is matrix-driven. perry-ui-android needs the NDK env
           # we wired above; perry-ui-windows builds against the MSVC SDK
-          # already on windows-latest. Both go through plain `cargo build`.
-          # lto=false: see "Build UI library (macOS)" in the build job.
-          CARGO_PROFILE_PROD_LTO=false ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
+          # already on windows-latest.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # One invocation: see scripts/check_ui_runtime_build.sh.
+            cargo build --profile prod --target ${{ matrix.target }} -p perry-runtime-static -p perry-stdlib-static -p ${{ matrix.ui_crate }}
+          else
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-runtime -p perry-runtime-static
+            mbx build --profile prod --target ${{ matrix.target }} -p perry-stdlib -p perry-stdlib-static
+            # lto=false: see "Build UI library (macOS)" in the build job.
+            CARGO_PROFILE_PROD_LTO=false mbx build --profile prod --target ${{ matrix.target }} -p ${{ matrix.ui_crate }}
+          fi
 
       # #4856 — defense in depth behind the cache eviction above: a stale
       # cached runtime archive fails the release here instead of breaking
@@ -2245,6 +2260,12 @@ jobs:
             export PATH="$(cygpath -u "$LLVM_SYS_231_PREFIX")/bin:$PATH"
           fi
           time ./scripts/gc_call_effects/sidecars.sh "target/${{ matrix.target }}/prod"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            # Built under the profile's thin LTO, the UI archive carries bitcode
+            # no native link reads: about 60% of the file.
+            python scripts/strip-archive-members.py "target/${{ matrix.target }}/prod/${{ matrix.ui_lib }}"
+            ./scripts/check_ui_runtime_build.sh "target/${{ matrix.target }}/prod"
+          fi
 
       - name: Verify runtime archive is fresh (#4856)
         shell: bash
@@ -2254,6 +2275,8 @@ jobs:
           # Windows MSVC emits perry_runtime.lib (no `lib` prefix).
           [ -f "$lib" ] || lib="target/${{ matrix.target }}/prod/perry_runtime.lib"
           ./scripts/check_runtime_symbols.sh "$lib"
+          stdlib="target/${{ matrix.target }}/prod/perry_stdlib.lib"
+          [ ! -f "$stdlib" ] || ./scripts/check_coff_layout_readers.sh "$stdlib"
 
       # --- Package + manifest ----------------------------------------------
       # Manifest schema (per issue #1083):
@@ -3099,9 +3122,8 @@ jobs:
           }
 
           # The GC effects sidecar rides in the same package as its runtime
-          # archive. NOTE: the strip above rewrites the archive bytes, so the
-          # SHA-256 in this sidecar names the unstripped archive that was
-          # analyzed (the rows hold: --strip-debug removes no code).
+          # archive. It is keyed to the archives' size and digest, so this job
+          # must package them exactly as the build job wrote them.
           copy_runtime_sidecar() {
             local lib="$1"
             local pkg_dir="$2"

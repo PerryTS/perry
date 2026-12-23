@@ -517,6 +517,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_object_rest", I64, &[I64, I64]);
     // RequireObjectCoercible for object destructuring (throws on null/undefined).
     module.declare_function("js_require_object_coercible", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_require_object_coercible_at", DOUBLE, &[DOUBLE, PTR]);
     // Next.js wall 53: runtime `require(absolutePath.json)` disk fallback.
     module.declare_function("js_require_json_disk", DOUBLE, &[DOUBLE]);
     module.declare_function("js_require_resolve_node_modules", DOUBLE, &[DOUBLE, DOUBLE]);
@@ -745,6 +746,41 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         &[PTR, DOUBLE, PTR, I64, I64, PTR],
     );
     module.declare_function("js_bm_lookup", DOUBLE, &[PTR, DOUBLE, I64, I64, I64, I64]);
+    // The call half of a `call`/`apply` site (`builtin_method/function_receiver.rs`):
+    // (value read, receiver, arguments.., callee text); past the register
+    // forms the arguments go in a buffer. The proven forms take no value.
+    for argc in 0..=4usize {
+        let mut params = vec![DOUBLE; argc + 2];
+        params.push(PTR);
+        module.declare_function(&format!("js_call_value{argc}"), DOUBLE, &params);
+        if argc <= 2 {
+            module.declare_function(&format!("js_apply_value{argc}"), DOUBLE, &params);
+        }
+        module.declare_function(
+            &format!("js_function_call{argc}"),
+            DOUBLE,
+            &vec![DOUBLE; argc + 1],
+        );
+    }
+    // The fused site (`lower_fused_function_member_call`): (directory,
+    // receiver, arguments.., key handle, dispatch id, callee text).
+    for argc in 0..=4usize {
+        let mut params = vec![PTR];
+        params.extend(std::iter::repeat_n(DOUBLE, argc + 1));
+        params.extend([PTR, I64, PTR]);
+        module.declare_function(&format!("js_call_member{argc}"), DOUBLE, &params);
+        if argc <= 2 {
+            module.declare_function(&format!("js_apply_member{argc}"), DOUBLE, &params);
+        }
+    }
+    for stem in ["js_call_member_n", "js_apply_member_n"] {
+        module.declare_function(stem, DOUBLE, &[PTR, DOUBLE, PTR, I64, PTR, I64, PTR]);
+    }
+    module.declare_function("js_call_value_n", DOUBLE, &[DOUBLE, DOUBLE, PTR, I64, PTR]);
+    module.declare_function("js_apply_value_n", DOUBLE, &[DOUBLE, DOUBLE, PTR, I64, PTR]);
+    module.declare_function("js_function_call_n", DOUBLE, &[DOUBLE, PTR, I64]);
+    module.declare_function("js_function_apply", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function("js_function_member_is_intrinsic", I32, &[DOUBLE, I32]);
     // A class method site's own-override check by the site's key atom
     // (`object/layout_probe.rs`).
     module.declare_function("perry_probe_own_method", DOUBLE, &[PTR, DOUBLE, I64, I64]);
@@ -780,6 +816,16 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     );
     module.declare_function("js_method_call_value", DOUBLE, &[DOUBLE, DOUBLE, PTR, I64]);
     module.declare_function("js_method_call_value_apply", DOUBLE, &[DOUBLE, DOUBLE, I64]);
+    module.declare_function(
+        "js_method_call_value_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64, PTR],
+    );
+    module.declare_function(
+        "js_method_call_value_apply_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, I64, PTR],
+    );
     module.declare_function(
         "js_object_array_numeric_write_guard",
         I64,

@@ -5,65 +5,115 @@ use super::*;
 /// `Map`, `WeakMap`, `Set`, or `WeakSet` reads `this.set` / `this.add` on the
 /// subclass instance `origin` and invokes it for each item of `iterable`.
 pub(crate) fn super_collection_adder(m: &mut Model, ns: BuiltinNs, call: CallId, origin: Tok) {
-    let c = m.calls[call as usize].clone();
-    if c.args.is_empty() && c.spread.is_empty() {
+    let Some((_, args)) = adder_operands(m, ns, call) else {
         return;
-    }
-    let src = arg(m, call, 0).unwrap_or_else(|| all_arg_values(m, call));
-    let is_map = matches!(ns, BuiltinNs::Map | BuiltinNs::WeakMap);
-    let vals = iterate(m, call, src);
-    let args = if is_map {
-        let zero = Key::Named(m.atom("0"));
-        let one = Key::Named(m.atom("1"));
-        let k = m.node_l("super-map-key");
-        let v = m.node_l("super-map-val");
-        m.cons(
-            vals,
-            Cons::Load {
-                key: zero,
-                dst: k,
-                region: m.thrown,
-            },
-        );
-        m.cons(
-            vals,
-            Cons::Load {
-                key: one,
-                dst: v,
-                region: m.thrown,
-            },
-        );
-        vec![k, v]
-    } else {
-        vec![vals]
     };
     let recv = m.node_l("super-coll-this");
     m.add_tok(recv, origin);
     let ret = m.node_l("super-coll-adder-ret");
-    let adder_call = m.solver_call(
-        call,
-        CallSite {
-            arg_list: crate::model::ArgList::Complete,
-            ordered_spreads: Vec::new(),
-            first_arg_fixed: false,
-            spread_pos: None,
-            this: ThisArg::Tok(origin),
-            args,
-            spread: vec![],
-            ret,
-            site: c.site,
-            region: c.region,
-            fwd_of: None,
-        },
-    );
-    let adder = Key::Named(m.atom(if is_map { "set" } else { "add" }));
+    let site = adder_site(m, call, ThisArg::Tok(origin), args, ret);
+    let adder_call = m.solver_call(call, site);
+    call_adder(m, ns, recv, adder_call);
+}
+
+/// The same steps of `Reflect.construct(ns, [iterable], newTarget)` with
+/// another new target: the object it made (`made`, its prototype read from
+/// the new target, 10.1.14) is what `set` / `add` is read on and called on.
+/// An iterable that is `undefined` or `null` ends the constructor before the
+/// read (24.1.1.1 step 4).
+pub(crate) fn new_target_collection_adder(
+    m: &mut Model,
+    ns: BuiltinNs,
+    target: Tok,
+    call: CallId,
+    made: NodeId,
+) {
+    let Some((src, args)) = adder_operands(m, ns, call) else {
+        return;
+    };
+    let run = m.call_run(call);
+    let given = m.node_l("new-target-coll-iterable");
+    m.set_native_frame(given, run);
+    m.cons(src, Cons::Objects { dst: given });
     m.cons(
-        recv,
-        Cons::MCall {
-            key: adder,
-            call: adder_call,
+        src,
+        Cons::TypeIs {
+            mask: prim::ALL & !(prim::UNDEF | prim::NULL),
+            dst: given,
         },
     );
+    let recv = m.node_l("new-target-coll-this");
+    m.set_native_frame(recv, run);
+    m.cons(
+        given,
+        Cons::TopIfAny {
+            dst: recv,
+            from: made,
+            reason: None,
+        },
+    );
+    let ret = m.node_l("new-target-coll-adder-ret");
+    m.set_native_frame(ret, run);
+    let site = adder_site(m, call, ThisArg::Node(recv), args, ret);
+    let key = (crate::summary::MK_NEW_TARGET_ADDER, target, 0);
+    if let Some(adder_call) = m.solver_call_keyed(call, key, Some(recv), site) {
+        call_adder(m, ns, recv, adder_call);
+    }
+}
+
+/// The iterable of a collection constructor's `call` and what the adder gets
+/// for each item (24.1.1.2 AddEntriesFromIterable step 3.e-h: an entry's "0"
+/// and "1"; 24.2.1.1 step 8.d: the item). `None`: no argument, no adder.
+fn adder_operands(m: &mut Model, ns: BuiltinNs, call: CallId) -> Option<(NodeId, Vec<NodeId>)> {
+    let c = &m.calls[call as usize];
+    if c.args.is_empty() && c.spread.is_empty() {
+        return None;
+    }
+    let src = arg(m, call, 0).unwrap_or_else(|| all_arg_values(m, call));
+    let vals = iterate(m, call, src);
+    if !matches!(ns, BuiltinNs::Map | BuiltinNs::WeakMap) {
+        return Some((src, vec![vals]));
+    }
+    let args = [("0", "coll-adder-key"), ("1", "coll-adder-val")].map(|(key, what)| {
+        let key = Key::Named(m.atom(key));
+        let dst = m.node_l(what);
+        m.set_native_frame(dst, m.call_run(call));
+        m.cons(
+            vals,
+            Cons::Load {
+                key,
+                dst,
+                region: m.thrown,
+            },
+        );
+        dst
+    });
+    Some((src, args.to_vec()))
+}
+
+fn adder_site(m: &Model, call: CallId, this: ThisArg, args: Vec<NodeId>, ret: NodeId) -> CallSite {
+    let c = &m.calls[call as usize];
+    CallSite {
+        arg_list: crate::model::ArgList::Complete,
+        ordered_spreads: Vec::new(),
+        first_arg_fixed: false,
+        spread_pos: None,
+        this,
+        args,
+        spread: vec![],
+        ret,
+        site: c.site,
+        // What the adder throws, the constructor throws (after closing the
+        // iterator, `iterate`).
+        region: c.region,
+        fwd_of: None,
+    }
+}
+
+fn call_adder(m: &mut Model, ns: BuiltinNs, recv: NodeId, call: CallId) {
+    let is_map = matches!(ns, BuiltinNs::Map | BuiltinNs::WeakMap);
+    let key = Key::Named(m.atom(if is_map { "set" } else { "add" }));
+    m.cons(recv, Cons::MCall { key, call });
 }
 
 pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
@@ -413,8 +463,20 @@ pub fn new_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
                 let fa = m.field_any(o);
                 m.add_prim(fa, prim::NUM | prim::BIGINT);
             }
+            // Rule R-ABUF-LEN (ECMA-262 25.1.4.1 step 2, 25.2.3.1 step 2):
+            // `new ArrayBuffer(x)` and `new SharedArrayBuffer(x)` read `x`
+            // by ToIndex alone (modelled above) and allocate a fresh data
+            // block (25.1.3.1 AllocateArrayBuffer, 25.2.2.1): the new
+            // buffer shares no bytes with `x`, whatever `x` is. Only the
+            // constructor of a view keeps its argument's bytes (23.2.5.1.3,
+            // 25.3.2.1). `PERRY_FACTS_ABUF_LEN=0`: the buffer constructors
+            // share again. `PERRY_FACTS_SABOTAGE=abufview`: no view shares.
             let c = m.calls[call as usize].clone();
-            if let Some(&src) = c.arg(0) {
+            let shares = match buffer {
+                true => m.abuf_len_off,
+                false => !m.abuf_view_sabotage,
+            };
+            if let (Some(&src), true) = (c.arg(0), shares) {
                 m.cons(src, Cons::ShareBuffer { ta: o });
             }
             if buffer && c.arg(1).is_some() {

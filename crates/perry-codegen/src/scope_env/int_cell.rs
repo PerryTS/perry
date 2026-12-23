@@ -19,7 +19,11 @@
 //! binding (its declaring function, every closure over it, a body inlined or
 //! outlined from either, module entry chunks) reads the same `ScopeMap`, so
 //! every place sees the same set: no reader can take the i32 word for a
-//! NaN-boxed value or the other way round.
+//! NaN-boxed value or the other way round. A closure copied into several
+//! frames (the specializations of a generic function) has one emitted body,
+//! which names each frame's binding by its own id: ids that name one binding
+//! that way (`perry_hir::shared_capture_bindings`) are int cells together or
+//! not at all.
 //!
 //! **The int word never leaves the cell.** It is not a JS value (the word
 //! `0x7FFE_0000_B0B0_0B0B` of -1330639093 is `REALM_UNBOUND_POISON`), so it
@@ -39,7 +43,9 @@
 //!   closure nested in one declares, names or captures: those bodies reach
 //!   cells through resumable state (`resume_locals`) that does not know the
 //!   word. The set is computed over the whole module up front;
-//! - a compiler-private async control cell (its own i32/i1 cell kind).
+//! - a compiler-private async control cell (its own i32/i1 cell kind);
+//! - a defaulted parameter: its facts describe the value after the default,
+//!   and the word cannot hold the `undefined` the default is tested against.
 //!
 //! **Collector.** The word is in the 0x7FFE band: never traced, rewritten or
 //! remembered (`layout_pointer_bearing_bits`). It is seeded at the scope
@@ -86,6 +92,7 @@ pub(crate) fn admit(
     facts: &crate::codegen::ElisionFacts,
     generator_funcs: &HashSet<u32>,
     step_closures: &HashSet<u32>,
+    defaulted_params: &HashSet<u32>,
     private_controls: &dyn Fn(u32) -> bool,
 ) -> HashMap<u32, String> {
     if !enabled() || map.is_empty() {
@@ -99,6 +106,7 @@ pub(crate) fn admit(
         .filter(|id| {
             map.slot(*id).is_some_and(|s| !s.tdz)
                 && !facts.const_numbers.contains_key(id)
+                && !defaulted_params.contains(id)
                 && !private_controls(*id)
         })
         .collect();
@@ -107,9 +115,13 @@ pub(crate) fn admit(
     }
     let excluded = resumable_body_ids(hir, generator_funcs, step_closures);
     let mut names = binding_names(hir);
-    let cells: HashMap<u32, String> = candidates
+    let mut admitted: HashSet<u32> = candidates
         .into_iter()
         .filter(|id| !excluded.contains(id))
+        .collect();
+    keep_whole_bindings(&mut admitted, &perry_hir::shared_capture_bindings(hir));
+    let cells: HashMap<u32, String> = admitted
+        .into_iter()
         .map(|id| (id, names.remove(&id).unwrap_or_default()))
         .collect();
     if std::env::var("PERRY_FACTS_INT_CELLS_CENSUS").as_deref() == Ok("1") {
@@ -120,6 +132,23 @@ pub(crate) fn admit(
         }
     }
     cells
+}
+
+/// Drop every id one of whose other names (`pairs`) is not admitted: the
+/// emitted body and all creating frames access one slot, in one encoding.
+fn keep_whole_bindings(admitted: &mut HashSet<u32>, pairs: &[(u32, u32)]) {
+    loop {
+        let before = admitted.len();
+        for (a, b) in pairs {
+            if admitted.contains(a) != admitted.contains(b) {
+                admitted.remove(a);
+                admitted.remove(b);
+            }
+        }
+        if admitted.len() == before {
+            return;
+        }
+    }
 }
 
 /// Every binding an async, generator or CPS-step body (or a closure nested in

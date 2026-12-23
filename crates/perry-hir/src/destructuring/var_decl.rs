@@ -294,7 +294,7 @@ fn lower_declarator(
                 // sibling functions could forward-reference it. Reuse the
                 // pre-registered id here so the init lands in the slot/box
                 // those references captured.
-                ast::Pat::Ident(ident) => ctx.lexical_forward_decls.remove(&ident.id.span.lo.0),
+                ast::Pat::Ident(ident) => ctx.take_forward_decl(ident.id.span.lo.0),
                 _ => None,
             } {
                 if let Some((_, _, existing_ty)) =
@@ -565,7 +565,9 @@ fn lower_declarator(
                     .transpose()?
                     .ok_or_else(|| anyhow!("Destructuring requires an initializer"))?,
             };
-            let stmts = lower_pattern_binding(ctx, pattern, init_expr, mutable, is_var_decl)?;
+            let source_name = crate::lower::for_init_source(decl);
+            let stmts =
+                lower_pattern_binding(ctx, pattern, init_expr, &source_name, mutable, is_var_decl)?;
             result.extend(stmts);
         }
         _ => {

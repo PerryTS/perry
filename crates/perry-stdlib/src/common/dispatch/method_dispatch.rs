@@ -343,26 +343,15 @@ unsafe fn arm_crypto(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
         return Some(crate::crypto::dispatch_ecdh(handle, method_name, &args));
     }
 
-    if matches!(
-        method_name,
-        "generateKeys"
-            | "dhGenerateKeys"
-            | "computeSecret"
-            | "dhComputeSecret"
-            | "getPrime"
-            | "dhGetPrime"
-            | "getGenerator"
-            | "dhGetGenerator"
-            | "getPublicKey"
-            | "dhGetPublicKey"
-            | "getPrivateKey"
-            | "dhGetPrivateKey"
-            | "setPublicKey"
-            | "setPrivateKey"
-            | "verifyError"
-    ) && with_handle::<crate::crypto::DiffieHellmanHandle, bool, _>(handle, |_| true)
-        .unwrap_or(false)
-    {
+    if let Some(exists) = crate::crypto::diffie_hellman_method(handle, method_name) {
+        if !exists {
+            perry_runtime::error::js_throw_type_error_not_a_function(
+                std::ptr::null(),
+                0,
+                method_name.as_ptr(),
+                method_name.len(),
+            );
+        }
         return Some(crate::crypto::dispatch_diffie_hellman(
             handle,
             method_name,

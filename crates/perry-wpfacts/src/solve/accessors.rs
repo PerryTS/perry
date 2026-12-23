@@ -830,6 +830,7 @@ impl Model {
             let keys = self.accessor_keys.entry(holder).or_default();
             if !keys.contains(&key) {
                 keys.push(key);
+                self.note_proto_key_defined(holder, key);
             }
             self.accessor_installed(holder, key, f, setter, true);
         }

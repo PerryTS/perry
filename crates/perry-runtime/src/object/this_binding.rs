@@ -554,7 +554,9 @@ static KEEP_JS_STATIC_METHOD_ENTRY_ENTER: extern "C" fn(u32, u64) = js_static_me
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_static_method_entry_enter(class_id: u32, this_bits: u64) {
-    static_method_entry_enter_at(crate::exception::caller_frame_mark(), class_id, this_bits);
+    let mark = crate::exception::caller_frame_mark();
+    super::private_lexical_brand_push_at(mark, f64::from_bits(crate::value::TAG_UNDEFINED));
+    static_method_entry_enter_at(mark, class_id, this_bits);
 }
 
 fn static_method_entry_enter_at(mark: usize, class_id: u32, this_bits: u64) {
@@ -595,6 +597,14 @@ pub extern "C" fn js_static_method_entry_enter_home(class_id: u32, this_bits: u6
         && super::js_object_get_class_id(
             crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<super::ObjectHeader>(),
         ) == class_id;
+    // A private static method of the template's first evaluation has the class
+    // reference as its home; a function object without a home names no evaluation.
+    let brand = if is_home || super::class_ref_id(home) == Some(class_id) {
+        home
+    } else {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    };
+    super::private_lexical_brand_push_at(mark, brand);
     if !is_home {
         static_method_entry_enter_at(mark, class_id, this_bits);
         return;
@@ -668,8 +678,8 @@ pub extern "C" fn js_class_method_entry_leave(depth: i64) {
     derived_super_binding_truncate(depth as usize);
 }
 
-/// Epilogue of a static method's closure-convention entry: pops the owner the
-/// prologue pushed and drops an override the body never consumed.
+/// Epilogue of a static method's closure-convention entry: pops the owner and
+/// the lexical brand the prologue pushed and drops an override the body never consumed.
 // #1561-style force-keep: only generated IR calls this.
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -677,6 +687,7 @@ static KEEP_JS_STATIC_METHOD_ENTRY_LEAVE: extern "C" fn() = js_static_method_ent
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_static_method_entry_leave() {
+    super::private_lexical_brand_pop();
     static_private_owner_pop();
     static_this_disarm();
 }

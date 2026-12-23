@@ -126,6 +126,16 @@ pub(crate) fn alias_handle_for_object(receiver: f64) -> Option<(f64, bool)> {
     unsafe { object_alias(addr as *const super::ObjectHeader) }
 }
 
+/// The native value an instance forwards to (`class X extends http.Agent`),
+/// `undefined` for any other value.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_native_this_alias(value: f64) -> f64 {
+    alias_handle_for_object(value).map_or(
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+        |(native, _)| native,
+    )
+}
+
 /// #10454: native classes whose explicit-`this` construction
 /// (`Base.call(this, …)`, `super(…)`) must run the constructor through the
 /// http dispatcher up front instead of the ordinary call of the bound
@@ -490,6 +500,8 @@ unsafe fn construct_native_http_class_with_this(
         );
         return this_root.get_nanbox_f64();
     }
+    // The constructor runs the getters of `options`, which can collect.
+    let options = args.first().map(|options| scope.root_nanbox_f64(*options));
     let result = dispatch(
         module.as_ptr(),
         module.len(),
@@ -501,7 +513,8 @@ unsafe fn construct_native_http_class_with_this(
     let result = scope.root_nanbox_f64(result);
     register_this_to_handle_alias(this_root.get_nanbox_f64(), result.get_nanbox_f64(), false);
     if method == "Agent" {
-        install_agent_options(&scope, this_root.get_nanbox_f64(), args.first().copied());
+        let options = options.map(|options| options.get_nanbox_f64());
+        install_agent_options(&scope, this_root.get_nanbox_f64(), options);
     }
     result.get_nanbox_f64()
 }
@@ -518,6 +531,7 @@ unsafe fn install_agent_options(
 ) {
     use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
     let this_root = scope.root_nanbox_f64(this_val);
+    let options = options.map(|options| scope.root_nanbox_f64(options));
     let record = scope.root_raw_mut_ptr(js_object_alloc(0, 4));
     let record_value = scope.root_nanbox_f64(f64::from_bits(
         crate::value::POINTER_TAG
@@ -525,7 +539,10 @@ unsafe fn install_agent_options(
                 & crate::value::POINTER_MASK),
     ));
     if let Some(options) = options {
-        super::assign::js_object_assign_one(record_value.get_nanbox_f64(), options);
+        super::assign::js_object_assign_one(
+            record_value.get_nanbox_f64(),
+            options.get_nanbox_f64(),
+        );
     }
     let set = |name: &[u8], value: f64| {
         let key = scope.root_string_ptr(crate::string::js_string_from_bytes(

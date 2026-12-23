@@ -87,6 +87,8 @@ pub(super) struct Facts {
     /// through any reference to it, whatever `this` it passes, is the call
     /// with `this` undefined. Declared where the native is defined.
     pub this_ignored: bool,
+    /// `member = replaceable` on the row of a prototype's method or getter.
+    pub replaceable: bool,
 }
 
 impl Facts {
@@ -157,6 +159,7 @@ pub(super) fn parse(ts: &[Token<'_>]) -> Result<Facts, String> {
         effects: None,
         throws: None,
         this_ignored: false,
+        replaceable: false,
     };
     let mut fields = BTreeSet::new();
     let mut member_tokens = None;
@@ -354,6 +357,12 @@ pub(super) fn parse(ts: &[Token<'_>]) -> Result<Facts, String> {
                 }
                 facts.this_ignored = true;
             }
+            "member" => {
+                if info::text(&clause[2..]) != "replaceable" {
+                    return Err("`member` takes only `replaceable`".into());
+                }
+                facts.replaceable = true;
+            }
 
             "births" => {
                 if clause[2].text != "[" || clause.last().is_none_or(|t| t.text != "]") {
@@ -410,9 +419,16 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             inner
         };
         let binding = path(inner)?;
-        if !["process.", "navigator.", "worker_threads."]
-            .iter()
-            .any(|p| binding.starts_with(p))
+        if ![
+            "process.",
+            "navigator.",
+            "worker_threads.",
+            "sqlite.",
+            "punycode.",
+            "ffi.",
+        ]
+        .iter()
+        .any(|p| binding.starts_with(p))
         {
             return Err("unknown runtime value provider".into());
         }
@@ -551,6 +567,7 @@ pub(super) fn logical(
         || ((facts.instance.is_some() || facts.extends.is_some()) && !facts.native_method)
         || facts.family.is_some()
         || facts.this_ignored
+        || facts.replaceable
     {
         return Err("callable specialization requires a fn_info declaration".into());
     }
@@ -723,6 +740,7 @@ pub(super) fn callable(
     let effects = facts.effects.take();
     let throws = facts.throws.take();
     let this_ignored = facts.this_ignored;
+    let replaceable = facts.replaceable;
     if facts.ansi_colors
         || facts.namespace_table.is_some()
         || facts.provider
@@ -764,6 +782,11 @@ pub(super) fn callable(
     if this_ignored && !matches!(kind, "method" | "function") {
         return Err(format!(
             "{kind}: `this = ignored` declares a function's call"
+        ));
+    }
+    if replaceable && !matches!(kind, "method" | "getter") {
+        return Err(format!(
+            "{kind}: `member = replaceable` declares a method or a getter"
         ));
     }
     if (facts.instance_attrs.is_some() || facts.extends.is_some()) && kind != "constructor" {
@@ -1112,6 +1135,9 @@ pub(super) fn callable(
     if this_ignored {
         declaration.insert("this_ignored".into(), Value::Bool(true));
     }
+    if replaceable {
+        declaration.insert("replaceable".into(), Value::Bool(true));
+    }
     if let Some(constructor) = constructor {
         declaration.insert("constructor".into(), constructor);
     }
@@ -1134,6 +1160,17 @@ mod tests {
         assert!(facts.this_ignored);
         assert!(parse(&tokens("Math.cos, this = read").unwrap()).is_err());
         assert!(!parse(&tokens("Math.cos").unwrap()).unwrap().this_ignored);
+    }
+    #[test]
+    fn member_takes_only_replaceable() {
+        let row = |s: &str| parse(&tokens(s).unwrap());
+        assert!(
+            row("A.prototype.m, member = replaceable")
+                .unwrap()
+                .replaceable
+        );
+        assert!(row("A.prototype.m, member = locked").is_err());
+        assert!(!row("A.prototype.m").unwrap().replaceable);
     }
     #[test]
     fn integrity_is_only_frozen() {

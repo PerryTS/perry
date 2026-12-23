@@ -81,13 +81,19 @@ pub extern "C" fn js_buffer_to_string(
 
 /// A decode whose result would exceed `MAX_STRING_LENGTH` UTF-16 units: the
 /// caller throws `ERR_STRING_TOO_LONG` once nothing Rust-owned is pending.
-pub(crate) struct StringTooLong;
+pub struct StringTooLong;
+
+impl StringTooLong {
+    pub fn throw(self) -> ! {
+        crate::string::throw_string_too_long()
+    }
+}
 
 /// Decode `bytes` in `encoding` (0 = utf8, 1 = hex, 2 = base64,
 /// 3 = base64url, 4 = latin1, 5 = ascii, 6 = utf16le). The result length is
 /// known from the encoding before anything is built; UTF-8 is measured after
 /// decoding (see [`try_utf8_string`]).
-pub(crate) fn decode_bytes_to_string(
+pub fn decode_bytes_to_string(
     bytes: &[u8],
     encoding: i32,
 ) -> Result<*mut StringHeader, StringTooLong> {
@@ -218,6 +224,23 @@ fn encodes_on_to_string(addr: usize) -> bool {
         && super::buffer_brand(addr) != Some(super::BufferBrand::Uint8Array)
 }
 
+/// The buffer behind `value` when `value.toString(arg)` reads `arg` as an
+/// encoding. A buffer is `POINTER_TAG`-boxed or a raw heap word; the payload of
+/// any other tag (the bytes of a short string, a string header) is no buffer
+/// address and must not be dereferenced as one.
+fn encoding_receiver(value: f64) -> Option<*const BufferHeader> {
+    let bits = value.to_bits();
+    let addr = if crate::value::JSValue::from_bits(bits).is_pointer() {
+        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
+    } else if bits >> 48 == 0 && bits >= 0x1000 && super::header_is_owned(bits as usize) {
+        // Raw word: the allocator vouches before the brand read (#10694).
+        bits as usize
+    } else {
+        return None;
+    };
+    encodes_on_to_string(addr).then_some(addr as *const BufferHeader)
+}
+
 /// Universal `.toString(encoding?)` dispatch used by the LLVM backend's
 /// `lower_call.rs` for chained `.toString(arg)` calls where the receiver
 /// type is not statically known.
@@ -231,21 +254,8 @@ fn encodes_on_to_string(addr: usize) -> bool {
 /// compile-time-folded literal; see `js_buffer_to_string` for the tag table.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_string_with_encoding(value: f64, enc_tag: i32) -> *mut StringHeader {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    // Extract the underlying pointer regardless of NaN-box presence:
-    //   - POINTER_TAG (0x7FFD) → strip top 16 bits
-    //   - raw pointer bitcast to f64 → use bits directly (top16 == 0)
-    let ptr_addr = if top16 >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 && bits >= 0x1000 && super::header_is_owned(bits as usize) {
-        // Raw word: the allocator vouches before the brand read (#10694).
-        bits as usize
-    } else {
-        0
-    };
-    if ptr_addr != 0 && encodes_on_to_string(ptr_addr) {
-        return js_buffer_to_string(ptr_addr as *const BufferHeader, enc_tag);
+    if let Some(buffer) = encoding_receiver(value) {
+        return js_buffer_to_string(buffer, enc_tag);
     }
     crate::value::js_jsvalue_to_string(value)
 }
@@ -257,33 +267,19 @@ crate::cteval!(pure);
 /// radix (ECMAScript coerces a string radix via ToNumber — `(255).toString("16")`
 /// === `"ff"`, #2864). We can only disambiguate at runtime by the receiver's
 /// type, so codegen passes both the pre-parsed encoding `enc_tag` and the raw
-/// NaN-boxed `arg` value. Buffers use the encoding; numbers/bigints use the
-/// radix; everything else falls back to plain stringification.
+/// NaN-boxed `arg` value. Buffers use the encoding; every other receiver is
+/// `js_value_to_string_method_arg`'s.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_string_with_encoding_or_radix(
     value: f64,
     enc_tag: i32,
     arg: f64,
-) -> *mut StringHeader {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    let ptr_addr = if top16 >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 && bits >= 0x1000 && super::header_is_owned(bits as usize) {
-        // Raw word: the allocator vouches before the brand read (#10694).
-        bits as usize
-    } else {
-        0
-    };
-    if ptr_addr != 0 && encodes_on_to_string(ptr_addr) {
-        return js_buffer_to_string(ptr_addr as *const BufferHeader, enc_tag);
+) -> f64 {
+    if let Some(buffer) = encoding_receiver(value) {
+        let text = js_buffer_to_string(buffer, enc_tag);
+        return f64::from_bits(crate::value::JSValue::string_ptr(text).bits());
     }
-    // Non-buffer: a Number or BigInt receiver treats the string arg as a radix.
-    let jsval = crate::value::JSValue::from_bits(bits);
-    if jsval.is_number() || jsval.is_bigint() {
-        return crate::value::js_jsvalue_to_string_radix(value, arg);
-    }
-    crate::value::js_jsvalue_to_string(value)
+    crate::value::js_value_to_string_method_arg(value, arg)
 }
 
 /// Keepalive anchor: `js_value_to_string_with_encoding_or_radix` is emitted
@@ -292,7 +288,7 @@ pub extern "C" fn js_value_to_string_with_encoding_or_radix(
 /// project_auto_optimize_keepalive_3320).
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_VALUE_TO_STRING_ENCODING_OR_RADIX: extern "C" fn(f64, i32, f64) -> *mut StringHeader =
+static KEEP_VALUE_TO_STRING_ENCODING_OR_RADIX: extern "C" fn(f64, i32, f64) -> f64 =
     js_value_to_string_with_encoding_or_radix;
 
 /// Print a buffer in Node.js `<Buffer xx xx ...>` format to stdout
@@ -369,5 +365,20 @@ pub fn buffer_to_array(buf_ptr: *const BufferHeader) -> *mut ArrayHeader {
         }
         (*array).length = len as u32;
         array
+    }
+}
+
+#[cfg(test)]
+mod nullish_receiver_tests {
+    use super::js_value_to_string_with_encoding_or_radix;
+
+    #[test]
+    fn a_nullish_receiver_throws() {
+        for tag in [crate::value::TAG_UNDEFINED, crate::value::TAG_NULL] {
+            let thrown = crate::exception::catch_js_throw(|| {
+                js_value_to_string_with_encoding_or_radix(f64::from_bits(tag), 0, 16.0)
+            });
+            assert!(thrown.is_err(), "receiver {tag:#x} gave a string");
+        }
     }
 }

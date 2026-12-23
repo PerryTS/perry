@@ -246,7 +246,8 @@ fn in_traced_young_set(space: crate::arena::HeapSpace, traced: bool) -> bool {
 ///
 /// Dead: in the young set the minor traced ([`in_traced_young_set`]), and
 /// neither marked, nor pinned, nor a forwarding stub. A stub is an old address
-/// of another object, which is judged at its own address. TENURED is not part
+/// of another object, which is judged at its own address: a weak consumer
+/// follows the stub first (`weakref::weak_target_should_clear_copied`). TENURED is not part
 /// of the answer: the from-space reset and the promotion's reclaim free an
 /// unmarked object whatever that bit says, so it cannot keep a weak edge or a
 /// side-table entry alive.
@@ -542,6 +543,13 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
         table: "NODE_API_WEAK_REFERENCES",
         owner: DeadKeyOwner::Any,
         prune: crate::feature_hooks::prune_dead_node_api_weak_references,
+        full_only: false,
+        young_prune: None,
+    },
+    DeadKeyPrune {
+        table: "SERIALIZERS / DESERIALIZERS (owning instance, v8.Serializer refs)",
+        owner: DeadKeyOwner::Any,
+        prune: crate::child_process::prune_dead_v8_instances,
         full_only: false,
         young_prune: None,
     },

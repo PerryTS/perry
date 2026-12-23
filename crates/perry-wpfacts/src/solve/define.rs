@@ -34,6 +34,12 @@ impl Model {
     /// `any_writer_objs` bit 8 clear) is a numeric name (`numeric`: ECMA-262
     /// 7.1.19, ToString of a Number). Any other add (an escape, a define, a
     /// computed key that may be a String) leaves the keys unknown: `None`.
+    /// A copy (`spread_into`: a spread, a rest object, `Object.assign`)
+    /// gives the names of its source to `late` as stores, and its unnamed
+    /// keys (the map `Object.getOwnPropertyDescriptors` makes, a computed
+    /// key, what a getter returned) as values of the any-key field alone, no
+    /// writer of `t`: a held one leaves the keys unknown too, a held numeric
+    /// field is a numeric name.
     /// The list may hold keys the object lacks when it is read (a key stored
     /// after the read, or never): a superset, which a definition reads as
     /// "may be absent" (`define_all`).
@@ -55,6 +61,7 @@ impl Model {
             || self.is_marker(t)
             || self.is_escaped(t)
             || self.hard.contains_key(&t)
+            || self.any_key_written(t)
         {
             return None;
         }
@@ -83,6 +90,12 @@ impl Model {
         if adds > known {
             return None;
         }
+        // `any_key_written` is false: what is left is the numeric range.
+        let copied = self.enum_any_written(t);
+        if copied && self.mapkeys_sabotage {
+            return None;
+        }
+        let numeric = numeric || copied;
         let mut keys: Vec<Atom> = Vec::new();
         // The literal's methods are its own keys, not its prototype's
         // `constructor`.

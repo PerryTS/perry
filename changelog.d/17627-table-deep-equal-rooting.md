@@ -1,0 +1,3 @@
+`console.table`, `util.isDeepStrictEqual` and the deep `assert` comparisons keep their operands rooted while user code runs (#17625). A getter, a `toString` or a `[util.inspect.custom]` hook that collected could move the table data, a row, or the Map, Set, array or object being compared; the rest was then read through a stale pointer and crashed.
+
+Results now match Node in these cases as well. `console.table` lists each row's own keys with index keys first, reads getters, converts `properties` names to strings, mixes primitive and object rows, and prints cells at Node's depth and escaping. Deep comparisons see differences below the second level, behind an inspect hook and in getter values, and ignore key order.

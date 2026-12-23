@@ -320,7 +320,7 @@ fn lower_method_prop(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // Object methods inherit strictness and use the same parameter mapping
@@ -397,7 +397,7 @@ fn lower_method_prop(
     // `if (p === undefined) p = <default>` checks itself — otherwise
     // `{ m(a = 23) {} }; obj.m(undefined)` reads `a === undefined`. Defaults
     // must run BEFORE destructuring (`m([x] = [1]) {}`), so prepend them last.
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     // Record the param-prologue length for generator methods so the generator
     // transform lifts param binding (default guards + destructuring) into the
     // outer wrapper and runs it synchronously at call time (spec
@@ -680,7 +680,7 @@ fn lower_accessor_prop(
     } else {
         Vec::new()
     };
-    let default_stmts = crate::lower_decl::build_default_param_stmts(&params);
+    let default_stmts = crate::lower_decl::build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);
@@ -1137,6 +1137,7 @@ pub(super) fn lower_object(ctx: &mut LoweringContext, obj: &ast::ObjectLit) -> R
         }
 
         let iife_func_id = ctx.fresh_func();
+        ctx.next_scope_runs_in_place = true;
         let scope_mark = ctx.enter_scope();
         let param_id = ctx.define_local("__perry_obj_iife".to_string(), Type::Any);
         let param = Param {

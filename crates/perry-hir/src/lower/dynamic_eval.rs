@@ -216,7 +216,22 @@ pub(crate) fn lower(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Result<E
         .enumerate()
         .map(|(i, (name, id, _))| (i, name.clone(), ctx.sloppy_implicit_global_ids.contains(id)))
         .collect();
+    // A binding in its dead zone has no value to copy. Its cell, when it has
+    // one, is a separate local of the same name.
+    let dead: Vec<(usize, bool)> = ctx
+        .locals
+        .iter()
+        .enumerate()
+        .filter(|(_, (name, id, _))| ctx.dead_binding_named(name) == Some(*id))
+        .map(|(i, (_, id, _))| (i, ctx.dead_binding_has_cell(*id)))
+        .collect();
     for (index, name, implicit_global) in locals.into_iter().rev() {
+        if let Some((_, has_cell)) = dead.iter().find(|(i, _)| *i == index) {
+            if !has_cell {
+                seen.insert(name);
+            }
+            continue;
+        }
         // A pending class binding hidden from the member being lowered is no
         // name the source can spell (the generated bindings object would not
         // parse); the member reads that class statically.

@@ -83,6 +83,34 @@ core::arch::global_asm!(
     ".cfi_def_cfa rsp, 8",
     "ret",
     ".cfi_endproc",
+    // A mapped function that ends in a call which does not return, so its
+    // record sits at its end address; never entered. Directly behind it,
+    // unaligned, a wrapper with no record of its own, whose call returns 9
+    // bytes in. It passes `rdi` through to the inner probe.
+    ".globl perry_frame_walk_probe_trailing_call",
+    "perry_frame_walk_probe_trailing_call:",
+    ".cfi_startproc",
+    "push rbp",
+    ".cfi_def_cfa_offset 16",
+    ".cfi_offset rbp, -16",
+    "mov rbp, rsp",
+    ".cfi_def_cfa_register rbp",
+    "sub rsp, 32",
+    "call perry_frame_walk_probe_trailing_call",
+    ".cfi_endproc",
+    ".globl perry_frame_walk_probe_recordless",
+    "perry_frame_walk_probe_recordless:",
+    ".cfi_startproc",
+    "push rbp",
+    ".cfi_def_cfa_offset 16",
+    ".cfi_offset rbp, -16",
+    "mov rbp, rsp",
+    ".cfi_def_cfa_register rbp",
+    "call perry_frame_walk_probe_inner",
+    "pop rbp",
+    ".cfi_def_cfa rsp, 8",
+    "ret",
+    ".cfi_endproc",
     // A frame whose CFA is based on rbx: legal CFI the system unwinder
     // follows and the direct decoder declines, so it stands for every row the
     // fast walk cannot read.
@@ -130,6 +158,8 @@ type Callback = extern "C" fn(body_sp: usize, return_address: usize, rbp: usize)
 unsafe extern "C" {
     fn perry_frame_walk_probe_outer(callback: Callback);
     fn perry_frame_walk_probe_inner(callback: Callback);
+    fn perry_frame_walk_probe_trailing_call();
+    fn perry_frame_walk_probe_recordless(callback: Callback);
     fn perry_frame_walk_probe_rbx_cfa(callback: Callback);
     fn perry_frame_walk_probe_hole(callback: Callback);
 }
@@ -164,6 +194,9 @@ fn sample(address: usize) -> Sample {
 enum Scenario {
     /// outer probe -> Rust -> inner probe -> walk.
     TwoJsFrames,
+    /// outer probe -> Rust -> frame of a function without records -> inner
+    /// probe -> walk.
+    RecordlessFrame,
     /// outer probe -> Rust -> rbx-CFA frame -> walk.
     UnreadableRow,
     /// outer probe -> Rust -> frame without an FDE -> walk.
@@ -193,7 +226,7 @@ fn record_offset(probe: Probe, function: usize) -> u32 {
 }
 
 /// The index both walks get: a real v8 blob naming the probe frames' roots.
-fn index_for(state: &State, with_inner: bool) -> StackMapIndex {
+fn index_for(state: &State, with_inner: bool, with_trailing: bool) -> StackMapIndex {
     let outer_fn = perry_frame_walk_probe_outer as *const () as usize;
     let inner_fn = perry_frame_walk_probe_inner as *const () as usize;
     let (fp_reg, sp_reg) = if state.foreign_base {
@@ -214,6 +247,15 @@ fn index_for(state: &State, with_inner: bool) -> StackMapIndex {
             vec![(record_offset(state.inner, inner_fn), roots)],
         ));
     }
+    if with_trailing {
+        let trailing_fn = perry_frame_walk_probe_trailing_call as *const () as usize;
+        let end = perry_frame_walk_probe_recordless as *const () as usize;
+        functions.push((
+            trailing_fn as u64,
+            PROBE_STACK_SIZE,
+            vec![((end - trailing_fn) as u32, vec![(sp_reg, 8)])],
+        ));
+    }
     functions.sort_by_key(|function| function.0);
     let origin = functions[0].0 as usize;
     let blob = super::lazy::test_blob_multi_at(origin as u64, &functions);
@@ -232,7 +274,8 @@ extern "C" fn walk_here(body_sp: usize, return_address: usize, rbp: usize) {
     let scenario = SCENARIO.with(Cell::get);
     let (index, origin, foreign_base) = STATE.with(|cell| {
         let mut state = cell.borrow_mut();
-        let with_inner = matches!(scenario, Scenario::TwoJsFrames);
+        let with_trailing = matches!(scenario, Scenario::RecordlessFrame);
+        let with_inner = with_trailing || matches!(scenario, Scenario::TwoJsFrames);
         if with_inner {
             state.inner = Probe {
                 body_sp,
@@ -245,7 +288,11 @@ extern "C" fn walk_here(body_sp: usize, return_address: usize, rbp: usize) {
             sp: body_sp,
             fp: rbp,
         });
-        (index_for(&state, with_inner), origin, state.foreign_base)
+        (
+            index_for(&state, with_inner, with_trailing),
+            origin,
+            state.foreign_base,
+        )
     });
     let mut fast = Vec::new();
     let fast_stats = {
@@ -282,6 +329,7 @@ extern "C" fn outer_body(body_sp: usize, return_address: usize, rbp: usize) {
     // A Rust frame between the two probe frames: this one.
     match SCENARIO.with(Cell::get) {
         Scenario::TwoJsFrames => unsafe { perry_frame_walk_probe_inner(walk_here) },
+        Scenario::RecordlessFrame => unsafe { perry_frame_walk_probe_recordless(walk_here) },
         Scenario::UnreadableRow => unsafe { perry_frame_walk_probe_rbx_cfa(walk_here) },
         Scenario::Hole => unsafe { perry_frame_walk_probe_hole(walk_here) },
     }
@@ -341,6 +389,21 @@ fn the_fast_walk_and_the_unwinder_resolve_both_frames_across_a_rust_frame() {
     // own, the callback, `outer_body`) by their rows.
     assert!(stats.record_steps >= 1, "{stats:?}");
     assert!(stats.cfi_steps >= 3, "{stats:?}");
+}
+
+/// A frame of a function without records, right behind a mapped function whose
+/// record sits at its end: it contributes no slot, and the owned walk steps it
+/// by its unwind row instead of declining the stack.
+#[test]
+fn a_frame_without_records_contributes_no_slot() {
+    let trailing_end = perry_frame_walk_probe_recordless as *const () as usize;
+    let state = drive(Scenario::RecordlessFrame, false, false);
+    let index = index_for(&state, true, true);
+    assert!(index.match_records(trailing_end).is_some());
+    assert!(index.match_records(trailing_end + 9).is_none());
+    let mut expected = state.outer.roots().to_vec();
+    expected.extend(state.inner.roots());
+    agreement(&state, &expected).unwrap();
 }
 
 #[test]
@@ -407,15 +470,14 @@ fn a_foreign_base_register_fails_closed() {
 #[test]
 fn a_pc_past_every_record_matches_nothing_in_one_search() {
     let state = drive(Scenario::TwoJsFrames, false, false);
-    let index = index_for(&state, true);
+    let index = index_for(&state, true, false);
     let inner_fn = perry_frame_walk_probe_inner as *const () as usize;
     let at = state.inner.return_address;
     assert!(index.match_records(at).is_some());
-    assert!(
-        index.match_records(at + 16).is_some(),
-        "the window still matches"
-    );
-    assert!(index.match_records(at + 17).is_none(), "past the window");
+    for delta in 1..=17 {
+        assert!(index.match_records(at + delta).is_none(), "+{delta}");
+        assert!(index.match_records(at - delta).is_none(), "-{delta}");
+    }
     assert!(index.match_records(inner_fn + 200).is_none());
 }
 

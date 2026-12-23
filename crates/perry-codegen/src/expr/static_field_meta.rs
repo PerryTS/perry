@@ -224,7 +224,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             {
                 let g_ref = format!("@{}", global_name);
                 // GC_STORE_AUDIT(ROOT): static field global slot is registered as a mutable GC root
-                // (register_module_globals_as_gc_roots walks ctx.static_field_globals).
+                // (`ModuleRoots` holds every static field global).
                 emit_root_nanbox_store_for_expr(ctx, &v, &g_ref, value);
             }
             // v0.5.747: also register the static field in the runtime

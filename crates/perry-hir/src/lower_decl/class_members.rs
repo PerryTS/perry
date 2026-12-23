@@ -130,7 +130,7 @@ fn lower_constructor_in_scope(
                     &p.pat
                 };
                 if is_destructuring_pattern(inner_pat) {
-                    destructuring_params.push((param_id, inner_pat.clone()));
+                    destructuring_params.push((param_id, p.pat.clone()));
                 }
             }
             ast::ParamOrTsParamProp::TsParamProp(ts_prop) => {
@@ -314,7 +314,7 @@ fn lower_constructor_in_scope(
     // body-side default application the param reads as `undefined`. The
     // in-module HIR `fill_default_arguments` pass already fills the args at
     // same-module call sites, so this check is a no-op there.
-    let default_stmts = build_default_param_stmts(&params);
+    let default_stmts = build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);
@@ -592,7 +592,7 @@ fn lower_class_method_in_scope(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // #677: synthesize `arguments` if the method body — or any parameter
@@ -695,7 +695,7 @@ fn lower_class_method_in_scope(
     // standalone Calc.add(a, b = 10) regression case below printed `b` as
     // `undefined` post-padding because the method body just did `return a + b`
     // with no default check.
-    let default_stmts = build_default_param_stmts(&params);
+    let default_stmts = build_default_param_stmts(&params, &mut body);
     let default_prologue_len = default_stmts.len();
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
@@ -1023,7 +1023,7 @@ fn lower_setter_method_in_scope(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
 
@@ -1050,7 +1050,7 @@ fn lower_setter_method_in_scope(
     // defaulted setter parameter, so an under-supplied / `undefined` assignment
     // (`C.a = undefined`) applies the default. Runs before any destructuring
     // prologue (which destructures the already-defaulted param).
-    let default_stmts = build_default_param_stmts(&params);
+    let default_stmts = build_default_param_stmts(&params, &mut body);
     if !default_stmts.is_empty() {
         let mut new_body = default_stmts;
         new_body.append(&mut body);

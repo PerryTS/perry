@@ -90,6 +90,7 @@ pub(super) fn create(
         || opt_report_format == Some(OptReportFormat::Text)
         || args.emit_types.is_some()
         || perry_codegen::fallback_diag::enabled();
+    ctx.inline_functions = args.emit_types.is_none();
 
     ctx.expression_defines = super::super::defines::load(&project_root, &args.define)?;
     ctx.parsed_defines = perry_parser::defines::Defines::parse(&ctx.expression_defines)?;

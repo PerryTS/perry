@@ -134,6 +134,10 @@ pub struct ModuleDispatchFacts {
     buffer_exposure: Option<super::sealed_buffers::BufferExposure>,
     pub(super) quiet_ta_store_keys: std::collections::BTreeSet<u32>,
     pub(super) numeric_ta_store_keys: std::collections::BTreeSet<u32>,
+    /// Typed-array element sites by `element_offset`: the kind every receiver
+    /// value of the site has that is not `null` or `undefined`
+    /// (`ElisionFacts::ta_elements` without its nullish bit).
+    pub(super) ta_site_kinds: std::collections::BTreeMap<u32, u8>,
     /// The program's array iteration protocol is unreachable for an ordinary
     /// Array: no iteration member is writable (`expr::array_iteration_facts`
     /// is 0, so `js_array_record_enter` answers the indexed mode for every
@@ -177,6 +181,7 @@ impl Default for ModuleDispatchFacts {
             buffer_exposure: None,
             quiet_ta_store_keys: Default::default(),
             numeric_ta_store_keys: Default::default(),
+            ta_site_kinds: Default::default(),
             array_record_protocol_dead: false,
             written_by_functions: None,
             globals_written: Default::default(),
@@ -589,6 +594,12 @@ pub fn collect_module_dispatch_facts_with(
         )),
         quiet_ta_store_keys: sites.quiet_ta_store_keys.clone(),
         numeric_ta_store_keys: sites.numeric_ta_store_keys.clone(),
+        ta_site_kinds: sites
+            .ta_elements
+            .iter()
+            .filter(|(offset, _)| **offset != 0)
+            .map(|(offset, fact)| (*offset, fact & 0x7f))
+            .collect(),
         array_record_protocol_dead: false,
         written_by_functions: Some(super::spec_abi_sites::locals_written_by_functions(hir)),
         globals_written: Default::default(),
@@ -1208,6 +1219,7 @@ mod tests {
             buffer_exposure: None,
             quiet_ta_store_keys: Default::default(),
             numeric_ta_store_keys: Default::default(),
+            ta_site_kinds: Default::default(),
             array_record_protocol_dead: false,
             written_by_functions: Some(HashSet::new()),
             globals_written: Default::default(),

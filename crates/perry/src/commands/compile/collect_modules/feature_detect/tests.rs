@@ -1,7 +1,7 @@
 use super::{
-    debug_hir_uses_get_builtin_module, debug_hir_uses_regex, debug_hir_uses_string_normalization,
-    debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
-    imports_fs_promises_glob,
+    debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
+    debug_hir_uses_string_normalization, debug_hir_uses_web_compression_stream,
+    debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd, imports_fs_promises_glob,
 };
 use perry_hir::{Import, ImportSpecifier, Module, ModuleKind};
 
@@ -15,6 +15,18 @@ fn regex_gate_detects_static_and_dynamic_path_matches_glob() {
     ));
     assert!(debug_hir_uses_regex(
         r#"NativeMethodCall { module: "bun", method: "Glob", args: [] }"#
+    ));
+}
+
+#[test]
+fn bun_serve_gate_detects_only_the_serve_call() {
+    // Verbatim from `--print-hir` of `Bun.serve({ .. })` (#16579): such a
+    // program is a node:http program for the install hooks.
+    assert!(debug_hir_uses_bun_serve(
+        r#"NativeMethodCall { module: "bun", class_name: None, object: None, method: "serve", args: [] }"#
+    ));
+    assert!(!debug_hir_uses_bun_serve(
+        r#"NativeMethodCall { module: "bun", class_name: None, object: None, method: "file", args: [] }"#
     ));
 }
 
@@ -179,6 +191,23 @@ pub(super) fn detect_for_source(source: &str) -> crate::commands::compile::Compi
         crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
     super::detect_optional_feature_usage(&mut ctx, &hir);
     ctx
+}
+
+/// A `createRequire` specifier selects the byte group as its import does: the
+/// module's results are Buffers the program never names.
+#[test]
+fn a_create_require_of_a_byte_module_selects_typed_arrays() {
+    let with = |specifier: &str| {
+        detect_for_source(&format!(
+            "import {{ createRequire }} from \"node:module\";\n\
+             const req = createRequire(import.meta.url);\n\
+             console.log(String(req(\"{specifier}\").execSync(\"true\")));"
+        ))
+        .uses_typedarray
+    };
+    assert!(with("child_process"));
+    assert!(with("node:child_process"));
+    assert!(!with("path"));
 }
 
 #[test]

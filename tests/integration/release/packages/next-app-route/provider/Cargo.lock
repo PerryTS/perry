@@ -2075,6 +2075,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "k256"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93f50113171a713f4a4231ef82eb26703607139b35dcb56241f0ceab2ae1f7d8"
+dependencies = [
+ "cpubits",
+ "ecdsa",
+ "elliptic-curve",
+ "primeorder",
+ "sha2",
+ "wnaf",
+]
+
+[[package]]
 name = "keccak"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2188,13 +2202,14 @@ dependencies = [
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "bindgen",
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -2210,9 +2225,9 @@ dependencies = [
 
 [[package]]
 name = "libz-rs-sys"
-version = "0.6.9"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f03f646627118e75ffb67077e6c263a188ef0c84092e6459f073bf4d0e8def67"
+checksum = "ae1ae09f984d016f5437f7520c3b3f74347b5999396fd4aac1f6a64924b4eaea"
 dependencies = [
  "zlib-rs",
 ]
@@ -2877,12 +2892,10 @@ dependencies = [
  "ring",
  "rustls",
  "rustls-pemfile",
- "rustls-webpki",
  "serde_json",
  "turnloop-http",
  "url",
  "webpki-roots",
- "x509-cert",
 ]
 
 [[package]]
@@ -2891,6 +2904,7 @@ version = "0.5.1663"
 dependencies = [
  "libc",
  "perry-ffi",
+ "perry-x509",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
@@ -3040,12 +3054,14 @@ dependencies = [
  "perry-parser",
  "perry-runtime-manifest",
  "perry-ui-model",
+ "perry-x509",
  "potential_utf",
  "rand 0.10.5",
  "ryu",
  "ryu-js",
  "serde",
  "serde_json",
+ "sha1 0.11.0",
  "sha2",
  "simdutf8",
  "smallvec",
@@ -3100,6 +3116,7 @@ dependencies = [
  "hmac 0.13.0",
  "http",
  "image",
+ "k256",
  "libc",
  "md-5",
  "ml-dsa",
@@ -3121,6 +3138,7 @@ dependencies = [
  "pkcs8",
  "poly1305",
  "rand 0.10.5",
+ "ripemd",
  "rsa",
  "rusqlite",
  "rustls",
@@ -3141,13 +3159,17 @@ dependencies = [
  "x25519-dalek",
  "x448",
  "x509-cert",
+ "zeroize",
 ]
 
 [[package]]
 name = "perry-tls-session"
 version = "0.5.1663"
 dependencies = [
+ "ring",
+ "rustls-webpki",
  "turnloop-tls",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -3164,6 +3186,13 @@ dependencies = [
  "perry-runtime",
  "semver",
  "sha2",
+]
+
+[[package]]
+name = "perry-x509"
+version = "0.5.1663"
+dependencies = [
+ "x509-cert",
 ]
 
 [[package]]
@@ -3641,6 +3670,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ripemd"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4dd4211456b4172d7e44261920c25acf07367c4f04bb5f5d54fc21b090d9b159"
+dependencies = [
+ "digest 0.11.3",
+]
+
+[[package]]
 name = "rsa"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3672,9 +3710,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags",
  "fallible-iterator",
@@ -3682,7 +3720,6 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
- "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -4122,9 +4159,9 @@ checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "041d3b724dec5e8a8d664028967a027b9a02b304101e83f4db79af17efc8d860"
 dependencies = [
  "cc",
  "rsqlite-vfs",
@@ -5288,9 +5325,9 @@ dependencies = [
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.9"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

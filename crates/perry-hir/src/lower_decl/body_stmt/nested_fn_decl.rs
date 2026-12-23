@@ -124,7 +124,7 @@ pub(super) fn lower_nested_fn_decl(
             &param.pat
         };
         if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, inner_pat.clone()));
+            destructuring_params.push((param_id, param.pat.clone()));
         }
     }
     // #677: synthesize `arguments` for nested function decls whose body or a
@@ -208,7 +208,7 @@ pub(super) fn lower_nested_fn_decl(
     // (`Cannot convert undefined or null to object` destructuring the
     // dropped `options = {}`). Defaults run before any destructuring, so
     // prepend after the destructuring block (ending up first in the body).
-    let default_stmts = build_default_param_stmts(&params);
+    let default_stmts = build_default_param_stmts(&params, &mut body);
     // Record the combined param-prologue length for generator function decls
     // (`function* g([x] = d) {}`) so the generator transform runs param binding
     // synchronously at call time (spec FunctionDeclarationInstantiation order).

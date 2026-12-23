@@ -1357,6 +1357,8 @@ pub(super) fn compile_closure(
                 .iter()
                 .chain(closure_captures.keys())
                 .copied(),
+            body,
+            &cross_module.defaulted_params,
             module_globals,
             &cross_module.scope_map,
         )
@@ -1389,6 +1391,7 @@ pub(super) fn compile_closure(
         typed_locals,
         code_unit_locals,
         confined_arrays: &cross_module.definite_init.confined,
+        var_proof_scopes: &cross_module.var_proof_scopes,
         confined_array_read: false,
         guarded_discriminant_aliases: std::collections::HashMap::new(),
         module_global_proven_types: &cross_module.module_global_proven_types,
@@ -1628,6 +1631,7 @@ pub(super) fn compile_closure(
         branch_test: None,
         nopoll_stride: None,
         nopoll_private: None,
+        nopoll_resumed_init: None,
         ta_held: Default::default(),
         ta_hold_regions: Vec::new(),
         ta_int_cmp_off: false,
@@ -1779,9 +1783,11 @@ pub(super) fn compile_closure(
         number_shadow_plan: std::collections::HashSet::new(),
         number_shadows: std::collections::HashMap::new(),
         int_twins: Default::default(),
+        var_heads: Default::default(),
         int_range_facts: Vec::new(),
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: HashSet::new(),
+        nonnegative_integer_starts: HashSet::new(),
         elided_arguments: HashMap::new(),
         native_rep_records: Vec::new(),
         known_noalias_buffer_locals: native_facts.known_noalias_buffer_locals(),

@@ -90,6 +90,10 @@ fn ir_with(numbers: &[u32]) -> String {
 }
 
 fn ir_of(module: &Module, numbers: &[u32]) -> String {
+    ir_in(module, numbers, false)
+}
+
+fn ir_in(module: &Module, numbers: &[u32], thread_agents: bool) -> String {
     let mut facts = crate::codegen::ElisionFacts::default();
     facts.number_inputs.extend(numbers.iter().copied());
     String::from_utf8(
@@ -98,6 +102,7 @@ fn ir_of(module: &Module, numbers: &[u32]) -> String {
             CompileOptions {
                 emit_ir_only: true,
                 is_entry_module: false,
+                program_has_thread_agents: thread_agents,
                 program_facts: crate::codegen::ProgramFactsView {
                     elision: std::sync::Arc::new(facts),
                     ..Default::default()
@@ -341,4 +346,127 @@ fn written_parameter_set_admits_by_shape() {
     let mut pattern = param(1);
     pattern.name = format!("{}0", perry_hir::OBJECT_PATTERN_PARAM_PREFIX);
     assert!(written_set(&[pattern, param(2)], &body, &[], false).is_empty());
+}
+
+/// R-NUM-CELL: the body that applies a parameter's default tests the raw
+/// argument, which the parameter's node does not describe, so it takes no
+/// number cell for it, declared there or captured. Another closure over the
+/// parameter only sees the defaulted value and does.
+#[test]
+fn a_defaulted_parameter_is_no_number_cell_where_its_default_is_applied() {
+    let mut facts = crate::codegen::ElisionFacts::default();
+    facts.undef_number_inputs.extend([1, 2]);
+    let cells = |body: &[Stmt]| {
+        let mut ids: Vec<u32> = crate::codegen::facts_number_locals::facts_number_cells(
+            &facts,
+            [1, 2],
+            body,
+            &[1].into(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .into_iter()
+        .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let set = |id| Stmt::Expr(Expr::LocalSet(id, Box::new(Expr::Integer(42))));
+    assert_eq!(cells(&[set(1), set(2)]), vec![2]);
+    assert_eq!(cells(&[set(2)]), vec![1, 2]);
+}
+
+/// `let g = 7; function read(a) { return a + g; } function bump() { g++; }`:
+/// `g` (id 9) lives in its module global.
+fn global_module() -> Module {
+    let mut m = Module::new("facts_num.ts");
+    m.init = vec![let_(9, Expr::Integer(7))];
+    m.functions.push(function(
+        "read",
+        vec![param(1)],
+        vec![Stmt::Return(
+            Some(bin(BinaryOp::Add, Expr::LocalGet(1), Expr::LocalGet(9))),
+            0,
+        )],
+    ));
+    let mut bump = function(
+        "bump",
+        vec![],
+        vec![Stmt::Expr(Expr::Update {
+            id: 9,
+            op: UpdateOp::Increment,
+            prefix: false,
+        })],
+    );
+    bump.id = 2;
+    m.functions.push(bump);
+    m
+}
+
+/// R-NUM-GLOBAL: a module binding the facts prove Number is read as the raw
+/// double it is, from the same global slot, and steps without ToNumeric.
+#[test]
+fn a_proven_module_binding_is_a_raw_double_in_its_global_slot() {
+    let _pin = NativeRootsPin::shadow();
+    let global = "@perry_global_facts_num_ts__9";
+    let ir = ir_of(&global_module(), &[1, 9]);
+    let read = function_slice(&ir, "perry_fn_facts_num_ts__read");
+    assert!(
+        read.contains(global),
+        "the read stays a load of the global slot:\n{read}"
+    );
+    assert_eq!(
+        dynamic_calls(read),
+        0,
+        "a proven module binding needs no dynamic arm:\n{read}"
+    );
+    let bump = function_slice(&ir, "perry_fn_facts_num_ts__bump");
+    assert!(
+        bump.contains(global),
+        "the step writes the global slot:\n{bump}"
+    );
+    assert_eq!(
+        dynamic_calls(bump),
+        0,
+        "a proven Number steps by a plain add:\n{bump}"
+    );
+    assert!(
+        !bump.contains("@js_numeric_step"),
+        "no ToNumeric step:\n{bump}"
+    );
+}
+
+/// Without the fact for the binding the read keeps its guarded `+`, and a
+/// fact for the parameter alone changes nothing about the global.
+#[test]
+fn an_unproven_module_binding_keeps_the_guarded_lowering() {
+    let _pin = NativeRootsPin::shadow();
+    let ir = ir_of(&global_module(), &[1]);
+    let read = function_slice(&ir, "perry_fn_facts_num_ts__read");
+    assert!(
+        dynamic_calls(read) > 0,
+        "an unproven module binding keeps its dynamic arm:\n{read}"
+    );
+    let bump = function_slice(&ir, "perry_fn_facts_num_ts__bump");
+    assert!(
+        dynamic_calls(bump) > 0 || bump.contains("@js_numeric_step"),
+        "an unproven module binding steps through ToNumeric:\n{bump}"
+    );
+}
+
+/// perry/thread agents share the canonical slot, so in such a program a proven
+/// module binding keeps the guarded lowering; without agents it does not.
+#[test]
+fn a_module_binding_stays_guarded_in_a_program_with_thread_agents() {
+    let _pin = NativeRootsPin::shadow();
+    let alone = ir_in(&global_module(), &[1, 9], false);
+    let read = function_slice(&alone, "perry_fn_facts_num_ts__read");
+    assert_eq!(dynamic_calls(read), 0, "no agents, short read:\n{read}");
+    let shared = ir_in(&global_module(), &[1, 9], true);
+    let read = function_slice(&shared, "perry_fn_facts_num_ts__read");
+    assert!(dynamic_calls(read) > 0, "agents, guarded read:\n{read}");
+    let bump = function_slice(&shared, "perry_fn_facts_num_ts__bump");
+    assert!(
+        dynamic_calls(bump) > 0 || bump.contains("@js_numeric_step"),
+        "agents, the step goes through ToNumeric:\n{bump}"
+    );
 }

@@ -7,7 +7,7 @@ use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Defines {
     expressions: BTreeMap<String, Box<ast::Expr>>,
 }
