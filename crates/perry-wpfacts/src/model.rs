@@ -4631,6 +4631,11 @@ pub struct Model {
     /// `Object.assign` copy (target, site) does not replay the computed own
     /// keys its source already holds (U8 misses them).
     pub assign_pairs_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=protomay`): with
+    /// `--allow-computed-proto-writes` a store's key that may be the String
+    /// `"__proto__"` without knowing it relinks nothing
+    /// (`Model::store_key_names_proto` asks the known strings only).
+    pub proto_may_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=assignkey`): a copy's Set of
     /// a key the model does not name on a builtin object makes no property
     /// write record (rule ASSIGN-KEY off: `Model::note_copied_key`).
