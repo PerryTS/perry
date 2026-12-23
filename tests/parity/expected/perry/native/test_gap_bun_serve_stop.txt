@@ -1,0 +1,18 @@
+large close finish idle closed
+  true idle closed,stopped
+stream close finish idle closed
+  true idle closed,stopped
+large keep-alive finish idle closed
+  true idle closed,stopped
+stream keep-alive finish idle closed
+  true idle closed,stopped
+large close cut stopped,idle closed
+  false stopped,idle closed
+cancelled
+stream close cut stopped,idle closed
+  false stopped,idle closed
+large keep-alive cut stopped,idle closed
+  false stopped,idle closed
+cancelled
+stream keep-alive cut stopped,idle closed
+  false stopped,idle closed

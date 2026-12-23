@@ -648,6 +648,15 @@ pub(crate) fn readable_stream_error(stream: RsRef) -> Option<f64> {
     .flatten()
 }
 
+/// Whether a reader can still get something `stream` does not hold yet: more
+/// chunks, or the error it ends with.
+pub(crate) fn readable_is_live(stream: RsRef) -> bool {
+    with_rs(stream, |s| {
+        s.state == ReadableState::Readable || s.pending_error_after_chunks().is_some()
+    })
+    .unwrap_or(false)
+}
+
 // #1545: ONE id allocator shared across all five Web Streams registries.
 // Stream handles are `POINTER_TAG` registry handles in their own sub-band of
 // the handle band (`stream_value` / `stream_id`), disjoint from the
@@ -944,7 +953,8 @@ pub(super) unsafe fn acquire_reader(r: RsRef, byob: bool) -> Result<ReaderRef, A
 }
 
 pub(crate) use self::subclass::{
-    alloc_read_body_stream, drain_readable_into_bytes, is_readable_stream, readable_body_state,
+    alloc_read_body_stream, body_chunk_bytes, drain_readable_into_bytes, is_readable_stream,
+    readable_body_state,
 };
 
 #[cfg(test)]

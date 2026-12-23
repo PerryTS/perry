@@ -352,6 +352,27 @@ pub(crate) fn is_busy(id: &RootedSocket) -> bool {
     .unwrap_or(false)
 }
 
+/// Close a connection without a request in flight once the response it still
+/// holds has left. Returns whether there was one, or a close already waits for
+/// it; otherwise nothing changed.
+pub(crate) fn finish_response_then_close(id: &RootedSocket) -> bool {
+    if with_conn(id, |c| c.closing) == Some(true) {
+        return true;
+    }
+    let sending = net::queued_bytes(id.value()) != 0;
+    if sending {
+        finish_and_close(id);
+    }
+    sending
+}
+
+/// A stopped `Bun.serve` server keeps no connection open for a next request.
+fn is_stopped_bun_server(server: ServerOwner) -> bool {
+    matches!(server, ServerOwner::Legacy(id) if with_base_server(id, |server| {
+        server.is_bun_server && !server.listening
+    }) == Some(true))
+}
+
 // ── Completion sink ─────────────────────────────────────────────────────────
 
 pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
@@ -1419,6 +1440,17 @@ pub(crate) fn body_is_chunked(conn_id: &RootedSocket, seq: u64) -> bool {
     .unwrap_or(false)
 }
 
+/// Whether the response `seq` is one that has no body on the wire.
+pub(crate) fn omits_body(conn_id: &RootedSocket, seq: u64) -> bool {
+    with_conn(conn_id, |c| {
+        owns(c, seq)
+            && c.active
+                .as_ref()
+                .is_some_and(|active| matches!(active.framing, Framing::NoBody))
+    })
+    .unwrap_or(false)
+}
+
 /// A streaming `res.write(chunk)`.
 pub(crate) fn send_body(conn_id: &RootedSocket, seq: u64, bytes: &[u8]) -> bool {
     let framed = with_conn(conn_id, |c| {
@@ -1501,7 +1533,11 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
         c.active = None;
         // A close-delimited body ends *by* closing, so the connection cannot
         // be reused whatever the headers said.
-        let reusable = keep_alive && framing != Framing::UntilClose && !c.closing && !c.read_eof;
+        let reusable = keep_alive
+            && framing != Framing::UntilClose
+            && !c.closing
+            && !c.read_eof
+            && !is_stopped_bun_server(c.server);
         if let Some(feed) = c.feed.as_mut() {
             // The request's body is still arriving, or not yet pushed. Node
             // keeps the connection and dumps what nobody reads; the next

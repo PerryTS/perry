@@ -27,12 +27,42 @@ pub(super) unsafe fn invoke_start(stream_id: usize) -> usize {
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id);
-    js_closure_call1(
+    let started = js_closure_call1(
         cb as *const ClosureHeader,
         perry_runtime::closure::plain_call_receiver(),
         controller,
     );
+    // A rejection errors the stream. One that comes after a cancel, such as an
+    // enqueue on the closed controller, is nobody's: the program never sees it.
+    react(started, &held, std::ptr::null());
     held.id()
+}
+
+/// Follow the promise an underlying-source algorithm returned: `fulfilled`
+/// (may be null) or [`readable_pull_rejected`] runs with the stream. Returns
+/// false for a value that is not a promise.
+unsafe fn react(result: f64, held: &state::Held<'_>, fulfilled: *const JsFunctionInfo) -> bool {
+    if js_value_is_promise(result) == 0 {
+        return false;
+    }
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(result);
+    let fulfilled = scope.root_raw_mut_ptr(if fulfilled.is_null() {
+        std::ptr::null_mut()
+    } else {
+        readable_pull_settled_closure(fulfilled, held.id())
+    });
+    let rejected = readable_pull_settled_closure(
+        perry_runtime::fn_info!(readable_pull_rejected, 1; with_declared(1)),
+        held.id(),
+    );
+    let promise = perry_runtime::value::js_nanbox_get_pointer(promise.get_nanbox_f64());
+    js_promise_then(
+        promise as *mut Promise,
+        fulfilled.get_raw_mut_ptr(),
+        rejected,
+    );
+    true
 }
 
 pub(super) extern "C" fn readable_pull_microtask(
@@ -76,26 +106,15 @@ pub(super) extern "C" fn readable_pull_microtask(
                     )
                 }
             });
-            // pull() ran JS: the stream may have moved.
-            let stream_id = held.id();
             match pull_outcome {
                 Ok(result) => {
-                    if js_value_is_promise(result) != 0 {
-                        let promise =
-                            perry_runtime::value::js_nanbox_get_pointer(result) as *mut Promise;
-                        if !promise.is_null() {
-                            let fulfilled = readable_pull_settled_closure(
-                                perry_runtime::fn_info!(readable_pull_fulfilled, 1; with_declared(1)),
-                                stream_id,
-                            );
-                            let rejected = readable_pull_settled_closure(
-                                perry_runtime::fn_info!(readable_pull_rejected, 1; with_declared(1)),
-                                stream_id,
-                            );
-                            let _ = js_promise_then(promise, fulfilled, rejected);
-                            return f64::from_bits(TAG_UNDEFINED);
-                        }
+                    let fulfilled =
+                        perry_runtime::fn_info!(readable_pull_fulfilled, 1; with_declared(1));
+                    if react(result, &held, fulfilled) {
+                        return f64::from_bits(TAG_UNDEFINED);
                     }
+                    // pull() ran JS: the stream may have moved.
+                    let stream_id = held.id();
                     if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
                         s.pulling = false;
                     }
@@ -107,6 +126,7 @@ pub(super) extern "C" fn readable_pull_microtask(
                     }
                 }
                 Err(exc) => {
+                    let stream_id = held.id();
                     if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
                         s.pulling = false;
                     }

@@ -12,13 +12,17 @@ use perry_ffi::{
 use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
 use crate::server::response::{response_state, response_state_mut};
 use crate::server::server::{
-    finalize_or_park_request, object_handle, synthesize_default_response_if_needed,
-    with_base_server, with_base_server_mut, HttpPendingRequest, HttpServer,
+    finalize_or_park_request, js_node_http_server_close, js_node_http_server_close_all_connections,
+    object_handle, synthesize_default_response_if_needed, with_base_server, with_base_server_mut,
+    HttpPendingRequest, HttpServer,
 };
 use crate::server::types::{
     js_handle_clear_side_tables, js_promise_run_microtasks, js_value_is_closure,
     jsvalue_to_owned_string, read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
 };
+
+mod body_stream;
+pub(crate) use body_stream::BodyStream;
 
 #[repr(C)]
 struct Promise {
@@ -63,6 +67,8 @@ unsafe extern "C" {
     fn js_promise_value(ptr: *mut Promise) -> f64;
     fn js_promise_reason(ptr: *mut Promise) -> f64;
     fn js_promise_resolved(value: f64) -> *mut Promise;
+    fn js_promise_new() -> *mut Promise;
+    fn js_promise_resolve(promise: *mut Promise, value: f64);
     fn js_get_exception() -> f64;
     fn js_clear_exception();
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
@@ -114,6 +120,8 @@ struct ResponseSnapshot {
     status_text: String,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// The body is a stream that has not ended; `body` is empty.
+    streaming: bool,
 }
 
 impl ResponseSnapshot {
@@ -144,6 +152,7 @@ impl ResponseSnapshot {
             status_text,
             headers,
             body,
+            streaming: value.get("streaming")?.as_bool()?,
         })
     }
 }
@@ -497,10 +506,11 @@ fn invoke_error(server_handle: i64, reason: f64) -> Option<ClosureCallResult> {
     })
 }
 
-fn apply_response(response_handle: i64, value: f64) -> bool {
+fn apply_response(server_handle: i64, response_handle: i64, value: f64) -> bool {
     let roots = TransientRootScope::enter();
     let response_root = roots.root_addr(response_handle);
-    let snapshot_ptr = unsafe { js_bun_http_response_snapshot_json(value) };
+    let value = roots.root_nanbox(value);
+    let snapshot_ptr = unsafe { js_bun_http_response_snapshot_json(value.get()) };
     let Some(snapshot_json) = read_string_header(snapshot_ptr) else {
         return false;
     };
@@ -519,6 +529,10 @@ fn apply_response(response_handle: i64, value: f64) -> bool {
     response.header_order.clear();
     for (name, value) in snapshot.headers {
         let lower = name.to_ascii_lowercase();
+        // Bun frames a stream itself, whatever length the program declared.
+        if snapshot.streaming && matches!(&*lower, "content-length" | "transfer-encoding") {
+            continue;
+        }
         if let Some(previous) = response.native_headers.get(&lower).cloned() {
             response
                 .native_header_value_lists
@@ -530,6 +544,10 @@ fn apply_response(response_handle: i64, value: f64) -> bool {
             response.raw_header_names.insert(lower.clone(), name);
         }
         response.native_headers.insert(lower, value);
+    }
+    if snapshot.streaming {
+        body_stream::start(server_handle, &response_root, value.get());
+        return true;
     }
     response.buffered_body = snapshot.body;
     synthesize_default_response_if_needed(response_handle);
@@ -637,7 +655,7 @@ fn settle_value(
     context.response = response.get();
     if body_error.to_bits() != TAG_UNDEFINED {
         settle_failure(context, fetch_request, body_error, stage);
-    } else if apply_response(context.response_handle(), value) {
+    } else if apply_response(context.server_handle, context.response_handle(), value) {
         remove_request_ip(fetch_request);
     } else {
         let reason = f64::from_bits(
@@ -753,7 +771,9 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
 pub(crate) fn process_pending_promises() -> i32 {
     let roots = TransientRootScope::enter();
     let mut settled = Vec::new();
+    let mut count = 0;
     for server in crate::server::server::owned_server_handles() {
+        count += body_stream::pump(server);
         let mut index = 0;
         loop {
             let Some((request, response, promise)) = with_base_server(server, |s| {
@@ -799,7 +819,7 @@ pub(crate) fn process_pending_promises() -> i32 {
         }
     }
 
-    let count = settled.len() as i32;
+    count += settled.len() as i32;
     for (server_handle, entry, promise, request, response, state, handles_alive) in settled {
         if !handles_alive {
             remove_request_ip(entry.fetch_request);
@@ -890,17 +910,61 @@ fn cancel_pending_for_server(server_handle: i64) {
     }
 }
 
-/// `server.stop(closeActiveConnections?)`.
+/// The `'close'` callback of a `stop()`: settles its promise.
+unsafe extern "C" fn stopped(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    unsafe {
+        let promise = perry_ffi::closure_capture_f64(closure, 0);
+        js_promise_resolve(
+            JsValue::from_bits(promise.to_bits()).as_pointer::<Promise>() as *mut Promise,
+            undefined,
+        );
+    }
+    undefined
+}
+
+/// `server.stop(closeActiveConnections?)`. The promise settles once the last
+/// connection has closed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_server_stop(server_handle: i64, close_active: f64) -> f64 {
+    let state = with_base_server(server_handle, |s| {
+        (s.listening, !s.deferred_close_cbs.is_empty())
+    });
+    let boxed = |promise: *mut Promise| f64::from_bits(JsValue::from_object_ptr(promise).bits());
+    let scope = TransientRootScope::enter();
     unsafe {
-        crate::server::server::js_node_http_server_close(server_handle, 0);
+        let promise = match state {
+            Some((false, false)) | None => {
+                scope.root_nanbox(boxed(js_promise_resolved(f64::from_bits(TAG_UNDEFINED))))
+            }
+            Some((listening, _)) => {
+                let promise = scope.root_nanbox(boxed(js_promise_new()));
+                let callback = perry_ffi::alloc_closure(
+                    perry_ffi::js_function_info!(stopped, 0; with_flags(perry_ffi::FN_BUILTIN)),
+                    1,
+                );
+                perry_ffi::set_closure_capture_f64(callback as *mut _, 0, promise.get());
+                if listening {
+                    js_node_http_server_close(server_handle, callback as i64);
+                } else {
+                    // An earlier `stop()` still waits for its connections.
+                    let _ = with_base_server_mut(server_handle, |s| {
+                        crate::server::server::deferred_events::register_close_callback(
+                            s,
+                            callback as i64,
+                        )
+                    });
+                }
+                promise
+            }
+        };
         if JsValue::from_bits(close_active.to_bits()).to_bool() {
             cancel_pending_for_server(server_handle);
-            crate::server::server::js_node_http_server_close_all_connections(server_handle);
+            js_node_http_server_close_all_connections(server_handle);
+            // The bodies it cut are cancelled before `stop()` returns.
+            body_stream::pump(server_handle);
         }
-        let promise = js_promise_resolved(f64::from_bits(TAG_UNDEFINED));
-        f64::from_bits(JsValue::from_object_ptr(promise).bits())
+        promise.get()
     }
 }
 
