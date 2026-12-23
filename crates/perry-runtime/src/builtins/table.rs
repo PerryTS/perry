@@ -183,7 +183,15 @@ fn own_property(object: &crate::gc::RuntimeHandle<'_>, name: &str) -> Option<f64
     let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
     let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
     let owned = crate::object::js_object_has_own(object.get_nanbox_f64(), key.get_nanbox_f64());
-    (crate::value::js_is_truthy(owned) != 0)
+    // For a native handle that answers only for keys the program added; its
+    // built-in ones (`StringDecoder.encoding`) are in the key list alone.
+    let listed = || {
+        JSValue::from_bits(object.get_nanbox_u64()).is_handle()
+            && own_key_names(object.get_nanbox_f64())
+                .iter()
+                .any(|key| key == name)
+    };
+    (crate::value::js_is_truthy(owned) != 0 || listed())
         .then(|| crate::value::js_dyn_index_get(object.get_nanbox_f64(), key.get_nanbox_f64()))
 }
 
