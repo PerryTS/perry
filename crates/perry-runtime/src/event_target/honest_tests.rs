@@ -135,3 +135,12 @@ fn class_hosts_do_not_acquire_instance_state() {
         assert_eq!(unsafe { (*meta).native_state }, 0);
     }
 }
+
+#[test]
+fn an_event_whose_type_slot_holds_an_inline_string_keeps_its_brand() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let event = js_event_new(string_value(b"before"), undefined_value(), 1);
+    let after = f64::from_bits(JSValue::short_string_unchecked(b"after").bits());
+    state::set(event, state::TYPE, after);
+    assert!(is_event_instance(event));
+}
