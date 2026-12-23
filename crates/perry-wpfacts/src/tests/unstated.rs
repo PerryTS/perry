@@ -107,3 +107,40 @@ fn a_submodule_tag_and_process_permission_are_not_claimed_absent() {
         assert!(!l.contains("verdict=dead"), "{l}");
     }
 }
+
+/// Mechanism D: `node:os.constants`, `node:fs.constants`,
+/// `node:crypto.constants` and `node:v8.startupSnapshot` declare only
+/// `__module__`; their members come from a runtime table. A member read, by
+/// name or under a computed key, is not `undefined`, so the branch it takes
+/// runs, and a value stored on `os.constants.errno` is read back.
+#[test]
+fn a_constant_table_member_is_not_claimed_absent() {
+    for (module, member) in [
+        ("os", "constants.errno"),
+        ("fs", "constants.O_EXCL"),
+        ("crypto", "constants.SSL_OP_ALL"),
+        ("v8", "startupSnapshot.isBuildingSnapshot"),
+        ("os", "constants[process.argv[2]]"),
+        ("fs", "constants[process.argv[2]]"),
+    ] {
+        let src = format!(
+            r#"
+            import * as m from "node:{module}";
+            const plain: any = {{ yes: 1, no: 2 }};
+            const c: any = m.{member};
+            if (typeof c !== "string" && c) console.log(plain.yes);
+            "#
+        );
+        let l = site(&src, "yes");
+        assert!(!l.contains("verdict=dead"), "{module}.{member}: {l}");
+    }
+    let src = r#"
+        import * as os from "node:os";
+        class C { ["a" + "bc"]() { const r: any = { inner: 1 }; return r.inner; } }
+        const table: any = os.constants.errno;
+        table.extra = new C();
+        console.log(table.extra.abc());
+    "#;
+    let l = site(src, "inner");
+    assert!(!l.contains("verdict=dead"), "{l}");
+}

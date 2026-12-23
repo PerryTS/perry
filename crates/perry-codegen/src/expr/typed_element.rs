@@ -469,7 +469,12 @@ fn inbounds_mode() -> LaneMode {
 /// miss is emitted inline and makes no call: a loop whose only calls were
 /// these exits is call-free (`bounded_poll`). Check mode keeps the exit (its
 /// witnesses run there); `PERRY_TA_OOB_QUIET=0` keeps it too (A/B).
-fn quiet_miss(kind: u8, proven: Proof, integer_index: bool) -> bool {
+///
+/// R-TA-KEY-EXACT: the same holds for every key the inline test decides
+/// exactly ([`Lane::exact`]). A Number key is a canonical numeric string, so
+/// one that names no element (fractional, negative, NaN, infinite, at or past
+/// the length) names nothing at all: `undefined`, or no store.
+fn quiet_miss(kind: u8, proven: Proof, key: &Lane, integer_index: bool) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let on = *ON.get_or_init(|| {
         !matches!(
@@ -478,7 +483,7 @@ fn quiet_miss(kind: u8, proven: Proof, integer_index: bool) -> bool {
         )
     });
     on && proven == Proof::Owner
-        && integer_index
+        && (integer_index || key.exact())
         && !is_bigint(kind)
         && !crate::verify_facts::enabled()
 }
@@ -556,17 +561,34 @@ pub(crate) enum Lane {
     /// R-KEY-INTEGRAL (keys only): a Number the facts prove an integer,
     /// finite, of any magnitude ([`integral_key`]); the double itself.
     Integral(String),
+    /// R-TA-KEY-EXACT (keys only): any Number ([`exact_key`]); the double
+    /// itself. Its bounds test converts through an i64.
+    Number(String),
+    /// R-IOM-KEY (keys only): `(v: i64, miss: i1)`, the integer `v`, or NaN
+    /// when `miss` (`int_or_miss::nan_key`).
+    Pair(String, String),
 }
 
 impl Lane {
+    /// The inline bounds test of this key fails only for a key that names no
+    /// element of an owner.
+    fn exact(&self) -> bool {
+        exact_keys()
+            && matches!(
+                self,
+                Lane::Int(_) | Lane::Wide(_) | Lane::Number(_) | Lane::Pair(..)
+            )
+    }
+
     /// The value itself (a Number, or `undefined` for a bare lane read that
     /// missed), emitted in the current block.
     pub(crate) fn number(&self, ctx: &mut FnCtx<'_>) -> String {
         match self {
-            Lane::Num(v) | Lane::Integral(v) => v.clone(),
+            Lane::Num(v) | Lane::Integral(v) | Lane::Number(v) => v.clone(),
             Lane::Int(i) => ctx.block().sitofp(I32, i, DOUBLE),
             Lane::Wide(k) => ctx.block().sitofp(I64, k, DOUBLE),
             Lane::U8(v, nan, miss) => super::u8_arith::to_value(ctx.block(), v, nan, *miss),
+            Lane::Pair(v, miss) => super::int_or_miss::nan_key_number(ctx.block(), v, miss),
         }
     }
 }
@@ -684,9 +706,37 @@ fn integral_lane_enabled(triple: &str) -> bool {
             std::env::var("PERRY_TA_KEY_INTEGRAL").as_deref(),
             Ok("0") | Ok("off") | Ok("false")
         )
-    }) && ["x86_64", "aarch64", "arm64", "riscv64", "wasm"]
+    }) && has_i64_registers(triple)
+}
+
+fn has_i64_registers(triple: &str) -> bool {
+    ["x86_64", "aarch64", "arm64", "riscv64", "wasm"]
         .iter()
         .any(|arch| triple.starts_with(arch))
+}
+
+/// `PERRY_TA_KEY_EXACT=0`: a Number key converts through an i32, and its miss
+/// is the runtime's to answer (A/B).
+fn exact_keys() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_TA_KEY_EXACT").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// R-TA-KEY-EXACT: `index` is a Number wherever it is evaluated. It names an
+/// element exactly when it converts to an i64 and back unchanged and that
+/// integer is unsigned-below the length: every length is far below 2^63, and
+/// `-0` is index 0. An i32 would send an index at or past 2^31 to the
+/// runtime, and LLVM folds the i64 trip of an integer computed as an i64 up
+/// to 2^53, which it cannot do through an i32.
+fn exact_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    exact_keys()
+        && has_i64_registers(ctx.target_triple)
+        && super::ta_element_read::key_is_number(ctx, index)
 }
 
 /// R-KEY-INTEGRAL: the local whose value `index` is (a read, or `x++` /
@@ -726,7 +776,11 @@ fn integral_key(ctx: &FnCtx<'_>, index: &Expr) -> Option<u32> {
 /// construction; no fact is consumed.
 fn number_key(ctx: &mut FnCtx<'_>, index: &Expr, value: String) -> Lane {
     let Some(id) = integral_key(ctx, index) else {
-        return Lane::Num(value);
+        return if exact_key(ctx, index) {
+            Lane::Number(value)
+        } else {
+            Lane::Num(value)
+        };
     };
     if int_lane_enabled() {
         let blocks = ctx.func.blocks();
@@ -799,16 +853,30 @@ fn emit_integral_index(ctx: &mut FnCtx<'_>, key: &str) -> String {
     }
 }
 
-/// Whether `index` is lowered as an integer ([`int_key`] or [`wide_key`]).
+/// Whether `index` is lowered as an integer ([`int_key`], [`wide_key`]) or as
+/// one with a miss bit ([`nan_key`]).
 fn integer_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
-    int_key(ctx, index) || wide_key(ctx, index)
+    int_key(ctx, index) || wide_key(ctx, index) || nan_key(ctx, index)
+}
+
+/// R-IOM-KEY where [`exact_key`] may answer a miss inline.
+fn nan_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    int_lane_enabled()
+        && exact_keys()
+        && has_i64_registers(ctx.target_triple)
+        && super::int_or_miss::nan_key(ctx, index)
 }
 
 /// Lowers `index` in the form [`int_key`] / [`wide_key`] chose (`int`: one
 /// of them holds).
 fn lower_key(ctx: &mut FnCtx<'_>, index: &Expr, int: bool) -> Result<Lane> {
     if !int {
-        return Ok(Lane::Num(super::lower_expr(ctx, index)?));
+        let value = super::lower_expr(ctx, index)?;
+        return Ok(if exact_key(ctx, index) {
+            Lane::Number(value)
+        } else {
+            Lane::Num(value)
+        });
     }
     if int_key(ctx, index) {
         return Ok(Lane::Int(super::lower_expr_as_i32(ctx, index)?));
@@ -816,6 +884,10 @@ fn lower_key(ctx: &mut FnCtx<'_>, index: &Expr, int: bool) -> Result<Lane> {
     // R-INT-OR-MISS: a counter inside its loop, a node that is no miss.
     if let Some(k) = super::int_or_miss::try_lower_clear_key(ctx, index)? {
         return Ok(Lane::Wide(k));
+    }
+    if nan_key(ctx, index) {
+        let (v, miss) = super::int_or_miss::lower_nan_key(ctx, index)?;
+        return Ok(Lane::Pair(v, miss));
     }
     match super::i32_fast_path::exact::try_lower_i64(ctx, index, "ta-key")? {
         Some(k) => Ok(Lane::Wide(k)),
@@ -1030,9 +1102,12 @@ pub(crate) fn try_lower_store(
             if ctx.block().is_terminated() {
                 return Ok(Some(match stored {
                     Lane::Num(v) => v,
-                    Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) | Lane::Integral(_) => {
-                        undefined_literal()
-                    }
+                    Lane::Int(_)
+                    | Lane::Wide(_)
+                    | Lane::U8(..)
+                    | Lane::Integral(_)
+                    | Lane::Number(_)
+                    | Lane::Pair(..) => undefined_literal(),
                 }));
             }
             let key = match key {
@@ -1368,6 +1443,14 @@ fn emit_index_below(
             let ok = blk.icmp_ult(I64, k, &len);
             return (k.clone(), ok);
         }
+        Lane::Pair(k, miss) => {
+            // R-IOM-KEY: unsigned, a negative key is above every length.
+            let len = blk.zext(I32, len, I64);
+            let below = blk.icmp_ult(I64, k, &len);
+            let hit = blk.xor(I1, miss, "true");
+            let ok = blk.and(I1, &below, &hit);
+            return (k.clone(), ok);
+        }
         // A proven index in `[0, 2^31)` keeps the one int32 conversion.
         Lane::Integral(key) if !integer_index => {
             // R-KEY-INTEGRAL: unsigned, a negative or saturated key is
@@ -1378,7 +1461,19 @@ fn emit_index_below(
             let ok = blk.icmp_ult(I64, &k, &len);
             return (k, ok);
         }
-        Lane::Num(key) | Lane::Integral(key) => key,
+        Lane::Number(key) if !integer_index => {
+            // Out of the i64 range or NaN, `fptosi` is poison; frozen, it is
+            // some i64 that cannot convert back to the key.
+            let converted = blk.fptosi(DOUBLE, key, I64);
+            let index = blk.freeze(I64, &converted);
+            let back = blk.sitofp(I64, &index, DOUBLE);
+            let exact = blk.fcmp("oeq", &back, key);
+            let len = blk.zext(I32, len, I64);
+            let below = blk.icmp_ult(I64, &index, &len);
+            let ok = blk.and(I1, &exact, &below);
+            return (index, ok);
+        }
+        Lane::Num(key) | Lane::Integral(key) | Lane::Number(key) => key,
         Lane::U8(..) => unreachable!("a key is never an R-U8-ARITH lane"),
     };
     let converted = blk.fptosi(DOUBLE, key, I32);
@@ -1545,7 +1640,7 @@ fn emit_read(
         ctx.block().br(&slow_l);
     }
     ctx.current_block = slow;
-    let quiet = quiet_miss(kind, proven, integer_index);
+    let quiet = quiet_miss(kind, proven, key, integer_index);
     let fallback = if quiet {
         // R-TA-OOB-QUIET: the key is past the end.
         undefined_literal()
@@ -1708,8 +1803,8 @@ fn emit_admitted_address(
 fn in_range_index(blk: &mut crate::block::LlBlock, key: &Lane) -> String {
     let index = match key {
         Lane::Int(index) => index.clone(),
-        Lane::Wide(k) => return k.clone(),
-        Lane::Num(key) | Lane::Integral(key) => blk.fptosi(DOUBLE, key, I32),
+        Lane::Wide(k) | Lane::Pair(k, _) => return k.clone(),
+        Lane::Num(key) | Lane::Integral(key) | Lane::Number(key) => blk.fptosi(DOUBLE, key, I32),
         Lane::U8(..) => unreachable!("a key is never an R-U8-ARITH lane"),
     };
     blk.zext(I32, &index, I64)
@@ -1764,6 +1859,7 @@ fn emit_store(
     let done_l = ctx.block_label(done);
     let mut quiet = false;
     let mut inline_end = None;
+    let mut missed_end = None;
     if !is_bigint(kind) && kind != KIND_FLOAT16 {
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
@@ -1799,21 +1895,33 @@ fn emit_store(
             // R-U8-ARITH: a lane value is a Number by construction, or the
             // `undefined` of a bare read that missed, whose ToNumber (NaN,
             // stored as 0) runs no code.
-            Lane::Int(_) | Lane::Wide(_) | Lane::U8(..) | Lane::Integral(_) => {
-                ("true".to_string(), None)
-            }
+            Lane::Int(_)
+            | Lane::Wide(_)
+            | Lane::U8(..)
+            | Lane::Integral(_)
+            | Lane::Number(_)
+            | Lane::Pair(..) => ("true".to_string(), None),
             // R-TA-STORE-NUMBER: a proven Number converts inline for every
             // value (ToInt32 below), so it never needs the exit.
             Lane::Num(_) if proven_number && is_modular_kind(kind) => ("true".to_string(), None),
             Lane::Num(value) => emit_number_lane_admit(ctx.block(), value, kind, !proven_number),
         };
         // R-TA-OOB-QUIET: a Number past the end is stored nowhere.
-        if number == "true" && quiet_miss(kind, proven, integer_index) {
-            quiet = true;
+        let misses_quietly = quiet_miss(kind, proven, key, integer_index);
+        quiet = number == "true" && misses_quietly;
+        if misses_quietly && !quiet && key.exact() {
+            // The value's test alone selects the exit, which converts it.
+            let bounds = ctx.new_block("tael.set.bounds");
+            let bounds_l = ctx.block_label(bounds);
+            ctx.block().cond_br(&number, &bounds_l, &slow_l);
+            ctx.current_block = bounds;
+            ctx.block().cond_br(&ok, &store_l, &done_l);
+            missed_end = Some(bounds_l);
+        } else {
+            let blk = ctx.block();
+            let ok = blk.and(I1, &ok, &number);
+            blk.cond_br(&ok, &store_l, &slow_l);
         }
-        let blk = ctx.block();
-        let ok = blk.and(I1, &ok, &number);
-        blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
         let ptr = match (&biased, &held) {
@@ -1837,7 +1945,7 @@ fn emit_store(
                 let int = super::u8_arith::to_int32(blk, v, nan);
                 emit_int_lane_store(blk, &ptr, &int, kind);
             }
-            Lane::Wide(_) | Lane::Integral(_) => {
+            Lane::Wide(_) | Lane::Integral(_) | Lane::Number(_) | Lane::Pair(..) => {
                 unreachable!("a store value is never a key lane")
             }
             Lane::Num(value) if proven_number && is_modular_kind(kind) => {
@@ -1884,9 +1992,11 @@ fn emit_store(
     match (may_move, inline_end) {
         (None, _) => value.number(ctx),
         // The inline edge takes the lane's own register, defined above both.
-        (Some(value), Some(end)) => ctx
-            .block()
-            .phi(DOUBLE, &[(value, &end), (&kept, &slow_end)]),
+        (Some(value), Some(end)) => {
+            let mut arms = vec![(value.as_str(), end.as_str()), (&kept, &slow_end)];
+            arms.extend(missed_end.as_deref().map(|end| (value.as_str(), end)));
+            ctx.block().phi(DOUBLE, &arms)
+        }
         (Some(_), None) => kept,
     }
 }
@@ -2001,7 +2111,7 @@ pub(crate) fn update_key(ctx: &FnCtx<'_>, index: &Expr) -> Option<UpdateKey> {
     if !lane_update_enabled() {
         return None;
     }
-    if integer_key(ctx, index) {
+    if int_key(ctx, index) || wide_key(ctx, index) {
         return Some(UpdateKey::Int);
     }
     super::u8_arith::key_applies(ctx, index).then_some(UpdateKey::Tree)
@@ -2440,7 +2550,7 @@ pub(crate) fn try_lower_read_i32(
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;
-        let wrapped = if quiet_miss(kind, proven, integer_index) {
+        let wrapped = if quiet_miss(kind, proven, key, integer_index) {
             // R-TA-OOB-QUIET: ToInt32(ToNumber(undefined)) = 0.
             "0".to_string()
         } else {
@@ -2756,6 +2866,50 @@ struct IntCompareArms {
     notes: Vec<String>,
 }
 
+/// R-TA-OOB-QUIET of a compare: every operand's guard fails only for
+/// `undefined` (the caller tests each read), and one `undefined` decides the
+/// result. A relational operator is false (NaN). Equality is decided when
+/// the other operand is an integer; two reads may both miss, and
+/// `undefined === undefined`. The operands behind the failing guard are not
+/// evaluated, so none may throw (a binding in its dead zone).
+fn quiet_compare(ctx: &FnCtx<'_>, op: CompareOp, l: &IntOperand<'_>, r: &IntOperand<'_>) -> bool {
+    let settled = |e: &Expr| {
+        matches!(e, Expr::LocalGet(id)
+        if !ctx.strings.tdz_seeded.contains(id) && !ctx.module_globals.contains_key(id))
+    };
+    let constant = match (l, r) {
+        (IntOperand::Element { .. }, IntOperand::Element { object, index, .. }) => {
+            return matches!(
+                op,
+                CompareOp::Lt | CompareOp::Le | CompareOp::Gt | CompareOp::Ge
+            ) && settled(object)
+                && local_reads_settled(index, &settled);
+        }
+        (IntOperand::Element { .. }, other) => other,
+        // The constant is evaluated ahead of the read.
+        (IntOperand::Constant(..) | IntOperand::Ranged(_), IntOperand::Element { .. }) => {
+            return true
+        }
+        _ => return false,
+    };
+    match constant {
+        IntOperand::Constant(_, read) => read.is_none_or(settled),
+        IntOperand::Ranged(read) => settled(read),
+        IntOperand::Element { .. } | IntOperand::Declared { .. } => false,
+    }
+}
+
+/// Every binding a [`reevaluable_key`] reads passes `settled`.
+fn local_reads_settled(e: &Expr, settled: &dyn Fn(&Expr) -> bool) -> bool {
+    match e {
+        Expr::Binary { left, right, .. } => {
+            local_reads_settled(left, settled) && local_reads_settled(right, settled)
+        }
+        Expr::Integer(_) | Expr::Number(_) => true,
+        _ => settled(e),
+    }
+}
+
 fn int_compare_arms<'f>(
     ctx: &mut FnCtx<'f>,
     op: CompareOp,
@@ -2793,6 +2947,7 @@ fn int_compare_arms<'f>(
     let slow_l = ctx.block_label(slow);
     let mut lanes = Vec::with_capacity(2);
     let mut notes = Vec::new();
+    let mut quiet = quiet_compare(ctx, op, &l, &r);
     for operand in [&l, &r] {
         match operand {
             IntOperand::Element {
@@ -2817,6 +2972,7 @@ fn int_compare_arms<'f>(
                     in_bounds: false,
                     held,
                 };
+                quiet &= quiet_miss(*kind, *proven, &key, integer_index);
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
                 lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64, LaneMem::Plain));
                 notes.push(format!("kind={kind}"));
@@ -2913,6 +3069,17 @@ fn int_compare_arms<'f>(
     let fast_end = blk.label.clone();
     let fast_block = ctx.current_block;
     ctx.current_block = slow;
+    if quiet {
+        let missed = matches!(op, CompareOp::Ne | CompareOp::LooseNe);
+        return Ok(Some(IntCompareArms {
+            fast_block,
+            fast_bit: bit,
+            fast_end,
+            slow_bit: missed.to_string(),
+            slow_end: slow_l,
+            notes,
+        }));
+    }
     // The slow path is the compare's lowering without this rule: it must not
     // take the rule again (it would re-enter here for the same compare and never end).
     let was_off = std::mem::replace(&mut ctx.ta_int_cmp_off, true);
@@ -3104,6 +3271,15 @@ pub(crate) fn try_lower_read_lane(
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;
+        if ctx.u8_miss_arm.is_none() && quiet_miss(kind, proven, key, integer_index) {
+            // R-TA-OOB-QUIET: the key names no element.
+            ctx.block().br(&done_l);
+            ctx.current_block = done;
+            let blk = ctx.block();
+            let value = blk.phi(I32, &[(&lane, &fast_end), ("0", &slow_l)]);
+            let nan = blk.phi(I1, &[("false", &fast_end), ("true", &slow_l)]);
+            return Ok(Some((value, nan)));
+        }
         let _fallback_decision = crate::fallback_diag::decision(
             "typed element guard declined; complete dynamic indexed semantics required",
             "receiver brand/index/value admissibility",
@@ -3302,6 +3478,15 @@ pub(crate) fn try_lower_read_iom(
         let fast_end = ctx.block().label.clone();
         ctx.block().br(&done_l);
         ctx.current_block = slow;
+        if quiet_miss(kind, proven, key, integer_index) {
+            // R-TA-OOB-QUIET: the key names no element.
+            ctx.block().br(&done_l);
+            ctx.current_block = done;
+            let blk = ctx.block();
+            let value = blk.phi(I64, &[(&lane, &fast_end), ("0", &slow_l)]);
+            let miss = blk.phi(I1, &[("false", &fast_end), ("true", &slow_l)]);
+            return Ok(Some((value, miss)));
+        }
         let _fallback_decision = crate::fallback_diag::decision(
             "typed element guard declined; complete dynamic indexed semantics required",
             "receiver brand/index/value admissibility",

@@ -156,6 +156,8 @@ struct Info {
     excluded: Option<&'static str>,
     /// A read outside a node position.
     other_reads: bool,
+    /// A read inside an element key.
+    key_reads: bool,
 }
 
 #[derive(Default)]
@@ -210,6 +212,7 @@ fn note(ctx: &FnCtx<'_>, what: &str) {
 struct Walk {
     info: HashMap<u32, Info>,
     in_try: u32,
+    in_key: u32,
 }
 
 impl Walk {
@@ -341,10 +344,10 @@ impl Walk {
     fn expr(&mut self, e: &Expr, node: bool) {
         match e {
             Expr::LocalGet(id) => {
+                let in_key = self.in_key > 0;
                 let info = self.of(*id);
-                if !node {
-                    info.other_reads = true;
-                }
+                info.other_reads |= !node;
+                info.key_reads |= in_key;
             }
             Expr::LocalSet(id, value) => {
                 self.of(*id)
@@ -408,7 +411,18 @@ impl Walk {
             _ => {
                 if let Some((object, index, _)) = read_parts(e) {
                     self.expr(object, false);
+                    self.in_key += 1;
                     self.expr(index, true);
+                    self.in_key -= 1;
+                } else if let Some((object, index, value)) = store_parts(e) {
+                    if let Expr::PutValueSet { receiver, .. } = e {
+                        self.expr(receiver, false);
+                    }
+                    self.expr(object, false);
+                    self.in_key += 1;
+                    self.expr(index, false);
+                    self.in_key -= 1;
+                    self.expr(value, false);
                 } else {
                     perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c, false));
                 }
@@ -426,6 +440,7 @@ pub(crate) fn list_enter(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Option<u32> {
         let mut walk = Walk {
             info: HashMap::new(),
             in_try: 0,
+            in_key: 0,
         };
         walk.stmts(stmts);
         ctx.iom.info = walk.info;
@@ -506,6 +521,34 @@ fn read_parts(e: &Expr) -> Option<(&Expr, &Expr, u32)> {
             element_offset,
             ..
         } => Some((buffer, index, *element_offset)),
+        _ => None,
+    }
+}
+
+/// An element store: `(object, index, value)`.
+fn store_parts(e: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
+    match e {
+        Expr::IndexSet {
+            object,
+            index,
+            value,
+            ..
+        } => Some((object, index, value)),
+        Expr::Uint8ArraySet {
+            array,
+            index,
+            value,
+            ..
+        } => Some((array, index, value)),
+        Expr::BufferIndexSet {
+            buffer,
+            index,
+            value,
+            ..
+        } => Some((buffer, index, value)),
+        Expr::PutValueSet {
+            target, key, value, ..
+        } => Some((target, key, value)),
         _ => None,
     }
 }
@@ -828,6 +871,43 @@ fn clear_node(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// R-INT-OR-MISS, key: `index` is an exact integer this module lowers.
 pub(crate) fn clear_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     enabled() && ctx.iom.depth > 0 && !ctx.iom.locals.is_empty() && clear_node(ctx, index)
+}
+
+/// `PERRY_IOM_KEYS=0`: a key that may be a miss is lowered as a Number, and
+/// a binding proven a Number has no pair (A/B arm).
+fn pair_keys() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("PERRY_IOM_KEYS").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// R-IOM-KEY: `index` is `+ - *` over at least one read or local of this
+/// module: an exact integer, or NaN on a miss. A Number either way, so it
+/// names an element exactly when its bit is clear and the integer is
+/// unsigned-below the length. A bare read is no such key: its miss is
+/// `undefined`, the property of that name ([`pair_key`] takes it where the
+/// facts rule that property out).
+pub(crate) fn nan_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    enabled()
+        && pair_keys()
+        && ctx.iom.depth > 0
+        && contains_own(ctx, index)
+        && shape(ctx, index, true).is_some_and(|s| s.miss == Miss::Nan)
+}
+
+/// [`nan_key`] as its `(v: i64, miss: i1)`.
+pub(crate) fn lower_nan_key(ctx: &mut FnCtx<'_>, index: &Expr) -> Result<(String, String)> {
+    note(ctx, "nan key");
+    lower(ctx, index)
+}
+
+/// The Number of a [`nan_key`].
+pub(crate) fn nan_key_number(blk: &mut crate::block::LlBlock, v: &str, miss: &str) -> String {
+    to_value(blk, v, miss, Miss::Nan)
 }
 
 /// [`clear_key`] as its `i64`.
@@ -1310,12 +1390,15 @@ pub(crate) fn lower_let(
         return refuse(ctx, name, id, "captured, boxed, global or resumable");
     }
     // A binding another rule already holds as an integer or as a Number
-    // keeps that rule.
+    // keeps that rule. One proven a Number whose every miss is NaN has the
+    // pair beside its double where a key reads it: the double is exact at
+    // every point, so the Number rules still hold of it.
+    let number = ctx.number_by_construction_locals.contains(&id);
     if ctx.i32_counter_slots.contains_key(&id)
         || ctx.i64_local_slots.contains_key(&id)
         || ctx.local_slot_reps.contains_key(&id)
         || ctx.numeric_accumulator_f64_slots.contains_key(&id)
-        || ctx.number_by_construction_locals.contains(&id)
+        || (number && !(pair_keys() && info.key_reads))
         || ctx.u8_lane_locals.contains_key(&id)
         || ctx.exact_lane_locals.contains_key(&id)
         || crate::expr::int64_local::admits(ctx, id)
@@ -1394,6 +1477,9 @@ pub(crate) fn lower_let(
     }
     if kind == Miss::Never {
         return Ok(false);
+    }
+    if number && kind != Miss::Nan {
+        return refuse(ctx, name, id, "held by another integer or Number rule");
     }
     if bits > 53 {
         return refuse(ctx, name, id, "magnitude may pass 2^53");
