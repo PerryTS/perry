@@ -1789,11 +1789,10 @@ fn format_accessor_property(
             let own_settings = InspectSettingsGuard::for_program_code();
             let value = unsafe { crate::object::invoke_accessor_getter(acc.get, receiver) };
             drop(own_settings);
-            // Node prints an object result after the label, a primitive inside it.
-            let is_object = value.is_pointer()
-                && !value.is_any_string()
-                && !crate::closure::is_closure_ptr(value.as_pointer::<u8>() as usize);
-            let rendered = format_jsvalue_for_json(f64::from_bits(value.bits()), depth + 1);
+            let value = f64::from_bits(value.bits());
+            // Node prints an object or function after the label, a primitive inside it.
+            let is_object = crate::builtins::arithmetic::js_value_is_object(value);
+            let rendered = format_jsvalue_for_json(value, depth + 1);
             return if is_object {
                 format!("[{label}] {rendered}")
             } else {

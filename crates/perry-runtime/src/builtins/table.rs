@@ -279,7 +279,7 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
             );
         }
         let jsval = JSValue::from_bits(value.to_bits());
-        if !jsval.is_pointer() {
+        if !jsval.is_reference() {
             // Primitives just print via the dynamic logger.
             js_console_log_dynamic(value);
             return;
@@ -289,6 +289,11 @@ pub extern "C" fn js_console_table_with_properties(value: f64, properties: f64) 
         let only_properties = table_properties_from_value(properties);
         let value = data.get_nanbox_f64();
         let jsval = JSValue::from_bits(value.to_bits());
+        if jsval.is_handle() {
+            // An id, not an address: nothing below may read it.
+            table_of_rows(&data, only_properties);
+            return;
+        }
         let raw_addr = jsval.as_pointer::<u8>() as usize;
         if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some() {
             let ta = raw_addr as *const crate::typedarray_hook_slots::TypedArrayHeader;

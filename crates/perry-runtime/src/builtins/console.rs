@@ -868,7 +868,7 @@ fn console_label_from_value(value: f64) -> *const StringHeader {
 /// event before the store coerces it again for its key.
 fn console_timer_label_from_value(value: f64) -> *const StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
-    if !jsval.is_pointer() || jsval.is_any_string() {
+    if !jsval.is_reference() {
         return console_label_from_value(value);
     }
     // The first `toString` can collect and move the label: reload it.

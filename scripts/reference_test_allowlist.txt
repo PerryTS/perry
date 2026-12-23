@@ -55,3 +55,7 @@ crates/perry-runtime/src/thread/clone_write.rs | slot | 1 | structuredClone: hea
 crates/perry-runtime/src/thread/clone_write.rs | value | 1 | structuredClone: heap values serialize by header; a HANDLE_TAG value is rejected as an unsupported native handle.
 crates/perry-runtime/src/builtins/arithmetic.rs | object_to_primitive_is_default_string | 1 | Shape-read fast path over the heap object's class chain; a native handle answers false and takes the complete ToPrimitive.
 crates/perry-runtime/src/object/instanceof/dynamic_dispatch.rs | typed_array_instanceof_front | 2 | Both operands' GC headers are read next; a handle on either side answers None and takes the complete instanceof.
+crates/perry-runtime/src/builtins/formatting.rs | generator_prototype_object | 1 | Reads the own fields of a generator function's prototype through its ObjectHeader; any other value, a handle included, answers None and takes the general formatter.
+crates/perry-runtime/src/builtins/formatting.rs | class_prototype_accessor_parts | 2 | Both words are runtime-built, never a JS value: a declared class prototype (heap object or undefined) and the array js_object_get_own_property_names returns; each is read by header next.
+crates/perry-runtime/src/builtins/globals.rs | throw_if_symbol | 1 | Symbol-cell probe: a symbol is a heap cell, and every other value goes on to ToString.
+crates/perry-runtime/src/builtins/table.rs | get_gc_type | 1 | Reads the GC header type byte.
