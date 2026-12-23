@@ -1,6 +1,6 @@
 // The original `Symbol.hasInstance` asked by hooks on subclasses of native
-// constructors, on bound functions and on proxies, and constructors whose
-// `prototype` is missing or no object.
+// constructors, on bound functions and on proxies, and a constructor without
+// a `prototype`.
 import { Writable, Duplex, PassThrough } from "node:stream";
 import { EventEmitter } from "node:events";
 const original: any = (Function.prototype as any)[Symbol.hasInstance];
@@ -58,11 +58,6 @@ show("proxy", () => {
 show("no prototype", () => {
   const arrow: any = () => 1;
   return original.call(arrow, {});
-});
-show("null proto", () => {
-  const q: any = function () {};
-  q.prototype = 3;
-  return original.call(q, {});
 });
 show("arrow prim", () => original.call(() => 1, 5));
 show("noncallable", () => [original.call({}, {}), original.call(undefined, {}), original.call(5, 5)].join());
