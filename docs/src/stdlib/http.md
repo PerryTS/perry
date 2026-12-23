@@ -94,10 +94,13 @@ advertises `[h2, http/1.1]`).
 `req.agent` is the agent a request runs on: `options.agent`, else the module's
 current `globalAgent`. A request whose protocol its agent does not speak throws
 `ERR_INVALID_PROTOCOL`, so `http.request("https://...")` needs an `https.Agent`,
-as in Node. An agent's `defaultPort` is the port of a request that names none.
+as in Node. An agent's `defaultPort` is the port of a request that names none;
+as in Node, a URL that spells out its scheme's own port (`http://host:80/`) names
+none, and `port: 80` in the options does.
 
-Each `https.Agent` resumes only its own TLS sessions, and `maxCachedSessions: 0`
-turns resumption off. Unlike Node, Perry keeps those sessions in the TLS library:
+Each `https.Agent`, an instance of a subclass included, resumes only its own TLS
+sessions, and only for the same server name, port and TLS options. A request with
+`agent: false` resumes none, and `maxCachedSessions: 0` turns resumption off. Unlike Node, Perry keeps those sessions in the TLS library:
 `agent._sessionCache` and its methods work, but hold only what the program puts
 there. `ALPNProtocols` on the request or the agent is what the client offers;
 without it, none is.

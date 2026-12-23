@@ -154,6 +154,7 @@ unsafe fn prop_http_agent(handle: i64, property_name: &str) -> Option<f64> {
                 | "freeSockets"
                 | "requests"
                 | "_sessionCache"
+                | "maxCachedSessions"
         ) && unsafe { js_ext_http_agent_is_handle(handle) } != 0
         {
             return Some(unsafe {

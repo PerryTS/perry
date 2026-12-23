@@ -5,12 +5,14 @@
 //! (`client_turnloop::tls`), which this object does not feed.
 
 use super::*;
+use crate::is_nullish;
 use perry_ffi::{runtime_call, runtime_get, JsThis};
 
 unsafe extern "C" {
     fn js_object_get_property_key(object: f64, key: f64) -> f64;
     fn js_object_set_property_key(object: f64, key: f64, value: f64) -> f64;
-    fn js_object_delete_field_value(object: f64, key: *const StringHeader) -> i32;
+    fn js_object_delete_dynamic_value(object: f64, key: f64) -> i32;
+    fn js_require_object_coercible(value: f64) -> f64;
 }
 
 unsafe extern "C-unwind" {
@@ -30,38 +32,42 @@ fn number(value: f64) -> Option<f64> {
     value.is_number().then(|| value.to_number())
 }
 
-/// `object[name]`, throwing Node's TypeError on a nullish `object`.
-unsafe fn member(object: f64, name: &'static [u8]) -> f64 {
-    let value = JsValue::from_bits(object.to_bits());
-    unsafe {
-        if value.is_undefined() || value.is_null() {
+/// Throw Node's TypeError for reading `name` of a nullish `object`.
+fn check_readable(object: f64, name: &str) {
+    if is_nullish(object) {
+        unsafe {
             js_throw_type_error_property_access(
-                u32::from(value.is_null()),
+                u32::from(JsValue::from_bits(object.to_bits()).is_null()),
                 name.as_ptr(),
                 name.len(),
-            );
+            )
         }
-        runtime_get(object, name)
     }
 }
 
-/// `delete object[key]` for a key already used as a property name.
-unsafe fn delete_key(object: f64, key: f64) {
-    let Some(name) = JsValue::from_bits(key.to_bits()).to_owned_string() else {
-        return;
+/// `object[name]`, throwing Node's TypeError on a nullish `object`.
+unsafe fn member(object: f64, name: &'static str) -> f64 {
+    check_readable(object, name);
+    unsafe { runtime_get(object, name.as_bytes()) }
+}
+
+/// `map[key]` for any key, with the same TypeError.
+unsafe fn entry(map: f64, key: f64) -> f64 {
+    let name = JsValue::from_bits(key.to_bits());
+    let name = match number(key) {
+        Some(number) => number.to_string(),
+        None => name.to_owned_string().unwrap_or_default(),
     };
-    let scope = perry_ffi::TransientRootScope::enter();
-    let object = scope.root_nanbox(object);
-    let name = alloc_string(&name);
-    unsafe { js_object_delete_field_value(object.get(), name.as_raw()) };
+    check_readable(map, &name);
+    unsafe { js_object_get_property_key(map, key) }
 }
 
 unsafe fn get_session(agent: f64, key: f64) -> f64 {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let key = scope.root_nanbox(key);
-        let map = member(runtime_get(agent, b"_sessionCache"), b"map");
-        js_object_get_property_key(map, key.get())
+        let map = member(runtime_get(agent, b"_sessionCache"), "map");
+        entry(map, key.get())
     }
 }
 
@@ -76,16 +82,17 @@ unsafe fn cache_session(agent: f64, key: f64, session: f64) {
             return;
         }
         let cache = scope.root_nanbox(runtime_get(agent.get(), b"_sessionCache"));
-        let map = scope.root_nanbox(member(cache.get(), b"map"));
-        let known = js_object_get_property_key(map.get(), key.get());
+        let map = scope.root_nanbox(member(cache.get(), "map"));
+        let known = entry(map.get(), key.get());
         if js_is_truthy(known) == 0 {
-            let list = scope.root_nanbox(member(cache.get(), b"list"));
-            let length = number(member(list.get(), b"length"));
+            let list = scope.root_nanbox(member(cache.get(), "list"));
+            let length = number(member(list.get(), "length"));
             if length
                 .zip(limit)
                 .is_some_and(|(length, limit)| length >= limit)
             {
-                delete_key(map.get(), runtime_call(list.get(), b"shift", &[]));
+                let oldest = runtime_call(list.get(), b"shift", &[]);
+                js_object_delete_dynamic_value(map.get(), oldest);
             }
             runtime_call(list.get(), b"push", &[key.get()]);
         }
@@ -98,13 +105,14 @@ unsafe fn evict_session(agent: f64, key: f64) {
         let scope = perry_ffi::TransientRootScope::enter();
         let key = scope.root_nanbox(key);
         let cache = scope.root_nanbox(runtime_get(agent, b"_sessionCache"));
-        let list = scope.root_nanbox(member(cache.get(), b"list"));
+        let list = scope.root_nanbox(member(cache.get(), "list"));
         let index = runtime_call(list.get(), b"indexOf", &[key.get()]);
         if number(index) == Some(-1.0) {
             return;
         }
         runtime_call(list.get(), b"splice", &[index, 1.0]);
-        delete_key(member(cache.get(), b"map"), key.get());
+        let map = js_require_object_coercible(member(cache.get(), "map"));
+        js_object_delete_dynamic_value(map, key.get());
     }
 }
 
@@ -128,9 +136,11 @@ pub(super) unsafe fn call(agent: f64, method: &str, args: [f64; 2]) -> Option<f6
 
 /// The one `_sessionCache` object of an https agent handle, born on first read.
 pub(super) fn of_handle(handle: Handle) -> f64 {
-    let cached = agent_field(handle, undefined(), |agent| agent.session_cache);
-    if cached.to_bits() != TAG_UNDEFINED || !is_https(handle) {
+    if let Some(cached) = agent_field(handle, None, |agent| agent.session_cache) {
         return cached;
+    }
+    if !is_https(handle) {
+        return undefined();
     }
     let scope = perry_ffi::TransientRootScope::enter();
     let map = scope.root_nanbox(empty_object_f64());
@@ -143,7 +153,7 @@ pub(super) fn of_handle(handle: Handle) -> f64 {
         perry_ffi::runtime_set(cache.get(), b"list", list.get());
     }
     if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.session_cache = cache.get();
+        agent.session_cache = Some(cache.get());
     }
     cache.get()
 }

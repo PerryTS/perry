@@ -230,8 +230,10 @@ fn prepare(request: Request<'_>) -> Result<Outbound, String> {
     let proxy = proxy::proxy_for(&url)?;
     let tls = if https {
         Some(
-            tls::plan(request.tls, &host)?
-                .with_resumption(crate::agent::resumption(request.agent_handle)),
+            tls::plan(request.tls, &host)?.with_resumption(crate::request_agent::resumption(
+                request.request_handle,
+                port,
+            )),
         )
     } else {
         None

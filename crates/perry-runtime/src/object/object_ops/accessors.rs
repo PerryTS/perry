@@ -74,25 +74,32 @@ pub extern "C" fn js_object_lookup_setter(this: f64, key: f64) -> f64 {
 /// data property or the opposite-only accessor case).
 unsafe fn lookup_accessor_annexb(this: f64, key: f64, want_getter: bool) -> f64 {
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
+    // Every step below can allocate, and a proxy trap runs user code.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let cur = scope.root_nanbox_f64(this);
+    let key = scope.root_nanbox_f64(key);
+    let desc = scope.root_nanbox_f64(undef);
     let field = if want_getter { "get" } else { "set" };
-    let fkey = crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32);
-    let mut cur = this;
     // Cap the walk so a pathological/cyclic prototype can't spin forever.
     for _ in 0..100_000 {
-        let jv = crate::value::JSValue::from_bits(cur.to_bits());
+        let jv = crate::value::JSValue::from_bits(cur.get_nanbox_u64());
         if jv.is_null() || jv.is_undefined() {
             return undef;
         }
-        let desc = js_object_get_own_property_descriptor(cur, key);
-        if !crate::value::JSValue::from_bits(desc.to_bits()).is_undefined() {
-            let desc_ptr = extract_obj_ptr(desc);
+        desc.set_nanbox_f64(js_object_get_own_property_descriptor(
+            cur.get_nanbox_f64(),
+            key.get_nanbox_f64(),
+        ));
+        if desc.get_nanbox_u64() != crate::value::TAG_UNDEFINED {
+            let fkey = crate::string::js_string_from_bytes(field.as_ptr(), field.len() as u32);
+            let desc_ptr = extract_obj_ptr(desc.get_nanbox_f64());
             if desc_ptr.is_null() {
                 return undef;
             }
             let v = js_object_get_field_by_name(desc_ptr as *const ObjectHeader, fkey);
             return f64::from_bits(v.bits());
         }
-        cur = js_object_get_prototype_of(cur);
+        cur.set_nanbox_f64(js_object_get_prototype_of(cur.get_nanbox_f64()));
     }
     undef
 }

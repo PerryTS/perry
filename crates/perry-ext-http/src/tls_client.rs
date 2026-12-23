@@ -129,8 +129,9 @@ pub(crate) struct TlsOptions {
     /// peer-certificate compatibility facade.
     pub(crate) client_pfx: Vec<(Vec<u8>, String)>,
     pub(crate) peer_certificate_cn: Option<String>,
-    /// `options.ALPNProtocols`, in preference order; empty offers none.
-    pub(crate) alpn_protocols: Vec<Vec<u8>>,
+    /// `options.ALPNProtocols`, in preference order. An Agent's empty list
+    /// replaces the request's.
+    pub(crate) alpn_protocols: Option<Vec<Vec<u8>>>,
 }
 
 impl TlsOptions {
@@ -161,7 +162,7 @@ impl TlsOptions {
             || self.servername.is_some()
             || self.ca_pems.is_some()
             || !self.client_pfx.is_empty()
-            || !self.alpn_protocols.is_empty()
+            || self.alpn_protocols.is_some()
             || environment.accepts_invalid_certificates()
             || !environment.ca_pems().is_empty()
     }
@@ -199,7 +200,7 @@ impl TlsOptions {
             verifier
         };
         let mut config = build_node_tls_config(verifier, self.client_pfx.first())?;
-        config.alpn_protocols = self.alpn_protocols.clone();
+        config.alpn_protocols = self.alpn_protocols.clone().unwrap_or_default();
         Ok(config)
     }
 
@@ -266,8 +267,10 @@ fn build_node_tls_config(
 pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
     unsafe {
         let mut tls = TlsOptions::default();
+        let scope = perry_ffi::TransientRootScope::enter();
+        let options = scope.root_nanbox(opts_f64);
 
-        if let Some(opts) = super::parse_options_object(opts_f64) {
+        if let Some(opts) = super::parse_options_object(options.get()) {
             if let Some(b) = opts.get("rejectUnauthorized").and_then(|v| v.as_bool()) {
                 tls.reject_unauthorized = Some(b);
             }
@@ -316,24 +319,25 @@ pub(crate) unsafe fn parse_tls_options(opts_f64: f64) -> TlsOptions {
         // `passphrase` through ordinary/prototype property lookup while its JSON
         // form drops the passphrase. Prefer the live values whenever they are
         // readable so the private key is decrypted with the caller's password.
-        if let Some(client_pfx) = live_pfx_entries(opts_f64) {
+        if let Some(client_pfx) = live_pfx_entries(options.get()) {
             tls.client_pfx = client_pfx;
         }
 
-        tls.check_server_identity_callback = closure_field(opts_f64, "checkServerIdentity");
-        if JsValue::from_bits(opts_f64.to_bits()).is_pointer() {
+        if JsValue::from_bits(options.get().to_bits()).is_pointer() {
             let alpn = perry_ffi::object_field_by_name(
-                JsValue::from_bits(opts_f64.to_bits()),
+                JsValue::from_bits(options.get().to_bits()),
                 "ALPNProtocols",
             );
             if alpn.is_pointer() {
-                tls.alpn_protocols = perry_ext_net::parse_alpn(f64::from_bits(alpn.bits()));
+                tls.alpn_protocols = Some(perry_ext_net::parse_alpn(f64::from_bits(alpn.bits())));
             }
         }
         tls.peer_certificate_cn = tls
             .client_pfx
             .iter()
             .find_map(|(der, passphrase)| pfx_common_name(der, passphrase));
+        // Last: a raw address, and every other read can move what it names.
+        tls.check_server_identity_callback = closure_field(options.get(), "checkServerIdentity");
 
         tls
     }
@@ -443,7 +447,7 @@ pub(crate) fn merge_defaults(agent: &TlsOptions, request: &mut TlsOptions) {
     if agent.servername.is_some() {
         request.servername = agent.servername.clone();
     }
-    if !agent.alpn_protocols.is_empty() {
+    if agent.alpn_protocols.is_some() {
         request.alpn_protocols = agent.alpn_protocols.clone();
     }
     for (field, value) in &agent.session_identity {

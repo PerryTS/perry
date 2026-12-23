@@ -40,7 +40,8 @@ pub(crate) mod server;
 // Client factory overload normalization (#3226 / #3227 / #3228) —
 // extracted from this file to stay under the 2000-line lint cap.
 mod client_overload;
-use client_overload::{merge_url_and_options, method_for_overload, parse_client_args};
+use client_overload::parse_client_args;
+use request_target::Target;
 
 mod client_request_surface;
 
@@ -100,6 +101,7 @@ use response_headers::build_response_headers_object;
 // so this file stays below the workspace's 2000-line source ceiling.
 mod request_agent;
 mod request_headers;
+mod request_target;
 use request_headers::headers_from_options;
 
 mod client_payloads;
@@ -591,6 +593,26 @@ fn is_nullish(value: f64) -> bool {
     value.is_undefined() || value.is_null()
 }
 
+/// The URL of a request whose argument is a string, checked as Node checks it.
+unsafe fn string_url(arg: f64) -> Option<String> {
+    if !is_string_value(arg) {
+        return None;
+    }
+    let raw = unsafe { extract_string_value(arg) }.unwrap_or_default();
+    validate_client_url_string(&raw); // #4907
+    Some(raw)
+}
+
+/// The checked options bag; `null` for a string or absent argument.
+unsafe fn options_of(arg: f64) -> serde_json::Value {
+    if is_string_value(arg) {
+        return serde_json::Value::Null;
+    }
+    let opts = unsafe { parse_options_object(arg) }.unwrap_or(serde_json::Value::Null);
+    validate_client_options(&opts); // #4907
+    opts
+}
+
 fn is_string_value(val: f64) -> bool {
     let upper = val.to_bits() >> 48;
     upper == 0x7FFF || upper == 0x7FF9 // STRING_TAG or SHORT_STRING_TAG
@@ -608,51 +630,6 @@ pub(crate) unsafe fn parse_options_object(val_f64: f64) -> Option<serde_json::Va
         return None;
     }
     serde_json::from_str(&json).ok()
-}
-
-/// Build a URL from a Node http.request options object.
-/// Recognized keys: protocol, hostname, host, port, path.
-fn url_from_options(opts: &serde_json::Value, default_protocol: &str) -> String {
-    let protocol = opts
-        .get("protocol")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.trim_end_matches(':').to_string())
-        .unwrap_or_else(|| default_protocol.to_string());
-
-    let raw_host = opts
-        .get("hostname")
-        .and_then(|v| v.as_str())
-        .or_else(|| opts.get("host").and_then(|v| v.as_str()))
-        .unwrap_or("localhost");
-    // host may carry "hostname:port" — strip the port suffix.
-    let hostname = raw_host.split(':').next().unwrap_or("localhost");
-
-    let port = opts.get("port").and_then(|v| {
-        v.as_str()
-            .map(String::from)
-            .or_else(|| v.as_i64().map(|n| n.to_string()))
-            .or_else(|| v.as_u64().map(|n| n.to_string()))
-            .or_else(|| v.as_f64().map(|n| (n as u64).to_string()))
-    });
-
-    let path = opts
-        .get("path")
-        .and_then(|v| v.as_str())
-        .unwrap_or("/")
-        .to_string();
-
-    match port {
-        Some(p) if !p.is_empty() => format!("{}://{}:{}{}", protocol, hostname, p, path),
-        _ => format!("{}://{}{}", protocol, hostname, path),
-    }
-}
-
-/// Whether the options choose a protocol; a falsy one does not.
-fn names_protocol(opts: &serde_json::Value) -> bool {
-    opts.get("protocol")
-        .and_then(|v| v.as_str())
-        .is_some_and(|protocol| !protocol.is_empty())
 }
 
 fn timeout_from_options(opts: &serde_json::Value) -> Option<u64> {
@@ -1098,7 +1075,7 @@ unsafe extern "C" fn http_create_socket_cb(
 // FFI: http.request / https.request / http.get / https.get
 // ------------------------------------------------------------------
 
-unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Handle {
+unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &'static str) -> Handle {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let arg = scope.root_nanbox(arg_f64);
@@ -1107,34 +1084,17 @@ unsafe fn request_common(arg_f64: f64, callback: i64, default_protocol: &str) ->
         // Issue #769 — accept either a URL string or an options object. Mirrors
         // the dispatch in `get_common` so `http.request("http://…", cb)` works
         // the same as `http.request({ host, port, path }, cb)`.
-        let (method, mut url, mut headers, timeout, named) = if is_string_value(arg.get()) {
-            let raw = extract_string_value(arg.get()).unwrap_or_default();
-            validate_client_url_string(&raw); // #4907
-            let url = if raw.starts_with("http://") || raw.starts_with("https://") {
-                raw
-            } else if !raw.is_empty() {
-                format!("{}://{}", default_protocol, raw)
-            } else {
-                String::new()
-            };
-            ("GET".to_string(), url, HashMap::new(), None, true)
-        } else {
-            let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
-            validate_client_options(&opts); // #4907
-            let method = method_from_options(&opts);
-            let url = url_from_options(&opts, default_protocol);
-            let headers = headers_from_options(&opts);
-            let timeout = timeout_from_options(&opts);
-            (method, url, headers, timeout, names_protocol(&opts))
-        };
-        let agent = scope.root_nanbox(request_agent::settle(
-            arg.get(),
-            named,
-            default_protocol,
-            &mut url,
-            &mut headers,
-        ));
-        let agent_handle = request_agent::pool(agent.get(), default_protocol);
+        let url = string_url(arg.get());
+        let opts = options_of(arg.get());
+        let method = method_from_options(&opts);
+        let mut headers = headers_from_options(&opts);
+        let timeout = timeout_from_options(&opts);
+        let scheme = request_agent::default_scheme(default_protocol);
+        let target = Target::new(url.as_deref(), &opts, scheme);
+        let (agent, url) =
+            request_agent::settle(arg.get(), &target, default_protocol, &mut headers);
+        let agent = scope.root_nanbox(agent);
+        let agent_handle = request_agent::pool(agent.get(), &target.scheme);
         let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
         let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
         let handle = make_request_handle(
@@ -1177,40 +1137,22 @@ pub unsafe extern "C" fn js_https_request(opts_f64: f64, callback_i64: i64) -> H
     unsafe { request_common(opts_f64, callback_i64, "https") }
 }
 
-unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &str) -> Handle {
+unsafe fn get_common(arg_f64: f64, callback: i64, default_protocol: &'static str) -> Handle {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let arg = scope.root_nanbox(arg_f64);
         let callback = scope.root_addr(callback);
         ensure_gc_scanner_registered();
-        let (mut url, mut headers, timeout, named) = if is_string_value(arg.get()) {
-            let raw = extract_string_value(arg.get()).unwrap_or_default();
-            validate_client_url_string(&raw); // #4907
-            let url = if raw.starts_with("http://") || raw.starts_with("https://") {
-                raw
-            } else if !raw.is_empty() {
-                format!("{}://{}", default_protocol, raw)
-            } else {
-                String::new()
-            };
-            (url, HashMap::new(), None, true)
-        } else {
-            let opts = parse_options_object(arg.get()).unwrap_or(serde_json::Value::Null);
-            validate_client_options(&opts); // #4907
-            let url = url_from_options(&opts, default_protocol);
-            let headers = headers_from_options(&opts);
-            let timeout = timeout_from_options(&opts);
-            (url, headers, timeout, names_protocol(&opts))
-        };
-
-        let agent = scope.root_nanbox(request_agent::settle(
-            arg.get(),
-            named,
-            default_protocol,
-            &mut url,
-            &mut headers,
-        ));
-        let agent_handle = request_agent::pool(agent.get(), default_protocol);
+        let url = string_url(arg.get());
+        let opts = options_of(arg.get());
+        let mut headers = headers_from_options(&opts);
+        let timeout = timeout_from_options(&opts);
+        let scheme = request_agent::default_scheme(default_protocol);
+        let target = Target::new(url.as_deref(), &opts, scheme);
+        let (agent, url) =
+            request_agent::settle(arg.get(), &target, default_protocol, &mut headers);
+        let agent = scope.root_nanbox(agent);
+        let agent_handle = request_agent::pool(agent.get(), &target.scheme);
         let agent_key = agent::request_key_from_options(agent_handle, arg.get(), &url);
         let request_create_connection = agent::request_create_connection_from_options(arg.get()); // #10469
         let handle = make_request_handle(
@@ -1256,7 +1198,11 @@ pub unsafe extern "C" fn js_https_get(arg_f64: f64, callback_i64: i64) -> Handle
 // set protocol/host/port/path).
 // ------------------------------------------------------------------
 
-unsafe fn request_overload(args_array: i64, default_protocol: &str, force_get: bool) -> Handle {
+unsafe fn request_overload(
+    args_array: i64,
+    default_protocol: &'static str,
+    force_get: bool,
+) -> Handle {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let args = scope.root_addr(args_array);
@@ -1265,29 +1211,17 @@ unsafe fn request_overload(args_array: i64, default_protocol: &str, force_get: b
         let url_arg = scope.root_nanbox(parsed.url);
         let options = scope.root_nanbox(parsed.opts);
         let callback = scope.root_addr(parsed.callback);
-        // #4907 — validate before building the request handle. A string URL
-        // argument is validated as a WHATWG URL; the options bag is validated for
-        // method / path / headers / protocol / option types.
-        if is_string_value(url_arg.get()) {
-            let raw = extract_string_value(url_arg.get()).unwrap_or_default();
-            validate_client_url_string(&raw);
-        }
-        let mut named = !is_nullish(url_arg.get());
-        if let Some(opts) = parse_options_object(options.get()) {
-            validate_client_options(&opts);
-            named |= names_protocol(&opts);
-        }
-        let method = method_for_overload(options.get());
-        let (mut url, mut headers, timeout) =
-            merge_url_and_options(url_arg.get(), options.get(), default_protocol);
-        let agent = scope.root_nanbox(request_agent::settle(
-            options.get(),
-            named,
-            default_protocol,
-            &mut url,
-            &mut headers,
-        ));
-        let agent_handle = request_agent::pool(agent.get(), default_protocol);
+        let url = string_url(url_arg.get());
+        let opts = options_of(options.get());
+        let method = method_from_options(&opts);
+        let mut headers = headers_from_options(&opts);
+        let timeout = timeout_from_options(&opts);
+        let scheme = request_agent::default_scheme(default_protocol);
+        let target = Target::new(url.as_deref(), &opts, scheme);
+        let (agent, url) =
+            request_agent::settle(options.get(), &target, default_protocol, &mut headers);
+        let agent = scope.root_nanbox(agent);
+        let agent_handle = request_agent::pool(agent.get(), &target.scheme);
         let agent_key = agent::request_key_from_options(agent_handle, options.get(), &url);
         let request_create_connection =
             agent::request_create_connection_from_options(options.get()); // #10469

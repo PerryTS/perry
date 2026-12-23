@@ -1902,7 +1902,7 @@ js_http_agent_max_sockets	f64	i64
 js_http_agent_max_total_sockets	f64	i64
 js_http_agent_new	i64	f64
 js_http_agent_noop_self	i64	i64
-js_http_agent_protocol	ptr	i64
+js_http_agent_protocol	f64	i64
 js_http_agent_requests	f64	i64
 js_http_agent_set_create_connection	void	i64,i64
 js_http_agent_set_create_socket	void	i64,i64
@@ -1912,7 +1912,7 @@ js_http_agent_set_keep_alive_timeout_buffer	void	i64,f64
 js_http_agent_set_max_free_sockets	void	i64,f64
 js_http_agent_set_max_sockets	void	i64,f64
 js_http_agent_set_max_total_sockets	void	i64,f64
-js_http_agent_set_protocol	void	i64,ptr
+js_http_agent_set_protocol	void	i64,f64
 js_http_agent_sockets	f64	i64
 js_http_agent_total_socket_count	f64	i64
 js_http_check_validation_mode	void	f64,bool
@@ -2344,6 +2344,7 @@ js_native_module_named_esm_export_value	f64	f64,f64
 js_native_module_property_by_name	f64	ptr,usize,ptr,usize
 js_native_pod_view	ptr	i64,i64,i64,i64,i64,i64
 js_native_pod_view_length	f64	f64
+js_native_this_alias	f64	f64
 js_native_work_submitted	void	
 js_navigator_object	f64	
 js_navstack_register_route	void	f64,f64,i64
@@ -4473,6 +4474,7 @@ js_tls_get_certificate_compression_algorithms	f64
 js_tls_get_ciphers	f64	
 js_tls_hot_claim_slot	i32u	ptr,usize,usize
 js_tls_hot_claimed_slots	i32u	
+js_tls_lend_verifier	void	ptr,ptr
 js_tls_prepare_connect	void	
 js_tls_process_pending	i32s	
 js_tls_secure_context_new	f64	f64

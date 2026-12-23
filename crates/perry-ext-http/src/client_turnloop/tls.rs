@@ -41,12 +41,10 @@ pub(crate) struct TlsPlan {
 
 impl TlsPlan {
     /// Resume from, and save to, `store` instead of the shared config's own.
-    pub(super) fn with_resumption(mut self, store: Option<rustls::client::Resumption>) -> Self {
-        if let Some(store) = store {
-            let mut config = (*self.config).clone();
-            config.resumption = store;
-            self.config = Arc::new(config);
-        }
+    pub(super) fn with_resumption(mut self, store: rustls::client::Resumption) -> Self {
+        let mut config = (*self.config).clone();
+        config.resumption = store;
+        self.config = Arc::new(config);
         self
     }
 
