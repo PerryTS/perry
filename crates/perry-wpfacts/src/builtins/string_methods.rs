@@ -621,7 +621,7 @@ pub(super) fn string_method(m: &mut Model, call: CallId, name: &str) -> bool {
             if str_regexp_create_on() {
                 regexp_create(m, call, arg0, name, s, c.ret);
             } else {
-                generic_result(m, call);
+                ret_undescribed(m, call);
             }
             return true;
         }
@@ -973,7 +973,7 @@ pub(super) fn regexp_method(m: &mut Model, t: Tok, name: &str, call: CallId) {
             ret_tok(m, call, a);
             ret_prim(m, call, prim::NULL);
         }
-        _ => generic_result(m, call),
+        _ => ret_undescribed(m, call),
     }
 }
 
@@ -1159,15 +1159,4 @@ fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> Node
         move |m, tg, call| m.cons(tg, Cons::New { call }),
     );
     ret
-}
-
-/// The result shape of a method of a primitive's chain the model does not
-/// describe one by one (DECISIONS 184: the unit boundary describes a
-/// `primbox` container beside the primitives): every primitive, or a
-/// container of them. The operands are what these rules make exact; the
-/// result types stay as `prim_method_generic` gave them.
-fn generic_result(m: &mut Model, call: CallId) {
-    ret_prim(m, call, prim::ALL);
-    let pb = site_tmpl(m, call, "primbox");
-    ret_tok(m, call, pb);
 }

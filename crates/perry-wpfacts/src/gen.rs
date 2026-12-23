@@ -1744,6 +1744,7 @@ impl<'a> Gen<'a> {
                     let la = self.m.atom("length");
                     let lf = self.m.field(at, la);
                     self.m.add_prim(lf, prim::NUM);
+                    crate::builtins::arguments_iterator(&mut self.m, at);
                     if !ao.strict {
                         let ca = self.m.atom("callee");
                         let cf = self.m.field(at, ca);

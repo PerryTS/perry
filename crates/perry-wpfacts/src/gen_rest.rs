@@ -591,9 +591,14 @@ impl<'a> Gen<'a> {
                     for k in cooked {
                         let _ = self.expr(fx, k);
                     }
-                    return self.primbox_kids_none(fx, "primitive container builtin");
+                    // GetTemplateObject (13.2.8.4): an Array of the cooked
+                    // Strings whose `raw` is an Array of the raw ones.
+                    return self.primbox_kids_none(fx, "primitive container builtin", true);
                 }
-                self.primbox_kids(fx, e, "primitive container builtin", proto)
+                // An Array of records with a `times` record; a record of
+                // Arrays of records.
+                let nested = matches!(e, Expr::OsCpus | Expr::OsNetworkInterfaces);
+                self.primbox_kids(fx, e, "primitive container builtin", proto, nested)
             }
             // The calls they lower (`builtins` Object.keys, Reflect.ownKeys):
             // a fresh Array of the operand's own keys, no primitive.

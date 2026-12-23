@@ -953,6 +953,27 @@ pub(super) fn ownless_inherited(
     proto_inherited(&format!("{what}.prototype"), name)
 }
 
+/// The realm declaration to look member `name` of an object of kind `what`
+/// up from, when no prototype below `Object.prototype` declares it: a view's
+/// chain is its kind's prototype, `%TypedArray%.prototype`, then
+/// `Object.prototype`; a TextEncoder's, a TextDecoder's and a Timeout's
+/// prototypes declare none of `Object.prototype`'s methods.
+pub(super) fn object_proto_inherited(
+    what: &str,
+    name: &str,
+) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
+    let born = realm_entry(match what {
+        "Buffer" => "Buffer.prototype",
+        "TypedArray" => "%TypedArray%.prototype",
+        "TextCodec" | "Timer" => "Object.prototype",
+        _ => return None,
+    })?;
+    match realm_chain_find(born, name) {
+        RealmFind::Own(_, holder) if holder.name == "Object.prototype" => Some(born),
+        _ => None,
+    }
+}
+
 /// The realm prototype `proto` when `name` is not one of its own members.
 fn proto_inherited(
     proto: &str,

@@ -2016,6 +2016,7 @@ mod bool_value;
 mod buffer_births;
 mod buffer_callee;
 mod builtin_ctor_number_key;
+mod builtin_results;
 mod callregion;
 mod case_typeof;
 mod cjs_cache_exact;

@@ -7,6 +7,17 @@ pub(in crate::builtins) fn ret_prim(m: &mut Model, call: CallId, p: u16) {
     m.add_prim(ret, p);
 }
 
+/// The result of a builtin method the model describes no result of: it may be
+/// any value, the receiver, a fresh object of any kind or an argument
+/// included (ECMA-262 10.3.1 [[Call]] of a built-in function returns what its
+/// steps say). Never a narrower guess: every fact drawn from the result would
+/// be false where the guess leaves a value out.
+pub(in crate::builtins) fn ret_undescribed(m: &mut Model, call: CallId) {
+    let ret = m.calls[call as usize].ret;
+    m.add_top(ret, |_| "result of an undescribed builtin method".into());
+    m.add_prim(ret, prim::ALL);
+}
+
 pub(in crate::builtins) fn ret_tok(m: &mut Model, call: CallId, t: Tok) {
     let ret = m.calls[call as usize].ret;
     if t == TOP && m.diagnostic.as_ref().is_some_and(|d| d.census.is_some()) {

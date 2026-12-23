@@ -393,12 +393,10 @@ fn prim_method_computed(m: &mut Model, prim: u16, key: Key, call: CallId) {
 
 /// A method of a primitive's chain the model does not describe one by one:
 /// callbacks are called by the runtime with primitives (replace), object
-/// arguments are coerced, the result is a primitive or a container of them.
+/// arguments are coerced, the result is unknown.
 pub(super) fn prim_method_generic(m: &mut Model, call: CallId) {
     implicit_args(m, call, "argument of a primitive method", Protocol::Any);
-    ret_prim(m, call, prim::ALL);
-    let pb = site_tmpl(m, call, "primbox");
-    ret_tok(m, call, pb);
+    ret_undescribed(m, call);
 }
 
 /// The primitive kinds a wrapper object may box.
@@ -1026,8 +1024,7 @@ fn object_proto_method_nullish(m: &mut Model, call: CallId) {
 /// The primitive receivers `prim` of a call of `ObjectProtoMethod`:
 /// `undefined` / `null` as without a receiver; another primitive runs each
 /// method as its call by name on the primitive does (`prim_method`), except
-/// `valueOf`, whose result is the primitive's wrapper (ToObject), as a
-/// method of the chain the model does not describe one by one gives it.
+/// `valueOf`, whose result is the primitive's wrapper (ToObject).
 pub fn object_proto_method_prims(m: &mut Model, prim: u16, call: CallId) {
     if prim & (prim::UNDEF | prim::NULL) != 0 {
         object_proto_method_nullish(m, call);
@@ -1038,11 +1035,13 @@ pub fn object_proto_method_prims(m: &mut Model, prim: u16, call: CallId) {
     }
     for name in OBJECT_PROTO_METHODS {
         if name == "valueOf" {
-            // 20.1.3.7: ToObject(this value); it reads no argument (they
-            // go to no one). The result keeps the generic arm shape.
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            // 20.1.3.7: ToObject(this value), the wrapper of the
+            // primitive's kind; it reads no argument (they go to no one).
+            let v = m.node_l("value-of-primitive");
+            m.add_prim(v, p);
+            let wrapper = to_object(m, v, call);
+            let ret = m.calls[call as usize].ret;
+            m.edge(wrapper, ret);
         } else {
             let a = m.atom(name);
             prim_method(m, p, Key::Named(a), call);

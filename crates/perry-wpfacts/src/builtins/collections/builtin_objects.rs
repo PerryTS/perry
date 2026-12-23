@@ -509,6 +509,11 @@ pub(in crate::builtins) fn bobj_method(
             let p = members::url_inherited(&what, n).expect("inherited");
             realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
         }
+        // The same for a view, a TextEncoder, a TextDecoder and a Timeout.
+        (_, Some(n)) if members::object_proto_inherited(&what, n).is_some() => {
+            let p = members::object_proto_inherited(&what, n).expect("inherited");
+            realm_born_method(m, t, p, n, call, &format!("argument of {what}.{n}"))
+        }
         (
             "Date" | "RegExp" | "URL" | "URLSearchParams" | "TextCodec" | "builtin" | "Timer",
             Some(n),
@@ -525,11 +530,18 @@ pub(in crate::builtins) fn bobj_method(
             if what == "RegExp" && regexp_species(n) {
                 regexp_species_constructor(m, t, call);
             }
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
-            if matches!(n, "unref" | "ref" | "refresh") {
-                ret_tok(m, call, t);
+            match (&*what, n) {
+                // 22.2.6.17: the source and the flags, joined.
+                ("RegExp", "toString") => ret_prim(m, call, prim::STR),
+                // B.2.4.1 step 4: RegExpInitialize returns the receiver.
+                ("RegExp", "compile") => ret_tok(m, call, t),
+                // ECMA-402 20.4.1 - 20.4.3: FormatDateTime.
+                ("Date", "toLocaleString" | "toLocaleDateString" | "toLocaleTimeString") => {
+                    ret_prim(m, call, prim::STR)
+                }
+                // 21.4.4.45: OrdinaryToPrimitive, never an object.
+                ("Date", "@@__perry_wk_toPrimitive") => ret_prim(m, call, prim::ALL),
+                _ => ret_undescribed(m, call),
             }
         }
         // A view of the receiver's bytes: a Buffer, as the receiver is (not
@@ -569,9 +581,7 @@ pub(in crate::builtins) fn bobj_method(
         ("Buffer", _) => {
             anyfall("buffer method argument", &what, &name);
             implicit_args(m, call, "buffer method argument", Protocol::Any);
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            ret_undescribed(m, call);
         }
         ("TypedArray", Some(n)) if typed_array_methods::method(m, t, n, call) => {}
         ("ArrayBuffer", Some("slice")) if c.spread.is_empty() => {
@@ -656,15 +666,13 @@ pub(in crate::builtins) fn bobj_method(
         }
         // A method the buffer's or DataView's prototype chain declares
         // (`slice` spread, `toString`): its arguments converted,
-        // its result a primitive.
+        // its result unknown.
         ("DataView" | "ArrayBuffer" | "SharedArrayBuffer", Some(n))
             if !crate::builtins::loads::buffer_member_absent(m, Some(what), n) =>
         {
             anyfall("buffer method argument", &what, &n);
             implicit_args(m, call, "buffer method argument", Protocol::Any);
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            ret_undescribed(m, call);
         }
         // A key neither the buffer's own prototype nor `Object.prototype`
         // declares (`buffer_member_absent`; `@@iterator` among them: a
@@ -680,15 +688,22 @@ pub(in crate::builtins) fn bobj_method(
         ("TypedArray", Some(n)) if crate::builtins::loads::typed_array_member_absent(m, n) => {}
         ("TypedArray", Some(_)) => {
             implicit_args(m, call, "typed array method argument", Protocol::Any);
-            if name == Some("toString") {
-                // Array.prototype.toString calls the receiver's `join`.
-                let recv = m.node_l("typed-array");
-                m.add_tok(recv, t);
-                method_call(m, call, recv, "join", vec![]);
+            match name {
+                // 23.2.3.34, the function `Array.prototype.toString`
+                // (23.1.3.36): what the receiver's `join` returns, or
+                // %Object.prototype.toString% of it.
+                Some("toString") => {
+                    let recv = m.node_l("typed-array");
+                    m.add_tok(recv, t);
+                    let joined = method_call(m, call, recv, "join", vec![]);
+                    let ret = m.calls[call as usize].ret;
+                    m.edge(joined, ret);
+                    ret_prim(m, call, prim::STR);
+                }
+                // 23.2.3.31: the elements' texts, joined.
+                Some("toLocaleString") => ret_prim(m, call, prim::STR),
+                _ => ret_undescribed(m, call),
             }
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
         }
         (
             "primbox" | "arraybox" | "keys" | "json" | "descriptor" | "descriptors" | "groups"

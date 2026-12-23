@@ -868,16 +868,14 @@ pub(in crate::builtins) fn ns_method_inner(
         (BuiltinNs::Number, _) if name == "raw" => {
             // `String.raw` reads `raw` and its elements.
             implicit_args(m, call, "String.raw template", Protocol::Any);
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            ret_undescribed(m, call);
         }
         (BuiltinNs::Number | BuiltinNs::BigInt, _) | (BuiltinNs::String, _) => {
             implicit_args(m, call, "ToPrimitive", Protocol::ToPrimitive);
-            ret_prim(m, call, prim::ALL);
             if name == "raw" || name == "split" {
-                let pb = site_tmpl(m, call, "primbox");
-                ret_tok(m, call, pb);
+                ret_undescribed(m, call);
+            } else {
+                ret_prim(m, call, prim::ALL);
             }
         }
         // Rule SYMFOR-CALL (ECMA-262 20.4.2.2, the GlobalSymbolRegistry):

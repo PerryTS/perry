@@ -7,10 +7,10 @@
 //! returns.
 use super::*;
 
-/// The kinds field `v` holds after `h.v = <expr>`.
+/// The kinds field `v` (first `null`) holds after `h.v = <expr>`.
 fn held(expr: &str) -> String {
     let pf = facts(&format!(
-        "class H {{ v: any = undefined; }}\nconst h = new H();\n\
+        "class H {{ v: any = null; }}\nconst h = new H();\n\
          const a: Buffer[] = [Buffer.from(\"abcd\"), Buffer.from(\"efgh\")];\n\
          const ab = new ArrayBuffer(16);\n\
          h.v = {expr};\nconsole.log(h.v);\n"
@@ -47,7 +47,7 @@ fn bufbirth_buffer_methods_have_their_result() {
         "toJSON()",
     ] {
         let want = held(&format!("Buffer.alloc(8).{call}"));
-        assert_ne!(want, held("undefined"), "{call}");
+        assert_ne!(want, held("null"), "{call}");
         for b in BIRTHS {
             assert_eq!(held(&format!("{b}.{call}")), want, "{b}.{call}");
         }
@@ -85,7 +85,8 @@ fn bufbirth_user_info_and_transcode_make_buffers() {
         "import * as buffer from \"node:buffer\";\nimport { transcode } from \"node:buffer\";";
     let read = of("", "Buffer.alloc(8).readUInt32LE(0)");
     assert_eq!(of(os, &format!("{info}.homedir.readUInt32LE(0)")), read);
-    assert_eq!(of(os, &format!("{info}.uid")), read);
+    // A named read off the record also has the absent value.
+    assert_eq!(of(os, &format!("{info}.uid")), format!("{read}|undef"));
     let recoded = "transcode(Buffer.from(\"abcd\"), \"utf8\", \"latin1\")";
     for f in ["", "buffer."] {
         assert_eq!(
