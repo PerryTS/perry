@@ -31,7 +31,6 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
     let copy = copy.map_or(0, crate::server::request::alloc_incoming_message);
     let reads = if copy != 0 { copy } else { request };
     if let Some(im) = get_handle_mut::<IncomingMessage>(reads) {
-        im.read_to_end = true;
         im.h2_stream = stream_handle;
     }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {

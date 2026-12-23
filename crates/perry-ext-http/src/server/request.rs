@@ -1,7 +1,9 @@
 //! `IncomingMessage` — the Node.js Readable stream returned to a
 //! `(req, res) => …` server handler. The whole body is buffered before the
-//! handler is dispatched, and is read as one chunk: [`arrive_body`] hands it over
-//! once the listeners of the request have run, and [`read_turn`] emits it.
+//! handler is dispatched: [`arrive_body`] and [`arrive_end`] hand it over as one
+//! chunk once the listeners of the request have run. From there an HTTP/2
+//! request is node's `Readable`, function by function
+//! (`lib/internal/streams/readable.js`).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -50,21 +52,32 @@ pub struct IncomingMessage {
     pub remote_port: u16,
     /// Event-name → list of registered listener closure pointers.
     pub listeners: HashMap<String, Vec<i64>>,
-    /// The buffered body was read: emitted, returned by `read()`, or discarded
-    /// by a flowing request without listeners.
+    /// The rest of the body is discarded, or a heap request's reader took it.
     pub data_emitted: bool,
     /// The body reached the stream ([`arrive_body`]). Until then `read()` finds
     /// nothing, as in Node, where it comes after the request's own event.
     pub(crate) arrived: bool,
+    /// The end of the body reached the stream ([`arrive_end`]).
+    pub(crate) ended: bool,
+    /// The body decoded by `setEncoding()`, as UTF-16LE: `read(size)` counts
+    /// its characters.
+    text: Option<Vec<u8>>,
+    undecoded: Vec<u8>,
+    /// How many bytes of `text`, or else of `body_bytes`, were read.
+    read_at: usize,
+    /// Node's compat request takes nothing from its stream before its first
+    /// `read()`; `waiting` is what came until then.
+    pulled: bool,
+    waiting: Vec<fn(i64)>,
     /// Node's `readableFlowing`: `None` until something chooses.
     pub(crate) flowing: Option<bool>,
-    /// A [`read_turn`] is already queued.
-    pub(crate) turn_queued: bool,
-    /// The next turn emits `'readable'`.
-    pub(crate) readable_pending: bool,
-    /// `'end'` follows the body even while the stream is not flowing: a
-    /// `read()` found its end, or it is an `Http2Stream`'s.
-    pub(crate) read_to_end: bool,
+    /// `pause()` was the last word.
+    paused: bool,
+    readable_listening: bool,
+    need_readable: bool,
+    emitted_readable: bool,
+    resume_scheduled: bool,
+    end_scheduled: bool,
     /// The server `Http2Stream` that reads this request, or zero.
     pub(crate) h2_stream: i64,
     /// True once `'end'` has fired.
@@ -130,10 +143,19 @@ impl IncomingMessage {
             listeners: HashMap::new(),
             data_emitted: false,
             arrived: true,
+            ended: true,
+            text: None,
+            undecoded: Vec::new(),
+            read_at: 0,
+            pulled: false,
+            waiting: Vec::new(),
             flowing: None,
-            turn_queued: false,
-            readable_pending: false,
-            read_to_end: false,
+            paused: false,
+            readable_listening: false,
+            need_readable: false,
+            emitted_readable: false,
+            resume_scheduled: false,
+            end_scheduled: false,
             h2_stream: 0,
             end_emitted: false,
             encoding: None,
@@ -164,6 +186,7 @@ impl IncomingMessage {
             self.remote_port,
         );
         copy.arrived = self.arrived;
+        copy.ended = self.ended;
         copy
     }
 
@@ -171,14 +194,65 @@ impl IncomingMessage {
         self.listeners.get(event).is_some_and(|ls| !ls.is_empty())
     }
 
-    /// Nothing is left to read before `'end'`.
-    fn at_end(&self) -> bool {
-        self.data_emitted || self.body_bytes.is_empty()
+    /// What `read()` takes from, and the bytes of one unit of its size.
+    fn buffer(&self) -> (&[u8], usize) {
+        match &self.text {
+            Some(text) => (text, 2),
+            None => (&self.body_bytes, 1),
+        }
     }
 
-    /// Node's `resume()`: a `'readable'` listener keeps the stream from flowing.
-    fn flow(&mut self) {
-        self.flowing = Some(!self.has_listeners("readable"));
+    /// Node's `readableLength`.
+    fn unread(&self) -> usize {
+        if !self.arrived || self.data_emitted {
+            return 0;
+        }
+        let (bytes, unit) = self.buffer();
+        bytes.len().saturating_sub(self.read_at) / unit
+    }
+
+    /// Take the next `units` as a Buffer, or a string after `setEncoding()`.
+    fn take(&mut self, units: usize) -> f64 {
+        const UTF16LE: Option<&str> = Some("utf16le");
+        let (bytes, unit) = self.buffer();
+        let end = self.read_at + units * unit;
+        let encoding = self.text.as_ref().and(UTF16LE);
+        let chunk = crate::client_surface::body_chunk_value(&bytes[self.read_at..end], encoding);
+        self.read_at = end;
+        chunk
+    }
+
+    /// Decode what is not read yet. Text stays as it was first decoded, and an
+    /// unfinished character waits for [`Self::decode_end`].
+    fn decode(&mut self) {
+        let Some(encoding) = self.encoding.as_deref().filter(|_| self.unread() > 0) else {
+            return;
+        };
+        if self.text.is_some() {
+            self.undecoded.clear();
+            return;
+        }
+        let rest = &self.body_bytes[self.read_at..];
+        let ready =
+            crate::client_surface::take_decodable(&mut self.undecoded, rest, encoding, false);
+        self.text = Some(utf16le(&ready, encoding));
+        self.read_at = 0;
+    }
+
+    /// Nothing more comes: decode what waited.
+    fn decode_end(&mut self) {
+        if let (Some(text), Some(encoding)) = (&mut self.text, self.encoding.as_deref()) {
+            let rest =
+                crate::client_surface::take_decodable(&mut self.undecoded, &[], encoding, true);
+            if !rest.is_empty() {
+                text.extend(utf16le(&rest, encoding));
+            }
+        }
+    }
+
+    /// Whether another reader, its stream, holds the body until this one asks.
+    fn pulls(&self) -> bool {
+        self.http2_compat && self.h2_stream == 0 && !self.pulled
     }
 }
 
@@ -188,6 +262,16 @@ unsafe extern "C" {
         controller: *mut perry_ffi::ObjectHeader,
     ) -> *mut perry_ffi::ObjectHeader;
     fn js_abort_controller_abort(controller: *mut perry_ffi::ObjectHeader);
+}
+
+/// `bytes` of whole characters in `encoding`, as UTF-16LE.
+fn utf16le(bytes: &[u8], encoding: &str) -> Vec<u8> {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let text = crate::client_surface::body_chunk_value(bytes, Some(encoding));
+    let text = scope.root_nanbox(text);
+    let name = JsValue::from_string_ptr(alloc_string("utf16le").as_raw());
+    let name = f64::from_bits(name.bits());
+    crate::client_incoming_read::unshift_bytes(text.get(), name).unwrap_or_default()
 }
 
 /// The request `handle` names: a registry message (HTTP/2 compat, upgrade,
@@ -593,6 +677,7 @@ pub extern "C" fn js_node_http_im_pause(handle: i64) {
     }
     if let Some(im) = message_mut(handle) {
         im.flowing = Some(false);
+        im.paused = true;
     }
 }
 
@@ -616,9 +701,16 @@ pub extern "C" fn js_node_http_im_resume(handle: i64) {
         crate::client_incoming_read::resume(handle);
         return;
     }
-    if let Some(im) = message_mut(handle) {
-        im.flow();
-        queue_read_turn(handle);
+    let Some(im) = message_mut(handle) else {
+        return;
+    };
+    im.paused = false;
+    if im.flowing == Some(true) {
+        return;
+    }
+    im.flowing = Some(!im.readable_listening);
+    if !std::mem::replace(&mut im.resume_scheduled, true) {
+        next_tick(handle, resume_turn);
     }
 }
 
@@ -705,8 +797,7 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
     if end_dest {
         add("end", end.get());
     }
-    im.flow();
-    queue_read_turn(handle);
+    js_node_http_im_resume(handle);
     dest.get()
 }
 
@@ -795,14 +886,19 @@ pub unsafe extern "C" fn js_node_http_im_on(
             .or_default()
             .push(callback);
         match event.as_str() {
-            "data" if im.flowing != Some(false) => {
-                im.flow();
-                queue_read_turn(handle);
-            }
-            "readable" => {
+            "data" if im.flowing != Some(false) => js_node_http_im_resume(handle),
+            "readable" if !im.end_emitted && !im.readable_listening => {
+                im.readable_listening = true;
+                im.need_readable = true;
                 im.flowing = Some(false);
-                im.readable_pending = true;
-                queue_read_turn(handle);
+                im.emitted_readable = false;
+                if im.unread() > 0 {
+                    emit_readable(handle);
+                } else {
+                    next_tick(handle, |handle| {
+                        read(handle, 0.0);
+                    });
+                }
             }
             _ => {}
         }
@@ -822,12 +918,20 @@ pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) -> bool {
     if !remove_from(&mut im.listeners, event, callback) {
         return false;
     }
-    if event == "readable" && !im.has_listeners("readable") {
-        im.flowing = None;
-        if im.has_listeners("data") {
-            im.flow();
-            queue_read_turn(handle);
-        }
+    if event == "readable" {
+        next_tick(handle, |handle| {
+            let Some(im) = message_mut(handle) else {
+                return;
+            };
+            im.readable_listening = im.has_listeners("readable");
+            if im.resume_scheduled && !im.paused {
+                im.flowing = Some(true);
+            } else if im.has_listeners("data") {
+                js_node_http_im_resume(handle);
+            } else if !im.readable_listening {
+                im.flowing = None;
+            }
+        });
     }
     true
 }
@@ -985,6 +1089,7 @@ pub unsafe extern "C" fn js_node_http_im_set_encoding(
     let encoding = read_string_header(encoding_ptr as *mut _).unwrap_or_else(|| "utf8".to_string());
     if let Some(im) = message_mut(handle) {
         im.encoding = Some(encoding);
+        im.decode();
     }
     handle
 }
@@ -1006,57 +1111,112 @@ pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callbac
     handle
 }
 
-/// `req.read()` — the whole buffered body the first time, then `null`.
+/// `req.read([size])`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_read(handle: i64, size: f64) -> f64 {
+    unsafe extern "C" {
+        fn js_parse_int_value(value: f64, radix: f64) -> f64;
+    }
     if let Some(v) = crate::server::request_payload::call(handle, b"read", &[size]) {
         return v;
     }
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         return crate::client_incoming_read::read(handle, size);
     }
+    let value = JsValue::from_bits(size.to_bits());
+    let size = if value.is_undefined() {
+        f64::NAN
+    } else if value.is_number() && value.to_number().fract() == 0.0 {
+        value.to_number()
+    } else {
+        JsValue::from_bits(unsafe { js_parse_int_value(size, 10.0) }.to_bits()).to_number()
+    };
+    if size > (1u32 << 30) as f64 {
+        perry_ffi::throw_with_code(
+            &format!(
+                "The value of \"size\" is out of range. It must be <= 1GiB. Received {}",
+                crate::agent::format_received_number(size)
+            ),
+            "ERR_OUT_OF_RANGE",
+            perry_ffi::ErrorKind::RangeError,
+        );
+    }
+    read(handle, size)
+}
+
+/// Node's `Readable.prototype.read`, where `NaN` asks for everything.
+fn read(handle: i64, size: f64) -> f64 {
     let null = f64::from_bits(crate::server::types::TAG_NULL);
-    let Some(im) = message_mut(handle).filter(|im| im.arrived && !im.destroyed) else {
+    let Some(im) = message_mut(handle).filter(|im| !im.retired) else {
         return null;
     };
-    im.read_to_end = true;
-    queue_read_turn(handle);
-    if im.at_end() {
+    if im.pulls() {
+        im.pulled = true;
+        for arrive in std::mem::take(&mut im.waiting) {
+            next_tick(handle, arrive);
+        }
+    }
+    if size != 0.0 {
+        im.emitted_readable = false;
+    }
+    let length = im.unread();
+    if size == 0.0 && im.need_readable && im.ended && length > 0 {
+        emit_readable(handle);
         return null;
     }
-    im.data_emitted = true;
-    // Node emits `'readable'` once more when the stream reaches its end.
-    im.readable_pending = im.has_listeners("readable");
-    let listeners = im.listeners.get("data").cloned().unwrap_or_default();
+    let units = if size <= 0.0 {
+        0
+    } else if size.is_nan() || (im.ended && size > length as f64) {
+        length
+    } else if size <= length as f64 {
+        size as usize
+    } else {
+        0
+    };
+    if units == 0 {
+        if !im.ended {
+            im.need_readable = true;
+        } else if length == 0 {
+            schedule_end(handle);
+        }
+        return null;
+    }
     let scope = perry_ffi::TransientRootScope::enter();
-    let listeners = scope.root_addrs(&listeners);
-    let chunk = crate::client_surface::body_chunk_value(&im.body_bytes, im.encoding.as_deref());
-    let chunk = scope.root_nanbox(chunk);
-    let listeners: Vec<i64> = listeners.iter().map(|listener| listener.get()).collect();
+    let chunk = scope.root_nanbox(im.take(units));
+    if units == length {
+        if !im.ended {
+            im.need_readable = true;
+        } else if size != units as f64 {
+            schedule_end(handle);
+        }
+    }
+    let listeners = im.listeners.get("data").cloned().unwrap_or_default();
     emit_to_listeners(&listeners, || [chunk.get()]);
     chunk.get()
 }
 
-/// `req[Symbol.asyncIterator]()` — the body as one chunk, none when it is
-/// empty or was already read.
+/// `req[Symbol.asyncIterator]()` — what is left of the body as one chunk, none
+/// when it is empty or was already read.
 pub(crate) fn async_iterator(handle: i64) -> f64 {
     unsafe extern "C" {
         fn js_make_single_value_async_iterator(value: f64) -> f64;
     }
-    let chunk = match message_mut(handle).filter(|im| !im.destroyed) {
-        Some(im) => {
-            im.read_to_end = true;
-            queue_read_turn(handle);
-            let unread = !im.at_end();
-            im.data_emitted = true;
-            unread.then(|| {
-                crate::client_surface::body_chunk_value(&im.body_bytes, im.encoding.as_deref())
-            })
-        }
-        None => None,
-    };
     let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    unsafe { js_make_single_value_async_iterator(chunk.unwrap_or(undefined)) }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let chunk = message_mut(handle)
+        .filter(|im| !im.destroyed)
+        .and_then(|im| {
+            if !std::mem::replace(&mut im.arrived, true) {
+                im.decode();
+            }
+            im.decode_end();
+            let unread = im.unread();
+            (unread > 0).then(|| im.take(unread))
+        });
+    let chunk = scope.root_nanbox(chunk.unwrap_or(undefined));
+    // The iterator reads on until the end.
+    js_node_http_im_resume(handle);
+    unsafe { js_make_single_value_async_iterator(chunk.get()) }
 }
 
 // ============================================================================
@@ -1066,84 +1226,132 @@ pub(crate) fn async_iterator(handle: i64) -> f64 {
 /// The body of an HTTP/2 request reaches its stream, ahead of its end
 /// ([`arrive_end`]).
 pub(crate) fn arrive_body(handle: i64) {
-    if super::request_payload::is_request(handle) {
+    let Some(im) = arriving(handle, arrive_body).filter(|im| !im.arrived) else {
+        return;
+    };
+    im.arrived = true;
+    im.decode();
+    if im.unread() == 0 {
         return;
     }
-    if let Some(im) = message_mut(handle) {
-        im.arrived = true;
-        read_now(handle, false);
+    if im.flowing == Some(true) && im.has_listeners("data") {
+        read(handle, f64::NAN);
+    } else if im.need_readable {
+        emit_readable(handle);
     }
 }
 
 /// The end of the body reaches the stream.
 pub(crate) fn arrive_end(handle: i64) {
-    if !super::request_payload::is_request(handle) {
-        read_now(handle, true);
+    let Some(im) = arriving(handle, arrive_end) else {
+        return;
+    };
+    im.ended = true;
+    im.decode_end();
+    im.need_readable = false;
+    im.emitted_readable = true;
+    let is_stream = im.h2_stream != 0;
+    readable_turn(handle);
+    if is_stream {
+        read(handle, 0.0);
     }
 }
 
-/// Queue a [`read_turn`] as a next-tick job, as Node's `resume()` and
-/// `emitReadable()` do.
-fn queue_read_turn(handle: i64) {
+/// The request `arrive` applies to now: not a heap one, which has its own
+/// reader, nor one that emits nothing more or has not asked yet.
+fn arriving(handle: i64, arrive: fn(i64)) -> Option<&'static mut IncomingMessage> {
+    if super::request_payload::is_request(handle) {
+        return None;
+    }
+    let im = live(handle)?;
+    if im.pulls() {
+        im.waiting.push(arrive);
+        return None;
+    }
+    Some(im)
+}
+
+/// A destroyed or retired request emits nothing.
+fn live(handle: i64) -> Option<&'static mut IncomingMessage> {
+    message_mut(handle).filter(|im| !im.destroyed && !im.retired)
+}
+
+/// Run `turn` on the request as a next-tick job.
+fn next_tick(handle: i64, turn: fn(i64)) {
     unsafe extern "C" {
         fn js_queue_next_tick(callback: i64);
     }
-    let Some(im) = message_mut(handle) else {
-        return;
-    };
-    // The arrival reads what was asked for before it.
-    if !im.arrived || std::mem::replace(&mut im.turn_queued, true) {
-        return;
-    }
-    let turn = perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(read_turn, 0; with_flags(perry_ffi::FN_BUILTIN)),
-        1,
+    let closure = perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(run_turn, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        2,
     );
     // The boxed handle keeps a request retired meanwhile, and so its id, from
     // being reused before the turn.
     unsafe {
-        perry_ffi::set_closure_capture_f64(turn, 0, handle_to_pointer_f64(handle));
-        js_queue_next_tick(turn as i64);
+        perry_ffi::set_closure_capture_f64(closure, 0, handle_to_pointer_f64(handle));
+        perry_ffi::set_closure_capture_f64(closure, 1, turn as usize as f64);
+        js_queue_next_tick(closure as i64);
     }
 }
 
-unsafe extern "C" fn read_turn(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
-    let request = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
-    read_now((request.to_bits() & PTR_MASK) as i64, true);
+unsafe extern "C" fn run_turn(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    let capture = |index| unsafe { perry_ffi::closure_capture_f64(closure, index) };
+    // SAFETY: `next_tick` stored a `fn(i64)`; its address fits a double.
+    let turn = unsafe { std::mem::transmute::<usize, fn(i64)>(capture(1) as usize) };
+    turn((capture(0).to_bits() & PTR_MASK) as i64);
     f64::from_bits(crate::server::types::TAG_UNDEFINED)
 }
 
-/// One step of the stream: `'readable'`, then `'end'` or the body. `'end'`
-/// waits for the turn after the body, which `queue_end` queues. A destroyed or
-/// retired request emits nothing.
-fn read_now(handle: i64, queue_end: bool) {
-    let live = |handle: i64| message_mut(handle).filter(|im| !im.destroyed && !im.retired);
-    let Some(im) = live(handle) else { return };
-    im.turn_queued = false;
-    if std::mem::take(&mut im.readable_pending) && !im.end_emitted {
-        let listeners = im.listeners.get("readable").cloned().unwrap_or_default();
-        emit_no_arg_to_listeners(&listeners);
-    }
-    let Some(im) = live(handle).filter(|im| !im.turn_queued && !im.end_emitted) else {
+/// Node's `emitReadable`.
+fn emit_readable(handle: i64) {
+    let Some(im) = message_mut(handle) else {
         return;
     };
-    let flowing = im.flowing == Some(true);
-    if im.at_end() {
-        if flowing || im.read_to_end {
-            emit_end(handle);
-        }
-    } else if flowing {
-        im.data_emitted = true;
-        if queue_end {
-            queue_read_turn(handle);
-        }
-        let listeners = im.listeners.get("data").cloned().unwrap_or_default();
-        emit_to_listeners(&listeners, || {
-            let encoding = im.encoding.as_deref();
-            [crate::client_surface::body_chunk_value(
-                &im.body_bytes,
-                encoding,
-            )]
+    im.need_readable = false;
+    if !std::mem::replace(&mut im.emitted_readable, true) {
+        next_tick(handle, readable_turn);
+    }
+}
+
+/// Node's `emitReadable_`.
+fn readable_turn(handle: i64) {
+    if let Some(im) = live(handle).filter(|im| im.unread() > 0 || im.ended) {
+        let listeners = im.listeners.get("readable").cloned().unwrap_or_default();
+        emit_no_arg_to_listeners(&listeners);
+        im.emitted_readable = false;
+    }
+    if let Some(im) = message_mut(handle) {
+        im.need_readable |= im.flowing != Some(true) && !im.ended;
+    }
+    flow(handle);
+}
+
+/// Node's `resume_`.
+fn resume_turn(handle: i64) {
+    read(handle, 0.0);
+    if let Some(im) = message_mut(handle) {
+        im.resume_scheduled = false;
+    }
+    flow(handle);
+}
+
+/// Node's `flow`.
+fn flow(handle: i64) {
+    while live(handle).is_some_and(|im| im.flowing == Some(true))
+        && read(handle, f64::NAN).to_bits() != crate::server::types::TAG_NULL
+    {}
+}
+
+/// Node's `endReadable`.
+fn schedule_end(handle: i64) {
+    let Some(im) = message_mut(handle).filter(|im| !im.end_emitted) else {
+        return;
+    };
+    if !std::mem::replace(&mut im.end_scheduled, true) {
+        next_tick(handle, |handle| {
+            if live(handle).is_some_and(|im| !im.end_emitted) {
+                emit_end(handle);
+            }
         });
     }
 }
@@ -1252,6 +1460,7 @@ pub(crate) fn retire_incoming_message(handle: i64) {
         }
         im.listeners = HashMap::new();
         im.body_bytes = Vec::new();
+        im.text = None;
     } else {
         perry_ffi::drop_handle(handle);
         return;
