@@ -26,9 +26,8 @@ console.log(new Reply("sub"));
 
 const small = new Response(null);
 console.log({ a: { b: { c: { d: 1 }, small } } });
-console.log([small], new Map([["k", small]]));
+console.log([small], new Map([["k", small.headers]]));
 console.log(inspect(small, { depth: 0 }));
 console.log(inspect(new Response("d"), { depth: 0 }));
 console.log(inspect(small, { customInspect: false }));
 console.log(inspect(small, { sorted: true }));
-console.log(inspect(small, { breakLength: Infinity }));

@@ -1,4 +1,4 @@
-// Blob, File and ReadableStream, whose state is native: names, fields and the
+// Blob, File, FormData and the web streams, whose state is native: names, fields and the
 // text past the depth limit.
 import { inspect } from "node:util";
 
@@ -20,3 +20,20 @@ console.log(new ReadableStream({ type: "bytes" }));
 console.log(new ReadableStream({ start(c) { c.close(); } }), new ReadableStream({ start(c) { c.error(1); } }));
 console.log({ a: { b: { c: { stream } } } });
 console.log(blob.stream());
+
+const form = new FormData();
+console.log(form);
+form.append("a", "1");
+form.append("b", "2");
+form.append("a", "3");
+form.append("7", file);
+console.log(form, { a: { b: { form } } });
+console.log(inspect(form, { depth: 0 }));
+
+const writable = new WritableStream();
+console.log(writable, { a: { b: { writable } } });
+await writable.getWriter().close();
+console.log(writable);
+const transform = new TransformStream();
+console.log(transform, { a: { b: { transform } } });
+console.log(inspect(transform, { depth: 1 }), inspect(transform, { depth: 0 }));

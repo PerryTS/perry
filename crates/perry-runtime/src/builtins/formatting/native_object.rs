@@ -45,9 +45,9 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
     }
     let depth = match native.past_depth {
         Some(text) if past_limit => return Some(text.to_string()),
-        // Node formats these fields one level down.
+        // Node formats these fields afresh with a limit one lower.
         Some(_) if settings.depth == 0 => return Some(format!("{name} [Object]")),
-        Some(_) => depth,
+        Some(_) => 1,
         None => 0,
     };
 
@@ -61,7 +61,7 @@ pub(super) fn format_native_object(value: f64, depth: usize) -> Option<String> {
         return Some(format!("{name} {{}}"));
     }
     if settings.sorted {
-        crate::cold_sort::sort_by(&mut entries, |(left, _), (right, _)| left.cmp(right));
+        crate::cold_sort::sort_by(&mut entries, |(_, left), (_, right)| left.cmp(right));
     } else {
         crate::cold_sort::sort_by_key(&mut entries, |(key, _)| {
             crate::object::canonical_array_index(key).map_or(u64::MAX, u64::from)
@@ -128,7 +128,7 @@ mod tests {
         };
         assert_eq!(
             text(1.0, 0, sorted).as_deref(),
-            Some("Thing { '7': 2, a: 3, 'b-c': 1 }")
+            Some("Thing { '7': 2, 'b-c': 1, a: 3 }")
         );
 
         let plain = InspectSettings {

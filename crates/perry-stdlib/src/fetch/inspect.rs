@@ -1,5 +1,5 @@
-//! What `util.inspect` prints of a `Response`, `Request`, `Blob`, `File` and
-//! `Headers`: Node's fields, in Node's order.
+//! What `util.inspect` prints of a `Response`, `Request`, `Blob`, `File`,
+//! `FormData` and `Headers`: Node's fields, in Node's order.
 
 use super::*;
 use perry_runtime::builtins::NativeInspect;
@@ -22,6 +22,7 @@ pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
             2 => ("Request", None, request_fields),
             4 => ("Blob", Some("[Blob]"), blob_fields),
             5 => ("File", Some("[File]"), blob_fields),
+            6 => ("FormData", None, form_data_inspect_fields),
             _ => return None,
         };
     Some(NativeInspect {
