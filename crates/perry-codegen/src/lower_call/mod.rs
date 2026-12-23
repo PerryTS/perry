@@ -51,6 +51,7 @@ mod closure_analysis;
 mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
+pub(crate) mod member_call;
 #[cfg(test)]
 mod nested_new_this_tests;
 pub(crate) mod unborn_site;
@@ -863,31 +864,8 @@ fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Res
     {
         return Ok(value);
     }
-    if let Expr::PropertyGet {
-        object,
-        property,
-        byte_offset,
-        ..
-    } = callee
-    {
-        use perry_hir::folded_call::{
-            direct_array_call, Site, SITE_ARRAY_MEMBER, SITE_DIRECT_ARRAY,
-        };
-        if !ctx.wpfacts_off
-            && direct_array_call(callee, args.len())
-            && ctx
-                .wpfacts
-                .method_sites
-                .get(&(Site::Callee(*byte_offset), property.clone()))
-                .is_some_and(|flags| flags & SITE_DIRECT_ARRAY != 0)
-        {
-            debug_assert!(
-                ctx.wpfacts.method_sites[&(Site::Callee(*byte_offset), property.clone())]
-                    & SITE_ARRAY_MEMBER
-                    != 0
-            );
-            return crate::lower_array_method::lower_array_method(ctx, object, property, args);
-        }
+    if let Some(value) = member_call::try_lower(ctx, callee, args)? {
+        return Ok(value);
     }
     // b1: a call the facts prove a field element read is that read.
     if let Some(value) = field_read_call::try_lower(ctx, callee, args)? {

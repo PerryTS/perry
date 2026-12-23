@@ -456,7 +456,9 @@ pub(super) fn try_local_array_methods(
                                 return Ok(Ok(Expr::Call {
                                     byte_end: 0,
                                     callee: Box::new(Expr::PropertyGet {
-                                        byte_end: 0,
+                                        // The source callee's span: it names
+                                        // the call to the facts.
+                                        byte_end: member.span.hi.0,
                                         object: Box::new(Expr::LocalGet(array_id)),
                                         property: "push".to_string(),
                                         byte_offset: crate::lower::call_token(call),

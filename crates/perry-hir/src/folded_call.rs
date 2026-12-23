@@ -66,6 +66,25 @@ pub const SITE_ARRAY_MEMBER: u16 = 2;
 /// nullish, so no dispatch may rely on it (wpfacts `method_sites`).
 pub const SITE_ARRAY_MEMBER_OR_NULLISH: u16 = 128;
 
+/// [`SITE_ARRAY_MEMBER_OR_NULLISH`] over the `Map` family: every receiver
+/// value is `null`, `undefined` or a realm-born Map whose member is the
+/// realm's `Map.prototype` built-in. Beside [`SITE_MAP`] no receiver is
+/// nullish.
+pub const SITE_MAP_MEMBER_OR_NULLISH: u16 = 512;
+
+/// [`SITE_MAP_MEMBER_OR_NULLISH`] for `Set` (beside [`SITE_SET`]).
+pub const SITE_SET_MEMBER_OR_NULLISH: u16 = 1024;
+
+/// Every receiver value is a primitive string and the member is the realm's
+/// `String.prototype` built-in, at every copy of the site (the solver's
+/// `NativeMember` verdict over the String family). Unlike
+/// [`SITE_DIRECT_STRING`] nothing is claimed about the arguments.
+pub const SITE_STRING_MEMBER: u16 = 2048;
+
+/// [`SITE_STRING_MEMBER`] over the receiver values that are not `null` or
+/// `undefined` (whose member read throws before the arguments).
+pub const SITE_STRING_MEMBER_OR_NULLISH: u16 = 4096;
+
 /// Every value reaching the receiver is a `Map` the realm bore (`new Map`),
 /// at every copy of the site (wpfacts `method_sites`). Nothing about the
 /// member: an own or prototype `get` is the own-override guard's question.
@@ -93,6 +112,13 @@ pub const SITE_DIRECT_ARRAY: u16 = 64;
 /// those Maps. That arm calls the kind-typed entry; the ordinary and the
 /// primitive arms keep the generic call (wpfacts `certify`).
 pub const SITE_DIRECT_MAP_ARM: u16 = 256;
+
+/// Does the callee read name its site in the source (its offset is the
+/// facts' key)?
+pub fn named_callee(callee: &Expr) -> bool {
+    matches!(callee, Expr::PropertyGet { byte_offset, byte_end, .. }
+        if *byte_offset != 0 && byte_end > byte_offset)
+}
 
 pub fn direct_array_call(callee: &Expr, arity: usize) -> bool {
     matches!(callee, Expr::PropertyGet { byte_offset, byte_end, property, .. }
