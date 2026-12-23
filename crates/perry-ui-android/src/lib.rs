@@ -306,6 +306,7 @@ pub extern "C" fn Java_com_perry_app_PerryBridge_nativeMain(
                                     if let Ok(path) = abs_jstr.try_to_string(env) {
                                         let _ = std::fs::create_dir_all(&path);
                                         let _ = std::env::set_current_dir(&path);
+                                        perry_runtime::agent_state::process_dir_changed();
                                     }
                                 }
                             }
