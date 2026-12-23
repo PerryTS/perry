@@ -218,3 +218,37 @@ fn a_reset_stream_is_a_gone_peer_while_its_session_lives() {
     assert!(peek(f.conn, |_| ()).is_some());
     assert!(response::stream_receiver_gone(f.response));
 }
+
+/// A read asked for before the request is over never runs once it is retired
+/// or destroyed, and `'end'` is not reported for a body no one took.
+#[test]
+fn a_retired_or_destroyed_request_reads_nothing() {
+    use crate::server::request::{self, IncomingMessage};
+    let message = || {
+        let mut im = IncomingMessage::new(
+            "POST".into(),
+            "/".into(),
+            Default::default(),
+            Vec::new(),
+            b"body".to_vec(),
+            String::new(),
+            0,
+        );
+        im.arrived = false;
+        im.flowing = Some(true);
+        request::alloc_incoming_message(im)
+    };
+    crate::test_runtime::initialize();
+    let destroyed = message();
+    request::message_mut(destroyed).unwrap().destroyed = true;
+    request::arrive_body(destroyed);
+    let im = request::message_mut(destroyed).unwrap();
+    assert!(!im.data_emitted && !im.end_emitted);
+
+    let retired = message();
+    request::retire_incoming_message(retired);
+    request::arrive_body(retired);
+    let im = request::message_mut(retired).unwrap();
+    assert!(!im.data_emitted && im.body_bytes.is_empty() && im.listeners.is_empty());
+    perry_ffi::drop_handle(destroyed);
+}

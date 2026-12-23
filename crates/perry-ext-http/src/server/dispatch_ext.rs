@@ -137,6 +137,8 @@ fn is_incoming_message_member(name: &str) -> bool {
         "on" | "addListener"
             | "once"
             | "prependOnceListener"
+            | "removeListener"
+            | "off"
             | "setEncoding"
             | "setTimeout"
             | "pause"

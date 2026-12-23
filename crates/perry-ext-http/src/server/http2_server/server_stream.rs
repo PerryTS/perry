@@ -28,9 +28,13 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
         .filter(|_| shared)
         .map(|im| im.unread_copy());
     let copy = copy.map_or(0, crate::server::request::alloc_incoming_message);
+    let reads = if copy != 0 { copy } else { request };
+    if let Some(im) = get_handle_mut::<IncomingMessage>(reads) {
+        im.read_to_end = true;
+    }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
         stream.exchange = Some(StreamExchange {
-            request: if copy != 0 { copy } else { request },
+            request: reads,
             response,
             owns_request: copy != 0,
         });
@@ -38,6 +42,12 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
     if let Some(state) = response_state_mut(response) {
         state.h2_stream = stream_handle;
     }
+}
+
+/// The copy of the request that only `stream_handle` reads.
+pub(super) fn own_request(stream_handle: i64) -> Option<i64> {
+    let exchange = get_handle::<Http2StreamHandle>(stream_handle)?.exchange?;
+    exchange.owns_request.then_some(exchange.request)
 }
 
 /// The pair of `response` is about to be retired and its ids reused: neither
@@ -69,18 +79,12 @@ pub(super) fn release_exchange(stream_handle: i64) {
         return;
     };
     let answered = response_state(exchange.response).is_some_and(|state| state.writable_ended);
-    let unread = get_handle_mut::<IncomingMessage>(exchange.request)
-        .filter(|im| answered && !im.end_emitted)
-        .and_then(|im| {
-            im.end_emitted = true;
-            im.listeners.get("end").cloned()
-        });
+    if answered {
+        crate::server::request::end_unread(exchange.request);
+    }
     // The copy is no one else's to release.
     if exchange.owns_request {
         crate::server::request::retire_incoming_message(exchange.request);
-    }
-    if let Some(listeners) = unread {
-        emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
     }
 }
 
@@ -119,6 +123,20 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
                     this
                 }
             };
+            this
+        }
+        "removeListener" | "off" if args.len() >= 2 => {
+            let event = raw_event_name(args[0]).unwrap_or_default();
+            if matches!(event.as_str(), "data" | "end" | "readable") {
+                on_request();
+            } else if let Some(listeners) = get_handle_mut::<Http2StreamHandle>(handle)
+                .and_then(|stream| stream.listeners.get_mut(&event))
+            {
+                let callback = closure_arg(Some(args[1]));
+                if let Some(at) = listeners.iter().rposition(|entry| *entry == callback) {
+                    listeners.remove(at);
+                }
+            }
             this
         }
         "setEncoding" | "pause" | "resume" => {
@@ -367,13 +385,36 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     }
 }
 
-/// `stream.close([code])`: reset the stream.
+/// `stream.close([code])`. After `end()` node resets the stream without an
+/// error only once the response is out, and the transport then finishes it.
+pub(super) fn close_when_finished(handle: i64, code: u32) {
+    let response = get_handle::<Http2StreamHandle>(handle)
+        .and_then(|stream| stream.exchange)
+        .and_then(|exchange| response_state(exchange.response));
+    if code != 0 || response.is_none_or(|state| !state.writable_ended) {
+        close(handle, code);
+    } else if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
+        stream.closed = true;
+        discard_body(stream);
+    }
+}
+
+/// A closed stream emits no more of its request body, only its end.
+fn discard_body(stream: &mut Http2StreamHandle) {
+    let request = stream.exchange.map_or(0, |exchange| exchange.request);
+    if let Some(im) = get_handle_mut::<IncomingMessage>(request) {
+        im.data_emitted = true;
+    }
+}
+
+/// Reset the stream.
 pub(super) fn close(handle: i64, code: u32) {
     let turnloop = turnloop_target_of_stream(handle);
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
         stream.closed = true;
         stream.destroyed = true;
         stream.rst_code = code as i32;
+        discard_body(stream);
     }
     if let Some((conn, h2_id)) = turnloop {
         crate::server::turnloop_h2::destroy_stream(conn, h2_id, code);
@@ -384,6 +425,12 @@ pub(super) fn close(handle: i64, code: u32) {
 fn destroy(handle: i64, error: Option<f64>) {
     if get_handle::<Http2StreamHandle>(handle).is_none_or(|stream| stream.destroyed) {
         return;
+    }
+    if let Some(im) = get_handle::<Http2StreamHandle>(handle)
+        .and_then(|stream| stream.exchange)
+        .and_then(|exchange| get_handle_mut::<IncomingMessage>(exchange.request))
+    {
+        im.destroyed = true;
     }
     let error = error.filter(|error| !is_nullish(*error));
     let scope = perry_ffi::TransientRootScope::enter();

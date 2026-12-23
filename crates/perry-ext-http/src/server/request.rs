@@ -1,22 +1,7 @@
 //! `IncomingMessage` — the Node.js Readable stream returned to a
-//! `(req, res) => …` server handler. Phase 1 buffers the full body
-//! before dispatching the handler; `.on('data', cb)` and
-//! `.on('end', cb)` fire synchronously against the buffered bytes.
-//!
-//! The synchronous-emit semantics matter because the canonical
-//! Express body-collection pattern is:
-//!
-//! ```js
-//! const body = await new Promise(resolve => {
-//!   const chunks = [];
-//!   req.on('data', c => chunks.push(c));
-//!   req.on('end',  () => resolve(Buffer.concat(chunks)));
-//! });
-//! ```
-//!
-//! As long as we emit `'data'` on the first registration and `'end'`
-//! on its registration, the Promise resolves correctly through
-//! the microtask queue.
+//! `(req, res) => …` server handler. The whole body is buffered before the
+//! handler is dispatched, and is read as one chunk: [`arrive_body`] hands it over
+//! once the listeners of the request have run, and [`read_turn`] emits it.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -65,25 +50,23 @@ pub struct IncomingMessage {
     pub remote_port: u16,
     /// Event-name → list of registered listener closure pointers.
     pub listeners: HashMap<String, Vec<i64>>,
-    /// True once the buffered body has been emitted to a `'data'`
-    /// listener — used to dedupe synchronous emit on multiple
-    /// `req.on('data', …)` registrations.
+    /// The buffered body was read: emitted, returned by `read()`, or discarded
+    /// by a flowing request without listeners.
     pub data_emitted: bool,
-    /// A 'readable' turn is already queued (see `schedule_readable_turn`).
-    pub readable_scheduled: bool,
-    /// True once `req.pipe(dest)` or `req.read()` took the buffered body.
-    /// `'data'` listeners do not set it: the body reaches them synchronously
-    /// when they register, so a `pipe` wired up right after still has to
-    /// deliver it (`req.once('data', f); req.pipe(busboy)`).
-    pub body_taken: bool,
+    /// The body reached the stream ([`arrive_body`]). Until then `read()` finds
+    /// nothing, as in Node, where it comes after the request's own event.
+    pub(crate) arrived: bool,
+    /// Node's `readableFlowing`: `None` until something chooses.
+    pub(crate) flowing: Option<bool>,
+    /// A [`read_turn`] is already queued.
+    pub(crate) turn_queued: bool,
+    /// The next turn emits `'readable'`.
+    pub(crate) readable_pending: bool,
+    /// `'end'` follows the body even while the stream is not flowing: a
+    /// `read()` found its end, or it is an `Http2Stream`'s.
+    pub(crate) read_to_end: bool,
     /// True once `'end'` has fired.
     pub end_emitted: bool,
-    /// Pause/resume flag — toggled by `.pause()` / `.resume()`. Phase 1
-    /// honors this only for the synthetic data emit.
-    pub paused: bool,
-    /// `.resume()` ran with no `'data'` listener: the body is discarded on the
-    /// next turn if none has come.
-    pub(crate) discarding: bool,
     /// Encoding requested through `req.setEncoding(enc)`. `None`
     /// preserves Node's default Buffer chunks.
     pub encoding: Option<String>,
@@ -144,11 +127,12 @@ impl IncomingMessage {
             remote_port,
             listeners: HashMap::new(),
             data_emitted: false,
-            readable_scheduled: false,
-            body_taken: false,
+            arrived: true,
+            flowing: None,
+            turn_queued: false,
+            readable_pending: false,
+            read_to_end: false,
             end_emitted: false,
-            paused: false,
-            discarding: false,
             encoding: None,
             trailers: HashMap::new(),
             signal_controller: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -167,7 +151,7 @@ impl IncomingMessage {
 
     /// The same message with nothing read from it yet.
     pub(crate) fn unread_copy(&self) -> Self {
-        Self::new(
+        let mut copy = Self::new(
             self.method.clone(),
             self.url.clone(),
             self.headers.clone(),
@@ -175,7 +159,23 @@ impl IncomingMessage {
             self.body_bytes.clone(),
             self.remote_address.clone(),
             self.remote_port,
-        )
+        );
+        copy.arrived = self.arrived;
+        copy
+    }
+
+    fn has_listeners(&self, event: &str) -> bool {
+        self.listeners.get(event).is_some_and(|ls| !ls.is_empty())
+    }
+
+    /// Nothing is left to read before `'end'`.
+    fn at_end(&self) -> bool {
+        self.data_emitted || self.body_bytes.is_empty()
+    }
+
+    /// Node's `resume()`: a `'readable'` listener keeps the stream from flowing.
+    fn flow(&mut self) {
+        self.flowing = Some(!self.has_listeners("readable"));
     }
 }
 
@@ -581,9 +581,7 @@ pub extern "C" fn js_node_http_im_remote_port(handle: i64) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// `req.pause()` — record the paused flag. Phase 1 only honors it for
-/// the synthetic single-shot data emit (a paused request defers its
-/// `'data'` event until the next `resume()` or `read()`).
+/// `req.pause()` — hold the body until `resume()`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_pause(handle: i64) {
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
@@ -591,7 +589,7 @@ pub extern "C" fn js_node_http_im_pause(handle: i64) {
         return;
     }
     if let Some(im) = message_mut(handle) {
-        im.paused = true;
+        im.flowing = Some(false);
     }
 }
 
@@ -608,61 +606,16 @@ pub extern "C" fn js_node_http_im_pause_self(handle: i64) -> i64 {
     handle
 }
 
-/// `req.resume()` — clear the paused flag. If a `'data'` listener was
-/// registered while paused and we still have body bytes to emit,
-/// the event-loop iterator will pick the request up on its next pass.
+/// `req.resume()` — let the body flow from the next turn on.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_resume(handle: i64) {
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         crate::client_incoming_read::resume(handle);
         return;
     }
-    let mut should_emit_data = false;
-    let mut should_emit_end = false;
-    let body_bytes;
-    let data_listeners;
-    let end_listeners;
-    let encoding;
     if let Some(im) = message_mut(handle) {
-        im.paused = false;
-        body_bytes = im.body_bytes.clone();
-        data_listeners = im.listeners.get("data").cloned().unwrap_or_default();
-        end_listeners = im.listeners.get("end").cloned().unwrap_or_default();
-        encoding = im.encoding.clone();
-        // #4909 — only consume the one-shot emit flags when a listener is
-        // actually present. `req.resume(); req.on('end', cb)` (the canonical
-        // body-drain pattern) registers the listener one statement AFTER
-        // resume; marking `end_emitted` here meant `im_on`'s sync-emit arm
-        // saw the event as already delivered and the server hung without
-        // ever responding.
-        if !im.data_emitted && !im.body_bytes.is_empty() && !data_listeners.is_empty() {
-            should_emit_data = true;
-            im.data_emitted = true;
-        }
-        if !im.data_emitted && !im.body_bytes.is_empty() {
-            im.discarding = true;
-            schedule_readable_turn(handle);
-            return;
-        }
-        if !im.end_emitted && !end_listeners.is_empty() {
-            should_emit_end = true;
-            im.end_emitted = true;
-            im.complete = true;
-        }
-    } else {
-        return;
-    }
-    // #8163: the `'end'` snapshot crosses the `'data'` emits, which run JS and
-    // can trigger a moving collection — root it and re-read at use.
-    // (`emit_data_to_listeners` roots its own snapshot internally.)
-    let scope = perry_ffi::TransientRootScope::enter();
-    let end_rooted = scope.root_addrs(&end_listeners);
-    if should_emit_data {
-        emit_data_to_listeners(&data_listeners, &body_bytes, encoding.as_deref());
-    }
-    if should_emit_end {
-        let end_listeners: Vec<i64> = end_rooted.iter().map(|cb| cb.get()).collect();
-        emit_end_to_listeners(&end_listeners);
+        im.flow();
+        queue_read_turn(handle);
     }
 }
 
@@ -704,69 +657,79 @@ pub extern "C" fn js_node_http_im_destroy(handle: i64) {
     close_incoming_message(handle);
 }
 
-/// `req.pipe(dest, options)` — a server request's body is already buffered
-/// when the handler runs, so piping writes it to `dest` as one chunk and ends
-/// `dest` (unless `options.end === false`), the way a Readable flows into its
-/// destination. Returns `dest`, per Node's pipe-returns-destination contract.
-/// A body an earlier pipe or `read()` already took is not sent twice. A body
-/// already delivered to a `'data'` listener is still piped: the listener got it
-/// when it registered, and Node's flowing stream hands each chunk to every
-/// listener and pipe destination alike (`@fastify/multipart` registers
-/// `once('data')` and then pipes the request into busboy).
+/// `req.pipe(dest, options)` — write the body to `dest` and end it (unless
+/// `options.end === false`), through a `'data'` and an `'end'` listener as in
+/// Node, so every other listener and destination gets the body too
+/// (`@fastify/multipart` registers `once('data')` and then pipes the request
+/// into busboy). Returns `dest`.
 ///
 /// # Safety
 /// `dest` and `options` are NaN-boxed JS values; `handle` names a live
 /// `IncomingMessage`.
 pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 {
-    unsafe {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let dest = scope.root_nanbox(dest);
-        let options = scope.root_nanbox(options);
-        let (body, encoding) = match message_mut(handle) {
-            Some(im) if !im.body_taken => {
-                im.body_taken = true;
-                im.data_emitted = true;
-                im.end_emitted = true;
-                im.complete = true;
-                (Some(im.body_bytes.clone()), im.encoding.clone())
-            }
-            _ => (None, None),
-        };
-        let end_dest = if JsValue::from_bits(options.get().to_bits()).is_pointer() {
-            unsafe extern "C" {
-                fn js_object_get_field_by_name(
-                    obj: *const perry_ffi::ObjectHeader,
-                    key: *const StringHeader,
-                ) -> JsValue;
-            }
-            let key = alloc_string("end");
-            let value = js_object_get_field_by_name(
-                (options.get().to_bits() & PTR_MASK) as *const perry_ffi::ObjectHeader,
-                key.as_raw(),
-            );
-            value.bits() != crate::server::types::TAG_FALSE
-        } else {
-            true
-        };
-        if let Some(body) = body {
-            if !body.is_empty() {
-                let chunk = crate::client_surface::body_chunk_value(&body, encoding.as_deref());
-                let chunk = scope.root_nanbox(chunk);
-                crate::client_events::forward_pipe_write_value(dest.get(), chunk.get());
-            }
-            if end_dest {
-                crate::client_events::forward_pipe_end(dest.get().to_bits());
-            }
-        }
-        dest.get()
+    unsafe extern "C" {
+        fn js_queue_next_tick(callback: i64);
     }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let dest = scope.root_nanbox(dest);
+    let options = JsValue::from_bits(options.to_bits());
+    let end_dest = !options.is_pointer()
+        || perry_ffi::object_field_by_name(options, "end").bits()
+            != crate::server::types::TAG_FALSE;
+    let listener = |info: &'static perry_ffi::JsFunctionInfo| {
+        let closure = perry_ffi::alloc_closure(info, 1);
+        unsafe { perry_ffi::set_closure_capture_f64(closure, 0, dest.get()) };
+        scope.root_addr(closure as i64)
+    };
+    let write =
+        listener(perry_ffi::js_function_info!(pipe_write, 1; with_flags(perry_ffi::FN_BUILTIN)));
+    let end =
+        listener(perry_ffi::js_function_info!(pipe_end, 0; with_flags(perry_ffi::FN_BUILTIN)));
+    let Some(im) = message_mut(handle).filter(|im| !im.retired) else {
+        return dest.get();
+    };
+    if im.end_emitted {
+        if end_dest {
+            unsafe { js_queue_next_tick(end.get()) };
+        }
+        return dest.get();
+    }
+    let mut add = |event: &str, callback: i64| {
+        let listeners = im.listeners.entry(event.to_string()).or_default();
+        listeners.push(callback);
+    };
+    add("data", write.get());
+    if end_dest {
+        add("end", end.get());
+    }
+    im.flow();
+    queue_read_turn(handle);
+    dest.get()
 }
 
-/// `req.on(event, cb)` — register a listener. For `'data'` and `'end'`
-/// the listener fires immediately against the buffered body so the
-/// canonical Express body-collection pattern resolves on its
-/// microtask. `'close'` and `'error'` listeners are stored but not
-/// emitted by Phase 1 (no streaming error path yet).
+unsafe extern "C" fn pipe_write(
+    closure: *const RawClosureHeader,
+    _: perry_ffi::JsThis,
+    chunk: f64,
+) -> f64 {
+    unsafe {
+        let dest = perry_ffi::closure_capture_f64(closure, 0);
+        crate::client_events::forward_pipe_write_value(dest, chunk);
+    }
+    f64::from_bits(crate::server::types::TAG_UNDEFINED)
+}
+
+unsafe extern "C" fn pipe_end(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    unsafe {
+        let dest = perry_ffi::closure_capture_f64(closure, 0);
+        crate::client_events::forward_pipe_end(dest.to_bits());
+    }
+    f64::from_bits(crate::server::types::TAG_UNDEFINED)
+}
+
+/// `req.on(event, cb)` — register a listener. `'data'` starts the flow, and
+/// nothing is emitted from here: whatever the program does in the same turn
+/// (`pause()`, another listener, `setEncoding()`) counts first.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_im_on(
     handle: i64,
@@ -785,148 +748,102 @@ pub unsafe extern "C" fn js_node_http_im_on(
             return v;
         }
         let event = read_string_header(event_name_ptr as *mut _).unwrap_or_default();
-        let body_to_emit;
-        let encoding_to_emit;
-        let should_emit_end;
-        // `'end'` listeners registered before the body was delivered: they fire
-        // right after the `'data'` emit, as Node's flowing stream emits `'end'`
-        // only once the buffered chunks are consumed.
-        let mut deferred_end: Vec<i64> = Vec::new();
-        let mut schedule_readable = false;
-        {
-            let im = match message_mut(handle) {
-                Some(im) => im,
-                None => {
-                    // Issue #1124 followup — the same `("http",
-                    // "IncomingMessage", "on")` dispatch row services
-                    // BOTH the server-side IncomingMessage (registered
-                    // here in perry-ext-http) and the client-side
-                    // IncomingMessage that `http.get(url, (res) => …)`'s
-                    // callback receives from perry-ext-http. The
-                    // codegen can't distinguish them at compile time
-                    // (the HIR pre-scan tags the param as
-                    // `("http", "IncomingMessage")` regardless of
-                    // factory), so we cross-route here on a miss:
-                    // forward to perry-ext-http's `js_http_on` which
-                    // checks its own registry and registers the
-                    // listener under the client-side `IncomingMessageHandle`.
-                    // Without this, client `res.on('end', cb)` was a
-                    // silent no-op and the `'end'` event never fired,
-                    // even with the new Buffer-shaped data dispatch.
-                    unsafe extern "C" {
-                        fn js_http_on(
-                            handle: i64,
-                            event_ptr: *const StringHeader,
-                            callback: i64,
-                        ) -> i64;
-                    }
-                    let _ = js_http_on(handle, event_name_ptr, callback);
-                    // Node's `.on()` returns the receiver — re-NaN-box
-                    // the handle so chained calls still work.
-                    return f64::from_bits(
-                        perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
-                    );
+        let im = match message_mut(handle) {
+            Some(im) => im,
+            None => {
+                // Issue #1124 followup — the same `("http",
+                // "IncomingMessage", "on")` dispatch row services
+                // BOTH the server-side IncomingMessage (registered
+                // here in perry-ext-http) and the client-side
+                // IncomingMessage that `http.get(url, (res) => …)`'s
+                // callback receives from perry-ext-http. The
+                // codegen can't distinguish them at compile time
+                // (the HIR pre-scan tags the param as
+                // `("http", "IncomingMessage")` regardless of
+                // factory), so we cross-route here on a miss:
+                // forward to perry-ext-http's `js_http_on` which
+                // checks its own registry and registers the
+                // listener under the client-side `IncomingMessageHandle`.
+                // Without this, client `res.on('end', cb)` was a
+                // silent no-op and the `'end'` event never fired,
+                // even with the new Buffer-shaped data dispatch.
+                unsafe extern "C" {
+                    fn js_http_on(
+                        handle: i64,
+                        event_ptr: *const StringHeader,
+                        callback: i64,
+                    ) -> i64;
                 }
-            };
-            if im.retired {
+                let _ = js_http_on(handle, event_name_ptr, callback);
+                // Node's `.on()` returns the receiver — re-NaN-box
+                // the handle so chained calls still work.
                 return f64::from_bits(
                     perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
                 );
             }
-            im.listeners
-                .entry(event.clone())
-                .or_default()
-                .push(callback);
-
-            // Synchronous emit semantics for the Readable-stream surface.
-            match event.as_str() {
-                "data" if !im.paused && !im.data_emitted && !im.body_bytes.is_empty() => {
-                    im.data_emitted = true;
-                    body_to_emit = Some(im.body_bytes.clone());
-                    encoding_to_emit = im.encoding.clone();
-                    should_emit_end = false;
-                    if !im.end_emitted {
-                        deferred_end = im.listeners.get("end").cloned().unwrap_or_default();
-                        if !deferred_end.is_empty() {
-                            im.end_emitted = true;
-                            im.complete = true;
-                        }
-                    }
-                }
-                // Node fires `'end'` at every registered listener; the one-shot
-                // `!im.end_emitted` guard fired only the FIRST `req.on('end', …)`
-                // and silently dropped every later one (stored but never invoked).
-                // A single request stream routinely carries multiple `'end'`
-                // listeners — e.g. Next.js `getCloneableBody` (body-streams.js)
-                // attaches its body-drain `endPromise` resolver as a *second*
-                // `'end'` listener, so on routes that clone the request body that
-                // promise never resolved and the request hung. Fire the
-                // just-registered callback on every non-paused registration; the
-                // buffered request body is already complete when the handler runs,
-                // so each late listener observes `'end'` exactly once. `end_emitted`
-                // still latches so the bulk `resume()`/reaper emit paths (which gate
-                // on it) never double-fire an already-invoked listener.
-                // A body that is still waiting for its `'data'` listener holds
-                // `'end'` back (`req.once('end', …); req.on('data', …)`, the order
-                // effect's NodeStream.toArrayBuffer registers in): firing it here
-                // ran the end handler before any chunk and lost the body.
-                "end" if !im.paused && !im.data_emitted && !im.body_bytes.is_empty() => {
-                    body_to_emit = None;
-                    encoding_to_emit = None;
-                    should_emit_end = false;
-                }
-                // Paused-mode consumption (`req.on('readable', () => { while
-                // (req.read() !== null) … })`, effect's NodeStream): Node emits
-                // 'readable' on a later turn, the listener drains `read()`, and
-                // 'end' follows once the body has been read. Registering it
-                // emitted nothing, so such a reader waited forever (an upload
-                // POST never got its response).
-                "readable" if !im.end_emitted => {
-                    if !im.readable_scheduled {
-                        im.readable_scheduled = true;
-                        schedule_readable = true;
-                    }
-                    body_to_emit = None;
-                    encoding_to_emit = None;
-                    should_emit_end = false;
-                }
-                "end" if !im.paused => {
-                    im.end_emitted = true;
-                    im.complete = true;
-                    body_to_emit = None;
-                    encoding_to_emit = None;
-                    should_emit_end = true;
-                }
-                _ => {
-                    body_to_emit = None;
-                    encoding_to_emit = None;
-                    should_emit_end = false;
-                }
+        };
+        if im.retired {
+            return f64::from_bits(
+                perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits(),
+            );
+        }
+        im.listeners
+            .entry(event.clone())
+            .or_default()
+            .push(callback);
+        match event.as_str() {
+            "data" if im.flowing != Some(false) => {
+                im.flow();
+                queue_read_turn(handle);
             }
-        }
-
-        // The deferred `'end'` snapshot crosses the `'data'` emit, which runs JS
-        // and can move it: root it and re-read at use.
-        let scope = perry_ffi::TransientRootScope::enter();
-        let deferred_end = scope.root_addrs(&deferred_end);
-        if let Some(bytes) = body_to_emit {
-            let cbs = vec![callback];
-            emit_data_to_listeners(&cbs, &bytes, encoding_to_emit.as_deref());
-        }
-        if !deferred_end.is_empty() {
-            let end_listeners: Vec<i64> = deferred_end.iter().map(|cb| cb.get()).collect();
-            emit_end_to_listeners(&end_listeners);
-        }
-        if should_emit_end {
-            let cbs = vec![callback];
-            emit_end_to_listeners(&cbs);
-        }
-        if schedule_readable {
-            schedule_readable_turn(handle);
+            "readable" => {
+                im.flowing = Some(false);
+                im.readable_pending = true;
+                queue_read_turn(handle);
+            }
+            _ => {}
         }
         // Node's `req.on` returns the IncomingMessage itself for chaining.
         // Return the same handle re-NaN-boxed so `req.on().on()` works.
         f64::from_bits(perry_ffi::JsValue::from_object_ptr(handle as usize as *mut u8).bits())
+    }
+}
+
+/// `req.removeListener(event, cb)` / `req.off(event, cb)`; whether it was
+/// there. Without a `'data'` listener the body keeps flowing, and without a
+/// `'readable'` one it flows to the `'data'` listeners, as in Node.
+pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) -> bool {
+    let Some(im) = message_mut(handle) else {
+        return false;
+    };
+    let listeners = im.listeners.get_mut(event);
+    let Some((listeners, at)) = listeners.and_then(|listeners| {
+        let at = listeners
+            .iter()
+            .rposition(|entry| *entry == callback || once_target(*entry) == Some(callback))?;
+        Some((listeners, at))
+    }) else {
+        return false;
+    };
+    listeners.remove(at);
+    if event == "readable" && !im.has_listeners("readable") {
+        im.flowing = None;
+        if im.has_listeners("data") {
+            im.flow();
+            queue_read_turn(handle);
+        }
+    }
+    true
+}
+
+/// The callback a [`create_im_once_wrapper`] closure stands for.
+fn once_target(listener: i64) -> Option<i64> {
+    let closure = listener as *const RawClosureHeader;
+    // SAFETY: A listener is a live closure: the scanner of the request's
+    // listeners keeps it.
+    unsafe {
+        (!closure.is_null() && std::ptr::eq((*closure).info, &IM_ONCE_WRAPPER_INFO))
+            .then(|| (perry_ffi::closure_capture_f64(closure, 2).to_bits() & PTR_MASK) as i64)
     }
 }
 
@@ -1017,14 +934,14 @@ extern "C" fn im_once_wrapper(
             .unwrap_or_default();
         let callback = (perry_ffi::closure_capture_f64(closure, 2).to_bits() & PTR_MASK) as i64;
         let wrapper = (perry_ffi::closure_capture_f64(closure, 3).to_bits() & PTR_MASK) as i64;
-        let removed = message_mut(handle)
-            .and_then(|im| {
-                let listeners = im.listeners.get_mut(&event)?;
-                let position = listeners.iter().rposition(|entry| *entry == wrapper)?;
-                listeners.remove(position);
-                Some(())
-            })
-            .is_some();
+        // Removing it can queue a turn, which allocates.
+        let scope = perry_ffi::TransientRootScope::enter();
+        let callback = scope.root_addr(callback);
+        let this = scope.root_nanbox(this.as_f64());
+        let arg0 = scope.root_nanbox(arg0);
+        let removed = remove_listener(handle, &event, wrapper);
+        let callback = callback.get();
+        let (this, arg0) = (perry_ffi::JsThis::from_f64(this.get()), arg0.get());
         if !removed || callback == 0 {
             return undefined;
         }
@@ -1070,9 +987,7 @@ pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callbac
     handle
 }
 
-/// `req.read()` — return a buffered chunk as a string, or null if
-/// nothing left. Phase 1 returns the full body on first call, then
-/// `null` thereafter.
+/// `req.read()` — the whole buffered body the first time, then `null`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_read(handle: i64, size: f64) -> f64 {
     if let Some(v) = crate::server::request_payload::call(handle, b"read", &[size]) {
@@ -1081,145 +996,170 @@ pub extern "C" fn js_node_http_im_read(handle: i64, size: f64) -> f64 {
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         return crate::client_incoming_read::read(handle, size);
     }
-    // `read()` reaching the end of the (single-chunk) body makes the stream
-    // end, as Node's does: 'readable' then 'end' follow on a later turn, so a
-    // paused-mode reader that pulls with `read()` before the first 'readable'
-    // event (effect's `readableToPull`) still sees 'end'.
-    let schedule_end = |im: &mut IncomingMessage| {
-        if !im.end_emitted && !im.readable_scheduled {
-            im.readable_scheduled = true;
-            true
-        } else {
-            false
-        }
+    let null = f64::from_bits(crate::server::types::TAG_NULL);
+    let Some(im) = message_mut(handle).filter(|im| im.arrived && !im.destroyed) else {
+        return null;
     };
-    let (bytes, encoding, end_turn) = match message_mut(handle) {
+    im.read_to_end = true;
+    queue_read_turn(handle);
+    if im.at_end() {
+        return null;
+    }
+    im.data_emitted = true;
+    // Node emits `'readable'` once more when the stream reaches its end.
+    im.readable_pending = im.has_listeners("readable");
+    let listeners = im.listeners.get("data").cloned().unwrap_or_default();
+    let scope = perry_ffi::TransientRootScope::enter();
+    let listeners = scope.root_addrs(&listeners);
+    let chunk = crate::client_surface::body_chunk_value(&im.body_bytes, im.encoding.as_deref());
+    let chunk = scope.root_nanbox(chunk);
+    let listeners: Vec<i64> = listeners.iter().map(|listener| listener.get()).collect();
+    emit_to_listeners(&listeners, || [chunk.get()]);
+    chunk.get()
+}
+
+/// `req[Symbol.asyncIterator]()` — the body as one chunk, none when it is
+/// empty or was already read.
+pub(crate) fn async_iterator(handle: i64) -> f64 {
+    unsafe extern "C" {
+        fn js_make_single_value_async_iterator(value: f64) -> f64;
+    }
+    let chunk = match message_mut(handle).filter(|im| !im.destroyed) {
         Some(im) => {
-            if im.data_emitted {
-                let end_turn = schedule_end(im);
-                if end_turn {
-                    schedule_readable_turn(handle);
-                }
-                return f64::from_bits(crate::server::types::TAG_NULL);
-            }
-            im.body_taken = true;
+            im.read_to_end = true;
+            queue_read_turn(handle);
+            let unread = !im.at_end();
             im.data_emitted = true;
-            let end_turn = schedule_end(im);
-            (im.body_bytes.clone(), im.encoding.clone(), end_turn)
+            unread.then(|| {
+                crate::client_surface::body_chunk_value(&im.body_bytes, im.encoding.as_deref())
+            })
         }
-        None => return f64::from_bits(crate::server::types::TAG_NULL),
+        None => None,
     };
-    if end_turn {
-        schedule_readable_turn(handle);
-    }
-    if bytes.is_empty() {
-        return f64::from_bits(crate::server::types::TAG_NULL);
-    }
-    // #5437 POST-body: Node's `req.read()` returns a Buffer by default and a
-    // string only after `setEncoding()`. `Readable.toWeb(req)` (Next.js App
-    // Router's request-body adapter) and the Web `Request` body reader require
-    // Uint8Array/Buffer chunks — a string chunk is dropped, so `request.json()`
-    // saw `{}`. Mirror `emit_data_to_listeners`: Buffer by default, string only
-    // when an encoding was set.
-    match encoding {
-        Some(_) => {
-            let s = String::from_utf8_lossy(&bytes).into_owned();
-            let header = alloc_string(&s);
-            f64::from_bits(STRING_TAG | (header.as_raw() as u64 & PTR_MASK))
-        }
-        None => {
-            let buf = alloc_buffer(&bytes);
-            if buf.is_null() {
-                return f64::from_bits(crate::server::types::TAG_NULL);
-            }
-            f64::from_bits(perry_ffi::JsValue::from_object_ptr(buf as usize as *mut u8).bits())
-        }
-    }
+    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+    unsafe { js_make_single_value_async_iterator(chunk.unwrap_or(undefined)) }
 }
 
 // ============================================================================
 // Internal helpers — listener invocation
 // ============================================================================
 
-/// Fire a `'data'` event to every registered listener, passing the
-/// body bytes as a Buffer by default or as decoded text after setEncoding().
-pub(crate) fn emit_data_to_listeners(listeners: &[i64], body: &[u8], encoding: Option<&str>) {
-    if listeners.is_empty() || body.is_empty() {
+/// The body of an HTTP/2 request reaches its stream, ahead of its end
+/// ([`arrive_end`]).
+pub(crate) fn arrive_body(handle: i64) {
+    if super::request_payload::is_request(handle) {
         return;
     }
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    crate::server::http2_server::emit(undefined, listeners, || {
-        [match encoding {
-            Some(_) => {
-                let header = alloc_string(&String::from_utf8_lossy(body));
-                f64::from_bits(STRING_TAG | (header.as_raw() as u64 & PTR_MASK))
-            }
-            None => crate::server::http2_server::buffer_value_from_bytes(body),
-        }]
-    });
+    if let Some(im) = message_mut(handle) {
+        im.arrived = true;
+        read_now(handle, false);
+    }
 }
 
-/// Emit 'readable' on a later turn (a next-tick job, as Node's emitReadable; a JS timer would birth the Timeout layout the program's realm may not reach), then 'end' once the
-/// listeners have read the body (or at once for an empty body).
-fn schedule_readable_turn(handle: i64) {
+/// The end of the body reaches the stream.
+pub(crate) fn arrive_end(handle: i64) {
+    if !super::request_payload::is_request(handle) {
+        read_now(handle, true);
+    }
+}
+
+/// Queue a [`read_turn`] as a next-tick job, as Node's `resume()` and
+/// `emitReadable()` do.
+fn queue_read_turn(handle: i64) {
     unsafe extern "C" {
         fn js_queue_next_tick(callback: i64);
     }
-    let scope = perry_ffi::TransientRootScope::enter();
-    let callback = scope.root_addr(perry_ffi::alloc_closure(
-        perry_ffi::js_function_info!(readable_turn, 0; with_flags(perry_ffi::FN_BUILTIN)),
+    let Some(im) = message_mut(handle) else {
+        return;
+    };
+    // The arrival reads what was asked for before it.
+    if !im.arrived || std::mem::replace(&mut im.turn_queued, true) {
+        return;
+    }
+    let turn = perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(read_turn, 0; with_flags(perry_ffi::FN_BUILTIN)),
         1,
-    ) as i64);
+    );
+    // The boxed handle keeps a request retired meanwhile, and so its id, from
+    // being reused before the turn.
     unsafe {
-        perry_ffi::set_closure_capture_f64(
-            callback.get() as *mut perry_ffi::RawClosureHeader,
-            0,
-            handle as f64,
-        );
-        js_queue_next_tick(callback.get());
+        perry_ffi::set_closure_capture_f64(turn, 0, handle_to_pointer_f64(handle));
+        js_queue_next_tick(turn as i64);
     }
 }
 
-unsafe extern "C" fn readable_turn(
-    closure: *const perry_ffi::RawClosureHeader,
-    _: perry_ffi::JsThis,
-) -> f64 {
-    unsafe {
-        let handle = perry_ffi::closure_capture_f64(closure, 0) as i64;
-        let listeners = match message_mut(handle) {
-            Some(im) => {
-                im.readable_scheduled = false;
-                if std::mem::take(&mut im.discarding) && !im.paused {
-                    im.data_emitted = true;
-                }
-                im.listeners.get("readable").cloned().unwrap_or_default()
-            }
-            None => return f64::from_bits(crate::server::types::TAG_UNDEFINED),
-        };
+unsafe extern "C" fn read_turn(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    let request = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    read_now((request.to_bits() & PTR_MASK) as i64, true);
+    f64::from_bits(crate::server::types::TAG_UNDEFINED)
+}
+
+/// One step of the stream: `'readable'`, then `'end'` or the body. `'end'`
+/// waits for the turn after the body, which `queue_end` queues. A destroyed or
+/// retired request emits nothing.
+fn read_now(handle: i64, queue_end: bool) {
+    let live = |handle: i64| message_mut(handle).filter(|im| !im.destroyed && !im.retired);
+    let Some(im) = live(handle) else { return };
+    im.turn_queued = false;
+    if std::mem::take(&mut im.readable_pending) && !im.end_emitted {
+        let listeners = im.listeners.get("readable").cloned().unwrap_or_default();
         emit_no_arg_to_listeners(&listeners);
-        // The body is one chunk: once it was read (or there was none), the
-        // stream is at its end.
-        let end = match message_mut(handle) {
-            Some(im) if !im.end_emitted && (im.data_emitted || im.body_bytes.is_empty()) => {
-                im.end_emitted = true;
-                im.complete = true;
-                im.listeners.get("end").cloned().unwrap_or_default()
-            }
-            _ => Vec::new(),
-        };
-        emit_end_to_listeners(&end);
-        f64::from_bits(crate::server::types::TAG_UNDEFINED)
+    }
+    let Some(im) = live(handle).filter(|im| !im.turn_queued && !im.end_emitted) else {
+        return;
+    };
+    let flowing = im.flowing == Some(true);
+    if im.at_end() {
+        if flowing || im.read_to_end {
+            emit_end(handle);
+        }
+    } else if flowing {
+        im.data_emitted = true;
+        if queue_end {
+            queue_read_turn(handle);
+        }
+        let listeners = im.listeners.get("data").cloned().unwrap_or_default();
+        emit_to_listeners(&listeners, || {
+            let encoding = im.encoding.as_deref();
+            [crate::client_surface::body_chunk_value(
+                &im.body_bytes,
+                encoding,
+            )]
+        });
     }
 }
 
-pub(crate) fn emit_end_to_listeners(listeners: &[i64]) {
-    emit_no_arg_to_listeners(listeners);
+fn emit_end(handle: i64) {
+    let Some(im) = message_mut(handle) else {
+        return;
+    };
+    im.end_emitted = true;
+    im.complete = true;
+    let listeners = im.listeners.get("end").cloned().unwrap_or_default();
+    emit_no_arg_to_listeners(&listeners);
+}
+
+/// The request was answered. Node discards a body nobody asked for, which ends
+/// the stream; a paused one keeps it.
+pub(crate) fn end_unread(handle: i64) {
+    if super::request_payload::is_request(handle) {
+        return;
+    }
+    let unread = message_mut(handle)
+        .is_some_and(|im| !im.end_emitted && !im.destroyed && im.flowing != Some(false));
+    if unread {
+        emit_end(handle);
+    }
+}
+
+fn emit_to_listeners<const N: usize>(listeners: &[i64], args: impl FnOnce() -> [f64; N]) {
+    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+    crate::server::http2_server::emit(undefined, listeners, args);
 }
 
 /// Fire a no-arg event (`'end'`, `'close'`).
 pub(crate) fn emit_no_arg_to_listeners(listeners: &[i64]) {
-    let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
-    crate::server::http2_server::emit(undefined, listeners, || []);
+    emit_to_listeners(listeners, || []);
 }
 
 /// Mark the request as closed, abort `req.signal`, and fire `'close'` once.

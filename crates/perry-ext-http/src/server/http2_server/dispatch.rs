@@ -312,7 +312,7 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                     .map(|n| n as u32);
                 // Node's `stream.close([code])` emits RST_STREAM, with NO_ERROR
                 // by default.
-                super::server_stream::close(handle, code.unwrap_or(0));
+                super::server_stream::close_when_finished(handle, code.unwrap_or(0));
                 self_ref
             }
             "setTimeout" | "priority" | "additionalHeaders" | "pushStream" | "sendTrailers" => {

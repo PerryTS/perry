@@ -12,7 +12,7 @@ use super::{
     exchanges, object, object_handle, owned_server_handles, with_base_server, with_base_server_mut,
     HttpPendingRequest,
 };
-use crate::server::request::{close_incoming_message, retire_incoming_message};
+use crate::server::request::{close_incoming_message, end_unread, retire_incoming_message};
 use crate::server::response::{is_legacy_response_handle, response_state};
 
 /// A request whose handler returned before finishing the response. It lives
@@ -101,6 +101,9 @@ pub(crate) fn finalize_request_handles_deferred(
     let request = roots.root_nanbox(request);
     let response = roots.root_nanbox(response);
     crate::server::http2_server::server_stream::detach_exchange(object_handle(response.get()));
+    if recycle_deadline.is_none() {
+        end_unread(object_handle(request.get()));
+    }
     close_incoming_message(object_handle(request.get()));
     retire_incoming_message(object_handle(request.get()));
     retire_response(object_handle(response.get()), recycle_deadline);

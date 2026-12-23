@@ -110,7 +110,6 @@ unsafe extern "C" {
     fn js_node_http_im_remote_port(handle: i64) -> f64;
     fn js_node_http_im_raw_body(handle: i64) -> f64;
     // #6432: perry-runtime helper — an async iterator that yields `value` once.
-    fn js_make_single_value_async_iterator(value: f64) -> f64;
     fn js_node_http_im_pause(handle: i64);
     fn js_node_http_im_resume(handle: i64);
     fn js_node_http_im_destroy(handle: i64);
@@ -714,14 +713,14 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 js_node_http_im_once(handle, event_ptr, closure_arg(Some(args[1])));
                 self_ref
             }
-            // #6432: `for await (const chunk of req)` — reads the buffered request
-            // body. Perry delivers the whole body as one buffer (its `.on('data')`
-            // emits `body_bytes` in a single shot), so a one-shot async iterator over
-            // `req.rawBody` reproduces Node's observable result (same total bytes)
-            // for Next.js's `requestToBodyStream` / any `for await` body reader.
-            "@@asyncIterator" => {
-                js_make_single_value_async_iterator(js_node_http_im_raw_body(handle))
+            "removeListener" | "off" if args.len() >= 2 => {
+                if let Some(event) = crate::server::types::jsvalue_to_owned_string(args[0]) {
+                    let callback = closure_arg(Some(args[1]));
+                    crate::server::request::remove_listener(handle, &event, callback);
+                }
+                self_ref
             }
+            "@@asyncIterator" => crate::server::request::async_iterator(handle),
             "setEncoding" if !args.is_empty() => {
                 let encoding_ptr = string_value_arg(args[0]);
                 if !encoding_ptr.is_null() {
@@ -1584,6 +1583,8 @@ fn incoming_method_bytes(name: &str) -> Option<&'static [u8]> {
         "addListener" => Some(b"addListener"),
         "once" => Some(b"once"),
         "prependOnceListener" => Some(b"prependOnceListener"),
+        "removeListener" => Some(b"removeListener"),
+        "off" => Some(b"off"),
         "setEncoding" => Some(b"setEncoding"),
         "setTimeout" => Some(b"setTimeout"),
         "pause" => Some(b"pause"),

@@ -14,6 +14,7 @@ pub const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 // Runtime symbols not yet wrapped by perry-ffi — declared locally.
 unsafe extern "C" {
     pub fn js_promise_run_microtasks() -> i32;
+    pub fn js_promise_run_microtasks_await_loop() -> i32;
     /// #6710 — clear every per-handle JS-property side table (string expando +
     /// symbol props/attrs/accessors) for a recycled handle id, so a reused
     /// `IncomingMessage`/`ServerResponse` id does not carry the previous
