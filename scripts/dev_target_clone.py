@@ -4,9 +4,10 @@
     scripts/dev_target_clone.py <built worktree>
 
 Cargo compares mtimes, and a fresh checkout is newer than every artifact, so
-each source file that equals the built worktree's gets that file's mtime. Files
-that differ keep theirs and are rebuilt. The build scripts of workspace crates
-run again, and so do crates that hold their own path: those name the other worktree.
+each source file that equals the built worktree's gets that file's mtime. The
+others get the current time and are rebuilt: this checkout can be older than
+that build. The build scripts of workspace crates run again, and so do crates
+that hold their own path: those name the other worktree.
 """
 import fcntl
 import os
@@ -19,9 +20,7 @@ PROFILE = "perry-dev"
 
 
 def git(root, *args):
-    # Few crates read these large trees; those crates are rebuilt.
-    skipped = [f":!{tree}" for tree in ("tests", "docs", "benchmarks")]
-    out = subprocess.run(["git", *args, "-z", "--", ".", *skipped], cwd=root, check=True, capture_output=True, text=True)
+    out = subprocess.run(["git", *args, "-z"], cwd=root, check=True, capture_output=True, text=True)
     return [entry for entry in out.stdout.split("\0") if entry]
 
 
@@ -35,7 +34,10 @@ def contents(root):
 
 
 def share_mtimes(source, root):
-    """Give equal files, and directories with equal listings, the source's mtime."""
+    """Give equal files, and directories with equal listings, the source's mtime.
+
+    Every other file becomes newer than the cloned artifacts.
+    """
     theirs = contents(source)
     same = [name for name, blob in contents(root).items() if theirs.get(name) == blob]
     folders = [folder for folder in {os.path.dirname(name) for name in same}
@@ -43,6 +45,9 @@ def share_mtimes(source, root):
     for name in same + folders:
         stat = os.lstat(source / name)
         os.utime(root / name, ns=(stat.st_atime_ns, stat.st_mtime_ns), follow_symlinks=False)
+    for name in set(git(root, "ls-files", "--cached", "--others", "--exclude-standard")).difference(same):
+        if os.path.lexists(root / name):
+            os.utime(root / name, follow_symlinks=False)
     return len(same)
 
 
