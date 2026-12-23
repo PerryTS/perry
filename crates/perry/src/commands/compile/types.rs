@@ -542,6 +542,17 @@ pub struct CompileArgs {
     #[arg(long)]
     pub allow_computed_proto_writes: bool,
 
+    /// Let a write whose key the compiler cannot read (`o[k] = v`, an
+    /// `Object.assign` copy, `Object.defineProperty(o, k, d)`) replace a
+    /// built-in static such as `Buffer.from` or a built-in global function, as
+    /// in Node. By default such a write throws a TypeError, because calls of
+    /// a built-in member the source never writes by name are compiled as
+    /// direct calls; with this flag a program that has such writes calls
+    /// those members through their current value. Also settable via
+    /// `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`.
+    #[arg(long)]
+    pub allow_computed_builtin_writes: bool,
+
     /// Control floating-point contraction separately from broad fast-math.
     /// `off` preserves independent multiply/add rounding. `on` and `fast`
     /// emit LLVM `contract` on f64 ops so FMA-shaped code may fuse without

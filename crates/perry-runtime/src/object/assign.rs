@@ -82,7 +82,13 @@ pub(super) unsafe fn object_assign_set_string_key(
             && !super::overflow::has_overflow(target)
             && (super::object_keys(target).count() as usize)
                 < super::object_inline_capacity(target) as usize;
-        if inline_room {
+        // The built-in-member guard asked the source's keys before the copy
+        // (`js_object_assign_one`), or the compiler read them: the complete
+        // `[[Set]]`, not the run-time-key entry that asks again.
+        if inline_room
+            || crate::builtin_write_guard::may_name(key_value)
+                && crate::builtin_write_guard::guards(target_value)
+        {
             crate::proxy::js_put_value_set(target_value, key_value, value_f64, target_value, 1);
         } else {
             crate::object::property_ops::put_value::js_put_value_set_dynamic(
@@ -790,6 +796,29 @@ unsafe fn object_assign_to_handle(target_f64: f64, source_f64: f64) -> f64 {
 /// properties (`Object.assign({}, "ab") -> {0:"a",1:"b"}`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) -> f64 {
+    #[cfg(perry_contract_checks)]
+    let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
+    if crate::builtin_write_guard::guards(target_f64) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(target_f64);
+        // The copy stores what was checked: the source's keys and values are
+        // read once (`snapshot`), so no getter or proxy trap answers twice.
+        let read = scope.root_nanbox_f64(crate::builtin_write_guard::snapshot(source_f64));
+        crate::builtin_write_guard::check_copy(
+            target.get_nanbox_f64(),
+            read.get_nanbox_f64(),
+            true,
+        );
+        return object_assign_one(target.get_nanbox_f64(), read.get_nanbox_f64(), false);
+    }
+    object_assign_one(target_f64, source_f64, false)
+}
+
+/// [`js_object_assign_one`] for a source literal whose keys the compiler read
+/// (`Object.assign(Buffer, { from: f })`): the built-in-member guard does not
+/// apply (`builtin_write_guard`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_object_assign_one_named(target_f64: f64, source_f64: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
     object_assign_one(target_f64, source_f64, false)

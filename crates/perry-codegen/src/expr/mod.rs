@@ -180,7 +180,7 @@ mod proven_view_guarded;
 mod range_facts;
 mod regex_literal;
 mod strings;
-mod typed_feedback;
+pub(crate) mod typed_feedback;
 mod url_helpers;
 mod v8_interop;
 pub(crate) mod wpfacts_access;
@@ -3639,6 +3639,7 @@ pub(crate) use index_get::{
     packed_f64_loop_index_parts,
 };
 pub(crate) use masked_window::masked_window_fact_for_index;
+pub(crate) mod builtin_write_guard;
 /// Rooting coverage for the computed-store arms the TS corpora cannot reach
 /// (#7637, #7638, #7639) — see the module header for why they cannot.
 #[cfg(test)]

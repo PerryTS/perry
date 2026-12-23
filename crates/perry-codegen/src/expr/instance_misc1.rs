@@ -1001,6 +1001,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "js_require_object_coercible",
                             &[(DOUBLE, &obj_box)],
                         );
+                        super::builtin_write_guard::check(ctx, index, &obj_box, &key_box, None);
                         let strict = if ctx.is_strict_fn { "1" } else { "0" };
                         let blk = ctx.block();
                         // SSO-safe key unbox — `js_object_delete_field`
@@ -1027,6 +1028,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             "js_require_object_coercible",
                             &[(DOUBLE, &obj_box)],
                         );
+                        super::builtin_write_guard::check(ctx, index, &obj_box, &idx_box, None);
                         let strict = if ctx.is_strict_fn { "1" } else { "0" };
                         let blk = ctx.block();
                         // Raw receiver: primitive `delete prim[expr]` no-ops to `true`.

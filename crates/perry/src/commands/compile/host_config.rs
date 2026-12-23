@@ -736,6 +736,11 @@ pub(super) fn apply_pkg_and_toml_config(
     if args.allow_computed_proto_writes {
         unsafe { std::env::set_var(perry_codegen::proto_guard_flag::ENV, "1") };
     }
+    // The built-in-member write guard: read by the HIR scan and by codegen
+    // through its environment form, a build-cache input as well.
+    if args.allow_computed_builtin_writes {
+        unsafe { std::env::set_var(perry_hir::builtin_write_flag::ENV, "1") };
+    }
     match std::env::var("PERRY_FP_CONTRACT") {
         Ok(v) => {
             ctx.fp_contract_mode = parse_fp_contract_mode(&v, "PERRY_FP_CONTRACT")?;

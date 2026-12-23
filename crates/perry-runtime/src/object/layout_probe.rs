@@ -2010,7 +2010,7 @@ pub unsafe extern "C" fn perry_probe_set(
     hash: u64,
     value: f64,
 ) -> i32 {
-    match own_set(dir, obj_bits, key_bits, hash, value) {
+    match own_set::<false>(dir, obj_bits, key_bits, hash, value) {
         OwnSet::Stored => 1,
         OwnSet::Slot(obj, address, slot) => {
             probe_set_slot_any(obj, address, slot, store_bits(value))
@@ -2040,7 +2040,7 @@ pub(crate) unsafe fn probe_set_existing(
     hash: u64,
     value: f64,
 ) -> bool {
-    match own_set(dir, obj_bits, key_bits, hash, value) {
+    match own_set::<false>(dir, obj_bits, key_bits, hash, value) {
         OwnSet::Stored => true,
         OwnSet::Slot(obj, address, slot) => {
             probe_set_slot_any(obj, address, slot, store_bits(value)) != 0
@@ -2222,10 +2222,14 @@ pub(crate) fn store_bits(value: f64) -> u64 {
 /// below the bound of an unindexed list no entry of which blocks a store),
 /// or an overflow entry of the same kind. GC leaf.
 ///
+/// `COMPUTED`: the key is a run-time one, so a sealed intrinsic (the realm
+/// global) is the rest too: the built-in-member guard asks before its store
+/// (`put_value::checked_atom_set`).
+///
 /// # Safety
 /// As for [`perry_probe_set`].
 #[inline(always)]
-pub(crate) unsafe fn own_set(
+pub(crate) unsafe fn own_set<const COMPUTED: bool>(
     dir: *const u8,
     obj_bits: u64,
     key_bits: u64,
@@ -2253,7 +2257,13 @@ pub(crate) unsafe fn own_set(
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
     if !meta.is_null() {
         // A prototype's store is noted (`note_value_store`): the role bit.
-        if (*meta).flags & crate::object::OBJECT_META_FLAG_IS_PROTOTYPE != 0 {
+        let rest = if COMPUTED {
+            crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
+                | crate::object::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC
+        } else {
+            crate::object::OBJECT_META_FLAG_IS_PROTOTYPE
+        };
+        if (*meta).flags & rest != 0 {
             return OwnSet::Rest;
         }
         // A clear shadow bit proves there is no overflow. Otherwise its
@@ -2723,8 +2733,8 @@ pub(crate) use computed::{
     Presence,
 };
 pub(crate) use computed::{
-    keyed_add_admitted, keyed_leaf, keyed_overflow_append, probe_store_atom, probe_store_keyed,
-    probe_store_keyed_complete, store_key_mintable, table_add_admitted, table_append, KeyedStore,
+    keyed_add_admitted, keyed_complete, keyed_leaf, keyed_overflow_append, probe_store_atom,
+    probe_store_keyed, store_key_mintable, table_add_admitted, table_append, KeyedStore,
 };
 pub(crate) use keyed_delete::probe_delete_keyed;
 
