@@ -363,7 +363,6 @@ fn recycled_pending_pairs_preserve_fifo_and_parked_words_across_reinitialization
             request: id,
             response: -id,
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue: false,
