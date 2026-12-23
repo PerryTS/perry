@@ -212,7 +212,7 @@ pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,
 };
 pub(crate) use new_ctor_args::{
-    bind_inline_constructor_params, box_inline_constructor_params,
+    bind_inline_constructor_params, box_inline_constructor_params, call_imported_parent_ctor,
     restore_inline_constructor_scope, store_inline_constructor_param, CaptureFill,
 };
 // The derived-ctor no-super static-throw predicates (shared with the
@@ -284,12 +284,24 @@ pub(crate) fn lower_call_args_rooted<'a>(
     ctx: &mut FnCtx<'_>,
     args: &'a [Expr],
 ) -> Result<(Vec<String>, crate::rooting::RootedGroup<'a>)> {
+    lower_call_args_rooted_across(ctx, args, false)
+}
+
+/// [`lower_call_args_rooted`] for a caller that may collect between the last
+/// argument and the call (`marshal`: it packs arguments into arrays). Every
+/// argument is then rooted, and the caller re-reads each one from the group.
+pub(crate) fn lower_call_args_rooted_across<'a>(
+    ctx: &mut FnCtx<'_>,
+    args: &'a [Expr],
+    marshal: bool,
+) -> Result<(Vec<String>, crate::rooting::RootedGroup<'a>)> {
     let mut group = crate::rooting::open_rooted_group(args.len());
     for (i, arg) in args.iter().enumerate() {
         // The window is "can anything between this argument and the consuming
         // call collect?", which for a plain direct call is the arguments that
         // follow it.
-        let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+        let collects =
+            marshal || crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
         // R-HEAL-ARG: a holder of a moved Array passes the live head and
         // keeps it (`heal_holder::heal_argument`). The value is the same
         // Array, and an argument expression is never re-lowered (only a

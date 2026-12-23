@@ -11,8 +11,9 @@ use perry_hir::Expr;
 
 use super::field_init::{apply_field_initializers_recursive, FieldInitMode};
 use super::new_ctor_args::{
-    bind_inline_constructor_params, call_local_constructor_symbol, lower_constructor_arg,
-    marshal_imported_ctor_args, restore_inline_constructor_scope, CaptureFill,
+    bind_inline_constructor_params, call_imported_parent_ctor, call_local_constructor_symbol,
+    lower_constructor_arg, marshal_imported_ctor_args, restore_inline_constructor_scope,
+    CaptureFill,
 };
 use super::new_helpers::{
     collect_decl_local_ids, ctor_body_calls_super, ctor_body_closure_calls_super,
@@ -1810,15 +1811,6 @@ fn lower_new_impl_inner<'a>(
                 // for the final slot (mirrors method_has_rest, #672).
                 // Field initializers / an inlined constructor body were lowered
                 // between the instance allocation and here, so refresh again.
-                let marshalled = marshal_imported_ctor_args(ctx, &ctor, lowered_args.len(), group)?;
-                let ctor_param_types: Vec<crate::types::LlvmType> = std::iter::once(DOUBLE)
-                    .chain(marshalled.iter().map(|_| DOUBLE))
-                    .collect();
-                // Walked to an ANCESTOR ctor: its return-override does not replace
-                // the leaf instance, so discard the return value. Declared DOUBLE
-                // to match the symbol's real signature (see codegen/mod.rs).
-                ctx.pending_declares
-                    .push((ctor.symbol.clone(), DOUBLE, ctor_param_types));
                 // new.target cross-module: the imported ctor symbol is compiled
                 // in its SOURCE module and reads `new.target` from the runtime
                 // cell, NOT this module's codegen `new_target_stack` slot. Bind
@@ -1837,14 +1829,7 @@ fn lower_new_impl_inner<'a>(
                 let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
                 // Initializers, argument packing and class-value lookup may
                 // collect. The rooted this-slot also owns any replacement this.
-                let ctor_this = ctx.block().load(DOUBLE, &this_slot);
-                let marshalled = marshalled
-                    .iter()
-                    .map(|arg| arg.reread(ctx, group))
-                    .collect::<Result<Vec<_>>>()?;
-                let mut ctor_args = vec![(DOUBLE, ctor_this.as_str())];
-                ctor_args.extend(marshalled.iter().map(|arg| (DOUBLE, arg.as_str())));
-                let _ = ctx.block().call(DOUBLE, &ctor.symbol, &ctor_args);
+                call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
                 crate::rooting::new_target_restore(ctx, &nt_save);
             } else if let Some(ctor) = ctx.imported_class_ctors.get(class_name).cloned() {
                 // Pad missing optional args with TAG_UNDEFINED so the constructor
