@@ -54,6 +54,15 @@ pub(crate) fn register_turnloop_server_session(
         timeout_callback: 0,
         turnloop_conn: 0,
     });
+    if !encrypted {
+        announce_session(server_handle, session_handle);
+    }
+    session_handle
+}
+
+/// Queues the server's `'session'`: at once in plaintext, and with TLS when the
+/// handshake is done and its client taken.
+pub(crate) fn announce_session(server_handle: i64, session_handle: i64) {
     let has_session_listener = get_handle::<Http2SecureServer>(server_handle)
         .map(|server| crate::server::server::server_has_event_listener(&server.base, "session"))
         .unwrap_or(false);
@@ -63,7 +72,6 @@ pub(crate) fn register_turnloop_server_session(
             session_handle,
         });
     }
-    session_handle
 }
 
 /// Record which turnloop connection carries a session.

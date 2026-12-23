@@ -758,6 +758,7 @@ fn parse_private_key(pem: &[u8]) -> Option<PrivateKeyDer<'static>> {
 unsafe fn build_server_config_from_options(
     options: f64,
 ) -> Result<(Arc<rustls::ServerConfig>, Arc<DynamicCertResolver>), String> {
+    let options = perry_runtime::tls::js_tls_secure_context_fields(options);
     let cert_pem = pem_bytes_from_option(options, "cert");
     let key_pem = pem_bytes_from_option(options, "key");
     let certs = parse_cert_chain(&cert_pem);

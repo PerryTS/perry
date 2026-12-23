@@ -9563,7 +9563,9 @@ native	node:tls	getCertificateCompressionAlgorithms	node:tls.getCertificateCompr
 native	node:tls	getCiphers	node:tls.getCiphers
 native	node:tls	setDefaultCACertificates	node:tls.setDefaultCACertificates
 native	node:tls.SecureContext.prototype	constructor	node:tls.SecureContext
+native	node:tls.Server.prototype	addContext	node:tls.Server.prototype.addContext
 native	node:tls.Server.prototype	constructor	node:tls.Server
+native	node:tls.Server.prototype	setSecureContext	node:tls.Server.prototype.setSecureContext
 native	node:tls.Server.prototype	setTicketKeys	node:tls.Server.prototype.setTicketKeys
 native	node:tls.TLSSocket.prototype	constructor	node:tls.TLSSocket
 native	node:tls.TLSSocket.prototype	getPeerX509Certificate	node:tls.TLSSocket.prototype.getPeerX509Certificate
@@ -13697,7 +13699,6 @@ object	node:repl.default	builtinModules	node:module.builtinModules
 object	node:sea	default	node:sea.default
 object	node:sqlite	default	node:sqlite.default
 object	node:stream	promises	node:stream.promises
-object	node:stream.promises	default	node:stream.promises
 object	node:stream/consumers	default	node:stream/consumers.default
 object	node:stream/promises	default	node:stream.promises
 object	node:stream/web	default	node:stream/web.default

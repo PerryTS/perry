@@ -4,7 +4,7 @@
 use super::signature_algorithms;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
+use rustls::{DigitallySignedStruct, SignatureAlgorithm, SignatureScheme};
 use x509_cert::der::{asn1::AnyRef, Decode, Encode};
 
 /// Accepts any chain and any name. The peer must still prove it holds the
@@ -36,6 +36,18 @@ fn checkable_key(leaf: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         .then_some((algorithm, key))
 }
 
+/// The type of the leaf's key; `Unknown` for one that OpenSSL alone supports.
+pub(crate) fn key_algorithm(leaf: &[u8]) -> Option<SignatureAlgorithm> {
+    let certificate = super::openssl_chain::RawCertificate::from_der(leaf).ok()?;
+    let info = certificate.tbs_certificate().subject_public_key_info();
+    Some(match info.algorithm.oid.to_string().as_str() {
+        "1.2.840.113549.1.1.1" => SignatureAlgorithm::RSA,
+        "1.2.840.10045.2.1" => SignatureAlgorithm::ECDSA,
+        "1.3.101.112" => SignatureAlgorithm::ED25519,
+        _ => SignatureAlgorithm::Unknown(0),
+    })
+}
+
 /// Whether the peer signed the handshake with the leaf's key; `None` when this
 /// build cannot check signatures made with it.
 pub(super) fn proves_possession(
@@ -58,7 +70,7 @@ pub(super) fn proves_possession(
     Some(proven)
 }
 
-fn verify_possession(
+pub(crate) fn verify_possession(
     message: &[u8],
     leaf: &CertificateDer<'_>,
     signed: &DigitallySignedStruct,
@@ -102,10 +114,14 @@ impl ServerCertVerifier for AcceptAnyChain {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        let mut schemes = signature_algorithms().supported_schemes();
-        schemes.extend(UNCHECKED_SCHEMES);
-        schemes
+        offered_schemes()
     }
+}
+
+pub(crate) fn offered_schemes() -> Vec<SignatureScheme> {
+    let mut schemes = signature_algorithms().supported_schemes();
+    schemes.extend(UNCHECKED_SCHEMES);
+    schemes
 }
 
 /// What a rejecting client's `verifier` says of the accepted `chain`; `Err` is
@@ -116,18 +132,43 @@ pub(super) fn verdict(
     server_name: &ServerName<'_>,
     now: UnixTime,
 ) -> Result<(), &'static str> {
-    const UNVERIFIED: Result<(), &str> = Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
-    let (Some(verifier), Some((leaf, rest))) = (verifier, chain.split_first()) else {
+    let Some(verifier) = verifier else {
         return UNVERIFIED;
     };
-    let intermediates: Vec<_> = rest
+    judged(chain, |leaf, intermediates| {
+        let verified = verifier.verify_server_cert(leaf, intermediates, server_name, &[], now);
+        verified.map(drop)
+    })
+}
+
+/// What a server that trusts `verifier` says of a client's `chain`; `Err` is
+/// Node's `authorizationError`.
+pub(crate) fn client_verdict<T: AsRef<[u8]>>(
+    verifier: &super::NodeVerifier,
+    chain: &[T],
+    now: UnixTime,
+) -> Result<(), &'static str> {
+    judged(chain, |leaf, intermediates| {
+        verifier.verify_chain(leaf, intermediates, now)
+    })
+}
+
+const UNVERIFIED: Result<(), &str> = Err("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+
+fn judged<T: AsRef<[u8]>>(
+    chain: &[T],
+    verify: impl FnOnce(&CertificateDer<'_>, &[CertificateDer<'_>]) -> Result<(), rustls::Error>,
+) -> Result<(), &'static str> {
+    let chain: Vec<_> = chain
         .iter()
-        .map(|der| CertificateDer::from(der.as_slice()))
+        .map(|der| CertificateDer::from(der.as_ref()))
         .collect();
-    let leaf = CertificateDer::from(leaf.as_slice());
-    match verifier.verify_server_cert(&leaf, &intermediates, server_name, &[], now) {
-        Ok(_) if checkable_key(&leaf).is_some() => Ok(()),
-        Ok(_) => UNVERIFIED,
+    let Some((leaf, intermediates)) = chain.split_first() else {
+        return UNVERIFIED;
+    };
+    match verify(leaf, intermediates) {
+        Ok(()) if checkable_key(leaf).is_some() => Ok(()),
+        Ok(()) => UNVERIFIED,
         Err(error) => Err(crate::turnloop_tls::node_code(&error)),
     }
 }
