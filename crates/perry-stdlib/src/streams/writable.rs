@@ -160,44 +160,29 @@ pub unsafe extern "C" fn js_writable_stream_locked(stream_handle: f64) -> f64 {
 pub unsafe extern "C" fn js_writable_stream_close(stream_handle: f64) -> *mut Promise {
     let promise = js_promise_new();
     let id = stream_id(stream_handle);
-    let start_close = {
-        match ws_rec(WsRef(id)).as_deref_mut() {
-            Some(s) => match s.state {
-                WritableState::Writable => {
-                    s.state = WritableState::Closing;
-                    s.close_request_promise = promise;
-                    !s.in_flight && s.write_queue.is_empty()
-                }
-                WritableState::Closing => {
-                    if !s.close_request_promise.is_null() {
-                        return s.close_request_promise;
-                    }
-                    s.close_request_promise = promise;
-                    !s.in_flight && s.write_queue.is_empty()
-                }
-                WritableState::Closed => {
-                    js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
-                    return promise;
-                }
-                WritableState::Errored => {
-                    js_promise_reject(promise, f64::from_bits(s.error_value));
-                    return promise;
-                }
-            },
-            None => {
-                js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED));
-                return promise;
+    // `Ok`: the request waits, or starts now. `Err`: the stream already ended.
+    let requested = match ws_rec(WsRef(id)).as_deref_mut() {
+        Some(s) if matches!(s.state, WritableState::Writable | WritableState::Closing) => {
+            if s.state == WritableState::Closing && !s.close_request_promise.is_null() {
+                return s.close_request_promise;
             }
+            s.state = WritableState::Closing;
+            s.close_request_promise = promise;
+            Ok(!s.in_flight && s.write_queue.is_empty())
         }
+        Some(s) if s.state == WritableState::Errored => Err(Some(s.error_value)),
+        _ => Err(None),
     };
-    if start_close {
-        // The close runs the sink's close() (JS): root the promise across it.
-        let scope = perry_runtime::gc::RuntimeHandleScope::new();
-        let held = scope.root_raw_mut_ptr(promise);
-        finish_writable_close(id);
-        return held.get_raw_mut_ptr();
+    // The settles and the sink's close() can collect.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = scope.root_raw_mut_ptr(promise);
+    match requested {
+        Ok(true) => finish_writable_close(id),
+        Ok(false) => {}
+        Err(Some(error)) => js_promise_reject(promise, f64::from_bits(error)),
+        Err(None) => js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED)),
     }
-    promise
+    held.get_raw_mut_ptr()
 }
 
 #[unsafe(no_mangle)]
@@ -296,6 +281,7 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
     // (abort, readable cancel, terminate), which clears the transformer too.
     writable_clear_algorithms(id);
     transform_clear_algorithms(id);
+    transform::transform_abort_readable(id, held_reason.get_nanbox_f64());
     if !closed_p.is_null() {
         js_promise_reject(held_closed.get_raw_mut_ptr(), held_reason.get_nanbox_f64());
     }
@@ -305,7 +291,6 @@ pub(super) unsafe fn js_writable_stream_abort_inner(
             held_reason.get_nanbox_f64(),
         );
     }
-    transform::transform_abort_pending_writes(id, held_reason.get_nanbox_f64());
     // #5437: writable stream aborted (terminal Errored) — drop expandos.
     super::expando::stream_expando_clear(id);
     super::idalloc::retire_writable_terminal(id);
@@ -625,7 +610,7 @@ unsafe fn finish_writable_close(stream_id: usize) {
     finish_writable_close_success(stream_id, close_promise);
 }
 
-unsafe fn finish_writable_close_success(stream_id: usize, promise: *mut Promise) {
+pub(super) unsafe fn finish_writable_close_success(stream_id: usize, promise: *mut Promise) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let (ready, closed) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
@@ -657,6 +642,8 @@ unsafe fn finish_writable_close_success(stream_id: usize, promise: *mut Promise)
 }
 
 unsafe fn finish_writable_close_error(stream_id: usize, promise: *mut Promise, reason: f64) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let reason_root = scope.root_nanbox_f64(reason);
     let (ready, closed) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
             Some(s) => {
@@ -669,18 +656,25 @@ unsafe fn finish_writable_close_error(stream_id: usize, promise: *mut Promise, r
             None => (std::ptr::null_mut(), std::ptr::null_mut()),
         }
     };
-    if !promise.is_null() {
-        js_promise_reject(promise, reason);
-    }
-    if !ready.is_null() {
-        js_promise_reject(ready, reason);
-    }
-    if !closed.is_null() {
-        js_promise_reject(closed, reason);
-    }
+    let promises = [promise, ready, closed].map(|p| scope.root_raw_mut_ptr(p));
+    reject_all(&promises, &reason_root);
     // #5437: writable stream reached its terminal Errored state — drop expandos.
     super::expando::stream_expando_clear(stream_id);
     super::idalloc::retire_writable_terminal(stream_id);
+}
+
+/// Reject each promise that is not null. A settle can move the next one, so
+/// all of them and the reason are roots.
+unsafe fn reject_all(
+    promises: &[perry_runtime::gc::RuntimeHandle<'_>],
+    reason: &perry_runtime::gc::RuntimeHandle<'_>,
+) {
+    for promise in promises {
+        let promise = promise.get_raw_mut_ptr::<Promise>();
+        if !promise.is_null() {
+            js_promise_reject(promise, reason.get_nanbox_f64());
+        }
+    }
 }
 
 unsafe fn run_writable_write(stream_id: usize, cb: i64, chunk: f64, promise: *mut Promise) {
@@ -864,7 +858,11 @@ unsafe fn finish_writable_write_success(stream_id: usize, promise: *mut Promise)
 /// `promise` (the settled write, when any) rejects with `reason`; the stream
 /// errors with its first stored error: a pending `controller.error(e)`, an
 /// earlier `abort(reason)`, else `reason` (WritableStreamDealWithRejection).
-unsafe fn finish_writable_write_error(stream_id: usize, promise: *mut Promise, reason: f64) {
+pub(super) unsafe fn finish_writable_write_error(
+    stream_id: usize,
+    promise: *mut Promise,
+    reason: f64,
+) {
     let mut stream_error = reason;
     let (ready, closed, close_request, queued) = {
         match ws_rec(WsRef(stream_id)).as_deref_mut() {
@@ -894,36 +892,41 @@ unsafe fn finish_writable_write_error(stream_id: usize, promise: *mut Promise, r
         }
     };
 
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let stream_error = scope.root_nanbox_f64(stream_error);
+    let promises: Vec<_> = queued
+        .into_iter()
+        .chain([ready, close_request, closed])
+        .map(|p| scope.root_raw_mut_ptr(p))
+        .collect();
     if !promise.is_null() {
         js_promise_reject(promise, reason);
     }
-    for queued_promise in queued {
-        if !queued_promise.is_null() {
-            js_promise_reject(queued_promise, stream_error);
-        }
-    }
-    if !ready.is_null() {
-        js_promise_reject(ready, stream_error);
-    }
-    if !close_request.is_null() {
-        js_promise_reject(close_request, stream_error);
-    }
-    if !closed.is_null() {
-        js_promise_reject(closed, stream_error);
-    }
+    reject_all(&promises, &stream_error);
     super::idalloc::retire_writable_terminal(stream_id);
+}
+
+/// The stream `writer_id` holds the lock of. The registry's guard ends here:
+/// the refusal allocates, and the root scan takes the same lock.
+fn writer_stream(writer_id: usize) -> Option<usize> {
+    writer_rec(WriterRef(writer_id))
+        .as_deref()
+        .and_then(|w| w.locked.then_some(w.stream_handle))
+}
+
+/// The answer of an operation on a released writer.
+unsafe fn writer_released() -> *mut Promise {
+    rejected_type_error_with_code(
+        "Invalid state: Writer is not bound to a WritableStream",
+        "ERR_INVALID_STATE",
+    )
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_write(writer_handle: f64, chunk: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
-    // The writer registry's guard ends with this statement: the refusal
-    // allocates, and the root scan takes the same lock.
-    let locked_stream = writer_rec(WriterRef(writer_id))
-        .as_deref()
-        .and_then(|w| w.locked.then_some(w.stream_handle));
-    let Some(stream_id) = locked_stream else {
-        return rejected_type_error("Writer is no longer locked to a stream");
+    let Some(stream_id) = writer_stream(writer_id) else {
+        return writer_released();
     };
     if transform_of_writable(WsRef(stream_id)).is_some() {
         return transform_write(stream_id, chunk);
@@ -948,13 +951,8 @@ pub unsafe extern "C" fn js_writer_desired_size(writer_handle: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
-    let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
-        Some(w) => w.stream_handle,
-        None => {
-            let p = js_promise_new();
-            js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));
-            return p;
-        }
+    let Some(stream_id) = writer_stream(writer_id) else {
+        return writer_released();
     };
     if transform_of_writable(WsRef(stream_id)).is_some() {
         return transform_close(stream_id);
@@ -965,13 +963,8 @@ pub unsafe extern "C" fn js_writer_close(writer_handle: f64) -> *mut Promise {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_writer_abort(writer_handle: f64, reason: f64) -> *mut Promise {
     let writer_id = stream_id(writer_handle);
-    let stream_id = match writer_rec(WriterRef(writer_id)).as_deref() {
-        Some(w) => w.stream_handle,
-        None => {
-            let p = js_promise_new();
-            js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));
-            return p;
-        }
+    let Some(stream_id) = writer_stream(writer_id) else {
+        return writer_released();
     };
     js_writable_stream_abort_inner(stream_value(stream_id), reason, true)
 }
@@ -989,7 +982,10 @@ pub unsafe extern "C" fn js_writer_release_lock(writer_handle: f64) -> f64 {
         }
     };
     if let Some(s) = ws_rec(WsRef(stream_id)).as_deref_mut() {
-        s.writer_handle = None;
+        // A second release leaves the next writer's lock alone.
+        if s.writer_handle == Some(writer_id) {
+            s.writer_handle = None;
+        }
     }
     // #5437: writer instance done — drop its expando entries (see the reader
     // release path in streams.rs).

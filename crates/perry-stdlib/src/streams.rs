@@ -387,8 +387,8 @@ mod pipe;
 #[cfg(test)]
 pub(crate) mod pipe_gc;
 mod pull;
+pub(super) use pull::maybe_pull;
 use pull::{close_pending, error_pending, invoke_start};
-pub(super) use pull::{maybe_pull, maybe_pull_force};
 mod readable;
 #[cfg(test)]
 use controller::readable_controller_enqueue_error;
@@ -444,7 +444,7 @@ mod writable;
 
 pub use tee::js_readable_stream_tee;
 pub(crate) use tee::tee_readable_stream;
-use tee::{tee_branches_of, tee_error_branches, tee_source_of};
+use tee::{tee_branches_of, tee_source_of};
 
 pub use self::byob::{
     js_readable_stream_controller_byob_request, js_readable_stream_get_byob_reader,
@@ -881,17 +881,14 @@ fn alloc_readable_owned(
 }
 
 fn readable_high_water_mark(hwm: f64, is_byte_stream: bool) -> f64 {
-    // Byte streams default to highWaterMark 0 (per spec — no eager pull at
-    // construction; the first pull fires when a read request arrives, #4915).
-    // Default streams keep the legacy clamp-to-1 behavior.
+    // With highWaterMark 0, a byte stream's default, only a waiting read
+    // calls `pull()`.
     if hwm.is_nan() {
         if is_byte_stream {
             0.0
         } else {
             1.0
         }
-    } else if !is_byte_stream && hwm <= 0.0 {
-        1.0
     } else {
         hwm.max(0.0)
     }

@@ -380,7 +380,11 @@ pub(super) unsafe fn js_readable_stream_cancel_inner(
     settle_read_requests(held.id());
     byob::close_pending_byob(held.id(), false);
     native::cancel_native(held.id());
-    let tee_cancellation = tee::tee_cancel_branch(held.id(), promise_root.get_raw_mut_ptr());
+    let tee_cancellation = tee::tee_cancel_branch(
+        held.id(),
+        promise_root.get_raw_mut_ptr(),
+        reason_root.get_nanbox_f64(),
+    );
     let mut abort_action = None;
     if let Some(writable_id) = transform_writable_for_readable(held.id()) {
         abort_action = Some(scope.root_raw_mut_ptr(js_writable_stream_abort_inner(

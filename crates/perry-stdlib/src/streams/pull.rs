@@ -5,10 +5,10 @@ use super::{
     js_closure_alloc, js_closure_call0, js_closure_call1, js_promise_reject, js_promise_resolve,
     js_promise_then, js_readable_stream_controller_close, js_readable_stream_controller_enqueue,
     js_readable_stream_controller_error, js_value_is_promise, native, readable_clear_algorithms,
-    rs_rec, tee, tee_source_of, transform_clear_algorithms, transform_writable_for_readable,
-    ClosureHeader, JsFunctionInfo, Promise, ReadableState, RsRef, TAG_UNDEFINED,
+    tee, tee_source_of, transform_clear_algorithms, transform_writable_for_readable, ClosureHeader,
+    JsFunctionInfo, Promise, ReadableState, RsRef, TAG_UNDEFINED,
 };
-use super::{capture_stream, captured_stream, objects, state, with_rs};
+use super::{capture_stream, captured_stream, controller::error_if_open, objects, state, with_rs};
 use perry_runtime::promise::async_step::js_async_fn_result;
 
 /// Run the source's `start(controller)`; returns the stream's ref after it
@@ -75,11 +75,8 @@ extern "C" fn readable_start_fulfilled(
     _value: f64,
 ) -> f64 {
     let stream_id = captured_stream(closure, 0);
-    let force = with_rs(RsRef(stream_id), |s| {
-        s.started = true;
-        std::mem::take(&mut s.forced_before_start)
-    });
-    if begin_pull(stream_id, force == Some(true)) {
+    with_rs(RsRef(stream_id), |s| s.started = true);
+    if begin_pull(stream_id) {
         unsafe { run_pull(stream_id) };
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -142,18 +139,10 @@ unsafe fn run_pull(stream_id: usize) {
             perry_runtime::fn_info!(readable_pull_fulfilled, 1; with_declared(1)),
             perry_runtime::fn_info!(readable_pull_rejected, 1; with_declared(1)),
         ),
-        Ok(_) => {
-            let again = with_rs(RsRef(held.id()), |s| {
-                s.pulling = false;
-                std::mem::take(&mut s.pull_again) || s.body_consumer.is_some()
-            });
-            if again == Some(true) {
-                maybe_pull(held.id());
-            }
-        }
+        Ok(_) => pull_settled(held.id()),
         Err(exc) => {
             with_rs(RsRef(held.id()), |s| s.pulling = false);
-            error_readable_stream(held.id(), exc.to_bits());
+            error_if_open(held.id(), exc);
         }
     }
 }
@@ -165,26 +154,24 @@ fn stream_closure(info: *const JsFunctionInfo, held: &state::Held<'_>) -> *mut C
     closure
 }
 
+/// The source's `pull()` ended: it runs again only when something asked for
+/// more since it began.
+unsafe fn pull_settled(stream_id: usize) {
+    if with_rs(RsRef(stream_id), |s| {
+        s.pulling = false;
+        std::mem::take(&mut s.pull_again)
+    }) == Some(true)
+    {
+        maybe_pull(stream_id);
+    }
+}
+
 extern "C" fn readable_pull_fulfilled(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
     _value: f64,
 ) -> f64 {
-    unsafe {
-        let stream_id = captured_stream(closure, 0);
-        // A byte stream pulls again only when something asked for more since;
-        // a tee and a body consumer drive their source without asking.
-        let again = with_rs(RsRef(stream_id), |s| {
-            s.pulling = false;
-            std::mem::take(&mut s.pull_again)
-                || !s.is_byte_stream
-                || s.body_consumer.is_some()
-                || s.tee_branches().is_some()
-        });
-        if again == Some(true) {
-            maybe_pull(stream_id);
-        }
-    }
+    unsafe { pull_settled(captured_stream(closure, 0)) };
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -195,54 +182,33 @@ extern "C" fn readable_pull_rejected(
 ) -> f64 {
     unsafe {
         let stream_id = captured_stream(closure, 0);
-        let should_error = {
-            match rs_rec(RsRef(stream_id)).as_deref_mut() {
-                Some(stream) => {
-                    stream.pulling = false;
-                    stream.state == ReadableState::Readable
-                }
-                None => false,
-            }
-        };
-        if should_error {
-            error_readable_stream(stream_id, reason.to_bits());
-        }
+        with_rs(RsRef(stream_id), |s| s.pulling = false);
+        error_if_open(stream_id, reason);
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// ReadableStreamDefaultControllerCallPullIfNeeded and its byte twin: runs
+/// after a read, an enqueue and a settled `pull()`.
 pub(crate) unsafe fn maybe_pull(stream_id: usize) {
-    // #5989: a read on a tee branch pulls its SOURCE — the branch carries no
-    // `pull_cb` of its own; the source's enqueue fans the chunk out to both
-    // branches. `force` so a highWaterMark-0 flight producer actually pulls.
-    if let Some(source) = tee_source_of(stream_id) {
-        // Tick parity: a demand-initiated pull travels TWO microtask cycles
-        // (Node's sourceReader.read() resolution + .then(fanout) reaction);
-        // buffered chunks + close discovery included. A live producer is
-        // driven from the pull job.
-        tee::tee_schedule_pull_demand(source);
-        return;
-    }
-    maybe_pull_inner(stream_id, false);
-}
-
-/// `maybe_pull` that pulls whenever the source can produce more, ignoring the
-/// highWaterMark / read-request gate. Used by the synchronous body drain
-/// (`new Response(stream)` / `new Request(url, { body: stream })`): that drain
-/// has no parked reader, so for a `highWaterMark: 0` stream the normal
-/// `maybe_pull` would refuse to pull and the body would drain EMPTY (CodeRabbit
-/// #5776). Forcing the pull when the queue is empty drives such a stream to
-/// completion regardless of its strategy.
-pub(crate) unsafe fn maybe_pull_force(stream_id: usize) {
+    // A tee branch has no `pull()` of its own: a read on it pulls its SOURCE,
+    // whose chunks reach both branches. That pull travels TWO microtask cycles,
+    // Node's sourceReader.read() resolution and its reaction.
     if let Some(source) = tee_source_of(stream_id) {
         tee::tee_schedule_pull_demand(source);
         return;
     }
-    maybe_pull_inner(stream_id, true);
-}
-
-unsafe fn maybe_pull_inner(stream_id: usize, force: bool) {
-    if native::pull_native(stream_id) || !begin_pull(stream_id, force) {
+    // The iterable behind the stream threw after the chunks just read.
+    let error = with_rs(RsRef(stream_id), |s| {
+        (s.state == ReadableState::Readable && s.chunks_empty())
+            .then(|| s.take_pending_error_after_chunks())
+            .flatten()
+    });
+    if let Some(error) = error.flatten() {
+        error_readable_stream(stream_id, error);
+        return;
+    }
+    if native::pull_native(stream_id) || !begin_pull(stream_id) {
         return;
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -254,36 +220,29 @@ unsafe fn maybe_pull_inner(stream_id: usize, force: bool) {
     perry_runtime::builtins::js_queue_microtask(pull as i64);
 }
 
-/// ShouldCallPull (#4915): a parked read request always justifies a
-/// pull (this is what drives byte streams with highWaterMark 0 — the
-/// pull only fires once a `read()` / `read(view)` is waiting);
-/// otherwise pull while the queue is under the highWaterMark. `force`
-/// (drain path) pulls whenever the queue is empty regardless of strategy.
+/// ReadableStreamDefaultControllerShouldCallPull: a waiting read justifies a
+/// pull, and so does a queue under the high water mark. A body consumer waits
+/// for every chunk, and a tee's source has a read waiting while a branch does.
 /// True marks the stream as pulling: the caller runs the pull, now or in a
-/// microtask, and the decision is not taken again there.
-fn begin_pull(stream_id: usize, force: bool) -> bool {
-    let has_byob_pending = byob::has_pending(stream_id);
+/// microtask, and the decision is not taken again there. A request made while
+/// a pull runs is remembered for [`pull_settled`].
+fn begin_pull(stream_id: usize) -> bool {
+    let read_waits = byob::has_pending(stream_id) || tee::tee_source_read_waits(stream_id);
     with_rs(RsRef(stream_id), |s| {
-        if s.state != ReadableState::Readable {
+        // The settled `start()` asks again.
+        if s.state != ReadableState::Readable || !s.started || s.pull_cb() == 0 {
             return false;
         }
-        if !s.started {
-            // A forced pull leaves no parked request behind for the start to see.
-            s.forced_before_start |= force;
-            return false;
-        }
-        let has_read_request =
-            !(s.read_request_count() == 0) || s.body_consumer.is_some() || has_byob_pending;
-        let need = (force && s.chunks_empty())
-            || has_read_request
-            || (s.chunks_empty() && s.high_water_mark > 0.0)
-            || (!s.chunks_empty() && s.queue_total_size < s.high_water_mark);
+        let need = read_waits
+            || s.read_request_count() != 0
+            || s.body_consumer.is_some()
+            || s.queue_total_size < s.high_water_mark;
         if s.pulling {
-            s.pull_again |= need && s.is_byte_stream;
+            s.pull_again |= need;
             return false;
         }
-        s.pulling = need && s.pull_cb() != 0;
-        s.pulling
+        s.pulling = need;
+        need
     })
     .unwrap_or(false)
 }

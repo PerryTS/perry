@@ -135,26 +135,14 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
             return promise.get_raw_mut_ptr();
         }
     };
-    let mut closed_rejection: Option<(usize, u64)> = None;
     let mut closed_resolution: Option<usize> = None;
     let outcome: Option<(u64, bool, bool)> = {
         match rs_rec(RsRef(stream_id)).as_deref_mut() {
             Some(s) => {
                 s.disturbed = true;
                 if let Some(c) = s.pop_chunk() {
-                    if s.chunks_empty() {
-                        if let Some(error) = s.take_pending_error_after_chunks() {
-                            s.state = ReadableState::Errored;
-                            s.set_error_value(error);
-                            s.clear_algorithms();
-                            if let Some(reader_id) = s.reader_handle() {
-                                closed_rejection = Some((reader_id, error));
-                            }
-                        } else if s.state == ReadableState::Closed {
-                            if let Some(reader_id) = s.reader_handle() {
-                                closed_resolution = Some(reader_id);
-                            }
-                        }
+                    if s.chunks_empty() && s.state == ReadableState::Closed {
+                        closed_resolution = s.reader_handle();
                     }
                     Some((c, false, false))
                 } else if s.state == ReadableState::Closed {
@@ -170,26 +158,20 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
         }
     };
     let value_root = scope.root_nanbox_u64(outcome.map(|v| v.0).unwrap_or(TAG_UNDEFINED));
+    let held = state::Held::new(&scope, stream_id);
+    let closing_reader = closed_resolution.map(|id| state::Held::new(&scope, id));
     // Consumer progress: if this readable is a transform's output and its
     // queue just drained (pop emptied it, or the read parked on an empty
     // queue), release write promises parked on backpressure.
     transform::transform_release_writes(stream_id);
-    if let Some((reader_id, reason)) = closed_rejection {
-        let p = reader_rec(ReaderRef(reader_id))
-            .as_deref()
-            .map(|r| r.closed_promise);
-        if let Some(p) = p {
-            js_promise_reject(p, f64::from_bits(reason));
-        }
-    }
-    if let Some(reader_id) = closed_resolution {
-        let p = reader_rec(ReaderRef(reader_id))
+    if let Some(reader) = closing_reader {
+        let p = reader_rec(ReaderRef(reader.id()))
             .as_deref()
             .map(|r| r.closed_promise);
         if let Some(p) = p {
             js_promise_resolve(p, f64::from_bits(TAG_UNDEFINED));
         }
-        close_pending(stream_id);
+        close_pending(held.id());
     }
     match outcome {
         Some((_, _, true)) => {
@@ -207,7 +189,7 @@ pub unsafe extern "C" fn js_reader_read(reader_handle: f64) -> *mut Promise {
         }
         None => {}
     }
-    maybe_pull(stream_id);
+    maybe_pull(held.id());
     promise.get_raw_mut_ptr()
 }
 
