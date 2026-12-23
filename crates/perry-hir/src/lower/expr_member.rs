@@ -1776,6 +1776,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
     if let ast::Expr::New(new_expr) = member.obj.as_ref() {
         if let ast::Expr::Ident(class_ident) = new_expr.callee.as_ref() {
             if class_ident.sym.as_ref() == "TextDecoder"
+                && !ctx.shadows_unqualified_global("TextDecoder")
                 && !super::constructs_written_global(ctx, new_expr)
             {
                 if let ast::MemberProp::Ident(prop_ident) = &member.prop {
@@ -1801,14 +1802,8 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
         let obj_name = obj_ident.sym.to_string();
         if let ast::MemberProp::Ident(prop_ident) = &member.prop {
             let prop_name = prop_ident.sym.as_ref();
-            let is_text_encoder = ctx
-                .lookup_local_type(&obj_name)
-                .map(|ty| matches!(ty, Type::Named(name) if name == "TextEncoder"))
-                .unwrap_or(false);
-            let is_text_decoder = ctx
-                .lookup_local_type(&obj_name)
-                .map(|ty| matches!(ty, Type::Named(name) if name == "TextDecoder"))
-                .unwrap_or(false);
+            let is_text_encoder = ctx.local_is_builtin_instance(&obj_name, "TextEncoder");
+            let is_text_decoder = ctx.local_is_builtin_instance(&obj_name, "TextDecoder");
             if is_text_encoder && prop_name == "encoding" {
                 return Ok(Expr::String("utf-8".to_string()));
             }

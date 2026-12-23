@@ -1020,6 +1020,14 @@ impl LoweringContext {
             || self.lookup_class(name).is_some()
     }
 
+    /// Is the local `local` typed as the builtin class `class`? A type holds
+    /// only a name, and a class, import or function that binds the name in the
+    /// program is what the name means.
+    pub(crate) fn local_is_builtin_instance(&self, local: &str, class: &str) -> bool {
+        matches!(self.lookup_local_type(local), Some(Type::Named(name)) if name == class)
+            && !self.shadows_unqualified_global(class)
+    }
+
     pub(crate) fn lookup_local_type(&self, name: &str) -> Option<&Type> {
         self.locals.lookup_type(name)
     }

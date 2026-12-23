@@ -190,6 +190,15 @@ pub(crate) fn exotic_builtin_base_in_chain<'c>(
     })
 }
 
+/// The builtin class that `class` extends. A name that the program declares or
+/// imports a class under is that class (#17966).
+pub(crate) fn builtin_parent_name<'c>(ctx: &FnCtx<'_>, class: &'c Class) -> Option<&'c str> {
+    class
+        .extends_name
+        .as_deref()
+        .filter(|name| class.extends.is_none() && !ctx.classes.contains_key(*name))
+}
+
 /// The non-class name the ctor-less `extends_name` walk from `class` ends at,
 /// or `None` when an ancestor owns construction (see
 /// [`native_instance_base_in_chain`]).

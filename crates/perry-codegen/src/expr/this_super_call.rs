@@ -508,9 +508,8 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
             let is_usp = ctx
                 .classes
                 .get(&current_class_name)
-                .and_then(|c| c.extends_name.as_deref())
-                .map(|p| p == "URLSearchParams")
-                .unwrap_or(false);
+                .and_then(|c| crate::lower_call::builtin_parent_name(ctx, c))
+                == Some("URLSearchParams");
             if is_usp {
                 let zero_idx = "0".to_string();
                 let first =
