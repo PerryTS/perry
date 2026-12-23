@@ -144,3 +144,84 @@ fn a_constant_table_member_is_not_claimed_absent() {
     let l = site(src, "inner");
     assert!(!l.contains("verdict=dead"), "{l}");
 }
+
+/// A native package's module object is declared by name alone: no own key,
+/// no [[Prototype]]. Its exports are added by name at run time, so a read of
+/// one is unknown, never `undefined`: `new Database(..)` made no value and
+/// `if (!db)` stayed true, so every call opened a database again.
+#[test]
+fn a_native_constructor_the_realm_does_not_describe_makes_a_value() {
+    for (import, birth) in [
+        (
+            "import Database from \"better-sqlite3\";",
+            "new Database(\":memory:\")",
+        ),
+        (
+            "import { Database } from \"better-sqlite3\";",
+            "new Database(\":memory:\")",
+        ),
+        (
+            "import * as B from \"better-sqlite3\";",
+            "new (B as any).default(\":memory:\")",
+        ),
+        (
+            "import { WebSocketServer } from \"ws\";",
+            "new WebSocketServer({ noServer: true })",
+        ),
+        (
+            "import { DatabaseSync } from \"node:sqlite\";",
+            "new DatabaseSync(\":memory:\")",
+        ),
+        ("import sharp from \"sharp\";", "(sharp as any)(\"a.png\")"),
+        (
+            "import * as S from \"sharp\";",
+            "(S as any)[process.argv[2]](\"a.png\")",
+        ),
+    ] {
+        let l = site(
+            &format!(
+                "{import}\n\
+                 let made: any;\n\
+                 function get() {{ if (!made) made = {birth}; return made; }}\n\
+                 get();\n\
+                 if (get()) console.log(get().probe);\n"
+            ),
+            "probe",
+        );
+        assert!(!l.contains("verdict=dead"), "{birth}: {l}");
+    }
+}
+
+/// Every module object the realm declares by name alone reads each export as
+/// unknown, whichever module it is; one that states its properties keeps
+/// their absence.
+#[test]
+fn an_undescribed_module_export_is_never_absent() {
+    let mut seen = 0;
+    for e in crate::native_effects::realm() {
+        use perry_hir::realm_manifest::RealmKind;
+        if e.kind != RealmKind::Namespace || !e.own.is_empty() || e.proto.is_some() {
+            continue;
+        }
+        seen += 1;
+        assert!(
+            matches!(
+                crate::builtins::members::realm_chain_find(e, "default"),
+                crate::builtins::members::RealmFind::Unstated
+            ),
+            "{}",
+            e.name
+        );
+    }
+    assert!(seen > 0);
+    // No value at all: the branch is dead, or the read throws on undefined.
+    let l = site(
+        "import * as p from \"node:path\";\n\
+         if ((p as any).noSuchExport !== undefined) console.log((p as any).noSuchExport.probe);\n",
+        "probe",
+    );
+    assert!(
+        l.contains("top=0") && (l.contains("verdict=dead") || l.contains("verdict=throws")),
+        "{l}"
+    );
+}

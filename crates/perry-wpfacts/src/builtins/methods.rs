@@ -475,6 +475,7 @@ pub(super) fn realm_born_method(
         NativeMiss::Call(t, call),
     );
     match members::realm_chain_find(born, name) {
+        members::RealmFind::Unstated => unknown_method(m, call, why),
         members::RealmFind::Absent => {
             if written {
                 unknown_method(m, call, why);
@@ -885,7 +886,7 @@ fn object_proto_holds(m: &mut Model, t: Tok, native: &str, name: &str, call: Cal
         members::RealmFind::Own(_, holder) => {
             holder.name == "Object.prototype" || m.proto_recv_sabotage
         }
-        members::RealmFind::Absent => false,
+        members::RealmFind::Absent | members::RealmFind::Unstated => false,
     };
     if !holder_is_object_proto {
         return false;

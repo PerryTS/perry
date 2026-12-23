@@ -433,7 +433,7 @@ fn wrapper_member(m: &mut Model, t: Option<Tok>, protos: &[&str], name: &str, ds
                 .named(at.name, m)
                 .and_then(|h| m.declarations.property(h, name, m))
                 .and_then(|p| p.native),
-            None => None,
+            Some(members::RealmFind::Unstated) | None => None,
         };
         let f = match identity {
             Some(identity) => m.tok(TokKind::BuiltinFn(Native::Member {
@@ -561,6 +561,7 @@ fn realm_chain_load(
     };
     match members::realm_chain_find(start, name) {
         members::RealmFind::Absent => m.add_prim(dst, prim::UNDEF),
+        members::RealmFind::Unstated => return false,
         members::RealmFind::Own(p, holder) => {
             if let Some(k) = realm_prim(p) {
                 m.add_prim(dst, k);
