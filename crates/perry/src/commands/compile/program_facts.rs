@@ -1752,7 +1752,8 @@ fn elision_for(
         }
         // POLYCALL2: per receiver class the holder's method symbol; every
         // record at the offset must name the same bodies, every body a
-        // symbol, or the offset has none.
+        // symbol, or the offset has none. R-ABSENT-ARM: and the same classes
+        // that lack the method.
         let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
         for s in pf
             .sites
@@ -1786,10 +1787,14 @@ fn elision_for(
             .flatten();
             match (named, out.class_method_calls.get_mut(&at)) {
                 (Some(targets), None) => {
-                    let call = perry_codegen::ClassMethodCall { nullish, targets };
+                    let call = perry_codegen::ClassMethodCall {
+                        nullish,
+                        targets,
+                        absent: s.class_absent.clone(),
+                    };
                     out.class_method_calls.insert(at, call);
                 }
-                (Some(n), Some(prev)) if prev.targets == n => {
+                (Some(n), Some(prev)) if prev.targets == n && prev.absent == s.class_absent => {
                     prev.nullish = prev.nullish.zip(nullish).map(|(a, b)| a || b);
                 }
                 _ => {

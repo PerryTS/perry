@@ -399,7 +399,7 @@ pub struct FactsResume {
     pub zero_tol: bool,
 }
 
-/// A call whose every receiver class names its method body
+/// A call whose every receiver class names its method body, or lacks the method
 /// (`ElisionFacts::class_method_calls`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ClassMethodCall {
@@ -409,6 +409,10 @@ pub struct ClassMethodCall {
     pub nullish: Option<bool>,
     /// Class id -> the holder's method symbol and its ABI, by class id.
     pub targets: Vec<(u32, String, DirectAbi)>,
+    /// R-ABSENT-ARM: the receiver classes whose instances never have the
+    /// method (`SiteFacts::class_absent`), sorted: the call throws a TypeError
+    /// there once its arguments ran.
+    pub absent: Vec<u32>,
 }
 
 /// The slice-2 elision inputs of one module.
@@ -853,6 +857,8 @@ pub struct ElisionFacts {
     /// instance, with the body each receiver class resolves the key to
     /// (`SiteFacts::class_targets`): class id -> the holder's method symbol,
     /// sorted by class id. A proven class-id switch calls these directly.
+    /// Also the calls where some receiver classes lack the method
+    /// (`ClassMethodCall::absent`), which are not in `closed_methods`.
     pub class_method_calls: std::collections::BTreeMap<(u32, String), ClassMethodCall>,
     /// FRAMECL: this module's closure literals passed as a call argument,
     /// by HIR id: `frame` (every target drops the argument, the literal has
