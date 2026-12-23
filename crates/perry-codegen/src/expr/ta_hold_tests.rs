@@ -584,3 +584,108 @@ fn an_update_outside_a_live_region_keeps_the_header_path() {
     assert!(!f.contains("; ta.hold.entry"), "{f}");
     assert!(arm(f, "tael.upd.store").contains("select "), "{f}");
 }
+
+fn effect_call() -> Stmt {
+    Stmt::Expr(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::FuncRef(11)),
+        args: Vec::new(),
+        type_args: Vec::new(),
+        byte_offset: 0,
+        callee_text: None,
+    })
+}
+
+fn under_if(then_branch: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        condition: Expr::Compare {
+            op: CompareOp::Lt,
+            left: Box::new(Expr::LocalGet(5)),
+            right: Box::new(Expr::LocalGet(2)),
+            byte_offset: 0,
+        },
+        then_branch,
+        else_branch: None,
+    }
+}
+
+fn held_with(extra: Vec<Stmt>, reads: &[u32]) -> bool {
+    held(&scan(extra, reads, params(), |_| {}))
+}
+
+// R-TA-HOLD-COND: three owner sites (27 instructions) pay one refresh (18).
+#[test]
+fn a_call_in_a_branch_is_held_when_the_sites_pay_its_refresh() {
+    let m = scan(
+        vec![under_if(vec![effect_call()])],
+        &[READ_A, READ_B, READ_A],
+        params(),
+        |_| {},
+    );
+    let ir = ir(&m);
+    let f = body(&ir, "scan");
+    assert!(f.contains("; ta.hold.entry"));
+    assert!(f.contains("; ta.hold.refresh"));
+}
+
+// Two sites save what one refresh costs: nothing gained, not held.
+#[test]
+fn a_call_in_a_branch_refuses_the_loop_when_the_sites_do_not_pay() {
+    assert!(!held_with(vec![under_if(vec![effect_call()])], &[READ_A]));
+    assert!(!held_with(
+        vec![under_if(vec![effect_call()])],
+        &[READ_A, READ_B]
+    ));
+}
+
+#[test]
+fn every_call_a_trip_can_make_is_paid() {
+    let two = || vec![under_if(vec![effect_call()]), under_if(vec![effect_call()])];
+    assert!(!held_with(two(), &[READ_A, READ_B, READ_A, READ_B]));
+    assert!(held_with(two(), &[READ_A, READ_B, READ_A, READ_B, READ_A]));
+    // The arms of one `if` exclude each other: one call per trip.
+    let either = Stmt::If {
+        condition: Expr::Compare {
+            op: CompareOp::Lt,
+            left: Box::new(Expr::LocalGet(5)),
+            right: Box::new(Expr::LocalGet(2)),
+            byte_offset: 0,
+        },
+        then_branch: vec![effect_call()],
+        else_branch: Some(vec![effect_call()]),
+    };
+    assert!(held_with(vec![either], &[READ_A, READ_B, READ_A]));
+}
+
+#[test]
+fn a_call_in_a_loop_of_the_trip_refuses_the_loop() {
+    let inner = Stmt::While {
+        condition: Expr::Compare {
+            op: CompareOp::Lt,
+            left: Box::new(Expr::LocalGet(5)),
+            right: Box::new(Expr::LocalGet(2)),
+            byte_offset: 0,
+        },
+        body: vec![effect_call()],
+    };
+    assert!(!held_with(
+        vec![under_if(vec![inner])],
+        &[READ_A, READ_B, READ_A, READ_B, READ_A]
+    ));
+}
+
+#[test]
+fn a_call_in_the_test_of_an_if_runs_on_every_trip() {
+    let Stmt::Expr(call) = effect_call() else {
+        unreachable!()
+    };
+    let tested = Stmt::If {
+        condition: call,
+        then_branch: Vec::new(),
+        else_branch: None,
+    };
+    assert!(!held_with(
+        vec![tested],
+        &[READ_A, READ_B, READ_A, READ_B, READ_A]
+    ));
+}
