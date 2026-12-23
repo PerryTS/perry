@@ -22,7 +22,7 @@ fn is_token_byte(b: u8) -> bool {
         | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~')
 }
 
-fn is_valid_token(s: &str) -> bool {
+pub(crate) fn is_valid_token(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(is_token_byte)
 }
 

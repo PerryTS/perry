@@ -41,10 +41,13 @@ unsafe extern "C" {
     ) -> f64;
 }
 
+pub(crate) mod async_iterator;
 mod controls;
 pub(crate) mod dispatch;
 mod pump;
+pub(crate) mod server_stream;
 mod session;
+pub(crate) mod stream_state;
 mod turnloop_glue;
 mod turnloop_listen;
 
@@ -80,26 +83,19 @@ pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingE
 thread_local! {
     /// Events drained out of [`H2_PENDING_EVENTS`] but not yet dispatched.
     /// Parked here, not in a local `Vec`, and popped one at a time: earlier
-    /// events run arbitrary JS (`call1` + microtasks), and the scanner below must
+    /// events run arbitrary JS (`emit` + microtasks), and the scanner below must
     /// keep every not-yet-fired callback rooted until dispatch.
     pub(crate) static H2_DRAINED_EVENTS: std::cell::RefCell<std::collections::VecDeque<Http2PendingEvent>> =
         const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
-    /// Callback(s) of the event(s) currently being dispatched — a stack so a
-    /// re-entrant pump cannot clobber an outer frame's slot. An arm pushes
-    /// its callback BEFORE any allocating prep (`settings_value`,
-    /// `buffer_value_from_bytes`, listener fan-out) and pops the — possibly
-    /// rewritten — value right before the call.
-    pub(crate) static H2_ACTIVE_CALLBACKS: std::cell::RefCell<Vec<i64>> =
-        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// GC root scanner hook — visit every user closure parked in
-/// [`H2_PENDING_EVENTS`], the drained-but-undelivered events in
-/// [`H2_DRAINED_EVENTS`], and the in-dispatch [`H2_ACTIVE_CALLBACKS`] stack.
+/// [`H2_PENDING_EVENTS`] and the drained-but-undelivered events in
+/// [`H2_DRAINED_EVENTS`].
 ///
 /// `session.close(cb)` / `session.settings(obj, cb)` / `session.ping(cb)`
 /// queue their callback as raw NaN-box bits in an event that crosses at
-/// least one pump tick before `call0`/`call2`/`call3` fires it. A collection
+/// least one pump tick before [`emit`] fires it. A collection
 /// in that window moves (copying minor) or frees (full sweep — the settings
 /// and ping callbacks have NO other holder) the closure, and the drain then
 /// calls through a stale pointer. Wired into
@@ -126,13 +122,6 @@ pub(crate) fn scan_h2_pending_event_roots(visitor: &mut perry_ffi::GcRootVisitor
     }
     H2_DRAINED_EVENTS.with(|drained| {
         visit_event_callbacks(&mut drained.borrow_mut().iter_mut(), visitor);
-    });
-    H2_ACTIVE_CALLBACKS.with(|active| {
-        for callback in active.borrow_mut().iter_mut() {
-            if *callback != 0 {
-                visitor.visit_i64_slot(callback);
-            }
-        }
     });
 }
 
@@ -185,19 +174,34 @@ pub struct Http2SessionHandle {
     pub close_callbacks: Vec<i64>,
     /// `'close'` has been emitted; a session emits it once.
     pub close_emitted: bool,
-    pub pending_callbacks: Vec<i64>,
-    /// When each PING still awaiting its acknowledgement was sent, oldest
-    /// first; the ack measures the round trip from it.
-    pub ping_sent: std::collections::VecDeque<std::time::Instant>,
+    /// The PINGs still awaiting acknowledgement, oldest first: when each was
+    /// sent, which the ack measures the round trip from, and its callback.
+    pub ping_sent: std::collections::VecDeque<(std::time::Instant, i64)>,
     /// The SETTINGS frames still awaiting acknowledgement, oldest first: when
-    /// each was sent and what it asks for. `local_settings` takes the values
-    /// only when the peer acknowledges them.
-    pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState)>,
+    /// each was sent, what it asks for and its callback, or zero.
+    /// `local_settings` takes the values only when the peer acknowledges them.
+    pub settings_sent: std::collections::VecDeque<(std::time::Instant, Http2SettingsState, i64)>,
     pub timeout_callback: i64,
     /// The turnloop connection carrying this session, or zero when the
     /// session has no transport at all. Every control surface routes on this:
     /// non-zero means the frame reaches a wire.
     pub turnloop_conn: i64,
+}
+
+/// The compat pair a server stream reads its body from and answers through.
+#[derive(Clone, Copy)]
+pub(crate) struct StreamExchange {
+    pub(crate) request: i64,
+    pub(crate) response: i64,
+    /// `request` is this stream's own copy.
+    pub(crate) owns_request: bool,
+    /// A `'request'` listener has the pair too. Node's compat layer then
+    /// handles the stream's `'error'`.
+    pub(crate) shared: bool,
+    /// Why the stream was destroyed, or `undefined`.
+    pub(crate) error: f64,
+    /// Whether all of `request` was read, once the stream let go of it.
+    pub(crate) read_to_end: bool,
 }
 
 pub struct Http2StreamHandle {
@@ -214,17 +218,18 @@ pub struct Http2StreamHandle {
     pub listeners: HashMap<String, Vec<i64>>,
     pub encoding: Option<String>,
     pub response_status: u16,
-    pub response_headers: Vec<(String, String)>,
+    /// A server stream's request and response.
+    pub(crate) exchange: Option<StreamExchange>,
+    /// A server stream's life. `closed` and `destroyed` follow from it.
+    pub(crate) state: Option<stream_state::StreamState>,
     /// The turnloop connection this server stream belongs to; zero for a
     /// stream with no connection behind it. When set, `id` carries the real
     /// RFC 9113 stream id rather than the process-global odd counter.
     pub turnloop_conn: i64,
-    /// Whether `respond()` / `end()` already produced a response.
-    pub turnloop_responded: bool,
     /// The client request went to the transport; a later `end()` must not open
     /// a second stream.
     pub request_started: bool,
-    /// A client stream's `'close'` is queued; it fires once, after whichever
+    /// The stream's `'close'` is queued; it fires once, after whichever
     /// terminal event (`'end'`, `'error'`, a reset) retired the stream.
     pub close_queued: bool,
 }
@@ -397,43 +402,49 @@ pub(crate) fn raw_event_name(value: f64) -> Option<String> {
     jsvalue_to_owned_string(value)
 }
 
-pub(crate) fn call0(callback: i64) {
-    if callback == 0 {
-        return;
-    }
-    unsafe {
-        let raw = callback as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call0(perry_ffi::JsThis::UNDEFINED);
-        }
+/// Node's `emit`: call `listeners` in turn with `args`. A throw skips the rest
+/// and is an uncaught exception. `args` may allocate one heap value: it runs
+/// with the listeners rooted and is rooted after it.
+pub(crate) fn emit<const N: usize>(this: f64, listeners: &[i64], args: impl FnOnce() -> [f64; N]) {
+    if let Some(error) = emit_catching(this, listeners, args) {
+        perry_ext_net::native_transport::uncaught(error);
     }
 }
 
-pub(crate) fn call1(callback: i64, arg: f64) {
-    if callback == 0 {
-        return;
+/// [`emit`], returning the error a listener threw, which the caller reports.
+pub(crate) fn emit_catching<const N: usize>(
+    this: f64,
+    listeners: &[i64],
+    args: impl FnOnce() -> [f64; N],
+) -> Option<f64> {
+    if listeners.is_empty() {
+        return None;
     }
-    unsafe {
-        let raw = callback as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call1(perry_ffi::JsThis::UNDEFINED, arg);
-        }
-    }
-}
-
-pub(crate) fn call3(callback: i64, arg0: f64, arg1: f64, arg2: f64) {
-    if callback == 0 {
-        return;
-    }
-    unsafe {
-        let raw = callback as *const RawClosureHeader;
-        let closure = JsClosure::from_raw(raw);
-        if !closure.is_null() {
-            let _ = closure.call3(perry_ffi::JsThis::UNDEFINED, arg0, arg1, arg2);
-        }
-    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let this = scope.root_nanbox(this);
+    let listeners = scope.root_addrs(listeners);
+    let args = args().map(|arg| scope.root_nanbox(arg));
+    // SAFETY: Every value the calls use is rooted above, outside the trap.
+    let outcome = unsafe {
+        super::bun_server::call_catching(|| {
+            for listener in &listeners {
+                let closure = JsClosure::from_raw(listener.get() as *const RawClosureHeader);
+                if closure.is_null() {
+                    continue;
+                }
+                let this = perry_ffi::JsThis::from_f64(this.get());
+                match &args[..] {
+                    [] => closure.call0(this),
+                    [a] => closure.call1(this, a.get()),
+                    [a, b] => closure.call2(this, a.get(), b.get()),
+                    [a, b, c] => closure.call3(this, a.get(), b.get(), c.get()),
+                    _ => unreachable!("no event carries more than three arguments"),
+                };
+            }
+            f64::from_bits(TAG_UNDEFINED)
+        })
+    };
+    outcome.thrown
 }
 
 /// `http2.createSecureServer(opts, handler)` — opts carries `{ key, cert }`

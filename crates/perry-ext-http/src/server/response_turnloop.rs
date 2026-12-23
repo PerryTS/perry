@@ -359,7 +359,7 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
 }
 
 /// True when a response's connection died under it (client disconnect /
-/// server close): the connection handle is gone.
+/// server close), or its HTTP/2 stream did, which leaves the session open.
 pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
     if let Some(gone) = crate::server::response_lean::receiver_gone(handle) {
         return gone;
@@ -368,8 +368,8 @@ pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
         return false;
     };
     match sr.turnloop {
-        Some((conn, _)) => {
-            !crate::server::turnloop_route::is_live(&conn.root(response_socket(handle)))
+        Some((conn, seq)) => {
+            !crate::server::turnloop_route::is_live(&conn.root(response_socket(handle)), seq)
         }
         None => false,
     }
