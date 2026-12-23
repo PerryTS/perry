@@ -390,6 +390,7 @@ sha2 = "0.11"
 # dependency (the DER parser is dead-stripped from programs that never use it).
 # `hazmat` only adds the `Raw` profile, which applies no RFC 5280 limits.
 x509-cert = { version = "0.3", default-features = false, features = ["hazmat"] }
+perry-x509.workspace = true
 # The object's SHA-1 `fingerprint`.
 sha1.workspace = true
 unicode-normalization = { version = "0.1" }

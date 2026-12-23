@@ -6,19 +6,21 @@
 //! check on it, so the last failure is the one Node reports. The checks here
 //! keep OpenSSL's order for that reason.
 
+use perry_x509::{
+    compare_to_validity, context_tag, encoded, extension, find_issuer, first, is_ca, may_sign,
+    names_as_issuer, names_match, BasicConstraints, KeyUsage,
+};
+pub(super) use perry_x509::{Certificate, RawCertificate};
 use rustls::pki_types::{TrustAnchor, UnixTime};
+use std::cmp::Ordering;
 use x509_cert::der::{
-    asn1::{AnyRef, BitStringRef, ObjectIdentifier, UintRef},
+    asn1::{AnyRef, ObjectIdentifier},
     oid::AssociatedOid,
-    Decode, Encode, Reader, SliceReader, Tag, Tagged,
+    Decode, Encode, Reader, SliceReader, Tag,
 };
-use x509_cert::ext::pkix::{
-    name::GeneralName, CrlDistributionPoints, ExtendedKeyUsage, NameConstraints, SubjectAltName,
-    SubjectKeyIdentifier,
-};
+use x509_cert::ext::pkix::{ExtendedKeyUsage, NameConstraints, SubjectAltName};
 use x509_cert::name::Name;
 use x509_cert::spki::SubjectPublicKeyInfoOwned;
-use x509_cert::Version;
 
 /// Node's `err.code` and OpenSSL's text for it.
 pub(super) type Cause = (&'static str, &'static str);
@@ -52,150 +54,6 @@ const MAY_NOT_SIGN: Cause = (
     "key usage does not include certificate signing",
 );
 const UNHANDLED_EXTENSION: Cause = ("UNSPECIFIED", "unhandled critical extension");
-
-/// A certificate as OpenSSL reads one: `Raw` does not apply RFC 5280's limits,
-/// such as the length of a serial number.
-pub(super) type RawCertificate =
-    x509_cert::certificate::CertificateInner<x509_cert::certificate::Raw>;
-
-#[derive(Debug, PartialEq)]
-pub(super) struct Certificate {
-    parsed: RawCertificate,
-    /// Encoding `parsed` again need not give the same bytes.
-    der: Vec<u8>,
-    /// Every extension OpenSSL reads ahead is there at most once and parses.
-    /// It takes any other certificate neither as an issuer nor as issued.
-    readable: bool,
-}
-
-impl Certificate {
-    pub(super) fn from_der(der: &[u8]) -> Option<Self> {
-        let parsed = RawCertificate::from_der(der).ok()?;
-        let readable = is_readable::<KeyUsage>(&parsed)
-            && is_readable::<ExtendedKeyUsage>(&parsed)
-            && is_readable::<BasicConstraints>(&parsed)
-            && is_readable::<AuthorityKeyIdentifier>(&parsed)
-            && is_readable::<SubjectKeyIdentifier>(&parsed)
-            && is_readable::<SubjectAltName>(&parsed)
-            && is_readable::<NameConstraints>(&parsed)
-            && is_readable::<CrlDistributionPoints>(&parsed);
-        Some(Self {
-            parsed,
-            der: der.to_vec(),
-            readable,
-        })
-    }
-
-    /// The encoded TBSCertificate, which is what the issuer signed.
-    fn signed(&self) -> Option<&[u8]> {
-        let fields = AnyRef::from_der(&self.der).ok()?.value();
-        SliceReader::new(fields).ok()?.tlv_bytes().ok()
-    }
-}
-
-impl std::ops::Deref for Certificate {
-    type Target = RawCertificate;
-
-    fn deref(&self) -> &RawCertificate {
-        &self.parsed
-    }
-}
-
-/// The first eight bits; OpenSSL takes any length but none.
-#[derive(Clone, Copy)]
-struct KeyUsage(u8);
-
-impl KeyUsage {
-    fn may_serve(self) -> bool {
-        const SIGNATURE_ENCIPHERMENT_OR_AGREEMENT: u8 = 0b1010_1000;
-        self.0 & SIGNATURE_ENCIPHERMENT_OR_AGREEMENT != 0
-    }
-
-    fn key_cert_sign(self) -> bool {
-        self.0 & 0b0000_0100 != 0
-    }
-}
-
-impl AssociatedOid for KeyUsage {
-    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.15");
-}
-
-impl<'a> Decode<'a> for KeyUsage {
-    type Error = x509_cert::der::Error;
-
-    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
-        let bits = BitStringRef::decode(reader)?.raw_bytes().first().copied();
-        bits.map(Self)
-            .ok_or_else(|| Tag::BitString.value_error().into())
-    }
-}
-
-/// The issuer's name is only checked, as it decides nothing here.
-#[derive(Default)]
-struct AuthorityKeyIdentifier {
-    key: Option<Vec<u8>>,
-    serial: Option<Vec<u8>>,
-}
-
-impl AssociatedOid for AuthorityKeyIdentifier {
-    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.35");
-}
-
-impl<'a> Decode<'a> for AuthorityKeyIdentifier {
-    type Error = x509_cert::der::Error;
-
-    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
-        reader.sequence(|fields| {
-            let mut found = Self::default();
-            while !fields.is_finished() {
-                let field = AnyRef::decode(fields)?;
-                match context_tag(&field) {
-                    Some(0) => found.key = Some(field.value().to_vec()),
-                    Some(1) => {
-                        let mut names = field.value().to_vec();
-                        if !relax_texts(&mut names, MAX_NESTING) {
-                            return Err(field.tag().value_error().into());
-                        }
-                        let mut names = SliceReader::new(&names)?;
-                        while !names.is_finished() {
-                            GeneralName::decode(&mut names)?;
-                        }
-                    }
-                    Some(2) => found.serial = Some(field.value().to_vec()),
-                    _ => return Err(field.tag().value_error().into()),
-                }
-            }
-            Ok(found)
-        })
-    }
-}
-
-/// The path length is not limited to 255, as it is in x509-cert's type.
-struct BasicConstraints {
-    ca: bool,
-    path_length: Option<usize>,
-}
-
-impl AssociatedOid for BasicConstraints {
-    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.19");
-}
-
-impl<'a> Decode<'a> for BasicConstraints {
-    type Error = x509_cert::der::Error;
-
-    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
-        reader.sequence(|reader| {
-            let ca = Option::<bool>::decode(reader)?.unwrap_or(false);
-            let path_length = Option::<UintRef<'_>>::decode(reader)?.map(|length| {
-                let bytes = length.as_bytes().iter();
-                bytes.fold(0, |sum: usize, byte| {
-                    sum.saturating_mul(256).saturating_add(usize::from(*byte))
-                })
-            });
-            Ok(Self { ca, path_length })
-        })
-    }
-}
 
 /// What a client trusts.
 #[derive(Debug)]
@@ -261,7 +119,9 @@ pub(super) fn judge<'a>(
             }
             break true;
         }
-        if let Some(issuer) = find_issuer(top, &trusted.certificates, &chain, now) {
+        let unused = |it: &&Certificate| !chain.contains(it);
+        let known = trusted.certificates.iter().filter(unused);
+        if let Some(issuer) = find_issuer(top, known, now.as_secs()) {
             reached_trusted = true;
             verdict.renamed |= !same_bytes(top, issuer);
             chain.push(issuer);
@@ -269,7 +129,8 @@ pub(super) fn judge<'a>(
         }
         let mut signers: Vec<_> = anchors(trusted, top).collect();
         if signers.is_empty() {
-            let sent = find_issuer(top, untrusted, &chain, now).filter(|_| !reached_trusted);
+            let sent = untrusted.iter().filter(unused);
+            let sent = find_issuer(top, sent, now.as_secs()).filter(|_| !reached_trusted);
             if let Some(issuer) = sent {
                 verdict.renamed |= !same_bytes(top, issuer);
                 chain.push(issuer);
@@ -328,13 +189,13 @@ pub(super) fn trusted_issuers(sent: &[Vec<u8>], trusted: &Trusted) -> Vec<u8> {
         known.push(issuer);
         issuers.push(issuer);
     }
-    let issuers: Vec<_> = issuers.iter().map(|issuer| issuer.der.as_slice()).collect();
+    let issuers: Vec<_> = issuers.iter().map(|issuer| issuer.der()).collect();
     issuers.concat()
 }
 
 /// What came after the leaf and can be an issuer, as DER one after another.
 pub(super) fn sent_issuers(sent: &[Vec<u8>]) -> Vec<u8> {
-    let readable = |der: &&Vec<u8>| Certificate::from_der(der).is_some_and(|it| it.readable);
+    let readable = |der: &&Vec<u8>| Certificate::from_der(der).is_some_and(|it| it.is_readable());
     let issuers: Vec<_> = sent.iter().skip(1).filter(readable).cloned().collect();
     issuers.concat()
 }
@@ -393,7 +254,7 @@ impl Verdict {
         let last = chain.len() - 1;
         for (depth, certificate) in chain.iter().enumerate().rev() {
             if let Some(issuer) = chain.get(depth + 1) {
-                if extension::<KeyUsage>(issuer).is_some_and(|usage| !usage.key_cert_sign()) {
+                if !may_sign(issuer) {
                     self.fail(MAY_NOT_SIGN);
                 }
                 self.check_signature(certificate, public_key(issuer));
@@ -437,106 +298,12 @@ const HANDLED_EXTENSIONS: [ObjectIdentifier; 10] = [
     ObjectIdentifier::new_unwrap("2.5.29.54"), // inhibitAnyPolicy
 ];
 
-/// OpenSSL's `check_ca`: what may stand above the leaf.
-fn is_ca(certificate: &Certificate) -> bool {
-    let usage = extension::<KeyUsage>(certificate);
-    if usage.is_some_and(|usage| !usage.key_cert_sign()) {
-        return false;
-    }
-    match extension::<BasicConstraints>(certificate) {
-        Some(constraints) => constraints.ca,
-        None => {
-            usage.is_some()
-                || (certificate.tbs_certificate().version() == Version::V1
-                    && names_as_issuer(certificate, certificate))
-        }
-    }
-}
-
 fn out_of_validity(certificate: &Certificate, now: UnixTime) -> Option<Cause> {
-    let validity = certificate.tbs_certificate().validity();
-    let now = now.as_secs();
-    if now < validity.not_before.to_unix_duration().as_secs() {
-        Some(NOT_YET_VALID)
-    } else if now > validity.not_after.to_unix_duration().as_secs() {
-        Some(EXPIRED)
-    } else {
-        None
+    match compare_to_validity(now.as_secs(), certificate) {
+        Ordering::Less => Some(NOT_YET_VALID),
+        Ordering::Greater => Some(EXPIRED),
+        Ordering::Equal => None,
     }
-}
-
-/// The first of `candidates` in its validity period that names as the issuer,
-/// else the one that expired last.
-fn find_issuer<'a>(
-    certificate: &Certificate,
-    candidates: &'a [Certificate],
-    chain: &[&Certificate],
-    now: UnixTime,
-) -> Option<&'a Certificate> {
-    let mut issuers = candidates
-        .iter()
-        .filter(|candidate| names_as_issuer(certificate, candidate) && !chain.contains(candidate));
-    let end = |issuer: &Certificate| {
-        let validity = issuer.tbs_certificate().validity();
-        validity.not_after.to_unix_duration()
-    };
-    let mut latest: Option<&Certificate> = None;
-    issuers
-        .find(|issuer| {
-            if latest.is_none_or(|known| end(issuer) > end(known)) {
-                latest = Some(issuer);
-            }
-            out_of_validity(issuer, now).is_none()
-        })
-        .or(latest)
-}
-
-/// OpenSSL's `X509_check_issued`: the issuer's name, then the authority key
-/// identifier and the kind of key, which tell apart two issuers with one name.
-/// An identifier either certificate lacks does not count against the pair.
-fn names_as_issuer(certificate: &Certificate, issuer: &Certificate) -> bool {
-    if !certificate.readable || !issuer.readable || !may_be_signed_by(certificate, issuer) {
-        return false;
-    }
-    let authority = extension::<AuthorityKeyIdentifier>(certificate);
-    let (tbs, issuer_tbs) = (certificate.tbs_certificate(), issuer.tbs_certificate());
-    if !names_match(tbs.issuer(), issuer_tbs.subject()) {
-        return false;
-    }
-    let Some(authority) = authority else {
-        return true;
-    };
-    let subject = extension::<SubjectKeyIdentifier>(issuer);
-    let same_key = match (authority.key, subject) {
-        (Some(authority), Some(subject)) => authority == subject.0.as_bytes(),
-        _ => true,
-    };
-    let serial = issuer_tbs.serial_number().as_bytes();
-    same_key && authority.serial.is_none_or(|own| own == serial)
-}
-
-/// OpenSSL's `X509_NAME_cmp`, which the runtime has for the certificate object.
-fn names_match(one: &Name, other: &Name) -> bool {
-    if one == other {
-        return true;
-    }
-    match (one.to_der(), other.to_der()) {
-        (Ok(one), Ok(other)) => encoded_names_match(&one, &other),
-        _ => false,
-    }
-}
-
-fn encoded_names_match(one: &[u8], other: &[u8]) -> bool {
-    unsafe extern "C" {
-        fn js_tls_names_match(
-            one: *const u8,
-            one_len: usize,
-            other: *const u8,
-            other_len: usize,
-        ) -> i32;
-    }
-    // SAFETY: both are live slices.
-    unsafe { js_tls_names_match(one.as_ptr(), one.len(), other.as_ptr(), other.len()) != 0 }
 }
 
 fn same_bytes(certificate: &Certificate, issuer: &Certificate) -> bool {
@@ -551,37 +318,22 @@ pub(super) fn der_signed_by(certificate: &[u8], issuer: &[u8]) -> Option<bool> {
     signed_by(&Certificate::from_der(certificate)?, public_key(&issuer))
 }
 
-/// The first of the DER `roots` that names as the issuer of `certificate` and
-/// for which [`signed_by`] answers `wanted`.
+/// The issuer of `certificate` among the DER `roots` for which [`signed_by`]
+/// answers `wanted`.
 pub(super) fn issuing_root<'a>(
     certificate: &[u8],
     roots: &'a [rustls::pki_types::CertificateDer<'static>],
     wanted: Option<bool>,
 ) -> Option<&'a [u8]> {
     let certificate = Certificate::from_der(certificate)?;
-    let issued = |root: Certificate| {
-        names_as_issuer(&certificate, &root) && signed_by(&certificate, public_key(&root)) == wanted
+    let issued = |root: &Certificate| {
+        names_as_issuer(&certificate, root) && signed_by(&certificate, public_key(root)) == wanted
     };
-    roots
-        .iter()
-        .map(|root| root.as_ref())
-        .find(|root| Certificate::from_der(root).is_some_and(issued))
-}
-
-/// Whether the issuer's key is of the kind that makes such signatures. An
-/// algorithm that is not listed is left to the signature's own check.
-fn may_be_signed_by(certificate: &Certificate, issuer: &Certificate) -> bool {
-    const RSA: &str = "1.2.840.113549.1.1.";
-    let signature = certificate.signature_algorithm().oid.to_string();
-    let key = public_key(issuer).algorithm.oid.to_string();
-    if signature.starts_with(RSA) {
-        key.starts_with(RSA)
-    } else if signature.starts_with("1.2.840.10045.4.") {
-        key == "1.2.840.10045.2.1"
-    } else {
-        // Ed25519 and Ed448 name the key and the signature alike.
-        !signature.starts_with("1.3.101.") || key == signature
-    }
+    let parsed = roots.iter().filter_map(|root| Certificate::from_der(root));
+    let issuers: Vec<_> = parsed.filter(issued).collect();
+    let issuer = find_issuer(&certificate, &issuers, UnixTime::now().as_secs())?;
+    let mut roots = roots.iter().map(|root| root.as_ref());
+    roots.find(|root| *root == issuer.der())
 }
 
 /// The built-in roots that `certificate` names as its issuer, byte by byte.
@@ -590,7 +342,7 @@ fn anchors<'a>(
     certificate: &Certificate,
 ) -> impl Iterator<Item = &'a TrustAnchor<'static>> {
     let issuer = certificate.tbs_certificate().issuer().to_der().ok();
-    let issuer = issuer.filter(|_| certificate.readable);
+    let issuer = issuer.filter(|_| certificate.is_readable());
     // An anchor holds the contents of the name's SEQUENCE.
     let name = issuer.and_then(|der| Some(AnyRef::from_der(&der).ok()?.value().to_vec()));
     let roots = trusted.anchors.roots.iter();
@@ -603,13 +355,13 @@ fn renamed_anchors<'a>(
     trusted: &'a Trusted,
     certificate: &Certificate,
 ) -> impl Iterator<Item = &'a TrustAnchor<'static>> {
-    let issuer = certificate.tbs_certificate().issuer().to_der().ok();
-    let issuer = issuer.filter(|_| certificate.readable);
+    let issuer = certificate.tbs_certificate().issuer();
+    let issuer = certificate.is_readable().then(|| issuer.clone());
     let roots = trusted.anchors.roots.iter();
     roots.filter(move |root| {
         let name = AnyRef::new(Tag::Sequence, &root.subject).and_then(|name| name.to_der());
-        let same = |issuer| name.is_ok_and(|name| encoded_names_match(issuer, &name));
-        issuer.as_deref().is_some_and(same)
+        let name = name.and_then(|name| Name::from_der(&name));
+        matches!((&issuer, &name), (Some(issuer), Ok(name)) if names_match(issuer, name))
     })
 }
 
@@ -621,77 +373,6 @@ fn anchor_key(anchor: &TrustAnchor<'_>) -> Option<SubjectPublicKeyInfoOwned> {
 
 fn public_key(certificate: &Certificate) -> &SubjectPublicKeyInfoOwned {
     certificate.tbs_certificate().subject_public_key_info()
-}
-
-/// `None` also for an extension that does not parse: see
-/// [`Certificate::readable`].
-fn extension<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &Certificate) -> Option<T> {
-    encoded::<T>(certificate).find_map(first)
-}
-
-fn context_tag(element: &AnyRef<'_>) -> Option<u32> {
-    match element.tag() {
-        Tag::ContextSpecific { number, .. } => Some(number.value()),
-        _ => None,
-    }
-}
-
-/// The value `der` starts with. OpenSSL does not look at what follows it.
-fn first<'a, T: Decode<'a>>(der: &'a [u8]) -> Option<T> {
-    T::decode(&mut SliceReader::new(der).ok()?).ok()
-}
-
-/// The extension is absent, or there once and parses.
-fn is_readable<T: AssociatedOid + for<'a> Decode<'a>>(certificate: &RawCertificate) -> bool {
-    let mut found = encoded::<T>(certificate);
-    let parses = |der: &[u8]| {
-        let mut der = der.to_vec();
-        relax_texts(&mut der, MAX_NESTING) && first::<T>(&der).is_some()
-    };
-    found.next().is_none_or(parses) && found.next().is_none()
-}
-
-/// The peer chooses the nesting, and each level takes stack. A distinguished
-/// name, the deepest structure these extensions define, takes a third of it.
-const MAX_NESTING: usize = 30;
-
-/// Makes the texts of a `GeneralName` ASCII, which x509-cert demands and
-/// OpenSSL does not: an email address, a DNS name, a URI. An X.400 address,
-/// which x509-cert lacks, becomes one of them. Only for a check of the
-/// structure: the result has other names than the certificate. Returns false
-/// for more than `depth` elements inside each other.
-fn relax_texts(der: &mut [u8], depth: usize) -> bool {
-    let mut rest = der;
-    while let [tag, length, ..] = *rest {
-        let (header, size) = match length {
-            short @ ..0x80 => (2, usize::from(short)),
-            long => {
-                let header = 2 + usize::from(long & 0x7f);
-                let bytes = rest.get(2..header).unwrap_or_default();
-                let add = |size: usize, byte: &u8| size.saturating_mul(256) | usize::from(*byte);
-                (header, bytes.iter().fold(0, add))
-            }
-        };
-        let end = header.saturating_add(size);
-        if end > rest.len() {
-            return true;
-        }
-        let (element, after) = rest.split_at_mut(end);
-        match tag {
-            0x81 | 0x82 | 0x86 | 0xa3 => {
-                element[0] = if tag == 0xa3 { 0x82 } else { tag };
-                element[header..].iter_mut().for_each(|byte| *byte &= 0x7f);
-            }
-            _ if tag & 0x20 != 0
-                && (depth == 0 || !relax_texts(&mut element[header..], depth - 1)) =>
-            {
-                return false
-            }
-            _ => {}
-        }
-        rest = after;
-    }
-    true
 }
 
 /// The certificate's DNS names, if it lists any. Node takes an empty list for
@@ -712,19 +393,10 @@ pub(super) fn dns_names(certificate: &RawCertificate) -> Vec<String> {
         }
         Some(names)
     };
-    encoded::<SubjectAltName>(certificate)
+    encoded::<SubjectAltName, _>(certificate)
         .next()
         .map(|der| names(der).unwrap_or_else(|| vec![String::new()]))
         .unwrap_or_default()
-}
-
-fn encoded<T: AssociatedOid>(certificate: &RawCertificate) -> impl Iterator<Item = &[u8]> {
-    let extensions = certificate.tbs_certificate().extensions();
-    extensions
-        .into_iter()
-        .flatten()
-        .filter(|extension| extension.extn_id == T::OID)
-        .map(|extension| extension.extn_value.as_bytes())
 }
 
 /// `None` when this build has no algorithm for the signature.

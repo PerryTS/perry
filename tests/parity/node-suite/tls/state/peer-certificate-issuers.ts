@@ -17,6 +17,9 @@ const ca = read("trust-ca");
 const selfSigned = read("localhost-cert");
 const mayNotSign = read("shape-may-not-sign");
 const other = read("cause-ca");
+const renewedLeaf = read("issuer-leaf-renewed");
+const expired = read("issuer-expired");
+const renewed = read("issuer-renewed");
 
 const shapes: [string, string, any][] = [
   ["root not sent, in ca", leaf + intermediate, { ca }],
@@ -39,6 +42,12 @@ const shapes: [string, string, any][] = [
   ...["name", "name-utf8", "name-other-case"].map((issuer): [string, string, any] => [
     `CA name in another form (${issuer})`, read("issuer-leaf-name"), { ca: read(`issuer-${issuer}`) },
   ]),
+  // One name and one key: only the validity tells which of them is the issuer.
+  ["renewed root, then expired", renewedLeaf, { ca: [renewed, expired] }],
+  ["expired root, then renewed", renewedLeaf, { ca: [expired, renewed] }],
+  ["expired root alone", renewedLeaf, { ca: expired }],
+  ["both roots sent, in ca", renewedLeaf + renewed + expired, { ca: [expired, renewed] }],
+  ["both roots sent, expired first", renewedLeaf + expired + renewed, { ca: [expired, renewed] }],
   ["self-signed, in ca", selfSigned, { ca: selfSigned }],
   ["self-signed, unknown", selfSigned, {}],
   ["self-signed that may not sign, in ca", mayNotSign, { ca: mayNotSign }],

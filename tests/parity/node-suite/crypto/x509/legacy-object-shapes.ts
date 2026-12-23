@@ -7,7 +7,7 @@ import util from "node:util";
 
 const fixture = new URL("../../tls/fixtures/", import.meta.url);
 const names = [
-  "shape-names", "shape-ed25519", "shape-secp256k1", "shape-p521", "shape-rsa-exponent-3",
+  "shape-names", "shape-attributes", "shape-ed25519", "shape-secp256k1", "shape-p521", "shape-rsa-exponent-3",
   "trust-leaf-v1", "trust-intermediate-no-sign", "localhost-cert",
   "strict-long-path", "strict-middle-constraints",
 ];

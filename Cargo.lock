@@ -5406,6 +5406,7 @@ dependencies = [
  "libc",
  "perry-ffi",
  "perry-runtime",
+ "perry-x509",
  "rustls",
  "rustls-native-certs",
  "rustls-pemfile",
@@ -5666,6 +5667,7 @@ dependencies = [
  "perry-runtime-manifest",
  "perry-ui-model",
  "perry-wasm-host-native",
+ "perry-x509",
  "potential_utf",
  "rand 0.10.5",
  "ryu",
@@ -6143,6 +6145,13 @@ dependencies = [
  "perry-runtime-manifest",
  "perry-transform",
  "stacker",
+]
+
+[[package]]
+name = "perry-x509"
+version = "0.5.1663"
+dependencies = [
+ "x509-cert",
 ]
 
 [[package]]

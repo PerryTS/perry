@@ -17,6 +17,7 @@ members = [
     "crates/perry-abi",
     "crates/perry-runtime",
     "crates/perry-math",
+    "crates/perry-x509",
     "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
@@ -613,6 +614,7 @@ perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
 perry-abi = { path = "crates/perry-abi", version = "0.5.1654" }
 # Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
 perry-math = { path = "crates/perry-math" }
+perry-x509 = { path = "crates/perry-x509" }
 perry-component-io = { path = "crates/perry-component-io" }
 # #1112: `perry-ffi` is published for external native wrappers. Its optional
 # `runtime-link` edge supplies runtime symbols to in-tree adapter tests.

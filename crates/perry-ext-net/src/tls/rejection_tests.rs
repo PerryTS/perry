@@ -773,6 +773,9 @@ fn reported(leaf: &str, sent: &[&str], ca: &[&str], authorized: bool) -> Vec<Str
             "entity",
             "pinned",
             "root",
+            "leaf-renewed",
+            "expired",
+            "renewed",
         ];
         let name = known
             .iter()
@@ -806,6 +809,26 @@ fn an_issuer_is_reported_only_when_its_key_signed() {
     // entity of the pinned CA, which may issue nothing.
     let chain = ["issuer-by-entity", "issuer-entity", pinned];
     assert!(!reported(leaf, &chain, &[middle, root], true).contains(&"pinned".to_string()));
+}
+
+/// The verifier and the object choose among the roots of one name and key alike.
+#[test]
+fn an_expired_root_is_not_reported_when_its_renewal_is_trusted() {
+    let _serial = crate::test_serial();
+    let (leaf, expired, renewed) = ("issuer-leaf-renewed", "issuer-expired", "issuer-renewed");
+    for roots in [[expired, renewed], [renewed, expired]] {
+        assert_eq!(
+            reported(leaf, &[], &roots, true),
+            ["leaf-renewed", "renewed"]
+        );
+        let system = roots.map(|root| CertificateDer::from(der(root)));
+        let found = openssl_chain::issuing_root(&der(leaf), &system, Some(true));
+        assert_eq!(found, Some(der(renewed).as_slice()));
+    }
+    assert_eq!(
+        reported(leaf, &[], &[expired], false),
+        ["leaf-renewed", "expired"]
+    );
 }
 
 /// The peer chooses how deep the elements of an extension are nested.

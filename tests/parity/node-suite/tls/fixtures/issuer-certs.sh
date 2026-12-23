@@ -47,3 +47,14 @@ issue leaf-middle localhost-key.pem /CN=localhost middle middle-key leaf
 curve prime256v1 entity-key
 issue entity "$tmp/entity-key" "/CN=An entity" pinned decoy-key leaf
 issue by-entity "$tmp/middle-key" "/CN=Middle CA" entity entity-key ca
+
+# A root that expired and its renewal: one name and one key.
+curve prime256v1 renewed-key
+renewal() { # file from to
+  openssl req -x509 -new -key "$tmp/renewed-key" -config "$tmp/utf8" -subj "/CN=Renewed CA" \
+    -not_before "$2" -not_after "$3" \
+    -addext basicConstraints=critical,CA:TRUE -addext keyUsage=keyCertSign -out "issuer-$1.pem"
+}
+renewal expired 20200101000000Z 20210101000000Z
+renewal renewed 20210101000000Z 21000101000000Z
+issue leaf-renewed localhost-key.pem /CN=localhost renewed renewed-key leaf

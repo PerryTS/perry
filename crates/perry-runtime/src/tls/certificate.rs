@@ -6,185 +6,19 @@ use super::{owned_string_array, ptr_value, set_rooted_object_field, string_value
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::{js_object_alloc, js_object_alloc_null_proto_ordinary, ObjectHeader};
 use crate::value::{JSValue, TAG_UNDEFINED};
+use perry_x509::{
+    encoded, extension, find_issuer, is_ca, may_sign, names_as_issuer, BasicConstraints,
+    Certificate,
+};
 use sha2::Digest;
 use x509_cert::attr::AttributeTypeAndValue;
-use x509_cert::certificate::{CertificateInner, Profile, Raw};
+use x509_cert::certificate::{CertificateInner, Profile};
 use x509_cert::der::asn1::{AnyRef, ObjectIdentifier, UintRef};
-use x509_cert::der::oid::AssociatedOid;
 use x509_cert::der::{Decode, Encode, Reader, SliceReader, Tag, Tagged};
 use x509_cert::ext::pkix::name::GeneralName;
-use x509_cert::ext::pkix::{
-    AuthorityInfoAccessSyntax, AuthorityKeyIdentifier, ExtendedKeyUsage, KeyUsage, SubjectAltName,
-    SubjectKeyIdentifier,
-};
+use x509_cert::ext::pkix::{AuthorityInfoAccessSyntax, ExtendedKeyUsage, SubjectAltName};
 use x509_cert::name::Name;
 use x509_cert::time::Time;
-
-/// `Raw` reads what RFC 5280 forbids but OpenSSL accepts, such as a serial
-/// number over 20 bytes.
-type Certificate = CertificateInner<Raw>;
-
-/// The path length is not limited to 255, as it is in x509-cert's type.
-struct BasicConstraints {
-    ca: bool,
-}
-
-impl AssociatedOid for BasicConstraints {
-    const OID: ObjectIdentifier = ObjectIdentifier::new_unwrap("2.5.29.19");
-}
-
-impl<'a> Decode<'a> for BasicConstraints {
-    type Error = x509_cert::der::Error;
-
-    fn decode<R: Reader<'a>>(reader: &mut R) -> Result<Self, Self::Error> {
-        reader.sequence(|reader| {
-            let ca = Option::<bool>::decode(reader)?.unwrap_or(false);
-            Option::<UintRef<'_>>::decode(reader)?;
-            Ok(Self { ca })
-        })
-    }
-}
-
-struct Parsed<'a> {
-    der: std::borrow::Cow<'a, [u8]>,
-    certificate: Certificate,
-}
-
-impl<'a> Parsed<'a> {
-    fn new(der: impl Into<std::borrow::Cow<'a, [u8]>>) -> Option<Self> {
-        let der = der.into();
-        let certificate = Certificate::from_der(&der).ok()?;
-        Some(Self { der, certificate })
-    }
-
-    /// Whether the issuer's key is of the kind that makes such signatures.
-    fn may_be_signed_by(&self, issuer: &Parsed<'_>) -> bool {
-        const RSA: &str = "1.2.840.113549.1.1.";
-        let signature = self.certificate.signature_algorithm().oid.to_string();
-        let key = issuer.certificate.tbs_certificate();
-        let key = key.subject_public_key_info().algorithm.oid.to_string();
-        if signature.starts_with(RSA) {
-            key.starts_with(RSA)
-        } else if signature.starts_with("1.2.840.10045.4.") {
-            key == "1.2.840.10045.2.1"
-        } else {
-            // Ed25519 and Ed448 name the key and the signature alike.
-            !signature.starts_with("1.3.101.") || key == signature
-        }
-    }
-
-    /// The issuer's name, then the key identifier and the kind of key, which
-    /// tell apart two issuers with one name: OpenSSL's
-    /// `ossl_x509_likely_issued`. `perry-ext-net/src/tls/openssl_chain.rs`
-    /// follows the same rule to judge the chain.
-    fn issued_by(&self, issuer: &Parsed<'_>) -> bool {
-        let (tbs, issuer_tbs) = (
-            self.certificate.tbs_certificate(),
-            issuer.certificate.tbs_certificate(),
-        );
-        if !names_match(tbs.issuer(), issuer_tbs.subject()) || !self.may_be_signed_by(issuer) {
-            return false;
-        }
-        let Some(authority) = extension::<AuthorityKeyIdentifier, _>(&self.certificate) else {
-            return true;
-        };
-        let key = extension::<SubjectKeyIdentifier, _>(&issuer.certificate);
-        let same_key = match (&authority.key_identifier, &key) {
-            (Some(authority), Some(key)) => *authority == key.0,
-            _ => true,
-        };
-        same_key
-            && authority
-                .authority_cert_serial_number
-                .is_none_or(|serial| serial.as_bytes() == issuer_tbs.serial_number().as_bytes())
-    }
-
-    fn may_sign(&self) -> bool {
-        extension::<KeyUsage, _>(&self.certificate).is_none_or(|usage| usage.key_cert_sign())
-    }
-
-    fn is_self_issued(&self) -> bool {
-        self.may_sign() && self.issued_by(self)
-    }
-
-    fn is_ca(&self) -> bool {
-        extension::<BasicConstraints, _>(&self.certificate).is_some_and(|basic| basic.ca)
-    }
-}
-
-/// Whether two distinguished names are equal as OpenSSL's `X509_NAME_cmp`
-/// compares them: by their text, without regard to its encoding, to the case of
-/// ASCII letters or to how much space there is.
-fn names_match(one: &Name, other: &Name) -> bool {
-    if one == other {
-        return true;
-    }
-    let part = |attribute: &AttributeTypeAndValue| {
-        let value = &attribute.value;
-        match canonical_text(value.tag(), value.value()) {
-            Some(text) => (attribute.oid, None, text),
-            None => (attribute.oid, Some(value.tag()), value.value().to_vec()),
-        }
-    };
-    let parts = |name: &Name| -> Vec<Vec<_>> {
-        name.iter_rdn()
-            .map(|names| {
-                let mut parts: Vec<_> = names.iter().map(part).collect();
-                parts.sort();
-                parts
-            })
-            .collect()
-    };
-    one.iter_rdn().count() == other.iter_rdn().count() && parts(one) == parts(other)
-}
-
-/// `None` for what is compared as it is: not a text, or not a valid one.
-fn canonical_text(tag: Tag, bytes: &[u8]) -> Option<Vec<u8>> {
-    let units = |size: usize| {
-        let units = bytes.chunks(size).map(move |unit| {
-            let code = unit
-                .iter()
-                .fold(0, |code, byte| code << 8 | u32::from(*byte));
-            char::from_u32(code).filter(|_| unit.len() == size)
-        });
-        units.collect::<Option<String>>()
-    };
-    let text = match tag {
-        Tag::Utf8String | Tag::PrintableString | Tag::Ia5String | Tag::VisibleString => {
-            std::str::from_utf8(bytes).ok()?.to_owned()
-        }
-        Tag::TeletexString => units(1)?,
-        Tag::BmpString => units(2)?,
-        _ => return None,
-    };
-    let is_space = |byte: &u8| byte.is_ascii_whitespace() || *byte == 0x0b;
-    let words = text.as_bytes().split(is_space);
-    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
-    Some(words.join(&b' ').to_ascii_lowercase())
-}
-
-/// [`names_match`] for the crate that judges the chain, on the DER of both.
-///
-/// # Safety
-///
-/// Each pointer must be readable for its length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_names_match(
-    one: *const u8,
-    one_len: usize,
-    other: *const u8,
-    other_len: usize,
-) -> i32 {
-    // SAFETY: the caller's contract.
-    let (one, other) = unsafe {
-        (
-            std::slice::from_raw_parts(one, one_len),
-            std::slice::from_raw_parts(other, other_len),
-        )
-    };
-    let names = (Name::from_der(one), Name::from_der(other));
-    matches!(names, (Ok(one), Ok(other)) if names_match(&one, &other)).into()
-}
 
 /// Whether the key of the certificate `issuer` made the signature of the one at
 /// `certificate`: 1 or 0, or -1 without an algorithm to tell.
@@ -221,8 +55,8 @@ pub extern "C" fn js_tls_lend_verifier(signed_by: SignedBy, issuing_root: Option
 const SIGNED: i32 = 1;
 const UNKNOWN: i32 = -1;
 
-fn signature(certificate: &Parsed<'_>, issuer: &Parsed<'_>) -> i32 {
-    let (der, issuer) = (&certificate.der, &issuer.der);
+fn signature(certificate: &Certificate, issuer: &Certificate) -> i32 {
+    let (der, issuer) = (certificate.der(), issuer.der());
     SIGNED_BY.get().map_or(UNKNOWN, |signed_by| {
         // SAFETY: both are live slices.
         unsafe { signed_by(der.as_ptr(), der.len(), issuer.as_ptr(), issuer.len()) }
@@ -240,37 +74,42 @@ pub struct Trusted<'a> {
 }
 
 impl Trusted<'_> {
-    fn issuer_of(&self, certificate: &Parsed<'_>, wanted: i32) -> Option<Parsed<'static>> {
-        let own = certificates(self.certificates)
-            .filter_map(|der| Parsed::new(der.to_vec()))
-            .find(|issuer| {
-                certificate.issued_by(issuer) && signature(certificate, issuer) == wanted
-            });
+    fn issuer_of(&self, certificate: &Certificate, wanted: i32) -> Option<Certificate> {
+        let own: Vec<_> = certificates(self.certificates).collect();
+        let signers = own
+            .iter()
+            .filter(|issuer| signature(certificate, issuer) == wanted);
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+        let own = find_issuer(certificate, signers, now.as_secs());
         if own.is_some() || !self.default_roots {
-            return own;
+            return own.cloned();
         }
         let issuing_root = ISSUING_ROOT.get()?;
-        let der = &certificate.der;
+        let der = certificate.der();
         let mut root = std::ptr::null();
         // SAFETY: the certificate is a live slice, and a root outlives the call.
         let root = unsafe {
             let length = issuing_root(der.as_ptr(), der.len(), wanted, &mut root);
             (length > 0).then(|| std::slice::from_raw_parts(root, length))
         };
-        Parsed::new(root?)
+        Certificate::from_der(root?)
     }
 }
 
 /// The certificates of a buffer that holds their DER one after another.
-fn certificates(list: &[u8]) -> impl Iterator<Item = &[u8]> {
+fn certificates(list: &[u8]) -> impl Iterator<Item = Certificate> + '_ {
     let mut reader = SliceReader::new(list).ok();
-    std::iter::from_fn(move || reader.as_mut()?.tlv_bytes().ok())
+    std::iter::from_fn(move || reader.as_mut()?.tlv_bytes().ok()).filter_map(Certificate::from_der)
+}
+
+fn is_self_issued(certificate: &Certificate) -> bool {
+    may_sign(certificate) && names_as_issuer(certificate, certificate)
 }
 
 /// The certificate at `der`, without its issuer. An empty object when it does
 /// not parse.
 pub fn certificate_object(der: &[u8]) -> f64 {
-    match Parsed::new(der) {
+    match Certificate::from_der(der) {
         Some(certificate) => object(&certificate),
         None => ptr_value(js_object_alloc(0, 0)),
     }
@@ -286,12 +125,12 @@ pub fn certificate_object(der: &[u8]) -> f64 {
 /// the peer sent must be a CA. A signature nobody can check shows its issuer
 /// only where the connection is not authorized.
 pub fn certificate_chain_object(der: &[u8], sent: &[u8], trusted: Trusted<'_>) -> f64 {
-    let Some(leaf) = Parsed::new(der) else {
+    let Some(leaf) = Certificate::from_der(der) else {
         return ptr_value(js_object_alloc(0, 0));
     };
-    let mut sent: Vec<_> = certificates(sent).filter_map(Parsed::new).collect();
+    let mut sent: Vec<_> = certificates(sent).collect();
     let mut chain = vec![leaf];
-    let mut closed = chain[0].is_self_issued();
+    let mut closed = is_self_issued(&chain[0]);
     let mut looked_up = false;
     let accepted: &[i32] = if trusted.authorized {
         &[SIGNED]
@@ -303,9 +142,9 @@ pub fn certificate_chain_object(der: &[u8], sent: &[u8], trusted: Trusted<'_>) -
         let from_peer = |wanted: i32| {
             sent.iter().position(|issuer| {
                 !looked_up
-                    && issuer.may_sign()
-                    && (issuer.is_ca() || !trusted.authorized)
-                    && last.issued_by(issuer)
+                    && may_sign(issuer)
+                    && (is_ca(issuer) || !trusted.authorized)
+                    && names_as_issuer(last, issuer)
                     && signature(last, issuer) == wanted
             })
         };
@@ -318,7 +157,7 @@ pub fn certificate_chain_object(der: &[u8], sent: &[u8], trusted: Trusted<'_>) -
         let issuer = match found {
             Some((Some(position), _)) => {
                 chain.push(sent.remove(position));
-                closed = chain[chain.len() - 1].is_self_issued();
+                closed = is_self_issued(&chain[chain.len() - 1]);
                 continue;
             }
             Some((None, Some(issuer))) => issuer,
@@ -326,12 +165,12 @@ pub fn certificate_chain_object(der: &[u8], sent: &[u8], trusted: Trusted<'_>) -
         };
         // A self-signed certificate that may not sign is followed by the
         // trusted copy of itself, and that copy once more by itself.
-        let repeated = looked_up && issuer.der == last.der;
-        let seen = chain.iter().any(|known| known.der == issuer.der);
-        if seen && issuer.der != last.der {
+        let repeated = looked_up && issuer == *last;
+        let seen = chain.contains(&issuer);
+        if seen && issuer != *last {
             break;
         }
-        closed = issuer.is_self_issued();
+        closed = is_self_issued(&issuer);
         chain.push(issuer);
         looked_up = true;
         if repeated {
@@ -391,8 +230,8 @@ fn finish(object: &RuntimeHandle<'_>) -> f64 {
 }
 
 /// Node's `X509ToObject`: every name is present, in this order.
-fn object(parsed: &Parsed<'_>) -> f64 {
-    let Parsed { der, certificate } = parsed;
+fn object(certificate: &Certificate) -> f64 {
+    let der = certificate.der();
     let tbs = certificate.tbs_certificate();
     let scope = RuntimeHandleScope::new();
     let object = scope.root_raw_mut_ptr(js_object_alloc(0, 20));
@@ -404,7 +243,8 @@ fn object(parsed: &Parsed<'_>) -> f64 {
         grouped_object(entries, true)
     });
     set(&object, "infoAccess", access);
-    let is_ca = JSValue::bool(parsed.is_ca() && parsed.may_sign());
+    let basic = extension::<BasicConstraints>(certificate);
+    let is_ca = JSValue::bool(basic.is_some_and(|basic| basic.ca) && may_sign(certificate));
     set(&object, "ca", f64::from_bits(is_ca.bits()));
 
     let key = PublicKey::of(certificate).unwrap_or_default();
@@ -430,7 +270,7 @@ fn object(parsed: &Parsed<'_>) -> f64 {
     set_text(&object, "fingerprint", Some(sha1));
     set_text(&object, "fingerprint256", Some(sha256));
     set_text(&object, "fingerprint512", Some(sha512));
-    let usages = extension::<ExtendedKeyUsage, _>(certificate).map(|usages| {
+    let usages = extension::<ExtendedKeyUsage>(certificate).map(|usages| {
         let usages: Vec<_> = usages.0.iter().map(ToString::to_string).collect();
         owned_string_array(&usages)
     });
@@ -559,60 +399,214 @@ fn curve_facts(oid: &str) -> Option<(u32, String, Option<&'static str>)> {
     Some((bits, name.to_string(), nist))
 }
 
-fn extension<T, P>(certificate: &CertificateInner<P>) -> Option<T>
-where
-    T: AssociatedOid + for<'a> Decode<'a>,
-    P: Profile,
-{
-    T::from_der(encoded::<T, P>(certificate).next()?).ok()
-}
+/// OpenSSL's short names (`openssl list -objects`) by the last number of the
+/// attribute's OID. x509-cert has a table too, with LDAP's names.
+const X500_NAMES: [(u32, &str); 58] = [
+    (3, "CN"),
+    (4, "SN"),
+    (5, "serialNumber"),
+    (6, "C"),
+    (7, "L"),
+    (8, "ST"),
+    (9, "street"),
+    (10, "O"),
+    (11, "OU"),
+    (12, "title"),
+    (13, "description"),
+    (14, "searchGuide"),
+    (15, "businessCategory"),
+    (16, "postalAddress"),
+    (17, "postalCode"),
+    (18, "postOfficeBox"),
+    (19, "physicalDeliveryOfficeName"),
+    (20, "telephoneNumber"),
+    (21, "telexNumber"),
+    (22, "teletexTerminalIdentifier"),
+    (23, "facsimileTelephoneNumber"),
+    (24, "x121Address"),
+    (25, "internationaliSDNNumber"),
+    (26, "registeredAddress"),
+    (27, "destinationIndicator"),
+    (28, "preferredDeliveryMethod"),
+    (29, "presentationAddress"),
+    (30, "supportedApplicationContext"),
+    (31, "member"),
+    (32, "owner"),
+    (33, "roleOccupant"),
+    (34, "seeAlso"),
+    (35, "userPassword"),
+    (36, "userCertificate"),
+    (37, "cACertificate"),
+    (38, "authorityRevocationList"),
+    (39, "certificateRevocationList"),
+    (40, "crossCertificatePair"),
+    (41, "name"),
+    (42, "GN"),
+    (43, "initials"),
+    (44, "generationQualifier"),
+    (45, "x500UniqueIdentifier"),
+    (46, "dnQualifier"),
+    (47, "enhancedSearchGuide"),
+    (48, "protocolInformation"),
+    (49, "distinguishedName"),
+    (50, "uniqueMember"),
+    (51, "houseIdentifier"),
+    (52, "supportedAlgorithms"),
+    (53, "deltaRevocationList"),
+    (54, "dmdName"),
+    (65, "pseudonym"),
+    (72, "role"),
+    (97, "organizationIdentifier"),
+    (98, "c3"),
+    (99, "n3"),
+    (100, "dnsName"),
+];
+const PILOT_NAMES: [(u32, &str); 47] = [
+    (1, "UID"),
+    (2, "textEncodedORAddress"),
+    (3, "mail"),
+    (4, "info"),
+    (5, "favouriteDrink"),
+    (6, "roomNumber"),
+    (7, "photo"),
+    (8, "userClass"),
+    (9, "host"),
+    (10, "manager"),
+    (11, "documentIdentifier"),
+    (12, "documentTitle"),
+    (13, "documentVersion"),
+    (14, "documentAuthor"),
+    (15, "documentLocation"),
+    (20, "homeTelephoneNumber"),
+    (21, "secretary"),
+    (22, "otherMailbox"),
+    (23, "lastModifiedTime"),
+    (24, "lastModifiedBy"),
+    (25, "DC"),
+    (26, "aRecord"),
+    (27, "pilotAttributeType27"),
+    (28, "mXRecord"),
+    (29, "nSRecord"),
+    (30, "sOARecord"),
+    (31, "cNAMERecord"),
+    (37, "associatedDomain"),
+    (38, "associatedName"),
+    (39, "homePostalAddress"),
+    (40, "personalTitle"),
+    (41, "mobileTelephoneNumber"),
+    (42, "pagerTelephoneNumber"),
+    (43, "friendlyCountryName"),
+    (44, "uid"),
+    (45, "organizationalStatus"),
+    (46, "janetMailbox"),
+    (47, "mailPreferenceOption"),
+    (48, "buildingName"),
+    (49, "dSAQuality"),
+    (50, "singleLevelQuality"),
+    (51, "subtreeMinimumQuality"),
+    (52, "subtreeMaximumQuality"),
+    (53, "personalSignature"),
+    (54, "dITRedirect"),
+    (55, "audio"),
+    (56, "documentPublisher"),
+];
+const PKCS9_NAMES: [(u32, &str); 15] = [
+    (1, "emailAddress"),
+    (2, "unstructuredName"),
+    (3, "contentType"),
+    (4, "messageDigest"),
+    (5, "signingTime"),
+    (6, "countersignature"),
+    (7, "challengePassword"),
+    (8, "unstructuredAddress"),
+    (9, "extendedCertificateAttributes"),
+    (14, "extReq"),
+    (15, "SMIME-CAPS"),
+    (16, "SMIME"),
+    (20, "friendlyName"),
+    (21, "localKeyID"),
+    (52, "id-aa-CMSAlgorithmProtection"),
+];
 
-fn encoded<T, P>(certificate: &CertificateInner<P>) -> impl Iterator<Item = &[u8]>
-where
-    T: AssociatedOid,
-    P: Profile,
-{
-    let extensions = certificate.tbs_certificate().extensions();
-    extensions
-        .into_iter()
-        .flatten()
-        .filter(|extension| extension.extn_id == T::OID)
-        .map(|extension| extension.extn_value.as_bytes())
+fn known_attribute(oid: &str) -> Option<&'static str> {
+    let (arc, number) = oid.rsplit_once('.')?;
+    let names: &[(u32, &str)] = match arc {
+        "2.5.4" => &X500_NAMES,
+        "0.9.2342.19200300.100.1" => &PILOT_NAMES,
+        "1.2.840.113549.1.9" => &PKCS9_NAMES,
+        "1.3.6.1.4.1.311.60.2.1" => &[
+            (1, "jurisdictionL"),
+            (2, "jurisdictionST"),
+            (3, "jurisdictionC"),
+        ],
+        "1.2.643.100" => &[(1, "OGRN"), (3, "SNILS"), (5, "OGRNIP")],
+        "1.2.643.3.131.1" => &[(1, "INN")],
+        _ => return None,
+    };
+    let number = number.parse().ok()?;
+    let position = names.binary_search_by_key(&number, |name| name.0).ok()?;
+    Some(names[position].1)
 }
 
 /// OpenSSL's short name for a distinguished name's attribute, or its number.
 pub fn attribute_short_name(oid: &str) -> String {
-    match oid {
-        "2.5.4.3" => "CN",
-        "2.5.4.4" => "SN",
-        "2.5.4.5" => "serialNumber",
-        "2.5.4.6" => "C",
-        "2.5.4.7" => "L",
-        "2.5.4.8" => "ST",
-        "2.5.4.9" => "street",
-        "2.5.4.10" => "O",
-        "2.5.4.11" => "OU",
-        "2.5.4.12" => "title",
-        "2.5.4.13" => "description",
-        "2.5.4.15" => "businessCategory",
-        "2.5.4.17" => "postalCode",
-        "2.5.4.41" => "name",
-        "2.5.4.42" => "GN",
-        "2.5.4.43" => "initials",
-        "2.5.4.44" => "generationQualifier",
-        "2.5.4.46" => "dnQualifier",
-        "2.5.4.65" => "pseudonym",
-        "2.5.4.97" => "organizationIdentifier",
-        "0.9.2342.19200300.100.1.1" => "UID",
-        "0.9.2342.19200300.100.1.25" => "DC",
-        "1.2.840.113549.1.9.1" => "emailAddress",
-        "1.2.840.113549.1.9.2" => "unstructuredName",
-        "1.3.6.1.4.1.311.60.2.1.1" => "jurisdictionL",
-        "1.3.6.1.4.1.311.60.2.1.2" => "jurisdictionST",
-        "1.3.6.1.4.1.311.60.2.1.3" => "jurisdictionC",
-        other => other,
+    known_attribute(oid).unwrap_or(oid).to_string()
+}
+
+/// A name inside another list, as OpenSSL writes it for RFC 2253: the last part
+/// first, and what is not a text in hexadecimal.
+fn directory_name(name: &Name) -> String {
+    let part = |attribute: &AttributeTypeAndValue| {
+        let oid = attribute.oid.to_string();
+        let is_text = matches!(
+            attribute.value.tag(),
+            Tag::Utf8String
+                | Tag::NumericString
+                | Tag::PrintableString
+                | Tag::TeletexString
+                | Tag::Ia5String
+                | Tag::UtcTime
+                | Tag::GeneralizedTime
+                | Tag::VisibleString
+                | Tag::BmpString
+        );
+        let value = match known_attribute(&oid) {
+            Some(_) if is_text => escaped_value(&attribute_value(attribute)),
+            _ => {
+                let der = attribute.value.to_der().unwrap_or_default();
+                format!("#{}", perry_hex::encode_upper(&der))
+            }
+        };
+        format!("{}={value}", attribute_short_name(&oid))
+    };
+    let mut names: Vec<_> = name
+        .iter_rdn()
+        .map(|names| {
+            let mut parts: Vec<_> = names.iter().map(part).collect();
+            parts.reverse();
+            parts.join("+")
+        })
+        .collect();
+    names.reverse();
+    names.join(",")
+}
+
+fn escaped_value(value: &str) -> String {
+    let last = value.len().wrapping_sub(1);
+    let mut text = String::new();
+    for (at, char) in value.char_indices() {
+        let is_special = match char {
+            ',' | '+' | '"' | '\\' | '<' | '>' | ';' => true,
+            '#' => at == 0,
+            ' ' => at == 0 || at == last,
+            _ => false,
+        };
+        if is_special {
+            text.push('\\');
+        }
+        text.push(char);
     }
-    .to_string()
+    text
 }
 
 pub fn attribute_value(attribute: &AttributeTypeAndValue) -> String {
@@ -733,7 +727,7 @@ fn elements(der: &[u8]) -> Option<Vec<AnyRef<'_>>> {
 fn general_name(name: &AnyRef<'_>, quote: bool) -> Option<String> {
     let text = |bytes: &[u8]| {
         if quote {
-            quoted(bytes)
+            quoted(bytes, false)
         } else {
             bytes.iter().copied().map(char::from).collect()
         }
@@ -750,8 +744,12 @@ fn general_name(name: &AnyRef<'_>, quote: bool) -> Option<String> {
     }
     Some(match GeneralName::from_der(&name.to_der().ok()?).ok()? {
         GeneralName::DirectoryName(name) => {
-            let name = name.to_string();
-            let name = if quote { quoted(name.as_bytes()) } else { name };
+            let name = directory_name(&name);
+            let name = if quote {
+                quoted(name.as_bytes(), true)
+            } else {
+                name
+            };
             format!("DirName:{name}")
         }
         GeneralName::RegisteredId(id) => format!("Registered ID:{id}"),
@@ -773,24 +771,25 @@ fn general_name(name: &AnyRef<'_>, quote: bool) -> Option<String> {
 
 /// Node quotes a name that could be read as more than one entry of the list,
 /// so that a certificate cannot smuggle in a name its issuer never saw
-/// (CVE-2021-44532).
-fn quoted(name: &[u8]) -> String {
-    let is_safe =
-        |byte: &u8| (b' '..=b'~').contains(byte) && !matches!(byte, b'"' | b'\\' | b',' | b'\'');
+/// (CVE-2021-44532). Only a text known to be `utf8` keeps what is not ASCII.
+fn quoted(name: &[u8], utf8: bool) -> String {
+    let is_plain = |byte: u8| (b' '..=b'~').contains(&byte) || (utf8 && byte >= 0x80);
+    let is_safe = |byte: &u8| is_plain(*byte) && !matches!(byte, b'"' | b'\\' | b',' | b'\'');
     if name.iter().all(is_safe) {
         return String::from_utf8_lossy(name).into_owned();
     }
-    let mut text = String::from("\"");
+    let mut text = vec![b'"'];
     for &byte in name {
         match byte {
-            b'"' => text.push_str("\\\""),
-            b'\\' => text.push_str("\\\\"),
-            b',' | ..=0x1f | 0x7f.. => text.push_str(&format!("\\u{byte:04x}")),
-            byte => text.push(char::from(byte)),
+            b'"' | b'\\' => text.extend([b'\\', byte]),
+            byte if byte == b',' || !is_plain(byte) => {
+                text.extend(format!("\\u{byte:04x}").bytes());
+            }
+            byte => text.push(byte),
         }
     }
-    text.push('"');
-    text
+    text.push(b'"');
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 #[cfg(test)]
@@ -821,33 +820,6 @@ mod tests {
         ] {
             assert_eq!(serial_number(bytes), text);
         }
-    }
-
-    #[test]
-    fn names_are_compared_by_their_text() {
-        let name = |tag: u8, text: &[u8]| {
-            let wrap = |tag, contents: &[u8]| [&[tag, contents.len() as u8], contents].concat();
-            let value = wrap(tag, text);
-            let attribute = wrap(0x30, &[&[6, 3, 0x55, 4, 3], value.as_slice()].concat());
-            wrap(0x30, &wrap(0x31, &attribute))
-        };
-        let same = |one: &[u8], other: &[u8]| {
-            // SAFETY: both are live slices.
-            unsafe { js_tls_names_match(one.as_ptr(), one.len(), other.as_ptr(), other.len()) == 1 }
-        };
-        const UTF8: u8 = 0x0c;
-        const PRINTABLE: u8 = 0x13;
-        let known = name(UTF8, "Test É CA".as_bytes());
-        assert!(same(&known, &name(UTF8, "  tEST É \t ca ".as_bytes())));
-        assert!(same(&known, &name(0x14, b"Test \xc9 CA")));
-        assert!(same(&known, &name(0x1e, b"\0T\0e\0s\0t\0 \0\xc9\0 \0C\0A")));
-        assert!(same(&name(UTF8, b"A B"), &name(PRINTABLE, b"a b")));
-        // Only ASCII letters lose their case, and a space is still a space.
-        assert!(!same(&known, &name(UTF8, "Test é CA".as_bytes())));
-        assert!(!same(&name(UTF8, b"A B"), &name(UTF8, b"AB")));
-        // Not a text: its encoding counts.
-        assert!(!same(&name(0x04, b"A"), &name(0x04, b"a")));
-        assert!(!same(&name(UTF8, b"A"), &name(0x04, b"A")));
     }
 
     #[test]
