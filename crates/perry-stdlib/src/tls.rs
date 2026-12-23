@@ -694,13 +694,15 @@ extern "C" fn tls_sni_completion(
 
 /// Run main-thread TLS selection callbacks before the async client task starts.
 /// Returns 0 on success, 1 for an invalid ALPN callback result, 2 for static
-/// ALPN mismatch, and 3 for an SNI callback error.
+/// ALPN mismatch, and 3 for an SNI callback error. On success `chosen` owns a
+/// reference to what the callbacks chose, or stays null without a server.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_tls_client_preflight(
     port: f64,
     servername_ptr: *const u8,
     servername_len: usize,
     options: f64,
+    chosen: *mut *const Choice,
 ) -> i32 {
     let servername = if servername_ptr.is_null() {
         String::new()
@@ -822,7 +824,7 @@ pub unsafe extern "C" fn js_tls_client_preflight(
         ));
         return 2;
     }
-    choice.hand_over();
+    *chosen = Arc::into_raw(choice);
     0
 }
 

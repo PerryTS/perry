@@ -251,7 +251,12 @@ unsafe fn signal_is_pre_aborted(options: f64) -> bool {
 }
 
 #[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
-unsafe fn run_server_callbacks(port: u16, servername: &str, options: f64) -> i32 {
+unsafe fn run_server_callbacks(
+    port: u16,
+    servername: &str,
+    options: f64,
+    chosen: &mut *const crate::Choice,
+) -> i32 {
     unsafe {
         unsafe extern "C" {
             fn js_tls_client_preflight(
@@ -259,14 +264,26 @@ unsafe fn run_server_callbacks(port: u16, servername: &str, options: f64) -> i32
                 servername_ptr: *const u8,
                 servername_len: usize,
                 options: f64,
+                chosen: *mut *const std::ffi::c_void,
             ) -> i32;
         }
-        js_tls_client_preflight(port as f64, servername.as_ptr(), servername.len(), options)
+        js_tls_client_preflight(
+            port as f64,
+            servername.as_ptr(),
+            servername.len(),
+            options,
+            std::ptr::from_mut(chosen).cast(),
+        )
     }
 }
 
 #[cfg(any(target_os = "wasi", target_os = "ios", target_os = "android"))]
-unsafe fn run_server_callbacks(_port: u16, _servername: &str, _options: f64) -> i32 {
+unsafe fn run_server_callbacks(
+    _port: u16,
+    _servername: &str,
+    _options: f64,
+    _chosen: &mut *const crate::Choice,
+) -> i32 {
     // This hook selects callbacks on an in-process stdlib TLS server. WASI,
     // iOS and Android do not link that server (perry-stdlib's `tls` module is
     // desktop only), so nothing defines `js_tls_client_preflight` there and a
@@ -281,8 +298,10 @@ unsafe fn tls_preflight(
     servername: &str,
     options: f64,
 ) -> Result<Option<Arc<crate::Choice>>, &'static str> {
-    match unsafe { run_server_callbacks(port, servername, options) } {
-        0 => Ok(crate::Choice::take_started()),
+    let mut chosen = std::ptr::null();
+    match unsafe { run_server_callbacks(port, servername, options, &mut chosen) } {
+        // SAFETY: A successful call gives the reference it holds in `chosen`.
+        0 => Ok((!chosen.is_null()).then(|| unsafe { Arc::from_raw(chosen) })),
         code => Err(preflight_error(code)),
     }
 }
@@ -760,6 +779,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                         .unwrap_or(true);
                     let mut config = tls_client_config_data(rooted_args[0].get());
                     record_start(owner.get(), rooted_args[0].get(), &servername);
+                    record_connect_target(owner.get(), &rooted_args);
                     if servername.is_empty() {
                         verify_without_sni(owner.get(), &mut config, host);
                     }
@@ -823,6 +843,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             metadata_options(),
         ));
         record_start(owner.get(), metadata_options(), &servername);
+        record_connect_target(owner.get(), &rooted_args);
         if servername.is_empty() {
             verify_without_sni(owner.get(), &mut config, host.clone());
         }
@@ -872,6 +893,45 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
     unsafe { js_tls_connect(arg1, arg2, arg3, arg4) }
+}
+
+/// What the error of a connection that ends too early says of its target.
+pub(crate) const CONNECT_TARGET: [&str; 4] = ["path", "host", "port", "localAddress"];
+
+/// Keeps [`CONNECT_TARGET`] as the arguments of `tls.connect` give it.
+unsafe fn record_connect_target(owner: f64, args: &[perry_ffi::TransientRootedNanbox]) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let target = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+    unsafe extern "C" {
+        fn js_value_is_closure(value_bits: i64) -> i32;
+    }
+    for key in CONNECT_TARGET {
+        let mut found = JsValue::UNDEFINED;
+        for arg in args {
+            let value = JsValue::from_bits(arg.get().to_bits());
+            let given = match key {
+                "port" if value.is_number() => value,
+                "host" if value.is_any_string() => value,
+                _ if value.is_pointer()
+                    && unsafe { js_value_is_closure(value.bits() as i64) } == 0 =>
+                {
+                    let field = unsafe { crate::get_object_value_field(arg.get(), key) };
+                    field.map_or(JsValue::UNDEFINED, |field| {
+                        JsValue::from_bits(field.to_bits())
+                    })
+                }
+                _ => continue,
+            };
+            if !given.is_undefined() {
+                found = given;
+                break;
+            }
+        }
+        crate::payload_transport::own_set(target.get(), key, f64::from_bits(found.bits()));
+    }
+    let state = crate::payload_socket::state(owner.get());
+    crate::payload_transport::record_set(state, "connectTarget", target.get());
 }
 
 unsafe fn record_start(owner: f64, options: f64, servername: &str) {

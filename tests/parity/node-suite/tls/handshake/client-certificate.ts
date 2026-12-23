@@ -32,11 +32,17 @@ const get = (port: number, options: any) =>
   new Promise<string>((done) => {
     const client = tls.connect({ host: "127.0.0.1", port, ...options });
     let answer = "";
+    const settle = (last: string) => {
+      clearTimeout(limit);
+      done((answer || "refused") + last);
+    };
+    const limit = setTimeout(settle, 5000, ", never closed");
+    let failure = "";
     client.on("data", (chunk) => (answer += chunk));
-    client.on("error", () => {});
-    const settle = () => setTimeout(done, 20, answer || "refused");
-    client.on("end", settle);
-    client.on("close", settle);
+    // Perry has one code for every alert.
+    client.on("error", (error: any) =>
+      (failure = error.code.startsWith("ERR_SSL_") ? " alert" : ` ${error.code}`));
+    client.on("close", () => settle(failure));
   });
 
 async function check(title: string, options: any, names = all, setup?: (server: any) => void) {

@@ -805,6 +805,37 @@ pub(crate) fn settle_upgrade(owner: f64, failure: Option<&str>) {
     }
 }
 
+pub const ENDED_BEFORE_SECURE: &str =
+    "Client network socket disconnected before secure TLS connection was established";
+
+/// Node's `onConnectEnd`: the error of a client whose peer ended the
+/// connection before the handshake was done.
+pub(crate) fn ended_before_secure(owner: f64) -> Option<f64> {
+    let link = socket::link(owner);
+    let waiting = unsafe {
+        p::socket_ptr(link).ok().is_some_and(|payload| {
+            let layer = (*payload).ext.tls.as_ref();
+            layer.is_some_and(|layer| !layer.server && !layer.secure_emitted)
+        })
+    };
+    if !waiting {
+        return None;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    settle_upgrade(owner.get(), Some(ENDED_BEFORE_SECURE));
+    let error = scope.root_nanbox(socket::error("ECONNRESET", ENDED_BEFORE_SECURE));
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    let target = scope.root_nanbox(p::record_get(state.get(), "connectTarget"));
+    if JsValue::from_bits(target.get().to_bits()).is_pointer() {
+        for key in crate::tls::CONNECT_TARGET {
+            let value = scope.root_nanbox(p::own_get(target.get(), key));
+            p::own_set(error.get(), key, value.get());
+        }
+    }
+    Some(error.get())
+}
+
 fn fail(owner: f64, message: &str, closing: bool) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);

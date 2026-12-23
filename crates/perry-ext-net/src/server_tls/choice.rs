@@ -8,7 +8,6 @@
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Weak};
-use std::thread::ThreadId;
 
 use super::*;
 
@@ -33,9 +32,6 @@ pub struct Choice {
 
 /// Those that no connection took yet. Each lives as long as its client.
 static WAITING: Mutex<Vec<Weak<Choice>>> = Mutex::new(Vec::new());
-
-/// Handed over by the callbacks to the client that starts on this thread.
-static STARTING: Mutex<Vec<(ThreadId, Arc<Choice>)>> = Mutex::new(Vec::new());
 
 impl Choice {
     pub fn new(server: Arc<ServerTls>, servername: String) -> Arc<Self> {
@@ -81,19 +77,6 @@ impl Choice {
 
     pub fn failure(&self) -> Option<String> {
         self.context.lock().unwrap().as_ref().err().cloned()
-    }
-
-    /// Gives it to the client whose start ran the callbacks.
-    pub fn hand_over(self: Arc<Self>) {
-        let thread = std::thread::current().id();
-        STARTING.lock().unwrap().push((thread, self));
-    }
-
-    pub(crate) fn take_started() -> Option<Arc<Self>> {
-        let thread = std::thread::current().id();
-        let mut starting = STARTING.lock().unwrap();
-        let at = starting.iter().position(|(it, _)| *it == thread)?;
-        Some(starting.swap_remove(at).1)
     }
 
     /// The client is connected. Tell before its ClientHello leaves.
