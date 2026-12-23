@@ -300,9 +300,12 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_method(
                 self_ref
             }
             "end" => {
-                let body = args
-                    .first()
-                    .copied()
+                let chunk = args.first().copied();
+                let body = chunk
+                    .filter(|chunk| {
+                        closure_arg(Some(*chunk)) == 0 && !super::controls::is_nullish(*chunk)
+                    })
+                    .map(|chunk| super::server_stream::chunk_buffer(chunk, args.get(1).copied()))
                     .and_then(jsvalue_to_body_bytes)
                     .unwrap_or_default();
                 start_client_request(handle, body);

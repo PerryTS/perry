@@ -137,6 +137,7 @@ fn owner_of(event: &str) -> Owner {
 pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option<f64> {
     let exchange = get_handle::<Http2StreamHandle>(handle)?.exchange?;
     let this = handle_to_pointer_f64(handle);
+    let undefined = f64::from_bits(TAG_UNDEFINED);
     let on_request = || unsafe {
         request_method(
             exchange.request,
@@ -156,7 +157,8 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         )
     };
     Some(match method {
-        "on" | "addListener" | "once" | "prependOnceListener" if args.len() >= 2 => {
+        "on" | "addListener" | "once" | "prependOnceListener" => {
+            let callback = function_arg("listener", args.get(1).copied());
             let event = raw_event_name(args[0]).unwrap_or_default();
             match owner_of(&event) {
                 Owner::Request => {
@@ -172,14 +174,14 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
                         "prependOnceListener" => 0,
                         _ => listeners.len(),
                     };
-                    listeners.insert(at, closure_arg(Some(args[1])));
+                    listeners.insert(at, callback);
                 }
             }
             this
         }
-        "removeListener" | "off" if args.len() >= 2 => {
+        "removeListener" | "off" => {
+            let callback = function_arg("listener", args.get(1).copied());
             let event = raw_event_name(args[0]).unwrap_or_default();
-            let callback = closure_arg(Some(args[1]));
             match owner_of(&event) {
                 Owner::Request => {
                     on_request();
@@ -210,21 +212,29 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         }
         "cork" | "uncork" => on_response(),
         "destroy" => {
-            destroy(handle, args.first().copied(), None);
+            let error = args.first().copied();
+            destroy(handle, error.filter(|error| truthy(*error)), None);
             this
         }
         "close" => {
-            let callback = closure_arg(args.get(1).copied());
+            let code = close_code(args.first().copied().unwrap_or(undefined));
+            let callback = args.get(1).copied().filter(|cb| !is_undefined(*cb));
+            let callback = callback.map_or(0, |cb| function_arg("callback", Some(cb)));
             let open = state_of(handle).is_some_and(|state| state.life() == Life::Open);
             if open && callback != 0 {
                 let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
                 let listeners = stream.listeners.entry("close".into()).or_default();
                 listeners.push(callback);
             }
-            let code = args.first().and_then(|code| numeric_value(*code));
-            close(handle, code.filter(|n| *n >= 0.0).map_or(0, |n| n as u32));
-            this
+            close(handle, code);
+            undefined
         }
+        // Node emits `'wantTrailers'` first, which Perry does not.
+        "sendTrailers" => throw_with_code(
+            "Trailing headers cannot be sent until after the wantTrailers event is emitted",
+            "ERR_HTTP2_TRAILERS_NOT_READY",
+            ErrorKind::Error,
+        ),
         "pushStream" => throw_with_code(
             "HTTP/2 client has disabled push streams",
             "ERR_HTTP2_PUSH_DISABLED",
@@ -268,10 +278,84 @@ const ERROR_NAMES: [&str; 14] = [
 unsafe extern "C" {
     fn js_buffer_is_encoding(value: f64) -> i32;
     fn js_queue_next_tick_args(callback: i64, args: *const f64, count: i32);
+    fn js_is_truthy(value: f64) -> i32;
+    fn js_util_inspect(value: f64, options: f64) -> f64;
+    fn js_util_types_is_any_array_buffer(value: f64) -> f64;
+}
+
+fn truthy(value: f64) -> bool {
+    unsafe { js_is_truthy(value) != 0 }
+}
+
+fn is_undefined(value: f64) -> bool {
+    value.to_bits() == TAG_UNDEFINED
+}
+
+fn throw_invalid_type(name: &str, expected: &str, value: f64) -> ! {
+    let received = crate::client_incoming_emitter::describe_received(value);
+    throw_with_code(
+        &format!("The \"{name}\" argument must be {expected}. Received {received}"),
+        "ERR_INVALID_ARG_TYPE",
+        ErrorKind::TypeError,
+    )
+}
+
+/// Node's `validateFunction`.
+pub(crate) fn function_arg(name: &str, value: Option<f64>) -> i64 {
+    match closure_arg(value) {
+        0 => {
+            let value = value.unwrap_or(f64::from_bits(TAG_UNDEFINED));
+            throw_invalid_type(name, "of type function", value)
+        }
+        callback => callback,
+    }
+}
+
+/// The code of `close()`, a 32-bit unsigned integer.
+fn close_code(value: f64) -> u32 {
+    if is_undefined(value) {
+        return 0;
+    }
+    let Some(code) = numeric_value(value) else {
+        throw_invalid_type("code", "of type number", value)
+    };
+    let expected = if code.fract() != 0.0 {
+        "an integer"
+    } else if !(0.0..=f64::from(u32::MAX)).contains(&code) {
+        ">= 0 && <= 4294967295"
+    } else {
+        return code as u32;
+    };
+    let received = crate::agent::format_received_number(code);
+    throw_with_code(
+        &format!(
+            "The value of \"code\" is out of range. It must be {expected}. Received {received}"
+        ),
+        "ERR_OUT_OF_RANGE",
+        ErrorKind::RangeError,
+    )
+}
+
+/// `encoding`, or `None` for one that asks for the default.
+pub(crate) fn encoding_arg(encoding: Option<f64>) -> Option<f64> {
+    let encoding = encoding.filter(|encoding| truthy(*encoding))?;
+    if unsafe { js_buffer_is_encoding(encoding) } == 0 {
+        let name = match crate::is_string_value(encoding) {
+            true => encoding,
+            false => unsafe { js_util_inspect(encoding, f64::from_bits(TAG_UNDEFINED)) },
+        };
+        let name = unsafe { crate::extract_string_value(name) }.unwrap_or_default();
+        throw_with_code(
+            &format!("Unknown encoding: {name}"),
+            "ERR_UNKNOWN_ENCODING",
+            ErrorKind::TypeError,
+        );
+    }
+    Some(encoding)
 }
 
 /// `chunk` as a Buffer, by node's `Writable.write` rules.
-fn chunk_buffer(chunk: f64, encoding: Option<f64>) -> f64 {
+pub(crate) fn chunk_buffer(chunk: f64, encoding: Option<f64>) -> f64 {
     let undefined = f64::from_bits(TAG_UNDEFINED);
     if JsValue::from_bits(chunk.to_bits()).is_null() {
         throw_with_code(
@@ -280,29 +364,16 @@ fn chunk_buffer(chunk: f64, encoding: Option<f64>) -> f64 {
             ErrorKind::TypeError,
         );
     }
-    let encoding = encoding.filter(|encoding| crate::is_string_value(*encoding));
-    if let Some(encoding) = encoding.filter(|_| crate::is_string_value(chunk)) {
-        if unsafe { js_buffer_is_encoding(encoding) } == 0 {
-            let name = unsafe { crate::extract_string_value(encoding) }.unwrap_or_default();
-            throw_with_code(
-                &format!("Unknown encoding: {name}"),
-                "ERR_UNKNOWN_ENCODING",
-                ErrorKind::TypeError,
-            );
-        }
-    }
+    let encoding = encoding.filter(|encoding| closure_arg(Some(*encoding)) == 0);
+    let encoding = encoding_arg(encoding.filter(|_| crate::is_string_value(chunk)));
     let encoding = encoding.unwrap_or(undefined);
+    let expected = "of type string or an instance of Buffer, TypedArray, or DataView";
+    if truthy(unsafe { js_util_types_is_any_array_buffer(chunk) }) {
+        throw_invalid_type("chunk", expected, chunk);
+    }
     match crate::client_incoming_read::unshift_bytes(chunk, encoding) {
         Some(bytes) => buffer_value_from_bytes(&bytes),
-        None => throw_with_code(
-            &format!(
-                "The \"chunk\" argument must be of type string or an instance of Buffer, \
-                 TypedArray, or DataView. Received {}",
-                crate::client_incoming_emitter::describe_received(chunk)
-            ),
-            "ERR_INVALID_ARG_TYPE",
-            ErrorKind::TypeError,
-        ),
+        None => throw_invalid_type("chunk", expected, chunk),
     }
 }
 
@@ -563,9 +634,6 @@ fn headers_sent(handle: i64, response: i64) -> bool {
 /// `stream.respond([headers[, options]])`: send the head now. Node ends the
 /// stream itself when the response has no body.
 fn respond(handle: i64, response: i64, args: &[f64]) {
-    unsafe extern "C" {
-        fn js_is_truthy(value: f64) -> i32;
-    }
     if get_handle::<Http2StreamHandle>(handle).is_none_or(|stream| stream.closed) {
         throw_with_code(
             "The stream has been destroyed",
@@ -586,7 +654,7 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     let headers = scope.root_nanbox(args.first().copied().unwrap_or(undefined));
     let options = JsValue::from_bits(args.get(1).copied().unwrap_or(undefined).to_bits());
     let end_stream = perry_ffi::object_field_by_name(options, "endStream");
-    let end_stream = unsafe { js_is_truthy(f64::from_bits(end_stream.bits())) != 0 };
+    let end_stream = truthy(f64::from_bits(end_stream.bits()));
     let headers = parse_headers_object(headers.get());
     let status = headers
         .get(":status")

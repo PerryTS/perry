@@ -84,7 +84,7 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
                     .unwrap_or(false),
             ),
             "rstCode" => get_handle::<Http2StreamHandle>(handle)
-                .map(|s| s.rst_code as f64)
+                .map(|s| f64::from(s.rst_code as u32))
                 .unwrap_or(0.0),
             "headersSent" => bool_value(
                 get_handle::<Http2StreamHandle>(handle)

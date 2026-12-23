@@ -27,7 +27,7 @@ use perry_ffi::{
     StringHeader,
 };
 
-use crate::server::http2_server::Http2SecureServer;
+use crate::server::http2_server::{server_stream, Http2SecureServer};
 use crate::server::request::IncomingMessage;
 use crate::server::response::ServerResponse;
 use crate::server::server::HttpServer;
@@ -697,7 +697,13 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
         let self_ref = handle_to_pointer_f64(handle);
 
         match method.as_str() {
-            "on" | "addListener" if args.len() >= 2 => {
+            "on" | "addListener" | "once" | "prependOnceListener" | "removeListener" | "off"
+                if closure_arg(args.get(1).copied()) == 0 =>
+            {
+                server_stream::function_arg("listener", args.get(1).copied());
+                self_ref
+            }
+            "on" | "addListener" => {
                 let event_ptr = string_arg(args[0]);
                 if event_ptr.is_null() {
                     return self_ref;
@@ -726,11 +732,10 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                 self_ref
             }
             "@@asyncIterator" => crate::server::request::async_iterator(handle),
-            "setEncoding" if !args.is_empty() => {
-                let encoding_ptr = string_value_arg(args[0]);
-                if !encoding_ptr.is_null() {
-                    js_node_http_im_set_encoding(handle, encoding_ptr);
-                }
+            "setEncoding" => {
+                let encoding = server_stream::encoding_arg(args.first().copied());
+                let encoding = encoding.map_or(std::ptr::null(), |name| string_value_arg(name));
+                js_node_http_im_set_encoding(handle, encoding);
                 self_ref
             }
             "setTimeout" => {
