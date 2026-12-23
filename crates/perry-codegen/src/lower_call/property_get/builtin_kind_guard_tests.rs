@@ -17,9 +17,14 @@ const DISPATCH: &str = "call double @js_typed_feedback_native_call_method_by_id(
 /// (`expr/method_site.rs`), which a plain (non-builtin-named) call now takes.
 const SITE_MISS: &str = "call double @js_method_call_slow";
 
+/// The same miss for a key and argument count some builtin method has.
+const SITE_BUILTIN_MISS: &str = "call double @js_bm_";
+/// The site's lookup, one per emitted site.
+const SITE_PROBE: &str = "call double @perry_probe_get(";
+
 /// Does `ir` reach universal method dispatch, directly or behind a site?
 fn dispatches(ir: &str) -> bool {
-    ir.contains(DISPATCH) || ir.contains(SITE_MISS)
+    ir.contains(DISPATCH) || ir.contains(SITE_MISS) || ir.contains(SITE_BUILTIN_MISS)
 }
 const GET_TIME: &str = "call double @js_date_get_time(";
 
@@ -125,6 +130,29 @@ fn unproven_date_getter_reuses_the_time_value_from_the_check() {
 }
 
 #[test]
+fn a_user_method_of_a_builtin_name_takes_the_ordinary_method_site() {
+    // #10594: the non-builtin arm called the by-name dispatcher, which walks
+    // the receiver's chain by text on every call.
+    for (property, args) in [
+        ("getTime", vec![]),
+        ("toISOString", vec![]),
+        ("setTime", vec![Expr::Number(1.0)]),
+        ("toLocaleString", vec![]),
+        ("toFixed", vec![Expr::Number(2.0)]),
+        ("toSpliced", vec![Expr::Number(1.0)]),
+    ] {
+        let ir = main_ir(
+            "kind_guard_ordinary_site.ts",
+            vec![method_call(any_value(), property, args)],
+        );
+        assert!(
+            ir.matches(SITE_PROBE).count() == 1 && !ir.contains(DISPATCH),
+            "{property} on a receiver of another kind is one ordinary method site:\n{ir}"
+        );
+    }
+}
+
+#[test]
 fn unproven_date_setter_forwards_every_argument_on_both_arms() {
     let ir = main_ir(
         "kind_guard_set_utc_hours.ts",
@@ -222,10 +250,11 @@ fn unproven_flatten_and_splice_methods_keep_the_dense_helpers_behind_the_guard()
         );
     }
     assert_eq!(
-        ir.matches(DISPATCH).count(),
+        ir.matches(SITE_PROBE).count(),
         3,
-        "every call keeps a method-dispatch arm for a user method:\n{ir}"
+        "every call keeps an ordinary method site for a user method:\n{ir}"
     );
+    assert!(!ir.contains(DISPATCH), "{ir}");
 }
 
 #[test]
@@ -382,9 +411,9 @@ fn unproven_date_receiver_asks_the_own_override_test_before_the_builtin() {
         "the guard must load its key from the interned string handle global:\n{ir}"
     );
     assert_eq!(
-        ir.matches(DISPATCH).count(),
+        ir.matches(SITE_PROBE).count(),
         1,
-        "an own getTime and a non-Date receiver share the one dispatch arm:\n{ir}"
+        "an own getTime and a non-Date receiver share the one method site:\n{ir}"
     );
     assert_eq!(
         ir.matches(GET_TIME).count(),
@@ -403,8 +432,8 @@ fn unproven_date_receiver_asks_the_own_override_test_before_the_builtin() {
     crate::testing::temp_slots::assert_rooted_across(
         &ir,
         &recv,
-        "js_typed_feedback_native_call_method_by_id",
-        "the dispatch arm below the own-override test",
+        "js_method_call_slow",
+        "the method site below the own-override test",
     );
 }
 
