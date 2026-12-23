@@ -3,7 +3,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct ClientRequestSurfaceState {
     aborted: bool,
-    destroyed: bool,
+    pub(super) destroyed: bool,
     /// `url` as the constructor parsed it, until the transport takes it.
     pub(super) parsed_url: Option<url::Url>,
 }
@@ -464,8 +464,8 @@ pub extern "C" fn js_http_client_request_abort(handle: Handle) -> f64 {
 }
 
 /// Take down the socket of a request whose response was destroyed unread. The
-/// response's queued edges end the request with [`close_abandoned`]; until
-/// then `req.destroyed` is false, as in Node.
+/// response's queued edges emit the request's `'close'`; until then
+/// `req.destroyed` is false, as in Node.
 pub(crate) fn abandon(handle: Handle) {
     with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.completed = true);
     crate::client_turnloop::cancel(handle);
@@ -485,11 +485,6 @@ pub(crate) fn close_is_owed(handle: Handle) -> bool {
             with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.request_close)
         })
         .unwrap_or(false)
-}
-
-pub(crate) fn close_abandoned(handle: Handle) {
-    with_state_mut(handle, |state| state.destroyed = true);
-    client_events::fire_request_close_once(handle);
 }
 
 #[unsafe(no_mangle)]

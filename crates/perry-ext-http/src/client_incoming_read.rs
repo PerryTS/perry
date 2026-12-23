@@ -445,7 +445,7 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
             std::mem::take(&mut im.read.request_close)
         });
         if request_close == Some(true) {
-            emit_edge(|| crate::client_request_surface::close_abandoned(request));
+            emit_edge(|| crate::client_events::fire_request_close_once(request));
         }
     }
 }
