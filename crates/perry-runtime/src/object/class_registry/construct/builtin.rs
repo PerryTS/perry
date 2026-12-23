@@ -219,6 +219,11 @@ pub(super) unsafe fn construct(
                 init,
             ));
         }
+        BuiltinConstructorIdentity::FormData => {
+            if let Some(form) = crate::object::fetch_prototypes::new_form_data() {
+                return Some(form);
+            }
+        }
         BuiltinConstructorIdentity::Request => {
             if let Some(value) = crate::object::global_this::web_hooks::construct(
                 crate::object::global_this::web_hooks::WebGroup::Webfetch,
