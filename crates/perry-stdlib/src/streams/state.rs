@@ -19,7 +19,7 @@
 //!   BYOB reads, expando properties), so an entry lives and dies with the
 //!   record of the id it was keyed by.
 
-use super::byob::ByobPending;
+use super::byob::{ByobExtent, ByobPending};
 use super::gc::{visit_stream_value_slot, StreamRootVisitor};
 use super::objects::{self, ctrl as ctrl_slot, reader as reader_slot, rs as rs_slot};
 use super::*;
@@ -249,7 +249,7 @@ pub(super) struct ReadableStreamData {
     pub(super) chunk_sizes: VecDeque<f64>,
     /// [`ByobPending::extent`] of each parked `read(view)`, parallel to the
     /// BYOB_PENDING slot.
-    pub(super) byob_extents: VecDeque<(usize, usize, usize)>,
+    pub(super) byob_extents: VecDeque<ByobExtent>,
     /// Running sum of `chunk_sizes` — what `desiredSize` subtracts from the
     /// highWaterMark (real ByteLengthQueuingStrategy accounting, #4915).
     pub(super) queue_total_size: f64,

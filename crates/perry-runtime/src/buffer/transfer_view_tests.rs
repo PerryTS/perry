@@ -156,6 +156,20 @@ fn a_resizable_source_yields_a_resizable_buffer() {
     assert_eq!(unsafe { super::super::store::length(cell(out)) }, 4);
 }
 
+/// A length-tracking view over an odd buffer covers whole elements only; the
+/// Uint8Array over its bytes does not reach the byte after them.
+#[test]
+fn a_tracking_view_becomes_a_fixed_uint8array() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let rab = super::super::resizable::alloc_resizable_array_buffer(5, 8);
+    let typed = crate::typedarray::typed_array_alloc(crate::typedarray::KIND_INT16, 1);
+    let brand = unsafe { (*super::super::store::header(typed as usize)).obj_type };
+    let view = super::super::store::new_view(brand, rab as usize, 0, 0, true);
+    let out = transfer_view(boxed(view), TransferAs::Uint8Array).unwrap();
+    assert_eq!(view_extent(out), Some((0, 4, 5)));
+    assert!(!super::super::view::is_length_tracking(cell(out)));
+}
+
 /// The source is rooted while the new buffer allocates, and the result
 /// survives a collection on its own root.
 #[test]

@@ -64,6 +64,7 @@ pub(super) extern "C" fn readable_pull_microtask(
             // handler surfaces the error, exactly as Node does.
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let held = state::Held::new(&scope, stream_id);
+            let filled = byob::parked_filled(stream_id);
             let pull_outcome = perry_runtime::exception::js_call_catching(|| {
                 if pull_returns_byte_chunk {
                     pull_deferred_byte_chunk(stream_id, cb);
@@ -99,9 +100,11 @@ pub(super) extern "C" fn readable_pull_microtask(
                     if let Some(s) = rs_rec(RsRef(stream_id)).as_deref_mut() {
                         s.pulling = false;
                     }
-                    if rs_rec(RsRef(stream_id))
-                        .as_deref()
-                        .is_some_and(|s| s.body_consumer.is_some())
+                    // A pull that gave a read a part of an element asks for the rest.
+                    if byob::parked_filled(stream_id) > filled
+                        || rs_rec(RsRef(stream_id))
+                            .as_deref()
+                            .is_some_and(|s| s.body_consumer.is_some())
                     {
                         maybe_pull(stream_id);
                     }

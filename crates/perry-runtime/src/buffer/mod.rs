@@ -104,8 +104,8 @@ pub use own_props::{
     buffer_set_own_prop,
 };
 pub use transfer_view::{
-    is_shared_view, transfer_view, view_extent, view_prefix, TransferAs, TransferRefusal,
-    UNTRANSFERABLE_MESSAGE,
+    is_shared_view, transfer_view, view_extent, view_prefix, view_range, TransferAs,
+    TransferRefusal, UNTRANSFERABLE_MESSAGE,
 };
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;

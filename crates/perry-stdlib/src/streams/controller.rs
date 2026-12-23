@@ -206,6 +206,13 @@ pub unsafe extern "C" fn js_readable_stream_controller_close(stream_handle: f64)
         tee::tee_schedule_pull(id);
         return f64::from_bits(TAG_UNDEFINED);
     }
+    if byob::parked_filled(id) > 0 {
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let held = state::Held::new(&scope, id);
+        let err = super::stream_type_error_with_code(byob::PARTIAL_READ, "ERR_INVALID_STATE");
+        error_readable_stream(held.id(), err.value().to_bits());
+        perry_runtime::exception::throw_core(err);
+    }
     {
         if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
             if s.state == ReadableState::Readable {

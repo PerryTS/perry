@@ -144,7 +144,9 @@ pub fn transfer_view(view: f64, shape: TransferAs) -> Result<f64, TransferRefusa
         return Err(TransferRefusal::Empty);
     }
     let byte_offset = super::view::byte_offset_of(addr);
-    let tracking = super::view::is_length_tracking(addr);
+    // The bytes of a tracking view may end before its buffer's: a Uint8Array
+    // over them has a fixed length.
+    let tracking = shape == TransferAs::Same && super::view::is_length_tracking(addr);
     let brand = match shape {
         TransferAs::Same => unsafe { (*super::store::header(addr)).obj_type },
         TransferAs::Uint8Array => crate::gc::GC_TYPE_BUFFER_UINT8ARRAY,
@@ -166,24 +168,40 @@ pub fn transfer_view(view: f64, shape: TransferAs) -> Result<f64, TransferRefusa
 /// transfer: it aliases `view`'s buffer. `None` when either value is not a
 /// view, `view` is detached, or the range passes the end of the buffer.
 pub fn view_prefix(view: f64, byte_len: usize, class_of: f64) -> Option<f64> {
+    let byte_offset = super::view::byte_offset_of(view_cell(view)?) as usize;
+    view_range(view, byte_offset, byte_len, Some(class_of))
+}
+
+/// [`view_prefix`] from `byte_offset` of the buffer, which is a multiple of
+/// the class's element size; a Uint8Array without a `class_of`.
+pub fn view_range(
+    view: f64,
+    byte_offset: usize,
+    byte_len: usize,
+    class_of: Option<f64>,
+) -> Option<f64> {
     let addr = view_cell(view)?;
-    let class = view_cell(class_of)?;
     if is_detached_buffer(addr) {
         return None;
     }
     let owner = unsafe { super::store::owner(addr) };
-    let byte_offset = super::view::byte_offset_of(addr);
-    if byte_offset as usize + byte_len > unsafe { super::store::owner_byte_length(owner) } {
+    if byte_offset + byte_len > unsafe { super::store::owner_byte_length(owner) } {
         return None;
     }
-    let (brand, element_size) = unsafe {
-        (
-            (*super::store::header(class)).obj_type,
-            super::store::element_size(class),
-        )
+    let (brand, element_size) = match class_of {
+        Some(class) => {
+            let class = view_cell(class)?;
+            unsafe {
+                (
+                    (*super::store::header(class)).obj_type,
+                    super::store::element_size(class),
+                )
+            }
+        }
+        None => (crate::gc::GC_TYPE_BUFFER_UINT8ARRAY, 1),
     };
     let length = (byte_len / element_size) as u32;
-    let out = super::store::new_view(brand, owner, byte_offset, length, false);
+    let out = super::store::new_view(brand, owner, byte_offset as u32, length, false);
     Some(crate::value::js_nanbox_pointer(out as i64))
 }
 
