@@ -2,12 +2,11 @@
 
 use super::state;
 use super::{
-    build_iter_result, byob, close_pending, controller_stream_id, error_pending,
-    is_byte_stream_enqueue_chunk, js_closure_call1, js_promise_reject, js_promise_resolve,
-    maybe_pull, native, pull::close_read_requests, reader_rec, rs_rec, stream_id,
-    stream_range_error_with_code, tee, tee_branches_of, tee_error_branches, throw_invalid_arg_type,
-    throw_type_error_with_code, with_rs, ClosureHeader, JSValue, ReadableState, ReaderRef, RsRef,
-    TAG_UNDEFINED,
+    build_iter_result, byob, close_pending, controller_stream_id, error_pending, js_closure_call1,
+    js_promise_reject, js_promise_resolve, maybe_pull, native, pull::close_read_requests,
+    reader_rec, rs_rec, stream_id, stream_range_error_with_code, tee, tee_branches_of,
+    tee_error_branches, throw_type_error_with_code, with_rs, ClosureHeader, JSValue, ReadableState,
+    ReaderRef, RsRef, TAG_UNDEFINED,
 };
 
 pub(super) fn invalid_size_message(size: f64) -> String {
@@ -40,7 +39,10 @@ pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
             None => return,
         }
     };
-    error_pending(stream_id, reason_bits);
+    // ReadableStreamError: `closed` rejects before the parked reads.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
+    let reason = scope.root_nanbox_u64(reason_bits);
     if let Some(rid) = reader_id {
         let p = reader_rec(ReaderRef(rid))
             .as_deref()
@@ -49,6 +51,7 @@ pub(super) unsafe fn error_readable_stream(stream_id: usize, reason_bits: u64) {
             js_promise_reject(p, f64::from_bits(reason_bits));
         }
     }
+    error_pending(held.id(), reason.get_nanbox_u64());
 }
 
 pub(super) unsafe fn throw_invalid_readable_strategy_size(stream_id: usize, size: f64) -> ! {
@@ -101,9 +104,6 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
         }
     }
     let id = controller_stream_id(stream_handle);
-    if let Some(message) = readable_controller_enqueue_error(id) {
-        throw_type_error_with_code(message, "ERR_INVALID_STATE");
-    }
     let chunk_bits = chunk.to_bits();
     let is_byte_stream = {
         rs_rec(RsRef(id))
@@ -111,10 +111,11 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
             .map(|s| s.is_byte_stream)
             .unwrap_or(false)
     };
-    if is_byte_stream && !is_byte_stream_enqueue_chunk(chunk_bits) {
-        throw_invalid_arg_type(
-            "The \"buffer\" argument must be an instance of Buffer, TypedArray, or DataView",
-        );
+    if is_byte_stream && transfer {
+        super::byte_transfer::validate_enqueued_chunk(chunk);
+    }
+    if let Some(message) = readable_controller_enqueue_error(id) {
+        throw_type_error_with_code(message, "ERR_INVALID_STATE");
     }
     // A byte stream queues a Uint8Array over the transferred buffer; it is
     // rooted here until the queue or a read request holds it.
@@ -136,11 +137,8 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
     if native::collect_chunk(id, chunk_bits) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    if is_byte_stream && transfer && byob::parked_view_is_detached(id) {
-        throw_type_error_with_code(
-            "Invalid state: Destination ArrayBuffer is detached",
-            "ERR_INVALID_STATE",
-        );
+    if is_byte_stream && transfer {
+        byob::check_parked_buffer(id, byob::chunk_byte_length(chunk_bits) as usize);
     }
     // A pending BYOB read (byte streams only) takes the chunk before the
     // default-read queue: the bytes land directly in the caller's view.
@@ -302,8 +300,11 @@ pub unsafe extern "C" fn js_readable_stream_controller_error(
 pub unsafe extern "C" fn js_readable_stream_controller_desired_size(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     match rs_rec(RsRef(id)).as_deref() {
-        Some(s) if s.state == ReadableState::Readable => s.high_water_mark - s.queue_total_size,
-        Some(s) if s.state == ReadableState::Errored => f64::NAN,
+        Some(s) if s.state == ReadableState::Errored => f64::from_bits(super::TAG_NULL),
+        // Closed with chunks queued is Node's closeRequested on a readable stream.
+        Some(s) if s.state == ReadableState::Readable || !s.chunks_empty() => {
+            s.high_water_mark - s.queue_total_size
+        }
         _ => 0.0,
     }
 }

@@ -336,7 +336,10 @@ extern "C" fn req_view(_: *const ClosureHeader, this: JsThis) -> f64 {
     unsafe { super::byob::byob_request_view(receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ)) }
 }
 extern "C" fn req_respond(_: *const ClosureHeader, this: JsThis, bytes_written: f64) -> f64 {
-    unsafe { super::byob::byob_request_respond(request_stream(this), bytes_written) }
+    unsafe {
+        let request = receiver(this, KIND_BYOB_REQUEST, RSBYOBREQ);
+        super::byob::byob_request_respond(request, bytes_written)
+    }
 }
 extern "C" fn req_respond_with_new_view(_: *const ClosureHeader, this: JsThis, view: f64) -> f64 {
     unsafe { super::byob::byob_request_respond_with_new_view(request_stream(this), view) }
@@ -513,7 +516,7 @@ extern "C" fn install(family: u8, proto: *mut ObjectHeader) {
         }
         BYOB_REQUEST => {
             protos::getter(proto, "view", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.view.<get>", effects = { returns(prim(null) | islot(this, view)) })] export crate::streams::prototypes::req_view, 0; with_name("get view"), with_declared(0)));
-            protos::method(proto, "respond", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respond", effects = { returns(prim(undefined)) })] export crate::streams::prototypes::req_respond, 1; with_declared(1)), 1);
+            protos::method(proto, "respond", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respond", effects = { coerce(arg(0), ToPrimitive); returns(prim(undefined)) })] export crate::streams::prototypes::req_respond, 1; with_declared(1)), 1);
             protos::method(proto, "respondWithNewView", perry_runtime::fn_info!(#[realm("ReadableStreamBYOBRequest.prototype.respondWithNewView", effects = { detaches(arg(0)); stores(arg(0) -> islot(islot(this, stream), filledView)); returns(prim(undefined)) })] export crate::streams::prototypes::req_respond_with_new_view, 1; with_declared(1)), 1);
         }
         WRITABLE_STREAM => {

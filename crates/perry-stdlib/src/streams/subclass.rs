@@ -208,7 +208,7 @@ pub(crate) unsafe fn dispatch_stream_method(
     if objects::class_id_of(handle) == perry_runtime::native_class_ids::WEB_RS_BYOB_REQUEST {
         let requested = state::byob_request_stream(handle);
         return match method {
-            "respond" => Some(super::byob::byob_request_respond(requested, arg0)),
+            "respond" => Some(super::byob::byob_request_respond(handle, arg0)),
             "respondWithNewView" => Some(super::byob::byob_request_respond_with_new_view(
                 requested, arg0,
             )),

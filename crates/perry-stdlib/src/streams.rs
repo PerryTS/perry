@@ -757,17 +757,6 @@ unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
     }
 }
 
-unsafe fn is_byte_stream_enqueue_chunk(chunk_bits: u64) -> bool {
-    let Some(addr) = raw_pointer_addr(chunk_bits) else {
-        return false;
-    };
-    perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
-        || perry_runtime::buffer::is_data_view(addr)
-        || perry_runtime::buffer::is_uint8array_buffer(addr)
-        || (perry_runtime::buffer::is_registered_buffer(addr)
-            && !perry_runtime::buffer::is_any_array_buffer(addr))
-}
-
 unsafe fn make_error_with_message(msg: &str) -> u64 {
     let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     let err = perry_runtime::error::js_error_new_with_message(s);

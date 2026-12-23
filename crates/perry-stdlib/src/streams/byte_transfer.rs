@@ -53,16 +53,24 @@ unsafe fn refusal_error(
     }
 }
 
+/// What `enqueue(chunk)` checks of its argument before the stream's state.
+pub(super) unsafe fn validate_enqueued_chunk(chunk: f64) {
+    let refusal = if super::byob::view_class(chunk.to_bits()).is_none() {
+        perry_runtime::exception::throw_core(not_a_view_error(chunk, "buffer"))
+    } else if perry_runtime::buffer::is_shared_view(chunk) {
+        TransferRefusal::Shared
+    } else if perry_runtime::buffer::view_extent(chunk).is_none_or(|(_, len, _)| len == 0) {
+        TransferRefusal::Empty
+    } else {
+        return;
+    };
+    perry_runtime::exception::throw_core(refusal_error(refusal, chunk, "chunk"))
+}
+
 /// `enqueue(chunk)` on a byte stream: the queue entry is a Uint8Array over the
 /// transferred buffer; the program's chunk is detached.
 pub(super) unsafe fn transfer_enqueued_chunk(chunk: f64) -> u64 {
-    let empty = perry_runtime::buffer::view_extent(chunk).is_some_and(|(_, len, _)| len == 0);
-    let transferred = if empty {
-        Err(TransferRefusal::Empty)
-    } else {
-        transfer_view(chunk, TransferAs::Uint8Array)
-    };
-    match transferred {
+    match transfer_view(chunk, TransferAs::Uint8Array) {
         Ok(view) => view.to_bits(),
         Err(refusal) => {
             perry_runtime::exception::throw_core(refusal_error(refusal, chunk, "chunk"))

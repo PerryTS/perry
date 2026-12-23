@@ -1259,7 +1259,7 @@ fn byob_request_survives_a_rejected_response() {
         let request = js_readable_stream_controller_byob_request(ctrl);
         let stream = state::byob_request_stream(request);
         assert!(perry_runtime::exception::catch_js_throw(|| {
-            byob::byob_request_respond(stream, 2.0)
+            byob::byob_request_respond(request, 2.0)
         })
         .is_err());
         assert_eq!(
@@ -1286,7 +1286,7 @@ fn answered_byob_request_cannot_answer_the_next_read() {
     unsafe {
         let (id, reader, ctrl) = byte_stream_with_parked_read(1);
         let first = js_readable_stream_controller_byob_request(ctrl);
-        byob::byob_request_respond(state::byob_request_stream(first), 1.0);
+        byob::byob_request_respond(first, 1.0);
         let view = f64::from_bits(alloc_uint8array_from_bytes(&[0]));
         js_reader_read_with_view(reader, view);
         let second = js_readable_stream_controller_byob_request(ctrl);
@@ -1305,7 +1305,7 @@ fn invalidated_byob_request_throws_from_method_dispatch() {
     unsafe {
         let (_, _, ctrl) = byte_stream_with_parked_read(1);
         let request = js_readable_stream_controller_byob_request(ctrl);
-        byob::byob_request_respond(state::byob_request_stream(request), 1.0);
+        byob::byob_request_respond(request, 1.0);
         let view = f64::from_bits(alloc_uint8array_from_bytes(&[0]));
         let message = |call: &dyn Fn() -> f64| {
             let thrown = perry_runtime::exception::catch_js_throw(call).expect_err("throws");
@@ -1323,7 +1323,7 @@ fn invalidated_byob_request_throws_from_method_dispatch() {
         );
         let stream = state::byob_request_stream(request);
         assert_eq!(
-            message(&|| byob::byob_request_respond(stream, 1.0)),
+            message(&|| byob::byob_request_respond(request, 1.0)),
             invalidated
         );
         assert_eq!(

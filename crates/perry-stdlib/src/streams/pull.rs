@@ -288,6 +288,16 @@ pub(super) unsafe fn close_read_requests(stream_id: usize) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, stream_id);
     native::advance_body(stream_id);
+    settle_read_requests(held.id());
+    // ReadableStreamClose with the queue drained (or after the cancel
+    // algorithm ran): the controller's ClearAlgorithms step.
+    readable_clear_algorithms(held.id());
+}
+
+/// Settle the parked default reads as done.
+pub(super) unsafe fn settle_read_requests(stream_id: usize) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let held = state::Held::new(&scope, stream_id);
     // The detached batch keeps its promises alive while each result
     // allocates; it is rooted and each promise is read after the result.
     let promises = scope.root_nanbox_f64(
@@ -299,9 +309,6 @@ pub(super) unsafe fn close_read_requests(stream_id: usize) {
         let p = state::promise_of(objects::array_get(promises.get_nanbox_f64(), k));
         js_promise_resolve(p, f64::from_bits(result));
     }
-    // ReadableStreamClose with the queue drained (or after the cancel
-    // algorithm ran): the controller's ClearAlgorithms step.
-    readable_clear_algorithms(held.id());
 }
 
 pub(super) unsafe fn error_pending(stream_id: usize, reason_bits: u64) {
