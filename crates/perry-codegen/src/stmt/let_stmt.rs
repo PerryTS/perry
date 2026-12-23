@@ -1014,6 +1014,8 @@ pub(crate) fn lower_let(
         }
         if let Some(init_expr) = init {
             let v = lower_expr_with_expected_type(ctx, init_expr, Some(&refined_ty))?;
+            // R-NUM-GLOBAL: the declarator is a store of the binding.
+            let v = crate::codegen::facts_number_locals::accept_let_value(ctx, id, init_expr, v);
             let g_ref = format!("@{}", global_name);
             emit_root_nanbox_store_for_expr(ctx, &v, &g_ref, init_expr);
 
