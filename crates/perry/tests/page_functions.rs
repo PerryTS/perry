@@ -122,16 +122,26 @@ fn blocks(f: &str, prefix: &str) -> String {
 
 /// The count read by a page function's `let` is the extent of its loop
 /// without a trip through a double: the word is used where it is the value
-/// the binding holds, and any other value is converted.
+/// the binding holds, and any other value is converted. With the webs beside
+/// a pair, the search's own locals are integers and need no such word.
 #[test]
 fn an_extent_read_from_an_element_keeps_its_word() {
-    let on = function("lower", None);
+    let on = function("lower", Some("PERRY_FACTS_PAIR_PARTNERS"));
     assert!(
         blocks(&on, "int.twin.done").contains("phi i32")
             && blocks(&on, "int.twin.convert").contains("fptosi"),
         "{on}"
     );
-    let off = function("lower", Some("PERRY_INT_TWIN"));
+    let off = function_of(
+        SOURCE,
+        "lower",
+        &[
+            ("PERRY_TA_LEN_CONST", "0"),
+            ("PERRY_INLINE_LOOP_HELPER", "0"),
+            ("PERRY_FACTS_PAIR_PARTNERS", "0"),
+            ("PERRY_INT_TWIN", "0"),
+        ],
+    );
     assert!(!off.contains("int.twin"), "{off}");
 }
 
@@ -310,4 +320,73 @@ console.log(ordered(a), early(a, 1));
     assert!(!sum.contains("@llvm.trap()"), "{sum}");
     let early = function_of(source, "early", &[]);
     assert!(early.contains("@perry_fn_pages_ts__first"), "{early}");
+}
+
+/// From one page to the next every value stays an integer: the page number a
+/// parameter brings, the offset, the search and the child it finds
+/// (R-IOM-FACTS and the webs beside a pair).
+#[test]
+fn a_page_walk_stays_in_integers() {
+    let source = r#"
+function find(pages: Uint32Array, root: number, k: number): number {
+  let p = root;
+  for (;;) {
+    const g = p * 4096;
+    if (pages[g] === 1) return p;
+    let lo = 1, hi = pages[g + 1];
+    while (lo < hi) {
+      const m = (lo + hi) >>> 1;
+      if (pages[g + 4 + 2 * m] <= k) lo = m + 1;
+      else hi = m;
+    }
+    p = pages[g + 5 + 2 * (lo - 1)];
+  }
+}
+const pages = new Uint32Array(1 << 16), st = new Uint32Array(2);
+pages[4096] = 1; pages[1] = 3; pages[5] = 1; pages[7] = 1; pages[9] = 1;
+let s = 0;
+for (let i = 0; i < Number(process.argv[2] ?? 9); i++) s += find(pages, st[1], i);
+console.log(s);
+"#;
+    let doubles = |ir: &str| ir.contains("fmul double") || ir.contains("fadd double");
+    let on = function_of(source, "find", &[]);
+    assert!(!doubles(&on), "{on}");
+    for switch in ["PERRY_IOM_FACTS", "PERRY_FACTS_PAIR_PARTNERS"] {
+        let off = function_of(source, "find", &[(switch, "0")]);
+        assert!(doubles(&off), "{switch}: {off}");
+    }
+}
+
+/// A local that holds an element enters a loop region as the integer it is:
+/// neither its start, its bound nor its offset goes through a double
+/// (R-REGION-PAIR).
+#[test]
+fn a_region_takes_an_element_as_its_integer() {
+    let source = r#"
+function shift(pages: Uint32Array, st: Uint32Array, k: number): number {
+  const g = st[1] * 4096;
+  let lo = 0, hi = pages[g + 1];
+  while (lo < hi) {
+    const m = (lo + hi) >>> 1;
+    if (pages[g + 4 + 2 * m] < k) lo = m + 1;
+    else hi = m;
+  }
+  const cnt = pages[g + 1], pos = st[0];
+  for (let j = cnt; j > pos; j--) pages[g + 4 + 2 * j] = pages[g + 2 + 2 * j];
+  return hi;
+}
+const pages = new Uint32Array(1 << 16), st = new Uint32Array(2);
+let s = 0;
+for (let i = 0; i < Number(process.argv[2] ?? 9); i++) s += shift(pages, st, i);
+console.log(s);
+"#;
+    // The blocks between a loop's first test and its body.
+    let entry = |ir: &str| blocks(ir, "indexed.owner.admitted");
+    let on = entry(&function_of(source, "shift", &[]));
+    assert!(on.contains("icmp"), "no region entry: {on}");
+    for conversion in ["fptosi", "sitofp", "uitofp", "fcmp oeq"] {
+        assert!(!on.contains(conversion), "{conversion}: {on}");
+    }
+    let off = entry(&function_of(source, "shift", &[("PERRY_REGION_PAIR", "0")]));
+    assert!(off.contains("fptosi"), "{off}");
 }
