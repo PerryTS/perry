@@ -475,7 +475,9 @@ extern "C" fn ns_writable_finish_microtask(
     if closure.is_null() {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    let stream = f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_u64(js_closure_get_capture_ptr(closure, 0) as u64);
+    let stream = rooted.get_nanbox_f64();
     let callback = f64::from_bits(js_closure_get_capture_ptr(closure, 1) as u64);
     set_hidden_value(
         stream,
@@ -492,7 +494,9 @@ extern "C" fn ns_writable_finish_microtask(
         if is_callable_value(callback) {
             call_listener_args(stream, callback, &[]);
         }
-        emit_stream_event_via_method(stream, literal_string_value(b"finish"));
+        let finish = literal_string_value(b"finish");
+        emit_stream_event_via_method(rooted.get_nanbox_f64(), finish);
+        let stream = rooted.get_nanbox_f64();
         let readable_done = get_hidden_value(stream, hidden_readable_flag_key()).is_none()
             || has_truthy_hidden(stream, hidden_end_emitted_key());
         if readable_done {
@@ -1552,11 +1556,28 @@ fn finish_stream_after_eof(stream: f64, unpaired: bool, callback: Option<f64>) {
 }
 
 fn finish_stream_with_args(stream: f64, chunk: f64, encoding: f64, cb: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(stream);
     let (chunk, encoding, callback) = normalize_end_args(chunk, encoding, cb);
+    let callback = callback.map(|cb| scope.root_nanbox_f64(cb));
     if has_end_chunk(chunk) {
         let _ = write_writable_chunk(stream, chunk, encoding, f64::from_bits(TAG_UNDEFINED));
     }
-    flush_writable_buffered(stream);
+    flush_writable_buffered(rooted.get_nanbox_f64());
+    let stream = rooted.get_nanbox_f64();
+    let callback = callback.map(|cb| cb.get_nanbox_f64());
+    // node's `needFinish`: a stream destroyed before it finished, as by a
+    // write that failed, runs no `_final` or flush and emits no 'finish'.
+    if stream_destroyed(stream)
+        && !has_truthy_hidden(stream, hidden_finish_emitted_key())
+        && !has_truthy_hidden(stream, hidden_finish_scheduled_key())
+    {
+        mark_writable_ended(stream);
+        if let Some(callback) = callback {
+            queue_destroyed_error_callback(callback, "end");
+        }
+        return;
+    }
     // G2: a transform's flush (or a native stream's Final step) runs only once
     // every write has completed, as node's prefinish does.
     if is_transform_stream(stream) && (writable_length(stream) > 0.0 || writable_writing(stream)) {

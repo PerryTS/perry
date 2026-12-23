@@ -114,8 +114,7 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
         // stream (already destroyed) emits nothing more. Without a callback
         // nothing can observe the error, so none is built.
         if is_callable_value(callback.get_nanbox_f64()) {
-            let err = scope.root_nanbox_f64(writable_destroyed_error());
-            queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
+            queue_destroyed_error_callback(callback.get_nanbox_f64(), "write");
         }
         return f64::from_bits(TAG_FALSE);
     }
@@ -138,9 +137,17 @@ pub(super) fn write_writable_chunk(stream: f64, chunk: f64, enc: f64, cb: f64) -
     ret
 }
 
-/// node's `new ERR_STREAM_DESTROYED('write')`.
-fn writable_destroyed_error() -> f64 {
-    let msg = b"Cannot call write after a stream was destroyed";
+/// `process.nextTick(callback, new ERR_STREAM_DESTROYED(method))`.
+pub(super) fn queue_destroyed_error_callback(callback: f64, method: &str) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback);
+    let err = scope.root_nanbox_f64(stream_destroyed_error(method));
+    queue_write_error_callback(callback.get_nanbox_f64(), err.get_nanbox_f64());
+}
+
+/// node's `new ERR_STREAM_DESTROYED(method)`.
+fn stream_destroyed_error(method: &str) -> f64 {
+    let msg = format!("Cannot call {method} after a stream was destroyed");
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_DESTROYED");
     let err = crate::error::js_error_new_with_message(s);
@@ -311,7 +318,7 @@ pub(super) fn complete_writable_write(stream: f64, len: f64, callback: f64, err:
         if is_callable_value(callback.get_nanbox_f64()) {
             call_write_callback(callback.get_nanbox_f64(), e);
         }
-        destroy_stream(s.get_nanbox_f64(), e);
+        destroy_stream(s.get_nanbox_f64(), err.get_nanbox_f64());
         return;
     }
     if buffered_record_count(s.get_nanbox_f64()) > 0 {
