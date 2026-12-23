@@ -104,6 +104,56 @@ pub(crate) fn encoding_name(value: f64) -> String {
     crate::fs::validate::read_js_string_pub(value)
 }
 
+/// The encoding the string `fill` is read in, by `fill` and `Buffer.alloc`, as
+/// Node's `normalizeEncoding` finds it: `null` and `""` are utf8, and a value
+/// that is not a string is known by its `length` and its text.
+pub(crate) fn fill_encoding_tag(fill: f64, encoding: f64) -> i32 {
+    let js = JSValue::from_bits(encoding.to_bits());
+    if js.is_undefined() || js.is_null() {
+        return 0;
+    }
+    if is_buffer_dispatch_string(encoding) {
+        if crate::buffer::js_buffer_is_encoding(encoding) == 0
+            && crate::value::js_is_truthy(encoding) != 0
+        {
+            throw_unknown_encoding(encoding);
+        }
+        return crate::buffer::js_encoding_tag_from_value(encoding);
+    }
+    let one_unit = crate::value::js_value_length_f64(fill) == 1.0;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let encoding = scope.root_nanbox_f64(encoding);
+    let length = JSValue::from_bits(
+        unsafe {
+            crate::value::js_get_property(encoding.get_nanbox_f64(), b"length".as_ptr() as i64, 6)
+        }
+        .to_bits(),
+    );
+    let length = if crate::fs::validate::is_numeric(length) {
+        length.as_number()
+    } else {
+        0.0
+    };
+    // Only the lengths of the known names read the text.
+    if (3.0..=9.0).contains(&length) && length.fract() == 0.0 {
+        let name = crate::value::js_jsvalue_to_string(encoding.get_nanbox_f64());
+        let name = f64::from_bits(JSValue::string_ptr(name).bits());
+        if crate::value::js_value_length_f64(name) == length
+            && crate::buffer::js_buffer_is_encoding(name) != 0
+        {
+            // Node writes utf8 for an encoding that is not a string, but takes
+            // a string of one unit as its code when the name is latin1.
+            let tag = crate::buffer::js_encoding_tag_from_value(name);
+            return if one_unit && tag == 4 { 4 } else { 0 };
+        }
+    }
+    crate::validators::throw_invalid_arg_type(
+        "encoding",
+        "of type string",
+        encoding.get_nanbox_f64(),
+    );
+}
+
 /// Throw `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>` with
 /// the offending encoding name spelled out, matching node's message. `value`
 /// is the rejected encoding argument (a string).
@@ -1264,7 +1314,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             secret_to_crypto_key(addr, args.at(0))
         }
         "fill" => {
-            let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
             let value = args
                 .first()
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
@@ -1288,40 +1337,44 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // `fill(string, [offset[, end]], encoding)`: the encoding takes the
             // place of the arguments left out before it.
             let is_string = |i: usize| args.get(i).is_some_and(is_buffer_dispatch_string);
-            let encoding = if is_string(0) {
-                [1, 2, 3].into_iter().find(|&i| is_string(i))
-            } else {
+            let no_offset = JSValue::from_bits(args.at(1).to_bits()).is_undefined();
+            let encoding = if !is_string(0) {
                 None
+            } else if no_offset || is_string(1) {
+                Some(1)
+            } else if is_string(2) {
+                Some(2)
+            } else {
+                Some(3)
             };
-            let enc = encoding.map_or(0, |i| {
-                let name = args.at(i);
-                if crate::buffer::js_buffer_is_encoding(name) == 0
-                    && crate::value::js_is_truthy(name) != 0
-                {
-                    throw_unknown_encoding(name);
-                }
-                crate::buffer::js_encoding_tag_from_value(name)
-            });
-            // Node skips coercion for an explicitly empty range. With no
-            // offset the binding still converts even on a zero-length buffer.
-            let supplied = |i: usize| {
-                encoding != Some(i)
-                    && args
-                        .get(i)
-                        .is_some_and(|v| !JSValue::from_bits(v.to_bits()).is_undefined())
-            };
-            let (start, end) = if supplied(1) {
-                let start = arg_i32(1);
-                let end = if supplied(2) { arg_i32(2) } else { len };
+            let enc = encoding
+                .and_then(|i| args.get(i))
+                .map_or(0, |name| fill_encoding_tag(args.at(0), name));
+            // Read after the encoding, whose `toString` may resize the buffer.
+            let len = crate::buffer::store::raw_length(buf_ptr as usize) as f64;
+            let (start, end) = if no_offset || encoding == Some(1) {
+                (0.0, len)
+            } else {
+                use crate::validators::{validate_integer, MAX_SAFE_INTEGER};
+                let start = validate_integer(args.at(1), "offset", 0.0, MAX_SAFE_INTEGER);
+                let no_end = JSValue::from_bits(args.at(2).to_bits()).is_undefined();
+                let end = if no_end || encoding == Some(2) {
+                    len
+                } else {
+                    validate_integer(args.at(2), "end", 0.0, len)
+                };
                 if start >= end {
                     return buf_f64;
                 }
                 (start, end)
-            } else {
-                (0, len)
             };
-            let result =
-                crate::buffer::js_buffer_fill_value_range(buf_ptr, args.at(0), start, end, enc);
+            let result = crate::buffer::js_buffer_fill_value_range(
+                buf_ptr,
+                args.at(0),
+                start as i32,
+                end as i32,
+                enc,
+            );
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
         // A secret KeyObject is a buffer cell, but its `equals` is

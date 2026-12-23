@@ -1110,6 +1110,7 @@ pub(super) fn compile_method(
         },
         next_loop_proof_scope_id: 0,
         nonnegative_integer_locals: nonnegative_param_ids,
+        nonnegative_integer_starts: HashSet::new(),
         elided_arguments: HashMap::new(),
         native_rep_records: Vec::new(),
         known_noalias_buffer_locals: native_facts.known_noalias_buffer_locals(),
