@@ -306,3 +306,26 @@ fn a_member_stored_on_a_required_module_is_read_back() {
         assert!(!l.contains("verdict=dead"), "{module}: {l}");
     }
 }
+
+/// A well-known symbol the live prototype holds is no absent key:
+/// `Worker.prototype[Symbol.asyncDispose]` is a function and
+/// `URLPattern.prototype[Symbol.toStringTag]` a string.
+#[test]
+fn a_symbol_member_of_a_declared_prototype_is_not_absent() {
+    for (import, read) in [
+        (
+            "import { Worker } from \"node:worker_threads\";",
+            "(Worker.prototype as any)[Symbol.asyncDispose]",
+        ),
+        (
+            "",
+            "(globalThis as any).URLPattern.prototype[Symbol.toStringTag]",
+        ),
+    ] {
+        let l = site(
+            &format!("{import}\nconst d: any = {read};\nif (d) console.log(({{ a: 1 }} as any).probe);\n"),
+            "probe",
+        );
+        assert!(!l.contains("verdict=dead"), "{read}: {l}");
+    }
+}
