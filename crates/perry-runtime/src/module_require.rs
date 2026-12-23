@@ -958,7 +958,7 @@ fn make_require(base: f64, main_value: f64) -> f64 {
         base_handle.get_nanbox_f64(),
     );
     let (_, resolve_value) = named_closure(
-        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%", provider = closure, effects = { stores(fresh); returns(prim(str)) } })] export crate::module_require::resolve_thunk, 2; with_declared(2), with_length(2)),
+        crate::fn_info!(#[realm(realm_decl! { "%RequireResolve%", provider = closure, members = { paths, attrs = writable | enumerable | configurable; }, effects = { stores(fresh); returns(prim(str)) } })] export crate::module_require::resolve_thunk, 2; with_declared(2), with_length(2)),
         2,
         "resolve",
     );

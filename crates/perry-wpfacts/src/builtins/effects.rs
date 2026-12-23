@@ -965,6 +965,7 @@ fn protocol(p: RealmProtocol) -> Protocol {
         RealmProtocol::HasInstance => Protocol::HasInstance,
         RealmProtocol::OwnKeys => Protocol::OwnKeys,
         RealmProtocol::ShallowInspect => Protocol::ShallowInspect,
+        RealmProtocol::Inspect => Protocol::InspectShown(crate::model::InspectAt::DEFAULT_ARG),
         RealmProtocol::Clone => Protocol::Clone,
     }
 }

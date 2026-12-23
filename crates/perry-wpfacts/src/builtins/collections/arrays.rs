@@ -491,7 +491,10 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     m.native_index_access(t, elems);
     let num = m.prim_src(prim::NUM, "num");
     let recv = m.node_l("arr-recv");
-    m.add_tok(recv, t);
+    // CreateArrayIterator (23.1.5.1) gives the receiver to no code.
+    if !matches!(name, Some("keys" | "values" | "entries" | WK_ITERATOR)) {
+        m.add_tok(recv, t);
+    }
     if crate::rest_elems::fused_fill(m, call) {
         // I32 at rest: the fused fill's own receiver relay (`rest_elems`).
         m.rest_fill_relays.push(recv);
