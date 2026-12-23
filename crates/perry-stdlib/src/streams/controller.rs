@@ -64,7 +64,7 @@ pub(super) unsafe fn throw_invalid_readable_strategy_size(stream_id: usize, size
 pub(super) fn readable_controller_enqueue_error(stream_id: usize) -> Option<&'static str> {
     match rs_rec(RsRef(stream_id)).as_deref() {
         Some(stream) if stream.state == ReadableState::Readable => None,
-        Some(stream) if stream.is_byte_stream && stream.chunks_empty() => {
+        Some(stream) if stream.is_byte_stream && !stream.close_requested => {
             Some("Invalid state: ReadableStream is already closed")
         }
         _ => Some("Invalid state: Controller is already closed"),
@@ -193,9 +193,9 @@ pub(super) unsafe fn controller_enqueue(stream_handle: f64, chunk: f64, transfer
     f64::from_bits(TAG_UNDEFINED)
 }
 
-/// `ReadableByteStreamController.prototype.close()`. Parked BYOB reads wait
-/// for the source's `respond(0)`.
-pub(super) unsafe fn byte_controller_close(stream_handle: f64) -> f64 {
+/// The program's `controller.close()`, on either kind of stream. Parked BYOB
+/// reads wait for the source's `respond(0)`.
+pub(super) unsafe fn program_controller_close(stream_handle: f64) -> f64 {
     let id = controller_stream_id(stream_handle);
     if let Some(message) = readable_controller_enqueue_error(id) {
         throw_type_error_with_code(message, "ERR_INVALID_STATE");
@@ -230,7 +230,7 @@ unsafe fn controller_close(stream_handle: f64, answer_byob: bool) -> f64 {
         {
             if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
                 if s.state == ReadableState::Readable {
-                    s.state = ReadableState::Closed;
+                    s.request_close();
                 }
             }
         }
@@ -244,7 +244,7 @@ unsafe fn controller_close(stream_handle: f64, answer_byob: bool) -> f64 {
     {
         if let Some(s) = rs_rec(RsRef(id)).as_deref_mut() {
             if s.state == ReadableState::Readable {
-                s.state = ReadableState::Closed;
+                s.request_close();
                 s.set_pending_error_after_chunks(None);
             }
         }

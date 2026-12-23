@@ -77,7 +77,7 @@ extern "C" fn readable_start_fulfilled(
     let stream_id = captured_stream(closure, 0);
     let force = with_rs(RsRef(stream_id), |s| {
         s.started = true;
-        std::mem::take(&mut s.pull_again)
+        std::mem::take(&mut s.forced_before_start)
     });
     if begin_pull(stream_id, force == Some(true)) {
         unsafe { run_pull(stream_id) };
@@ -269,7 +269,7 @@ fn begin_pull(stream_id: usize, force: bool) -> bool {
         }
         if !s.started {
             // A forced pull leaves no parked request behind for the start to see.
-            s.pull_again |= force;
+            s.forced_before_start |= force;
             return false;
         }
         let has_read_request =

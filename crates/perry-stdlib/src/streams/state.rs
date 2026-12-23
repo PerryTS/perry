@@ -260,10 +260,14 @@ pub(super) struct ReadableStreamData {
     pub(super) pull_returns_byte_chunk: bool,
     pub(super) pulling: bool,
     /// Byte stream: its `pull()` runs and the stream asked for more since.
-    /// Before `started`: a forced pull waits for it.
     pub(super) pull_again: bool,
+    /// A forced pull waits for `started`.
+    pub(super) forced_before_start: bool,
     /// `start()` returned and its result settled: `pull()` may run.
     pub(super) started: bool,
+    /// Node's `closeRequested`: `close()` found chunks still queued. It stays
+    /// set once they are read.
+    pub(super) close_requested: bool,
     /// Per-controller cancel reason captured when `cancel()` is called.
     pub(super) canceled: bool,
     pub(super) disturbed: bool,
@@ -372,7 +376,9 @@ impl ReadableStreamData {
             pull_returns_byte_chunk: false,
             pulling: false,
             pull_again: false,
+            forced_before_start: false,
             started: false,
+            close_requested: false,
             canceled: false,
             disturbed: false,
             tee_pulling: false,
@@ -428,6 +434,12 @@ impl ReadableStreamData {
         self.set_slot(rs_slot::QUEUE, undefined());
         self.chunk_sizes.clear();
         self.queue_total_size = 0.0;
+    }
+
+    /// The controller's `close()` on a readable stream.
+    pub(super) fn request_close(&mut self) {
+        self.state = ReadableState::Closed;
+        self.close_requested = !self.chunks_empty();
     }
 
     /// Number of queued chunks.

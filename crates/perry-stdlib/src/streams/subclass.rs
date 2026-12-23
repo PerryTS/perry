@@ -302,10 +302,9 @@ pub(crate) unsafe fn dispatch_stream_method(
     if kind != 0 {
         match method {
             "enqueue" => return Some(js_readable_stream_controller_enqueue(handle, arg0)),
-            "close" if kind == 8 => {
-                return Some(super::controller::byte_controller_close(handle));
+            "close" if kind != 7 => {
+                return Some(super::controller::program_controller_close(handle));
             }
-            "close" if kind != 7 => return Some(js_readable_stream_controller_close(handle)),
             "terminate" if kind == 7 => {
                 let result = js_readable_stream_controller_close(handle);
                 if let Some(writable_id) = transform_writable_for_readable(controlled) {

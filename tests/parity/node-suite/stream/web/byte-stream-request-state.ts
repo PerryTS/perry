@@ -120,4 +120,49 @@ for (const [answer, run] of Object.entries(answers)) for (const [name, view] of 
   await tick();
   console.log(x.log.join("; "));
 }
+
+console.log("- enqueue() and close() after a close, on both kinds of stream");
+for (const type of ["bytes", undefined] as any[]) {
+  const chunk = () => (type ? new Uint8Array([1, 2]) : "chunk");
+  const attempt = (run: () => void) => { try { run(); return "ok"; } catch (e) { return E(e); } };
+  const show = (name: string, c: any) => console.log(type ?? "default", name + ":", attempt(() => c.enqueue(chunk())), "|", attempt(() => c.close()), "|", c.desiredSize);
+  const make = (queued: boolean) => {
+    let c: any;
+    const s: any = new ReadableStream({ type, start(x: any) { c = x; } } as any);
+    if (queued) c.enqueue(chunk());
+    return [s, c];
+  };
+  let [s, c] = make(false);
+  c.close();
+  show("closed empty", c);
+  [s, c] = make(true);
+  c.close();
+  show("close requested", c);
+  const reader = s.getReader();
+  await reader.read();
+  show("read out", c);
+  await reader.read();
+  show("done", c);
+  [s, c] = make(true);
+  c.close();
+  await s.cancel();
+  show("close requested, cancelled", c);
+  [s, c] = make(true);
+  c.close();
+  c.error("boom");
+  show("close requested, errored", c);
+  [s, c] = make(false);
+  c.error("boom");
+  show("errored", c);
+  [s, c] = make(true);
+  await s.cancel();
+  show("cancelled", c);
+  [s, c] = make(true);
+  const branches = s.tee();
+  c.close();
+  show("tee, close requested", c);
+  for (const branch of branches) for await (const _ of branch);
+  await tick();
+  show("tee, read out", c);
+}
 export {};
