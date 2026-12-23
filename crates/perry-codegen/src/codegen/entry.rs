@@ -212,8 +212,11 @@ pub(super) fn compile_module_entry(
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
     // CTEVAL (`PERRY_CTEVAL`, the driver installs the collector only for a
-    // plain host program): the runner takes over here when the run asks.
-    let cteval = super::cteval::active().is_some() && !entry_in_init;
+    // plain host program): the runner takes over here when the run asks. It
+    // traps each module body and exits before `js_run_entry`, so an error at
+    // build time reaches no listener of the program.
+    let cteval = super::cteval::active().is_some()
+        && (!entry_in_init || (trapped_entry && !llmod.program_has_worker));
     if !is_entry || entry_in_init {
         module_init::compile_module_init(
             llmod,

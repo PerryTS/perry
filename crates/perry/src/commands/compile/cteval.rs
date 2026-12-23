@@ -333,6 +333,12 @@ impl Session {
             eprintln!("perry: CTEVAL runner failed ({st}) after {ms} ms: the program is linked without an image");
             return Ok(None);
         }
+        if !out.is_file() {
+            eprintln!(
+                "perry: CTEVAL runner wrote no image: the program is linked without an image"
+            );
+            return Ok(None);
+        }
         let txt = PathBuf::from(format!("{}.txt", out.display()));
         let text = std::fs::read_to_string(&txt).unwrap_or_default();
         let head = text.lines().next().unwrap_or("");
@@ -683,4 +689,23 @@ fn plan(
         modules,
         report,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// A program that ends without running the runner leaves no image file:
+    /// the compile goes on without an image.
+    #[test]
+    fn a_runner_that_writes_no_file_gives_no_image() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let session = Session {
+            collector: Arc::default(),
+            _scope: cteval::Scope,
+            explicit: false,
+        };
+        let image = session.run(Path::new("/usr/bin/true"), dir.path());
+        assert!(image.expect("no error").is_none());
+    }
 }
