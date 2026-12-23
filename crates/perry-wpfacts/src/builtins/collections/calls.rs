@@ -158,6 +158,9 @@ fn cb_call_into(
     first_literal: Option<Atom>,
     ret: NodeId,
 ) {
+    // A placeholder is for makers that write the argument on the call they
+    // get back, never for a callback argument.
+    debug_assert!(!args.contains(&NO_NODE));
     // THROW-EXTENT: a callback the native `by` calls whenever it runs (a
     // declared effect's, a job's) has `by`'s call as its synchronous extent.
     let region = match region == m.thrown {
