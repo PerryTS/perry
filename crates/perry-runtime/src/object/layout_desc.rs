@@ -1913,6 +1913,13 @@ pub(crate) fn word_is_on_class_family(word: u32, class_id: u32) -> bool {
     word_is_class_family_layout(word, class_id) || word_is_class_family_sibling(word, class_id)
 }
 
+/// Does `word` name no class family? A definition over a present key takes a
+/// family object to an ordinary layout, which names neither its class nor its
+/// family.
+pub(crate) fn word_is_off_families(word: u32) -> bool {
+    family_for_word(word).is_none()
+}
+
 /// Does class `class_id` own a literal family (its declaration's instance
 /// layout names class 0)? Its objects are born on that family and carry
 /// class id 0 (`perry_alloc_literal_layout`).

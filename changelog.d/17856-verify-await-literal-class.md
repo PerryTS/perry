@@ -1,0 +1,1 @@
+Check mode (`PERRY_VERIFY_FACTS=1`) no longer stops a correct program that awaits an object literal which gets a key after its birth. The check of an awaited value compared only the class id, which such an object does not carry.
