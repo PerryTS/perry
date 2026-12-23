@@ -964,13 +964,13 @@ unsafe fn open_request(
         let opts = options_of(options.get());
         let method = method_from_options(&opts);
         let mut headers = headers_from_options(&opts);
-        let timeout = timeout_from_options(&opts);
         let scheme = request_agent::default_scheme(module);
         let target = Target::new(url.as_deref(), &opts, scheme);
         let from_url = url.is_some();
         let settled = request_agent::settle(options.get(), &target, module, &mut headers);
         let agent = scope.root_nanbox(settled.agent);
         let url = settled.url;
+        let timeout = timeout_from_options(&opts).or_else(|| agent::connect::timeout(agent.get()));
         let agent_handle = request_agent::pool(agent.get(), &target.scheme);
         let agent_key = agent::request_key_from_options(agent_handle, options.get(), &url);
         let own_connection = is_nullish(agent.get())

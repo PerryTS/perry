@@ -147,6 +147,11 @@ pub struct AgentHandle {
     /// Actual ordinary Socket ownership edges backing the count mirrors.
     pub active_socket_handles: HashMap<String, Vec<Handle>>,
     pub free_socket_handles: HashMap<String, Vec<Handle>>,
+    /// The object `agent.sockets` answered last and the sockets it lists. It
+    /// stays the answer until those change, so that what the program adds to it
+    /// is there on the next read: agent-base keeps a placeholder in it for each
+    /// connection it waits for.
+    pub(crate) sockets_view: Option<(HashMap<String, Vec<Handle>>, f64)>,
     /// Synthetic public session identity layered over rustls' real cached
     /// sessions. Node exposes opaque session bytes through `TLSSocket`, while
     /// the transport keeps them inside rustls; this mirror preserves the cache and
@@ -188,6 +193,7 @@ impl Default for AgentHandle {
             queued_requests: HashMap::new(),
             active_socket_handles: HashMap::new(),
             free_socket_handles: HashMap::new(),
+            sockets_view: None,
             max_cached_sessions: 100.0,
             tls_sessions: HashMap::new(),
             tls_session_order: VecDeque::new(),
@@ -859,10 +865,18 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
                 .flatten()
                 .map(|&request| crate::client_payloads::handle_word(request)),
         );
+        // An outdated view would keep closed sockets alive.
+        if (agent.sockets_view.as_ref())
+            .is_some_and(|(listed, _)| *listed != agent.active_socket_handles)
+        {
+            agent.sockets_view = None;
+        }
+        let (listed, view) = agent.sockets_view.as_mut().map(|(a, b)| (a, b)).unzip();
         for sockets in agent
             .active_socket_handles
             .values_mut()
             .chain(agent.free_socket_handles.values_mut())
+            .chain(listed.into_iter().flat_map(HashMap::values_mut))
         {
             for socket in sockets {
                 visitor.visit_i64_slot(socket);
@@ -875,6 +889,7 @@ pub(crate) fn scan_agent_roots(visitor: &mut GcRootVisitor<'_>, named: &mut Vec<
             agent.session_cache.as_mut(),
             agent.options.as_mut(),
             agent.protocol.as_mut(),
+            view,
         ]
         .into_iter()
         .flatten()
@@ -900,6 +915,7 @@ pub(crate) fn retire_agent_roots(owner: u64) {
         }
         agent.active_socket_handles.clear();
         agent.free_socket_handles.clear();
+        agent.sockets_view = None;
         agent.sockets.clear();
         agent.free_sockets.clear();
         agent.queued_requests.clear();
@@ -1521,10 +1537,21 @@ pub extern "C" fn js_http_agent_default_port(handle: Handle) -> f64 {
 /// Returns a NaN-boxed object pointer (bits as f64). #2154 / #4975.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_agent_sockets(handle: Handle) -> f64 {
+    let current = agent_field(handle, None, |agent| {
+        let (listed, view) = agent.sockets_view.as_ref()?;
+        (*listed == agent.active_socket_handles).then_some(*view)
+    });
+    if let Some(view) = current {
+        return view;
+    }
     let sockets = agent_field(handle, HashMap::new(), |agent| {
         agent.active_socket_handles.clone()
     });
-    handle_map_object_f64(&sockets)
+    let view = handle_map_object_f64(&sockets);
+    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+        agent.sockets_view = Some((agent.active_socket_handles.clone(), view));
+    }
+    view
 }
 
 #[unsafe(no_mangle)]
@@ -1720,6 +1747,12 @@ mod tests {
             let upper = v.to_bits() >> 48;
             assert_eq!(upper, 0x7FFD, "expected POINTER_TAG, got {:#x}", upper);
         }
+        // The same object until the pool changes, as agent-base writes to it.
+        let bits = || js_http_agent_sockets(handle).to_bits();
+        assert_eq!(bits(), bits());
+        let before = bits();
+        admit_request(handle, "localhost:8080:", 101);
+        assert_ne!(bits(), before);
         drop_handle(handle);
     }
 

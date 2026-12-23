@@ -70,7 +70,7 @@ pub(crate) struct Settled {
     pub(crate) agent: f64,
     /// The agent serves this request alone and keeps no socket.
     pub(crate) single: bool,
-    /// The program opens the connection.
+    /// The agent's methods open the connection.
     pub(crate) connects: bool,
     pub(crate) url: String,
 }
@@ -89,7 +89,8 @@ pub(crate) unsafe fn settle(
         let agent = scope.root_nanbox(resolve(&options, module));
         let single = option(options.get(), "agent").to_bits() == JsValue::FALSE.bits()
             && js_is_truthy(perry_ffi::runtime_get(agent.get(), b"keepAlive")) == 0;
-        let connects = agent::connect::connects(agent.get());
+        let connects =
+            agent::connect::connects(agent.get(), options.get(), target.scheme == "https");
         let speaks = agent_protocol(agent.get());
         let default = if speaks.as_deref() == Some("http:")
             && (module, target.scheme.as_str()) == ("https", "https")

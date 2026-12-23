@@ -120,6 +120,10 @@ A program can open the connections itself, as in Node:
   which answers with `req.onSocket(socket)`. Without one the request throws
   `ERR_INVALID_ARG_TYPE`.
 - `options.createConnection` serves a request that names no agent.
+- An Agent's own options win over the request's, as in Node: `lookup`, `family`,
+  `host`, `port` and `socketPath` decide where it connects, and an `https.Agent`'s
+  `key`, `cert`, `secureContext`, TLS versions and `ciphers` are the ones it
+  offers.
 
 Such a request runs only on the socket it is given. A thrown error, an error
 passed to the callback or no answer at all never makes Perry connect by itself.

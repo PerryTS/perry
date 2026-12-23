@@ -59,6 +59,34 @@ const HOOKS: [&str; 5] = [
     "getName",
 ];
 
+/// What an Agent's options say about its connections that the transport's own
+/// dial does not follow. With one of them set, the Agent's methods open the
+/// connection from the merged options, built in or not.
+const AGENT_DIAL: [&[u8]; 10] = [
+    b"host",
+    b"port",
+    b"path",
+    b"socketPath",
+    b"lookup",
+    b"family",
+    b"hints",
+    b"autoSelectFamily",
+    b"localAddress",
+    b"localPort",
+];
+
+/// The same for TLS, whether the Agent or the request sets it.
+const TLS_DIAL: [&[u8]; 8] = [
+    b"key",
+    b"cert",
+    b"secureContext",
+    b"minVersion",
+    b"maxVersion",
+    b"secureProtocol",
+    b"ciphers",
+    b"crl",
+];
+
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
 }
@@ -140,15 +168,60 @@ fn set_connection(request: Handle, connection: Connection) {
     }
 }
 
-/// Whether the program connects for a request on `agent`. Throws unless the
-/// agent can be asked for a connection, as Node's `ClientRequest` does;
+/// Whether the Agent's methods connect for a request on `agent`. Throws unless
+/// the agent can be asked for a connection, as Node's `ClientRequest` does;
 /// `undefined`, `null` and `false` name no agent.
-pub(crate) unsafe fn connects(agent: f64) -> bool {
-    unsafe { hooked(agent, true) }
+pub(crate) unsafe fn connects(agent: f64, options: f64, secure: bool) -> bool {
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
+    let options = scope.root_nanbox(options);
+    unsafe {
+        hooked(agent.get(), true)
+            || (!crate::is_nullish(agent.get())
+                && (configured(agent.get(), secure) || (secure && names(options.get(), &TLS_DIAL))))
+    }
 }
 
-/// [`connects`], where `adding` is whether `addRequest` is still to be called:
-/// a request that waited in the queue is past it.
+/// Whether `options` sets one of `keys`.
+unsafe fn names(options: f64, keys: &[&'static [u8]]) -> bool {
+    if !JsValue::from_bits(options.to_bits()).is_pointer() {
+        return false;
+    }
+    let scope = TransientRootScope::enter();
+    let options = scope.root_nanbox(options);
+    keys.iter()
+        .any(|key| !crate::is_nullish(unsafe { runtime_get(options.get(), key) }))
+}
+
+/// Whether `agent.options`, as the program has it now, needs the Agent's
+/// methods to connect.
+unsafe fn configured(agent: f64, secure: bool) -> bool {
+    let scope = TransientRootScope::enter();
+    unsafe {
+        let options = scope.root_nanbox(runtime_get(agent, b"options"));
+        names(options.get(), &AGENT_DIAL) || (secure && names(options.get(), &TLS_DIAL))
+    }
+}
+
+/// `agent.options.timeout`, which is also the request's when it sets none.
+pub(crate) unsafe fn timeout(agent: f64) -> Option<u64> {
+    if crate::is_nullish(agent) {
+        return None;
+    }
+    let scope = TransientRootScope::enter();
+    let timeout = unsafe {
+        let options = scope.root_nanbox(runtime_get(agent, b"options"));
+        if !JsValue::from_bits(options.get().to_bits()).is_pointer() {
+            return None;
+        }
+        JsValue::from_bits(runtime_get(options.get(), b"timeout").to_bits())
+    };
+    (timeout.is_number() && timeout.to_number() > 0.0).then(|| timeout.to_number() as u64)
+}
+
+/// Whether the program replaced one of the methods that connect a request.
+/// Throws as [`connects`] does. `adding` is whether `addRequest` is still to
+/// be called: a request that waited in the queue is past it.
 unsafe fn hooked(agent: f64, adding: bool) -> bool {
     let value = JsValue::from_bits(agent.to_bits());
     if value.is_undefined() || value.is_null() || agent.to_bits() == JsValue::FALSE.bits() {
@@ -349,14 +422,23 @@ pub(crate) unsafe fn note_queued(request: Handle, agent: f64, options: f64, from
 /// connection as they are now, so one replaced while it waited is the one that
 /// decides.
 pub(super) fn hand_over(request: Handle) {
-    let Some(agent) = get_handle::<ClientRequestHandle>(request)
+    let Some((agent, secure)) = get_handle::<ClientRequestHandle>(request)
         .filter(|req| req.connection == Connection::Native && !req.completed)
-        .map(|req| f64::from_bits(req.agent_bits))
+        .map(|req| {
+            (
+                f64::from_bits(req.agent_bits),
+                req.url.starts_with("https:"),
+            )
+        })
     else {
         return;
     };
+    let scope = TransientRootScope::enter();
+    let agent = scope.root_nanbox(agent);
     // A getter that throws does so again in `create`, which fails the request.
-    let check = unsafe { call_catching(|| bool_f64(hooked(agent, false))) };
+    let check = unsafe {
+        call_catching(|| bool_f64(hooked(agent.get(), false) || configured(agent.get(), secure)))
+    };
     if check.thrown.is_none() && !truthy(check.value) {
         return;
     }

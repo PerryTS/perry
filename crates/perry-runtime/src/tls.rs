@@ -1184,8 +1184,11 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     let Some(obj) = object_ptr(options) else {
         return;
     };
+    // TLS over the caller's own socket opens no connection.
+    let socket = JSValue::from_bits(get_field(obj, "socket").to_bits());
+    let dials = socket.is_undefined() || socket.is_null();
     let port = get_field(obj, "port");
-    if object_has_own(obj, "port") {
+    if dials && object_has_own(obj, "port") {
         let port_js = JSValue::from_bits(port.to_bits());
         if !port_js.is_number() {
             crate::fs::validate::throw_type_error_with_code(
@@ -1194,7 +1197,7 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
             );
         }
         crate::net_validate::js_net_validate_connect_port(port);
-    } else if require_endpoint && !object_has_own(obj, "socket") {
+    } else if require_endpoint && dials {
         crate::fs::validate::throw_type_error_with_code(
             "The \"options.port\" argument must be specified",
             "ERR_MISSING_ARGS",
