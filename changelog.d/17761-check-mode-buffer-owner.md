@@ -1,0 +1,1 @@
+- `PERRY_VERIFY_FACTS=1` no longer stops a correct program with exit code 86 because a counted loop reads or fills a `Buffer.alloc(..)`. The check knew only the type byte of a `Uint8Array`. Normal builds are unchanged.
