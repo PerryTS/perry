@@ -1,0 +1,1 @@
+Fix wrong field reads and stores on instances of a class with an evaluated `extends` that is defined more than once (a class in a function called twice, a mixin applied twice): the runtime no longer adds a hidden own property to such instances; the class evaluation that built an instance is internal state (ECMA-262 10.1.12, 15.7.14).
