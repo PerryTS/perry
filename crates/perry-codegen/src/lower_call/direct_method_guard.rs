@@ -286,8 +286,8 @@ pub(super) fn family_clone_word(
 /// so it wins over a same-named prototype method. The direct-method guards
 /// prove the receiver's class/shape and prototype stability, but that is not
 /// enough to skip ordinary own-property lookup when the expected shape itself
-/// contains the method name. Computed fields are conservatively treated as a
-/// possible shadow because their runtime key is not available here.
+/// contains the method name. A computed key that may be a string is treated as
+/// a possible shadow because its runtime value is not available here.
 pub(super) fn class_chain_may_declare_method_field(
     ctx: &FnCtx<'_>,
     class_name: &str,
@@ -305,11 +305,9 @@ pub(super) fn class_chain_may_declare_method_field(
         let Some(class) = ctx.classes.get(&name).copied() else {
             return true;
         };
-        if class
-            .fields
-            .iter()
-            .any(|field| field.key_expr.is_some() || (!field.is_private && field.name == property))
-        {
+        if class.fields.iter().any(|field| {
+            field.may_define_any_name() || (!field.is_private && field.name == property)
+        }) {
             return true;
         }
         current = class.extends_name.clone();

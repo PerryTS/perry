@@ -855,11 +855,11 @@ pub(crate) fn prove(
                 Ok(Some(idx)) => {
                     let name = class_name_of(ctx, cid);
                     if let Some(name) = name.as_deref() {
-                        if super::property_get::class_has_evaluated_accessor(ctx, name)
-                            || super::class_field_inline_guard::class_instances_carry_private_elements(ctx, name)
-                        {
+                        // A brand takes no slot, and a private field takes the
+                        // one its family lists for it.
+                        if super::property_get::class_has_evaluated_accessor(ctx, name) {
                             crate::fallback_diag::refuse(
-                                "computed/private class layout refuses fixed-offset field access",
+                                "computed class layout refuses fixed-offset field access",
                             );
                             return None;
                         }
@@ -971,12 +971,14 @@ pub(crate) fn prove(
             );
             return None;
         }
+        // Private elements do not refuse the class: a brand takes no slot, and
+        // `class_field_slot` has none for a field after a private one. No
+        // ShapeId is compared here, so the shape they lead to does not matter.
         if super::property_get::class_has_evaluated_accessor(ctx, &name)
-            || super::class_field_inline_guard::class_instances_carry_private_elements(ctx, &name)
-            || super::class_field_inline_guard::class_instances_grow_past_layout(ctx, &name)
+            || super::class_field_inline_guard::class_constructors_add_keys(ctx, &name)
         {
             crate::fallback_diag::refuse(
-                "computed/private/growing class layout refuses fixed-offset field access",
+                "computed/growing class layout refuses fixed-offset field access",
             );
             return None;
         }

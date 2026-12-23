@@ -180,16 +180,18 @@ pub(crate) fn class_birth_slot_is_f64(ctx: &FnCtx<'_>, class_name: &str, field_i
 /// field to the instance's shape, so no finished instance carries the birth
 /// ShapeId either.
 pub(crate) fn class_instances_grow_past_layout(ctx: &FnCtx<'_>, class_name: &str) -> bool {
-    let grows = |name: &str| {
+    class_constructors_add_keys(ctx, class_name)
+        || class_instances_carry_private_elements(ctx, class_name)
+}
+
+/// The constructor-key half of [`class_instances_grow_past_layout`].
+pub(crate) fn class_constructors_add_keys(ctx: &FnCtx<'_>, class_name: &str) -> bool {
+    let adds = |name: &str| {
         ctx.classes.get(name).copied().is_some_and(|class| {
             crate::lower_call::new_alloc::constructor_added_key_count(ctx, class) > 0
-                || class_completes_off_guarded_shapes(ctx, name, class)
         })
     };
-    grows(class_name)
-        || transitive_subclasses(ctx, class_name)
-            .into_iter()
-            .any(grows)
+    adds(class_name) || transitive_subclasses(ctx, class_name).into_iter().any(adds)
 }
 
 /// Constructor-store hints reserve capacity, but their keys follow execution

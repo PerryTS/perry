@@ -85,11 +85,9 @@ pub(crate) fn class_chain_has_field_named(
         let Some(class) = ctx.classes.get(&name) else {
             return true;
         };
-        if class
-            .fields
-            .iter()
-            .any(|field| field.key_expr.is_some() || (!field.is_private && field.name == property))
-        {
+        if class.fields.iter().any(|field| {
+            field.may_define_any_name() || (!field.is_private && field.name == property)
+        }) {
             return true;
         }
         current = class.extends_name.clone();
