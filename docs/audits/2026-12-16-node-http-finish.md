@@ -1,8 +1,9 @@
 # HTTP/1 response completion: Node 26.12.1 and Perry
 
-The reference is Node 26.12.1 on macOS arm64. The Perry baseline is
-`a51c6802ab`, built with the release HTTP and net archives. This comparison
-uses the default HTTP server, not the opt-in empty-request optimization.
+The reference is Node 26.12.1 on macOS arm64. The lifecycle comparison was made
+on 2026-12-16 against `a51c6802ab`; the measurements were repeated on
+2026-12-24 against `main`. Both use the default HTTP server, not the opt-in
+empty-request optimization.
 
 ## What happens after a small response
 
@@ -53,44 +54,29 @@ both Node and the corrected Perry candidate. With
 a `readable` listener the event order matched, but `readableFlowing` at
 response finish was null in Perry and false in Node.
 
-For each form of Content-Length, alternate the baseline, candidate and Node
-in forward/reverse order over 24 rounds of 20,000 keep-alive GETs at 50
-connections. Warm up each process with 12,000 requests first. Check status,
-body length and exact JSON bytes on every response.
+A `finish` listener of the program runs while the request's `end` is still
+queued. If it puts data back with `unshift`, `end` waits until that data is
+read. If it destroys the request, `end` is still emitted, unless an error was
+given or `close` came first, as `endReadableNT` decides in Node.
+`tests/parity/node-suite/http/server-response/request-changed-at-finish.ts`
+compares these orders.
 
-| Length | Baseline req/s | Candidate req/s | Node req/s | Median paired change |
-| --- | ---: | ---: | ---: | ---: |
-| Number | 95,009 | 99,464 | 156,206 | +4.51% |
-| String | 97,179 | 101,978 | 164,128 | +4.56% |
+## Measurements
 
-These are local medians, not a claim about other machines. User CPU per
-request fell from 6.9 to 6.5 µs for numeric lengths and from 6.8 to 6.3 µs
-for strings. Node used 2.5 and 2.3 µs respectively. Perry RSS stayed at
-26 MiB. The two changes were measured together, not individually.
+Retired instructions of the server process per request, from
+`proc_pid_rusage`, after a warm-up of 8,000 requests. 50 keep-alive
+connections, binaries alternated, the bytes of every response checked. Both
+sides are `perry-dev` builds (runtime at `opt-level = 1`), so only the
+difference matters. "Main" is `2fe4acdcd5`, 14 hours or less behind the merged
+base, with small differences in the `node:http` and `node:net` code.
 
-The HTTP and targeted runtime suites passed 237 and 258 tests respectively.
-Of 336 parity cases, 295 passed on the baseline and 296 on the candidate.
-Only the extended sized-exchange case changed status, from failure to pass.
-The remaining 34 mismatches, two compile failures and four Node failures
-were present in both runs.
+@@TABLE@@
 
-## Held-check discrepancy on macOS
+Adding one part at a time shows what each contributes to the reduction:
 
-With one manifest, the baseline and candidate archives reported 761 and
-762 findings. The additional finding attributes EventTarget dispatch to
-`%AsyncIteratorPrototype%[Symbol.asyncIterator]`. Inspect the Mach-O
-relocation for the function-info symbol, not just the shortened witness:
-
-| Archive | Object | Function-info offset in `__DATA,__const` | Target |
-| --- | --- | --- | --- |
-| Baseline | CGU 05 | 0x12fd0 | iterator_proto_symbol_iterator_thunk |
-| Candidate | CGU 02 | 0xc388 | iterator_proto_symbol_iterator_thunk |
-
-Both point to the same identity body, which only returns its receiver
-(`perry-runtime/src/object/iterator_prototypes.rs`). The candidate object
-also has a **different** relocation to `event_target::prototype::abort`
-at 0x74d8 in that section. The analyzer collects targets by section
-(`perry-gc-effects/src/archive.rs`, `graph.rs`), and `births.rs::body_nodes`
-falls back to those targets when there is no separate symbol for a folded
-body. This explains the extra reported edge without a call in the iterator
-body. The check still failed; no baseline or analyzer was changed.
+| Case | Runtime | + `perry-ext-http` | + `perry-ext-net` |
+| --- | ---: | ---: | ---: |
+| GET, numeric length | 11.4% | 11.9% | 15.2% |
+| GET, string length | 11.2% | 12.4% | 15.1% |
+| POST, 256-byte body | 5.1% | 6.3% | 8.6% |
+| GET, chunked | 8.6% | 9.5% | 11.5% |

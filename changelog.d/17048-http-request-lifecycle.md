@@ -1,1 +1,1 @@
-`node:http` servers reuse write callback storage and reduce per-request allocations. Complete, empty requests that the handler leaves unread now emit `end` without forcing the stream into flowing mode.
+`node:http` servers spend 8 to 15% fewer instructions per request: they reuse write callback storage and allocate less for each request, response and stream event. A complete, empty request that the handler leaves unread now emits `end` without being forced into flowing mode, and `req.unshift()` or `req.destroy()` in a `finish` listener gives the events Node gives.
