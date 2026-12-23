@@ -114,6 +114,10 @@ A program can open the connections itself, as in Node:
   patched prototype. One that is not a function throws a `TypeError`. A request
   that waits for `maxSockets` calls the methods as they are when its turn comes.
   `createConnection` returns the socket or passes it to its callback.
+- `agent.sockets`, `agent.freeSockets` and `agent.requests` are the Agent's own
+  record. What the program adds to them or takes out counts, and `maxSockets`
+  looks at what they hold when a request arrives: a `createSocket` that has not
+  answered yet does not count.
 - `agent: false` runs the request on a new Agent of `globalAgent`'s class, so
   what the program did to that class applies there too.
 - An `options.agent` that is no `http.Agent` needs an `addRequest(req, options)`,

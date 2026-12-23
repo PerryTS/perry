@@ -126,7 +126,7 @@ pub(super) fn is_function(value: f64) -> bool {
 }
 
 /// `this[name](...args)` on an Agent, as Node's Agent calls its own methods.
-unsafe fn call_method(agent: f64, name: &'static str, args: &[f64]) -> f64 {
+pub(super) unsafe fn call_method(agent: f64, name: &'static str, args: &[f64]) -> f64 {
     let scope = TransientRootScope::enter();
     let agent = scope.root_nanbox(agent);
     let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox(*arg)).collect();
@@ -522,10 +522,9 @@ pub(crate) unsafe fn resume(request: Handle, socket: Handle) {
             if client_turnloop::idle(request, handle_value(socket.get())) {
                 return settle(request, handle_value(socket.get()), undefined());
             }
-            if let Some(agent) = get_handle::<ClientRequestHandle>(request)
-                .and_then(|req| get_handle_mut::<AgentHandle>(req.agent_handle))
-            {
-                agent.forget_active(socket.get());
+            if let Some(req) = get_handle::<ClientRequestHandle>(request) {
+                let (handle, key) = (req.agent_handle, req.agent_key.clone());
+                pool::remove(handle, List::Sockets, &key, handle_value(socket.get()));
             }
             net::destroy(handle_value(socket.get()));
         }
@@ -594,20 +593,14 @@ pub(crate) unsafe fn settle(request: Handle, socket: f64, error: f64) {
     req.socket_handle = address;
     req.socket_snapshot = snapshot;
     let ended = req.ended;
+    let pool = (req.agent_active && req.agent_handle != 0)
+        .then(|| (req.agent_handle, req.agent_key.clone()));
     let mut pooled = false;
-    if let Some(agent) = req
-        .agent_active
-        .then(|| get_handle_mut::<AgentHandle>(req.agent_handle))
-        .flatten()
-    {
-        let sockets = agent
-            .active_socket_handles
-            .entry(req.agent_key.clone())
-            .or_default();
-        pooled = sockets.contains(&address);
+    if let Some((handle, key)) = pool {
+        pooled = pool::has(handle, List::Sockets, &key, socket.get());
         if !pooled {
-            sockets.push(address);
-            track_agent_socket(req.agent_handle, address);
+            pool::push(handle, List::Sockets, &key, socket.get());
+            pool::track(handle, &key, socket.get());
         }
     }
     if !pooled {
@@ -649,7 +642,7 @@ pub(crate) unsafe fn keeps_socket(request: Handle) -> bool {
     let asks = get_handle::<AgentHandle>(handle)
         .zip(get_handle::<ClientRequestHandle>(request))
         .is_some_and(|(agent, req)| {
-            agent.keep_alive && !agent.queued_requests.contains_key(&req.agent_key)
+            agent.keep_alive && pool::len(handle, List::Requests, &req.agent_key) == 0.0
         });
     if !asks {
         return true;
@@ -887,10 +880,12 @@ unsafe extern "C" fn proto_remove_socket(
     }
     let writable = truthy(unsafe { runtime_get(socket.get(), b"writable") });
     let address = socket_address(socket.get());
-    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
-        agent.forget_active(address);
-        if !writable {
-            agent.forget_free(address);
+    for key in pool::keys(handle, List::Sockets) {
+        pool::finish(handle, &key, socket.get());
+    }
+    if !writable {
+        for key in pool::keys(handle, List::Free) {
+            pool::remove(handle, List::Free, &key, socket.get());
         }
     }
     // The request keeps the socket and gives its slot to the next one now, so

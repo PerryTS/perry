@@ -94,11 +94,19 @@ for (const options of [{}, { keepAlive: true }, { maxSockets: 1 }]) {
   await ask("https-proxy post", https1("/post"), { agent: tunnel, method: "POST" }, "body");
   const tunnelPlain = new HttpsProxyAgent(through, options);
   await ask("https-proxy http", http1("/tunnel"), { agent: tunnelPlain });
+  // agent-base holds each place with a socket of its own while it connects.
   const several = new HttpsProxyAgent(through, options);
+  let most = 0;
+  const { connect } = several;
+  several.connect = async function (...args: any[]) {
+    const held = Object.values<any[]>((several as any).sockets).flat().length;
+    most = Math.max(most, held);
+    return (connect as any).apply(this, args);
+  } as any;
   await Promise.all(["/a", "/b", "/c"].map((path) => new Promise<void>((resolve) => {
     https.get(https1(path), { ca: cert, agent: several }, (res) => res.resume().on("end", resolve));
   })));
-  console.log("three at once answered");
+  console.log("three at once answered, places held", most);
   for (const agent of [direct, tunnel, tunnelPlain, several]) agent.destroy();
 }
 await ask("connect() throws", http1("/x"), { agent: new Denied() });

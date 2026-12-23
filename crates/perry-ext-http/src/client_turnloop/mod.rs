@@ -467,22 +467,8 @@ pub(crate) fn cancel(request: Handle) {
 }
 
 pub fn purge_agent(handle: Handle) {
-    let sockets = perry_ffi::get_handle_mut::<crate::agent::AgentHandle>(handle)
-        .map(|agent| {
-            agent.free_sockets.clear();
-            agent
-                .free_socket_handles
-                .drain()
-                .flat_map(|(_, sockets)| sockets)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    let scope = TransientRootScope::enter();
-    for socket in scope.root_addrs(&sockets) {
-        perry_ext_net::native_transport::destroy(f64::from_bits(
-            JsValue::from_object_ptr(socket.get() as *mut u8).bits(),
-        ));
-    }
+    use crate::agent::pool::{destroy_all, List};
+    destroy_all(handle, List::Free);
 }
 
 /// A deferred request timeout is an ordinary runtime Timeout callback. It

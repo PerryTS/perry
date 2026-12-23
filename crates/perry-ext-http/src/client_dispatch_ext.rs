@@ -107,6 +107,7 @@ fn is_agent_writable(name: &str) -> bool {
         "maxSockets"
             | "maxFreeSockets"
             | "maxTotalSockets"
+            | "totalSocketCount"
             | "keepAliveMsecs"
             | "agentKeepAliveTimeoutBuffer"
             | "keepAlive"

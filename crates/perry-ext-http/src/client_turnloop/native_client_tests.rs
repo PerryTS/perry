@@ -506,11 +506,8 @@ fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
                 req.agent_key.clone()
             })
             .unwrap();
-        let agent_record = perry_ffi::get_handle_mut::<crate::agent::AgentHandle>(agent).unwrap();
-        agent_record.sockets.insert(key.clone(), 1);
-        agent_record
-            .active_socket_handles
-            .insert(key.clone(), vec![raw(owner.get())]);
+        use crate::agent::pool::{has, push, List};
+        push(agent, List::Sockets, &key, owner.get());
         net::destroy(owner.get());
         let host = scope.root_nanbox(f64::from_bits(
             JsValue::from_string_ptr(perry_ffi::alloc_string("127.0.0.1").as_raw()).bits(),
@@ -542,11 +539,7 @@ fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
             "delayed HTTP cleanup must preserve the reopened driver capability"
         );
         assert!(!JsValue::from_bits(net::get(owner.get(), "destroyed").to_bits()).to_bool());
-        assert!(perry_ffi::get_handle::<crate::agent::AgentHandle>(agent)
-            .unwrap()
-            .active_socket_handles
-            .get(&key)
-            .is_none_or(Vec::is_empty));
+        assert!(!has(agent, List::Sockets, &key, owner.get()));
         net::destroy(owner.get());
         drop(accepted);
         perry_runtime::agent::retire_agent(worker);

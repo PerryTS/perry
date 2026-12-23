@@ -1443,21 +1443,21 @@ pub(crate) unsafe fn finish_agent_request(request_handle: Handle, keep_alive: bo
         #[cfg(test)]
         let current = current
             || std::env::var("PERRY_NET_A_CLIENT_SABOTAGE").as_deref() == Ok("cleanup_handle");
-        let transport = if current {
-            socket.get()
-        } else {
-            if let Some(agent) = get_handle_mut::<agent::AgentHandle>(agent_handle) {
-                if let Some(owners) = agent.active_socket_handles.get_mut(&key) {
-                    owners.retain(|candidate| *candidate != socket.get());
-                }
-            }
-            0 // Only the old logical admission is owed; preserve the new driver.
-        };
-        resume_agent_waiters(
-            agent_handle,
-            &key,
-            agent::release_request(agent_handle, &key, transport, keep_alive && current),
-        );
+        let owner = scope.root_nanbox(owner);
+        let result = server::call_catching(|| {
+            let transport = if current {
+                socket.get()
+            } else {
+                agent::pool::finish(agent_handle, &key, owner.get());
+                0 // Only the old logical admission is owed; preserve the new driver.
+            };
+            let next = agent::release_request(agent_handle, &key, transport, keep_alive && current);
+            resume_agent_waiters(agent_handle, &key, next);
+            f64::from_bits(TAG_UNDEFINED)
+        });
+        if let Some(error) = result.thrown {
+            perry_ext_net::native_transport::uncaught(error);
+        }
     }
 }
 
@@ -1536,11 +1536,11 @@ unsafe fn finish_upgraded_agent_request(request_handle: Handle) {
         else {
             return;
         };
-        if let Some(agent) = get_handle_mut::<agent::AgentHandle>(agent) {
-            if let Some(sockets) = agent.active_socket_handles.get_mut(&key) {
-                sockets.retain(|candidate| *candidate != socket);
-            }
-        }
+        let owner = f64::from_bits(JsValue::from_object_ptr(socket as *mut u8).bits());
+        let scope = perry_ffi::TransientRootScope::enter();
+        let owner = scope.root_nanbox(owner);
+        agent::pool::remove(agent, agent::pool::List::Sockets, &key, owner.get());
+        perry_ext_net::native_transport::emit(owner.get(), "agentRemove", &[]);
         // The normal release path admits waiters with a fresh Socket. A null
         // transport argument releases only the logical slot, preserving upgrade.
         resume_agent_waiters(agent, &key, agent::release_request(agent, &key, 0, false));

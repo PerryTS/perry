@@ -31,15 +31,15 @@ const Secure = (() => {
   return Agent;
 })();
 
-const agent: any = new Agent({ keepAlive: true, maxFreeSockets: 3 });
-console.log(agent instanceof http.Agent, agent.maxFreeSockets, agent.keepAlive, typeof agent.addRequest);
+const agent: any = new Agent({ keepAlive: true, maxSockets: 1 });
+console.log(agent instanceof http.Agent, agent.maxSockets, agent.keepAlive, typeof agent.addRequest);
 const secure: any = new Secure({ maxSockets: 3 });
 console.log(secure instanceof https.Agent, secure.maxSockets, secure.protocol, secure.defaultPort);
 
 const server = http.createServer((req, res) => res.end(`got ${req.url}`));
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const port = (server.address() as net.AddressInfo).port;
-const get = (path: string) =>
+const get = (path: string, agent: any) =>
   new Promise<string>((resolve) => {
     http
       .get({ host: "127.0.0.1", port, path, agent }, (res) => {
@@ -49,6 +49,11 @@ const get = (path: string) =>
       })
       .on("error", (error) => resolve(`error ${error.message}`));
   });
-for (const line of await Promise.all(["/a", "/b", "/c"].map(get))) console.log(line);
-agent.destroy();
+// Only open sockets count against maxSockets, and an async createSocket has
+// none yet: each request gets a connection.
+for (const each of [agent, new Agent({ keepAlive: true, maxFreeSockets: 3 })]) {
+  const lines = await Promise.all(["/a", "/b", "/c"].map((path) => get(path, each)));
+  for (const line of lines) console.log(line);
+  each.destroy();
+}
 server.close();

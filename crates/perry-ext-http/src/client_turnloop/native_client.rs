@@ -703,24 +703,17 @@ fn replace_socket(previous: &RootedSocket, outbound: Outbound, retry: bool) -> R
         SUBSYSTEM,
         f64::from_bits(JsValue::UNDEFINED.bits()),
     ));
-    let old = JsValue::from_bits(previous.value().to_bits()).as_pointer::<u8>() as i64;
     let raw = JsValue::from_bits(owner.get().to_bits()).as_pointer::<u8>() as i64;
     if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
         req.socket_handle = raw;
         req.socket_snapshot = None;
         req.reused_socket = false;
     }
-    if let Some(owner_agent) = perry_ffi::get_handle_mut::<crate::agent::AgentHandle>(agent) {
-        if let Some(sockets) = owner_agent.active_socket_handles.get_mut(&key) {
-            for socket in sockets {
-                if *socket == old {
-                    *socket = raw;
-                }
-            }
-        }
-    }
     if agent != 0 {
-        crate::agent::track_agent_socket(agent, raw);
+        use crate::agent::pool::{finish, push, track, List};
+        finish(agent, &key, previous.value());
+        push(agent, List::Sockets, &key, owner.get());
+        track(agent, &key, owner.get());
     }
     if previous.is_current() {
         net::destroy(previous.value());

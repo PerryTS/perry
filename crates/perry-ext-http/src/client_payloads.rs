@@ -163,4 +163,4 @@ pub(crate) fn request_lease(request: Handle) -> Option<perry_ffi::NativeRegistra
 
 #[cfg(test)]
 #[path = "client_payloads_tests.rs"]
-mod tests;
+pub(crate) mod tests;

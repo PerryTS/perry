@@ -34,7 +34,7 @@ extern "C" fn noop_listener(_: *const RawClosureHeader, _: perry_ffi::JsThis) ->
 
 /// A request whose listener closure captures the request itself, the cycle
 /// every `req.on('x', () => req...)` creates.
-fn request(closed: bool) -> Handle {
+pub(crate) fn request(closed: bool) -> Handle {
     let request = register_handle(ClientRequestHandle {
         surface: client_request_surface::ClientRequestSurfaceState::default(),
         owner_agent: perry_ffi::agent_post::current_agent(),

@@ -15,6 +15,15 @@ const listen = (server: https.Server) =>
     server.listen(0, "127.0.0.1", () => resolve((server.address() as net.AddressInfo).port)),
   );
 const port = await listen(server);
+// Answers with the name in the certificate the client sent.
+const strict = tls.createServer({ key, cert, ca: cert, requestCert: true }, (socket) => {
+  const name = socket.getPeerCertificate().subject?.CN;
+  socket.once("data", () =>
+    socket.end(`HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nclient ${name}`),
+  );
+});
+strict.on("tlsClientError", () => {});
+const strictPort = await listen(strict as any);
 
 function ask(label: string, options: any) {
   return new Promise<void>((resolve) => {
@@ -38,11 +47,15 @@ const cases: [string, any][] = [
   ["minVersion", { ca: cert, minVersion: "TLSv1.3" }],
   ["secureContext", { secureContext: tls.createSecureContext({ ca: cert }) }],
   ["secureContext that trusts nothing", { secureContext: tls.createSecureContext({}) }],
-  ["key and cert", { ca: cert, key, cert }],
 ];
 for (const [label, options] of cases) {
   await ask(`agent, ${label}`, { agent: new https.Agent(options) });
   await ask(`request, ${label}`, { agent: new https.Agent(), ...options });
+}
+{
+  const own = { ca: cert, key, cert };
+  await ask("agent, key and cert", { port: strictPort, agent: new https.Agent(own) });
+  await ask("request, key and cert", { port: strictPort, agent: new https.Agent(), ...own });
 }
 {
   // A socket opened with other TLS options does not carry the request.
@@ -61,5 +74,6 @@ for (const [label, options] of cases) {
   }
   await ask("over a socket", { agent: new Tunnel({ ca: cert }), servername: "localhost" });
 }
+strict.close();
 server.closeAllConnections();
 server.close();

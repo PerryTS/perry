@@ -65,6 +65,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     let agent_options = young_gc_root();
     let active_socket = young_gc_root();
     let free_socket = young_gc_root();
+    let queue = young_gc_root();
     let mut request_listeners = HashMap::new();
     request_listeners.insert(
         "error".to_string(),
@@ -140,8 +141,8 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     });
 
     let agent_handle = register_handle(agent::AgentHandle {
-        active_socket_handles: HashMap::from([("peer".into(), vec![active_socket])]),
-        free_socket_handles: HashMap::from([("peer".into(), vec![free_socket])]),
+        lists: [active_socket, free_socket, queue]
+            .map(|list| Some(f64::from_bits(POINTER_TAG | list as u64))),
         options: Some(f64::from_bits(POINTER_TAG | agent_options as u64)),
         ..Default::default()
     });
@@ -181,8 +182,9 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         );
     }
     let agent = get_handle::<agent::AgentHandle>(agent_handle).unwrap();
-    assert_rewritten(active_socket, agent.active_socket_handles["peer"][0]);
-    assert_rewritten(free_socket, agent.free_socket_handles["peer"][0]);
+    for (before, list) in [active_socket, free_socket, queue].iter().zip(agent.lists) {
+        assert_rewritten(*before, (list.unwrap().to_bits() & PTR_MASK) as i64);
+    }
     assert_rewritten(
         agent_options,
         (agent.options.unwrap().to_bits() & PTR_MASK) as i64,

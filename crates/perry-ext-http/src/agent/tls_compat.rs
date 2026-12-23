@@ -150,21 +150,9 @@ pub(super) fn sync_default_https_agent(handle: Handle) {
     if !is_default_https_agent(handle) {
         return;
     }
-    let Some((sockets, free_sockets, requests)) =
-        get_handle_mut::<AgentHandle>(handle).map(|agent| {
-            (
-                agent.active_socket_handles.clone(),
-                agent.free_socket_handles.clone(),
-                agent.queued_requests.clone(),
-            )
-        })
-    else {
-        return;
-    };
     let scope = perry_ffi::TransientRootScope::enter();
-    let sockets = scope.root_nanbox(handle_map_object_f64(&sockets));
-    let free_sockets = scope.root_nanbox(handle_map_object_f64(&free_sockets));
-    let requests = scope.root_nanbox(handle_map_object_f64(&requests));
+    let [sockets, free_sockets, requests] = [List::Sockets, List::Free, List::Requests]
+        .map(|list| scope.root_nanbox(pool::lists(handle, list)));
     unsafe { js_https_global_agent_sync_maps(sockets.get(), free_sockets.get(), requests.get()) };
 }
 
