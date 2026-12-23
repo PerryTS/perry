@@ -129,6 +129,7 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         next_event(crate::server::request::arrive_end);
         unsafe { js_promise_run_microtasks_await_loop() };
         crate::server::response_end::run_held_tail(pending.response_handle());
+        super::server_stream::settle(pending.h2_stream_handle);
     }
     unsafe { js_promise_run_microtasks() };
     // A listener may resume after `drain`, a timer, or an await. Keep the
@@ -329,9 +330,12 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
         }
         Http2PendingEvent::ClientStreamClose { stream_handle } => {
-            super::server_stream::before_close(stream_handle);
-            let listeners = stream_listeners(stream_handle, "close");
-            emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
+            if get_handle::<Http2StreamHandle>(stream_handle).is_some_and(|s| s.state.is_some()) {
+                super::server_stream::settle(stream_handle);
+            } else {
+                let listeners = stream_listeners(stream_handle, "close");
+                emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
+            }
         }
         Http2PendingEvent::ClientClose { session_handle } => emit_close_listeners(session_handle),
         Http2PendingEvent::SessionSettingsEvent {

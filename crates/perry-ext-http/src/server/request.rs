@@ -65,6 +65,8 @@ pub struct IncomingMessage {
     /// `'end'` follows the body even while the stream is not flowing: a
     /// `read()` found its end, or it is an `Http2Stream`'s.
     pub(crate) read_to_end: bool,
+    /// The server `Http2Stream` that reads this request, or zero.
+    pub(crate) h2_stream: i64,
     /// True once `'end'` has fired.
     pub end_emitted: bool,
     /// Encoding requested through `req.setEncoding(enc)`. `None`
@@ -132,6 +134,7 @@ impl IncomingMessage {
             turn_queued: false,
             readable_pending: false,
             read_to_end: false,
+            h2_stream: 0,
             end_emitted: false,
             encoding: None,
             trailers: HashMap::new(),
@@ -1151,8 +1154,10 @@ fn emit_end(handle: i64) {
     };
     im.end_emitted = true;
     im.complete = true;
+    let stream = im.h2_stream;
     let listeners = im.listeners.get("end").cloned().unwrap_or_default();
     emit_no_arg_to_listeners(&listeners);
+    crate::server::http2_server::server_stream::settle(stream);
 }
 
 /// The request was answered. Node discards a body nobody asked for, which ends

@@ -780,6 +780,7 @@ pub(crate) mod tests {
             response_status: 0,
             turnloop_conn: 0,
             exchange: None,
+            state: None,
             request_started: true,
             close_queued: false,
         });
@@ -858,6 +859,7 @@ pub(crate) mod tests {
             response_status: 200,
             turnloop_conn: 0,
             exchange: None,
+            state: None,
             request_started: true,
             close_queued: false,
         })
@@ -909,6 +911,7 @@ pub(crate) mod tests {
             response_status: 0,
             turnloop_conn: 0,
             exchange: None,
+            state: None,
             request_started: false,
             close_queued: false,
         });

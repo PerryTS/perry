@@ -7,6 +7,7 @@
 //! exactly where the `h2` task's `push_h2_event` put the same events, so the
 //! event-loop phase order does not move.
 
+use super::stream_state::Transport;
 use super::*;
 
 use std::collections::HashMap;
@@ -262,6 +263,7 @@ pub(crate) fn register_turnloop_stream_handle(
         response_status: 200,
         turnloop_conn: conn_id,
         exchange: None,
+        state: Some(super::stream_state::StreamState::new()),
         request_started: false,
         close_queued: false,
     })
@@ -348,12 +350,19 @@ pub(crate) fn queue_turnloop_stream_cancel(stream_handle: i64, cause: &str) {
     mark_turnloop_stream_closed(stream_handle);
 }
 
-/// The stream is over. Its `'close'` is queued here, once, so it follows the
-/// `'end'`, `'error'` or reset already queued for it, as in Node.
+/// The transport let go of the stream. Its `'close'` is queued here, once, so
+/// it follows the `'end'`, `'error'` or reset already queued for it, as in
+/// Node. A server stream decides then what is left to do
+/// (`server_stream::settle`).
 pub(crate) fn mark_turnloop_stream_closed(stream_handle: i64) {
     let first = get_handle_mut::<Http2StreamHandle>(stream_handle).is_some_and(|stream| {
-        stream.closed = true;
-        stream.destroyed = true;
+        match &mut stream.state {
+            Some(state) => state.report(Transport::Done),
+            None => {
+                stream.closed = true;
+                stream.destroyed = true;
+            }
+        }
         stream.turnloop_conn = 0;
         !std::mem::replace(&mut stream.close_queued, true)
     });

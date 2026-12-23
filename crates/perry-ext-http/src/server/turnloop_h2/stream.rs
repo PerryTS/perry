@@ -593,7 +593,7 @@ pub(crate) fn h2_send_response(conn_id: impl Into<Target>, h2_id: u32, shape: Re
             flush(conn);
             return;
         }
-        if forbidden {
+        if forbidden || end_now {
             conn.streams[i].local_end = true;
             finish_stream(conn, h2_id);
             // The HEADERS frame is the whole response. Without this the frame

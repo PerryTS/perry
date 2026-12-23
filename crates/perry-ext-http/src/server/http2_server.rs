@@ -50,6 +50,7 @@ pub(crate) mod dispatch;
 mod pump;
 pub(crate) mod server_stream;
 mod session;
+pub(crate) mod stream_state;
 mod turnloop_glue;
 mod turnloop_listen;
 
@@ -222,16 +223,6 @@ pub(crate) struct StreamExchange {
     /// A `'request'` listener has the pair too. Node's compat layer then
     /// handles the stream's `'error'`.
     pub(crate) shared: bool,
-    /// `close()` ran: a later one changes nothing.
-    pub(crate) closing: bool,
-    /// The code `close()` still owes an `'error'` for, or zero.
-    pub(crate) close_error: u32,
-    /// `destroy()` ran.
-    pub(crate) destroying: bool,
-    /// `'error'` was emitted; a stream has one.
-    pub(crate) errored: bool,
-    /// `'close'` was emitted.
-    pub(crate) gone: bool,
 }
 
 pub struct Http2StreamHandle {
@@ -250,6 +241,8 @@ pub struct Http2StreamHandle {
     pub response_status: u16,
     /// A server stream's request and response.
     pub(crate) exchange: Option<StreamExchange>,
+    /// A server stream's life. `closed` and `destroyed` follow from it.
+    pub(crate) state: Option<stream_state::StreamState>,
     /// The turnloop connection this server stream belongs to; zero for a
     /// stream with no connection behind it. When set, `id` carries the real
     /// RFC 9113 stream id rather than the process-global odd counter.

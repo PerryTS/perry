@@ -103,9 +103,12 @@ pub struct ServerResponse {
     pub standalone_socket: f64,
     pub pending_write_callbacks: Vec<i64>,
     /// `end()` leaves its callback in `held_end` instead of running the tail
-    /// (`response_end::hold_tail`).
+    /// (`response_end::hold_tail`). The response of an `Http2Stream` always
+    /// does, and keeps it `Some` until the stream's `'close'`.
     pub(crate) hold_tail: bool,
     pub(crate) held_end: Option<i64>,
+    /// That `end()` had something to send.
+    pub(crate) held_data: bool,
 }
 impl std::ops::Deref for ServerResponse {
     type Target = ResponseState;
@@ -233,6 +236,7 @@ impl ServerResponse {
             pending_write_callbacks: Vec::new(),
             hold_tail: false,
             held_end: None,
+            held_data: false,
         }
     }
     pub fn outgoing_message() -> Self {
@@ -1287,6 +1291,7 @@ pub(crate) fn finalize_buffered_end(
             response_root.get(),
             deferred,
             end_callback.get(),
+            true,
         ));
     }
 
@@ -1297,6 +1302,7 @@ pub(crate) fn finalize_buffered_end(
     sr.writable_ended = true;
     let auto_content_length = !has_explicit_length && sr.ensure_content_length();
     let body = std::mem::take(&mut sr.buffered_body);
+    let has_data = !body.is_empty();
     let mut headers = original_headers;
     if auto_content_length {
         headers.push(("Content-Length".into(), body.len().to_string()));
@@ -1337,15 +1343,24 @@ pub(crate) fn finalize_buffered_end(
         response_root.get(),
         deferred,
         end_callback.get(),
+        has_data,
     ))
 }
 
-fn end_outcome(handle: i64, deferred: bool, end_callback: i64) -> EndOutcome {
+fn end_outcome(handle: i64, deferred: bool, end_callback: i64, has_data: bool) -> EndOutcome {
     if deferred {
         return EndOutcome::Deferred;
     }
-    if let Some(sr) = get_handle_mut::<ServerResponse>(handle).filter(|sr| sr.hold_tail) {
+    let held = |sr: &&mut ServerResponse| sr.hold_tail || sr.h2_stream != 0;
+    if let Some(sr) = get_handle_mut::<ServerResponse>(handle).filter(held) {
+        if sr.destroyed {
+            // Its stream closed first, and runs no other tail.
+            return EndOutcome::Deferred;
+        }
         sr.held_end = Some(end_callback);
+        sr.held_data = has_data;
+        let stream = sr.h2_stream;
+        crate::server::http2_server::server_stream::end_writable(stream, has_data);
         return EndOutcome::Deferred;
     }
     EndOutcome::Immediate {
@@ -1966,7 +1981,8 @@ pub(crate) fn close_abandoned_response(handle: i64) {
         heap::emit_close(owner.get());
         return;
     }
-    let Some(state) = response_state_mut(handle) else {
+    // An `Http2Stream` closes its own pair.
+    let Some(state) = response_state_mut(handle).filter(|state| state.h2_stream == 0) else {
         return;
     };
     if std::mem::replace(&mut state.destroyed, true) {
@@ -1976,12 +1992,14 @@ pub(crate) fn close_abandoned_response(handle: i64) {
 }
 
 /// Whether the response's `'close'` has fired. A numeric response has no
-/// close latch: an ended or destroyed one counts as closed.
+/// close latch: an ended or destroyed one counts as closed, unless its tail is
+/// still held.
 pub(crate) fn response_close_emitted(handle: i64) -> bool {
     if heap::is_response(handle) {
         return heap::close_emitted(handle);
     }
-    response_state(handle).is_none_or(|s| s.writable_ended || s.destroyed)
+    get_handle::<ServerResponse>(handle)
+        .is_none_or(|s| s.held_end.is_none() && (s.writable_ended || s.destroyed))
 }
 
 pub(crate) fn response_destroyed(handle: i64) -> bool {
