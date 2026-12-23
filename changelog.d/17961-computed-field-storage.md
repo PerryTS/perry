@@ -1,1 +1,1 @@
-Fields declared after a field with a computed key are stored inside the instance again: reading and writing them, and creating such instances, no longer goes through out-of-line storage (#17828).
+Reading and writing a class field declared after a field with a computed key is no longer many times slower than without one: the field is stored inside the instance again, and an access finds it with one layout test (#17828). Creating such instances is faster too.
