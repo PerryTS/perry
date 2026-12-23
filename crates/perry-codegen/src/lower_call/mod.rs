@@ -134,7 +134,7 @@ mod new_builtin_shadow_tests;
 mod new_ctor_args;
 mod new_error_init;
 mod new_helpers;
-pub(crate) use new_helpers::emit_ctor_return_override;
+pub(crate) use new_helpers::{builtin_parent_name, emit_ctor_return_override};
 #[cfg(test)]
 mod class_birth_rep_tests;
 mod omitted_native_params;

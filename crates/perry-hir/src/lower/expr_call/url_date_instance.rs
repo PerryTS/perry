@@ -16,10 +16,8 @@ fn new_callee_name(ctx: &LoweringContext, new_expr: &ast::NewExpr) -> Option<Str
     match new_expr.callee.as_ref() {
         ast::Expr::Ident(class_ident) => {
             let raw = class_ident.sym.as_ref();
-            Some(
-                ctx.resolve_class_alias(raw)
-                    .unwrap_or_else(|| raw.to_string()),
-            )
+            ctx.resolve_class_alias(raw)
+                .or_else(|| (!ctx.shadows_unqualified_global(raw)).then(|| raw.to_string()))
         }
         ast::Expr::Member(member)
             if matches!(member.obj.as_ref(), ast::Expr::Ident(obj) if obj.sym.as_ref() == "globalThis")

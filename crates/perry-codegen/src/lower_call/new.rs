@@ -1209,8 +1209,9 @@ fn lower_new_impl_inner<'a>(
         default_ctor_dynamic_parent_owner(ctx, class)
     };
     let defer_to_dynamic_parent = dynamic_parent_owner.is_some();
+    let builtin_parent = super::new_helpers::builtin_parent_name(ctx, class);
     let builtin_parent_runtime = if !has_own_ctor && !has_imported_ctor {
-        match class.extends_name.as_deref() {
+        match builtin_parent {
             Some("Writable") => Some("js_node_stream_writable_subclass_init"),
             Some("Duplex") => Some("js_node_stream_duplex_subclass_init"),
             Some("Transform") => Some("js_node_stream_transform_subclass_init"),
@@ -1225,7 +1226,7 @@ fn lower_new_impl_inner<'a>(
     // underlying handle on `this`). Two user args (input/init), unlike the
     // single-opts stream shims above, so it has its own emit block below.
     let fetch_parent_runtime = if !has_own_ctor && !has_imported_ctor {
-        match class.extends_name.as_deref() {
+        match builtin_parent {
             Some("Request") => Some("js_request_subclass_init"),
             Some("Response") => Some("js_response_subclass_init"),
             _ => None,
@@ -1236,13 +1237,12 @@ fn lower_new_impl_inner<'a>(
     // `class X extends Promise {}` with no own ctor — `new X(executor)` runs the
     // Promise constructor against a hidden backing cell (see new_helpers). (#5991)
     let promise_parent_runtime =
-        !has_own_ctor && !has_imported_ctor && class.extends_name.as_deref() == Some("Promise");
+        !has_own_ctor && !has_imported_ctor && builtin_parent == Some("Promise");
     // `class X extends URLSearchParams {}` (Next's `ReadonlyURLSearchParams`) with
     // no own ctor — `new X(init)` builds a native URLSearchParams and stashes it
     // as a hidden backing on `this` (#6710 follow-up).
-    let usp_parent_runtime = !has_own_ctor
-        && !has_imported_ctor
-        && class.extends_name.as_deref() == Some("URLSearchParams");
+    let usp_parent_runtime =
+        !has_own_ctor && !has_imported_ctor && builtin_parent == Some("URLSearchParams");
     let inherited_ctor_class: Option<String> = if !has_own_ctor && has_extends {
         // Walk the inheritance chain to find the closest ancestor with
         // an explicit ctor — same logic as the body-inlining loop below.
@@ -1574,7 +1574,7 @@ fn lower_new_impl_inner<'a>(
         // Invoke their [[Construct]] with this class as newTarget and replace
         // the derived `this` binding with the returned branded value.
         if !found_inherited_ctor && !has_imported_ctor {
-            if let Some(parent) = class.extends_name.as_deref().filter(|name| {
+            if let Some(parent) = builtin_parent.filter(|name| {
                 matches!(
                     *name,
                     "ArrayBuffer"
