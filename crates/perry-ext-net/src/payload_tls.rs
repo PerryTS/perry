@@ -188,6 +188,26 @@ pub(crate) fn install_client(
     )
 }
 
+/// Tells a [`crate::Choice`] between which addresses its connection is, once
+/// there is one.
+fn locate_choice(link: OwnerLink, choice: Option<&crate::Choice>) {
+    let Some(choice) = choice else {
+        return;
+    };
+    let ends = || unsafe {
+        let payload = p::socket_ptr(link).ok()?;
+        (*payload).ext.local.zip((*payload).ext.peer)
+    };
+    let known = ends().or_else(|| {
+        // A wrapper of a connected socket has not read them.
+        socket::update_addresses(link);
+        ends()
+    });
+    if let Some((local, peer)) = known {
+        choice.connected(local, peer);
+    }
+}
+
 /// HTTP supplies its cached verifier/configuration, retaining session
 /// resumption while the Socket owns the records through a later upgrade.
 pub(crate) fn install_client_config(
@@ -205,6 +225,7 @@ pub(crate) fn install_client_config(
     if installed(link) {
         return Err("socket is already TLS".into());
     }
+    locate_choice(link, config.choice.as_deref());
     let session = crate::turnloop_tls::TlsSession::client(client_config, server_name)?;
     unsafe {
         (*p::socket_ptr(link).map_err(|_| "socket is closed")?)
@@ -389,6 +410,13 @@ pub(crate) fn begin_connected(owner: f64) {
             .and_then(|payload| (*payload).ext.direct_tls.take())
     };
     let Some(direct) = initial else {
+        let choice = unsafe {
+            p::socket_ptr(link).ok().and_then(|payload| {
+                let layer = (*payload).ext.tls.as_ref()?;
+                layer.config.choice.clone()
+            })
+        };
+        locate_choice(link, choice.as_deref());
         if let Some(drive) = layer_drive(link) {
             drive(owner.get());
         }
@@ -737,15 +765,15 @@ fn publish(owner: f64, facts: &crate::tls::HandshakeFacts) {
     );
     for (key, der) in [
         ("peerCertificateDer", &facts.peer),
-        ("sentIssuersDer", &facts.sent_issuers),
-        ("trustedIssuersDer", &facts.trusted_issuers),
+        ("sentIssuersDer", &facts.issuers.sent),
+        ("trustedIssuersDer", &facts.issuers.trusted),
         ("ownCertificateDer", &facts.own_certificate),
     ] {
         let buffer = JsValue::from_object_ptr(perry_ffi::alloc_buffer(der));
         p::record_set(state.get(), key, f64::from_bits(buffer.bits()));
     }
     for (key, value) in [
-        ("trustsDefaultRoots", facts.trusts_default_roots),
+        ("trustsDefaultRoots", facts.issuers.trusts_default_roots),
         ("chainAuthorized", facts.authorized),
         ("sessionReused", facts.resumed),
     ] {
@@ -775,6 +803,37 @@ pub(crate) fn settle_upgrade(owner: f64, failure: Option<&str>) {
         Some(message) => promise.reject_string(message),
         None => promise.resolve_undefined(),
     }
+}
+
+pub const ENDED_BEFORE_SECURE: &str =
+    "Client network socket disconnected before secure TLS connection was established";
+
+/// Node's `onConnectEnd`: the error of a client whose peer ended the
+/// connection before the handshake was done.
+pub(crate) fn ended_before_secure(owner: f64) -> Option<f64> {
+    let link = socket::link(owner);
+    let waiting = unsafe {
+        p::socket_ptr(link).ok().is_some_and(|payload| {
+            let layer = (*payload).ext.tls.as_ref();
+            layer.is_some_and(|layer| !layer.server && !layer.secure_emitted)
+        })
+    };
+    if !waiting {
+        return None;
+    }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    settle_upgrade(owner.get(), Some(ENDED_BEFORE_SECURE));
+    let error = scope.root_nanbox(socket::error("ECONNRESET", ENDED_BEFORE_SECURE));
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    let target = scope.root_nanbox(p::record_get(state.get(), "connectTarget"));
+    if JsValue::from_bits(target.get().to_bits()).is_pointer() {
+        for key in crate::tls::CONNECT_TARGET {
+            let value = scope.root_nanbox(p::own_get(target.get(), key));
+            p::own_set(error.get(), key, value.get());
+        }
+    }
+    Some(error.get())
 }
 
 fn fail(owner: f64, message: &str, closing: bool) {
