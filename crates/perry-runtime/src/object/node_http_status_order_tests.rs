@@ -239,3 +239,141 @@ fn reading_more_on_a_sealed_state_is_the_intrinsic_setter() {
         );
     });
 }
+
+/// An object on a slot-permuted sibling list whose ordered overflow then
+/// takes a key the layout does not name: a table entry's position is not its
+/// key's slot, and every by-key store and read after that must still meet at
+/// the key's own slot.
+#[test]
+fn an_ordered_overflow_over_a_permuted_list_stores_by_key_not_by_position() {
+    on_a_fresh_thread(|| unsafe {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let proto = super::ensure_http_prototype(super::HttpProto::ServerResponse);
+        let slot_of = |obj: usize, name: &str| {
+            let record =
+                crate::object::shapes::object_shape_record(obj as *const ObjectHeader).unwrap();
+            let keys = record.keys_view();
+            let pos = crate::object::keys_find_property_slot_by_bytes(
+                keys,
+                record.logical_key_count(),
+                name.as_bytes(),
+            )
+            .unwrap();
+            (pos, keys.storage_slot(pos))
+        };
+        let raw = |obj: usize, slot: u32| {
+            *((obj as *const u8)
+                .add(std::mem::size_of::<ObjectHeader>())
+                .cast::<u64>()
+                .add(slot as usize))
+        };
+        let birth = || {
+            let req = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+            let res = super::js_node_http_server_response_birth(proto, req);
+            let obj = (res.to_bits() & POINTER_MASK) as usize;
+            set(obj, "statusCode", 201.0);
+            set(obj, "statusMessage", 2.0);
+            let (pos, slot) = slot_of(obj, "statusCode");
+            assert_ne!(pos, slot, "the sibling list is slot-permuted");
+            set(obj, "zzUnnamed", 3.0);
+            // A response extends its key list; the ordered overflow over the
+            // permuted list is what this test is about.
+            crate::object::overflow::ensure(obj as *mut ObjectHeader);
+            assert!(crate::object::overflow::has_overflow(
+                obj as *const ObjectHeader
+            ));
+            obj
+        };
+        let check = |obj: usize, step: &str, code: f64, message: f64, extra: f64| {
+            for (name, want) in [("statusCode", code), ("statusMessage", message)] {
+                let (_, slot) = slot_of(obj, name);
+                assert_eq!(raw(obj, slot), want.to_bits(), "{step}: slot of {name}");
+                assert_eq!(get(obj, name), want.to_bits(), "{step}: read of {name}");
+                assert_eq!(
+                    crate::object::js_object_get_own_field_or_undef(
+                        f64::from_bits(POINTER_TAG | obj as u64),
+                        name.as_ptr(),
+                        name.len(),
+                    )
+                    .to_bits(),
+                    want.to_bits(),
+                    "{step}: own-field read of {name}"
+                );
+            }
+            assert_eq!(get(obj, "zzUnnamed"), extra.to_bits(), "{step}: extra");
+        };
+        let define = |obj: usize, name: &str, value: f64| {
+            crate::object::object_ops::define_property_force_store_value(
+                obj as *mut ObjectHeader,
+                key(name),
+                value,
+            );
+        };
+
+        let a = birth();
+        check(a, "filled", 201.0, 2.0, 3.0);
+        define(a, "statusCode", 404.0);
+        check(a, "define first", 404.0, 2.0, 3.0);
+        define(a, "statusMessage", 5.0);
+        check(a, "define second", 404.0, 5.0, 3.0);
+        define(a, "zzUnnamed", 6.0);
+        check(a, "define extra", 404.0, 5.0, 6.0);
+
+        // Attributes and integrity change the entry, never the slot.
+        crate::object::key_attrs::apply_edits(
+            a as *mut ObjectHeader,
+            &[crate::object::key_attrs::AttrsEdit::Data(
+                b"statusCode",
+                0x05,
+            )],
+        );
+        define(a, "statusCode", 405.0);
+        check(a, "hidden", 405.0, 5.0, 6.0);
+        crate::object::js_object_freeze(f64::from_bits(POINTER_TAG | a as u64));
+        check(a, "frozen", 405.0, 5.0, 6.0);
+
+        // The copy of every own field reads by key as well.
+        let copy = crate::object::js_object_create(f64::from_bits(crate::value::TAG_NULL));
+        crate::object::js_object_copy_own_fields(
+            (copy.to_bits() & POINTER_MASK) as i64,
+            f64::from_bits(POINTER_TAG | a as u64),
+        );
+        let copy = (copy.to_bits() & POINTER_MASK) as usize;
+        assert_eq!(get(copy, "statusCode"), 405.0f64.to_bits());
+        assert_eq!(get(copy, "statusMessage"), 5.0f64.to_bits());
+
+        // The record writer of the native interface finds its key by bytes.
+        let c = birth();
+        let record = |name: &str, value: f64| {
+            crate::object::js_object_record_set_by_bytes(
+                c as *mut ObjectHeader,
+                name.as_ptr(),
+                name.len(),
+                crate::JSValue::from_bits(value.to_bits()),
+            )
+        };
+        assert_eq!(record("statusCode", 301.0), 1);
+        check(c, "record first", 301.0, 2.0, 3.0);
+        assert_eq!(record("zzUnnamed", 9.0), 1);
+        check(c, "record extra", 301.0, 2.0, 9.0);
+
+        // A store by slot number into a deleted key's hole adds that slot's
+        // key again, not the key whose list position is the number.
+        let d = birth();
+        let (_, slot) = slot_of(d, "statusMessage");
+        crate::object::js_object_delete_field(d as *mut ObjectHeader, key("statusMessage"));
+        crate::object::js_object_set_field(
+            d as *mut ObjectHeader,
+            slot,
+            crate::JSValue::from_bits(8.0f64.to_bits()),
+        );
+        check(d, "hole by slot", 201.0, 8.0, 3.0);
+
+        // A deleted key defined again keeps its slot, its neighbour its value.
+        let b = birth();
+        crate::object::js_object_delete_field(b as *mut ObjectHeader, key("statusMessage"));
+        set(b, "statusMessage", 7.0);
+        define(b, "statusCode", 500.0);
+        check(b, "re-added", 500.0, 7.0, 3.0);
+    });
+}
