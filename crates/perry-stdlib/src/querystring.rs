@@ -210,7 +210,9 @@ pub unsafe extern "C" fn js_querystring_unescape_buffer(
             let value = source.get_nanbox_f64();
             return perry_runtime::buffer::js_buffer_from_value(value.to_bits() as i64, LATIN1);
         }
-        units.resize(length.as_number() as usize, 0);
+        // Throws for a size no buffer can have, as node's allocation does.
+        let length = perry_runtime::buffer::js_buffer_validate_size(length.as_number());
+        units.resize(length as usize, 0);
     }
     buffer_from_bytes(&percent_decode_bytes(&units, decode_spaces))
 }
