@@ -113,5 +113,8 @@ fn a_value_binding_does_not_hide_an_imported_class_type() {
         )
         .functions
     );
-    assert!(!hir.contains("ArrayFind") && !hir.contains("ArrayPush"), "{hir}");
+    assert!(
+        !hir.contains("ArrayFind") && !hir.contains("ArrayPush"),
+        "{hir}"
+    );
 }
