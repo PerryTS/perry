@@ -21,6 +21,10 @@ enum TranscodeEnc {
 }
 
 fn classify_encoding(value: f64) -> TranscodeEnc {
+    // Only a String names an encoding; no other value is read as one.
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        return TranscodeEnc::Other;
+    }
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return TranscodeEnc::Other;

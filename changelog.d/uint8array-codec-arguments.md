@@ -1,0 +1,1 @@
+`Uint8Array.fromBase64`, `fromHex`, `setFromBase64` and `setFromHex` throw a TypeError for an argument that is not a string, as Node does. Their options (and those of `toBase64`) must be `undefined` or an object with known `alphabet` / `lastChunkHandling` names, and the two factories return a `Uint8Array` instead of a `Buffer`.

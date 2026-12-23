@@ -112,6 +112,10 @@ mod buffer_brand_tests {
 /// Check if a value is a Node Buffer encoding name.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_is_encoding(value: f64) -> i32 {
+    // Only a String names an encoding; no other value is read as one.
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        return 0;
+    }
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return 0;
@@ -255,13 +259,12 @@ pub extern "C" fn js_buffer_byte_length_value(value: f64, encoding: f64) -> i32 
         let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
         let bytes = std::slice::from_raw_parts(data_ptr, len);
 
-        let enc_ptr = crate::value::js_get_string_pointer_unified(encoding) as *const StringHeader;
-        let enc_bytes = if enc_ptr.is_null() || (enc_ptr as usize) < 0x1000 {
-            &[][..]
-        } else {
-            let enc_len = (*enc_ptr).byte_len as usize;
-            let enc_data = (enc_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-            std::slice::from_raw_parts(enc_data, enc_len)
+        // Read without allocating: `bytes` is borrowed from the heap. A value
+        // that is not a String names no encoding.
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let enc_bytes = match crate::string::str_bytes_from_jsvalue(encoding, &mut scratch) {
+            Some((ptr, len)) if !ptr.is_null() => std::slice::from_raw_parts(ptr, len as usize),
+            _ => &[][..],
         };
         fn eq_ascii_lower(a: &[u8], b: &[u8]) -> bool {
             a.len() == b.len()

@@ -53,6 +53,8 @@ mod resizable_tests;
 pub(crate) mod store;
 mod transcode;
 mod u8_codec;
+#[cfg(test)]
+mod u8_codec_tests;
 pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
