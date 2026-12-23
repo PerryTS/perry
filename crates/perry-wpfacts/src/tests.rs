@@ -201,6 +201,7 @@ mod fn_intrinsic_proto;
 mod fn_ohop;
 mod fn_proto_members;
 mod fnproto_absent;
+mod fnproto_noenum;
 mod folded_call_own;
 mod for_assign_counter;
 mod for_await_values;

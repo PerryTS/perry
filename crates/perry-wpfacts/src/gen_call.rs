@@ -675,6 +675,17 @@ impl<'a> Gen<'a> {
             true,
             Some(kind),
         );
+        // R-FNPROTO-NOENUM: a function expression, a generator and an async
+        // generator expression are born with an own `prototype` (ECMA-262
+        // 10.2.5 MakeConstructor, 15.5.x, 15.6.x); an arrow, a method, an
+        // accessor and an async function are not (15.3, 15.4, 15.8).
+        if !*is_arrow
+            && !*captures_this
+            && kind != perry_hir::fn_proto::FnProtoKind::Async
+            && !module.non_constructor_funcs.contains(func_id)
+        {
+            self.m.born_proto_fns.insert(f);
+        }
         self.feed_capture_writes(mi, e, canonical, f);
         self.m.funcs[f as usize].ret_param =
             crate::r#gen::ret_param::ret_param(params, body, *is_async || *is_generator);

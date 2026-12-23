@@ -1367,6 +1367,18 @@ impl<'a> Gen<'a> {
                 ));
                 let fx =
                     self.register_fn(mi, f.id, &f.name, &f.params, &f.body, false, false, kind);
+                // R-FNPROTO-NOENUM: a function declaration, a generator and
+                // an async generator are born with an own `prototype`
+                // (ECMA-262 10.2.5 MakeConstructor, 15.5.x, 15.6.x); an
+                // async function and a method are not (15.8, 15.4).
+                if kind != Some(perry_hir::fn_proto::FnProtoKind::Async)
+                    && !self.modules[mi as usize]
+                        .1
+                        .non_constructor_funcs
+                        .contains(&f.id)
+                {
+                    self.m.born_proto_fns.insert(fx);
+                }
                 let suspends = f.is_async || f.is_generator || f.was_plain_async;
                 self.m.funcs[fx as usize].ret_param =
                     ret_param::ret_param(&f.params, &f.body, suspends);
