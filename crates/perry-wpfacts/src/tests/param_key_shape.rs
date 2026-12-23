@@ -103,13 +103,23 @@ fn a_call_passing_proto_gives_the_prototype() {
     ));
 }
 
-/// Only a computed key whose known strings include "__proto__" can give
-/// the prototype (DECISIONS 217). Check the same path with both keys.
+/// Without `--allow-computed-proto-writes` no computed key gives the
+/// prototype (DECISIONS 217: the program checks it). With the flag a key
+/// that may be the String "__proto__" does, an unknown String as much as
+/// one whose known strings include it. Check the same path with both keys.
 fn check_setter_key(program_for: impl Fn(&str) -> String) {
-    let ordinary = facts_allow_proto(&program_for("String(process.argv[2])"));
+    let ordinary = facts(&program_for("String(process.argv[2])"));
     let call = call_of(&ordinary, "len");
     assert_eq!(call.verdict, Verdict::T0Mono);
     assert!(matches!(call.targets.as_slice(), [t] if t.starts_with("t.ts:V::len#")));
+
+    let unknown = facts_allow_proto(&program_for("String(process.argv[2])"));
+    let call = call_of(&unknown, "len");
+    assert!(
+        matches!(&call.verdict, Verdict::No(reason) if reason.starts_with("escape:")),
+        "{:?}",
+        call.verdict
+    );
 
     let relink = facts_allow_proto(&program_for("Math.random() < 0.5 ? '__proto__' : 'field'"));
     let call = call_of(&relink, "len");
