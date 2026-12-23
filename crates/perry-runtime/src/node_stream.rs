@@ -608,6 +608,13 @@ pub(crate) fn emitter_target(method: f64, receiver: f64) -> Option<f64> {
     ))
 }
 
+/// Whether calling `method`, read as `emit` from `emitter`, is the built-in
+/// emit on it.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_is_emitter_emit(method: f64, emitter: f64) -> i32 {
+    emitter_target(method, emitter).is_some_and(|on| on.to_bits() == emitter.to_bits()) as i32
+}
+
 /// Test witness for argument-list emit dispatch: when `recv`'s shapes
 /// resolve the requested name to an ordinary data property holding
 /// the emitter `emit` body (every emitter prototype and stream table installs
@@ -1497,7 +1504,6 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
             emit_transform_eof_readable(rooted.get_nanbox_f64());
             finish_stream_after_eof(
                 rooted.get_nanbox_f64(),
-                pair_peer.is_none(),
                 callback.map(|cb| cb.get_nanbox_f64()),
             );
             return;
@@ -1505,7 +1511,7 @@ fn finish_stream(stream: f64, callback: Option<f64>) {
         mark_stream_ended(stream);
         refresh_readable_aborted_flag(stream);
     }
-    finish_stream_after_eof(stream, pair_peer.is_none(), callback);
+    finish_stream_after_eof(stream, callback);
 }
 
 /// node's `onEofChunk` for the `push(null)` a Transform's `final` makes: its
@@ -1522,17 +1528,8 @@ fn emit_transform_eof_readable(stream: f64) {
     }
 }
 
-fn finish_stream_after_eof(stream: f64, unpaired: bool, callback: Option<f64>) {
+fn finish_stream_after_eof(stream: f64, callback: Option<f64>) {
     mark_writable_ended(stream);
-    if unpaired
-        && get_hidden_value(stream, hidden_readable_flag_key()).is_none()
-        && !has_truthy_hidden(stream, hidden_end_emitted_key())
-    {
-        set_hidden_value(stream, hidden_end_emitted_key(), f64::from_bits(TAG_TRUE));
-        refresh_readable_aborted_flag(stream);
-        let _ = emit_stream_event(stream, literal_string_value(b"end"), &[]);
-        end_pipe_destinations(stream);
-    }
     if writable_length(stream) > 0.0 || has_truthy_hidden(stream, Slot::ConstructPending) {
         set_pending_writable_finish_callback(stream, callback);
         return;

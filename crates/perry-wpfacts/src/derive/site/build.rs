@@ -326,12 +326,21 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         } else {
             Vec::new()
         };
-        let (closed_methods, class_targets) =
-            if s.is_call && matches!(verdict, Verdict::T0Mono | Verdict::T0Set) {
+        // R-ABSENT-ARM: a call decided per kind has targets only beside the
+        // classes that lack the key, and nothing but class instances, `null`
+        // and `undefined` at the receiver.
+        let (closed_methods, class_targets, class_absent) = match verdict {
+            Verdict::T0Mono | Verdict::T0Set if s.is_call => {
                 closed_methods(g, &by_id, &set.toks, &key, s.key)
-            } else {
-                (false, Vec::new())
-            };
+            }
+            Verdict::PerKind if s.is_call && !top && nullish_only(receiver_prims) => {
+                match closed_methods(g, &by_id, &set.toks, &key, s.key) {
+                    (_, targets, absent) if !absent.is_empty() => (false, targets, absent),
+                    _ => (false, Vec::new(), Vec::new()),
+                }
+            }
+            _ => (false, Vec::new(), Vec::new()),
+        };
         let mut t: Vec<String> = targets.into_values().collect();
         t.sort();
         t.dedup();
@@ -372,6 +381,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             target_bodies,
             closed_methods,
             class_targets,
+            class_absent,
             holder_class,
         });
     }
@@ -382,6 +392,11 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         m.seeds_report(&seed_reach, seed_refused, seed_untraced, seed_plain);
     }
     out
+}
+
+/// No primitive but `null` / `undefined` among the kinds `prims`.
+fn nullish_only(prims: u16) -> bool {
+    prims & !(crate::model::prim::NULL | crate::model::prim::UNDEF) == 0
 }
 
 /// The verdict of one site over receiver tokens `toks` (and primitive kinds

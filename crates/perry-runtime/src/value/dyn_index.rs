@@ -856,6 +856,8 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         } else {
             f64::from_bits(crate::value::js_nanbox_pointer(raw_ptr as i64).to_bits())
         };
+        // The built-in-member guard: a function receiver's run-time key.
+        let (target, index, value) = crate::builtin_write_guard::checked_set(target, index, value);
         return crate::proxy::js_put_value_set(target, index, value, target, strict);
     }
     if crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some() {
@@ -972,13 +974,13 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     if let Some(idx_u32) = finite_nonnegative_u32_index(index).filter(|_| {
         crate::object::is_arguments_object(raw_ptr as *const crate::object::ObjectHeader)
     }) {
-        // The value as it is after the store: only the key's allocation can
-        // collect, and the arguments path roots the value across it.
+        // An arguments receiver completes even a missing-key store under its handles.
         if let Some(kept) = unsafe {
             crate::object::arguments_object_set_index(
                 raw_ptr as *mut crate::object::ObjectHeader,
                 idx_u32,
                 value,
+                strict,
             )
         } {
             return kept;

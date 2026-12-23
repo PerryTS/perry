@@ -1,0 +1,1 @@
+`Uint8Array.fromBase64` and `Uint8Array.fromHex` return a `Uint8Array` instead of a `Buffer`. `setFromBase64` on an empty receiver answers `{ read: 0, written: 0 }`, and a hex text is measured in code units. `Buffer.isEncoding`, `Buffer.byteLength`, `buffer.transcode` and the encoding argument of `Buffer.from` and `toString` take only a string as an encoding name, as in Node.

@@ -19,11 +19,14 @@ pub(crate) struct TlsClientConfigData {
     alpn_protocols: Vec<Vec<u8>>,
     version_mask: i32,
     custom_identity: bool,
+    allow_partial_trust_chain: bool,
     /// The host an empty `servername` leaves to verify; no SNI is sent.
     pub(crate) host_without_sni: Option<String>,
     /// The verifier of a rejecting client. With `rejectUnauthorized: false` it
     /// decides `socket.authorized` once the handshake is done.
     verifier: Option<Arc<NodeVerifier>>,
+    /// For the connection that a server of this process gives this client.
+    pub(crate) choice: Option<Arc<crate::Choice>>,
 }
 
 impl TlsClientConfigData {
@@ -203,7 +206,15 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
             .unwrap_or_default();
         unsafe extern "C" {
             fn js_tls_effective_version_mask(options: f64) -> i32;
+            fn js_is_truthy(value: f64) -> i32;
         }
+        // A given context decides alone: the connection's own option can neither
+        // widen nor narrow what it trusts.
+        let trust_options = if js_is_truthy(secure_context) != 0 {
+            secure_context
+        } else {
+            options
+        };
         TlsClientConfigData {
             ca,
             cert,
@@ -215,8 +226,14 @@ unsafe fn tls_client_config_data(options: f64) -> TlsClientConfigData {
                     let js = JsValue::from_bits(value.to_bits());
                     !js.is_undefined() && !js.is_null()
                 }),
+            allow_partial_trust_chain: crate::get_object_value_field(
+                trust_options,
+                "allowPartialTrustChain",
+            )
+            .is_some_and(|value| js_is_truthy(value) != 0),
             host_without_sni: None,
             verifier: None,
+            choice: None,
         }
     }
 }
@@ -248,7 +265,12 @@ unsafe fn signal_is_pre_aborted(options: f64) -> bool {
 }
 
 #[cfg(not(any(target_os = "wasi", target_os = "ios", target_os = "android")))]
-unsafe fn tls_preflight(port: u16, servername: &str, options: f64) -> i32 {
+unsafe fn run_server_callbacks(
+    port: u16,
+    servername: &str,
+    options: f64,
+    chosen: &mut *const crate::Choice,
+) -> i32 {
     unsafe {
         unsafe extern "C" {
             fn js_tls_client_preflight(
@@ -256,20 +278,46 @@ unsafe fn tls_preflight(port: u16, servername: &str, options: f64) -> i32 {
                 servername_ptr: *const u8,
                 servername_len: usize,
                 options: f64,
+                chosen: *mut *const std::ffi::c_void,
             ) -> i32;
         }
-        js_tls_client_preflight(port as f64, servername.as_ptr(), servername.len(), options)
+        js_tls_client_preflight(
+            port as f64,
+            servername.as_ptr(),
+            servername.len(),
+            options,
+            std::ptr::from_mut(chosen).cast(),
+        )
     }
 }
 
 #[cfg(any(target_os = "wasi", target_os = "ios", target_os = "android"))]
-unsafe fn tls_preflight(_port: u16, _servername: &str, _options: f64) -> i32 {
+unsafe fn run_server_callbacks(
+    _port: u16,
+    _servername: &str,
+    _options: f64,
+    _chosen: &mut *const crate::Choice,
+) -> i32 {
     // This hook selects callbacks on an in-process stdlib TLS server. WASI,
     // iOS and Android do not link that server (perry-stdlib's `tls` module is
     // desktop only), so nothing defines `js_tls_client_preflight` there and a
     // program importing `node:http` did not link. rustls still negotiates
     // SNI/ALPN on the wire.
     0
+}
+
+/// Runs the callbacks of a server of this process that listens on `port`.
+unsafe fn tls_preflight(
+    port: u16,
+    servername: &str,
+    options: f64,
+) -> Result<Option<Arc<crate::Choice>>, &'static str> {
+    let mut chosen = std::ptr::null();
+    match unsafe { run_server_callbacks(port, servername, options, &mut chosen) } {
+        // SAFETY: A successful call gives the reference it holds in `chosen`.
+        0 => Ok((!chosen.is_null()).then(|| unsafe { Arc::from_raw(chosen) })),
+        code => Err(preflight_error(code)),
+    }
 }
 
 fn preflight_error(code: i32) -> &'static str {
@@ -340,6 +388,7 @@ fn node_verifier(data: Option<&TlsClientConfigData>) -> NodeVerifier {
     let skip_hostname = data.is_some_and(|data| data.custom_identity);
     let (built_in, ca) = trust(data.and_then(|data| data.ca.as_deref()));
     NodeVerifier::new(built_in, ca, skip_hostname)
+        .allow_partial_chain(data.is_some_and(|data| data.allow_partial_trust_chain))
 }
 
 /// The built-in roots and the PEM texts to trust with this `ca`.
@@ -476,12 +525,7 @@ pub(crate) struct HandshakeFacts {
     pub(crate) cipher: Option<(String, String)>,
     pub(crate) alpn: Vec<u8>,
     pub(crate) peer: Vec<u8>,
-    /// The rest of what the peer sent that can be an issuer, as DER one after
-    /// another.
-    pub(crate) sent_issuers: Vec<u8>,
-    /// Those of `ca` that issued the chain, as DER one after another.
-    pub(crate) trusted_issuers: Vec<u8>,
-    pub(crate) trusts_default_roots: bool,
+    pub(crate) issuers: PeerIssuers,
     pub(crate) own_certificate: Vec<u8>,
     pub(crate) authorized: bool,
     /// `socket.authorizationError` when `authorized` is false.
@@ -497,6 +541,30 @@ pub(crate) struct HandshakeFacts {
     pub(crate) check_identity: Option<fn(f64, bool) -> Result<f64, f64>>,
 }
 
+/// What `getPeerCertificate(true)` looks for the issuers of a peer in, as DER
+/// one after another.
+#[derive(Clone, Default)]
+pub struct PeerIssuers {
+    /// The certificates after the leaf that can be an issuer.
+    pub sent: Vec<u8>,
+    /// Those of `ca` that issued the chain.
+    pub trusted: Vec<u8>,
+    pub trusts_default_roots: bool,
+}
+
+impl PeerIssuers {
+    pub(crate) fn of(chain: &[Vec<u8>], verifier: Option<&NodeVerifier>) -> Self {
+        lend_verifier();
+        Self {
+            sent: openssl_chain::sent_issuers(chain),
+            trusted: verifier
+                .map(|verifier| verifier.trusted_issuers(chain))
+                .unwrap_or_default(),
+            trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
+        }
+    }
+}
+
 impl HandshakeFacts {
     pub(crate) fn from_session(
         session: &crate::turnloop_tls::TlsSession,
@@ -504,7 +572,6 @@ impl HandshakeFacts {
         verify: bool,
         data: Option<&TlsClientConfigData>,
     ) -> Self {
-        lend_verifier();
         let chain = session.peer_certificates().unwrap_or_default();
         let accepted = session.accepted();
         let verifier = match accepted {
@@ -541,11 +608,7 @@ impl HandshakeFacts {
             authorization_error: client.error,
             refused: client.refused,
             peer: chain.first().cloned().unwrap_or_default(),
-            sent_issuers: openssl_chain::sent_issuers(&chain),
-            trusted_issuers: verifier
-                .map(|verifier| verifier.trusted_issuers(&chain))
-                .unwrap_or_default(),
-            trusts_default_roots: verifier.is_some_and(NodeVerifier::trusts_built_in),
+            issuers: PeerIssuers::of(&chain, verifier),
             own_certificate: accepted
                 .map_or_else(|| own_certificate(data), |accepted| accepted.certificate()),
             servername: accepted
@@ -731,6 +794,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                         .unwrap_or(true);
                     let mut config = tls_client_config_data(rooted_args[0].get());
                     record_start(owner.get(), rooted_args[0].get(), &servername);
+                    record_connect_target(owner.get(), &rooted_args);
                     if servername.is_empty() {
                         verify_without_sni(owner.get(), &mut config, host);
                     }
@@ -743,12 +807,18 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
                         crate::payload_io::queue_closed_wrapper(owner.get());
                         return crate::payload_transport::raw_owner(owner.get());
                     }
-                    let preflight = tls_preflight(0, &servername, rooted_args[0].get());
-                    if preflight != 0 {
-                        defer_failure(owner.get(), preflight_error(preflight));
-                    } else if let Err(message) =
-                        crate::payload_tls::install_client(owner.get(), servername, verify, config)
-                    {
+                    let installed = tls_preflight(0, &servername, rooted_args[0].get())
+                        .map_err(str::to_owned)
+                        .and_then(|choice| {
+                            config.choice = choice;
+                            crate::payload_tls::install_client(
+                                owner.get(),
+                                servername,
+                                verify,
+                                config,
+                            )
+                        });
+                    if let Err(message) = installed {
                         defer_failure(owner.get(), &message);
                     }
                     return crate::payload_transport::raw_owner(owner.get());
@@ -788,6 +858,7 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             metadata_options(),
         ));
         record_start(owner.get(), metadata_options(), &servername);
+        record_connect_target(owner.get(), &rooted_args);
         if servername.is_empty() {
             verify_without_sni(owner.get(), &mut config, host.clone());
         }
@@ -798,10 +869,12 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
             defer_failure(owner.get(), "ABORT_ERR:The operation was aborted");
             return crate::payload_transport::raw_owner(owner.get());
         }
-        let preflight = tls_preflight(port, &servername, metadata_options());
-        if preflight != 0 {
-            defer_failure(owner.get(), preflight_error(preflight));
-            return crate::payload_transport::raw_owner(owner.get());
+        match tls_preflight(port, &servername, metadata_options()) {
+            Ok(choice) => config.choice = choice,
+            Err(message) => {
+                defer_failure(owner.get(), message);
+                return crate::payload_transport::raw_owner(owner.get());
+            }
         }
         let connect_options = root_scope.root_nanbox(crate::payload_lookup::connect_options(
             metadata_options_arg.map(|index| rooted_args[index].get()),
@@ -835,6 +908,45 @@ pub unsafe extern "C" fn js_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_ext_tls_connect(arg1: f64, arg2: f64, arg3: f64, arg4: f64) -> i64 {
     unsafe { js_tls_connect(arg1, arg2, arg3, arg4) }
+}
+
+/// What the error of a connection that ends too early says of its target.
+pub(crate) const CONNECT_TARGET: [&str; 4] = ["path", "host", "port", "localAddress"];
+
+/// Keeps [`CONNECT_TARGET`] as the arguments of `tls.connect` give it.
+unsafe fn record_connect_target(owner: f64, args: &[perry_ffi::TransientRootedNanbox]) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let target = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
+    unsafe extern "C" {
+        fn js_value_is_closure(value_bits: i64) -> i32;
+    }
+    for key in CONNECT_TARGET {
+        let mut found = JsValue::UNDEFINED;
+        for arg in args {
+            let value = JsValue::from_bits(arg.get().to_bits());
+            let given = match key {
+                "port" if value.is_number() => value,
+                "host" if value.is_any_string() => value,
+                _ if value.is_pointer()
+                    && unsafe { js_value_is_closure(value.bits() as i64) } == 0 =>
+                {
+                    let field = unsafe { crate::get_object_value_field(arg.get(), key) };
+                    field.map_or(JsValue::UNDEFINED, |field| {
+                        JsValue::from_bits(field.to_bits())
+                    })
+                }
+                _ => continue,
+            };
+            if !given.is_undefined() {
+                found = given;
+                break;
+            }
+        }
+        crate::payload_transport::own_set(target.get(), key, f64::from_bits(found.bits()));
+    }
+    let state = crate::payload_socket::state(owner.get());
+    crate::payload_transport::record_set(state, "connectTarget", target.get());
 }
 
 unsafe fn record_start(owner: f64, options: f64, servername: &str) {

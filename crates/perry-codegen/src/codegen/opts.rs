@@ -893,10 +893,10 @@ pub struct ImportedClass {
     /// when the source side hasn't been updated to populate it yet.
     pub field_types: Vec<perry_hir::types::Type>,
     /// The instance fields `field_names` leaves out, in declaration order:
-    /// how many listed names come before the field, and its private name
-    /// (`None`: a computed key). Each takes a slot at its declaration, so a
-    /// field after one, a subclass's included, is not at its named-key index.
-    pub unlisted_fields: Vec<(u32, Option<String>)>,
+    /// how many listed names come before the field, and what it is. Each
+    /// takes a slot at its declaration, so a field after one, a subclass's
+    /// included, is not at its named-key index.
+    pub unlisted_fields: Vec<(u32, UnlistedField)>,
     /// Class id assigned by the source module. When present, the importing
     /// module reuses this id in its `class_ids` map so that `instanceof`
     /// on an imported class compares against the same id stamped onto
@@ -915,6 +915,17 @@ pub struct ImportedClass {
     /// JavaScript class imports and are only consumed by the guarded own-method
     /// lowering.
     pub object_literal: Option<ImportedObjectLiteral>,
+}
+
+/// An instance field `ImportedClass::field_names` leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnlistedField {
+    /// A private field, by its name.
+    Private(String),
+    /// A field whose key is this well-known symbol.
+    WellKnownSymbol(&'static str),
+    /// A field whose key is known only at run time.
+    Computed,
 }
 
 impl ImportedClass {
@@ -936,24 +947,33 @@ impl ImportedClass {
             is_readonly: false,
             decorators: Vec::new(),
         };
-        let entry = |private: &Option<String>| perry_hir::ClassField {
-            is_private: private.is_some(),
-            key_expr: private.is_none().then_some(perry_hir::Expr::Undefined),
-            ..field(
-                private.as_deref().unwrap_or(""),
-                perry_hir::types::Type::Any,
-                perry_hir::ClassFieldOrigin::ImportedEntry,
-            )
+        let entry = |unlisted: &UnlistedField| {
+            let (name, key_expr) = match unlisted {
+                UnlistedField::Private(name) => (name.as_str(), None),
+                UnlistedField::WellKnownSymbol(symbol) => {
+                    ("", Some(perry_hir::Expr::WellKnownSymbol(symbol)))
+                }
+                UnlistedField::Computed => ("", Some(perry_hir::Expr::Undefined)),
+            };
+            perry_hir::ClassField {
+                is_private: key_expr.is_none(),
+                key_expr,
+                ..field(
+                    name,
+                    perry_hir::types::Type::Any,
+                    perry_hir::ClassFieldOrigin::ImportedEntry,
+                )
+            }
         };
         let mut unlisted = self.unlisted_fields.iter().peekable();
         let mut out = Vec::with_capacity(self.field_names.len() + self.unlisted_fields.len());
         for (i, name) in self.field_names.iter().enumerate() {
-            while let Some((_, private)) = unlisted.next_if(|(before, _)| *before as usize <= i) {
-                out.push(entry(private));
+            while let Some((_, field)) = unlisted.next_if(|(before, _)| *before as usize <= i) {
+                out.push(entry(field));
             }
             out.push(field(name, ty(i), perry_hir::ClassFieldOrigin::Definition));
         }
-        out.extend(unlisted.map(|(_, private)| entry(private)));
+        out.extend(unlisted.map(|(_, field)| entry(field)));
         out
     }
 

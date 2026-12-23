@@ -180,16 +180,18 @@ pub(crate) fn class_birth_slot_is_f64(ctx: &FnCtx<'_>, class_name: &str, field_i
 /// field to the instance's shape, so no finished instance carries the birth
 /// ShapeId either.
 pub(crate) fn class_instances_grow_past_layout(ctx: &FnCtx<'_>, class_name: &str) -> bool {
-    let grows = |name: &str| {
+    class_constructors_add_keys(ctx, class_name)
+        || class_instances_carry_private_elements(ctx, class_name)
+}
+
+/// The constructor-key half of [`class_instances_grow_past_layout`].
+pub(crate) fn class_constructors_add_keys(ctx: &FnCtx<'_>, class_name: &str) -> bool {
+    let adds = |name: &str| {
         ctx.classes.get(name).copied().is_some_and(|class| {
             crate::lower_call::new_alloc::constructor_added_key_count(ctx, class) > 0
-                || class_completes_off_guarded_shapes(ctx, name, class)
         })
     };
-    grows(class_name)
-        || transitive_subclasses(ctx, class_name)
-            .into_iter()
-            .any(grows)
+    adds(class_name) || transitive_subclasses(ctx, class_name).into_iter().any(adds)
 }
 
 /// Constructor-store hints reserve capacity, but their keys follow execution
@@ -329,17 +331,6 @@ fn class_completes_off_guarded_shapes(
         && !crate::codegen::static_private_class::class_has_static_private_final(ctx, name)
 }
 
-/// A private field of an imported stub (`ClassFieldOrigin::ImportedEntry`) does
-/// not count: it only marks a place, and `type_analysis::class_field_slot`
-/// refuses each field after it. The fields before it keep their slots.
-pub(crate) fn adds_private_elements(class: &perry_hir::Class) -> bool {
-    class.has_private_instance_brand()
-        || class
-            .fields
-            .iter()
-            .any(|f| f.is_private && f.origin != perry_hir::ClassFieldOrigin::ImportedEntry)
-}
-
 /// Does constructing `class` add a private brand or a private field, from
 /// `class` itself or any class it extends? Cycle- and depth-guarded like
 /// [`transitive_subclasses`].
@@ -347,7 +338,7 @@ fn class_chain_has_private_instance_elements(ctx: &FnCtx<'_>, class: &perry_hir:
     let mut current = Some(class);
     let mut depth = 0usize;
     while let Some(c) = current {
-        if adds_private_elements(c) {
+        if c.has_private_instance_elements() {
             return true;
         }
         depth += 1;

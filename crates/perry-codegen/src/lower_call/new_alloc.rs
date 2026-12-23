@@ -206,18 +206,21 @@ pub(crate) fn birth_slack_in<'c>(
     anon_adds: &std::collections::HashMap<String, std::collections::BTreeSet<String>>,
 ) -> u32 {
     constructor_added_key_count_in(class, lookup)
-        + private_field_slot_count_in(class, lookup)
+        + unlisted_field_slot_count_in(class, lookup)
         + anon_adds
             .get(&class.name)
             .map_or(0, |keys| keys.len().min(8) as u32)
 }
 
-/// The private fields construction claims on an instance of `class`: one
-/// entry each, appended after the birth keys (#11791). Like the constructor
-/// key-adds they get in-object slack, so every private field is an inline
-/// slot. Counted over the local chain; an unresolved ancestor contributes
-/// nothing (its fields land in overflow, which stays correct).
-pub(crate) fn private_field_slot_count_in<'c>(
+/// The fields construction claims on an instance of `class` that its birth
+/// keys leave out: private ones (#11791) and those with a computed key
+/// (#17828). Each takes the slot at its place in the definition order, so
+/// without a slot of its own it would push the last named fields out of the
+/// object, where no inline cache reaches them. Like the constructor key-adds
+/// they get in-object slack. An import stub lists its entries too
+/// (`ImportedClass::unlisted_fields`); an unresolved ancestor contributes
+/// nothing (its fields spill, which stays correct).
+pub(crate) fn unlisted_field_slot_count_in<'c>(
     class: &'c perry_hir::Class,
     lookup: &dyn Fn(&str) -> Option<&'c perry_hir::Class>,
 ) -> u32 {
@@ -225,10 +228,14 @@ pub(crate) fn private_field_slot_count_in<'c>(
     let mut current = Some(class);
     let mut depth = 0;
     while let Some(c) = current {
-        if c.is_imported_stub() || depth > 32 {
+        if depth > 32 {
             break;
         }
-        count += c.fields.iter().filter(|f| f.is_private).count() as u32;
+        count += c
+            .fields
+            .iter()
+            .filter(|f| f.is_private || f.key_expr.is_some())
+            .count() as u32;
         depth += 1;
         current = c.extends_name.as_deref().and_then(lookup);
     }

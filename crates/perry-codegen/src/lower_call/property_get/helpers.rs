@@ -54,9 +54,12 @@ pub(crate) fn string_only_method_arity_ok(name: &str, argc: usize) -> bool {
     }
 }
 
+/// Is the receiver the builtin Date? A name the program declares a class under
+/// is that class, whose instances have no time value.
 pub(crate) fn is_date_receiver(ctx: &FnCtx<'_>, object: &Expr) -> bool {
     matches!(object, Expr::DateNew(_))
-        || receiver_class_name(ctx, object).as_deref() == Some("Date")
+        || receiver_class_name(ctx, object)
+            .is_some_and(|name| name == "Date" && !ctx.classes.contains_key(&name))
 }
 
 pub(crate) fn is_inherited_object_prototype_method(name: &str) -> bool {
@@ -85,11 +88,9 @@ pub(crate) fn class_chain_has_field_named(
         let Some(class) = ctx.classes.get(&name) else {
             return true;
         };
-        if class
-            .fields
-            .iter()
-            .any(|field| field.key_expr.is_some() || (!field.is_private && field.name == property))
-        {
+        if class.fields.iter().any(|field| {
+            field.may_define_any_name() || (!field.is_private && field.name == property)
+        }) {
             return true;
         }
         current = class.extends_name.clone();

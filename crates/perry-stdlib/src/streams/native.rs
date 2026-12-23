@@ -142,6 +142,8 @@ pub(crate) fn alloc_native_readable(
     dropped: Option<Rc<Cell<u32>>>,
 ) -> (RsRef, usize) {
     ensure_gc_registered();
+    #[cfg(test)]
+    super::pipe_gc::collect_at(super::pipe_gc::Point::NativeReadable);
     let stream = RsRef(alloc_readable_with_type(
         0,
         0,
@@ -237,10 +239,14 @@ pub(crate) unsafe fn native_enqueue(stream: RsRef, bytes: &[u8]) {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let held = state::Held::new(&scope, id);
     let chunk = scope.root_nanbox_u64(alloc_uint8array_from_bytes(bytes));
-    js_readable_stream_controller_enqueue(
+    super::controller::controller_enqueue(
         controller_value(held.id()),
         f64::from_bits(chunk.get_nanbox_u64()),
+        false,
     );
+    if super::byob::has_pending(held.id()) {
+        super::maybe_pull(held.id());
+    }
 }
 
 pub(super) fn collect_bytes(id: usize, bytes: &[u8]) -> bool {

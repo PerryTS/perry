@@ -729,7 +729,7 @@ fn a_bun_file_body_is_the_files_bytes_and_type() {
         Some(&b"hello file\n"[..])
     );
     assert_eq!(
-        take_pending_fetch_body_content_type(),
+        take_pending_fetch_body_content_type().as_deref(),
         Some("text/plain;charset=utf-8")
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -875,4 +875,63 @@ fn json_data_never_reads_a_file_as_a_body() {
         unsafe { dispatch::body_bytes_from_header(body as *const StringHeader) }.as_deref(),
         Some(&b"[object Object]"[..])
     );
+}
+
+/// Each body kind hands over its bytes and its Content-Type, and the boundary
+/// in the type is the one in the bytes, a new one for every body.
+#[test]
+fn a_body_hands_over_its_content_type() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let extract = |value: f64| {
+        assert_eq!(js_response_body_init_ptr(value), 0);
+        let bytes = String::from_utf8(take_pending_fetch_body_bytes().unwrap()).unwrap();
+        (bytes, take_pending_fetch_body_content_type())
+    };
+
+    let blob = |content_type: &str| {
+        let blob = BlobData::blob(b"x".to_vec(), content_type.to_string());
+        handle_to_f64(alloc_blob(blob))
+    };
+    assert_eq!(extract(blob("text/x")), ("x".into(), Some("text/x".into())));
+    assert_eq!(extract(blob("")), ("x".into(), None));
+
+    let form = scope.root_nanbox_f64(js_form_data_new());
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let (name, value) = (rooted_str(&scope, "a"), rooted_str(&scope, "1\n2\r3\r\n"));
+    unsafe { js_form_data_append(form.get_nanbox_f64(), name, value, undefined) };
+    let boundaries = [(); 2].map(|()| {
+        let (bytes, content_type) = extract(form.get_nanbox_f64());
+        let content_type = content_type.unwrap();
+        let boundary = content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .unwrap();
+        assert_eq!(
+            bytes,
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n\
+                 1\r\n2\r\n3\r\n\r\n--{boundary}--\r\n"
+            )
+        );
+        boundary.to_string()
+    });
+    assert_ne!(boundaries[0], boundaries[1]);
+}
+
+/// The conversion leaves no state for JS that runs before the extraction.
+#[test]
+fn converting_a_body_keeps_its_kind_and_leaves_nothing_pending() {
+    let _band = crate::fetch::handle_band_test_lock();
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let blob = handle_to_f64(alloc_blob(BlobData::blob(b"x".to_vec(), "a/b".into())));
+    let text = rooted_str(&scope, "text");
+    for kept in [blob, text, f64::from_bits(TAG_NULL), 1.0] {
+        assert_eq!(js_response_body_convert(kept).to_bits(), kept.to_bits());
+    }
+    let object = perry_runtime::object::js_object_alloc(0, 0);
+    let object = perry_runtime::value::js_nanbox_pointer(object as i64);
+    let converted = js_response_body_convert(object);
+    assert!(JSValue::from_bits(converted.to_bits()).is_any_string());
+    assert!(take_pending_fetch_body_bytes().is_none());
+    assert!(take_pending_fetch_body_content_type().is_none());
 }

@@ -281,6 +281,14 @@ pub(crate) fn runtime_handle_stack_len() -> usize {
     runtime_handle_stack().len()
 }
 
+/// The value of the NaN-box handle at `index`, if it is one.
+pub(crate) fn runtime_handle_nanbox(index: usize) -> Option<f64> {
+    match runtime_handle_stack().get(index) {
+        Some(RuntimeHandleSlot::Nanbox(bits)) => Some(f64::from_bits(bits)),
+        _ => None,
+    }
+}
+
 /// Landing pad: drop the handles of every frame the throw abandoned (their
 /// scopes' drops never run). `height` is what the catching activation read
 /// when it entered its handler scope; every handle above it was pushed after

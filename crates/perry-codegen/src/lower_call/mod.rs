@@ -134,7 +134,7 @@ mod new_builtin_shadow_tests;
 mod new_ctor_args;
 mod new_error_init;
 mod new_helpers;
-pub(crate) use new_helpers::emit_ctor_return_override;
+pub(crate) use new_helpers::{builtin_parent_name, emit_ctor_return_override};
 #[cfg(test)]
 mod class_birth_rep_tests;
 mod omitted_native_params;
@@ -212,8 +212,8 @@ pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,
 };
 pub(crate) use new_ctor_args::{
-    bind_inline_constructor_params, call_imported_parent_ctor, restore_inline_constructor_scope,
-    CaptureFill,
+    bind_inline_constructor_params, box_inline_constructor_params, call_imported_parent_ctor,
+    restore_inline_constructor_scope, store_inline_constructor_param, CaptureFill,
 };
 // The derived-ctor no-super static-throw predicates (shared with the
 // standalone-ctor-symbol path in `codegen/method.rs`, which is the default

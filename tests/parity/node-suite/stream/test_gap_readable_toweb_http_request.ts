@@ -52,7 +52,10 @@ const post = (port: number, path: string) =>
       },
     );
     req.on("error", reject);
-    req.end(Buffer.alloc(BODY_BYTES, 97));
+    // In timed parts: the handler reads faster than the body arrives.
+    const part = Buffer.alloc(BODY_BYTES / 6, 97);
+    for (let i = 0; i < 6; i++) setTimeout(() => req.write(part), i * 10);
+    setTimeout(() => req.end(), 60);
   });
 
 server.listen(0, "127.0.0.1", async () => {

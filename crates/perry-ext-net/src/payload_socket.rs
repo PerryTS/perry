@@ -679,7 +679,7 @@ pub(crate) fn update_addresses(socket: OwnerLink) {
 
 /// Copy terminal getters before disposing native memory. The owner and state
 /// remain ordinary, usable JS objects after the native resource is released.
-pub(crate) fn cache_before_release(owner: f64, socket: OwnerLink) {
+pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
@@ -761,6 +761,17 @@ pub(crate) fn cache_before_release(owner: f64, socket: OwnerLink) {
     );
 }
 
+/// The accepted socket stops counting when it is destroyed, even when the
+/// transport still owes its close callback. This can queue the server's
+/// 'close', so the socket's callbacks and 'error' must be queued before it.
+pub(crate) fn leave_server(owner: f64) {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let state = scope.root_nanbox(state(owner.get()));
+    let group = scope.root_nanbox(p::record_get(state.get(), "serverGroup"));
+    super::payload_server::child_closed(owner.get(), group.get());
+}
+
 pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -815,7 +826,7 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
             "hadHandle",
             f64::from_bits(JsValue::TRUE.bits()),
         );
-        cache_before_release(owner.get(), socket);
+        prepare_release(owner.get(), socket);
         let failure = scope.root_nanbox(error("ERR_STREAM_DESTROYED", "Socket is closed"));
         cancel_callbacks(owner.get(), state.get(), failure.get());
         if !JsValue::from_bits(error_value.get().to_bits()).is_undefined()
@@ -823,6 +834,7 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
         {
             events::queue_emit(owner.get(), "error", &[error_value.get()]);
         }
+        leave_server(owner.get());
         provider::capture_socket(state.get(), record.get());
         // SAFETY: The rooted owner retains these family-checked links; memory-only release follows
         // the native borrow, and owed completions retain their own cell references.
@@ -870,19 +882,15 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
     );
     let had_error = !JsValue::from_bits(error_value.get().to_bits()).is_undefined()
         && !JsValue::from_bits(error_value.get().to_bits()).is_null();
-    {
-        p::own_set(
-            close_record.get(),
-            "error",
-            if had_error {
-                error_value.get()
-            } else {
-                p::undefined()
-            },
-        );
-        let group = scope.root_nanbox(p::record_get(state.get(), "serverGroup"));
-        p::own_set(close_record.get(), "serverGroup", group.get());
-    }
+    p::own_set(
+        close_record.get(),
+        "error",
+        if had_error {
+            error_value.get()
+        } else {
+            p::undefined()
+        },
+    );
     let cancelled = super::payload_lookup::pending_attempt(owner.get(), socket);
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
@@ -908,9 +916,9 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
         );
         p::record_set(state.get(), "closeError", error_value.get());
     }
-    cache_before_release(owner.get(), socket);
+    prepare_release(owner.get(), socket);
     if own != socket {
-        cache_before_release(parent.get(), socket);
+        prepare_release(parent.get(), socket);
     }
     // Data handed to the transport fails every pending callback as Node's
     // handle does: ERR_SOCKET_CLOSED_BEFORE_CONNECTION while connecting,
@@ -932,6 +940,10 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
     // close acknowledgement. The one-shot lifecycle owns this publication.
     if had_error {
         events::queue_emit(owner.get(), "error", &[error_value.get()]);
+    }
+    leave_server(owner.get());
+    if own != socket {
+        leave_server(parent.get());
     }
     if let Some(target) = cancelled {
         super::payload_lookup::cancel_attempt(owner.get(), &target);
@@ -973,8 +985,6 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
             let parent_record =
                 scope.root_nanbox(super::payload_closed::record(parts.unwrap_or([0; 4])));
             p::own_set(parent_record.get(), "tlsWrapper", owner.get());
-            let group = scope.root_nanbox(p::record_get(parent_state.get(), "serverGroup"));
-            p::own_set(parent_record.get(), "serverGroup", group.get());
             provider::capture_socket(parent_state.get(), parent_record.get());
             super::payload_closed::append(parent_state.get(), parent_record.get());
         }
@@ -987,8 +997,6 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
                 "hadHandle",
                 f64::from_bits(JsValue::FALSE.bits()),
             );
-            let group = scope.root_nanbox(p::record_get(parent_state.get(), "serverGroup"));
-            p::own_set(parent_record.get(), "serverGroup", group.get());
             provider::capture_socket(parent_state.get(), parent_record.get());
             super::payload_io::queue_socket_closed(parent.get(), parent_record.get());
         }

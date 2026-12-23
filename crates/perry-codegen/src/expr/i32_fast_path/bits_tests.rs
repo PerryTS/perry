@@ -59,6 +59,7 @@ impl Tables {
             clamp_u8_fns: &self.empty_fns,
             integer_returning_fns: &self.empty_fns,
             i32_identity_fns: &self.empty_fns,
+            unsigned_locals: &self.empty_fns,
             fact_consts: None,
         }
     }
@@ -531,4 +532,30 @@ fn a_clamp_call_needs_exact_int32_arguments() {
     assert_eq!(bits(call(20, vec![byte(), zero()])), None);
     assert_eq!(bits(call(22, vec![sum()])), Some(33));
     assert_eq!(bits(call(22, vec![])), None);
+}
+
+/// `Math.min` and `Math.max` compare their operands, so each must be an int32:
+/// `x + 1` may be 2^31, and the slot of an unsigned local holds other bits.
+#[test]
+fn a_selection_compares_int32_operands() {
+    let mut tables = Tables::new();
+    tables.i32_slots = HashMap::from([(1, "%a".into()), (2, "%b".into())]);
+    let unsigned = HashSet::from([2]);
+    let env = super::I32ChainEnv {
+        unsigned_locals: &unsigned,
+        ..tables.env()
+    };
+    let min = |a: Expr| i32_chain_magnitude_bits(&Expr::MathMin(vec![a, Expr::Integer(5)]), env);
+    let binary = |op, right| Expr::Binary {
+        byte_offset: 0,
+        op,
+        left: Box::new(x()),
+        right: Box::new(Expr::Integer(right)),
+    };
+    assert_eq!(min(x()), Some(32));
+    assert_eq!(min(binary(BinaryOp::BitOr, 0)), Some(32));
+    assert_eq!(min(binary(BinaryOp::BitAnd, 255)), Some(8));
+    assert_eq!(min(binary(BinaryOp::Add, 1)), None);
+    assert_eq!(min(Expr::LocalGet(2)), None);
+    assert_eq!(min(Expr::MathMax(vec![binary(BinaryOp::Add, 1)])), None);
 }

@@ -34,7 +34,7 @@ pub(crate) mod object;
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
     abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
-    has_in_flight_requests, reap_in_flight_requests, response_writable_ended, retire_response,
+    has_in_flight_requests, reap_in_flight_requests, response_writable_ended,
 };
 pub(crate) mod deferred_events;
 pub use deferred_events::ListenError;
@@ -287,7 +287,6 @@ pub struct HttpPendingRequest {
     /// socket in `response` and the route here: its dispatch constructs the
     /// response.
     pub(crate) route: Option<crate::server::response::ResponseRoute>,
-    pub skip_default_response: bool,
     pub h2_stream_handle: i64,
     pub h2_stream_headers: Vec<(String, String)>,
     /// #5080 — routing only: when set, the `'checkContinue'` listeners fire

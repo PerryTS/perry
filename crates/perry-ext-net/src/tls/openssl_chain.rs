@@ -71,6 +71,9 @@ pub(super) struct Trusted {
     /// The built-in roots, of which only the name and key are kept.
     pub(super) anchors: std::sync::Arc<rustls::RootCertStore>,
     pub(super) purpose: Purpose,
+    /// OpenSSL's `X509_V_FLAG_PARTIAL_CHAIN`: any of `certificates` can be the
+    /// end of the chain.
+    pub(super) partial_chain: bool,
 }
 
 pub(super) struct Verdict {
@@ -81,6 +84,8 @@ pub(super) struct Verdict {
     /// A certificate writes its issuer's name in another way than the issuer
     /// does. webpki compares names byte by byte.
     pub(super) renamed: bool,
+    /// The chain is the leaf alone, trusted although another one issued it.
+    pub(super) trusted_leaf: bool,
     /// This build has no algorithm for a signature of the chain.
     unchecked: bool,
 }
@@ -101,13 +106,14 @@ pub(super) fn judge<'a>(
         failure: None,
         complete: true,
         renamed: false,
+        trusted_leaf: false,
         unchecked: false,
     };
 
     // build_chain: the trusted certificates first, then the presented ones
     // until a trusted one is found.
     let mut chain = vec![leaf];
-    let mut reached_trusted = false;
+    let mut reached_trusted = trusted.partial_chain && trusted.certificates.contains(leaf);
     let mut anchor = None;
     let self_signed = loop {
         let top = chain[chain.len() - 1];
@@ -163,7 +169,9 @@ pub(super) fn judge<'a>(
         }
         break false;
     };
-    if anchor.is_none() {
+    let partial = trusted.partial_chain && reached_trusted && !self_signed && anchor.is_none();
+    verdict.trusted_leaf = partial && chain.len() == 1;
+    if anchor.is_none() && !partial {
         match (self_signed, reached_trusted) {
             (true, true) => {}
             (true, false) if chain.len() == 1 => verdict.fail(SELF_SIGNED),
@@ -174,7 +182,8 @@ pub(super) fn judge<'a>(
     }
 
     verdict.check_extensions(&chain, trusted.purpose);
-    verdict.internal_verify(&chain, self_signed, anchor.as_ref(), now);
+    let from_top = self_signed || trusted.partial_chain;
+    verdict.internal_verify(&chain, from_top, anchor.as_ref(), now);
     if verdict.unchecked && verdict.failure.is_none() {
         verdict.fail(UNVERIFIED_LEAF);
     }
@@ -256,10 +265,11 @@ impl Verdict {
     }
 
     /// Signatures and validity, from the top of the chain to the leaf.
+    /// `from_top`: a top certificate without an issuer is no failure here.
     fn internal_verify(
         &mut self,
         chain: &[&Certificate],
-        self_signed: bool,
+        from_top: bool,
         anchor: Option<&SubjectPublicKeyInfoOwned>,
         now: UnixTime,
     ) {
@@ -272,7 +282,7 @@ impl Verdict {
                 self.check_signature(certificate, public_key(issuer));
             } else if let Some(key) = anchor {
                 self.check_signature(certificate, key);
-            } else if !self_signed {
+            } else if !from_top {
                 // With no issuer to check it, OpenSSL starts below the top.
                 if last > 0 {
                     continue;

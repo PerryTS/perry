@@ -224,7 +224,14 @@ unsafe fn set_property_key_resolved(obj_value: f64, key: f64, value: f64) -> f64
         if std::slice::from_raw_parts(name_ptr, name_len) == b"prototype" {
             crate::error::throw_immutable_write(class_id, "prototype");
         }
-        js_object_set_field_by_name(obj_value.to_bits() as *mut ObjectHeader, key_str, value);
+        return crate::typedarray_props::store_keeping_value(value, |live| {
+            js_object_set_field_by_name(obj_value.to_bits() as *mut ObjectHeader, key_str, live());
+        });
+    }
+    // The read side admits a native handle's id too.
+    let receiver = crate::value::JSValue::from_bits(obj_value.to_bits());
+    if receiver.is_handle() {
+        js_object_set_field_by_name(receiver.as_handle() as *mut ObjectHeader, key_str, value);
         return value;
     }
     let obj = extract_obj_ptr(obj_value);
@@ -234,7 +241,9 @@ unsafe fn set_property_key_resolved(obj_value: f64, key: f64, value: f64) -> f64
         if let Some(stored) = super::shape_store::try_dynamic_store(obj, key_value, value) {
             return stored;
         }
-        js_object_set_field_by_name(obj, key_str, value);
+        return crate::typedarray_props::store_keeping_value(value, |live| {
+            js_object_set_field_by_name(obj, key_str, live());
+        });
     }
     value
 }

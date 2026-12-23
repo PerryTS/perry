@@ -1363,7 +1363,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         // rather than keeping the pre-call one —
                         // `Object.assign(t, a, b)` threads it into `b`'s link,
                         // and the caller receives it.
-                        acc.advance(ctx, "js_object_assign_one", &[Arg::Plain(DOUBLE, &src_box)]);
+                        let entry = super::builtin_write_guard::assign_entry(ctx, src);
+                        acc.advance(ctx, entry, &[Arg::Plain(DOUBLE, &src_box)]);
                     }
                     Ok(())
                 },

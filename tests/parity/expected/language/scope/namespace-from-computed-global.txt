@@ -1,0 +1,13 @@
+Math abs false true false
+JSON parse false true false
+Reflect ownKeys false true false
+Promise resolve false true false
+Promise all false true false
+Array isArray false true false
+Array of false true false
+Date now false true false
+Number isInteger false true false
+String fromCharCode false true false
+Symbol keyFor false true false
+BigInt asIntN false true false
+Object fromEntries false true false

@@ -142,9 +142,13 @@ impl Model {
     /// node and rebuilds each set that holds such a value, so the next one is
     /// due once the work since the last one ended reaches the node count and
     /// what that one cost: a solve's prunes cost at most its other work and
-    /// one prune more. A prune's own work counts toward no prune. Waiting
-    /// only leaves covered values listed longer. A dropped member leaves
-    /// the node's delta too. One that escapes between two prunes may still
+    /// one prune more. A prune's own work counts toward no prune. The work
+    /// counter so sets when a prune runs, and that is not neutral: until
+    /// its prune a covered value stays a member and the rules that read
+    /// the set still use it, so a later prune leaves weaker facts (more
+    /// writers and receivers listed), never false ones, and a change to
+    /// what work is charged moves the prunes. The solve ends without a
+    /// last prune. A dropped member leaves the node's delta too. One that escapes between two prunes may still
     /// be delivered: the node delivered ⊤ beside it, so the receiver holds
     /// ⊤ and drops it on arrival (`add_tokens_s`).
     pub(crate) fn prune_late_escaped(&mut self) {
@@ -380,13 +384,20 @@ impl Model {
             self.cur_src = n;
             self.cur_why = u32::MAX;
             let ncons0 = self.nodes[n as usize].cons.len();
-            self.charge_work((delta.len() as u64 + 1) * ncons0 as u64);
+            // Rule GUARD-ONCE (`solve/guard_once.rs`): the guards of a node
+            // are charged for what the pop does with them: the scan of the
+            // delta here, a test's verdict where its first open guard is
+            // reached, an edge's probe per guard that fires. A guard reads
+            // the delta and the primitive kinds, no interval or atoms.
+            let gprim = dprim | if meta_only { 0 } else { rprim };
+            let (gpass, entries0) = self.guard_pass(n, &delta, meta_only, ncons0);
+            self.charge_work((delta.len() as u64 + 1) * entries0);
             if let Some(p) = self.prof.as_mut() {
-                p.step[0] += (delta.len() as u64 + 1) * ncons0 as u64;
+                p.step[0] += (delta.len() as u64 + 1) * entries0;
             }
             if self.profile.is_some() {
                 let e = self.label_work.entry(self.labels[n as usize]).or_default();
-                e.1 += delta.len() as u64 * ncons0 as u64;
+                e.1 += delta.len() as u64 * entries0;
                 e.2 += 1;
             }
             if self.past_work_bound() {
@@ -423,6 +434,7 @@ impl Model {
                 } else {
                     self.copy_coverage(n, s, Tokens::Delivery(&delta, i as u32))
                 };
+                let covered = covered || self.subset_known(n, s);
                 let toks = if covered {
                     Tokens::Slice(&[])
                 } else {
@@ -445,7 +457,17 @@ impl Model {
                 if covered {
                     self.add_tokens_vd(s, toks, sprim, sstrs, sd, ssyms);
                 } else {
+                    // A delivery of the node's whole set that leaves no
+                    // token out makes a subset pair (rule SUBSET-MEMO).
+                    let whole = self.nodes[n as usize]
+                        .pts
+                        .set_id()
+                        .filter(|_| visits == self.nodes[n as usize].pts.len() as u64);
+                    self.left_out = false;
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
+                    if let Some(id) = whole {
+                        self.subset_learn(id, n, s);
+                    }
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[3] += extra;
@@ -459,22 +481,111 @@ impl Model {
             self.cur_range = None;
             self.strs_scratch = sdelta;
             let ncons = self.nodes[n as usize].cons.len();
-            for i in 0..ncons {
+            // The entries in list order (rules attached while this runs
+            // already saw the full set). Rule GUARD-ONCE: where the guards
+            // are kept apart, the entries that are no member guard, merged
+            // by position with the open guards of each test the delta
+            // admits; a fired guard and a test nothing admits are not
+            // walked.
+            let apart = matches!(
+                gpass,
+                guard_once::GuardPass::Idle | guard_once::GuardPass::Once
+            );
+            let mut runs = match gpass {
+                guard_once::GuardPass::Once => self.guard_runs(n),
+                _ => Vec::new(),
+            };
+            let rest_end = match self.nodes[n as usize].cons.guards() {
+                Some(g) if apart => g.rest().len(),
+                _ => ncons,
+            };
+            let mut ri = 0;
+            let mut first_verdict = None;
+            loop {
+                let (mut i, mut run) = (usize::MAX, usize::MAX);
+                if ri < rest_end {
+                    i = match self.nodes[n as usize].cons.guards() {
+                        Some(g) if apart => g.rest()[ri] as usize,
+                        _ => ri,
+                    };
+                }
+                for (k, r) in runs.iter().enumerate() {
+                    if r.cur < r.end {
+                        let at = self.guard_open(n, r.group, r.cur);
+                        if at < i {
+                            (i, run) = (at, k);
+                        }
+                    }
+                }
+                if i == usize::MAX {
+                    break;
+                }
                 let c = self.nodes[n as usize].cons[i];
-                let mut p = dprim;
-                let dropped = self.rerun_sabotage && c.rerun_added();
-                if !meta_only || (c.carries_range() && !dropped) {
-                    p |= rprim;
-                }
-                if dstrs && c.carries_strs() && !dropped {
-                    p |= prim::STR;
-                }
-                if dsyms && c.carries_syms() && !dropped {
-                    p |= prim::SYMBOL;
-                }
-                if meta_only && p == 0 {
-                    continue;
-                }
+                let witness;
+                let (toks, p) = if run == usize::MAX {
+                    ri += 1;
+                    let mut p = dprim;
+                    let dropped = self.rerun_sabotage && c.rerun_added();
+                    if !meta_only || (c.carries_range() && !dropped) {
+                        p |= rprim;
+                    }
+                    if dstrs && c.carries_strs() && !dropped {
+                        p |= prim::STR;
+                    }
+                    if dsyms && c.carries_syms() && !dropped {
+                        p |= prim::SYMBOL;
+                    }
+                    if meta_only && p == 0 {
+                        continue;
+                    }
+                    (Tokens::Pending(&delta), p)
+                } else {
+                    let Cons::Guard { test, from, dst } = c else {
+                        unreachable!("an open guard is a member guard");
+                    };
+                    runs[run].cur += 1;
+                    // The shared body skips a rule into no observation
+                    // node (`sum_skip`): it decides nothing.
+                    if self.sum_skip(n, &c) {
+                        runs[run].kept.push(i as u32);
+                        continue;
+                    }
+                    let by = match runs[run].by {
+                        Some(by) => by,
+                        None => {
+                            self.charge_work(delta.len() as u64 + 1);
+                            if let Some(p) = self.prof.as_mut() {
+                                p.step[0] += delta.len() as u64 + 1;
+                            }
+                            let mut by = self.guard_admit(test, Tokens::Pending(&delta), gprim);
+                            if self.guard_once_sabotage == guard::GuardOnceSabotage::Test {
+                                by = *first_verdict.get_or_insert(by);
+                            }
+                            let Some(by) = by else {
+                                // Nothing admits the test: its guards stay
+                                // open, none is applied.
+                                runs.swap_remove(run);
+                                continue;
+                            };
+                            runs[run].by = Some(by);
+                            by
+                        }
+                    };
+                    // The negative control: the guard fires on the first
+                    // test's verdict, whatever its own test says.
+                    if self.guard_once_sabotage == guard::GuardOnceSabotage::Test {
+                        self.edge(from, dst);
+                    }
+                    // Each open guard of an admitted test is applied to
+                    // what admitted it: it makes its edge, as on the delta.
+                    match by {
+                        guard::Admit::Prim => (Tokens::Slice(&[]), gprim),
+                        guard::Admit::Tok(t) => {
+                            witness = [t];
+                            (Tokens::Slice(&witness), gprim)
+                        }
+                    }
+                };
                 self.cur_src = n;
                 self.cur_why = u32::MAX;
                 if self.prov.is_some() {
@@ -482,9 +593,20 @@ impl Model {
                     self.prov_in_set(0);
                 }
                 let rule0 = self.stop_top.as_mut().map(|s| s.enter_rule(n, c, i as u32));
-                self.apply_tokens(n, &c, Tokens::Pending(&delta), p);
+                self.guard_fired = false;
+                self.apply_tokens(n, &c, toks, p);
                 if let (Some(r0), Some(s)) = (rule0, self.stop_top.as_mut()) {
                     s.leave_rule(r0);
+                }
+                if run != usize::MAX && !self.guard_fired {
+                    runs[run].kept.push(i as u32);
+                }
+            }
+            for r in runs {
+                if r.by.is_some() {
+                    self.nodes[n as usize]
+                        .cons
+                        .guards_fired(r.group, r.cur, &r.kept);
                 }
             }
             delta.clear();

@@ -536,6 +536,30 @@ impl<'a> Gen<'a> {
                 self.m.edge(a, n);
                 n
             }
+            // `os.userInfo({ encoding: "buffer" })`: an ordinary object whose
+            // text fields are Buffers (Node lib/os.js; perry-runtime os.rs
+            // `js_os_user_info_impl(true)`), `shell` null where the system
+            // has none, `uid` and `gid` Numbers.
+            Expr::OsUserInfoBuffer => {
+                let (info, n) = self.bobj(fx.module, "Object()");
+                for key in ["username", "homedir", "shell"] {
+                    let (text, held) = self.bobj(fx.module, "Buffer");
+                    let bytes = self.m.field_any(text);
+                    self.m.add_prim(bytes, prim::NUM);
+                    let name = self.m.atom(key);
+                    let field = self.m.field(info, name);
+                    self.m.edge(held, field);
+                    if key == "shell" {
+                        self.m.add_prim(field, prim::NULL);
+                    }
+                }
+                for key in ["uid", "gid"] {
+                    let key = self.m.atom(key);
+                    let field = self.m.field(info, key);
+                    self.m.add_prim(field, prim::NUM);
+                }
+                n
+            }
             Expr::ProcessEnv
             | Expr::ProcessMemoryUsage
             | Expr::ProcessVersions
@@ -548,7 +572,6 @@ impl<'a> Gen<'a> {
             | Expr::OsCpus
             | Expr::OsNetworkInterfaces
             | Expr::OsUserInfo
-            | Expr::OsUserInfoBuffer
             | Expr::OsLoadavg
             | Expr::RegExpExecGroups
             | Expr::ForInKeys(..)
@@ -568,9 +591,14 @@ impl<'a> Gen<'a> {
                     for k in cooked {
                         let _ = self.expr(fx, k);
                     }
-                    return self.primbox_kids_none(fx, "primitive container builtin");
+                    // GetTemplateObject (13.2.8.4): an Array of the cooked
+                    // Strings whose `raw` is an Array of the raw ones.
+                    return self.primbox_kids_none(fx, "primitive container builtin", true);
                 }
-                self.primbox_kids(fx, e, "primitive container builtin", proto)
+                // An Array of records with a `times` record; a record of
+                // Arrays of records.
+                let nested = matches!(e, Expr::OsCpus | Expr::OsNetworkInterfaces);
+                self.primbox_kids(fx, e, "primitive container builtin", proto, nested)
             }
             // The calls they lower (`builtins` Object.keys, Reflect.ownKeys):
             // a fresh Array of the operand's own keys, no primitive.

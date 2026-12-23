@@ -150,7 +150,11 @@ pub unsafe extern "C" fn js_response_static_json(
     init_status_text_ptr: *const StringHeader,
     headers_handle: f64,
 ) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[value, init_status, headers_handle]);
+    let _fetch_roots = lifecycle::pin_handles(&[value]);
+    // A `toJSON` or a getter of the data can collect, and both are read below it.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let status_text = scope.root_string_ptr(init_status_text_ptr);
+    let init_headers = scope.root_nanbox_f64(headers_handle);
     // `JSON.stringify(data)`, which answers `undefined` for a value with no
     // JSON form.
     unsafe extern "C" {
@@ -167,10 +171,10 @@ pub unsafe extern "C" fn js_response_static_json(
     // status, validates statusText (default "", not the reason phrase), and
     // rejects the always-present JSON body under a null-body status.
     let (status_u16, status_text) =
-        super::response_ctor::response_init(init_status, init_status_text_ptr, true);
+        super::response_ctor::response_init(init_status, status_text.get_raw_const_ptr(), true);
     // Start from any user-provided headers, then add the default content-type
     // only if the init headers didn't already set one.
-    let mut headers = headers::headers_store_of(headers_handle).unwrap_or_default();
+    let mut headers = headers::headers_store_of(init_headers.get_nanbox_f64()).unwrap_or_default();
     if !headers.has("content-type") {
         headers.set("content-type", "application/json");
     }

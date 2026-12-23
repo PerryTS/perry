@@ -19,7 +19,12 @@ use perry_hir::walker::walk_expr_children_mut;
 
 /// Rewrite every mark-carrying literal and property name of `module`.
 pub fn resolve_install_paths(module: &mut Module) {
-    let visit = &mut resolve_expr;
+    visit_module(module, &mut resolve_expr);
+}
+
+/// Call `visit` on every top expression of `module`'s bodies, initializers and
+/// computed keys (`visit` walks into it and into closures).
+pub(crate) fn visit_module(module: &mut Module, visit: &mut impl FnMut(&mut Expr)) {
     for function in &mut module.functions {
         walk_stmts(&mut function.body, visit);
     }
@@ -128,7 +133,7 @@ fn resolve_expr(expr: &mut Expr) {
     *expr = replacement;
 }
 
-fn walk_stmts(stmts: &mut [Stmt], visit: &mut impl FnMut(&mut Expr)) {
+pub(crate) fn walk_stmts(stmts: &mut [Stmt], visit: &mut impl FnMut(&mut Expr)) {
     for stmt in stmts {
         match stmt {
             Stmt::Let { init, .. } => {

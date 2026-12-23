@@ -61,9 +61,12 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     let request_socket = young_gc_root();
     let incoming_socket = young_gc_root();
     let upgrade_socket = young_gc_root();
-    let create_connection = young_gc_root();
+    let pool_agent = young_gc_root();
+    let agent_options = young_gc_root();
     let active_socket = young_gc_root();
     let free_socket = young_gc_root();
+    let unread_socket = young_gc_root();
+    let queue = young_gc_root();
     let mut request_listeners = HashMap::new();
     request_listeners.insert(
         "error".to_string(),
@@ -92,23 +95,31 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         ended: false,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
         close_emitted: false,
         agent_handle: 0,
         agent_key: "localhost::".to_string(),
-        request_create_connection: create_connection,
+        connection: crate::agent::Connection::Native,
+        pool_agent_bits: POINTER_TAG | pool_agent as u64,
         agent_active: false,
-        agent_queued: false,
+        socket_due: false,
+        answered: false,
+        close_due: false,
         reused_socket: false,
         socket_handle: request_socket,
         socket_snapshot: None,
         abort_signal_bits: 0,
         abort_listener_bits: 0,
         connect_options_bits: 0,
+        queued_options_bits: 0,
+        queued_options_merged: false,
         tls: crate::tls_client::TlsOptions::default(),
-        refused_identity_bits: 0,
+        program_error_bits: 0,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
@@ -137,8 +148,13 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
     });
 
     let agent_handle = register_handle(agent::AgentHandle {
-        active_socket_handles: HashMap::from([("peer".into(), vec![active_socket])]),
-        free_socket_handles: HashMap::from([("peer".into(), vec![free_socket])]),
+        lists: [active_socket, free_socket, queue]
+            .map(|list| Some(f64::from_bits(POINTER_TAG | list as u64))),
+        options: Some(f64::from_bits(POINTER_TAG | agent_options as u64)),
+        unread: [0, 1, 2].map(|_| {
+            let socket = f64::from_bits(POINTER_TAG | unread_socket as u64);
+            vec![("localhost::".to_string(), vec![socket])]
+        }),
         ..Default::default()
     });
     push_event(PendingHttpEvent::Upgrade {
@@ -157,7 +173,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
             .expect("request handle should remain live");
         assert_rewritten(response_callback, req.response_callback);
         assert_rewritten(request_socket, req.socket_handle);
-        assert_rewritten(create_connection, req.request_create_connection);
+        assert_rewritten(pool_agent, (req.pool_agent_bits & PTR_MASK) as i64);
         assert_rewritten(response_raw_wrapper, req.response_raw_wrapper);
         assert_rewritten(request_listener, req.listeners["error"][0].callback);
         assert_rewritten(request_once_callback, req.listeners["timeout"][0].callback);
@@ -177,8 +193,17 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         );
     }
     let agent = get_handle::<agent::AgentHandle>(agent_handle).unwrap();
-    assert_rewritten(active_socket, agent.active_socket_handles["peer"][0]);
-    assert_rewritten(free_socket, agent.free_socket_handles["peer"][0]);
+    for (before, list) in [active_socket, free_socket, queue].iter().zip(agent.lists) {
+        assert_rewritten(*before, (list.unwrap().to_bits() & PTR_MASK) as i64);
+    }
+    for list in &agent.unread {
+        let socket = list[0].1[0].to_bits() & PTR_MASK;
+        assert_rewritten(unread_socket, socket as i64);
+    }
+    assert_rewritten(
+        agent_options,
+        (agent.options.unwrap().to_bits() & PTR_MASK) as i64,
+    );
     let mut queue = HTTP_PENDING_EVENTS.lock().unwrap();
     let index = queue
         .iter()
@@ -222,23 +247,31 @@ fn drain_streamed_body(chunks: &[&[u8]]) -> Vec<u8> {
         ended: false,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
         close_emitted: false,
         agent_handle: 0,
         agent_key: "localhost::".to_string(),
-        request_create_connection: 0,
+        connection: crate::agent::Connection::Native,
+        pool_agent_bits: 0,
         agent_active: false,
-        agent_queued: false,
+        socket_due: false,
+        answered: false,
+        close_due: false,
         reused_socket: false,
         socket_handle: 0,
         socket_snapshot: None,
         abort_signal_bits: 0,
         abort_listener_bits: 0,
         connect_options_bits: 0,
+        queued_options_bits: 0,
+        queued_options_merged: false,
         tls: crate::tls_client::TlsOptions::default(),
-        refused_identity_bits: 0,
+        program_error_bits: 0,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,

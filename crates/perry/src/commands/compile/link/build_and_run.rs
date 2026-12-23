@@ -521,7 +521,7 @@ pub(crate) fn build_and_run_link(
                 },
                 prepare_well_known,
             );
-            // ld64 can satisfy js_sqlite_open/prepare from the full stdlib even
+            // ld64 can satisfy js_sqlite_prepare from the full stdlib even
             // with the chosen wrapper first. Root a wrapper-exclusive entry so
             // those handles and their registered property getter have one owner.
             if is_macos
@@ -532,9 +532,9 @@ pub(crate) fn build_and_run_link(
                 )
             {
                 if is_cross_macos {
-                    cmd.args(["-u", "_js_sqlite_stmt_safe_integers"]);
+                    cmd.args(["-u", "_js_better_sqlite3_open"]);
                 } else {
-                    cmd.arg("-Wl,-u,_js_sqlite_stmt_safe_integers");
+                    cmd.arg("-Wl,-u,_js_better_sqlite3_open");
                 }
             }
             (prepared.paths, prepared.safe_to_precede_stdlib)

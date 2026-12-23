@@ -288,7 +288,7 @@ The program's static shape seed image (the precomputed key lists and records of 
 | `--libc glibc\|musl` | Select Linux libc/linkage; `musl` upgrades the corresponding Linux target to a fully static headless build. |
 | `--app-bundle-id <ID>` | Bundle identifier required by home-screen widget targets. |
 | `--bundle-extensions <DIR>` | Discover and statically bundle native extension packages from a directory. |
-| `--type-check` | Run the native TypeScript checker (`@typescript/native-preview`) before codegen. |
+| `--type-check` | Run the native TypeScript checker (`typescript` 7.1.2) before codegen. |
 | `--min-windows-version 7\|8\|10` | Set the Windows PE compatibility floor; ignored for non-Windows targets. |
 | `--windows-subsystem auto\|console\|windows` | Select the Windows PE subsystem instead of relying on import-based auto detection. |
 | `--emit-intents <PATH>` | Write the manifest of the program's [`@tool` methods](../tools/overview.md) to `PATH`. |
@@ -672,15 +672,16 @@ shrink less, proportionally.
 |------|-------------|
 | `--enable-js-runtime` | Enable V8 JavaScript runtime for unsupported npm packages |
 | `--enable-wasm-runtime` | Force-link the wasmi WebAssembly host runtime (auto-detected when `WebAssembly.*` is referenced; needed only when loading via dlopen / FFI without a static reference) |
-| `--type-check` | Enable type checking via tsgo IPC |
+| `--type-check` | Enable type checking via TypeScript |
 | `--strict-eval` | Legacy compatibility option; current dynamic-code lowering does not enforce a general rejection gate. See [dynamic code limits](../language/limitations.md#dynamic-code-and-module-loading). |
+| `--allow-computed-builtin-writes` | Let a store under a run-time key (`obj[key] = f`) replace a built-in that the program calls directly, such as `Buffer.from` or `setTimeout`, instead of throwing a `TypeError`. Also `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`. See [replacing built-in functions](../language/limitations.md#replacing-built-in-functions). |
 | `--strict-dynamic-import` | Reject unresolved asynchronous import specifiers during module collection. Supported resolvable forms and synchronous `require()` are unaffected. `PERRY_ALLOW_EVAL=1` disables this check. |
 | `--strict-unimplemented` | Fail at compile time when a recognized but unimplemented Node/stdlib API is referenced instead of emitting a deferred runtime error. |
 | `--emit-attest` | Emit `<binary>.attest.json`; see [Binary attestation](emit-attest.md). |
 | `--emit-sandbox` | Emit the platform sandbox sidecar; see [Sandbox profiles](emit-sandbox.md). |
 | `--lockdown` | Refuse reachable arbitrary-code-execution surfaces; see [Lockdown](lockdown.md). |
 
-`--type-check` requires a project `tsconfig.json` and the verified preview build: install with `npm install --save-dev @typescript/native-preview@7.0.0-dev.20260612.1`. It reports configuration, syntax, and type errors and stops compilation on errors. If tsgo is missing or has an unsupported version, Perry warns and continues without checking. The preview API has no version handshake, so other builds are explicitly refused before IPC.
+`--type-check` requires a project `tsconfig.json` and the verified TypeScript release: install with `npm install --save-dev typescript@7.1.2`. It reports configuration errors (including options TypeScript has removed, such as `baseUrl`), syntax errors, and type errors, and stops compilation on errors. If TypeScript is missing or has an unsupported version, Perry warns and continues without checking. Perry uses the nearest `node_modules/typescript`, or the `tsc` in `PATH` when the project has none. The compiler's IPC protocol has no version handshake, so other versions are explicitly refused before IPC.
 
 ## Environment Variables
 

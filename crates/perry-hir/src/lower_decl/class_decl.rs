@@ -660,14 +660,8 @@ pub fn lower_class_decl(
                 // its evaluated constructor, but never a static/name self-link
                 // (#4908: codegen parent-chain walks would loop forever).
                 if parent_name == name {
-                    if member_heritage_is_http_agent(ctx, member, &parent_name) {
-                        // Native HTTP Agent super construction is not supported;
-                        // retain the #4908 fallback for its four node:http tests.
-                        (None, None, None, None)
-                    } else {
-                        let parent = lower_class_heritage_expr(ctx, super_class)?;
-                        (None, None, None, Some(Box::new(parent)))
-                    }
+                    let parent = lower_class_heritage_expr(ctx, super_class)?;
+                    (None, None, None, Some(Box::new(parent)))
                 } else if parent_name == "default" {
                     // `class X extends _mod.default` — the interop ESM
                     // default-export-class pattern (Next.js `NextNodeServer

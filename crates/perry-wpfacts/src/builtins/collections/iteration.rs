@@ -1,6 +1,6 @@
 //! Iteration: what iterating a value yields and the builtin iterators.
 
-use super::calls::{cb_call, to_prim};
+use super::calls::{cb_call, cb_call_read, to_prim};
 use crate::builtins::*;
 
 /// The values iterating `v` yields, as `Gen::iterate` models them for
@@ -369,13 +369,15 @@ pub(in crate::builtins) fn iterator_method(
             let Some(&cb) = c.arg(0) else {
                 return;
             };
-            let r = cb_call(
+            let read = matches!(name, Some("map" | "flatMap"));
+            let r = cb_call_read(
                 m,
                 call,
                 cb,
                 ThisArg::Undef,
                 vec![elems, num],
                 ArgList::Complete,
+                read,
             );
             match name {
                 Some("forEach") => ret_prim(m, call, prim::UNDEF),

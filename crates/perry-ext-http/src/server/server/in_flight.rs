@@ -12,7 +12,7 @@ use super::{
     exchanges, object, object_handle, owned_server_handles, with_base_server, with_base_server_mut,
     HttpPendingRequest,
 };
-use crate::server::request::{close_incoming_message, retire_incoming_message};
+use crate::server::request::{close_incoming_message, end_unread, retire_incoming_message};
 use crate::server::response::{is_legacy_response_handle, response_state};
 
 /// A request whose handler returned before finishing the response. It lives
@@ -100,6 +100,10 @@ pub(crate) fn finalize_request_handles_deferred(
     let roots = TransientRootScope::enter();
     let request = roots.root_nanbox(request);
     let response = roots.root_nanbox(response);
+    crate::server::http2_server::server_stream::detach_exchange(object_handle(response.get()));
+    if recycle_deadline.is_none() {
+        end_unread(object_handle(request.get()));
+    }
     close_incoming_message(object_handle(request.get()));
     retire_incoming_message(object_handle(request.get()));
     retire_response(object_handle(response.get()), recycle_deadline);
@@ -181,8 +185,7 @@ pub(crate) fn abort_disconnected_requests() {
 pub(crate) fn reap_in_flight_requests() {
     let roots = TransientRootScope::enter();
     let mut to_finalize = Vec::new();
-    let mut drain_listeners: Vec<Vec<i64>> = Vec::new();
-    let mut heap_drains = Vec::new();
+    let mut drained = Vec::new();
     let mut to_close = Vec::new();
     let mut aborted = Vec::new();
     let mut servers = exchanges::owners(&roots);
@@ -212,14 +215,7 @@ pub(crate) fn reap_in_flight_requests() {
             if !ended && crate::server::response::drain_ready(handle) {
                 // Streaming backpressure cleared — fire `'drain'` (after the
                 // walk) so `res.on('drain')` producer loops resume.
-                if is_legacy_response_handle(handle) {
-                    let ls = crate::server::response::response_event_listeners(handle, "drain");
-                    if !ls.is_empty() {
-                        drain_listeners.push(ls);
-                    }
-                } else {
-                    heap_drains.push(roots.root_nanbox(response.get()));
-                }
+                drained.push(roots.root_nanbox(response.get()));
             }
             // #4905: the response's connection is gone (client
             // disconnected / closeAllConnections) — the response can never
@@ -258,11 +254,13 @@ pub(crate) fn reap_in_flight_requests() {
     for req in aborted {
         crate::server::request_payload::abort_incoming(object_handle(req.get()));
     }
-    for ls in drain_listeners {
-        crate::server::request::emit_no_arg_to_listeners(&ls);
-    }
-    for response in heap_drains {
-        crate::server::response_payload::emit(object_handle(response.get()), "drain");
+    for response in drained {
+        let handle = object_handle(response.get());
+        if is_legacy_response_handle(handle) {
+            crate::server::response::emit_drain(handle);
+        } else {
+            crate::server::response_payload::emit(handle, "drain");
+        }
     }
     for response in to_close {
         crate::server::response::close_abandoned_response(object_handle(response.get()));

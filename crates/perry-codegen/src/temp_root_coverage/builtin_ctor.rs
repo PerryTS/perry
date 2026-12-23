@@ -54,14 +54,11 @@ fn sqlite_ctor_keeps_filename_rooted_until_all_arguments_are_evaluated() {
         let ir = String::from_utf8(bytes).unwrap();
         let main = crate::testing::root_slots::function_slice(&ir, "main");
         let producer = first_call_result(main, "js_object_alloc_plain").unwrap();
-        assert_rooted_across(main, &producer, "js_get_string_pointer_unified", lowering);
+        assert_rooted_across(main, &producer, "js_better_sqlite3_open", lowering);
         let last_arg = main.rfind("call i64 @js_object_alloc_plain(").unwrap();
-        let convert = main
-            .find("call i64 @js_get_string_pointer_unified(")
-            .unwrap();
-        let open = main.find("call i64 @js_sqlite_open(").unwrap();
-        assert!(last_arg < convert && convert < open, "{lowering}");
-        assert_eq!(main.matches("call i64 @js_sqlite_open(").count(), 1);
+        let open = main.find("call i64 @js_better_sqlite3_open(").unwrap();
+        assert!(last_arg < open, "{lowering}");
+        assert_eq!(main.matches("call i64 @js_better_sqlite3_open(").count(), 1);
     });
 }
 

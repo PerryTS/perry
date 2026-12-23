@@ -570,12 +570,13 @@ extern "C" fn socket_close_relay(
     run_end_callbacks((owner.get().to_bits() & PTR_MASK) as i64);
     f64::from_bits(TAG_UNDEFINED)
 }
-fn run_end_callbacks(handle: i64) {
+/// Whether every callback returned; a throw skips the ones after it.
+fn run_end_callbacks(handle: i64) -> bool {
     let roots = TransientRootScope::enter();
     let cbs = roots.root_addrs(&callbacks(handle, Key::EndCallbacks, true));
-    for cb in &cbs {
-        super::response_end::call_closure0(cb.get());
-    }
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    cbs.iter()
+        .all(|cb| super::response_end::call_program(undefined, cb.get(), || []))
 }
 /// node's `assignSocket`: the socket's `close` becomes the response's
 /// (`onServerResponseClose`).
@@ -610,8 +611,9 @@ extern "C" fn flushed(
     if error.is_undefined() || error.is_null() {
         set(h(), Key::WritableFinished, f64::from_bits(TAG_TRUE));
     }
-    run_end_callbacks(h());
-    emit_finish(h());
+    if run_end_callbacks(h()) {
+        emit_finish(h());
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 /// The heap response's final socket write: node finishes (the queued write

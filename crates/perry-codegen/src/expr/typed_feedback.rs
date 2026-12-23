@@ -203,7 +203,7 @@ impl TypedFeedbackKind {
     }
 }
 
-fn escape_bytes_for_llvm_ir(bytes: &[u8]) -> String {
+pub(crate) fn escape_bytes_for_llvm_ir(bytes: &[u8]) -> String {
     let mut s = String::with_capacity(bytes.len() + 8);
     s.push_str("c\"");
     for &b in bytes {

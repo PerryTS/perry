@@ -1,7 +1,7 @@
 //! Pending terminal callback context is owned by the ordinary JS owner.
 //!
 //! Explicit release destroys Rust state immediately. Its later Closed still
-//! needs the error and server edge from that call even when the owner has
+//! needs the error and provider from that call even when the owner has
 //! reopened. These are ordinary callback records, matched by the driver's
 //! existing generational capability; they never route or pin a native cell.
 
@@ -42,11 +42,14 @@ pub(crate) fn append(state: f64, record: f64) {
     p::record_set(state.get(), "closeCallbacks", p::boxed_addr(updated as i64));
 }
 
+pub(crate) fn empty_record() -> f64 {
+    // SAFETY: The caller immediately roots this fresh internal record.
+    p::boxed_addr(unsafe { js_object_alloc_null_proto(0, 4) } as i64)
+}
+
 pub(crate) fn record(parts: [u32; 4]) -> f64 {
     let scope = TransientRootScope::enter();
-    let record = scope.root_nanbox(p::boxed_addr(
-        unsafe { js_object_alloc_null_proto(0, 4) } as i64
-    ));
+    let record = scope.root_nanbox(empty_record());
     let mut capability = scope.root_addr(unsafe { perry_ffi::js_array_alloc(4) } as i64);
     for part in parts {
         capability = scope.root_addr(unsafe {

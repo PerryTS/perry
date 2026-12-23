@@ -1330,9 +1330,11 @@ pub unsafe extern "C" fn js_class_static_field_put(
     name_len: i64,
     value: f64,
 ) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
     let key = crate::string::js_string_from_bytes(name_ptr, name_len as u32);
     let receiver = class_value_ptr(class_id as u32) as *mut crate::object::ObjectHeader;
-    crate::object::js_object_set_field_by_name(receiver, key, value);
+    crate::object::js_object_set_field_by_name(receiver, key, value.get_nanbox_f64());
 }
 
 /// The address of class `class_id`'s [[Prototype]] (0 when null): the

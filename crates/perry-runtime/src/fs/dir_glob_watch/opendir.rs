@@ -39,6 +39,7 @@ fn js_fs_opendir_value_inner(
     include_path: bool,
 ) -> Result<f64, crate::error::CoreError> {
     validate::validate_path("path", path_value);
+    let options_value = validate::validate_string_or_object_options("options", options_value);
     let encoding_buffer = readdir_encoding_buffer(options_value);
     unsafe {
         let path = match decode_path_value(path_value) {

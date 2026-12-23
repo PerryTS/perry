@@ -88,12 +88,11 @@ pub(crate) fn register_native_fetch_and_streams(
                             if method_name == "toString" || method_name == "get" {
                                 // Check if object is a URLSearchParams
                                 if let ast::Expr::Ident(obj_ident) = member_expr.obj.as_ref() {
-                                    let obj_name = obj_ident.sym.as_ref();
-                                    if let Some(obj_ty) = ctx.lookup_local_type(obj_name) {
-                                        if matches!(obj_ty, Type::Named(name) if name == "URLSearchParams")
-                                        {
-                                            *ty = Type::String;
-                                        }
+                                    if ctx.local_is_builtin_instance(
+                                        obj_ident.sym.as_ref(),
+                                        "URLSearchParams",
+                                    ) {
+                                        *ty = Type::String;
                                     }
                                 }
                             }
@@ -179,7 +178,8 @@ pub(crate) fn register_native_fetch_and_streams(
                 // shadows the global — `new Headers()` constructs the USER
                 // class, so tagging the binding as a native instance here
                 // would reroute every method call through the native FFI.
-                let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref());
+                let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref())
+                    || crate::lower::constructs_written_global(ctx, new_expr);
                 match class_ident.sym.as_ref() {
                     "Response" if !ctor_shadowed => {
                         ctx.register_native_instance(

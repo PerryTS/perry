@@ -52,7 +52,10 @@ mod resizable;
 mod resizable_tests;
 pub(crate) mod store;
 mod transcode;
+mod transfer_view;
 mod u8_codec;
+#[cfg(test)]
+mod u8_codec_tests;
 pub mod validate;
 pub(crate) mod view;
 #[cfg(test)]
@@ -100,6 +103,11 @@ pub use own_props::{
     buffer_define_own_data_prop, buffer_delete_own_prop, buffer_get_own_prop, buffer_has_own_prop,
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
     buffer_set_own_prop,
+};
+// The validated detach entry point outside this crate (WHATWG byte streams).
+pub use transfer_view::{
+    is_shared_view, transfer_view, view_extent, view_prefix, view_range, TransferAs,
+    TransferRefusal, UNTRANSFERABLE_MESSAGE,
 };
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;

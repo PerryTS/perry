@@ -354,7 +354,11 @@ pub(crate) extern "C" fn object_prototype_define_getter_thunk(
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, this_value),
-        || super::super::js_object_define_getter(this_value, key, getter),
+        || {
+            let [this_value, key, getter] =
+                crate::builtin_write_guard::checked_call([this_value, key, getter], None);
+            super::super::js_object_define_getter(this_value, key, getter)
+        },
     )
 }
 
@@ -368,7 +372,11 @@ pub(crate) extern "C" fn object_prototype_define_setter_thunk(
     // R-INTERP-NS: called by interpreted code, it writes for that code.
     crate::dyn_eval_hooks::interp_write_scope(
         crate::object::builtin_proto::interp_target(closure, this_value),
-        || super::super::js_object_define_setter(this_value, key, setter),
+        || {
+            let [this_value, key, setter] =
+                crate::builtin_write_guard::checked_call([this_value, key, setter], None);
+            super::super::js_object_define_setter(this_value, key, setter)
+        },
     )
 }
 

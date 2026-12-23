@@ -115,6 +115,8 @@ unsafe extern "C" {
     fn provider_js_promise_reason(promise: *mut Promise) -> f64;
     #[link_name = "js_promise_reject"]
     fn provider_js_promise_reject(promise: *mut Promise, reason: f64);
+    #[link_name = "js_promise_rejected"]
+    fn provider_js_promise_rejected(reason: f64) -> *mut Promise;
     #[link_name = "js_promise_resolve"]
     fn provider_js_promise_resolve(promise: *mut Promise, value: f64);
     #[link_name = "js_promise_resolve_with_promise"]
@@ -256,10 +258,22 @@ fn js_promise_reason(promise: *mut Promise) -> f64 {
 }
 
 fn js_promise_reject(promise: *mut Promise, reason: f64) {
+    #[cfg(test)]
+    let (promise, reason) = pipe_gc::collect_at_rejection(promise, reason);
     provider_call!(provider_js_promise_reject(promise, reason))
 }
 
+/// A new promise rejected with `reason`; the reason stays rooted across the
+/// promise's allocation.
+fn js_promise_rejected(reason: f64) -> *mut Promise {
+    #[cfg(test)]
+    let (_, reason) = pipe_gc::collect_at_rejection(std::ptr::null_mut(), reason);
+    provider_call!(provider_js_promise_rejected(reason))
+}
+
 fn js_promise_resolve(promise: *mut Promise, value: f64) {
+    #[cfg(test)]
+    let (promise, value) = pipe_gc::collect_at_resolution(promise, value);
     provider_call!(provider_js_promise_resolve(promise, value))
 }
 
@@ -353,6 +367,7 @@ unsafe fn settle_stream_action_promise(promise: *mut Promise, actions: &[*mut Pr
 }
 
 mod byob;
+mod byte_transfer;
 mod state;
 #[cfg(test)]
 pub(crate) use state::stream_registry_presence_for_test;
@@ -370,7 +385,7 @@ mod native;
 mod objects;
 mod pipe;
 #[cfg(test)]
-mod pipe_gc;
+pub(crate) mod pipe_gc;
 mod pull;
 use pull::{close_pending, error_pending, invoke_start};
 pub(super) use pull::{maybe_pull, maybe_pull_force};
@@ -756,23 +771,6 @@ unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
     }
 }
 
-unsafe fn is_byte_stream_enqueue_chunk(chunk_bits: u64) -> bool {
-    let Some(addr) = raw_pointer_addr(chunk_bits) else {
-        return false;
-    };
-    perry_runtime::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
-        || perry_runtime::buffer::is_data_view(addr)
-        || perry_runtime::buffer::is_uint8array_buffer(addr)
-        || (perry_runtime::buffer::is_registered_buffer(addr)
-            && !perry_runtime::buffer::is_any_array_buffer(addr))
-}
-
-unsafe fn make_error_with_message(msg: &str) -> u64 {
-    let s = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
-    let err = perry_runtime::error::js_error_new_with_message(s);
-    JSValue::pointer(err as *const u8).bits()
-}
-
 unsafe fn make_type_error_with_message(msg: &str) -> u64 {
     stream_type_error(msg).value().to_bits()
 }
@@ -796,9 +794,33 @@ unsafe fn throw_range_error_with_code(message: &str, code: &'static str) -> ! {
     perry_runtime::exception::throw_core(err)
 }
 
+/// Reject `promise` with a new TypeError. The error's allocation can collect:
+/// `promise` is rooted across it here, and a caller that uses its promise
+/// after this call reads it back from its own root.
 unsafe fn reject_type_error(promise: *mut Promise, message: &str) {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise);
+    #[cfg(test)]
+    pipe_gc::collect_at(pipe_gc::Point::RejectedPromise);
     let err = make_type_error_with_message(message);
-    js_promise_reject(promise, f64::from_bits(err));
+    js_promise_reject(promise.get_raw_mut_ptr(), f64::from_bits(err));
+}
+
+/// A refusal's answer: a promise rejected with a new TypeError. The error is
+/// made first and the promise after it, so no promise is held across the
+/// error's allocation (the promise's own allocation roots the error). Called
+/// with no stream registry lock held: the root scan takes those locks.
+unsafe fn rejected_type_error(message: &str) -> *mut Promise {
+    #[cfg(test)]
+    pipe_gc::collect_at(pipe_gc::Point::RejectedPromise);
+    js_promise_rejected(f64::from_bits(make_type_error_with_message(message)))
+}
+
+/// [`rejected_type_error`] with a Node error `code`.
+unsafe fn rejected_type_error_with_code(message: &str, code: &'static str) -> *mut Promise {
+    #[cfg(test)]
+    pipe_gc::collect_at(pipe_gc::Point::RejectedPromise);
+    js_promise_rejected(f64::from_bits(make_type_error_with_code(message, code)))
 }
 
 unsafe fn throw_invalid_arg_type(message: &str) -> ! {
@@ -930,10 +952,10 @@ pub(super) unsafe fn acquire_reader(r: RsRef, byob: bool) -> Result<ReaderRef, A
     if s.reader_handle().is_some() {
         return Err(AcquireError::Locked);
     }
-    let (state, error) = (s.state, s.error_value());
+    let (state, error, drained) = (s.state, s.error_value(), s.chunks_empty());
     drop(rec);
     let closed_p = internal_promise();
-    if state == ReadableState::Closed {
+    if state == ReadableState::Closed && drained {
         js_promise_resolve(closed_p, f64::from_bits(TAG_UNDEFINED));
     } else if state == ReadableState::Errored {
         js_promise_reject(closed_p, f64::from_bits(error));

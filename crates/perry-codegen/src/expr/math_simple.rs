@@ -111,6 +111,7 @@ pub(super) fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) 
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     )
 }
 

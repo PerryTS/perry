@@ -348,8 +348,13 @@ fn compute_object_cache_key_with_env(
         "worker_tls_globals",
         if opts.program_has_worker { "1" } else { "0" },
     );
-    // The entry module's `main` registers every worker entry of the program.
+    // The entry module's `main` registers every worker entry of the program
+    // and arms the built-in-member guard with the program's direct calls.
     if opts.is_entry_module {
+        h.field(
+            "direct_builtin_members",
+            &perry_hir::builtin_write_flag::direct_members(),
+        );
         h.field(
             "worker_entries",
             &format!("{:?}", perry_codegen::worker_entries()),
@@ -920,8 +925,12 @@ fn compute_object_cache_key_with_env(
             // have a slot here; a class without any keeps its key.
             if !c.unlisted_fields.is_empty() {
                 buf.push_str(":unlisted=");
-                for (before, private) in &c.unlisted_fields {
-                    let name = private.as_deref().unwrap_or("[]");
+                for (before, field) in &c.unlisted_fields {
+                    let name = match field {
+                        perry_codegen::UnlistedField::Private(name) => name.as_str(),
+                        perry_codegen::UnlistedField::WellKnownSymbol(symbol) => symbol,
+                        perry_codegen::UnlistedField::Computed => "[]",
+                    };
                     buf.push_str(&format!("{before}{name},"));
                 }
                 buf.push('|');

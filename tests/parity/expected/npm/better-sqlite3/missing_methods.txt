@@ -1,0 +1,11 @@
+typed TypeError Perry does not support Database.function() of better-sqlite3
+undefined TypeError Perry does not support Database.explain() of better-sqlite3
+undefined TypeError Perry does not support Database.backup() of better-sqlite3
+undefined TypeError Perry does not support Database.serialize() of better-sqlite3
+undefined TypeError Perry does not support Database.function() of better-sqlite3
+undefined TypeError Perry does not support Database.aggregate() of better-sqlite3
+undefined TypeError Perry does not support Database.table() of better-sqlite3
+undefined TypeError Perry does not support Database.loadExtension() of better-sqlite3
+undefined TypeError Perry does not support Database.defaultSafeIntegers() of better-sqlite3
+undefined TypeError Perry does not support Database.unsafeMode() of better-sqlite3
+own

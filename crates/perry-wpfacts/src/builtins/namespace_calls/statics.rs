@@ -36,23 +36,12 @@ fn promise_resolve_reject(m: &mut Model, name: &str, call: CallId) {
     ret_tok(m, call, p);
 }
 
-/// ECMA-262 27.2.1.5 NewPromiseCapability(C): a Promise static called with a
-/// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
-/// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
-/// the modeled capability executor so `resolve`/`reject` callbacks receive the
-/// `settled` value and the `rejected` reason without leaking `TOP`. Returns
-/// the node holding the capability's promise, the object `new C` made, which
-/// `resolve`, `reject` and the combinators return (27.2.4.7.1 PromiseResolve,
-/// 27.2.4.1 step 9); `None` when `this` is `%Promise%`.
-fn promise_capability_this(
-    m: &mut Model,
-    call: CallId,
-    settled: NodeId,
-    rejected: NodeId,
-) -> Option<NodeId> {
+/// The `this` of a Promise static call, as a node; `None` when it is
+/// `%Promise%` or absent.
+fn combinator_this(m: &mut Model, call: CallId) -> Option<NodeId> {
     let promise_tok = m.tok(TokKind::Builtin(BuiltinNs::Promise));
     let c = m.calls[call as usize].clone();
-    let this = match (m.cur_this, c.this) {
+    Some(match (m.cur_this, c.this) {
         (Some(t), _) if t == promise_tok => return None,
         (Some(t), _) => {
             let n = m.node_l("promise-cap-this");
@@ -67,7 +56,25 @@ fn promise_capability_this(
         }
         (None, ThisArg::Node(n)) => n,
         (None, ThisArg::Undef) => return None,
-    };
+    })
+}
+
+/// ECMA-262 27.2.1.5 NewPromiseCapability(C): a Promise static called with a
+/// constructor `this` other than `%Promise%` (`Promise.resolve.call(C, v)`,
+/// `Promise.all.call(Z, [])`, `Sub.resolve(v)`) runs `new C(executor)` using
+/// the modeled capability executor so `resolve`/`reject` callbacks receive the
+/// `settled` value and the `rejected` reason without leaking `TOP`. Returns
+/// the node holding the capability's promise, the object `new C` made, which
+/// `resolve`, `reject` and the combinators return (27.2.4.7.1 PromiseResolve,
+/// 27.2.4.1 step 9); `None` when `this` is `%Promise%`.
+fn promise_capability_this(
+    m: &mut Model,
+    call: CallId,
+    settled: NodeId,
+    rejected: NodeId,
+) -> Option<NodeId> {
+    let this = combinator_this(m, call)?;
+    let c = m.calls[call as usize].clone();
     let executor = collections::capability_executor(m, call, settled, rejected);
     let ex = m.node_l("promise-cap-executor");
     m.add_tok(ex, executor);
@@ -136,13 +143,13 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
         None | Some("uncaughtException") => ArgList::Projected,
         Some(_) => ArgList::Complete,
     };
-    let _ = collections::cb_call_in(m, call, cb, ThisArg::Undef, args, list, h);
+    collections::cb_run_in(m, call, cb, ThisArg::Undef, args, list, h);
 }
 
 /// The event names perry-runtime and perry-stdlib emit on the process
-/// object with arguments, each a case of `process_host_args`. Every other
-/// name (the signals and `disconnect`, emitted with no argument, and names
-/// the host never emits) gets nothing from the host.
+/// object with arguments, each a case of `process_host_args`, beside the
+/// signals ([`is_signal_event`]). Every other name (`disconnect`, emitted with
+/// no argument, and names the host never emits) gets nothing from the host.
 /// `tests::process_listeners` derives the emitted names from the runtime
 /// sources and checks them against this list.
 pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
@@ -156,6 +163,12 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
     "message",
     "workerMessage",
 ];
+
+/// Whether `event` can name a signal: os/signal.rs gives every signal event
+/// the name of its signal.
+fn is_signal_event(event: &str) -> bool {
+    event.starts_with("SIG")
+}
 
 /// What the host hands a process listener of `event` (`None`: any event)
 /// when it emits it, by position:
@@ -176,6 +189,8 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
 ///   which may hold a Date;
 /// - `workerMessage`: (the clone of the message, the sender's thread id)
 ///   (perry-stdlib worker_threads/direct_message.rs `deliver_worker_message`);
+/// - a signal: (its name, its number) (os_process_emitter.rs
+///   `js_process_signal_drain`);
 /// - every other name: nothing.
 ///
 /// The reported value and the promises are `Model::host_report` and
@@ -230,7 +245,16 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
         m.add_prim(a1, prim::NUM);
         len = 2;
     }
-    debug_assert!(event.is_none_or(|e| (len > 0) == PROCESS_EVENTS_WITH_ARGS.contains(&e)));
+    if event.is_none_or(is_signal_event) {
+        m.add_prim(a0, prim::STR);
+        m.add_prim(a1, prim::NUM);
+        len = 2;
+    }
+    debug_assert!(
+        event.is_none_or(
+            |e| (len > 0) == (is_signal_event(e) || PROCESS_EVENTS_WITH_ARGS.contains(&e))
+        )
+    );
     [a0, a1][..len].to_vec()
 }
 
@@ -868,16 +892,14 @@ pub(in crate::builtins) fn ns_method_inner(
         (BuiltinNs::Number, _) if name == "raw" => {
             // `String.raw` reads `raw` and its elements.
             implicit_args(m, call, "String.raw template", Protocol::Any);
-            ret_prim(m, call, prim::ALL);
-            let pb = site_tmpl(m, call, "primbox");
-            ret_tok(m, call, pb);
+            ret_undescribed(m, call);
         }
         (BuiltinNs::Number | BuiltinNs::BigInt, _) | (BuiltinNs::String, _) => {
             implicit_args(m, call, "ToPrimitive", Protocol::ToPrimitive);
-            ret_prim(m, call, prim::ALL);
             if name == "raw" || name == "split" {
-                let pb = site_tmpl(m, call, "primbox");
-                ret_tok(m, call, pb);
+                ret_undescribed(m, call);
+            } else {
+                ret_prim(m, call, prim::ALL);
             }
         }
         // Rule SYMFOR-CALL (ECMA-262 20.4.2.2, the GlobalSymbolRegistry):
@@ -1124,13 +1146,15 @@ pub(in crate::builtins) fn ns_method_inner(
             } else {
                 Recv::Own
             };
-            unknown_method_at(
-                m,
-                call,
-                &format!("argument of builtin {ns:?}.{n}"),
-                None,
-                recv,
-            )
+            let why = format!("argument of builtin {ns:?}.{n}");
+            if recv == Recv::Own {
+                // Its function value is bound to the namespace: without a
+                // receiver too it may run what that object keeps.
+                let t = m.tok(TokKind::Builtin(ns));
+                let r = m.reason(&why);
+                m.held_state_sink(t, r);
+            }
+            unknown_method_at(m, call, &why, None, recv)
         }
     }
 }

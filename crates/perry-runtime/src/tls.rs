@@ -1227,8 +1227,11 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
     let Some(obj) = object_ptr(options) else {
         return;
     };
+    // TLS over the caller's own socket opens no connection.
+    let socket = JSValue::from_bits(get_field(obj, "socket").to_bits());
+    let dials = socket.is_undefined() || socket.is_null();
     let port = get_field(obj, "port");
-    if object_has_own(obj, "port") {
+    if dials && object_has_own(obj, "port") {
         let port_js = JSValue::from_bits(port.to_bits());
         if !port_js.is_number() {
             crate::fs::validate::throw_type_error_with_code(
@@ -1237,7 +1240,7 @@ fn validate_connect_options(options: f64, require_endpoint: bool) {
             );
         }
         crate::net_validate::js_net_validate_connect_port(port);
-    } else if require_endpoint && !object_has_own(obj, "socket") {
+    } else if require_endpoint && dials {
         crate::fs::validate::throw_type_error_with_code(
             "The \"options.port\" argument must be specified",
             "ERR_MISSING_ARGS",
@@ -1305,8 +1308,8 @@ fn explicit_tls_option(options: f64, name: &str) -> Option<f64> {
 }
 
 /// Return a rustls-friendly protocol mask: bit 0 is TLS 1.2, bit 1 is TLS 1.3,
-/// and bit 2 alone means that the options allow neither. Per-call options (including a SecureContext) win over mutable
-/// module defaults.
+/// or `TLS_VERSIONS_NONE`. Per-call options (including a SecureContext) win over
+/// mutable module defaults.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1329,7 +1332,7 @@ pub extern "C" fn js_tls_effective_version_mask(options: f64) -> i32 {
     };
     let allows = |version| i32::from((min..=max).contains(&version));
     match allows(2) | allows(3) << 1 {
-        0 => 0b100,
+        0 => perry_abi::TLS_VERSIONS_NONE,
         mask => mask,
     }
 }
@@ -1445,7 +1448,7 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
 }
 
 /// What a SecureContext keeps of its options, in its `context`.
-const SECURE_CONTEXT_FIELDS: [&str; 8] = [
+const SECURE_CONTEXT_FIELDS: [&str; 9] = [
     "ca",
     "cert",
     "crl",
@@ -1454,6 +1457,7 @@ const SECURE_CONTEXT_FIELDS: [&str; 8] = [
     "maxVersion",
     "secureProtocol",
     "ALPNProtocols",
+    "allowPartialTrustChain",
 ];
 
 /// The object with the `SECURE_CONTEXT_FIELDS` of `value`: the `context` of a

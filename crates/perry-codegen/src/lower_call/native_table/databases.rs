@@ -7,8 +7,8 @@ pub(super) const DATABASES_ROWS: &[NativeModSig] = &[
         has_receiver: false,
         method: "default",
         class_filter: None,
-        runtime: "js_sqlite_open",
-        args: &[NA_STR],
+        runtime: "js_better_sqlite3_open",
+        args: &[NA_F64, NA_F64],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
@@ -20,7 +20,10 @@ pub(super) const DATABASES_ROWS: &[NativeModSig] = &[
         args: &[NA_STR],
         ret: NR_HANDLE_ID,
     },
-    // stmt.run/get/all/iterate take JS-side variadic params. The runtime
+    // A method of better-sqlite3 without a row reaches the extension's method
+    // dispatch, which knows how many arguments the call has.
+    //
+    // stmt.run/get/all take JS-side variadic params. The runtime
     // consumes them as a single `*const ArrayHeader`, so VarArgsAsArray
     // packs every user-supplied arg into a real JS array before the call.
     NativeModSig {
@@ -50,22 +53,6 @@ pub(super) const DATABASES_ROWS: &[NativeModSig] = &[
         args: &[NA_VARARGS],
         ret: NR_GCPTR,
     },
-    // `stmt.raw([toggle])` — flips the statement into raw mode and
-    // returns the same handle so `stmt.raw().all(...)` chains. drizzle's
-    // PreparedQuery.values() relies on this; without it `stmt.raw` is
-    // undefined and the call surfaces as `(number).all is not a
-    // function` deeper in the chain. Refs #643. The optional `toggle`
-    // arg isn't threaded through the dispatch yet (always enables);
-    // extend `args` if a real downstream needs `.raw(false)`.
-    NativeModSig {
-        module: "better-sqlite3",
-        has_receiver: true,
-        method: "raw",
-        class_filter: None,
-        runtime: "js_sqlite_stmt_raw",
-        args: &[],
-        ret: NR_HANDLE_ID,
-    },
     // `stmt.columns()` — the result columns' metadata. ActiveRecord's
     // SQLite adapter reads the declared `type` of each to decide whether to
     // turn safe integers on; without this the call reads `undefined` and
@@ -79,36 +66,32 @@ pub(super) const DATABASES_ROWS: &[NativeModSig] = &[
         args: &[],
         ret: NR_GCPTR,
     },
-    // `stmt.safeIntegers([toggle])` — INTEGER columns come back as BigInt.
-    // Returns the same handle so the call chains, as `raw()` does. Unlike
-    // `raw`, the toggle IS threaded through, because the adapter calls
-    // `setReadBigInts(true)` explicitly.
     NativeModSig {
         module: "better-sqlite3",
         has_receiver: true,
-        method: "safeIntegers",
+        method: "exec",
         class_filter: None,
-        runtime: "js_sqlite_stmt_safe_integers",
+        runtime: "js_better_sqlite3_exec",
         args: &[NA_F64],
         ret: NR_HANDLE_ID,
     },
     NativeModSig {
         module: "better-sqlite3",
         has_receiver: true,
-        method: "exec",
+        method: "pragma",
         class_filter: None,
-        runtime: "js_sqlite_exec",
-        args: &[NA_STR],
-        ret: NR_VOID,
+        runtime: "js_better_sqlite3_pragma",
+        args: &[NA_F64, NA_F64],
+        ret: NR_F64,
     },
     NativeModSig {
         module: "better-sqlite3",
         has_receiver: true,
         method: "close",
         class_filter: None,
-        runtime: "js_sqlite_close",
+        runtime: "js_better_sqlite3_close",
         args: &[],
-        ret: NR_VOID,
+        ret: NR_HANDLE_ID,
     },
     // ========== bun:sqlite ==========
     NativeModSig {

@@ -48,9 +48,9 @@ unsafe fn dispatch_handle_proto_method(
     ))
 }
 
-/// Call an own callable property of a native handle (`res.writeHead = hook;
-/// res.writeHead(200)`) with `this` bound to the handle. `None` when the
-/// handle's bag holds no own callable under `method_name`.
+/// Call an own property of a native handle (`res.writeHead = hook;
+/// res.writeHead(200)`) with `this` bound to the handle, throwing when it is
+/// no function. `None` when the handle has no such own property.
 unsafe fn dispatch_handle_own_method(
     object: f64,
     handle_id: usize,
@@ -64,12 +64,15 @@ unsafe fn dispatch_handle_own_method(
         method_name.len(),
     )?;
     let bits = own.to_bits();
-    if (bits >> 48) != 0x7FFD {
-        return None;
-    }
-    let closure_ptr = (bits & crate::value::POINTER_MASK) as usize;
-    if closure_ptr == 0 || !crate::closure::is_closure_ptr(closure_ptr) {
-        return None;
+    if crate::builtins::arithmetic::js_value_typeof_tag(own)
+        != crate::builtins::arithmetic::ValueTypeofTag::Function as u32
+    {
+        crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            method_name.as_ptr(),
+            method_name.len(),
+        );
     }
     let bound = crate::closure::clone_closure_rebind_this(bits, object);
     Some(crate::closure::native_call_value_this(

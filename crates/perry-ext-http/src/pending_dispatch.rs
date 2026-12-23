@@ -1,6 +1,11 @@
 use super::*;
 use perry_ffi::TransientRootScope;
 
+unsafe extern "C" {
+    fn js_microtasks_pending() -> i32;
+    fn js_promise_run_microtasks() -> i32;
+}
+
 /// Drain the pending HTTP-event queue and fire user callbacks. Events remain
 /// in the shared queue until selected so re-entrant event-loop pumps can make
 /// progress on later response chunks (#5783).
@@ -58,6 +63,10 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
             match ev {
                 PendingHttpEvent::Socket { request_handle } => {
                     client_events::fire_request_socket_event(request_handle);
+                    // What a listener did to the socket comes before the answer.
+                    if js_microtasks_pending() != 0 {
+                        js_promise_run_microtasks();
+                    }
                 }
                 PendingHttpEvent::SignalAbort { request_handle } => {
                     client_abort::handle_request_signal_abort(request_handle);
@@ -121,8 +130,8 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                     request_handle,
                     error_message,
                 } => client_events::handle_error_event(request_handle, &error_message),
-                PendingHttpEvent::RefusedIdentity { request_handle } => {
-                    client_events::handle_refused_identity_event(request_handle);
+                PendingHttpEvent::ProgramError { request_handle } => {
+                    client_events::handle_program_error_event(request_handle);
                 }
                 PendingHttpEvent::CodedError {
                     request_handle,
@@ -149,14 +158,16 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 }
                 PendingHttpEvent::Abort { request_handle } => {
                     client_events::fire_request_event_listeners(request_handle, "abort");
-                    client_events::fire_request_close_once(request_handle);
-                    finish_agent_request(request_handle, false);
+                    end_request(request_handle);
                 }
                 PendingHttpEvent::ResponseDestroyed { request_handle } => {
                     client_events::handle_response_destroyed_event(request_handle);
                 }
                 PendingHttpEvent::Flushed { request_handle } => {
                     client_events::handle_flushed_event(request_handle);
+                }
+                PendingHttpEvent::Written { request_handle } => {
+                    client_events::handle_written_event(request_handle);
                 }
                 PendingHttpEvent::Continue { request_handle } => {
                     client_events::fire_request_event_listeners(request_handle, "continue");

@@ -89,6 +89,7 @@ fn lower_key(ctx: &mut FnCtx<'_>, key: &Expr, len: usize) -> Result<String> {
         ctx.clamp_u8_functions,
         ctx.integer_returning_functions,
         ctx.i32_identity_functions,
+        ctx.unsigned_i32_locals,
     ) {
         return lower_expr_as_i32(ctx, key);
     }

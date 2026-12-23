@@ -92,10 +92,10 @@ pub unsafe extern "C" fn js_response_new(
     status_text_ptr: *const StringHeader,
     headers_handle: f64,
 ) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[status, headers_handle]);
-    // Taking the stream can run an async-iterable body's JS: root the one
-    // string argument still read afterwards.
+    // Taking the stream can run an async-iterable body's JS: root the
+    // arguments still read afterwards.
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let headers_init = scope.root_nanbox_f64(headers_handle);
     let status_text = (!status_text_ptr.is_null()).then(|| scope.root_string_ptr(status_text_ptr));
     let (pending_bytes, file_error) = match take_pending_fetch_body() {
         Some(Err(error)) => (Some(Vec::new()), Some(error)),
@@ -117,13 +117,13 @@ pub unsafe extern "C" fn js_response_new(
     // iterable of pairs, a Proxy) or absent (`undefined`, or the 0.0
     // sentinel codegen passes when the init names no headers): copy it the
     // way `new Headers(init)` would, which throws for `null` as node does.
-    let mut headers = match headers_handle.to_bits() {
+    let mut headers = match headers_init.get_nanbox_u64() {
         0 | TAG_UNDEFINED => HeadersStore::default(),
-        _ => headers::headers_store_from_init(headers_handle),
+        _ => headers::headers_store_from_init(headers_init.get_nanbox_f64()),
     };
     if let Some(content_type) = body_content_type {
         if headers.get("content-type").is_none() {
-            headers.set("content-type", content_type);
+            headers.set("content-type", &content_type);
         }
     }
     // A Response owns a private copy of the list: an init Headers object is

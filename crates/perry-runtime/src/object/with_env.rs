@@ -62,19 +62,23 @@ pub extern "C" fn js_with_has_binding(bindings: f64, key: *const StringHeader) -
     if key.is_null() {
         return 0;
     }
-    let bindings = to_object_bindings(bindings);
-    if !has_property(bindings, key) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key = scope.root_string_ptr(key);
+    let bindings = scope.root_nanbox_f64(to_object_bindings(bindings));
+    if !key.with_const_ptr(|key| has_property(bindings.get_nanbox_f64(), key)) {
         return 0;
     }
-
-    let unscopables_symbol = crate::symbol::well_known_symbol("unscopables");
-    let unscopables_symbol_value = js_nanbox_pointer(unscopables_symbol as i64);
-    let unscopables =
-        unsafe { crate::symbol::js_object_get_symbol_property(bindings, unscopables_symbol_value) };
-    let unscopables_value = JSValue::from_bits(unscopables.to_bits());
-    if unscopables_value.is_pointer() {
-        let unscopables_ptr = unscopables_value.as_pointer::<ObjectHeader>();
-        let blocked = js_object_get_field_by_name_f64(unscopables_ptr, key);
+    let symbol = crate::symbol::well_known_symbol("unscopables");
+    let unscopables = unsafe {
+        crate::symbol::js_object_get_symbol_property(
+            bindings.get_nanbox_f64(),
+            js_nanbox_pointer(symbol as i64),
+        )
+    };
+    let unscopables = JSValue::from_bits(unscopables.to_bits());
+    if unscopables.is_pointer() {
+        let obj = unscopables.as_pointer::<ObjectHeader>();
+        let blocked = key.with_const_ptr(|key| js_object_get_field_by_name_f64(obj, key));
         if js_is_truthy(blocked) != 0 {
             return 0;
         }
@@ -96,14 +100,20 @@ pub extern "C" fn js_with_set_binding(
     value: f64,
     strict: i32,
 ) -> f64 {
-    let coerced = to_object_bindings(bindings);
-    if strict != 0 && !has_property(coerced, key) {
-        crate::error::js_throw_reference_error_unresolvable_assignment(key_as_value(key));
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let key = scope.root_string_ptr(key);
+    let rhs = scope.root_nanbox_f64(value);
+    let target = scope.root_nanbox_f64(to_object_bindings(bindings));
+    if strict != 0 && !key.with_const_ptr(|key| has_property(target.get_nanbox_f64(), key)) {
+        crate::error::js_throw_reference_error_unresolvable_assignment(
+            key.with_const_ptr(key_as_value),
+        );
     }
+    let coerced = target.get_nanbox_f64();
     crate::proxy::js_put_value_set(
         coerced,
-        crate::value::js_nanbox_string(key as i64),
-        value,
+        key.with_const_ptr(key_as_value),
+        rhs.get_nanbox_f64(),
         coerced,
         strict,
     )

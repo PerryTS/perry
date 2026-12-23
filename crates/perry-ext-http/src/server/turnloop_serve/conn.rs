@@ -1094,7 +1094,6 @@ fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, Pars
             request: f64::from_bits(JsValue::UNDEFINED.bits()),
             response: f64::from_bits(JsValue::UNDEFINED.bits()),
             route: None,
-            skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue,

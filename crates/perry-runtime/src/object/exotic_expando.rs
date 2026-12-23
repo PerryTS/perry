@@ -561,15 +561,20 @@ pub(crate) fn exotic_put_value_set(
 ) -> Option<f64> {
     let (addr, kind) = exotic_expando_kind_of_value(target)?;
     if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
-        unsafe { crate::symbol::js_object_set_symbol_property(target, property_key, value) };
-        return Some(value);
+        return Some(unsafe {
+            crate::symbol::js_object_set_symbol_property(target, property_key, value)
+        });
     }
     let name = unsafe { super::metadata_key_to_string(property_key) }?;
-    let ok = unsafe { exotic_set_property(addr, kind, &name, value, receiver) };
-    if !ok && strict != 0 {
-        crate::error::throw_immutable_write(0, &name);
-    }
-    Some(value)
+    Some(crate::typedarray_props::store_keeping_value(
+        value,
+        |live| {
+            let ok = unsafe { exotic_set_property(addr, kind, &name, live(), receiver) };
+            if !ok && strict != 0 {
+                crate::error::throw_immutable_write(0, &name);
+            }
+        },
+    ))
 }
 
 #[cfg(test)]

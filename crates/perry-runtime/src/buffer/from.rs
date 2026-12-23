@@ -1,8 +1,12 @@
 use super::*;
 use std::borrow::Cow;
 
-fn throw_invalid_buffer_from_first_arg() -> ! {
-    let message = b"The first argument must be of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object.";
+fn throw_invalid_buffer_from_first_arg(value: f64) -> ! {
+    let message = format!(
+        "The first argument must be of type string or an instance of Buffer, ArrayBuffer, or \
+         Array or an Array-like Object. Received {}",
+        crate::validators::received::describe_received(value)
+    );
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::node_submodules::register_error_code_pub(msg, "ERR_INVALID_ARG_TYPE");
     crate::exception::throw_core(crate::error::CoreError::type_error(msg))
@@ -86,8 +90,7 @@ pub fn string_bytes_in_encoding(text: &[u8], encoding: i32) -> Cow<'_, [u8]> {
     }
 }
 
-/// Map a JS string value (NaN-boxed, pointer-tagged, or raw `*const StringHeader`
-/// bitcast to f64) to the integer encoding tag expected by `js_buffer_from_string`
+/// Map a JS string value (heap or inline) to the integer encoding tag expected by `js_buffer_from_string`
 /// and `js_buffer_to_string`:
 /// - 0 = utf8 / utf-8 (fallback default)
 /// - 1 = hex
@@ -102,6 +105,10 @@ pub fn string_bytes_in_encoding(text: &[u8], encoding: i32) -> Cow<'_, [u8]> {
 /// resolved to a string literal.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_encoding_tag_from_value(value: f64) -> i32 {
+    // Only a String names an encoding; no other value is read as one.
+    if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+        return 0;
+    }
     let str_ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if str_ptr.is_null() || (str_ptr as usize) < 0x1000 {
         return 0;
@@ -150,11 +157,7 @@ pub extern "C" fn js_encoding_tag_from_value(value: f64) -> i32 {
 
 fn buffer_byte_from_js_value(value: f64) -> u8 {
     let number = crate::builtins::js_number_coerce(value);
-    if number.is_finite() {
-        ((number as i64) & 0xFF) as u8
-    } else {
-        0
-    }
+    super::dataview::wrap_to_u64(number, 8) as u8
 }
 
 unsafe fn buffer_from_object_value_of(
@@ -170,9 +173,12 @@ unsafe fn buffer_from_object_value_of(
         return None;
     }
 
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(original_value);
     let value_of_key = js_string_from_bytes(b"valueOf".as_ptr(), 7);
     let value_of = crate::object::js_object_get_field_by_name(
-        ptr as *const crate::object::ObjectHeader,
+        crate::value::js_nanbox_get_pointer(source.get_nanbox_f64())
+            as *const crate::object::ObjectHeader,
         value_of_key,
     );
     if !value_of.is_pointer() {
@@ -184,13 +190,13 @@ unsafe fn buffer_from_object_value_of(
     }
 
     let converted = crate::object::js_native_call_method(
-        original_value,
+        source.get_nanbox_f64(),
         b"valueOf".as_ptr() as *const i8,
         7,
         ptr::null(),
         0,
     );
-    if converted.to_bits() == original_value.to_bits() {
+    if converted.to_bits() == source.get_nanbox_f64().to_bits() {
         return None;
     }
     let converted_value = crate::JSValue::from_bits(converted.to_bits());
@@ -296,7 +302,7 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
         || jsval.is_bigint()
         || unsafe { crate::symbol::js_is_symbol(f64::from_bits(bits)) != 0 }
     {
-        throw_invalid_buffer_from_first_arg();
+        throw_invalid_buffer_from_first_arg(value_f64);
     }
 
     // Extract the raw pointer
@@ -313,6 +319,12 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
 
     if ptr < 0x1000 {
         return super::pool::copy(0);
+    }
+
+    // A Request, Response, Blob, FormData or web stream is a registry id, not
+    // an address: there is no header to probe, and none of them is array-like.
+    if crate::value::addr_class::is_handle_band(ptr) {
+        throw_invalid_buffer_from_first_arg(value_f64);
     }
 
     // ArrayBuffer / SharedArrayBuffer inputs create a Buffer view over the
@@ -334,16 +346,26 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
                 .copy_from_slice(&source);
         });
         buf
-    } else if let Some(buf) = unsafe { buffer_from_object_value_of(ptr, value_f64, encoding) } {
-        buf
-    } else if let Some(buf) = unsafe { buffer_from_array_like_object(ptr) } {
-        buf
-    } else if let Some(buf) = unsafe { buffer_from_object_to_primitive(value_f64, encoding) } {
-        buf
-    } else if crate::array::clean_arr_ptr(ptr as *const ArrayHeader).is_null() {
-        throw_invalid_buffer_from_first_arg()
     } else {
-        js_buffer_from_array(ptr as *const ArrayHeader)
+        // Each step can allocate or run the program's code, and move the object.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let source = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ptr as i64));
+        let ptr = || crate::value::js_nanbox_get_pointer(source.get_nanbox_f64()) as usize;
+        if let Some(buf) =
+            unsafe { buffer_from_object_value_of(ptr(), source.get_nanbox_f64(), encoding) }
+        {
+            buf
+        } else if let Some(buf) = unsafe { buffer_from_array_like_object(ptr()) } {
+            buf
+        } else if let Some(buf) =
+            unsafe { buffer_from_object_to_primitive(source.get_nanbox_f64(), encoding) }
+        {
+            buf
+        } else if crate::array::clean_arr_ptr(ptr() as *const ArrayHeader).is_null() {
+            throw_invalid_buffer_from_first_arg(source.get_nanbox_f64())
+        } else {
+            js_buffer_from_array(ptr() as *const ArrayHeader)
+        }
     }
 }
 

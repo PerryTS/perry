@@ -168,6 +168,7 @@ mod nested_namespace;
 mod object_static;
 mod os;
 mod patched_builtin_call;
+pub(in crate::lower) use patched_builtin_call::report_written_builtin;
 mod patched_proto_call;
 mod post_args_dispatch;
 mod prescans;
@@ -290,10 +291,16 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
     // #12643: a namespace call dynamic code may redirect is lowered as usual
     // and then guarded by its namespace's shadow bit.
     let mut ns_guard = None;
+    let named = patched_builtin_call::named_builtin_call(ctx, call);
     let result = lower_call_inner(ctx, call, &mut ns_guard).map(|fast| match ns_guard {
         Some(guard) => guard.wrap(fast),
         None => fast,
     });
+    if let (Some(named), Ok(lowered)) = (named, &result) {
+        if !patched_builtin_call::reads_member(lowered, &named, call.args.len()) {
+            crate::patched_builtins::note_direct_call(&ctx.source_file_path, named);
+        }
+    }
     ctx.suppress_stdlib_dispatch_guard_once = prev_suppress;
     // Restore: drop any native-instance tags this call's pre-scans
     // added (and anything nested calls left above the mark — those
@@ -336,6 +343,11 @@ fn lower_call_inner(
     // reactive desugar fires, return it directly.
     if let Some(desugared) = run_call_prescans(ctx, call)? {
         return Ok(desugared);
+    }
+    // STATICWRITE1: a constructor static or global binding the program
+    // writes is called through its value, before any arm binds it by name.
+    if let Some(expr) = patched_builtin_call::try_written_static_call(ctx, call)? {
+        return Ok(expr);
     }
 
     // Compile-time intrinsics + legacy CJS/UMD bare-callee shapes
@@ -542,7 +554,7 @@ fn lower_call_inner(
         }
         ast::Callee::Expr(expr) => {
             // Check for super.method() call
-            if let ast::Expr::SuperProp(super_prop) = expr.as_ref() {
+            if let ast::Expr::SuperProp(super_prop) = native_module::unwrap_ts_wrappers(expr) {
                 if let (Some(home_id), Some(spread_args)) = (
                     ctx.object_super_home_stack.last().copied(),
                     spread_args.as_ref(),

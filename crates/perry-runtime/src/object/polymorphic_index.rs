@@ -60,6 +60,12 @@ unsafe fn rooted_property_key_set(raw: u64, idx: f64, value: f64) {
     let value_handle = scope.root_nanbox_f64(value);
     let key = crate::object::js_to_property_key(idx);
     let key_h = scope.root_nanbox_f64(key);
+    // The built-in-member guard: `idx` is a run-time key.
+    crate::builtin_write_guard::checked_set(
+        crate::value::js_nanbox_pointer(recv.get_raw_const_ptr::<ObjectHeader>() as i64),
+        key_h.get_nanbox_f64(),
+        value_handle.get_nanbox_f64(),
+    );
     let key = key_h.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let recv_bits =
@@ -533,7 +539,9 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
     }
 
     if let Some(index) = numeric_key_u32_index(idx) {
-        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value) }.is_some() {
+        if unsafe { arguments_object_set_index(raw as *mut ObjectHeader, index, value, 0) }
+            .is_some()
+        {
             return;
         }
     }

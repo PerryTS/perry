@@ -68,7 +68,14 @@ fn connect(
     client: &Arc<ClientConfig>,
     name: &str,
 ) -> Result<(bool, Client), rustls::Error> {
-    let (config, accepted) = tls.accept();
+    handshake(tls.accept(), client, name)
+}
+
+fn handshake(
+    (config, accepted): (Arc<ServerConfig>, Arc<Accepted>),
+    client: &Arc<ClientConfig>,
+    name: &str,
+) -> Result<(bool, Client), rustls::Error> {
     let mut server = ServerConnection::new(config).unwrap();
     let name = ServerName::try_from(name.to_owned()).unwrap();
     let mut client = ClientConnection::new(client.clone(), name).unwrap();
@@ -406,7 +413,7 @@ fn the_context_that_judged_names_the_issuers() {
 #[test]
 fn options_that_allow_no_version_do_not_make_a_server() {
     let error = ServerTls::new(ServerOptions {
-        version_mask: 0b100,
+        version_mask: perry_ffi::TLS_VERSIONS_NONE,
         ..options(&["cause-ca"])
     });
     assert_eq!(error.unwrap_err().0, "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM");
@@ -479,4 +486,107 @@ fn a_client_of_another_version_gets_its_own_code() {
         let code = crate::turnloop_tls::node_code(&error);
         assert_eq!(code, "ERR_SSL_UNSUPPORTED_PROTOCOL");
     }
+}
+
+/// The certificate that the client on `port` is served.
+fn served_on(tls: &Arc<ServerTls>, port: u16) -> Result<Vec<u8>, rustls::Error> {
+    let mapped = |port| SocketAddr::from((std::net::Ipv4Addr::LOCALHOST.to_ipv6_mapped(), port));
+    let connection = tls.accept_between(Some(mapped(443)), Some(mapped(port)));
+    let accepted = connection.1.clone();
+    handshake(connection, &client(&[], VERSIONS[1]), "a.test")?;
+    Ok(accepted.certificate())
+}
+
+fn der(name: &str) -> Vec<u8> {
+    chain(&[name])[0].to_vec()
+}
+
+#[test]
+fn a_choice_serves_one_connection() {
+    let _serial = crate::test_serial();
+    let server = || {
+        ServerTls::new(ServerOptions {
+            request_cert: false,
+            ..options(&[])
+        })
+        .unwrap()
+    };
+    let (tls, other) = (server(), server());
+    let address = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    let choose = |port| {
+        let choice = Choice::new(tls.clone(), "a.test".into());
+        choice.connected(address(port), address(443));
+        choice
+    };
+    let api = || ServerOptions {
+        cert: vec![fixture("api-local-cert")],
+        ..options(&[])
+    };
+    let first = choose(1);
+    first.set_context(api()).unwrap();
+    let gone = choose(2);
+    gone.set_context(api()).unwrap();
+    drop(gone);
+    let failed = choose(3);
+    failed.fail("selection failed".into());
+    let unanswered = choose(4);
+
+    for (tls, port, expected) in [
+        (&other, 1, "localhost-cert"),
+        (&tls, 2, "localhost-cert"),
+        (&tls, 1, "api-local-cert"),
+        (&tls, 1, "localhost-cert"),
+        (&tls, 4, "localhost-cert"),
+    ] {
+        assert_eq!(served_on(tls, port).unwrap(), der(expected), "{port}");
+    }
+    assert!(served_on(&tls, 3).is_err());
+    for taken in [first, unanswered] {
+        assert!(Choice::find(taken.id()).is_none());
+    }
+}
+
+#[test]
+fn set_key_cert_needs_a_pair() {
+    let _serial = crate::test_serial();
+    let given = |key: &[&str], cert: &[&str]| ServerOptions {
+        key: key.iter().map(|name| fixture(name)).collect(),
+        cert: cert.iter().map(|name| fixture(name)).collect(),
+        ..ServerOptions::default()
+    };
+    let pair = given(&["localhost-key"], &["api-local-cert"]);
+    assert_eq!(pair.key_cert(true).unwrap(), Some(der("api-local-cert")));
+    for (options, code) in [
+        (given(&[], &[]), ""),
+        (given(&["localhost-key"], &[]), ""),
+        (
+            given(&[], &["api-local-cert"]),
+            "ERR_SSL_PASSED_A_NULL_PARAMETER",
+        ),
+    ] {
+        assert_eq!(options.key_cert(true).unwrap_err().0, code);
+        assert_eq!(options.key_cert(false).unwrap(), None);
+    }
+}
+
+#[test]
+fn a_star_stops_at_a_dot() {
+    for (pattern, name, expected) in [
+        ("*", "", true),
+        ("*", "a.test", false),
+        ("*.TEST", "a.test", true),
+        ("*.test", "a.b.test", false),
+        ("a*c.test", "abcbc.test", true),
+        ("a*b*.t*t", "aXbYb.test", true),
+        ("a*b.test", "ac.b.test", false),
+        ("a.test**", "a.test", true),
+        ("a.test", "a.tes", false),
+    ] {
+        let matches = name_matches(pattern.as_bytes(), name.as_bytes());
+        assert_eq!(matches, expected, "{pattern} {name}");
+    }
+    // Trying every split between the stars would not end.
+    let pattern = format!("{}b.test", "*a".repeat(40));
+    let name = format!("{}.test", "a".repeat(200));
+    assert!(!name_matches(pattern.as_bytes(), name.as_bytes()));
 }

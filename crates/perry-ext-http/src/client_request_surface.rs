@@ -3,7 +3,9 @@ use super::*;
 #[derive(Default)]
 pub(super) struct ClientRequestSurfaceState {
     aborted: bool,
-    destroyed: bool,
+    pub(super) destroyed: bool,
+    /// `url` as the constructor parsed it, until the transport takes it.
+    pub(super) parsed_url: Option<url::Url>,
 }
 
 unsafe extern "C" {
@@ -61,19 +63,26 @@ pub(crate) fn create_client_once_wrapper(
         );
         perry_ffi::set_closure_capture_f64(wrapper_ptr, 4, bool_value(factory_callback));
     }
-    let key = scope.root_nanbox(f64::from_bits(
-        JsValue::from_string_ptr(alloc_string("listener").as_raw()).bits(),
-    ));
+    // Every request has a factory callback, and only `rawListeners` shows its
+    // wrapper.
+    if !factory_callback {
+        name_listener(wrapper.get());
+    }
+    wrapper.get()
+}
+
+/// `wrapper.listener`, the callback a `once` wrapper stands for.
+fn name_listener(wrapper: i64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let wrapper = scope.root_addr(wrapper);
+    let key = scope.root_nanbox(string_value("listener"));
     unsafe {
         js_object_set_field_by_name(
             wrapper.get() as *mut ObjectHeader,
             (key.get().to_bits() & PTR_MASK) as *const StringHeader,
-            f64::from_bits(
-                perry_ffi::JsValue::from_object_ptr(callback.get() as usize as *mut u8).bits(),
-            ),
+            perry_ffi::closure_capture_f64(wrapper.get() as *const RawClosureHeader, 2),
         );
     }
-    wrapper.get()
 }
 
 extern "C" fn client_once_wrapper(
@@ -162,10 +171,10 @@ extern "C" fn client_once_wrapper(
         if array.is_null() {
             return js_closure_call_array(callback, this, std::ptr::null(), 0);
         }
-        // The rest ABI creates this fresh, unshifted argument array for this
-        // invocation; no JS callback has run since it was packed.
-        let args = (array as *const u8).add(8) as *const f64;
-        js_closure_call_array(callback, this, args, (*array).length as i64)
+        let args: Vec<f64> = (0..(*array).length)
+            .map(|index| f64::from_bits(perry_ffi::js_array_get(array, index).bits()))
+            .collect();
+        js_closure_call_array(callback, this, args.as_ptr(), args.len() as i64)
     }
 }
 
@@ -204,6 +213,23 @@ fn with_state_mut<T>(handle: Handle, f: impl FnOnce(&mut ClientRequestSurfaceSta
 /// the timeout drain path checks this to emit the coded ECONNRESET).
 pub(crate) fn request_destroyed(handle: Handle) -> bool {
     with_state_mut(handle, |state| state.destroyed)
+}
+
+/// The error of a request that ends without a response.
+pub(crate) fn hang_up(request: Handle) {
+    let error = perry_ffi::error_value_with_code(
+        "socket hang up",
+        "ECONNRESET",
+        perry_ffi::ErrorKind::Error,
+    );
+    with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+        req.program_error_bits = error.bits();
+    });
+}
+
+/// Whether the program called `req.abort()`.
+pub(crate) fn request_aborted(handle: Handle) -> bool {
+    with_state_mut(handle, |state| state.aborted)
 }
 
 fn find_header_key(req: &ClientRequestHandle, name: &str) -> Option<String> {
@@ -329,6 +355,11 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
         "aborted" => with_state_mut(handle, |state| state.aborted),
         "destroyed" => with_state_mut(handle, |state| state.destroyed),
         "finished" | "writableEnded" | "writableFinished" => ended,
+        "writableNeedDrain" => {
+            !ended
+                && !client_events::request_gone(handle)
+                && get_handle_mut::<ClientRequestHandle>(handle).is_some_and(|req| req.need_drain)
+        }
         "reusedSocket" => get_handle_mut::<ClientRequestHandle>(handle)
             .map(|request| request.reused_socket)
             .unwrap_or(false),
@@ -432,6 +463,30 @@ pub extern "C" fn js_http_client_request_abort(handle: Handle) -> f64 {
     undefined_value()
 }
 
+/// Take down the socket of a request whose response was destroyed unread. The
+/// response's queued edges emit the request's `'close'`; until then
+/// `req.destroyed` is false, as in Node.
+pub(crate) fn abandon(handle: Handle) {
+    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.completed = true);
+    crate::client_turnloop::cancel(handle);
+    // SAFETY: called from a JS callback's native frame, like `req.destroy()`.
+    unsafe { finish_agent_request(handle, false) };
+}
+
+/// The request has not emitted `'close'`.
+pub(crate) fn is_open(handle: Handle) -> bool {
+    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| !req.close_emitted).unwrap_or(false)
+}
+
+/// The response's queued edges end this request; see [`abandon`].
+pub(crate) fn close_is_owed(handle: Handle) -> bool {
+    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.incoming_handle)
+        .and_then(|incoming| {
+            with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.request_close)
+        })
+        .unwrap_or(false)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) -> Handle {
     if !is_client_request_handle(handle) {
@@ -440,7 +495,7 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
     let already = with_state_mut(handle, |state| {
         std::mem::replace(&mut state.destroyed, true)
     });
-    if already {
+    if already || close_is_owed(handle) {
         return handle;
     }
     // #4909 — Node teardown: destroying an in-flight request (sent, no
@@ -449,9 +504,11 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
     // the response instead (`PendingHttpEvent::ResponseDestroyed`). A request
     // that never went out, or whose response completed, just gets the
     // (once-only) `'close'`.
+    let mut socket_due = false;
     let (in_flight, incoming) = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
         let was_completed = req.completed;
         req.completed = true;
+        socket_due = !was_completed && req.socket_due;
         let open = !was_completed && req.ended;
         (
             open && req.incoming_handle == 0,
@@ -459,6 +516,9 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
         )
     })
     .unwrap_or((false, 0));
+    if socket_due {
+        return handle;
+    }
     let response_open = incoming != 0
         && perry_ffi::with_handle::<IncomingMessageHandle, _, _>(incoming, |im| !im.complete)
             .unwrap_or(false);
@@ -474,26 +534,13 @@ pub extern "C" fn js_http_client_request_destroy(handle: Handle, _error: f64) ->
         return handle;
     }
     if in_flight {
-        unsafe {
-            client_events::fire_request_error_listeners(
-                handle,
-                f64::from_bits(
-                    perry_ffi::error_value_with_code(
-                        "socket hang up",
-                        "ECONNRESET",
-                        perry_ffi::ErrorKind::Error,
-                    )
-                    .bits(),
-                ),
-            );
-        }
+        hang_up(handle);
     }
     // Node destroys the socket: the peer sees the close, and nothing more of
     // the exchange is delivered.
     crate::client_turnloop::cancel(handle);
-    client_events::fire_request_close_once(handle);
     unsafe {
-        finish_agent_request(handle, false);
+        end_request(handle);
     }
     crate::client_payloads::park_client_exchange(handle);
     handle
@@ -597,6 +644,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "uncork" => Some(b"uncork"),
         "setNoDelay" => Some(b"setNoDelay"),
         "setSocketKeepAlive" => Some(b"setSocketKeepAlive"),
+        "onSocket" => Some(b"onSocket"),
+        "emit" => Some(b"emit"),
         _ => None,
     };
     if let Some(name) = method {
@@ -609,7 +658,7 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| string_value(&req.method))
                 .unwrap_or_else(undefined_value)
         }
-        "agent" => unsafe { crate::request_agent::property(handle)? },
+        "agent" => crate::request_agent::property(handle)?,
         "protocol" => with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
             url::Url::parse(&req.url)
                 .map(|u| string_value(&format!("{}:", u.scheme())))
@@ -652,6 +701,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),
         "writableEnded" => js_http_client_request_writable_ended(handle),
         "writableFinished" => js_http_client_request_writable_finished(handle),
+        "writableHighWaterMark" => client_outgoing::DEFAULT_HIGH_WATER_MARK as f64,
+        "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
         "socket" | "connection" => js_http_client_request_socket(handle),
         _ => return None,
     })
@@ -769,6 +820,11 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
                 .unwrap_or_default();
             let scope = perry_ffi::TransientRootScope::enter();
             let callbacks = scope.root_addrs(&callbacks);
+            let factory =
+                get_handle::<ClientRequestHandle>(handle).map_or(0, |req| req.response_raw_wrapper);
+            if raw && event == "response" && factory != 0 {
+                name_listener(factory);
+            }
             let array = unsafe { perry_ffi::js_array_alloc(callbacks.len() as u32) };
             let array = scope.root_nanbox(f64::from_bits(JsValue::from_object_ptr(array).bits()));
             for callback in callbacks {
@@ -867,6 +923,16 @@ fn dispatch_method(handle: Handle, method: &str, args: &[f64]) -> Option<f64> {
             undefined_value()
         }
         "cork" | "uncork" | "setNoDelay" | "setSocketKeepAlive" => undefined_value(),
+        "onSocket" => {
+            let arg = |index: usize| args.get(index).copied().unwrap_or_else(undefined_value);
+            unsafe { crate::agent::connect::settle(handle, arg(0), arg(1)) };
+            undefined_value()
+        }
+        "emit" => {
+            let event = string_arg(args, 0).unwrap_or_default();
+            let args = args.get(1..).unwrap_or_default();
+            bool_value(unsafe { client_events::emit_request_event(handle, &event, args) })
+        }
         _ => return None,
     })
 }

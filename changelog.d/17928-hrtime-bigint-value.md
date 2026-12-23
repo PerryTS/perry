@@ -1,0 +1,1 @@
+`const { bigint } = process.hrtime` and `const h = process.hrtime; if (h.bigint)` see the function, and `h.bigint()` no longer throws "process.hrtime.bigint is not supported" in a program that uses `process` for nothing else.

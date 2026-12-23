@@ -146,6 +146,7 @@ mod class_decl_self_binding;
 mod fresh_class_extends_renamed;
 mod instanceof_rhs;
 mod literal_shape;
+mod object_method_identity;
 mod typed_array_from_map_fn;
 
 #[test]

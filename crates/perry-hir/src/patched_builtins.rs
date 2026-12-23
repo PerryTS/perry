@@ -71,8 +71,29 @@ pub struct PatchedBuiltins {
     /// compiler (`PERRY_NS_PAIRS=1` turns it on for a facts run); the
     /// facts-on lowering of phase B2 picks one arm from the verdict.
     pub namespace_pairs: bool,
+    /// STATICWRITE1: the property names the program stores onto receivers the
+    /// scan cannot resolve (`o.m = v`, `o["m"] = v`). A key the scan cannot
+    /// read names nothing: the runtime refuses such a store onto a built-in
+    /// member (`perry-runtime` `builtin_write_guard`); it is `*` when the
+    /// program turned that guard off ([`crate::builtin_write_flag`]).
+    /// Kept apart from the entries, which per-call queries iterate; read
+    /// only for a holder handed on as a value ([`STATIC_ESCAPED`]).
+    pub static_unresolved: BTreeSet<String>,
+    /// STATICWRITE1: the member names of the `$static:` entries. The compiler
+    /// reads such a name at some store, so that store meets no run-time check,
+    /// whichever holder an inlined copy of it writes.
+    pub static_named: BTreeSet<String>,
 }
 impl PatchedBuiltins {
+    /// The entry count the driver's re-lower test compares, without the
+    /// STATICWRITE1 entries: those re-lower only when they flip a call a
+    /// lowered module already bound ([`static_queries_flip`]).
+    pub fn len_without_statics(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|(k, _)| !k.starts_with(STATIC_HOLDER) && k != STATIC_ESCAPED)
+            .count()
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -87,6 +108,8 @@ impl PatchedBuiltins {
     /// global function ([`global_function_patched`]), or the facts pairs?
     pub fn is_inert(&self) -> bool {
         self.entries.is_empty()
+            && self.static_unresolved.is_empty()
+            && self.static_named.is_empty()
             && !self.dynamic_code_reach.rebinds_global_functions()
             && !self.namespace_pairs
     }
@@ -146,15 +169,23 @@ fn global_any_key_store(s: &PatchedBuiltins) -> bool {
     let has = |ns: &str, m: &str| s.contains(&(ns.to_string(), m.to_string()));
     has(GLOBAL_ANY_KEY, ANY_MEMBER)
         || has(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER)
-            && (has("Symbol", "for") || has("Symbol", ANY_MEMBER) || has(NS_ESCAPED, "Symbol"))
+            && (has("Symbol", "for") || has("Symbol", ANY_MEMBER) || namespace_escaped(s, "Symbol"))
 }
 
 /// Pseudo-namespace of a namespace object the program hands on as a value
 /// (`f(Math)`, `const M = Math`, `{ Math }`), keyed `(NS_ESCAPED, ns)`: code
-/// the scan cannot follow may store into any of its members. Read only with
-/// the facts off ([`namespace_member_patched`]); with them on, the call
-/// site's verdict decides (MATHC1).
+/// the scan cannot follow may store into any of its members. `(NS_ESCAPED,
+/// *)`: a member of the global object under a key only known at run time is
+/// handed on (`const o = globalThis[k]`), and any namespace may be that one.
+/// Read only with the facts off ([`namespace_member_patched`]); with them on,
+/// the call site's verdict decides (MATHC1).
 pub const NS_ESCAPED: &str = "$escaped";
+
+/// Is the namespace `ns` handed on as a value ([`NS_ESCAPED`])?
+fn namespace_escaped(s: &PatchedBuiltins, ns: &str) -> bool {
+    let has = |ns: &str| s.contains(&(NS_ESCAPED.to_string(), ns.to_string()));
+    has(ns) || has(ANY_MEMBER)
+}
 
 /// Global functions a bare call binds straight to the runtime (`setTimeout(…)`
 /// lowers to the timer entry, `queueMicrotask(…)` to `Expr::QueueMicrotask`,
@@ -183,6 +214,33 @@ pub const GLOBAL_FUNCTION: &str = "$globalFunction";
 
 pub fn is_global_function(name: &str) -> bool {
     GLOBAL_FUNCTIONS.contains(&name)
+}
+
+/// STATICWRITE1: holder-key prefix of a store into a global holder that is not
+/// a #10848 namespace (a constructor's statics, `Buffer`, `URL`, ...): the
+/// holder is a FREE identifier of the module (bound nowhere in it), so no name
+/// list decides it. `($static:X, m)` = `X.m` written, `($static:X, *)` = a
+/// dynamic key or the whole holder replaced. A call `X.m(..)` it names reads
+/// the property and calls the value ([`static_member_written`]).
+pub const STATIC_HOLDER: &str = "$static:";
+
+/// The holder name of the global object's own members (`globalThis.n = v`,
+/// a bare `n = v`): `($static:%Global%, n)` ([`global_binding_written`]).
+pub const GLOBAL_HOLDER: &str = "%Global%";
+
+/// `($staticEscaped, X)`: the free identifier `X` (or `%Global%`, the global
+/// object) is handed on as a value, so code the scan cannot follow may hold it.
+pub const STATIC_ESCAPED: &str = "$staticEscaped";
+
+/// The member of a `$static:` entry that says the program stores into the
+/// holder under a key the scan cannot read. The runtime checks that store, but
+/// the key may become a constant after the scan, and a constant some other
+/// store names is not checked any more (`perry_transform::static_write_keys`):
+/// a member named anywhere then counts as written on this holder.
+const RUN_TIME_KEY: &str = "$runTimeKey";
+
+fn static_key(holder: &str) -> String {
+    format!("{STATIC_HOLDER}{holder}")
 }
 
 /// Identifiers that name the global object.
@@ -290,6 +348,30 @@ pub(crate) fn object_literal_keys(e: &ast::Expr) -> Option<Vec<String>> {
     Some(keys)
 }
 
+/// Every key an object literal defines, numbers included, or `None` when one is
+/// computed, a spread or an accessor: the run-time check then covers the copy.
+fn stated_literal_keys(e: &ast::Expr) -> Option<BTreeSet<String>> {
+    let ast::Expr::Object(obj) = peel(e) else {
+        return None;
+    };
+    let key = |key: &ast::PropName| match key {
+        ast::PropName::Num(n) => Some(n.value.to_string()),
+        key => prop_name_key(key),
+    };
+    obj.props
+        .iter()
+        .map(|prop| match prop {
+            ast::PropOrSpread::Prop(prop) => match prop.as_ref() {
+                ast::Prop::Shorthand(i) => Some(i.sym.to_string()),
+                ast::Prop::KeyValue(kv) => key(&kv.key),
+                ast::Prop::Method(m) => key(&m.key),
+                _ => None,
+            },
+            ast::PropOrSpread::Spread(_) => None,
+        })
+        .collect()
+}
+
 fn is_index_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit())
 }
@@ -350,6 +432,121 @@ struct Scanner<'a> {
     /// The module's computed keys that are symbols (SYMGLOB1), when the
     /// module may have one.
     symbol_keys: Option<&'a symkey::SymbolKeys>,
+    /// STATICWRITE1: every name the module binds (by name, not by scope).
+    bound: Arc<BTreeSet<String>>,
+    /// `const B = X` / `const B = globalThis.X` for a free `X`, by name.
+    static_aliases: BTreeMap<String, String>,
+    /// The constant strings of the module's `const` bindings and enum members.
+    const_keys: ConstKeys,
+    /// A key the scan cannot read names every member
+    /// ([`crate::builtin_write_flag::allowed`]).
+    unread_keys_name_all: bool,
+}
+
+/// The strings each `const` binding (`k`) and enum member (`E.m`) of a module
+/// may hold, by name and not by scope: a same-named binding elsewhere can only
+/// add a store that never happens.
+#[derive(Default)]
+struct ConstKeys {
+    names: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl ConstKeys {
+    /// Every string key expression `e` may evaluate to, or `None` when the
+    /// module's constants do not say (one unknown operand makes the key a
+    /// run-time one). A number is no name and makes the key unknown too.
+    fn of(&self, e: &ast::Expr) -> Option<BTreeSet<String>> {
+        match peel(e) {
+            ast::Expr::Ident(id) => self.names.get(id.sym.as_ref()).cloned(),
+            ast::Expr::Member(m) => match (peel(&m.obj), static_member_name(&m.prop)) {
+                (ast::Expr::Ident(id), Some(p)) => {
+                    self.names.get(&format!("{}.{p}", id.sym)).cloned()
+                }
+                _ => None,
+            },
+            ast::Expr::Tpl(t) => {
+                let mut out = BTreeSet::from([String::new()]);
+                for (i, quasi) in t.quasis.iter().enumerate() {
+                    let text = quasi.cooked.as_ref()?.as_str()?.to_string();
+                    out = concat_key_sets(&out, &BTreeSet::from([text]))?;
+                    if let Some(e) = t.exprs.get(i) {
+                        out = concat_key_sets(&out, &self.of(e)?)?;
+                    }
+                }
+                Some(out)
+            }
+            ast::Expr::Bin(b) if b.op == ast::BinaryOp::Add => {
+                concat_key_sets(&self.of(&b.left)?, &self.of(&b.right)?)
+            }
+            ast::Expr::Bin(b)
+                if matches!(
+                    b.op,
+                    ast::BinaryOp::LogicalOr
+                        | ast::BinaryOp::LogicalAnd
+                        | ast::BinaryOp::NullishCoalescing
+                ) =>
+            {
+                let mut out = self.of(&b.left)?;
+                out.extend(self.of(&b.right)?);
+                Some(out)
+            }
+            ast::Expr::Cond(c) => {
+                let mut out = self.of(&c.cons)?;
+                out.extend(self.of(&c.alt)?);
+                Some(out)
+            }
+            ast::Expr::Seq(s) => self.of(s.exprs.last()?),
+            ast::Expr::Lit(ast::Lit::Str(s)) => Some(BTreeSet::from([s.value.as_str()?.into()])),
+            _ => None,
+        }
+    }
+}
+
+/// The concatenations of a string of `a` and one of `b`; `None` (unknown)
+/// past 64 of them. The key sets of the scan and of
+/// `perry_transform::static_write_keys` are built with it.
+pub fn concat_key_sets(a: &BTreeSet<String>, b: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+    (a.len() * b.len() <= 64).then(|| {
+        a.iter()
+            .flat_map(|x| b.iter().map(move |y| format!("{x}{y}")))
+            .collect()
+    })
+}
+
+impl Visit for ConstKeys {
+    fn visit_var_decl(&mut self, d: &ast::VarDecl) {
+        if d.kind == ast::VarDeclKind::Const {
+            for decl in &d.decls {
+                if let (ast::Pat::Ident(name), Some(init)) = (&decl.name, &decl.init) {
+                    if let Some(keys) = self.of(init) {
+                        self.names
+                            .entry(name.id.sym.to_string())
+                            .or_default()
+                            .extend(keys);
+                    }
+                }
+            }
+        }
+        d.visit_children_with(self);
+    }
+    fn visit_ts_enum_decl(&mut self, e: &ast::TsEnumDecl) {
+        for member in &e.members {
+            let name = match &member.id {
+                ast::TsEnumMemberId::Ident(i) => i.sym.to_string(),
+                ast::TsEnumMemberId::Str(s) => match s.value.as_str() {
+                    Some(s) => s.to_string(),
+                    None => continue,
+                },
+            };
+            if let Some(keys) = member.init.as_ref().and_then(|init| self.of(init)) {
+                self.names
+                    .entry(format!("{}.{name}", e.id.sym))
+                    .or_default()
+                    .extend(keys);
+            }
+        }
+        e.visit_children_with(self);
+    }
 }
 
 /// Collects `const AP = Array.prototype`-style aliases ahead of the scan, so a
@@ -358,6 +555,115 @@ struct AliasCollector<'a> {
     aliases: &'a mut BTreeMap<String, String>,
     ns_aliases: &'a mut BTreeMap<String, String>,
     global_aliases: &'a mut BTreeSet<String>,
+    static_aliases: &'a mut BTreeMap<String, String>,
+    bound: &'a BTreeSet<String>,
+}
+
+/// `(key, local)` of a destructuring property that binds one name: `{ a }`,
+/// `{ a = v }`, `{ a: b }`, `{ a: b = v }`.
+fn destructured_name(p: &ast::ObjectPatProp) -> Option<(String, String)> {
+    match p {
+        ast::ObjectPatProp::Assign(a) => {
+            let name = a.key.id.sym.to_string();
+            Some((name.clone(), name))
+        }
+        ast::ObjectPatProp::KeyValue(kv) => {
+            let local = match &*kv.value {
+                ast::Pat::Ident(i) => i,
+                ast::Pat::Assign(a) => match &*a.left {
+                    ast::Pat::Ident(i) => i,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some((prop_name_key(&kv.key)?, local.id.sym.to_string()))
+        }
+        ast::ObjectPatProp::Rest(_) => None,
+    }
+}
+
+/// STATICWRITE1: the free holder `X` an expression names: `X` itself (bound
+/// nowhere in the module, not the global object) or `globalThis.X`.
+fn free_holder(e: &ast::Expr, bound: &BTreeSet<String>) -> Option<String> {
+    match peel(e) {
+        ast::Expr::Ident(id) if !bound.contains(id.sym.as_ref()) && !is_global_object(e) => {
+            Some(id.sym.to_string())
+        }
+        ast::Expr::Member(m) if is_global_object(&m.obj) => static_member_name(&m.prop),
+        _ => None,
+    }
+}
+
+/// Every name the module binds anywhere (declarations, parameters, imports).
+struct BoundNames<'a> {
+    out: &'a mut BTreeSet<String>,
+    /// Inside an assignment pattern, whose identifiers are stored to and not
+    /// declared (`X = f`, `[X] = a`, `({ X } = o)`, `for (X of a)`).
+    assigned: bool,
+}
+
+impl BoundNames<'_> {
+    fn within(&mut self, assigned: bool, visit: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.assigned, assigned);
+        visit(self);
+        self.assigned = outer;
+    }
+}
+
+impl Visit for BoundNames<'_> {
+    fn visit_binding_ident(&mut self, b: &ast::BindingIdent) {
+        if !self.assigned {
+            self.out.insert(b.id.sym.to_string());
+        }
+    }
+    fn visit_assign_target(&mut self, t: &ast::AssignTarget) {
+        self.within(true, |v| t.visit_children_with(v));
+    }
+    fn visit_for_head(&mut self, head: &ast::ForHead) {
+        let assigned = matches!(head, ast::ForHead::Pat(_));
+        self.within(assigned, |v| head.visit_children_with(v));
+    }
+    fn visit_expr(&mut self, e: &ast::Expr) {
+        self.within(false, |v| e.visit_children_with(v));
+    }
+    fn visit_fn_decl(&mut self, f: &ast::FnDecl) {
+        self.out.insert(f.ident.sym.to_string());
+        f.visit_children_with(self);
+    }
+    fn visit_fn_expr(&mut self, f: &ast::FnExpr) {
+        if let Some(i) = &f.ident {
+            self.out.insert(i.sym.to_string());
+        }
+        f.visit_children_with(self);
+    }
+    fn visit_class_decl(&mut self, c: &ast::ClassDecl) {
+        self.out.insert(c.ident.sym.to_string());
+        c.visit_children_with(self);
+    }
+    fn visit_class_expr(&mut self, c: &ast::ClassExpr) {
+        if let Some(i) = &c.ident {
+            self.out.insert(i.sym.to_string());
+        }
+        c.visit_children_with(self);
+    }
+    fn visit_import_default_specifier(&mut self, s: &ast::ImportDefaultSpecifier) {
+        self.out.insert(s.local.sym.to_string());
+    }
+    fn visit_import_star_as_specifier(&mut self, s: &ast::ImportStarAsSpecifier) {
+        self.out.insert(s.local.sym.to_string());
+    }
+    fn visit_import_named_specifier(&mut self, s: &ast::ImportNamedSpecifier) {
+        self.out.insert(s.local.sym.to_string());
+    }
+    fn visit_ts_enum_decl(&mut self, e: &ast::TsEnumDecl) {
+        self.out.insert(e.id.sym.to_string());
+    }
+    fn visit_ts_module_decl(&mut self, m: &ast::TsModuleDecl) {
+        if let ast::TsModuleName::Ident(i) = &m.id {
+            self.out.insert(i.sym.to_string());
+        }
+        m.visit_children_with(self);
+    }
 }
 
 impl Visit for AliasCollector<'_> {
@@ -369,6 +675,17 @@ impl Visit for AliasCollector<'_> {
                 self.ns_aliases.insert(name.id.sym.to_string(), ns);
             } else if is_global_object(init) {
                 self.global_aliases.insert(name.id.sym.to_string());
+            } else if let Some(x) = free_holder(init, self.bound) {
+                self.static_aliases.insert(name.id.sym.to_string(), x);
+            }
+        }
+        // `const { Buffer: B, crypto } = globalThis`: each name is the holder
+        // of that global binding.
+        if let (ast::Pat::Object(o), Some(init)) = (&d.name, &d.init) {
+            if is_global_object(init) {
+                for (key, local) in o.props.iter().filter_map(destructured_name) {
+                    self.static_aliases.insert(local, key);
+                }
             }
         }
         d.visit_children_with(self);
@@ -421,14 +738,108 @@ impl Scanner<'_> {
             // GUARDED on `Pristine(ns)`, which the runtime's global-object
             // store funnel sets for whichever writer rebinds the namespace
             // (DEC 255).
+            // STATICWRITE1: a static key names the global binding and
+            // replaces the holder of that name.
+            if let Some(n) = &member {
+                self.add_static(GLOBAL_HOLDER, Some(n.clone()));
+                self.add(static_key(n), None);
+            }
             match member {
                 Some(n) if is_builtin_namespace(&n) => self.add(n, None),
                 Some(n) if is_global_function(&n) => self.add(GLOBAL_FUNCTION.into(), Some(n)),
                 // `globalThis.process = {…}` replaces node:process.
                 Some(n) if n == "process" => self.add("node:process".into(), None),
                 Some(_) => {}
-                None => self.add(GLOBAL_ANY_KEY.into(), None),
+                None => {
+                    self.add(GLOBAL_ANY_KEY.into(), None);
+                    if self.unread_keys_name_all {
+                        self.add(static_key(GLOBAL_HOLDER), None);
+                    }
+                }
             }
+        } else if member.is_some() || self.unread_keys_name_all {
+            // A key the scan cannot read names no member: the runtime refuses
+            // the store ([`PatchedBuiltins::static_unresolved`]).
+            match self.static_holder(target) {
+                Some(x) => self.add_static(&x, member),
+                // STATICWRITE1: a receiver the scan cannot resolve may be a
+                // holder handed on as a value ([`STATIC_ESCAPED`]).
+                None => {
+                    let m = member.unwrap_or_else(|| ANY_MEMBER.to_string());
+                    self.out.static_unresolved.insert(m);
+                }
+            }
+        }
+    }
+
+    /// A `$static:` entry, its member also in [`PatchedBuiltins::static_named`].
+    fn add_static(&mut self, holder: &str, member: Option<String>) {
+        if let Some(m) = &member {
+            self.out.static_named.insert(m.clone());
+        }
+        self.add(static_key(holder), member);
+    }
+
+    /// A write onto `target` under a computed key: for every fact but the
+    /// static ones a dynamic key; for those a write of each string the key may
+    /// be, or a run-time key ([`RUN_TIME_KEY`]) when the module's constants do
+    /// not say.
+    fn record_computed_write(&mut self, target: &ast::Expr, key: &ast::Expr) {
+        self.record_write(target, None);
+        match self.const_keys.of(key) {
+            Some(names) => {
+                for name in names {
+                    self.record_static_name(target, name);
+                }
+            }
+            None => self.record_run_time_key(target),
+        }
+    }
+
+    /// A write onto `target` under a key the scan cannot read: it names
+    /// nothing, and the runtime checks it. Kept for a holder the scan resolves
+    /// ([`RUN_TIME_KEY`]); an unresolved receiver holds only a holder that was
+    /// handed on ([`STATIC_ESCAPED`]).
+    fn record_run_time_key(&mut self, target: &ast::Expr) {
+        if is_global_object(target)
+            || matches!(peel(target), ast::Expr::Ident(id) if self.global_aliases.contains(id.sym.as_ref()))
+        {
+            self.add(static_key(GLOBAL_HOLDER), Some(RUN_TIME_KEY.into()));
+        } else if let Some(x) = self.static_holder(target) {
+            self.add(static_key(&x), Some(RUN_TIME_KEY.into()));
+        }
+    }
+
+    /// The static part of [`Self::record_write`] for one member name.
+    fn record_static_name(&mut self, target: &ast::Expr, name: String) {
+        let ident_in = |set: &dyn Fn(&str) -> bool| matches!(peel(target), ast::Expr::Ident(id) if set(id.sym.as_ref()));
+        if node_ns::resolve(target, &self.node_bindings).is_some()
+            || namespace_receiver(target).is_some()
+            || ident_in(&|n| self.ns_aliases.contains_key(n))
+            || prototype_receiver(target, &self.proto_aliases).is_some()
+        {
+            return;
+        }
+        if is_global_object(target) || ident_in(&|n| self.global_aliases.contains(n)) {
+            self.add_static(GLOBAL_HOLDER, Some(name.clone()));
+            self.add(static_key(&name), None);
+        } else if let Some(x) = self.static_holder(target) {
+            self.add_static(&x, Some(name));
+        } else {
+            self.out.static_unresolved.insert(name);
+        }
+    }
+
+    /// STATICWRITE1: the free holder a store target names, through an alias.
+    fn static_holder(&self, target: &ast::Expr) -> Option<String> {
+        match peel(target) {
+            ast::Expr::Ident(id) if self.static_aliases.contains_key(id.sym.as_ref()) => {
+                self.static_aliases.get(id.sym.as_ref()).cloned()
+            }
+            ast::Expr::Member(m) if matches!(peel(&m.obj), ast::Expr::Ident(id) if self.global_aliases.contains(id.sym.as_ref())) => {
+                static_member_name(&m.prop)
+            }
+            _ => free_holder(target, &self.bound),
         }
     }
 
@@ -438,6 +849,7 @@ impl Scanner<'_> {
             if let Some(kind) = self.symbol_key(&c.expr) {
                 return self.record_symbol_keyed_write(&m.obj, kind);
             }
+            return self.record_computed_write(&m.obj, &c.expr);
         }
         self.record_write(&m.obj, key);
     }
@@ -478,9 +890,27 @@ impl Scanner<'_> {
             ast::SimpleAssignTarget::TsNonNull(x) => &x.expr,
             ast::SimpleAssignTarget::TsTypeAssertion(x) => &x.expr,
             ast::SimpleAssignTarget::TsSatisfies(x) => &x.expr,
+            ast::SimpleAssignTarget::SuperProp(s) => return self.record_super_target(s),
             _ => return,
         };
         self.record_target_expr(inner);
+    }
+
+    /// `super.m = v` / `super[k] = v` stores onto `this`, a receiver the scan
+    /// does not resolve: a borrowed method takes it from its caller
+    /// (`o.m.call(Buffer)`). A key the constants do not say is a run-time one.
+    fn record_super_target(&mut self, s: &ast::SuperPropExpr) {
+        let names = match &s.prop {
+            ast::SuperProp::Ident(p) => Some(BTreeSet::from([p.sym.to_string()])),
+            ast::SuperProp::Computed(c) => self.const_keys.of(&c.expr),
+        };
+        match names {
+            Some(names) => self.out.static_unresolved.extend(names),
+            None if self.unread_keys_name_all => {
+                self.out.static_unresolved.insert(ANY_MEMBER.into());
+            }
+            None => {}
+        }
     }
 
     /// An assignment target given as an expression: under parentheses or a
@@ -505,6 +935,12 @@ impl Scanner<'_> {
         if let Some(ns) = node_ns {
             self.out.insert(node_ns::entry(&ns, None));
         }
+        // STATICWRITE1: `parseInt = f` / `Buffer = x` (a free name) stores
+        // the global binding.
+        if !self.bound.contains(id.sym.as_ref()) {
+            self.add_static(GLOBAL_HOLDER, Some(id.sym.to_string()));
+            self.add(static_key(id.sym.as_ref()), None);
+        }
         if is_builtin_namespace(id.sym.as_ref()) {
             self.add(id.sym.to_string(), None);
         } else if is_global_function(id.sym.as_ref()) {
@@ -518,6 +954,7 @@ impl Scanner<'_> {
     fn record_pat(&mut self, pat: &ast::Pat) {
         match pat {
             ast::Pat::Expr(e) => self.record_target_expr(e),
+            ast::Pat::Ident(id) => self.record_ident_target(&id.id),
             ast::Pat::Array(a) => {
                 for p in a.elems.iter().flatten() {
                     self.record_pat(p);
@@ -528,7 +965,7 @@ impl Scanner<'_> {
                     match p {
                         ast::ObjectPatProp::KeyValue(kv) => self.record_pat(&kv.value),
                         ast::ObjectPatProp::Rest(r) => self.record_pat(&r.arg),
-                        ast::ObjectPatProp::Assign(_) => {}
+                        ast::ObjectPatProp::Assign(a) => self.record_ident_target(&a.key.id),
                     }
                 }
             }
@@ -623,6 +1060,13 @@ impl Visit for Scanner<'_> {
         u.visit_children_with(self);
     }
 
+    /// `for (X.m of ..)` / `for (X[k] in ..)` stores into its head.
+    fn visit_for_head(&mut self, head: &ast::ForHead) {
+        if let ast::ForHead::Pat(pat) = head {
+            self.record_pat(pat);
+        }
+        head.visit_children_with(self);
+    }
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
         match &a.left {
             // `global.process = process` with the global `process` (no binding
@@ -642,8 +1086,10 @@ impl Visit for Scanner<'_> {
                 }
                 ast::AssignTargetPat::Object(o) => {
                     for p in &o.props {
-                        if let ast::ObjectPatProp::KeyValue(kv) = p {
-                            self.record_pat(&kv.value);
+                        match p {
+                            ast::ObjectPatProp::KeyValue(kv) => self.record_pat(&kv.value),
+                            ast::ObjectPatProp::Assign(a) => self.record_ident_target(&a.key.id),
+                            ast::ObjectPatProp::Rest(r) => self.record_pat(&r.arg),
                         }
                     }
                 }
@@ -704,16 +1150,28 @@ impl Visit for Scanner<'_> {
             }
 
             ("Object" | "Reflect", "defineProperty") | ("Reflect", "set") => {
+                // The store lands on an explicit receiver.
+                if let ("set", Some((false, k)), Some((false, r))) =
+                    (method.as_str(), arg(1), arg(3))
+                {
+                    match str_arg(k) {
+                        Some(name) => self.record_write(r, Some(name)),
+                        None => self.record_computed_write(r, k),
+                    }
+                }
                 let key = match arg(1) {
                     Some((false, k)) => match str_arg(k) {
                         None => match self.symbol_key(k) {
                             Some(kind) => return self.record_symbol_keyed_write(target, kind),
-                            None => None,
+                            None => return self.record_computed_write(target, k),
                         },
                         key => key,
                     },
                     _ => None,
                 };
+                if key.is_none() {
+                    self.record_run_time_key(target);
+                }
                 self.record_write(target, key);
             }
             ("Object", "defineProperties" | "assign") => {
@@ -732,7 +1190,17 @@ impl Visit for Scanner<'_> {
                                 self.record_write(target, Some(k));
                             }
                         }
-                        None => self.record_write(target, None),
+                        None => {
+                            self.record_write(target, None);
+                            match stated_literal_keys(&src.expr).filter(|_| src.spread.is_none()) {
+                                Some(names) => {
+                                    for name in names {
+                                        self.record_static_name(target, name);
+                                    }
+                                }
+                                None => self.record_run_time_key(target),
+                            }
+                        }
                     }
                 }
             }
@@ -791,6 +1259,13 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
     let mut proto_aliases = BTreeMap::new();
     let mut ns_aliases = BTreeMap::new();
     let mut global_aliases = BTreeSet::new();
+    let mut static_aliases = BTreeMap::new();
+    let mut bound = BTreeSet::new();
+    module.visit_with(&mut BoundNames {
+        out: &mut bound,
+        assigned: false,
+    });
+    let bound = Arc::new(bound);
     let mut node_bindings = node_ns::NodeBindings::new();
     module.visit_with(&mut node_ns::BindingCollector {
         bindings: &mut node_bindings,
@@ -799,7 +1274,11 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
         aliases: &mut proto_aliases,
         ns_aliases: &mut ns_aliases,
         global_aliases: &mut global_aliases,
+        static_aliases: &mut static_aliases,
+        bound: &bound,
     });
+    let mut const_keys = ConstKeys::default();
+    module.visit_with(&mut const_keys);
     let binds_process = {
         let mut b = BindsName {
             name: "process",
@@ -808,21 +1287,37 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
         module.visit_with(&mut b);
         b.found
     };
+    let mut escaped = BTreeSet::new();
+    let mut static_escaped = BTreeSet::new();
     symkey::with_symbol_keys(module, |scanned, symbol_keys| {
+        scanned.visit_with(&mut EscapeScan {
+            out: &mut escaped,
+            statics: &mut static_escaped,
+            bound: &bound,
+            static_aliases: &static_aliases,
+            global_aliases: &global_aliases,
+            const_keys: &const_keys,
+            symbol_keys,
+        });
         scanned.visit_with(&mut Scanner {
             out: &mut *out,
             proto_aliases,
             ns_aliases,
-            global_aliases,
+            global_aliases: global_aliases.clone(),
             node_bindings,
             binds_process,
             symbol_keys,
+            bound: bound.clone(),
+            static_aliases: static_aliases.clone(),
+            const_keys,
+            unread_keys_name_all: crate::builtin_write_flag::allowed(),
         })
     });
-    let mut escaped = BTreeSet::new();
-    module.visit_with(&mut EscapeScan { out: &mut escaped });
     for ns in escaped {
         out.insert((NS_ESCAPED.to_string(), ns));
+    }
+    for x in static_escaped {
+        out.insert((STATIC_ESCAPED.to_string(), x));
     }
     // Constant `eval`/`Function` source (any spelling of the evaluator) is
     // program code: its builtin writes are program writes.
@@ -838,17 +1333,175 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
 /// of a member access, a call or `new` callee, the operand of `typeof`, the
 /// right side of `instanceof`. By name, not by scope (a local `Math` can
 /// only add an escape that never happens: a generic call, never a wrong one).
+///
+/// STATICWRITE1: the same positions decide whether a free holder (`Buffer`,
+/// `globalThis.URL`, an alias of one) or the global object itself is handed
+/// on ([`STATIC_ESCAPED`]); a `const B = X` alias declaration is not.
 struct EscapeScan<'a> {
     out: &'a mut BTreeSet<String>,
+    statics: &'a mut BTreeSet<String>,
+    bound: &'a BTreeSet<String>,
+    static_aliases: &'a BTreeMap<String, String>,
+    global_aliases: &'a BTreeSet<String>,
+    const_keys: &'a ConstKeys,
+    symbol_keys: Option<&'a symkey::SymbolKeys>,
+}
+
+/// `("Object", "assign")` for a call `Object.assign(..)` / `Reflect.set(..)`.
+fn builtin_method(c: &ast::CallExpr) -> Option<(&'static str, &str)> {
+    let ast::Callee::Expr(callee) = &c.callee else {
+        return None;
+    };
+    let ast::Expr::Member(m) = peel(callee) else {
+        return None;
+    };
+    let ast::Expr::Ident(owner) = peel(&m.obj) else {
+        return None;
+    };
+    let owner = match owner.sym.as_ref() {
+        "Object" => "Object",
+        "Reflect" => "Reflect",
+        _ => return None,
+    };
+    match &m.prop {
+        ast::MemberProp::Ident(p) => Some((owner, p.sym.as_ref())),
+        _ => None,
+    }
 }
 
 impl EscapeScan<'_> {
     fn ns_ident(e: &ast::Expr) -> bool {
         matches!(peel(e), ast::Expr::Ident(id) if is_builtin_namespace(id.sym.as_ref()))
     }
-    /// Visit `e` unless it is a bare namespace identifier.
+    /// The free holder (or [`GLOBAL_HOLDER`]) an expression's value is.
+    fn holder_of(&self, e: &ast::Expr) -> Option<String> {
+        let global = |e: &ast::Expr| match peel(e) {
+            ast::Expr::Ident(id) => {
+                self.global_aliases.contains(id.sym.as_ref())
+                    || is_global_object(e) && !self.bound.contains(id.sym.as_ref())
+            }
+            _ => false,
+        };
+        match peel(e) {
+            ast::Expr::Ident(_) if global(e) => Some(GLOBAL_HOLDER.to_string()),
+            ast::Expr::Ident(id) => match self.static_aliases.get(id.sym.as_ref()) {
+                Some(x) => Some(x.clone()),
+                None => (!self.bound.contains(id.sym.as_ref())).then(|| id.sym.to_string()),
+            },
+            ast::Expr::Member(m) if global(&m.obj) => static_member_name(&m.prop),
+            _ => None,
+        }
+    }
+    /// The computed member of the global object `e` reads (`globalThis[k]`),
+    /// under a key that is no literal.
+    fn computed_global<'e>(&self, e: &'e ast::Expr) -> Option<&'e ast::ComputedPropName> {
+        let m = reach::member_of(e)?;
+        let ast::MemberProp::Computed(key) = &m.prop else {
+            return None;
+        };
+        (static_member_name(&m.prop).is_none()
+            && self.holder_of(&m.obj).as_deref() == Some(GLOBAL_HOLDER))
+        .then_some(key)
+    }
+    /// `globalThis[key]` is handed on: each builtin its constant keys name,
+    /// or, under a run-time key, any of them (`globalThis` too). A symbol
+    /// names none.
+    fn computed_global_escapes(&mut self, key: &ast::Expr) {
+        if self.symbol_keys.and_then(|k| k.kind(key)).is_some() {
+            return;
+        }
+        match self.const_keys.of(key) {
+            Some(names) => {
+                let namespaces = names.iter().filter(|n| is_builtin_namespace(n)).cloned();
+                self.out.extend(namespaces);
+                self.statics.extend(names);
+            }
+            None => {
+                self.out.insert(ANY_MEMBER.to_string());
+                self.statics.insert(GLOBAL_HOLDER.to_string());
+            }
+        }
+    }
+    /// Visit `e` as the target of a store or a `delete`: `globalThis[k]` is
+    /// not read there.
+    fn target(&mut self, e: &ast::Expr) {
+        match self.computed_global(e) {
+            Some(key) => key.visit_with(self),
+            None => e.visit_with(self),
+        }
+    }
+    /// Visit `e` unless it is a holder (a namespace is still handed on, as
+    /// the namespace rule has it).
+    fn holder_stays(&mut self, e: &ast::Expr) {
+        if Self::ns_ident(e) || self.holder_of(e).is_none() {
+            e.visit_with(self);
+        }
+    }
+    /// Visit an expression whose value is discarded. `Object.assign(X, ..)`
+    /// and `Object.defineProperty(X, ..)` store into `X` (the scan records the
+    /// stores) and hand it on only as their value.
+    fn visit_discarded(&mut self, e: &ast::Expr) {
+        match peel(e) {
+            ast::Expr::Seq(s) => s.exprs.iter().for_each(|e| self.visit_discarded(e)),
+            ast::Expr::Unary(u) if u.op == ast::UnaryOp::Void => self.visit_discarded(&u.arg),
+            ast::Expr::Bin(b)
+                if matches!(b.op, ast::BinaryOp::LogicalAnd | ast::BinaryOp::LogicalOr) =>
+            {
+                b.left.visit_with(self);
+                self.visit_discarded(&b.right);
+            }
+            ast::Expr::Call(c)
+                if matches!(
+                    builtin_method(c),
+                    Some(("Object", "assign" | "defineProperty" | "defineProperties"))
+                ) =>
+            {
+                self.visit_first_arg_stays(c);
+            }
+            e => e.visit_with(self),
+        }
+    }
+    /// A call whose first argument is not handed on.
+    fn visit_first_arg_stays(&mut self, c: &ast::CallExpr) {
+        c.callee.visit_with(self);
+        for (i, arg) in c.args.iter().enumerate() {
+            if i == 0 && arg.spread.is_none() {
+                self.holder_stays(&arg.expr);
+            } else {
+                arg.visit_with(self);
+            }
+        }
+    }
+    /// Is `c` `f.bind(..)` / `f.call(..)` / `f.apply(..)` on a built-in global
+    /// function's value? It does not hand its `this` on: a function the
+    /// program put there instead gets the global object as `this` from an
+    /// ordinary call too.
+    fn binds_global_function(&self, c: &ast::CallExpr) -> bool {
+        let ast::Callee::Expr(callee) = &c.callee else {
+            return false;
+        };
+        let ast::Expr::Member(m) = peel(callee) else {
+            return false;
+        };
+        matches!(
+            static_member_name(&m.prop).as_deref(),
+            Some("bind" | "call" | "apply")
+        ) && match peel(&m.obj) {
+            ast::Expr::Ident(id) => {
+                !self.bound.contains(id.sym.as_ref()) && is_global_function(id.sym.as_ref())
+            }
+            ast::Expr::Member(g) => {
+                self.holder_of(&g.obj).as_deref() == Some(GLOBAL_HOLDER)
+                    && static_member_name(&g.prop).is_some_and(|n| is_global_function(&n))
+            }
+            _ => false,
+        }
+    }
+    /// Visit `e` unless it is a bare namespace identifier or holder.
     fn read_only(&mut self, e: &ast::Expr) {
-        if !Self::ns_ident(e) {
+        if let Some(key) = self.computed_global(e) {
+            key.visit_with(self);
+        } else if !Self::ns_ident(e) && self.holder_of(e).is_none() {
             e.visit_with(self);
         }
     }
@@ -861,9 +1514,68 @@ impl Visit for EscapeScan<'_> {
                 self.out.insert(id.sym.to_string());
             }
         }
+        // A namespace has its own escape entry (above).
+        if matches!(e, ast::Expr::Ident(_) | ast::Expr::Member(_)) && !Self::ns_ident(e) {
+            if let Some(h) = self.holder_of(e) {
+                self.statics.insert(h);
+            }
+        }
+        if let Some(key) = self.computed_global(e) {
+            self.computed_global_escapes(&key.expr);
+        }
         e.visit_children_with(self);
     }
+    fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
+        // `const B = X`: an alias the scan follows, not a hand-on.
+        if let (ast::Pat::Ident(_), Some(init)) = (&d.name, &d.init) {
+            if self.holder_of(init).is_some() && !Self::ns_ident(init) {
+                return;
+            }
+        }
+        // `const { a, b: c } = X` reads members of `X`; the names it takes
+        // from the global object are aliases ([`AliasCollector`]).
+        if let (ast::Pat::Object(o), Some(init)) = (&d.name, &d.init) {
+            let global = self.holder_of(init).as_deref() == Some(GLOBAL_HOLDER);
+            if o.props.iter().all(|p| match destructured_name(p) {
+                Some(_) => true,
+                None => !global && !matches!(p, ast::ObjectPatProp::Rest(_)),
+            }) && (!global || is_global_object(init))
+            {
+                d.name.visit_with(self);
+                self.holder_stays(init);
+                return;
+            }
+        }
+        d.visit_children_with(self);
+    }
+    fn visit_expr_stmt(&mut self, s: &ast::ExprStmt) {
+        self.visit_discarded(&s.expr);
+    }
+    fn visit_seq_expr(&mut self, s: &ast::SeqExpr) {
+        if let Some((last, rest)) = s.exprs.split_last() {
+            rest.iter().for_each(|e| self.visit_discarded(e));
+            last.visit_with(self);
+        }
+    }
+    fn visit_call_expr(&mut self, c: &ast::CallExpr) {
+        // Their value is a boolean, the target only stored into.
+        if matches!(
+            builtin_method(c),
+            Some(("Reflect", "set" | "defineProperty" | "deleteProperty"))
+        ) && c.args.len() <= 3
+            || self.binds_global_function(c)
+        {
+            self.visit_first_arg_stays(c);
+        } else {
+            c.visit_children_with(self);
+        }
+    }
     fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
+        // `globalThis[k].abs = f` stores into it: handed on, also where the
+        // member is only read.
+        if let Some(key) = self.computed_global(&m.obj) {
+            self.computed_global_escapes(&key.expr);
+        }
         self.read_only(&m.obj);
         m.prop.visit_with(self);
     }
@@ -878,10 +1590,22 @@ impl Visit for EscapeScan<'_> {
         n.args.visit_with(self);
     }
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
-        if u.op == ast::UnaryOp::TypeOf {
-            self.read_only(&u.arg);
-        } else {
-            u.visit_children_with(self);
+        match u.op {
+            ast::UnaryOp::TypeOf => self.read_only(&u.arg),
+            ast::UnaryOp::Delete => self.target(&u.arg),
+            _ => u.visit_children_with(self),
+        }
+    }
+    fn visit_pat(&mut self, p: &ast::Pat) {
+        match p {
+            ast::Pat::Expr(e) => self.target(e),
+            _ => p.visit_children_with(self),
+        }
+    }
+    fn visit_simple_assign_target(&mut self, t: &ast::SimpleAssignTarget) {
+        match stores::wrapped_target(t) {
+            Some(e) => self.target(e),
+            None => t.visit_children_with(self),
         }
     }
     fn visit_bin_expr(&mut self, b: &ast::BinExpr) {
@@ -904,6 +1628,9 @@ impl Visit for EscapeScan<'_> {
         if let ast::Prop::Shorthand(id) = p {
             if is_builtin_namespace(id.sym.as_ref()) {
                 self.out.insert(id.sym.to_string());
+            }
+            if let Some(h) = self.holder_of(&ast::Expr::Ident(id.clone())) {
+                self.statics.insert(h);
             }
         }
         p.visit_children_with(self);
@@ -929,18 +1656,27 @@ fn with_set<R>(f: impl FnOnce(&PatchedBuiltins) -> R) -> Option<R> {
     PATCHED.with(|p| p.borrow().as_deref().map(f))
 }
 
+/// May a store the scan does not resolve reach `ns.member` or the global
+/// binding `ns`: `ns` handed on as a value ([`namespace_escaped`]), or a store
+/// of the name `member` or `ns` while the global object, or `ns` read off it,
+/// is handed on ([`static_written_in`]: `const r = c ? o : globalThis;
+/// r.Math.abs = f; r.Number = f`)?
+fn namespace_handed_on(s: &PatchedBuiltins, ns: &str, member: &str) -> bool {
+    namespace_escaped(s, ns) || static_written_in(s, ns, member) || global_written_in(s, ns)
+}
+
 /// May any code replace `ns.member` at run time: a program write to it or to
 /// any member of `ns`, `ns` handed on as a value (code the scan cannot follow
 /// may write into it), or a store into the global object under a non-static
 /// key ([`namespace_call_guarded_by_scan`])? Dynamic code writes no namespace
 /// member (owner rule 2026-11-29). Unlike [`namespace_member_patched`] the
-/// escaped namespace is not left to the facts lowering's pairs: this is for a
+/// handed-on namespace is not left to the facts lowering's pairs: this is for a
 /// caller that needs `ns.member` to be the builtin on every path.
 pub fn namespace_member_replaceable(ns: &str, member: &str) -> bool {
     with_set(|s| {
         s.contains(&(ns.to_string(), member.to_string()))
             || s.contains(&(ns.to_string(), ANY_MEMBER.to_string()))
-            || s.contains(&(NS_ESCAPED.to_string(), ns.to_string()))
+            || namespace_handed_on(s, ns, member)
             || global_any_key_store(s)
     })
     .unwrap_or(false)
@@ -951,19 +1687,187 @@ pub fn namespace_member_patched(ns: &str, member: &str) -> bool {
     with_set(|s| {
         s.contains(&(ns.to_string(), member.to_string()))
             || s.contains(&(ns.to_string(), ANY_MEMBER.to_string()))
-            || (!s.namespace_pairs && s.contains(&(NS_ESCAPED.to_string(), ns.to_string())))
+            || (!s.namespace_pairs && namespace_handed_on(s, ns, member))
     })
     .unwrap_or(false)
 }
 
-/// Is builtin namespace `ns` handed on as a value (`(NS_ESCAPED, ns)`:
-/// `f(Math)`, `const r = cond ? o : Number`)? A store through that value
-/// writes the member on whichever object the reference holds (10.1.9.2), and
-/// that may be the namespace. Under the facts lowering's pairs
-/// [`namespace_member_patched`] leaves this case to the pair's verdict, so a
-/// lowering that makes no pair asks here.
-pub fn namespace_escaped(ns: &str) -> bool {
-    with_set(|s| s.contains(&(NS_ESCAPED.to_string(), ns.to_string()))).unwrap_or(false)
+fn static_written_in(s: &PatchedBuiltins, holder: &str, member: &str) -> bool {
+    let has = |h: &str, m: &str| s.contains(&(static_key(h), m.to_string()));
+    let escaped = |h: &str| s.contains(&(STATIC_ESCAPED.to_string(), h.to_string()));
+    has(holder, member)
+        || has(holder, ANY_MEMBER)
+        || has(GLOBAL_HOLDER, ANY_MEMBER)
+        || (escaped(holder) || escaped(GLOBAL_HOLDER) || has(holder, RUN_TIME_KEY))
+            && named_anywhere(s, member)
+        // The holder itself replaced through the global object.
+        || (escaped(GLOBAL_HOLDER) || has(GLOBAL_HOLDER, RUN_TIME_KEY))
+            && named_anywhere(s, holder)
+}
+
+fn global_written_in(s: &PatchedBuiltins, name: &str) -> bool {
+    s.contains(&(static_key(GLOBAL_HOLDER), name.to_string()))
+        || s.contains(&(static_key(GLOBAL_HOLDER), ANY_MEMBER.to_string()))
+        || (s.contains(&(STATIC_ESCAPED.to_string(), GLOBAL_HOLDER.to_string()))
+            || s.contains(&(static_key(GLOBAL_HOLDER), RUN_TIME_KEY.to_string())))
+            && named_anywhere(s, name)
+}
+
+/// Does some store of the program name `member`, on whatever receiver?
+fn named_anywhere(s: &PatchedBuiltins, member: &str) -> bool {
+    s.static_unresolved.contains(member)
+        || s.static_unresolved.contains(ANY_MEMBER)
+        || s.static_named.contains(member)
+}
+
+/// A call lowering bound to the built-in member it names, without reading the
+/// member off its holder.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DirectCall {
+    /// `X` of `X.m(..)`, `X.y` of `X.y.m(..)`; `None` for a global function.
+    pub holder: Option<String>,
+    pub member: String,
+    /// The holder is an import, which the builtin-write scan does not resolve.
+    pub imported: bool,
+}
+
+impl DirectCall {
+    /// Does the program write the member under a name the compiler reads?
+    fn written_in(&self, s: &PatchedBuiltins) -> bool {
+        match &self.holder {
+            Some(_) if self.imported => named_anywhere(s, &self.member),
+            Some(h) => static_written_in(s, h, &self.member),
+            None => global_written_in(s, &self.member),
+        }
+    }
+}
+
+/// The direct calls of each lowered module, by source path. This is the one
+/// source of what the compiler rewrites: the driver's re-lower test
+/// ([`static_queries_flip`]), the run-time keys ([`unnamed_bound_members`]) and
+/// the members the runtime guard refuses to replace ([`direct_members`]).
+static DIRECT_CALLS: std::sync::Mutex<BTreeMap<String, BTreeSet<DirectCall>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The lowering of module `path` starts (again): its earlier calls are gone.
+pub(crate) fn begin_direct_calls(path: &str) {
+    if let Ok(mut calls) = DIRECT_CALLS.lock() {
+        calls.remove(path);
+    }
+}
+
+pub(crate) fn note_direct_call(path: &str, call: DirectCall) {
+    if let Ok(mut calls) = DIRECT_CALLS.lock() {
+        calls.entry(path.to_string()).or_default().insert(call);
+    }
+}
+
+/// The recorded direct calls of module `path`.
+#[cfg(test)]
+pub(crate) fn direct_calls_of(path: &str) -> BTreeSet<DirectCall> {
+    let calls = DIRECT_CALLS.lock().unwrap();
+    calls.get(path).cloned().unwrap_or_default()
+}
+
+/// Does `set` turn a call some lowered module bound directly into a written
+/// one? The driver then re-lowers, as for any other entry it grew by.
+pub fn static_queries_flip(set: &PatchedBuiltins) -> bool {
+    DIRECT_CALLS.lock().is_ok_and(|calls| {
+        let mut calls = calls.values().flatten();
+        calls.any(|c| !c.imported && c.written_in(set))
+    })
+}
+
+/// The members some direct call is bound to, and the holders it reads them
+/// from, that no store of the scanned source names. A store whose key
+/// became such a constant only after the scan (an inlined parameter, a folded
+/// import) is to the scan a store under a key it cannot read, so it keeps the
+/// run-time check: `perry_transform::static_write_keys`. Empty when the guard
+/// is off.
+pub fn unnamed_bound_members(set: &PatchedBuiltins) -> BTreeSet<String> {
+    if crate::builtin_write_flag::allowed() {
+        return BTreeSet::new();
+    }
+    let Ok(calls) = DIRECT_CALLS.lock() else {
+        return BTreeSet::new();
+    };
+    calls
+        .values()
+        .flatten()
+        .flat_map(|c| c.holder.iter().chain([&c.member]))
+        .filter(|m| !named_anywhere(set, m))
+        .cloned()
+        .collect()
+}
+
+/// The members the program calls directly and never writes by name, one
+/// `holder.member` a line (`.member` for a global function): a store under a
+/// run-time key that replaces one would be ignored by those calls, so the
+/// runtime refuses it (`perry-runtime` `builtin_write_guard`). A member no
+/// call is bound to is not listed: its store is made and used.
+pub fn direct_members(set: &PatchedBuiltins) -> String {
+    let Ok(calls) = DIRECT_CALLS.lock() else {
+        return String::new();
+    };
+    let lines: BTreeSet<String> = calls
+        .values()
+        .flatten()
+        .filter(|c| !c.written_in(set))
+        .map(|c| format!("{}.{}\n", c.holder.as_deref().unwrap_or(""), c.member))
+        .collect();
+    lines.into_iter().collect()
+}
+
+/// STATICWRITE1: may program code have written member `member` of the free
+/// global holder `holder` (`Buffer`, `URL`, `Uint8Array`, ...): a store to it
+/// or to any member of it (or the holder replaced), or the holder (or the
+/// global object) handed on as a value while the program stores that key (or
+/// any key, with `--allow-computed-builtin-writes`) onto a receiver the scan
+/// cannot resolve? A direct call
+/// `holder.member(..)` then reads the property and calls the value.
+pub fn static_member_written(holder: &str, member: &str) -> bool {
+    with_set(|s| static_written_in(s, holder, member)).unwrap_or(false)
+}
+
+/// STATICWRITE1: may program code have stored the global binding `name`
+/// (`globalThis.parseInt = f`, `P.parseInt = f` with `P = globalThis`, a bare
+/// `parseInt = f`), or handed the global object on while it stores key `name`
+/// onto a receiver the scan cannot resolve? An unknown-key store into the
+/// global object never overwrites a builtin global (owner rule 2026-12-13), so
+/// it does not count. A bare call `name(..)` then calls the binding's value.
+pub fn global_binding_written(name: &str) -> bool {
+    with_set(|s| global_written_in(s, name)).unwrap_or(false)
+}
+
+/// Does program code store the built-in constructor `name` on the global
+/// object by that name? `new name(..)` then constructs the value of the global
+/// (ECMA-262 13.3.5.1.1 step 2: GetValue of the constructor reference), of
+/// which no built-in type is known. A store that may only reach it (a run-time
+/// key, or the name on an object the scan does not resolve) does not count:
+/// `new name(..)` does not see such a store.
+pub fn global_constructor_written(name: &str) -> bool {
+    let has = |s: &PatchedBuiltins, m: &str| s.contains(&(static_key(GLOBAL_HOLDER), m.into()));
+    with_set(|s| has(s, name) || has(s, ANY_MEMBER)).unwrap_or(false)
+}
+
+/// `PERRY_STATIC_WRITE_REPORT` reason for a written call: `"written"` when
+/// the program stores the member (or the binding) itself, `"escaped"` when
+/// only the escaped-holder rule (holder or global object handed on + an
+/// unresolved store of that key) sends it through the value.
+pub fn static_write_reason(holder: Option<&str>, member: &str) -> &'static str {
+    let direct = with_set(|s| match holder {
+        Some(h) => {
+            s.contains(&(static_key(h), member.to_string()))
+                || s.contains(&(static_key(h), ANY_MEMBER.to_string()))
+        }
+        None => s.contains(&(static_key(GLOBAL_HOLDER), member.to_string())),
+    })
+    .unwrap_or(false);
+    if direct {
+        "written"
+    } else {
+        "escaped"
+    }
 }
 
 /// NXCALL3: may the program replace member path `path` of node-core module

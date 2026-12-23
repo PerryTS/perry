@@ -227,14 +227,14 @@ fn park_promise(path: f64, data: f64, options: f64, mode: f64) -> f64 {
 /// `fs.promises.appendFile(path, data[, options])`.
 pub(crate) fn defer_append_file_promise(path: f64, data: f64, options: f64) -> f64 {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park_promise(path, data, options, MODE_APPEND_PROMISE)
 }
 
 /// `fs.promises.writeFile(path, data[, options])`.
 pub(crate) fn defer_write_file_promise(path: f64, data: f64, options: f64) -> f64 {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park_promise(path, data, options, MODE_WRITE_PROMISE)
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn defer_append_file_callback(
     callback: *const ClosureHeader,
 ) {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park(
         path,
         data,
@@ -271,7 +271,7 @@ pub(crate) fn defer_write_file_callback(
     callback: *const ClosureHeader,
 ) {
     validate::validate_path_or_fd("path", path, "write");
-    validate::validate_string_or_object_options("options", options);
+    let options = validate::validate_string_or_object_options("options", options);
     park(
         path,
         data,

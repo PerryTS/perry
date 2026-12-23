@@ -1384,12 +1384,15 @@ pub enum Protocol {
     /// lib/internal/util/inspect.js `formatValue` / `formatRaw`): the
     /// `[util.inspect.custom]` hook (what it returns is formatted the same
     /// way), `@@toStringTag`, and for the types it prints before the depth
-    /// check an Error's `stack` / `message` / `name` / `errors`, an
-    /// ArrayBuffer's `byteLength`, a URL's `href`. Each value read is
+    /// check an Error's `stack` / `message` / `name` / `errors` / `cause`,
+    /// a typed array's `length`, an ArrayBuffer's `byteLength`, a URL's
+    /// `href`. Each value read is
     /// formatted the same way and ToString'd. No other key is read: own
     /// values are not shown at depth -1. To name the value it runs
     /// `v instanceof C` for the `constructor` data values on its chain
-    /// (`getConstructorName`; `instance_of_reads`).
+    /// (`getConstructorName`; `instance_of_reads`) and prints their `name`
+    /// (`determineSpecificType`: `'name' in value.constructor`, then its
+    /// [[Get]] and ToString).
     ShallowInspect,
     /// StructuredSerialize (HTML 2.7.3), what `structuredClone` runs: a
     /// [[Get]] of every own value (own getters run), each serialized in
@@ -1537,6 +1540,7 @@ impl Protocol {
                 "message",
                 "name",
                 "errors",
+                "cause",
                 "byteLength",
                 "href",
             ],
@@ -1734,6 +1738,7 @@ mod node_vec;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
+pub(crate) use node_constraints::GuardSeen;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
@@ -3189,6 +3194,21 @@ pub struct Model {
     /// where only a node's constants or interval grew skips the rules
     /// ORDERFIX1 added to the re-run lists (`Cons::rerun_added`).
     pub rerun_sabotage: bool,
+    /// Rule GUARD-ONCE (`solve/guard_once.rs`): the last application of a
+    /// `Cons::Guard` admitted and made its edge for every run
+    /// (`Model::guard_every_run`). Read by the pop right after it applies
+    /// an open guard.
+    pub guard_fired: bool,
+    /// The verdict of that application on all it was given: `Some(None)`
+    /// nothing admitted the test. `None`: the guard's arm was not reached.
+    /// Read by the attach replay, which keeps it (`Model::guard_learn`).
+    pub guard_by: Option<Option<guard::Admit>>,
+    /// Test only: the solve without rule GUARD-ONCE (every guard of a node
+    /// applied to every delta, and replayed on the whole set at attach).
+    /// The rule changes cost alone (`tests::guard_once`).
+    pub guard_once_off: bool,
+    /// Negative controls of rule GUARD-ONCE (`FactsConfig::sabotage`).
+    pub guard_once_sabotage: guard::GuardOnceSabotage,
     /// Negative control (`FactsConfig::sabotage` = `primeq`): rule
     /// R-PRIM-EQ never finds a String equal to a String literal
     /// (`prim_equal`), so an arm such a compare opens is declared dead.
@@ -3359,6 +3379,14 @@ pub struct Model {
     pub(crate) strs_src_at: u32,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
     pub sets: crate::pts::SetTable,
+    /// Set by `add_tokens` when it leaves a delivered token out of the node
+    /// (a marker that crossed into the node's own marker, a member that is
+    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-MEMO)
+    /// clears it before its delivery.
+    pub(crate) left_out: bool,
+    /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
+    /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
+    pub submemo_marker_sabotage: bool,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,
@@ -3455,6 +3483,26 @@ pub struct Model {
     pub forin_copy_read: FxHashMap<(Tok, Tok, NodeId), NodeId>,
     pub enum_named_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId, Atom)>,
     pub enum_any_stores: crate::pts::FxHashSet<(NodeId, NodeId, SiteId)>,
+    /// R-FNPROTO-NOENUM: the functions born with an own `prototype`
+    /// (`Model::born_proto_fn`), by the syntactic kind gen registers.
+    pub born_proto_fns: crate::pts::FxHashSet<FnIdx>,
+    /// R-FNPROTO-NOENUM (b): the store sites `X[k] = v` in `for (k in X)`,
+    /// `X` the one binding the loop enumerates (`Gen::enum_delete_subject`):
+    /// the object stored into is the object enumerated
+    /// (`Model::enum_pair_store`).
+    pub enum_self_sites: crate::pts::FxHashSet<SiteId>,
+    /// R-FNPROTO-NOENUM (b): a subject token of such a site -> the node
+    /// that holds it alone, the receiver of the stores its own keys decide;
+    /// and back.
+    pub enum_pair_recv: FxHashMap<Tok, NodeId>,
+    pub enum_pair_of: FxHashMap<NodeId, Tok>,
+    /// The receiver node of the primitive subjects of such sites.
+    pub enum_pair_prim: Option<NodeId>,
+    /// Test-only negative controls of R-FNPROTO-NOENUM
+    /// (`FactsConfig::sabotage`): 1 `fnprotoarrow` (an arrow function
+    /// counts as born with `prototype`), 2 `fnprotorecv` (the rule applied
+    /// by the receiver of the store, not by the enumerated subject).
+    pub fnproto_noenum_sabotage: u8,
     /// ENUM3: a for-in subject (or chain link) token -> the node its
     /// unknown-key writes reach (`Model::enum_key_watch`).
     pub enum_key_watch: FxHashMap<Tok, NodeId>,
@@ -3602,6 +3650,9 @@ pub struct Model {
     pub enum_lost_keys: crate::pts::FxHashSet<(Tok, EnumFiled, Atom)>,
     /// Calls the runtime makes for a protocol (ToPrimitive, iteration …).
     pub protocol_calls: crate::pts::FxHashSet<CallId>,
+    /// The `[util.inspect.custom]` calls among them, until a function that
+    /// can run them is found (`Model::inspect_hook_found`).
+    pub inspect_hook_calls: crate::pts::FxHashSet<CallId>,
     /// The `join` calls of the Array.prototype.toString model (ECMA-262
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
@@ -4199,6 +4250,12 @@ pub struct Model {
     /// Rule R1 sinks (`builtin_fields_sink`): [namespace holders, of them
     /// holding fields; native function values, of them holding fields].
     pub r1_sinks: [u64; 4],
+    /// Rule KEPT-STATE (`held_state_sink`): the host objects whose kept
+    /// state unknown code may run, with the reason.
+    pub held_state: FxHashMap<Tok, u32>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=heldstate`): an undescribed
+    /// operation runs nothing a host object keeps.
+    pub held_state_sabotage: bool,
     /// FVA 4.3b: a for-in body run's copy of its key variable -> the run's one
     /// key (the variable holds nothing else).
     pub key_nodes: FxHashMap<NodeId, Atom>,
@@ -4619,6 +4676,9 @@ pub struct Model {
     /// access passes a Proxy trap any String or Symbol again
     /// (`Model::proxy_key_arg`).
     pub px_key_num_sabotage: bool,
+    /// Negative control of rule R-PX-ARM (`PERRY_FACTS_SABOTAGE=px_arm`):
+    /// every Proxy operation takes both arms, whatever its trap read holds.
+    pub px_arm_sabotage: bool,
     /// Per module: a Worker of the program may run it (`Gen::worker_side`):
     /// it is reachable from a Worker entry module, or some Worker's entry
     /// is not named. A module past the end counts as one (unknown).

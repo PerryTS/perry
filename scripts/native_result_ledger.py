@@ -197,11 +197,14 @@ LEDGER = Path("scripts/native_result_ledger.tsv")
 # built by `js_web_socket_new`, so its constructor (js_ws_connect) and `on`
 # (js_ws_on) rows left native_table/ws_events.rs. 158 -> 156 rows,
 # 146 -> 144 providers, as the script reports on the resolved tree.
-EXPECTED_ROWS = 150
+EXPECTED_ROWS = 148
 # -6 rows / -5 providers (cc514a0bbc "Construct HTTP servers on their JavaScript
 # receiver"): the node http server rows left native_table/http_server.rs.
 # 156 -> 150 rows, 144 -> 139 providers.
-EXPECTED_PROVIDERS = 139
+# -2 rows / -2 providers (better-sqlite3 Statement raw()/safeIntegers()): both
+# go through the extension's method dispatch, which sees the argument count.
+# 150 -> 148 rows, 139 -> 137 providers.
+EXPECTED_PROVIDERS = 137
 KINDS = {
     "NR_GCPTR",
     "NR_NULLABLE_GCPTR",

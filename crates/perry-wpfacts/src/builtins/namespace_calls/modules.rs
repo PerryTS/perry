@@ -262,7 +262,6 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let record = cached;
     let file = m.node_l("require: resolved file name");
     m.add_prim(file, prim::STR);
-    let hret = m.node_l("require: extension handler result");
     let site = m.calls.len() as CallId;
     let region = m.calls[call as usize].region;
     let _ = m.chain_call(
@@ -277,7 +276,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
             this: ThisArg::Undef,
             args: vec![record, file],
             spread: vec![],
-            ret: hret,
+            ret: crate::model::NO_NODE,
             site,
             region,
             fwd_of: None,
