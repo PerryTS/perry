@@ -367,3 +367,59 @@ fn a_request_the_program_connects_never_dials() {
         }
     });
 }
+
+#[test]
+fn a_flushed_head_keeps_the_body_owed_until_end() {
+    on_mutator(|| {
+        let request = request(false);
+        with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+            req.headers.insert("Expect".into(), "100-continue".into());
+            req.connection = crate::agent::Connection::Ready;
+            req.flushed_early = true;
+        });
+        let state = || {
+            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+                (req.ended, req.continue_body_pending, req.flushed_early)
+            })
+        };
+        unsafe { dispatch_waiting(request) };
+        assert_eq!(state(), Some((false, true, false)));
+        unsafe { client_request_end_impl(request, f64::from_bits(UNDEFINED)) };
+        assert_eq!(state(), Some((true, false, false)));
+    });
+}
+
+#[test]
+fn a_late_answer_closes_only_a_socket_nobody_has() {
+    on_mutator(|| {
+        use crate::agent::connect::settle;
+        use perry_ext_net::native_transport as net;
+        crate::test_runtime::install();
+        let undefined = f64::from_bits(UNDEFINED);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let socket = scope.root_nanbox(net::new_socket(net::ROUTE, undefined));
+        let destroyed = || {
+            let destroyed = net::get(socket.get(), "destroyed");
+            perry_ffi::JsValue::from_bits(destroyed.to_bits()).to_bool()
+        };
+        let waiting = |over: bool| {
+            let request = request(over);
+            with_handle_mut::<ClientRequestHandle, _, _>(request, |req| {
+                req.ended = false;
+                req.connection = crate::agent::Connection::Waiting;
+            });
+            request
+        };
+        let (owner, late, later) = (waiting(false), waiting(true), waiting(true));
+        unsafe {
+            settle(owner, socket.get(), undefined);
+            settle(late, socket.get(), undefined);
+            assert!(!destroyed(), "another request waits to use it");
+            crate::agent::connect::fail(owner, undefined);
+            settle(late, socket.get(), undefined);
+            assert!(!destroyed(), "only the first answer counts");
+            settle(later, socket.get(), undefined);
+        }
+        assert!(destroyed());
+    });
+}

@@ -57,11 +57,18 @@ pub(super) fn reusable(owner: f64, key: &PoolKey) -> bool {
     .unwrap_or(false)
 }
 
+/// `getName` is the program's to override, so it cannot tell whose peer an idle
+/// socket has: the key does.
 pub(super) fn idle(request: Handle, owner: f64) -> bool {
     let socket = RootedSocket::new(owner);
+    let proxy = crate::agent::env_proxy::dialed(socket.value()).map(|(proxy, _)| proxy);
+    let key = perry_ffi::get_handle::<ClientRequestHandle>(request).and_then(|req| {
+        let url = url::Url::parse(&req.url).ok()?;
+        super::pool_key(&url, req.agent_handle, &req.tls, proxy.as_ref()).ok()
+    });
     !has_own_identity_check(request)
         && !destroyed(&socket)
-        && with_conn(&socket, |conn| conn.reusable()).unwrap_or(false)
+        && key.is_some_and(|key| reusable(socket.value(), &key))
 }
 
 fn destroyed(socket: &RootedSocket) -> bool {
@@ -70,6 +77,42 @@ fn destroyed(socket: &RootedSocket) -> bool {
 
 pub(super) fn adopt(owner: f64) {
     attach_http_errors(&RootedSocket::new(owner));
+}
+
+/// The request a socket of the program waits for, until its exchange starts.
+const WAITING: &str = "httpWaiting";
+
+fn set_waiting(owner: f64, request: f64) {
+    let scope = TransientRootScope::enter();
+    let request = scope.root_nanbox(request);
+    net::own_set(net::state(owner), WAITING, request.get());
+}
+
+/// `request` got `owner` and has not ended: a failure of the socket is the
+/// request's.
+pub(super) fn await_end(owner: f64, request: Handle) {
+    set_waiting(
+        owner,
+        f64::from_bits(crate::client_payloads::handle_word(request)),
+    );
+}
+
+fn waiting(socket: &RootedSocket) -> Option<Handle> {
+    let word = net::record_get(net::state(socket.value()), WAITING);
+    let request = crate::agent::connect::request_of(word);
+    perry_ffi::get_handle::<ClientRequestHandle>(request)
+        .filter(|req| {
+            req.connection == crate::agent::Connection::Ready
+                && req.socket_handle
+                    == JsValue::from_bits(socket.value().to_bits()).as_pointer::<u8>() as Handle
+        })
+        .map(|_| request)
+}
+
+/// Whether a request or a pool has this socket.
+pub(super) fn in_use(owner: f64) -> bool {
+    let socket = RootedSocket::new(owner);
+    with_conn(&socket, |_| ()).is_some() || waiting(&socket).is_some()
 }
 
 /// The error a socket closed with, `None` when it closed without one.
@@ -98,7 +141,9 @@ fn arm_identity_check(socket: &RootedSocket, plan: &super::tls::TlsPlan) {
     if callback == 0 {
         return;
     }
-    let accepted = req.tls.check_server_identity_from_agent
+    // A program's `getName` can put several peers under one session key.
+    let accepted = req.connection == crate::agent::Connection::Native
+        && req.tls.check_server_identity_from_agent
         && crate::agent::tls_session_authorized(req.agent_handle, &req.agent_key);
     net::set_identity_check(
         socket.value(),
@@ -182,6 +227,7 @@ pub(super) fn start_on_socket(owner: f64, outbound: Outbound, retry: bool) -> Re
         if let Some(req) = perry_ffi::get_handle_mut::<ClientRequestHandle>(request) {
             req.connection = crate::agent::Connection::Started;
         }
+        set_waiting(socket.value(), f64::from_bits(JsValue::UNDEFINED.bits()));
         if destroyed(&socket) {
             match close_error(&socket) {
                 Some(error) => crate::agent::connect::fail(request, error),
@@ -573,6 +619,18 @@ unsafe extern "C" fn http_socket_closed(
                 "httpCloseListener",
                 f64::from_bits(JsValue::UNDEFINED.bits()),
             );
+        }
+        let socket = RootedSocket::new(owner.get());
+        if let Some(request) = waiting(&socket) {
+            let error = close_error(&socket).unwrap_or_else(|| {
+                let error = perry_ffi::error_value_with_code(
+                    "socket hang up",
+                    "ECONNRESET",
+                    perry_ffi::ErrorKind::Error,
+                );
+                f64::from_bits(error.bits())
+            });
+            crate::agent::connect::fail(request, error);
         }
         f64::from_bits(JsValue::UNDEFINED.bits())
     }

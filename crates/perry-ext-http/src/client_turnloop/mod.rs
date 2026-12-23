@@ -6,11 +6,11 @@
 mod native_client;
 mod pool;
 mod protocol;
-mod proxy;
+pub(crate) mod proxy;
 pub(crate) mod tls;
 mod wire;
 
-use crate::agent::Connection;
+use crate::agent::{env_proxy, Connection};
 use crate::tls_client::TlsOptions;
 use crate::{push_event, ClientRequestHandle, PendingHttpEvent};
 use perry_ffi::turnloop_net as tl;
@@ -118,13 +118,16 @@ pub(crate) struct Outbound {
     pub(crate) mode: Mode,
     pub(crate) reuse: Option<Reuse>,
     /// The program opened the connection (`agent::connect`): the exchange runs
-    /// on its socket or fails. It never dials, so no proxy and no retry apply.
+    /// on its socket or fails. It never dials and never retries.
     pub(crate) program: bool,
     pub(crate) key: PoolKey,
     /// Set for `https:`.
     pub(crate) tls: Option<tls::TlsPlan>,
     /// Set when `NODE_USE_ENV_PROXY=1` selects a proxy for this URL.
     pub(crate) proxy: Option<url::Url>,
+    /// The `CONNECT` target when it is not the URL's: a program's Agent may
+    /// change the host it passes to the built-in `createConnection`.
+    pub(crate) tunnel: Option<(String, u16)>,
     /// Headers the transport adds after the caller's own (the in-process
     /// HTTPS server's forwarding token).
     pub(crate) extra: Vec<(String, String)>,
@@ -132,6 +135,17 @@ pub(crate) struct Outbound {
     /// a worker's exchange runs on the loop thread, which no trace of the
     /// request's heap sees.
     pub(crate) _request_lease: Option<perry_ffi::NativeRegistrationLease>,
+}
+
+impl Outbound {
+    /// The host and port a `CONNECT` asks the proxy for.
+    fn tunnel_to(&self) -> (&str, u16) {
+        self.tunnel
+            .as_ref()
+            .map_or((&self.key.host, self.key.port), |(host, port)| {
+                (host, *port)
+            })
+    }
 }
 
 struct LoopJob(Box<dyn FnOnce() + Send>);
@@ -219,34 +233,67 @@ fn wants_trailers(headers: &HashMap<String, String>) -> bool {
     })
 }
 
-/// Build the owned request. `Err` is the message for a request that cannot be
-/// sent at all (an unparseable URL, bad TLS material, an unusable proxy).
-fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
-    let url = url::Url::parse(request.url).map_err(|e| e.to_string())?;
+/// What a connection must match to carry a request to `url`.
+fn pool_key(
+    url: &url::Url,
+    agent: Handle,
+    tls: &TlsOptions,
+    proxy: Option<&url::Url>,
+) -> Result<PoolKey, String> {
     let https = match url.scheme() {
         "http" => false,
         "https" => true,
         other => return Err(format!("unsupported protocol {other}:")),
     };
-    let host = protocol::dial_host(&url).ok_or_else(|| "missing host".to_string())?;
-    let port = url
-        .port_or_known_default()
-        .unwrap_or(if https { 443 } else { 80 });
+    Ok(PoolKey {
+        agent,
+        https,
+        host: protocol::dial_host(url).ok_or_else(|| "missing host".to_string())?,
+        port: url
+            .port_or_known_default()
+            .unwrap_or(if https { 443 } else { 80 }),
+        proxy: proxy.map(ToString::to_string),
+        tls: if https { tls::identity(tls) } else { 0 },
+    })
+}
+
+/// Build the owned request. `Err` is the message for a request that cannot be
+/// sent at all (an unparseable URL, bad TLS material, an unusable proxy).
+fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
+    let url = url::Url::parse(request.url).map_err(|e| e.to_string())?;
     let (program, pooled) = perry_ffi::get_handle::<ClientRequestHandle>(request.request_handle)
         .map_or((false, false), |req| {
             (req.connection != Connection::Native, req.agent_active)
         });
-    let proxy = if program {
-        None
+    let scope = TransientRootScope::enter();
+    let (proxy, asked) = if program {
+        socket_owner(request.request_handle)
+            .and_then(env_proxy::dialed)
+            .map_or((None, None), |(proxy, asked)| (Some(proxy), asked))
     } else {
-        proxy::proxy_for(&url)?
+        (proxy::proxy_for(&url)?, None)
     };
+    let asked = asked.map(|options| scope.root_nanbox(options));
+    let key = pool_key(&url, request.agent_handle, request.tls, proxy.as_ref())?;
+    let https = key.https;
+    let mut tunnel = None;
     let tls = if https {
-        Some(
-            tls::plan(request.tls, &host)?.with_resumption(crate::request_agent::resumption(
+        // The peer behind the tunnel answers to the options the program gave
+        // `createConnection`, which may be stricter than the request's.
+        let own = asked.map(|options| unsafe {
+            tunnel = env_proxy::target(options.get());
+            let own = crate::tls_client::parse_tls_options(options.get());
+            perry_ffi::with_handle_mut::<ClientRequestHandle, _, _>(
                 request.request_handle,
-                port,
-            )),
+                |req| req.tls = own.clone(),
+            );
+            own
+        });
+        let host = tunnel.as_ref().map_or(&key.host, |(host, _)| host);
+        Some(
+            tls::plan(own.as_ref().unwrap_or(request.tls), host)?.with_resumption(
+                crate::request_agent::resumption(request.request_handle, key.port),
+            ),
         )
     } else {
         None
@@ -286,14 +333,6 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         }
     }
 
-    let key = PoolKey {
-        agent: request.agent_handle,
-        https,
-        host,
-        port,
-        proxy: proxy.as_ref().map(ToString::to_string),
-        tls: if https { tls::identity(request.tls) } else { 0 },
-    };
     Ok(Outbound {
         request_handle: request.request_handle,
         method: request.method.to_string(),
@@ -309,6 +348,7 @@ fn prepare(mut request: Request<'_>) -> Result<Outbound, String> {
         key,
         tls,
         proxy,
+        tunnel,
         extra,
         _request_lease: crate::client_payloads::request_lease(request.request_handle),
     })
@@ -401,6 +441,16 @@ pub(crate) fn idle(request: Handle, socket: f64) -> bool {
 /// Take over the errors of a socket the program handed to a request.
 pub(crate) fn adopt(socket: f64) {
     native_client::adopt(socket);
+}
+
+/// Give `request` the failures of `socket` until its exchange starts.
+pub(crate) fn await_end(socket: f64, request: Handle) {
+    native_client::await_end(socket, request);
+}
+
+/// Whether a request or a pool has `socket`.
+pub(crate) fn in_use(socket: f64) -> bool {
+    native_client::in_use(socket)
 }
 
 pub(crate) fn cancel(request: Handle) {

@@ -162,10 +162,10 @@ extern "C" fn client_once_wrapper(
         if array.is_null() {
             return js_closure_call_array(callback, this, std::ptr::null(), 0);
         }
-        // The rest ABI creates this fresh, unshifted argument array for this
-        // invocation; no JS callback has run since it was packed.
-        let args = (array as *const u8).add(8) as *const f64;
-        js_closure_call_array(callback, this, args, (*array).length as i64)
+        let args: Vec<f64> = (0..(*array).length)
+            .map(|index| f64::from_bits(perry_ffi::js_array_get(array, index).bits()))
+            .collect();
+        js_closure_call_array(callback, this, args.as_ptr(), args.len() as i64)
     }
 }
 

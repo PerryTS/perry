@@ -76,7 +76,7 @@ fn socket_address(value: f64) -> Handle {
 }
 
 /// The client request a value names, 0 for none.
-fn request_of(value: f64) -> Handle {
+pub(crate) fn request_of(value: f64) -> Handle {
     let handle = socket_address(value);
     let known = JsValue::from_bits(value.to_bits());
     let known = known.is_handle() || known.is_pointer();
@@ -87,7 +87,7 @@ fn request_of(value: f64) -> Handle {
     }
 }
 
-fn is_function(value: f64) -> bool {
+pub(super) fn is_function(value: f64) -> bool {
     unsafe { js_value_is_closure(value.to_bits() as i64) != 0 }
 }
 
@@ -358,13 +358,13 @@ unsafe fn create(request: Handle) {
 /// A request that waited in the queue got a slot: `socket` is the one the
 /// previous request left, 0 for none.
 pub(crate) unsafe fn resume(request: Handle, socket: Handle) {
+    let scope = TransientRootScope::enter();
+    let socket = scope.root_addr(socket);
     unsafe {
-        if socket != 0 && client_turnloop::idle(request, handle_value(socket)) {
-            return settle(request, handle_value(socket), undefined());
-        }
-        if socket != 0 {
-            let scope = TransientRootScope::enter();
-            let socket = scope.root_addr(socket);
+        if socket.get() != 0 {
+            if client_turnloop::idle(request, handle_value(socket.get())) {
+                return settle(request, handle_value(socket.get()), undefined());
+            }
             if let Some(agent) = get_handle::<ClientRequestHandle>(request)
                 .and_then(|req| get_handle_mut::<AgentHandle>(req.agent_handle))
             {
@@ -394,22 +394,30 @@ pub(crate) fn fail(request: Handle, error: f64) {
 }
 
 /// `req.onSocket(socket, error)`: the program's answer. Only the first one
-/// counts, and a request that is over closes the socket it no longer needs.
+/// counts, and a request that is over closes the socket it no longer needs,
+/// unless another request has it.
 pub(crate) unsafe fn settle(request: Handle, socket: f64, error: f64) {
     let Some((state, completed)) =
         get_handle::<ClientRequestHandle>(request).map(|req| (req.connection, req.completed))
     else {
         return;
     };
-    let is_socket = net::socket_link(socket).is_ok();
-    if completed && is_socket {
-        net::destroy(socket);
-    }
-    if completed || state != Connection::Waiting {
+    if state != Connection::Waiting {
         return;
     }
-    if truthy(error) {
-        return fail(request, error);
+    let scope = TransientRootScope::enter();
+    let socket = scope.root_nanbox(socket);
+    let error = scope.root_nanbox(error);
+    let is_socket = net::socket_link(socket.get()).is_ok();
+    if completed {
+        set_connection(request, Connection::Started);
+        if is_socket && !client_turnloop::in_use(socket.get()) {
+            net::destroy(socket.get());
+        }
+        return;
+    }
+    if truthy(error.get()) {
+        return fail(request, error.get());
     }
     if !is_socket {
         set_connection(request, Connection::Started);
@@ -420,8 +428,6 @@ pub(crate) unsafe fn settle(request: Handle, socket: f64, error: f64) {
         });
         return;
     }
-    let scope = TransientRootScope::enter();
-    let socket = scope.root_nanbox(socket);
     let snapshot = net::snapshot(socket.get());
     let Some(req) = get_handle_mut::<ClientRequestHandle>(request) else {
         return;
@@ -450,6 +456,7 @@ pub(crate) unsafe fn settle(request: Handle, socket: f64, error: f64) {
     if !pooled {
         client_turnloop::adopt(socket.get());
     }
+    client_turnloop::await_end(socket.get(), request);
     push_event(PendingHttpEvent::Socket {
         request_handle: request,
     });
@@ -716,9 +723,33 @@ unsafe extern "C" fn proto_remove_socket(
     socket: f64,
     _options: f64,
 ) -> f64 {
-    if let Some(agent) = get_handle_mut::<AgentHandle>(request_agent::native(this.as_f64())) {
-        agent.forget_active(socket_address(socket));
-        agent.forget_free(socket_address(socket));
+    let scope = TransientRootScope::enter();
+    let socket = scope.root_nanbox(socket);
+    let handle = request_agent::native(this.as_f64());
+    if net::socket_link(socket.get()).is_err() {
+        return undefined();
+    }
+    let writable = truthy(unsafe { runtime_get(socket.get(), b"writable") });
+    let address = socket_address(socket.get());
+    if let Some(agent) = get_handle_mut::<AgentHandle>(handle) {
+        agent.forget_active(address);
+        if !writable {
+            agent.forget_free(address);
+        }
+    }
+    // The request keeps the socket and gives its slot to the next one now, so
+    // that its own end releases nothing.
+    let mut slot = None;
+    iter_handles_of_mut::<ClientRequestHandle, _>(|req| {
+        if req.agent_active && req.agent_handle == handle && req.socket_handle == address {
+            req.agent_active = false;
+            slot = Some(req.agent_key.clone());
+        }
+    });
+    if let Some(key) = slot {
+        unsafe {
+            crate::resume_agent_waiters(handle, &key, release_request(handle, &key, 0, false))
+        };
     }
     undefined()
 }

@@ -781,9 +781,10 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
         }
         let wrapped = receiver(link).is_some_and(|to| to.to_bits() != owner.get().to_bits());
         match event.kind {
-            tl::NET_CONNECT | tl::NET_WROTE | tl::NET_SHUTDOWN | tl::NET_CLOSED if wrapped => {
-                io::sink(event);
-            }
+            // A wrapper closed before its transport is in no live link: only the
+            // ordinary sink finds it, in the close it filed.
+            tl::NET_CLOSED => io::sink(event),
+            tl::NET_CONNECT | tl::NET_WROTE | tl::NET_SHUTDOWN if wrapped => io::sink(event),
             tl::NET_CONNECT => io::connected(owner.get()),
             tl::NET_WROTE => {
                 if crate::payload_tls::installed(link) {
@@ -799,7 +800,6 @@ pub unsafe fn dispatch_common(event: &tl::NetCompletion) -> bool {
                 }
             }
             tl::NET_SHUTDOWN => io::shutdown(owner.get(), event.user),
-            tl::NET_CLOSED => io::socket_closed(owner.get(), event),
             tl::NET_LOOKUP => crate::payload_lookup::resolved(owner.get(), event.bytes()),
             tl::NET_ATTEMPT => crate::payload_lookup::attempted(owner.get(), event),
             _ => return false,

@@ -117,8 +117,11 @@ A program can open the connections itself, as in Node:
 - `options.createConnection` serves a request that names no agent.
 
 Such a request runs only on the socket it is given. A thrown error, an error
-passed to the callback or no answer at all never makes Perry connect by itself,
-and `NODE_USE_ENV_PROXY` does not apply. The socket has to be a `net.Socket` or a
+passed to the callback or no answer at all never makes Perry connect by itself.
+`NODE_USE_ENV_PROXY=1` applies when the Agent leaves the connection to the
+built-in `createConnection`, inherited or called through `super`, and not to a
+socket the program opens. An idle socket is reused only for the host, port and TLS
+options it was opened for, whatever `getName` returns. The socket has to be a `net.Socket` or a
 `tls.TLSSocket`: another `Duplex` fails the request with
 `ERR_INVALID_RETURN_VALUE`. For an `https:` request Perry puts TLS on a socket
 that has none.

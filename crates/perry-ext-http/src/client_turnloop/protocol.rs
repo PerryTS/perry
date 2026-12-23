@@ -188,6 +188,17 @@ impl Conn {
     pub(super) fn reusable(&self) -> bool {
         self.phase == Phase::Idle && self.exchange.is_none()
     }
+    #[cfg(test)]
+    pub(super) fn idle_for_test(out: Outbound) -> Self {
+        let mut conn = Self::new(out, false);
+        conn.exchange = None;
+        conn.phase = Phase::Idle;
+        conn
+    }
+    #[cfg(test)]
+    pub(super) fn set_key_for_test(&mut self, key: PoolKey) {
+        self.key = key;
+    }
     pub(super) fn restart(&mut self, out: Outbound) -> Vec<Effect> {
         self.exchange = Self::new(out, self.native_tls).exchange;
         if let Some(ex) = &mut self.exchange {
@@ -215,7 +226,10 @@ pub(super) fn on_connect(conn: &mut Conn) -> Vec<Effect> {
         (out.key.https)
             .then_some(out.proxy.as_ref())
             .flatten()
-            .map(|proxy| wire::connect_head(&out.key.host, out.key.port, proxy))
+            .map(|proxy| {
+                let (host, port) = out.tunnel_to();
+                wire::connect_head(host, port, proxy)
+            })
     });
     if let Some(head) = tunnel {
         conn.phase = Phase::Tunnel;
@@ -325,14 +339,16 @@ fn tunnel_input(conn: &mut Conn, bytes: &[u8], fx: &mut Vec<Effect>) {
         let consumed = step.consumed;
         let outcome = match step.event {
             Some(http1::Event::Head(head)) if (200..300).contains(&head.status) => None,
-            Some(http1::Event::Head(head)) => Some(Err(format!(
-                "Failed to establish tunnel to {}:{}: HTTP/1.{} {} {}",
-                conn.key.host,
-                conn.key.port,
-                head.version,
-                head.status,
-                wire::reason_phrase(&conn.inbuf[..consumed]),
-            ))),
+            Some(http1::Event::Head(head)) => {
+                let key = (conn.key.host.as_str(), conn.key.port);
+                let (host, port) = conn.exchange.as_ref().map_or(key, |ex| ex.out.tunnel_to());
+                Some(Err(format!(
+                    "Failed to establish tunnel to {host}:{port}: HTTP/1.{} {} {}",
+                    head.version,
+                    head.status,
+                    wire::reason_phrase(&conn.inbuf[..consumed]),
+                )))
+            }
             Some(http1::Event::Upgrade) => Some(Ok(())),
             Some(_) => None,
             None if consumed == 0 => return,

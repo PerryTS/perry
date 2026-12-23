@@ -144,6 +144,7 @@ fn request(owner: f64, mode: Mode, port: u16, secure: bool, callback: i64) -> Ou
         },
         tls: secure.then(|| super::super::tls::plan(&options, "127.0.0.1").unwrap()),
         proxy: None,
+        tunnel: None,
         extra: Vec::new(),
         _request_lease: None,
     }
@@ -547,6 +548,56 @@ fn delayed_agent_cleanup_preserves_a_reopened_socket_capability() {
             .is_none_or(Vec::is_empty));
         net::destroy(owner.get());
         drop(accepted);
+        perry_runtime::agent::retire_agent(worker);
+    })
+    .join()
+    .unwrap();
+}
+
+/// Which idle socket a request of a program's Agent may take: its `getName`
+/// may join peers and TLS policies that the key keeps apart.
+#[test]
+fn an_idle_socket_serves_only_the_identity_it_was_opened_for() {
+    std::thread::spawn(|| {
+        crate::test_runtime::install();
+        let worker = perry_runtime::agent::enter_worker_agent();
+        let scope = TransientRootScope::enter();
+        let owner = scope.root_nanbox(net::new_socket(net::ROUTE, undefined()));
+        let out = request(owner.get(), Mode::Normal, 9, true, 0);
+        let opener = out.request_handle;
+        let own_check = |on: bool| {
+            let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();
+            req.tls.check_server_identity_callback = i64::from(on);
+        };
+        // The connection of a request with its own `checkServerIdentity`.
+        own_check(true);
+        let req = perry_ffi::get_handle::<ClientRequestHandle>(opener).unwrap();
+        let mut out = out;
+        out.key = super::super::pool_key(&out.url, 0, &req.tls, None).unwrap();
+        let conn = Conn::idle_for_test(out);
+        let parser = scope.root_nanbox(unsafe {
+            np::alloc_in(&PARSER, "", conn, std::mem::size_of::<Conn>(), &[])
+        });
+        unsafe { net::set_codec(owner.get(), PARSER_EDGE, parser.get(), close_parser) };
+        let set_tls = |change: fn(&mut crate::tls_client::TlsOptions)| {
+            let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();
+            req.tls = Default::default();
+            change(&mut req.tls);
+        };
+        set_tls(|_| {});
+        assert!(!idle(opener, owner.get()), "the default check never ran");
+        set_tls(|tls| tls.reject_unauthorized = Some(false));
+        assert!(!idle(opener, owner.get()));
+        // The same policy, declared by the Agent, is not a per-request check.
+        with_conn(&RootedSocket::new(owner.get()), |conn| {
+            let req = perry_ffi::get_handle::<ClientRequestHandle>(opener).unwrap();
+            let url = url::Url::parse(&req.url).unwrap();
+            conn.set_key_for_test(super::super::pool_key(&url, 0, &req.tls, None).unwrap());
+        });
+        assert!(idle(opener, owner.get()), "the policy it was opened under");
+        let req = perry_ffi::get_handle_mut::<ClientRequestHandle>(opener).unwrap();
+        req.url = "https://127.0.0.2:9/client".into();
+        assert!(!idle(opener, owner.get()), "another host");
         perry_runtime::agent::retire_agent(worker);
     })
     .join()

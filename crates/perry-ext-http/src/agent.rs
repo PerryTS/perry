@@ -34,6 +34,7 @@ use perry_ffi::{
 use std::collections::{HashMap, VecDeque};
 
 pub(crate) mod connect;
+pub(crate) mod env_proxy;
 mod session_cache;
 mod tls_compat;
 pub(crate) use connect::{install_http_prototype, Connection};
@@ -1109,11 +1110,18 @@ pub unsafe extern "C" fn js_ext_http_agent_dispatch_method(
 unsafe fn create_connection(secure: bool, args: [f64; 4]) -> f64 {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
-        let options = scope.root_nanbox(args[0]);
-        let socket = if secure {
-            perry_ext_net::js_tls_connect(args[0], args[1], args[2], args[3])
-        } else {
-            perry_ext_net::js_net_socket_connect(args[0], args[1], args[2])
+        let args = args.map(|arg| scope.root_nanbox(arg));
+        let proxied = env_proxy::connect(secure, args.each_ref().map(|arg| arg.get()));
+        let [options, second, third, fourth] = &args;
+        let socket = match proxied {
+            Some(socket) => socket,
+            None if secure => perry_ext_net::js_tls_connect(
+                options.get(),
+                second.get(),
+                third.get(),
+                fourth.get(),
+            ),
+            None => perry_ext_net::js_net_socket_connect(options.get(), second.get(), third.get()),
         };
         let socket = scope.root_addr(socket);
         install_connection_abort_signal(options.get(), socket.get());

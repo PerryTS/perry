@@ -172,8 +172,24 @@ pub(crate) unsafe fn fire_request_event_listeners(request_handle: Handle, event:
 /// `req.emit(event, ...args)`: whether a listener took it. An `'error'` nobody
 /// listens for is thrown.
 pub(crate) unsafe fn emit_request_event(request: Handle, event: &str, args: &[f64]) -> bool {
-    let listeners = get_handle_mut::<ClientRequestHandle>(request)
-        .map(|request| take_request_event_listeners(request, event))
+    // A `once` wrapper takes its own listener off just before calling it, so a
+    // listener that emits again or throws leaves the later ones in place.
+    let listeners = get_handle::<ClientRequestHandle>(request)
+        .map(|request| {
+            let factory = match request.response_raw_wrapper {
+                0 => request.response_callback,
+                wrapper => wrapper,
+            };
+            let factory = (event == "response" && factory != 0).then_some(factory);
+            let own = request.listeners.get(event).into_iter().flatten();
+            factory
+                .into_iter()
+                .chain(own.map(|listener| match listener.raw_wrapper {
+                    0 => listener.callback,
+                    wrapper => wrapper,
+                }))
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     if listeners.is_empty() {
         if event == "error" {

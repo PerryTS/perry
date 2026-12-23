@@ -1285,11 +1285,16 @@ pub(crate) unsafe fn dispatch_waiting(handle: Handle) {
             return dispatch_request_snapshot(handle, snapshot);
         }
         continue_client::arm_expect_continue(handle);
-        with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            req.ended = true;
-            req.continue_body_pending = false;
+        // `flushHeaders()` sent the head alone: `end()` still owes the body.
+        let owes_body = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+            let owes_body = std::mem::take(&mut req.flushed_early);
+            req.ended = !owes_body;
+            req.continue_body_pending = owes_body;
+            owes_body
         });
-        client_turnloop::continue_body(handle, snapshot.3);
+        if owes_body == Some(false) {
+            client_turnloop::continue_body(handle, snapshot.3);
+        }
     }
 }
 
@@ -1420,10 +1425,9 @@ pub(crate) unsafe fn finish_agent_request(request_handle: Handle, keep_alive: bo
         if agent_handle == 0 || !was_active {
             return;
         }
-        let keep_alive = keep_alive && agent::connect::keeps_socket(request_handle);
-
         let scope = perry_ffi::TransientRootScope::enter();
         let socket = scope.root_addr(socket);
+        let keep_alive = keep_alive && agent::connect::keeps_socket(request_handle);
         let owner = f64::from_bits(JsValue::from_object_ptr(socket.get() as *mut u8).bits());
         let current = incarnation.as_ref().map_or_else(
             || perry_ext_net::native_transport::snapshot(owner).is_none(),
