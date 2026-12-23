@@ -687,7 +687,12 @@ pub(super) fn lower(
             ctx.block().store(I32, &resume_i32, &counter_i32_slot);
             if let Some(counter_slot) = ctx.locals.get(&candidate.counter_id).cloned() {
                 let resume_f64 = ctx.block().sitofp(I32, &resume_i32, DOUBLE);
-                ctx.block().store(DOUBLE, &resume_f64, &counter_slot);
+                crate::expr::int_or_miss::store_number(
+                    ctx,
+                    candidate.counter_id,
+                    &resume_f64,
+                    &counter_slot,
+                );
             }
             ctx.block().br(&slow_pre_label);
         }

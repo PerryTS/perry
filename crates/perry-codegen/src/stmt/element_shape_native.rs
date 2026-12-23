@@ -241,6 +241,6 @@ fn emit_write_back(
     if let Some(counter) = counter {
         let value = blk.load(I32, &counter.i32_slot);
         let as_double = blk.sitofp(I32, &value, DOUBLE);
-        blk.store(DOUBLE, &as_double, &counter.double_slot);
+        crate::expr::int_or_miss::store_number(ctx, counter.id, &as_double, &counter.double_slot);
     }
 }

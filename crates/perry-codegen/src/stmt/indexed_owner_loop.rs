@@ -2325,6 +2325,13 @@ pub(super) fn lower(
         } else {
             let (slot, lane) = &slots[id];
             let value = lane.load(ctx, slot);
+            // A local with an integer pair has no integer slot of its own;
+            // `write_back` stores the pair (R-INT-OR-MISS).
+            if crate::expr::int_or_miss::has_pair(ctx, *id) {
+                let v = value.f64(ctx);
+                write_back(ctx, *id, &v);
+                continue;
+            }
             if let Number::U(bits) = &value {
                 if crate::expr::int64_local::store_u32(ctx, *id, bits) {
                     continue;

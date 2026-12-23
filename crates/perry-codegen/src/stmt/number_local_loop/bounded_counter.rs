@@ -136,8 +136,7 @@ impl Active {
             .sitofp(crate::types::I32, &n, crate::types::DOUBLE);
         // GC_STORE_AUDIT(STACK): the guarded Number value has no heap edge.
         // GC_STORE_AUDIT(STACK): the guarded Number value has no heap edge.
-        ctx.block()
-            .store(crate::types::DOUBLE, &value, &self.real_slot);
+        crate::expr::int_or_miss::store_number(ctx, self.counter, &value, &self.real_slot);
     }
     pub(super) fn finish(self, ctx: &mut FnCtx<'_>) {
         ctx.i32_counter_slots.remove(&self.counter);
