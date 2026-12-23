@@ -349,9 +349,9 @@ pub struct CompileArgs {
     #[arg(long, value_name = "SPECIFIER=FILE")]
     pub module_alias: Vec<String>,
 
-    /// Enable type checking via tsgo (Microsoft's native TypeScript checker).
+    /// Enable type checking via TypeScript's native compiler.
     /// Resolves cross-file types, interfaces, and generics for better optimization.
-    /// Requires: npm install -g @typescript/native-preview
+    /// Requires: npm install --save-dev typescript@7.1.2
     #[arg(long)]
     pub type_check: bool,
 
@@ -1110,7 +1110,7 @@ pub struct CompilationContext {
     /// `package.json` they were declared in (relative script paths resolve
     /// against it). `None` when no host package.json was found.
     pub codegen_dir: Option<PathBuf>,
-    /// Optional tsgo type checker client (when --type-check is enabled)
+    /// Optional TypeScript checker client (when --type-check is enabled)
     pub type_checker: Option<crate::commands::typecheck::TsGoClient>,
     /// Cache for resolve_import results: (import_source, importer_dir) -> Option<(resolved_path, kind)>
     pub resolve_cache: HashMap<(String, PathBuf), Option<(PathBuf, ModuleKind)>>,

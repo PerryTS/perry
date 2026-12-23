@@ -1,4 +1,4 @@
-//! The native-preview sync RPC protocol: [kind, bin(method), bin(payload)].
+//! TypeScript's sync RPC protocol: [kind, bin(method), bin(payload)].
 use std::fmt;
 use std::io::{Read, Write};
 
@@ -14,11 +14,11 @@ impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedVersion(found) => write!(f,
-                "unsupported tsgo API version {found:?}; expected {}. Continuing without type checking. Install @typescript/native-preview@{}",
-                super::SUPPORTED_TSGO_VERSION, super::SUPPORTED_TSGO_VERSION),
-            Self::Io(e) => write!(f, "tsgo IPC I/O failed: {e}"),
-            Self::Protocol(e) => write!(f, "incompatible tsgo API response: {e}"),
-            Self::Remote {method, message} => write!(f, "tsgo {method} failed: {message}"),
+                "unsupported TypeScript version {found:?}; expected {}. Continuing without type checking. Install typescript@{}",
+                super::SUPPORTED_TYPESCRIPT_VERSION, super::SUPPORTED_TYPESCRIPT_VERSION),
+            Self::Io(e) => write!(f, "TypeScript IPC I/O failed: {e}"),
+            Self::Protocol(e) => write!(f, "incompatible TypeScript API response: {e}"),
+            Self::Remote {method, message} => write!(f, "TypeScript {method} failed: {message}"),
         }
     }
 }

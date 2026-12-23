@@ -1,6 +1,6 @@
-//! Local acceptance against the exact native-preview executable, without CI
-//! downloads. Run with TSGO_TEST_BINARY=/absolute/path/to/tsgo cargo test -p
-//! perry --test tsgo_api_client -- --ignored --nocapture.
+//! Local acceptance against the exact TypeScript release, without CI downloads.
+//! Run with TYPESCRIPT_TEST_PACKAGE=/absolute/path/to/node_modules/typescript
+//! cargo test -p perry --test tsgo_api_client -- --ignored --nocapture.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -22,16 +22,18 @@ fn log(output: &Output) -> String {
     )
 }
 fn check_project(files: usize) {
-    let binary =
-        PathBuf::from(std::env::var_os("TSGO_TEST_BINARY").expect("TSGO_TEST_BINARY required"));
-    assert!(binary.is_absolute());
+    let package = PathBuf::from(
+        std::env::var_os("TYPESCRIPT_TEST_PACKAGE").expect("TYPESCRIPT_TEST_PACKAGE required"),
+    );
+    assert!(package.is_absolute());
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path();
-    std::fs::create_dir_all(project.join("node_modules/.bin")).unwrap();
+    std::fs::create_dir_all(project.join("node_modules")).unwrap();
+    let link = project.join("node_modules/typescript");
     #[cfg(unix)]
-    std::os::unix::fs::symlink(&binary, project.join("node_modules/.bin/tsgo")).unwrap();
-    #[cfg(not(unix))]
-    std::fs::copy(&binary, project.join("node_modules/.bin/tsgo.exe")).unwrap();
+    std::os::unix::fs::symlink(&package, link).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(&package, link).unwrap();
     std::fs::write(project.join("tsconfig.json"), r#"{"compilerOptions":{"strict":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","allowImportingTsExtensions":true,"noEmit":true},"include":["*.ts"]}"#).unwrap();
     let mut main = String::new();
     for i in 0..files - 1 {
@@ -51,8 +53,9 @@ fn check_project(files: usize) {
     ));
     std::fs::write(project.join("main.ts"), main).unwrap();
     let oracle = || {
-        Command::new(&binary)
+        Command::new("node")
             .current_dir(project)
+            .arg(package.join("bin/tsc"))
             .args(["--project", "tsconfig.json", "--pretty", "false"])
             .output()
             .unwrap()
@@ -77,7 +80,7 @@ fn check_project(files: usize) {
     let bad_file = format!("f{}.ts", files - 2);
     std::fs::write(
         project.join(&bad_file),
-        format!("export const v{}: string = 42;\n", files - 2),
+        format!("/* 😀é */ export const v{}: string = 42;\n", files - 2),
     )
     .unwrap();
     let bad = oracle();
@@ -101,35 +104,46 @@ fn check_project(files: usize) {
 }
 
 #[test]
-#[ignore = "requires pinned native-preview and compiled runtime archives"]
-fn real_tsgo_ten_files() {
+#[ignore = "requires TypeScript 7.1.2 and compiled runtime archives"]
+fn real_typescript_ten_files() {
     check_project(10);
 }
 #[test]
-#[ignore = "requires pinned native-preview and compiled runtime archives"]
-fn real_tsgo_three_hundred_files() {
+#[ignore = "requires TypeScript 7.1.2 and compiled runtime archives"]
+fn real_typescript_three_hundred_files() {
     check_project(300);
 }
 
 #[cfg(unix)]
 #[test]
 #[ignore = "requires compiled runtime archives"]
-fn unsupported_tsgo_versions_continue_without_opening_ipc() {
+fn unsupported_typescript_versions_continue_without_opening_ipc() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path();
     std::fs::write(project.join("main.ts"), "console.log(42);\n").unwrap();
     std::fs::write(project.join("tsconfig.json"), "{}").unwrap();
-    let bin_dir = project.join("node_modules/.bin");
+    let modules = project.join("node_modules");
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        os => os,
+    };
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        arch => arch,
+    };
+    let bin_dir = modules.join(format!("@typescript/typescript-{os}-{arch}/lib"));
+    std::fs::create_dir_all(modules.join("typescript")).unwrap();
     std::fs::create_dir_all(&bin_dir).unwrap();
-    let checker = bin_dir.join("tsgo");
-    for version in ["7.0.0-dev.20250101.1", "7.0.0-dev.20990101.1"] {
+    let checker = bin_dir.join("tsc");
+    for version in ["7.0.2", "7.2.0"] {
         std::fs::write(&checker, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'Version {version}'; else touch '{}'; exit 9; fi\n",project.join("opened-ipc").display())).unwrap();
         std::fs::set_permissions(&checker, std::fs::Permissions::from_mode(0o755)).unwrap();
         let output = perry(project, true, &project.join("app"));
         assert!(output.status.success(), "{}", log(&output));
         assert!(
-            log(&output).contains("unsupported tsgo API version"),
+            log(&output).contains("unsupported TypeScript version"),
             "{}",
             log(&output)
         );
@@ -139,5 +153,9 @@ fn unsupported_tsgo_versions_continue_without_opening_ipc() {
     std::fs::remove_file(checker).unwrap();
     let output = perry(project, true, &project.join("app"));
     assert!(output.status.success(), "{}", log(&output));
-    assert!(log(&output).contains("tsgo not found"), "{}", log(&output));
+    assert!(
+        log(&output).contains("has no native compiler for this platform"),
+        "{}",
+        log(&output)
+    );
 }
