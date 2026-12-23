@@ -583,7 +583,7 @@ pub(super) fn readable_maybe_read_more(stream: f64) {
     }
     let rlen = readable_buffered_length(stream);
     let hwm = get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false));
-    if rlen >= hwm {
+    if rlen > 0.0 && rlen >= hwm {
         return;
     }
     super::native_hooks::resume_parked(stream);

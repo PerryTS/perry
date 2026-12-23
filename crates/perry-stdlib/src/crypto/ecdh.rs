@@ -232,21 +232,6 @@ pub(super) unsafe fn ecdh_output_encoding(value: f64) -> Result<Option<EncodingT
         .ok_or(EcdhError::Encoding(value.get_nanbox_f64()))
 }
 
-/// The encoding of a string key. As in Node's `Buffer.from`, anything but a
-/// non-empty string is UTF-8.
-pub(super) unsafe fn ecdh_input_encoding(value: f64) -> Result<EncodingTag, EcdhError> {
-    let Some(name) = name_bytes(value) else {
-        return Ok(EncodingTag::Utf8);
-    };
-    if name.is_empty() || name == b"buffer" {
-        return Ok(EncodingTag::Utf8);
-    }
-    std::str::from_utf8(&name)
-        .ok()
-        .and_then(|name| encoding_tag_from_name(&name.to_ascii_lowercase()))
-        .ok_or(EcdhError::Encoding(value))
-}
-
 unsafe fn ecdh_format_arg(args: &[f64], idx: usize) -> Result<PointFormat, EcdhError> {
     let value = ecdh_arg(args, idx);
     if perry_runtime::value::js_is_truthy(value) == 0 {
@@ -268,7 +253,7 @@ pub(super) unsafe fn ecdh_key_arg(
 ) -> Result<Zeroizing<Vec<u8>>, EcdhError> {
     let value = ecdh_arg(args, idx);
     if let Some(text) = js_string_bytes(value.to_bits()).map(Zeroizing::new) {
-        let tag = ecdh_input_encoding(ecdh_arg(args, encoding))?;
+        let tag = string_argument_encoding(ecdh_arg(args, encoding))?;
         return Ok(Zeroizing::new(decode_string_bytes_with_tag(&text, tag)));
     }
     super::mac::buffer_source_bytes(value)

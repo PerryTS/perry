@@ -1377,6 +1377,18 @@ fn normalize_write_args(stream: f64, chunk: f64, enc: f64, cb: f64) -> (f64, f64
 }
 
 fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f64, f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let chunk = scope.root_nanbox_f64(chunk);
+    let encoding = scope.root_nanbox_f64(encoding);
+    if !has_truthy_hidden(stream.get_nanbox_f64(), hidden_writable_object_mode_key()) {
+        validate_write_encoding(chunk.get_nanbox_f64(), encoding.get_nanbox_f64());
+    }
+    let (stream, chunk, encoding) = (
+        stream.get_nanbox_f64(),
+        chunk.get_nanbox_f64(),
+        encoding.get_nanbox_f64(),
+    );
     let value = JSValue::from_bits(chunk.to_bits());
     if value.is_any_string() {
         let encoding = normalize_writable_string_encoding(stream, encoding);
@@ -1397,9 +1409,27 @@ fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f6
     (chunk, encoding)
 }
 
+/// A truthy encoding names one node knows; "buffer" goes with bytes only.
+fn validate_write_encoding(chunk: f64, encoding: f64) {
+    let names_bytes = || {
+        !JSValue::from_bits(chunk.to_bits()).is_any_string()
+            && crate::string::with_string_value_bytes(encoding, |name| name == b"buffer")
+                == Some(true)
+    };
+    if crate::value::js_is_truthy(encoding) != 0 && !names_bytes() {
+        constructors::validate_stream_encoding(encoding);
+    }
+}
+
+/// `defaultEncoding` stands for a falsy or non-string encoding. In object mode
+/// "utf8" does, where node passes the argument on as it is.
 fn normalize_writable_string_encoding(stream: f64, encoding: f64) -> f64 {
-    if JSValue::from_bits(encoding.to_bits()).is_any_string() {
+    if JSValue::from_bits(encoding.to_bits()).is_any_string()
+        && crate::value::js_is_truthy(encoding) != 0
+    {
         encoding
+    } else if has_truthy_hidden(stream, hidden_writable_object_mode_key()) {
+        literal_string_value(b"utf8")
     } else {
         writable_default_encoding(stream)
     }
