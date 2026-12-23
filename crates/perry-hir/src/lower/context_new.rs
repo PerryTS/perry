@@ -142,6 +142,7 @@ impl LoweringContext {
             scope_local_marks: Vec::new(),
             scope_module_shadow_marks: Vec::new(),
             inside_block_scope: 0,
+            in_module_loop: false,
             namespace_exports: HashMap::new(),
             namespace_locals: HashSet::new(),
             module_native_instances: Vec::new(),
