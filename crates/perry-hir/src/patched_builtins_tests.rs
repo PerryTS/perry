@@ -1706,3 +1706,61 @@ fn direct_calls_are_the_calls_lowering_binds() {
     lower("");
     assert!(lines().is_empty());
 }
+
+/// `new X()` constructs the value of the global exactly when the program
+/// stores X on the global object by name.
+#[test]
+fn a_constructor_replaced_by_name_is_read_by_new() {
+    let path = "/new_reads_global_test.ts";
+    let reads = |store: &str, new: &str| -> bool {
+        let src = format!("{store} {new}");
+        let mut cache = perry_diagnostics::SourceCache::new();
+        let parsed = parse_typescript_with_cache(&src, path, &mut cache).expect("parse");
+        let mut set = PatchedBuiltins::new();
+        scan_module(&parsed.module, &mut set);
+        set_patched_builtins(std::sync::Arc::new(set));
+        let lowered = lower_module(&parsed.module, "new_reads_global_test", path);
+        clear_patched_builtins();
+        format!("{:?}", lowered.expect("lower")).contains("NewDynamic")
+    };
+    let news = ["new Date(1);", "new globalThis.Date(1);"];
+    let others = ["new Set([1]);", "new globalThis.URL(u);", "new Error(m);"];
+    for store in [
+        "globalThis.Date = f;",
+        "Date = f;",
+        "const g = globalThis; g.Date = f;",
+        "Object.defineProperty(globalThis, \"Date\", { value: f });",
+        "Object.assign(globalThis, { Date: f });",
+        "delete globalThis.Date;",
+        "[Date] = [f];",
+        "({ Date } = o);",
+        "({ a: Date } = o);",
+        "for (Date of fs);",
+    ] {
+        for new in news {
+            assert!(reads(store, new), "{store} {new}");
+        }
+        for new in others {
+            assert!(!reads(store, new), "{store} {new}");
+        }
+    }
+    // No store names the constructor on the global object.
+    for store in [
+        "",
+        "globalThis[k] = f;",
+        "const g = globalThis; g[k] = f;",
+        "Object.assign(globalThis, shims);",
+        "delete self[k];",
+        "h(globalThis); o.Date = f;",
+        "enum E { Date, Set }",
+        "o.Date = f;",
+        "function m(self) { self[k] = f; }",
+        "h(globalThis); o[k] = f;",
+    ] {
+        for new in news.iter().chain(&others) {
+            assert!(!reads(store, new), "{store} {new}");
+        }
+    }
+    // A binding of the name is not the global.
+    assert!(!reads("globalThis.Date = f; class Date {}", "new Date();"));
+}

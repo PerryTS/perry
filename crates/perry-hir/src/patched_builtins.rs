@@ -597,11 +597,34 @@ fn free_holder(e: &ast::Expr, bound: &BTreeSet<String>) -> Option<String> {
 /// Every name the module binds anywhere (declarations, parameters, imports).
 struct BoundNames<'a> {
     out: &'a mut BTreeSet<String>,
+    /// Inside an assignment pattern, whose identifiers are stored to and not
+    /// declared (`X = f`, `[X] = a`, `({ X } = o)`, `for (X of a)`).
+    assigned: bool,
+}
+
+impl BoundNames<'_> {
+    fn within(&mut self, assigned: bool, visit: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.assigned, assigned);
+        visit(self);
+        self.assigned = outer;
+    }
 }
 
 impl Visit for BoundNames<'_> {
     fn visit_binding_ident(&mut self, b: &ast::BindingIdent) {
-        self.out.insert(b.id.sym.to_string());
+        if !self.assigned {
+            self.out.insert(b.id.sym.to_string());
+        }
+    }
+    fn visit_assign_target(&mut self, t: &ast::AssignTarget) {
+        self.within(true, |v| t.visit_children_with(v));
+    }
+    fn visit_for_head(&mut self, head: &ast::ForHead) {
+        let assigned = matches!(head, ast::ForHead::Pat(_));
+        self.within(assigned, |v| head.visit_children_with(v));
+    }
+    fn visit_expr(&mut self, e: &ast::Expr) {
+        self.within(false, |v| e.visit_children_with(v));
     }
     fn visit_fn_decl(&mut self, f: &ast::FnDecl) {
         self.out.insert(f.ident.sym.to_string());
@@ -931,6 +954,7 @@ impl Scanner<'_> {
     fn record_pat(&mut self, pat: &ast::Pat) {
         match pat {
             ast::Pat::Expr(e) => self.record_target_expr(e),
+            ast::Pat::Ident(id) => self.record_ident_target(&id.id),
             ast::Pat::Array(a) => {
                 for p in a.elems.iter().flatten() {
                     self.record_pat(p);
@@ -941,7 +965,7 @@ impl Scanner<'_> {
                     match p {
                         ast::ObjectPatProp::KeyValue(kv) => self.record_pat(&kv.value),
                         ast::ObjectPatProp::Rest(r) => self.record_pat(&r.arg),
-                        ast::ObjectPatProp::Assign(_) => {}
+                        ast::ObjectPatProp::Assign(a) => self.record_ident_target(&a.key.id),
                     }
                 }
             }
@@ -1062,8 +1086,10 @@ impl Visit for Scanner<'_> {
                 }
                 ast::AssignTargetPat::Object(o) => {
                     for p in &o.props {
-                        if let ast::ObjectPatProp::KeyValue(kv) = p {
-                            self.record_pat(&kv.value);
+                        match p {
+                            ast::ObjectPatProp::KeyValue(kv) => self.record_pat(&kv.value),
+                            ast::ObjectPatProp::Assign(a) => self.record_ident_target(&a.key.id),
+                            ast::ObjectPatProp::Rest(r) => self.record_pat(&r.arg),
                         }
                     }
                 }
@@ -1235,7 +1261,10 @@ fn scan_program_code(module: &ast::Module, source: bool, out: &mut PatchedBuilti
     let mut global_aliases = BTreeSet::new();
     let mut static_aliases = BTreeMap::new();
     let mut bound = BTreeSet::new();
-    module.visit_with(&mut BoundNames { out: &mut bound });
+    module.visit_with(&mut BoundNames {
+        out: &mut bound,
+        assigned: false,
+    });
     let bound = Arc::new(bound);
     let mut node_bindings = node_ns::NodeBindings::new();
     module.visit_with(&mut node_ns::BindingCollector {
@@ -1808,6 +1837,17 @@ pub fn static_member_written(holder: &str, member: &str) -> bool {
 /// it does not count. A bare call `name(..)` then calls the binding's value.
 pub fn global_binding_written(name: &str) -> bool {
     with_set(|s| global_written_in(s, name)).unwrap_or(false)
+}
+
+/// Does program code store the built-in constructor `name` on the global
+/// object by that name? `new name(..)` then constructs the value of the global
+/// (ECMA-262 13.3.5.1.1 step 2: GetValue of the constructor reference), of
+/// which no built-in type is known. A store that may only reach it (a run-time
+/// key, or the name on an object the scan does not resolve) does not count:
+/// `new name(..)` does not see such a store.
+pub fn global_constructor_written(name: &str) -> bool {
+    let has = |s: &PatchedBuiltins, m: &str| s.contains(&(static_key(GLOBAL_HOLDER), m.into()));
+    with_set(|s| has(s, name) || has(s, ANY_MEMBER)).unwrap_or(false)
 }
 
 /// `PERRY_STATIC_WRITE_REPORT` reason for a written call: `"written"` when

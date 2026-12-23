@@ -179,7 +179,8 @@ pub(crate) fn register_native_fetch_and_streams(
                 // shadows the global — `new Headers()` constructs the USER
                 // class, so tagging the binding as a native instance here
                 // would reroute every method call through the native FFI.
-                let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref());
+                let ctor_shadowed = ctx.shadows_unqualified_global(class_ident.sym.as_ref())
+                    || crate::lower::constructs_written_global(ctx, new_expr);
                 match class_ident.sym.as_ref() {
                     "Response" if !ctor_shadowed => {
                         ctx.register_native_instance(

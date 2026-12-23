@@ -936,6 +936,7 @@ fn lower_assignment_target(
                                 new_expr.callee.as_ref(),
                                 ast::Expr::Ident(ident) if ident.sym.as_ref() == "URL"
                             ) && !super::native_host_constructs(ctx, &new_expr.callee)
+                                && !super::constructs_written_global(ctx, new_expr)
                         }
                         ast::Expr::Ident(ident) => ctx
                             .lookup_local_type(ident.sym.as_ref())

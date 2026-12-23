@@ -13,6 +13,9 @@ use crate::ir::*;
 use super::super::{lower_expr, LoweringContext};
 
 fn new_callee_name(ctx: &LoweringContext, new_expr: &ast::NewExpr) -> Option<String> {
+    if crate::lower::constructs_written_global(ctx, new_expr) {
+        return None;
+    }
     match new_expr.callee.as_ref() {
         ast::Expr::Ident(class_ident) => {
             let raw = class_ident.sym.as_ref();
