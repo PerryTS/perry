@@ -37,6 +37,12 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
             request: reads,
             response,
             owns_request: copy != 0,
+            shared,
+            closing: false,
+            close_error: 0,
+            destroying: false,
+            errored: false,
+            gone: false,
         });
     }
     if let Some(state) = response_state_mut(response) {
@@ -72,6 +78,7 @@ pub(super) fn release_exchange(stream_handle: i64) {
                 request: 0,
                 response: 0,
                 owns_request: false,
+                ..*exchange
             };
             std::mem::replace(exchange, gone)
         });
@@ -85,6 +92,28 @@ pub(super) fn release_exchange(stream_handle: i64) {
     // The copy is no one else's to release.
     if exchange.owns_request {
         crate::server::request::retire_incoming_message(exchange.request);
+    }
+}
+
+fn exchange_mut(handle: i64) -> Option<&'static mut StreamExchange> {
+    get_handle_mut::<Http2StreamHandle>(handle)?
+        .exchange
+        .as_mut()
+}
+
+/// Which object keeps the listeners of an event and emits it.
+enum Owner {
+    Request,
+    Response,
+    Stream,
+}
+
+fn owner_of(event: &str) -> Owner {
+    match event {
+        "data" | "end" | "readable" => Owner::Request,
+        "drain" | "finish" => Owner::Response,
+        // `'close'` and `'error'`, which a stream emits once.
+        _ => Owner::Stream,
     }
 }
 
@@ -112,29 +141,39 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
     };
     Some(match method {
         "on" | "addListener" | "once" | "prependOnceListener" if args.len() >= 2 => {
-            match raw_event_name(args[0]).unwrap_or_default().as_str() {
-                "data" | "end" | "readable" => on_request(),
-                "drain" | "finish" => on_response(),
-                // `'close'` and `'error'`, which a stream emits once.
-                event => {
-                    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
-                    let listeners = stream.listeners.entry(event.to_string()).or_default();
-                    listeners.push(closure_arg(Some(args[1])));
-                    this
+            let event = raw_event_name(args[0]).unwrap_or_default();
+            match owner_of(&event) {
+                Owner::Request => {
+                    on_request();
                 }
-            };
+                Owner::Response => {
+                    on_response();
+                }
+                Owner::Stream => {
+                    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
+                    let listeners = stream.listeners.entry(event).or_default();
+                    let at = match method {
+                        "prependOnceListener" => 0,
+                        _ => listeners.len(),
+                    };
+                    listeners.insert(at, closure_arg(Some(args[1])));
+                }
+            }
             this
         }
         "removeListener" | "off" if args.len() >= 2 => {
             let event = raw_event_name(args[0]).unwrap_or_default();
-            if matches!(event.as_str(), "data" | "end" | "readable") {
-                on_request();
-            } else if let Some(listeners) = get_handle_mut::<Http2StreamHandle>(handle)
-                .and_then(|stream| stream.listeners.get_mut(&event))
-            {
-                let callback = closure_arg(Some(args[1]));
-                if let Some(at) = listeners.iter().rposition(|entry| *entry == callback) {
-                    listeners.remove(at);
+            let callback = closure_arg(Some(args[1]));
+            match owner_of(&event) {
+                Owner::Request => {
+                    on_request();
+                }
+                Owner::Response => {
+                    crate::server::response::remove_listener(exchange.response, &event, callback);
+                }
+                Owner::Stream => {
+                    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
+                    crate::server::request::remove_from(&mut stream.listeners, &event, callback);
                 }
             }
             this
@@ -177,6 +216,25 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
 }
 
 const INTERNAL_ERROR: u32 = 2;
+const CANCEL: u32 = 8;
+
+/// Node's names of the RFC 9113 error codes, by code.
+const ERROR_NAMES: [&str; 14] = [
+    "NGHTTP2_NO_ERROR",
+    "NGHTTP2_PROTOCOL_ERROR",
+    "NGHTTP2_INTERNAL_ERROR",
+    "NGHTTP2_FLOW_CONTROL_ERROR",
+    "NGHTTP2_SETTINGS_TIMEOUT",
+    "NGHTTP2_STREAM_CLOSED",
+    "NGHTTP2_FRAME_SIZE_ERROR",
+    "NGHTTP2_REFUSED_STREAM",
+    "NGHTTP2_CANCEL",
+    "NGHTTP2_COMPRESSION_ERROR",
+    "NGHTTP2_CONNECT_ERROR",
+    "NGHTTP2_ENHANCE_YOUR_CALM",
+    "NGHTTP2_INADEQUATE_SECURITY",
+    "NGHTTP2_HTTP_1_1_REQUIRED",
+];
 
 unsafe extern "C" {
     fn js_buffer_is_encoding(value: f64) -> i32;
@@ -235,22 +293,20 @@ fn write(handle: i64, response: i64, args: &[f64]) -> f64 {
         .copied()
         .unwrap_or(f64::from_bits(TAG_UNDEFINED));
     let chunk = scope.root_nanbox(chunk_buffer(chunk, args.get(1).copied()));
-    let ended = response_state(response).is_some_and(|state| state.writable_ended);
+    // The pair is detached once it answered.
+    let ended = response_state(response).is_none_or(|state| state.writable_ended);
     if ended || get_handle::<Http2StreamHandle>(handle).is_none_or(|s| s.destroyed) {
-        let (message, code) = if ended {
-            ("write after end", "ERR_STREAM_WRITE_AFTER_END")
-        } else {
-            (
-                "Cannot call write after a stream was destroyed",
-                "ERR_STREAM_DESTROYED",
-            )
-        };
-        let error = perry_ffi::error_value_with_code(message, code, ErrorKind::Error);
+        // Node ends a stream that it destroys, so the code is this one too.
+        let error = perry_ffi::error_value_with_code(
+            "write after end",
+            "ERR_STREAM_WRITE_AFTER_END",
+            ErrorKind::Error,
+        );
         let error = scope.root_nanbox(f64::from_bits(error.bits()));
         if callback.get() != 0 {
             unsafe { js_queue_next_tick_args(callback.get(), &error.get(), 1) };
         }
-        if ended {
+        if ended && exchange_mut(handle).is_some_and(|e| !e.destroying && !e.gone) {
             schedule_turn(handle, error.get());
         }
         return bool_value(false);
@@ -388,9 +444,16 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
 /// `stream.close([code])`. After `end()` node resets the stream without an
 /// error only once the response is out, and the transport then finishes it.
 pub(super) fn close_when_finished(handle: i64, code: u32) {
-    let response = get_handle::<Http2StreamHandle>(handle)
-        .and_then(|stream| stream.exchange)
-        .and_then(|exchange| response_state(exchange.response));
+    let aborted = get_handle::<Http2StreamHandle>(handle).is_some_and(|stream| stream.aborted);
+    let mut response = None;
+    if let Some(exchange) = exchange_mut(handle) {
+        if exchange.closing || exchange.destroying || exchange.gone || aborted {
+            return;
+        }
+        exchange.closing = true;
+        exchange.close_error = if code == CANCEL { 0 } else { code };
+        response = response_state(exchange.response);
+    }
     if code != 0 || response.is_none_or(|state| !state.writable_ended) {
         close(handle, code);
     } else if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
@@ -421,35 +484,77 @@ pub(super) fn close(handle: i64, code: u32) {
     }
 }
 
-/// `stream.destroy([error])`: reset the stream and emit `'error'`.
+/// `stream.destroy([error])`: reset the stream, with the code of an earlier
+/// `close()`, and emit `'error'` on the next tick.
 fn destroy(handle: i64, error: Option<f64>) {
-    if get_handle::<Http2StreamHandle>(handle).is_none_or(|stream| stream.destroyed) {
+    let error = error.filter(|error| !is_nullish(*error));
+    let Some(exchange) = exchange_mut(handle).filter(|e| !e.destroying && !e.gone) else {
         return;
+    };
+    exchange.destroying = true;
+    if error.is_some() {
+        exchange.close_error = 0;
     }
-    if let Some(im) = get_handle::<Http2StreamHandle>(handle)
-        .and_then(|stream| stream.exchange)
-        .and_then(|exchange| get_handle_mut::<IncomingMessage>(exchange.request))
-    {
+    let (closing, request) = (exchange.closing, exchange.request);
+    if let Some(im) = get_handle_mut::<IncomingMessage>(request) {
         im.destroyed = true;
     }
-    let error = error.filter(|error| !is_nullish(*error));
+    let code = match get_handle::<Http2StreamHandle>(handle) {
+        Some(stream) if closing || stream.aborted => stream.rst_code as u32,
+        _ => error.map_or(0, |_| INTERNAL_ERROR),
+    };
     let scope = perry_ffi::TransientRootScope::enter();
     let error = error.map(|error| scope.root_nanbox(error));
-    close(handle, error.as_ref().map_or(0, |_| INTERNAL_ERROR));
-    let Some(error) = error else { return };
-    emit_error(handle, error.get());
+    close(handle, code);
+    if let Some(error) = error {
+        schedule_turn(handle, error.get());
+    }
 }
 
-/// Emit `'error'`, which is an uncaught exception without a listener.
+/// The stream is over: let go of its pair and emit the `'error'` that a
+/// `close(code)` owes, ahead of `'close'`.
+pub(super) fn before_close(handle: i64) {
+    release_exchange(handle);
+    let Some(exchange) = exchange_mut(handle) else {
+        return;
+    };
+    exchange.gone = true;
+    let code = std::mem::take(&mut exchange.close_error);
+    if code == 0 {
+        return;
+    }
+    let name = ERROR_NAMES.get(code as usize).map(|name| name.to_string());
+    let name = name.unwrap_or_else(|| code.to_string());
+    let error = perry_ffi::error_value_with_code(
+        &format!("Stream closed with error code {name}"),
+        "ERR_HTTP2_STREAM_ERROR",
+        ErrorKind::Error,
+    );
+    emit_error(handle, f64::from_bits(error.bits()));
+}
+
+/// Emit `'error'`, once. Without a listener, or when one throws, it is an
+/// uncaught exception, and as in node no `'close'` follows.
 fn emit_error(handle: i64, error: f64) {
-    let scope = perry_ffi::TransientRootScope::enter();
-    let error = scope.root_nanbox(error);
+    let Some(exchange) = exchange_mut(handle) else {
+        return;
+    };
+    if std::mem::replace(&mut exchange.errored, true) {
+        return;
+    }
+    let shared = exchange.shared;
     let listeners = get_handle::<Http2StreamHandle>(handle)
         .and_then(|stream| stream.listeners.get("error").cloned())
         .unwrap_or_default();
-    if listeners.is_empty() {
-        perry_ext_net::native_transport::uncaught(error.get());
+    let uncaught = if listeners.is_empty() {
+        (!shared).then_some(error)
     } else {
-        emit(handle_to_pointer_f64(handle), &listeners, || [error.get()]);
+        emit_catching(handle_to_pointer_f64(handle), &listeners, || [error])
+    };
+    if let Some(error) = uncaught {
+        if let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) {
+            stream.listeners.remove("close");
+        }
+        perry_ext_net::native_transport::uncaught(error);
     }
 }

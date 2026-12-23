@@ -711,6 +711,11 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
                     return self_ref;
                 }
                 js_node_http_im_once(handle, event_ptr, closure_arg(Some(args[1])));
+                if method == "prependOnceListener" {
+                    if let Some(event) = crate::server::types::jsvalue_to_owned_string(args[0]) {
+                        crate::server::request::move_last_listener_first(handle, &event);
+                    }
+                }
                 self_ref
             }
             "removeListener" | "off" if args.len() >= 2 => {

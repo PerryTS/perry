@@ -102,6 +102,10 @@ pub struct ServerResponse {
     pub once_listeners: HashMap<String, Vec<i64>>,
     pub standalone_socket: f64,
     pub pending_write_callbacks: Vec<i64>,
+    /// `end()` leaves its callback in `held_end` instead of running the tail
+    /// (`response_end::hold_tail`).
+    pub(crate) hold_tail: bool,
+    pub(crate) held_end: Option<i64>,
 }
 impl std::ops::Deref for ServerResponse {
     type Target = ResponseState;
@@ -227,6 +231,8 @@ impl ServerResponse {
             once_listeners: HashMap::new(),
             standalone_socket: f64::from_bits(TAG_UNDEFINED),
             pending_write_callbacks: Vec::new(),
+            hold_tail: false,
+            held_end: None,
         }
     }
     pub fn outgoing_message() -> Self {
@@ -1277,7 +1283,11 @@ pub(crate) fn finalize_buffered_end(
         );
         heap::mark_ended(response_root.get());
         crate::server::request::mark_connection_written(req_handle_of(response_root.get()));
-        return Some(end_outcome(response_root.get(), deferred));
+        return Some(end_outcome(
+            response_root.get(),
+            deferred,
+            end_callback.get(),
+        ));
     }
 
     if let Some(c) = final_chunk {
@@ -1323,11 +1333,19 @@ pub(crate) fn finalize_buffered_end(
     }
     heap::mark_ended(response_root.get());
     crate::server::request::mark_connection_written(req_handle_of(response_root.get()));
-    Some(end_outcome(response_root.get(), deferred))
+    Some(end_outcome(
+        response_root.get(),
+        deferred,
+        end_callback.get(),
+    ))
 }
 
-fn end_outcome(handle: i64, deferred: bool) -> EndOutcome {
+fn end_outcome(handle: i64, deferred: bool, end_callback: i64) -> EndOutcome {
     if deferred {
+        return EndOutcome::Deferred;
+    }
+    if let Some(sr) = get_handle_mut::<ServerResponse>(handle).filter(|sr| sr.hold_tail) {
+        sr.held_end = Some(end_callback);
         return EndOutcome::Deferred;
     }
     EndOutcome::Immediate {
@@ -1565,7 +1583,10 @@ pub unsafe extern "C" fn js_node_http_res_on(
             // asynchronously, so a late `on` registration is racy but
             // observed; our synchronous emit means we fire on
             // registration if already done).
-            if sr.writable_finished && (event == "finish" || event == "close") {
+            if sr.writable_finished
+                && sr.held_end.is_none()
+                && (event == "finish" || event == "close")
+            {
                 should_fire_now = true;
             }
         } else {
@@ -1616,7 +1637,10 @@ pub unsafe extern "C" fn js_node_http_res_once(
         if let Some(sr) = get_handle_mut::<ServerResponse>(response_root.get()) {
             // `finish`/`close` already fired: run immediately without storing,
             // matching the late-registration behavior of `js_node_http_res_on`.
-            if sr.writable_finished && (event == "finish" || event == "close") {
+            if sr.writable_finished
+                && sr.held_end.is_none()
+                && (event == "finish" || event == "close")
+            {
                 should_fire_now = true;
             } else {
                 sr.once_listeners
@@ -1635,6 +1659,15 @@ pub unsafe extern "C" fn js_node_http_res_once(
             }
         }
         handle_to_pointer_f64(response_root.get())
+    }
+}
+
+/// Remove one `on` or `once` listener.
+pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) {
+    use crate::server::request::remove_from;
+    if let Some(sr) = get_handle_mut::<ServerResponse>(handle) {
+        let _ = remove_from(&mut sr.once_listeners, event, callback)
+            || remove_from(&mut sr.listeners, event, callback);
     }
 }
 

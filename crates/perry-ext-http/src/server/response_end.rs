@@ -461,6 +461,33 @@ impl<'a> EndTail<'a> {
     }
 }
 
+/// Until [`run_held_tail`], ending `handle` leaves its tail for that call.
+pub(crate) fn hold_tail(handle: i64) {
+    if let Some(sr) = perry_ffi::get_handle_mut::<super::response::ServerResponse>(handle) {
+        sr.hold_tail = true;
+    }
+}
+
+/// Run the tail of a response that ended since [`hold_tail`].
+pub(crate) fn run_held_tail(handle: i64) {
+    let Some(sr) = perry_ffi::get_handle_mut::<super::response::ServerResponse>(handle) else {
+        return;
+    };
+    sr.hold_tail = false;
+    let Some(callback) = sr.held_end.take() else {
+        return;
+    };
+    let scope = perry_ffi::TransientRootScope::enter();
+    let callback = scope.root_addr(callback);
+    let write_cbs = scope.root_addrs(&take_write_callbacks(handle));
+    for cb in write_cbs.iter().chain([&callback]) {
+        emit_no_arg_to_listeners(&[cb.get()]);
+    }
+    for event in ["finish", "close"] {
+        emit_no_arg_to_listeners(&response_event_listeners(handle, event));
+    }
+}
+
 /// The callback an HTTP/1.1 `res.end()` registers on its final socket write:
 /// it carries the tail the response still owes, which runs once the bytes
 /// have reached the OS (Node's `'finish'`).

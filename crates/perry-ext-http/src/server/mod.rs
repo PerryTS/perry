@@ -263,7 +263,11 @@ fn scan_http_server_roots(visitor: &mut GcRootVisitor<'_>) {
         // forced evacuation.
         scan_listener_roots(&mut sr.once_listeners, visitor);
         visitor.visit_nanbox_f64_slot(&mut sr.standalone_socket);
-        for cb in sr.pending_write_callbacks.iter_mut() {
+        for cb in sr
+            .pending_write_callbacks
+            .iter_mut()
+            .chain(&mut sr.held_end)
+        {
             visitor.visit_i64_slot(cb);
         }
     });
@@ -679,6 +683,8 @@ mod tests {
         // too, or `res.once('close', cb)` hands a pre-move closure to the emit.
         response.once_listeners = listener_map("close", response_once_listener);
         response.pending_write_callbacks = vec![response_write_cb];
+        let response_end_cb = young_gc_root();
+        response.held_end = Some(response_end_cb);
         let response_handle = register_handle(response);
 
         let _ = perry_runtime::gc::gc_collect_minor();
@@ -705,6 +711,7 @@ mod tests {
             assert_rewritten(response_listener, response.listeners["finish"][0]);
             assert_rewritten(response_once_listener, response.once_listeners["close"][0]);
             assert_rewritten(response_write_cb, response.pending_write_callbacks[0]);
+            assert_rewritten(response_end_cb, response.held_end.expect("held end"));
         }
 
         drop_handle(http_handle);

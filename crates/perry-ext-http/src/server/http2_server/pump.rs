@@ -51,6 +51,9 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     // #4903 — Node invokes `'request'` listeners (and the `createServer`
     // handler, which is one) with `this` bound to the server.
     let server_this = handle_to_pointer_f64(pending.server_handle);
+    // The pair of an HTTP/1.1 request are heap objects, which a callback can
+    // move: `pending` names them only until the first one. HTTP/2 has ids.
+    let is_h2 = !crate::server::request_payload::is_request(pending.request_handle());
     let connection = crate::server::server::connection_of(req_root.get());
     if let Some(id) = &connection {
         let route = crate::server::response::response_state(pending.response_handle())
@@ -69,6 +72,10 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             &mut server.base,
             "request",
         ));
+    }
+    // An HTTP/2 answer given before the body arrived ends after it.
+    if is_h2 {
+        crate::server::response_end::hold_tail(pending.response_handle());
     }
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
@@ -107,18 +114,22 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             });
         }
     }
-    // In Node the body and its end are the next two events of the same read:
-    // each comes after the ticks and microtasks of the one before, and ahead of
-    // timers and immediates.
-    let next_event = |deliver: fn(i64)| {
+    if is_h2 {
+        // In Node the body and its end are the next two events of the same
+        // read: each comes after the ticks and microtasks of the one before,
+        // and ahead of timers and immediates.
+        let next_event = |deliver: fn(i64)| {
+            unsafe { js_promise_run_microtasks_await_loop() };
+            if let Some(own) = super::server_stream::own_request(pending.h2_stream_handle) {
+                deliver(own);
+            }
+            deliver(pending.request_handle());
+        };
+        next_event(crate::server::request::arrive_body);
+        next_event(crate::server::request::arrive_end);
         unsafe { js_promise_run_microtasks_await_loop() };
-        if let Some(own) = super::server_stream::own_request(pending.h2_stream_handle) {
-            deliver(own);
-        }
-        deliver(pending.request_handle());
-    };
-    next_event(crate::server::request::arrive_body);
-    next_event(crate::server::request::arrive_end);
+        crate::server::response_end::run_held_tail(pending.response_handle());
+    }
     unsafe { js_promise_run_microtasks() };
     // A listener may resume after `drain`, a timer, or an await. Keep the
     // handles alive and let the shared pump deliver drain events.
@@ -318,7 +329,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
             emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
         }
         Http2PendingEvent::ClientStreamClose { stream_handle } => {
-            super::server_stream::release_exchange(stream_handle);
+            super::server_stream::before_close(stream_handle);
             let listeners = stream_listeners(stream_handle, "close");
             emit(handle_to_pointer_f64(stream_handle), &listeners, || []);
         }

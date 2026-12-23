@@ -816,16 +816,9 @@ pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) -> bool {
     let Some(im) = message_mut(handle) else {
         return false;
     };
-    let listeners = im.listeners.get_mut(event);
-    let Some((listeners, at)) = listeners.and_then(|listeners| {
-        let at = listeners
-            .iter()
-            .rposition(|entry| *entry == callback || once_target(*entry) == Some(callback))?;
-        Some((listeners, at))
-    }) else {
+    if !remove_from(&mut im.listeners, event, callback) {
         return false;
-    };
-    listeners.remove(at);
+    }
     if event == "readable" && !im.has_listeners("readable") {
         im.flowing = None;
         if im.has_listeners("data") {
@@ -834,6 +827,29 @@ pub(crate) fn remove_listener(handle: i64, event: &str, callback: i64) -> bool {
         }
     }
     true
+}
+
+/// Remove the last listener of `event` that is `callback` or its `once`.
+pub(crate) fn remove_from(
+    listeners: &mut HashMap<String, Vec<i64>>,
+    event: &str,
+    callback: i64,
+) -> bool {
+    let Some(listeners) = listeners.get_mut(event) else {
+        return false;
+    };
+    let at = listeners
+        .iter()
+        .rposition(|entry| *entry == callback || once_target(*entry) == Some(callback));
+    at.map(|at| listeners.remove(at)).is_some()
+}
+
+/// `req.prependOnceListener(event, cb)`, after `once` appended it.
+pub(crate) fn move_last_listener_first(handle: i64, event: &str) {
+    let listeners = message_mut(handle).and_then(|im| im.listeners.get_mut(event));
+    if let Some(listeners) = listeners.filter(|listeners| !listeners.is_empty()) {
+        listeners.rotate_right(1);
+    }
 }
 
 /// The callback a [`create_im_once_wrapper`] closure stands for.

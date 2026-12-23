@@ -219,6 +219,19 @@ pub(crate) struct StreamExchange {
     pub(crate) response: i64,
     /// `request` is this stream's own copy.
     pub(crate) owns_request: bool,
+    /// A `'request'` listener has the pair too. Node's compat layer then
+    /// handles the stream's `'error'`.
+    pub(crate) shared: bool,
+    /// `close()` ran: a later one changes nothing.
+    pub(crate) closing: bool,
+    /// The code `close()` still owes an `'error'` for, or zero.
+    pub(crate) close_error: u32,
+    /// `destroy()` ran.
+    pub(crate) destroying: bool,
+    /// `'error'` was emitted; a stream has one.
+    pub(crate) errored: bool,
+    /// `'close'` was emitted.
+    pub(crate) gone: bool,
 }
 
 pub struct Http2StreamHandle {
