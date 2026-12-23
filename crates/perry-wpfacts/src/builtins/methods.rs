@@ -840,7 +840,8 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         // no other rule calls what the prototype itself holds. A computed or
         // well-known-symbol key names no member here: the call runs the
         // values its read gives.
-        TokKind::NativeProto(..) => match name {
+        TokKind::NativeProto(native, _) => match name {
+            Some(n) if object_proto_holds(m, t, &native, &n, call) => {}
             Some(_) => proto_method_inner(m, t, t, key, call),
             None => {
                 let member = m.node_l("realm prototype member");
@@ -859,6 +860,42 @@ pub(super) fn own_method_inner(m: &mut Model, t: Tok, key: Key, call: CallId) {
         },
         _ => {}
     }
+}
+
+/// Is `name`, called on realm prototype `t` as the receiver, a member
+/// `Object.prototype` holds and no link below it (ECMA-262 10.1.8.1
+/// OrdinaryGet steps 2-3: an object without the own property asks its
+/// [[Prototype]], with the same Receiver)? The realm declares the own keys of
+/// `t` and of every link of its chain; the first that declares `name` is
+/// `Object.prototype`, and no write may have added the key to `t`. The
+/// receiver then holds no member of that name to run: the chain walk, which
+/// starts past the receiver, runs `Object.prototype`'s on it
+/// (`Map.prototype.valueOf()` is `Object.prototype.valueOf`, 20.1.3.7: the
+/// receiver itself). Parked: a later write of the key onto `t` replays the
+/// call as the written member.
+fn object_proto_holds(m: &mut Model, t: Tok, native: &str, name: &str, call: CallId) -> bool {
+    let declared = loads::exact_realm_proto(m, t).or_else(|| {
+        members::realm_entry(&format!("{native}.prototype"))
+            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype)
+    });
+    let Some(declared) = declared else {
+        return false;
+    };
+    let holder_is_object_proto = match members::realm_chain_find(declared, name) {
+        members::RealmFind::Own(_, holder) => {
+            holder.name == "Object.prototype" || m.proto_recv_sabotage
+        }
+        members::RealmFind::Absent => false,
+    };
+    if !holder_is_object_proto {
+        return false;
+    }
+    let a = m.atom(name);
+    if native_protocol::native_written(m, t, a) {
+        return false;
+    }
+    m.native_missing.push((t, a, NativeMiss::Call(t, call)));
+    true
 }
 
 /// Builtin methods found on the prototype chain (`Object.prototype` and
