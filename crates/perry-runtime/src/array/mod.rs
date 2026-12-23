@@ -322,10 +322,10 @@ pub(crate) use self::prototype_addr::{
     note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
     note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
     object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
-    primitive_wrapper_prototype_addr, realm_array_to_string_addr, realm_array_values_addr,
-    realm_array_values_addr_inline, realm_array_values_unbuilt, realm_function_value,
-    realm_instance_layout, realm_namespace_value, realm_restricted_callee_pair_addr,
-    RealmBirthScope, RealmIntrinsics,
+    primitive_wrapper_prototype_addr, primitive_wrapper_prototype_addr_if_resolved,
+    realm_array_to_string_addr, realm_array_values_addr, realm_array_values_addr_inline,
+    realm_array_values_unbuilt, realm_function_value, realm_instance_layout, realm_namespace_value,
+    realm_restricted_callee_pair_addr, RealmBirthScope, RealmIntrinsics,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use self::prototype_addr::{

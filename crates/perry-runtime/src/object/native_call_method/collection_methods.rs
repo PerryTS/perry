@@ -24,7 +24,6 @@ fn is_backed_collection_method(
             | "keys"
             | "values"
             | "entries"
-            | "size"
             | "Symbol.iterator"
             | "@@iterator"
     );
@@ -71,6 +70,35 @@ pub(super) unsafe fn call_inherited_user_method(
         args.as_ptr(),
         args.len(),
     ))
+}
+
+/// #11915: a member of a Map or Set that [`dispatch_map_set`] has no arm for is
+/// an ordinary method call: the receiver's real `Get` (its chain reaches
+/// `Object.prototype`), never a silent `undefined`. `size` is one: an accessor
+/// of the prototype, whose Number is not callable.
+pub(super) unsafe fn call_undeclared_member(
+    object: f64,
+    key: &super::class_holder::MethodKey<'_>,
+    method_name: &str,
+    args: impl FnOnce() -> Vec<f64>,
+) -> Option<f64> {
+    if !JSValue::from_bits(object.to_bits()).is_pointer() {
+        return None;
+    }
+    let addr = (object.to_bits() & crate::value::POINTER_MASK) as usize;
+    if !crate::value::addr_class::is_above_handle_band(addr)
+        || !(crate::map::is_registered_map(addr) || crate::set::is_registered_set(addr))
+    {
+        return None;
+    }
+    Some(
+        crate::object::builtin_proto::call_unknown_collection_method(
+            object,
+            method_name.as_bytes(),
+            &args(),
+            key.callee_text,
+        ),
+    )
 }
 
 /// perry installs collection dispatch unless the program names no collection
@@ -254,7 +282,6 @@ unsafe fn dispatch_map_set_installed(
                         crate::map::js_map_clear(map);
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     }
-                    "size" => crate::map::js_map_size(map) as f64,
                     // #2856: value-level iterator methods return real iterator
                     // OBJECTS (not arrays), dispatched via class id.
                     // `class X extends Map` default iterator (`[Symbol.iterator]`)
@@ -287,14 +314,8 @@ unsafe fn dispatch_map_set_installed(
                         crate::map::js_map_foreach(map, args[0], this_arg);
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     }
-                    // #11915: any other name is an ordinary method call — the
-                    // receiver's real `Get` (its chain reaches
-                    // `Object.prototype`), never a silent `undefined`.
-                    _ => crate::object::builtin_proto::call_unknown_collection_method(
-                        object,
-                        method_name.as_bytes(),
-                        args,
-                    ),
+                    // Any other name: the tower's `call_undeclared_member`.
+                    _ => return None,
                 });
             }
             if crate::set::is_registered_set(check_ptr) {
@@ -326,7 +347,6 @@ unsafe fn dispatch_map_set_installed(
                         crate::set::js_set_clear(set);
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     }
-                    "size" => crate::set::js_set_size(set) as f64,
                     // #2856: dynamic Set iterator methods return real iterator objects; `entries`
                     // yields `[v, v]` pairs.
                     // `class X extends Set` default iterator (`[Symbol.iterator]`)
@@ -351,14 +371,8 @@ unsafe fn dispatch_map_set_installed(
                         crate::set::js_set_foreach(set, args[0], this_arg);
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     }
-                    // #11915: any other name is an ordinary method call — the
-                    // receiver's real `Get` (its chain reaches
-                    // `Object.prototype`), never a silent `undefined`.
-                    _ => crate::object::builtin_proto::call_unknown_collection_method(
-                        object,
-                        method_name.as_bytes(),
-                        args,
-                    ),
+                    // Any other name: the tower's `call_undeclared_member`.
+                    _ => return None,
                 });
             }
             // Buffer / Uint8Array dispatch — allocated raw, not behind a

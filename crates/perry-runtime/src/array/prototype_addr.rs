@@ -893,17 +893,29 @@ pub(crate) fn forget_object_prototype_intrinsic() {
 /// realm still owns its original constructor bindings, so reassignment before
 /// the first primitive read cannot change the intrinsic prototype identity.
 pub(crate) fn primitive_wrapper_prototype_addr(value: f64) -> usize {
+    primitive_wrapper_row(value).map_or(0, resolve_prototype_addr)
+}
+
+/// [`primitive_wrapper_prototype_addr`] if the family is born, else 0: never
+/// births it.
+pub(crate) fn primitive_wrapper_prototype_addr_if_resolved(value: f64) -> usize {
+    primitive_wrapper_row(value)
+        .and_then(|slot| memoized_prototype_addr(&prototype_addrs()[slot]))
+        .unwrap_or(0)
+}
+
+#[inline]
+fn primitive_wrapper_row(value: f64) -> Option<usize> {
     let v = crate::value::JSValue::from_bits(value.to_bits());
-    let slot = if v.is_number() {
-        NUMBER_PROTO_CACHE
+    if v.is_number() {
+        Some(NUMBER_PROTO_CACHE)
     } else if v.is_any_string() {
-        STRING_PROTO_CACHE
+        Some(STRING_PROTO_CACHE)
     } else if v.is_bool() {
-        BOOLEAN_PROTO_CACHE
+        Some(BOOLEAN_PROTO_CACHE)
     } else {
-        return 0;
-    };
-    resolve_prototype_addr(slot)
+        None
+    }
 }
 
 /// Memoize THIS realm's `%Object.prototype%` the moment it is built, so the

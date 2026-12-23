@@ -243,8 +243,8 @@ pub(crate) fn try_lower_proxy_method_call(
                 let entry = ctx.strings.entry(method_idx);
                 let bytes_global = format!("@{}", entry.bytes_global);
                 let name_len = entry.byte_len.to_string();
-                ctx.block().call(
-                    DOUBLE,
+                crate::lower_call::call_naming_callee(
+                    ctx,
                     "js_native_call_method",
                     &[
                         (DOUBLE, p.recv.as_str()),
@@ -284,8 +284,8 @@ pub(crate) fn try_lower_proxy_method_call(
         let entry = ctx.strings.entry(method_idx);
         let bytes_global = format!("@{}", entry.bytes_global);
         let name_len = entry.byte_len.to_string();
-        Ok(ctx.block().call(
-            DOUBLE,
+        Ok(crate::lower_call::call_naming_callee(
+            ctx,
             "js_native_call_method",
             &[
                 (DOUBLE, recv_box.as_str()),

@@ -27,6 +27,10 @@ pub(crate) unsafe fn class_value_method_call(
     let arg_handles = root_scope.root_arg_cells(arg_cells.cells()).handles();
     let (args_ptr, args_len) = (arg_cells.as_ptr(), arg_cells.len());
     let class_id = crate::object::class_value::class_value_id(object)?;
+    // A static getter on the chain is read once, by the tower's one-[[Get]] arm.
+    if super::member_get_code(object_handle.get_nanbox_f64(), name).is_some() {
+        return None;
+    }
     if let Some(r) = class_receiver_arm(
         class_id,
         &root_scope,
@@ -46,6 +50,7 @@ pub(crate) unsafe fn class_value_method_call(
         &object_handle,
         &arg_handles,
         object_handle.get_nanbox_f64(),
+        &super::class_holder::MethodKey::bytes(name),
         method_name,
         name.as_ptr() as *const i8,
         name.len(),
@@ -157,6 +162,7 @@ pub(super) unsafe fn dispatch_primitive(
     object_handle: &crate::gc::RuntimeHandle,
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
+    key: &super::class_holder::MethodKey<'_>,
     method_name: &str,
     method_name_ptr: *const i8,
     method_name_len: usize,
@@ -794,12 +800,7 @@ pub(super) unsafe fn dispatch_primitive(
                         args.len(),
                     ) {
                         Some(result) => result,
-                        None => crate::error::js_throw_type_error_not_a_function(
-                            b"symbol".as_ptr(),
-                            b"symbol".len(),
-                            method_name.as_ptr(),
-                            method_name.len(),
-                        ),
+                        None => super::throw_member_not_a_function(key, "symbol", method_name),
                     }
                 }
             });
