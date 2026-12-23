@@ -63,9 +63,9 @@ pub(crate) use generic_dispatch::lower_generic_property_get;
 pub(crate) use globalget::lower_globalget_property;
 pub(crate) use helpers::{
     builtin_prototype_method_read, class_has_evaluated_accessor,
-    guarded_declared_class_get_candidate, is_global_builtin_value_expr, lower_class_method_bind,
-    lower_global_builtin_static_value, lower_raw_f64_class_field_get_for_number_context,
-    lower_runtime_property_get_by_name, promise_static_function_length_expr,
+    guarded_declared_class_get_candidate, lower_class_method_bind,
+    lower_raw_f64_class_field_get_for_number_context, lower_runtime_property_get_by_name,
+    promise_static_function_length_expr,
 };
 
 use super::{
@@ -289,24 +289,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let recv_handle = unbox_to_i64(blk, &recv_box);
             let arr_handle = blk.call(I64, "js_error_get_errors", &[(I64, &recv_handle)]);
             Ok(nanbox_pointer_inline(blk, &arr_handle))
-        }
-
-        Expr::PropertyGet {
-            object, property, ..
-        } if is_global_builtin_value_expr(object, "Promise")
-            && matches!(
-                property.as_str(),
-                "resolve"
-                    | "reject"
-                    | "all"
-                    | "race"
-                    | "allSettled"
-                    | "any"
-                    | "withResolvers"
-                    | "try"
-            ) =>
-        {
-            lower_global_builtin_static_value(ctx, "Promise", property)
         }
 
         Expr::PropertyGet {

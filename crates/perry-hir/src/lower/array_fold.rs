@@ -128,43 +128,6 @@ pub(crate) fn try_fold_array_method_call(call: Expr) -> Expr {
     }
 }
 
-/// Names of well-known `Object.<name>` static methods. Used by the typeof
-/// fast path so `typeof Object.groupBy === "function"` evaluates to true
-/// at compile time.
-pub(crate) fn is_known_object_static_method(name: &str) -> bool {
-    matches!(
-        name,
-        "keys"
-            | "values"
-            | "entries"
-            | "fromEntries"
-            | "assign"
-            | "is"
-            | "hasOwn"
-            | "freeze"
-            | "seal"
-            | "preventExtensions"
-            | "create"
-            | "isFrozen"
-            | "isSealed"
-            | "isExtensible"
-            | "getPrototypeOf"
-            | "setPrototypeOf"
-            | "defineProperty"
-            | "defineProperties"
-            | "getOwnPropertyDescriptor"
-            | "getOwnPropertyDescriptors"
-            | "getOwnPropertyNames"
-            | "getOwnPropertySymbols"
-            | "groupBy"
-    )
-}
-
-/// Names of well-known `Array.<name>` static methods.
-pub(crate) fn is_known_array_static_method(name: &str) -> bool {
-    matches!(name, "isArray" | "from" | "of" | "fromAsync")
-}
-
 /// Names of `String.prototype.<name>` instance methods that Perry's
 /// runtime implements (or short-circuits) — used by the `typeof
 /// "".methodName` AST fold so feature-detection checks like
@@ -230,15 +193,6 @@ pub(crate) fn is_known_array_prototype_method(name: &str) -> bool {
     )
 }
 
-/// Names of `Promise.<name>` static methods recognised by Perry's codegen
-/// (`crates/perry-codegen/src/lower_call/console_promise.rs`).
-pub(crate) fn is_known_promise_static_method(name: &str) -> bool {
-    matches!(
-        name,
-        "resolve" | "reject" | "all" | "race" | "allSettled" | "any" | "withResolvers" | "try"
-    )
-}
-
 /// Names of `Math.<name>` static functions Perry's runtime implements.
 pub(crate) fn is_known_math_static_method(name: &str) -> bool {
     matches!(
@@ -280,69 +234,4 @@ pub(crate) fn is_known_math_static_method(name: &str) -> bool {
             | "tanh"
             | "trunc"
     )
-}
-
-/// Names of `JSON.<name>` static functions Perry's runtime implements.
-pub(crate) fn is_known_json_static_method(name: &str) -> bool {
-    matches!(name, "parse" | "stringify" | "rawJSON" | "isRawJSON")
-}
-
-/// Names of `Atomics.<name>` static functions Perry's runtime implements.
-pub(crate) fn is_known_atomics_static_method(name: &str) -> bool {
-    matches!(
-        name,
-        "load"
-            | "isLockFree"
-            | "store"
-            | "add"
-            | "sub"
-            | "and"
-            | "or"
-            | "xor"
-            | "exchange"
-            | "compareExchange"
-            | "notify"
-            | "wait"
-            | "waitAsync"
-    )
-}
-
-/// Names of `Number.<name>` static functions Perry's runtime implements.
-pub(crate) fn is_known_number_static_method(name: &str) -> bool {
-    matches!(
-        name,
-        "isFinite" | "isInteger" | "isNaN" | "isSafeInteger" | "parseFloat" | "parseInt"
-    )
-}
-
-/// Names of `String.<name>` static functions Perry's runtime implements.
-pub(crate) fn is_known_string_static_method(name: &str) -> bool {
-    matches!(name, "fromCharCode" | "fromCodePoint" | "raw")
-}
-
-/// True when `<obj_name>.<prop_name>` names a built-in function value
-/// (a static method on a known namespace). Used by the `typeof
-/// <NS>.<static>` and `typeof <NS>.<static>.<bind|call|apply>` AST folds
-/// (#2143). Direct calls to these statics (`Promise.resolve(x)`,
-/// `Math.min(1,2)`) are special-cased in codegen; this fold makes the
-/// value-read agree with Node's "function" typeof so feature-detection
-/// idioms (and Test262's `propertyHelper.js` family) see callable
-/// methods.
-pub(crate) fn is_known_namespace_static_function(obj_name: &str, prop_name: &str) -> bool {
-    match obj_name {
-        "Object" => is_known_object_static_method(prop_name),
-        "Array" => is_known_array_static_method(prop_name),
-        "Promise" => is_known_promise_static_method(prop_name),
-        "Math" => is_known_math_static_method(prop_name),
-        "JSON" => is_known_json_static_method(prop_name),
-        "Atomics" => is_known_atomics_static_method(prop_name),
-        "Number" => is_known_number_static_method(prop_name),
-        "String" => is_known_string_static_method(prop_name),
-        // #2877: `ArrayBuffer.isView` is a real static function (folded to the
-        // `util.types.isArrayBufferView` predicate at call sites). The bare
-        // value-read must report typeof "function".
-        "ArrayBuffer" => prop_name == "isView",
-        "Response" => matches!(prop_name, "json" | "redirect" | "error"),
-        _ => false,
-    }
 }

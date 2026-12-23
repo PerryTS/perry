@@ -861,6 +861,14 @@ pub fn lower_module_full_with_browser_context(
                     continue;
                 }
 
+                // A declared global function that the program may rebind
+                // (`declare function gc(): void; globalThis.gc = f`) is the
+                // global binding, not an external symbol: every read and call
+                // resolves it as an undeclared one does.
+                if crate::patched_builtins::global_function_patched(&func_name) {
+                    continue;
+                }
+
                 // No implementation exists - treat as external FFI declaration
                 // Extract parameter types for FFI signature
                 let param_types: Vec<Type> =

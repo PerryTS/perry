@@ -1,0 +1,12 @@
+key number
+Reflect.get number
+getPrototypeOf number
+descriptor number
+descriptors number
+destructured number
+array and Map number
+delete undefined
+defineProperty number
+assign number
+pattern number
+this number

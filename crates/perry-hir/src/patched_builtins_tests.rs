@@ -15,6 +15,14 @@ fn scan(src: &str) -> PatchedBuiltins {
     out
 }
 
+/// The entries besides what the program hands on and what it stores through
+/// a value nobody follows.
+fn patches(set: &PatchedBuiltins) -> usize {
+    set.iter()
+        .filter(|(ns, _)| ns != reach::HANDED_ON && ns != stores::STORED)
+        .count()
+}
+
 fn pair(r: &str, m: &str) -> (String, String) {
     (r.to_string(), m.to_string())
 }
@@ -49,7 +57,15 @@ fn scans_member_writes_on_namespaces() {
     assert_array_iteration_facts(&s, &["elements", "write"]);
     assert_eq!(
         s.iter()
-            .filter(|(ns, _)| ns != ARRAY_ITERATION && ns != NS_ESCAPED)
+            .filter(|(ns, _)| {
+                ![
+                    ARRAY_ITERATION,
+                    NS_ESCAPED,
+                    reach::HANDED_ON,
+                    stores::STORED,
+                ]
+                .contains(&ns.as_str())
+            })
             .count(),
         5,
         "{s:?}"
@@ -99,7 +115,7 @@ fn scans_builtin_prototype_method_writes() {
     assert!(s.contains(&pair("Function.prototype", "bind")));
     assert!(s.contains(&pair("Set.prototype", "add")));
     assert_array_iteration_facts(&s, &["elements", "write"]);
-    assert_eq!(s.len(), 6, "{s:?}");
+    assert_eq!(patches(&s), 6, "{s:?}");
     assert_eq!(
         patched_prototype_methods(&s),
         vec![
@@ -124,7 +140,7 @@ fn write_through_a_prototype_alias_is_a_patch() {
         "#,
     );
     assert!(s.contains(&pair("Array.prototype", "push")), "{s:?}");
-    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(patches(&s), 1, "{s:?}");
 }
 
 #[test]
@@ -171,7 +187,7 @@ fn reads_and_ordinary_objects_are_not_patches() {
     // NXCALL3: `process.stdout.write = f` is a store into node:process.
     assert!(s.contains(&pair("node:process", "stdout.write")), "{s:?}");
     assert_eq!(
-        s.len(),
+        patches(&s),
         2,
         "ordinary writes add no namespace/prototype patch: {s:?}"
     );
@@ -352,6 +368,19 @@ fn a_pairless_call_on_an_unescaped_namespace_keeps_the_intrinsic() {
     assert!(v.starts_with("MathMax"), "{v}");
 }
 
+/// The initializer of the module-level binding `name`.
+fn named_init(module: &crate::Module, name: &str) -> String {
+    let init = module.init.iter().find_map(|s| match s {
+        Stmt::Let {
+            name: n,
+            init: Some(e),
+            ..
+        } if n == name => Some(format!("{e:?}")),
+        _ => None,
+    });
+    init.unwrap_or_else(|| panic!("no binding {name}"))
+}
+
 /// The init statement `const r = <init>;` for local `r`.
 fn init_of(module: &crate::Module, idx: usize) -> String {
     let lets: Vec<_> = module
@@ -469,7 +498,15 @@ fn scans_member_writes_through_a_namespace_alias() {
     assert_array_iteration_facts(&s, &["write"]);
     assert_eq!(
         s.iter()
-            .filter(|(ns, _)| ns != ARRAY_ITERATION && ns != NS_ESCAPED)
+            .filter(|(ns, _)| {
+                ![
+                    ARRAY_ITERATION,
+                    NS_ESCAPED,
+                    reach::HANDED_ON,
+                    stores::STORED,
+                ]
+                .contains(&ns.as_str())
+            })
             .count(),
         2,
         "{s:?}"
@@ -538,7 +575,8 @@ fn reachable_namespace_call_binds_its_intrinsic() {
     );
     let k = init_of(&m, 1);
     assert!(!k.contains("NamespacePatched"), "{k}");
-    assert_eq!(init_of(&m, 2), "String(\"function\")");
+    let t = init_of(&m, 2);
+    assert!(is_typeof_read(&t, "stringify"), "{t}");
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
@@ -564,7 +602,283 @@ fn reachable_namespace_call_with_closure_or_program_write_is_dynamic() {
 fn unreachable_namespace_call_has_no_guard() {
     let m = lower_with_patches("const r = Math.max(1, 2); const t = typeof JSON.parse;");
     assert!(!init_of(&m, 0).contains("NamespacePatched"));
-    assert_eq!(init_of(&m, 1), "String(\"function\")");
+    let t = init_of(&m, 1);
+    assert_eq!(t, "String(\"function\")");
+}
+
+/// Is `init` a `typeof` of a read that names `name`, and no answer from the
+/// name?
+fn is_typeof_read(init: &str, name: &str) -> bool {
+    init.starts_with("TypeOf(")
+        && init.contains(&format!("\"{name}\""))
+        && !init.contains("String(\"function\")")
+        && !init.contains("NamespacePatched")
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+/// `typeof` of a builtin static, prototype member or global function is the
+/// type of the value the read gives (ECMA-262 13.5.3.1). A name that no store
+/// of the program can reach still holds its function: a constant.
+#[test]
+fn typeof_of_a_builtin_function_no_store_reaches_is_a_constant() {
+    for operand in [
+        "Number.parseFloat",
+        "(Array.from)",
+        "Promise.resolve",
+        "Math.min",
+        "Math[\"max\"]",
+        "Array.prototype.slice",
+        "fetch",
+        "setTimeout",
+    ] {
+        for rest in [
+            "",
+            "const o: any = {}; o.fetch = 1; o.min = 2;",
+            "console.log(Math.max(1, 2), globalThis.setTimeout, fetch, typeof globalThis);",
+            "class A { k: any; m() { this.k = 1; return this; } } new A().m();",
+        ] {
+            let m = lower_with_patches(&format!("const t = typeof {operand}; {rest}"));
+            assert_eq!(init_of(&m, 0), "String(\"function\")", "{operand}; {rest}");
+        }
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+/// No declaration says that the name is a function, or the name is not the
+/// global.
+#[test]
+fn typeof_of_another_member_reads_the_member() {
+    for (operand, name) in [
+        ("Response.json", "json"),
+        ("Math.min.call", "call"),
+        ("Math.PI", "PI"),
+        ("Function.prototype", "prototype"),
+        ("[].slice", "slice"),
+        ("\"\".trim", "trim"),
+        ("Function", "Function"),
+        ("gc", "gc"),
+    ] {
+        let t = init_of(
+            &lower_with_patches(&format!("const t = typeof {operand};")),
+            0,
+        );
+        assert!(t.starts_with("TypeOf("), "{operand}: {t}");
+        assert!(name == "PI" || is_typeof_read(&t, name), "{operand}: {t}");
+    }
+    for (operand, scope) in [
+        ("fetch", "import { fetch } from \"./other\";"),
+        ("fetch", "declare function fetch(): any;"),
+        ("Math.min", "import { Math } from \"./other\";"),
+    ] {
+        let t = init_of(
+            &lower_with_patches(&format!("{scope} const t = typeof {operand};")),
+            0,
+        );
+        assert!(t.starts_with("TypeOf("), "{scope} {operand}: {t}");
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+/// A declared global function that the program replaces is the global.
+#[test]
+fn a_replaced_declared_global_function_is_called_through_the_binding() {
+    for name in ["gc", "queueMicrotask"] {
+        let m = lower_with_patches(&format!(
+            "declare function {name}(...a: any[]): any; (globalThis as any).{name} = 1; const r = {name}(1);"
+        ));
+        let r = init_of(&m, 0);
+        assert!(
+            r.contains(&format!("property: \"{name}\"")) && !r.contains("ExternFuncRef"),
+            "{r}"
+        );
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+/// Each way a store can reach the member, alone in the program.
+#[test]
+fn typeof_of_a_reachable_builtin_function_reads_the_value() {
+    let of_global = [
+        "const g: any = c ? {} : globalThis; g.fetch = 1;",
+        "function f(o: any) { o.fetch = 1; } f(globalThis);",
+        "(globalThis as any)[k] = 1;",
+        "const o = { globalThis }; put(o);",
+        "(globalThis as any).install(); ",
+        "(function () { return this; })().fetch = 1;",
+        "function F() { this.fetch = 1; }",
+        "new Function(\"return this\")().fetch = 1;",
+        "with (globalThis) { put(1); }",
+    ];
+    let own = [
+        ("fetch", "globalThis.fetch = 1;"),
+        ("fetch", "fetch = 1;"),
+        ("fetch", "fetch++;"),
+        ("fetch", "delete (globalThis as any).fetch;"),
+        ("fetch", "for (fetch of xs) {}"),
+        ("Math.min", "Math.min = 1;"),
+        ("Math.min", "(Math as any)[k] = 1;"),
+        ("Math.min", "delete Math.min;"),
+        ("Math.min", "Math.min++;"),
+        ("Math.min", "for ((Math as any).min of xs) {}"),
+        ("Math.min", "put(Math);"),
+        ("Math.min", "put(globalThis.Math);"),
+        (
+            "Math.min",
+            "Math.install = function () { this.min = 1; }; Math.install();",
+        ),
+        (
+            "Number.parseFloat",
+            "const r: any = c ? {} : Number; r.parseFloat = 5;",
+        ),
+        (
+            "Number.parseFloat",
+            "(0 as any).constructor.parseFloat = 5;",
+        ),
+        (
+            "Number.parseFloat",
+            "const { constructor: C } = 0 as any; C.parseFloat = 5;",
+        ),
+        ("Array.isArray", "put(([] as any).constructor);"),
+        ("Array.isArray", "put(([] as any)?.constructor);"),
+        ("Array.isArray", "globalThis.Array = X;"),
+        (
+            "Array.from",
+            "class A extends Array {} put(Object.getPrototypeOf(A));",
+        ),
+        ("Array.prototype.slice", "Array.prototype.slice = 1;"),
+        ("Array.prototype.slice", "(Array.prototype as any)[k] = 1;"),
+    ];
+    let every = [
+        "fetch",
+        "Math.min",
+        "Number.parseFloat",
+        "Array.prototype.slice",
+    ];
+    let cases = of_global
+        .iter()
+        .flat_map(|store| every.iter().map(move |operand| (*operand, *store)))
+        .chain(own);
+    for (operand, store) in cases {
+        let t = named_init(
+            &lower_with_patches(&format!("const t = typeof {operand}; {store}")),
+            "t",
+        );
+        assert!(t.starts_with("TypeOf("), "{operand} beside {store}: {t}");
+    }
+    // Interpreted code, a module loaded under a name known only at run time.
+    for operand in every {
+        let t = named_init(
+            &lower_with_global_reach(&format!("const t = typeof {operand};")),
+            "t",
+        );
+        assert!(t.starts_with("TypeOf("), "{operand}: {t}");
+    }
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+/// A builtin constructor is reached without its name: each store counts by
+/// the key it names, a run-time key names every member.
+#[test]
+fn typeof_beside_a_store_through_an_unseen_constructor_reads_the_value() {
+    let named = [
+        "x[k].isArray = 5;",
+        "x[k].isArray++;",
+        "x[k][\"isArray\"] = 5;",
+        "(x[k] as any).isArray ??= 5;",
+        "delete x[k].isArray;",
+        "delete x?.[k]?.isArray;",
+        "[x[k].isArray] = [5];",
+        "({ a: x[k].isArray } = y);",
+        "for (x[k].isArray of y) {}",
+        "const C = Reflect.get(x, \"constructor\"); C.isArray = 5;",
+        "const { [k]: C } = x; C.isArray = 5;",
+        "const m = new Map([[\"c\", x[k]]]); m.get(\"c\").isArray = 5;",
+        "let o: any = {}; o = x[k]; o.isArray = 5;",
+        "const o = {}; function f(o: any) { o.isArray = 5; }",
+        "class A { m() { this.isArray = 5; } }",
+        "class A extends B { constructor() { super(); this.isArray = 5; } }",
+        "class A { constructor() { (function () { this.isArray = 5; })(); } }",
+        "class A { m() { super.isArray = 5; } }",
+        "Object.defineProperty(x[k], \"isArray\", d);",
+        "Object.defineProperties(x[k], { isArray: d });",
+        "Object.assign(x[k], {}, { isArray() {} });",
+        "const C = @dec class {}; C.isArray = 5;",
+        "Reflect.set(x[k], \"isArray\", 5);",
+        "Reflect.set({}, \"isArray\", 5, x[k]);",
+        "Reflect.deleteProperty(x[k], \"isArray\");",
+        "x[k].__defineGetter__(\"isArray\", f);",
+    ];
+    let any = [
+        "x[k][q] = 5;",
+        "x[k][q]++;",
+        "delete x[k][q];",
+        "[x[k][q]] = [5];",
+        "x[k][\"is\" + q] = 5;",
+        "const i = \"is\", j = \"Array\"; x[k][i + j] = 5;",
+        "let i = 0; i = q; x[k][i] = 5;",
+        "function f(i: number) { x[k][i] = 5; }",
+        "for (const i in x) y[i] = x[i];",
+        "Object.defineProperty(x[k], q, d);",
+        "Object.defineProperties(x[k], y);",
+        "Object.assign(x[k], y);",
+        "Object.assign(x[k], { ...y });",
+        "Object.assign(x[k], { [q]: 5 });",
+        "Object.assign(...y);",
+        "Reflect.set(x[k], q, 5);",
+        "Reflect.deleteProperty(x[k], q);",
+        "x[k].__defineSetter__(q, f);",
+        "const f = Object.defineProperty; f(x[k], \"isArray\", d);",
+        "Object.assign.call(null, x[k], y);",
+        "const { defineProperty } = Object; defineProperty(x[k], \"isArray\", d);",
+        "const { set } = Reflect; set(x[k], \"isArray\", 5);",
+        "Object[q](x[k], \"isArray\", d);",
+        "x[k][q](y, \"isArray\", d);",
+        "const s = Symbol(\"a\"); x[k][s] = 5; Symbol.for = f;",
+    ];
+    let same = [
+        "x.a = 5; x.b++; delete x.c;",
+        "x.a[0] = 5; for (let i = 0; i < 3; i++) { x[i] = x[k]; x[i + 1] = 1; }",
+        "let i = 0; i += 2; x[i - 1] = 5; x[Symbol.iterator] = f;",
+        "const s = Symbol(\"a\"); x[s] = 5; const a = \"a\"; x[a] = 5;",
+        "const o: any = class {}; o.isArray = 5;",
+        "const o: any = {}; o.isArray = 5; o[q] = 5;",
+        "const o = Object.assign({}, x, y); Object.defineProperty({}, q, d);",
+        "class A { isArray; from = 1; constructor() { this.isArray = 5; this[q] = 1; } }",
+        "class A { static from = 1; static { this.isArray = 5; } }",
+        "function F() {} F.isArray = f; F.from = f;",
+        "if (typeof Object.assign !== \"function\") put(1);",
+        "x.set(\"isArray\", 5); put(x[k]); put(x[k](1));",
+    ];
+    let of = |store: &str, operand: &str| {
+        named_init(
+            &lower_with_patches(&format!("const t = typeof {operand}; {store}")),
+            "t",
+        )
+    };
+    for store in named {
+        let t = of(store, "Array.isArray");
+        assert!(t.starts_with("TypeOf("), "{store}: {t}");
+        assert_eq!(of(store, "Array.from"), "String(\"function\")", "{store}");
+    }
+    for store in any {
+        for operand in ["Array.isArray", "Number.parseFloat"] {
+            let t = of(store, operand);
+            assert!(t.starts_with("TypeOf("), "{operand}, {store}: {t}");
+        }
+    }
+    for store in same {
+        assert_eq!(
+            of(store, "Array.isArray"),
+            "String(\"function\")",
+            "{store}"
+        );
+    }
+    // No constructor leads to a plain namespace, and the runtime refuses a
+    // store onto `Array.prototype`.
+    for operand in ["Math.min", "Array.prototype.slice"] {
+        let t = of("x[k][q] = 5; x[k].min = 5; x[k].slice = 5;", operand);
+        assert_eq!(t, "String(\"function\")", "{operand}");
+    }
 }
 
 /// The `Expr` statement at `idx` of the module init.
@@ -678,7 +992,8 @@ fn unwritten_program_keeps_direct_timer_calls() {
         "{clear}"
     );
     assert!(expr_stmt_of(&m, 2).starts_with("QueueMicrotask("));
-    assert_eq!(init_of(&m, 0), "String(\"function\")");
+    let k = init_of(&m, 0);
+    assert_eq!(k, "String(\"function\")");
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
