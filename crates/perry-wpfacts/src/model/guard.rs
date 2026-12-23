@@ -93,6 +93,13 @@ pub const KEY_COERCED: u8 = 34;
 /// ToPrimitive (7.1.1), whose code returns any primitive: the key is some
 /// String or Symbol. Every object token admits it, no primitive.
 pub const KEY_OBJECT: u8 = 35;
+/// Rule R-PX-ARM: a trap read (GetMethod( handler, name ), ECMA-262 7.3.11)
+/// with which the Proxy's internal method takes the forward arm (10.5.x:
+/// "If trap is undefined, return ? target.[[...]]"): `undefined` (a missed
+/// read too) and `null`, and a value the runtime calls no closure for: any
+/// other primitive, and any object but a program function, a native
+/// function or a bound function (the token test of `ITER_SELF`).
+pub const PX_FORWARD: u8 = 36;
 
 /// What admitted a test: a primitive kind of the node, or a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,7 +168,7 @@ pub fn prims(test: u8) -> u16 {
         NOT_TYPEOF_OBJ => p::ALL & !p::NULL,
         TYPEOF_FN => 0,
         NOT_TYPEOF_FN => p::ALL,
-        ITER_SELF => p::ALL,
+        ITER_SELF | PX_FORWARD => p::ALL,
         KEY_COERCED => p::UNDEF | p::NULL | p::BOOL | p::BIGINT,
         KEY_OBJECT => 0,
         // `0`, `""`, `false`, `0n`, `null`, `undefined`.

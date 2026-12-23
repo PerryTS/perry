@@ -1,0 +1,1 @@
+Whole-program facts: an operation on a `Proxy` reaches the target only when its trap may be missing, `null` or not callable. Before, the analysis always took both the trap and the target, so a `Proxy` whose trap answers every key still counted as reading and writing its target.

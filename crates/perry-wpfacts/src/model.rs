@@ -4670,6 +4670,9 @@ pub struct Model {
     /// access passes a Proxy trap any String or Symbol again
     /// (`Model::proxy_key_arg`).
     pub px_key_num_sabotage: bool,
+    /// Negative control of rule R-PX-ARM (`PERRY_FACTS_SABOTAGE=px_arm`):
+    /// every Proxy operation takes both arms, whatever its trap read holds.
+    pub px_arm_sabotage: bool,
     /// Per module: a Worker of the program may run it (`Gen::worker_side`):
     /// it is reachable from a Worker entry module, or some Worker's entry
     /// is not named. A module past the end counts as one (unknown).
