@@ -162,6 +162,7 @@ pub(crate) mod new_target;
 mod number_exactness_tests;
 mod opts;
 mod program_facts_view;
+pub(crate) mod thread_guard;
 pub use program_facts_view::{
     AccessorKind, ClassMethodCall, DirectAbi, ElisionFacts, FactsArrRep, FactsBody, FactsClass,
     FactsElemRep, FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
@@ -1038,11 +1039,11 @@ fn lower_module(
                 .insert((candidate.source_prefix.clone(), candidate.source_global_id));
         }
     }
+    let mut imported_object_slots = Vec::new();
     for (source_prefix, source_global_id) in &imported_object_producers {
-        llmod.add_external_module_state_global(
-            &format!("perry_global_{source_prefix}__{source_global_id}"),
-            DOUBLE,
-        );
+        let slot = format!("perry_global_{source_prefix}__{source_global_id}");
+        llmod.add_external_module_state_global(&slot, DOUBLE);
+        imported_object_slots.push(slot);
     }
 
     // #8772: declare the opaque ShapeId slots published by concrete classes
@@ -1427,6 +1428,15 @@ fn lower_module(
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
     };
 
+    if thread_guard::enabled(thread_agents, opts.program_has_worker, &triple) {
+        let executable =
+            crate::expr::agent_ptr::program_tls_is_local_exec(&triple, &opts.output_type);
+        thread_guard::install(&mut llmod, executable);
+        for slot in &imported_object_slots {
+            let what = "a file-level variable of an imported module";
+            llmod.guard_slot(slot, what, thread_guard::ReadGuard::Heap);
+        }
+    }
     let module_globals_emit::ModuleGlobals {
         module_globals,
         module_global_types,

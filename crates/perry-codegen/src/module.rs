@@ -136,6 +136,7 @@ pub struct LlModule {
     fn_infos: Rc<RefCell<crate::fn_info::FnInfoState>>,
     /// The compilation's runtime call-effect table, installed on every
     /// function this module defines. `None` outside a compilation (tests).
+    thread_guards: Option<crate::codegen::thread_guard::ThreadGuards>,
     gc_effects: Option<Arc<crate::gc_call_effects::GcEffects>>,
     /// Whether this module's own thread-locals use the local-exec model
     /// ([`Self::use_local_exec_tls`]). Module state: the output kind of the
@@ -223,6 +224,7 @@ impl LlModule {
             preserve_none_fns: Rc::new(RefCell::new(HashSet::new())),
             fn_infos: Rc::new(RefCell::new(crate::fn_info::FnInfoState::default())),
             gc_effects: None,
+            thread_guards: None,
             local_exec_tls: false,
             function_spool: None,
             spool_finalizing: Rc::new(Cell::new(false)),
@@ -356,6 +358,30 @@ impl LlModule {
         self.gc_effects = Some(effects);
     }
 
+    /// Guard file-level slots in every function defined from here on
+    /// (`codegen::thread_guard`).
+    pub(crate) fn enable_thread_guards(&mut self) {
+        self.thread_guards = Some(Default::default());
+    }
+
+    /// Guard slot `symbol` (without `@`), called `what` in its error. Nothing
+    /// in a module without guards.
+    pub(crate) fn guard_slot(
+        &mut self,
+        symbol: &str,
+        what: &str,
+        read: crate::codegen::thread_guard::ReadGuard,
+    ) {
+        let Some(guards) = self.thread_guards.clone() else {
+            return;
+        };
+        let guard = crate::codegen::thread_guard::SlotGuard::new(self, what, read);
+        guards
+            .borrow_mut()
+            .entry(format!("@{symbol}"))
+            .or_insert(guard);
+    }
+
     /// The call-effect table this module is compiled under.
     pub(crate) fn gc_effects(&self) -> Arc<crate::gc_call_effects::GcEffects> {
         self.gc_effects
@@ -468,6 +494,7 @@ impl LlModule {
         func.set_gc_effects(self.gc_effects());
         func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
+        func.set_thread_guards(self.thread_guards.clone());
         self.functions.push(func);
         self.functions.last_mut().unwrap()
     }
@@ -483,6 +510,7 @@ impl LlModule {
         func.set_gc_effects(self.gc_effects());
         func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
+        func.set_thread_guards(self.thread_guards.clone());
         self.functions.push(func);
     }
 
@@ -499,6 +527,7 @@ impl LlModule {
         func.set_gc_effects(self.gc_effects());
         func.set_spool_finalizing(Rc::clone(&self.spool_finalizing));
         func.set_null_guard_global(&self.null_guard_global());
+        func.set_thread_guards(self.thread_guards.clone());
         self.functions[i] = func;
     }
 

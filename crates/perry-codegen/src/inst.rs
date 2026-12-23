@@ -606,6 +606,7 @@ impl LlInst {
                     // A read-only test of one value that ends the process or
                     // returns: it runs no code and collects nothing.
                     && callee != "perry_verify_facts_value"
+                    && !callee.starts_with(crate::codegen::thread_guard::PREFIX)
             }
             LlInst::CallIndirect { .. } => true,
             _ => false,

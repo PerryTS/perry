@@ -15,9 +15,9 @@ class Arrow { m = (): number => 5; }
 class Wide { constructor() { (this as any)["k" + 1] = 6; (this as any).late = 7; } }
 class Base { b = 8; }
 class Der extends Base { d = 9; }
-const lit = { m: helper, k: 10 };
 
 function work(i: number): number {
+  const lit = { m: helper, k: 10 };
   let sum = 0;
   for (let j = 0; j < 50; j++) {
     const f = new Fn();

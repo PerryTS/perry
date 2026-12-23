@@ -196,7 +196,7 @@ pub(super) use native_module_dispatch::{lower_native_module_dispatch, native_mod
 // `super::` for the perry/thread thread-safety check.
 pub(super) use closure_analysis::{
     collect_closure_introduced_ids, find_outer_writes_stmt, find_thread_hazard_in_body,
-    hazardous_module_global_ids, ThreadClosureHazard,
+    hazardous_module_global_ids, is_thread_transferable_global_type, ThreadClosureHazard,
 };
 
 // Re-export pub(crate) so callers outside this module (e.g.
