@@ -676,29 +676,23 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 });
             }
 
-            let crypto_constructor_export =
-                ctx.lookup_native_module(&class_name)
-                    .and_then(|(module_name, export_name)| {
-                        if matches!(module_name, "crypto" | "node:crypto")
-                            && matches!(export_name, Some("DiffieHellman" | "DiffieHellmanGroup"))
-                        {
-                            export_name.map(str::to_string)
-                        } else {
-                            None
-                        }
-                    });
-            if let Some(method_name) = crypto_constructor_export {
+            // The member form constructs through the export's own [[Construct]].
+            if let Some(export) = ctx
+                .crypto_handle_constructor(&class_name)
+                .filter(|_| !shadowed_by_user_binding)
+                .map(str::to_string)
+            {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
-                return Ok(Expr::Call {
+                return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
                         byte_offset: new_byte_offset,
                         object: Box::new(Expr::NativeModuleRef("crypto".to_string())),
-                        property: method_name,
+                        property: export,
                     }),
                     args,
-                    type_args: Vec::new(),
                     byte_offset: new_byte_offset,
                     callee_text: None,
                 });

@@ -1419,10 +1419,8 @@ pub extern "C" fn js_tls_secure_context_new(options: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     validate_secure_context_options(options.get_nanbox_f64());
-    let constructor = scope.root_nanbox_f64(crate::object::bound_native_callable_export_value(
-        "tls",
-        "SecureContext",
-    ));
+    let constructor =
+        scope.root_nanbox_f64(crate::object::native_module::tls_secure_context_export(0));
     attach_secure_context_constructor_prototype(constructor.get_nanbox_f64());
     let prototype = crate::object::class_prototype_object(CLASS_ID_TLS_SECURE_CONTEXT);
     let prototype = (!prototype.is_null()).then(|| scope.root_raw_mut_ptr(prototype));

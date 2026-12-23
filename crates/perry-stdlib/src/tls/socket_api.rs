@@ -361,9 +361,7 @@ unsafe fn tls_socket_get_x509_certificate(handle: i64, peer: bool) -> f64 {
             return undefined();
         }
         let buffer = buffer_from_bytes(&der);
-        return crate::crypto::js_crypto_x509_new(
-            (buffer.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64,
-        );
+        return crate::crypto::js_crypto_x509_new(buffer);
     }
     #[cfg(not(feature = "crypto"))]
     {

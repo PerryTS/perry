@@ -230,7 +230,7 @@ unsafe fn private_key_value(pem: &str) -> f64 {
 /// An `X509Certificate` for `der`.
 unsafe fn certificate_value(der: &[u8]) -> f64 {
     let buffer = alloc_buffer_from_slice(der);
-    js_crypto_x509_new(buffer as i64)
+    js_crypto_x509_new(perry_runtime::js_nanbox_pointer(buffer as i64))
 }
 
 /// `crypto.parsePKCS12(bundle[, options])` ->

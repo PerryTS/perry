@@ -394,8 +394,13 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             undefined
         }
         "createECDH" | "ECDH" => js_crypto_create_ecdh(arg(0)),
+        "X509Certificate" => js_crypto_x509_new(arg(0)),
+        "KeyObject" => super::mac::throw_key_object_construct(arg(0), arg(1)),
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
-        "createHash" => js_crypto_create_hash_options(str_ptr(0), arg(1)),
+        "createHash" | "Hash" => {
+            validate_string(arg(0), "algorithm");
+            js_crypto_create_hash_options(str_ptr(0), arg(1))
+        }
         // #11617: one-shot `crypto.hash(alg, data, enc = "hex")` reached
         // through a namespace value. The static lowering expands it to
         // `createHash(alg).update(data).digest(enc)`; do the same here.
@@ -418,9 +423,19 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         "publicDecrypt" => pointer_value(js_crypto_public_decrypt(arg(0), arg(1)) as *mut u8),
         "privateEncrypt" => pointer_value(js_crypto_private_encrypt(arg(0), arg(1)) as *mut u8),
         "privateDecrypt" => pointer_value(js_crypto_private_decrypt(arg(0), arg(1)) as *mut u8),
-        "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
-        "createCipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
-        "createDecipheriv" => js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3)),
+        "createHmac" | "Hmac" => {
+            validate_string(arg(0), "hmac");
+            perry_runtime::validators::js_runtime_validate_crypto_key_arg(
+                arg(1),
+                std::ptr::null(),
+                0,
+            );
+            js_crypto_create_hmac(str_ptr(0), bytes_ptr(1))
+        }
+        "createCipheriv" | "Cipheriv" => js_crypto_create_cipheriv(arg(0), arg(1), arg(2), arg(3)),
+        "createDecipheriv" | "Decipheriv" => {
+            js_crypto_create_decipheriv(arg(0), arg(1), arg(2), arg(3))
+        }
         "createDiffieHellman" | "DiffieHellman" => {
             js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2), arg(3))
         }

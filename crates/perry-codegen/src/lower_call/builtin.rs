@@ -17,8 +17,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
-    lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null, unbox_to_i64,
-    FnCtx,
+    lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null, FnCtx,
 };
 use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
@@ -897,21 +896,18 @@ pub(super) fn lower_builtin_new<'a>(
         }
         // #1367: `new crypto.X509Certificate(pem | der)` — parse the cert
         // into a handle exposing subject/issuer/validFrom/validTo/
-        // serialNumber/fingerprint/fingerprint256/ca/raw. The arg is a PEM
-        // string or DER Buffer; unbox to its raw pointer for the runtime
-        // parser (`js_crypto_x509_new` returns an already-NaN-boxed handle).
+        // serialNumber/fingerprint/fingerprint256/ca/raw. The runtime checks
+        // that the arg is a PEM string or DER bytes.
         "X509Certificate" => {
             let input = if let Some(arg) = args.first() {
                 lower_expr(ctx, arg)?
             } else {
                 double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
             };
-            let blk = ctx.block();
-            let input_handle = unbox_to_i64(blk, &input);
-            Ok(Some(blk.call(
+            Ok(Some(ctx.block().call(
                 DOUBLE,
                 "js_crypto_x509_new",
-                &[(I64, &input_handle)],
+                &[(DOUBLE, &input)],
             )))
         }
         "AsyncResource" => {

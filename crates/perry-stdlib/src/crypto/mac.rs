@@ -70,6 +70,16 @@ pub(super) unsafe fn inspected(value: f64) -> String {
         .unwrap_or_default()
 }
 
+/// `new KeyObject(type, handle)`: a program holds no native key handle, so node
+/// rejects one argument or the other.
+pub(super) unsafe fn throw_key_object_construct(kind: f64, handle: f64) -> ! {
+    let name = string_from_jsvalue(kind.to_bits());
+    if !matches!(name.as_deref(), Some("secret" | "public" | "private")) {
+        perry_runtime::validators::throw_invalid_arg_value("type", "is invalid", &inspected(kind));
+    }
+    perry_runtime::validators::throw_invalid_arg_type("handle", "of type object", handle)
+}
+
 /// A `Mac`'s `inputEncoding` / `outputEncoding` argument, checked before the
 /// context changes: `None` when it is absent (or, for output, `'buffer'`).
 pub(super) unsafe fn mac_encoding(value: f64, name: &str, output: bool) -> Option<EncodingTag> {

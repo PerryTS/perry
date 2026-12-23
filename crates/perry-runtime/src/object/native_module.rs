@@ -27,6 +27,10 @@ mod perf_instance_bind;
 mod static_exports;
 pub(crate) use perf_instance_bind::instance_bound_perf_method;
 pub(crate) use static_exports::construct as static_export_construct;
+/// `crypto.X509Certificate`, for perry-stdlib. A runtime read that mints a
+/// constructor goes through the export's own body: the generic mint carries no
+/// [[Construct]], and a later `new crypto.X509Certificate()` finds that value.
+pub use static_exports::js_native_export_63727970746f_583530394365727469666963617465 as x509_certificate_export_value;
 pub(crate) use static_exports::selected_value as selected_native_export_value;
 // `assert`'s constructors are read through their own export bodies: whichever
 // path reads one first, the value is the decorated, constructable export.
@@ -34,12 +38,14 @@ pub(crate) use static_exports::{
     call_minted as call_minted_native_export,
     js_native_export_617373657274_417373657274 as assert_assert_export,
     js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
+    js_native_export_63727970746f_4365727469666963617465 as crypto_certificate_export,
     js_native_export_646e732f70726f6d69736573_5265736f6c766572 as dns_promises_resolver_export,
     js_native_export_646e73_5265736f6c766572 as dns_resolver_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
     js_native_export_696e73706563746f722f70726f6d69736573_53657373696f6e as inspector_promises_session_export,
     js_native_export_696e73706563746f72_53657373696f6e as inspector_session_export,
+    js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
     stream_export_value,
 };
 pub(crate) mod constants;

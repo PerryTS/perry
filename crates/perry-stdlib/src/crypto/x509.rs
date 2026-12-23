@@ -958,12 +958,16 @@ fn is_complete_der_sequence(bytes: &[u8]) -> bool {
 /// a catchable Error instead of returning an undefined sentinel.
 ///
 /// # Safety
-/// `input_ptr` must be a valid string/buffer pointer (the codegen-unboxed
-/// constructor argument).
+/// `input` must be a live NaN-boxed value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_x509_new(input_ptr: i64) -> f64 {
+pub unsafe extern "C" fn js_crypto_x509_new(input: f64) -> f64 {
     use x509_cert::der::{Decode, Encode};
-    let bytes = bytes_from_ptr(input_ptr);
+    perry_runtime::validators::validate_string_or_buffer_view(
+        input,
+        "buffer",
+        "of type string or an instance of Buffer, TypedArray, or DataView",
+    );
+    let bytes = argument_bytes(input);
     let der = if bytes.starts_with(b"-----BEGIN") {
         match decode_x509_pem(&bytes) {
             Some(der) if is_complete_der_sequence(&der) => der,
