@@ -202,5 +202,5 @@ fn only_a_callback_method_relays_its_receiver() {
     ] {
         assert_eq!(relays(body), 0, "{body}");
     }
-    assert!(relays("a.find((v: any, i: any, all: any) => all)") > 0);
+    assert!(relays("a.forEach((v: any, i: any, all: any) => console.log(all))") > 0);
 }

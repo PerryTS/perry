@@ -486,28 +486,11 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     array_method_at(m, t, name, call, c, elems, put);
 }
 
-/// The node of receiver `t` that run `call` of array method `name` hands to
-/// program code: the last argument of the callback (ECMA-262 23.1.3.15 step
-/// 5.c.ii and its kin), or the receiver relay of a fused fill. `NO_NODE` for
-/// a method that does neither: nothing would read it.
-fn arr_recv(m: &mut Model, t: Tok, name: Option<&str>, call: CallId) -> NodeId {
-    let calls_back = match name {
-        Some("forEach" | "find" | "findIndex" | "findLast" | "findLastIndex" | "flatMap") => true,
-        Some("reduce" | "reduceRight") => true,
-        _ => false,
-    };
-    if !calls_back && !crate::rest_elems::fused_fill(m, call) {
-        return NO_NODE;
-    }
+/// A node holding receiver `t`: the last argument of a callback (ECMA-262
+/// 23.1.3.15 step 5.c.ii and its kin), or the receiver relay of a fused fill.
+fn arr_recv(m: &mut Model, t: Tok) -> NodeId {
     let recv = m.node_l("arr-recv");
-    // CreateArrayIterator (23.1.5.1) gives the receiver to no code.
-    if !matches!(name, Some("keys" | "values" | "entries" | WK_ITERATOR)) {
-        m.add_tok(recv, t);
-    }
-    if crate::rest_elems::fused_fill(m, call) {
-        // I32 at rest: the fused fill's own receiver relay (`rest_elems`).
-        m.rest_fill_relays.push(recv);
-    }
+    m.add_tok(recv, t);
     recv
 }
 
@@ -524,7 +507,11 @@ fn array_method_at(
     put: NodeId,
 ) {
     let num = m.prim_src(prim::NUM, "num");
-    let recv = arr_recv(m, t, name, call);
+    if crate::rest_elems::fused_fill(m, call) {
+        // I32 at rest: the fused fill's own receiver relay (`rest_elems`).
+        let relay = arr_recv(m, t);
+        m.rest_fill_relays.push(relay);
+    }
     let this_arg = |m: &mut Model, i: usize| match c.arg(i) {
         Some(&n) => ThisArg::Node(maybe_absent(m, &c, n)),
         None => ThisArg::Undef,
@@ -757,6 +744,7 @@ fn array_method_at(
             // Only `flatMap` keeps what the callback returns; `forEach` drops
             // it.
             let read = name == Some("flatMap");
+            let recv = arr_recv(m, t);
             let args = vec![elems, num, recv];
             let r = cb_call_read(m, call, cb, this, args, ArgList::Complete, read);
             match name {
@@ -793,6 +781,7 @@ fn array_method_at(
             if !c.spread.is_empty() {
                 m.edge(elems, acc);
             }
+            let recv = arr_recv(m, t);
             let r = cb_call(
                 m,
                 call,
