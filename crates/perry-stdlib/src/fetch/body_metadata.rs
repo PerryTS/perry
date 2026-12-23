@@ -678,6 +678,28 @@ pub unsafe extern "C" fn js_form_data_get_all(handle: f64, name: f64) -> f64 {
     form_data_value_array(values)
 }
 
+/// The fields `util.inspect` prints: one per name, and an array for a name
+/// given more than once.
+pub(super) fn form_data_inspect_fields(handle: f64, emit: &mut dyn FnMut(&str, f64)) {
+    let _fetch_roots = lifecycle::pin_handles(&[handle]);
+    let mut fields: Vec<(String, Vec<FormDataValue>)> = Vec::new();
+    if let Some(form) = FORM_DATA_REGISTRY.lock().unwrap().get(&handle_id(handle)) {
+        for (name, value) in &form.entries {
+            match fields.iter_mut().find(|(given, _)| given == name) {
+                Some((_, values)) => values.push(value.clone()),
+                None => fields.push((name.clone(), vec![value.clone()])),
+            }
+        }
+    }
+    for (name, values) in fields {
+        let field = match values.as_slice() {
+            [value] => form_data_value_to_js(value),
+            _ => form_data_value_array(values),
+        };
+        emit(&name, field);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_form_data_entries(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);

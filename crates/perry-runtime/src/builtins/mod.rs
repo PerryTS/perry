@@ -184,7 +184,8 @@ pub use fn_metadata_owner::js_register_function_metadata;
 pub use formatting::{
     js_array_print, js_boxed_bigint_new, js_boxed_boolean_new, js_boxed_number_new,
     js_boxed_string_new, js_boxed_symbol_new, js_util_format, js_util_format_with_options,
-    js_util_inspect, js_util_strip_vt_control_characters,
+    js_util_inspect, js_util_strip_vt_control_characters, NativeInspect, INSPECT_FETCH_OBJECT,
+    INSPECT_WEB_STREAM,
 };
 
 #[cfg(test)]
