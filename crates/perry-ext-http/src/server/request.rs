@@ -61,6 +61,9 @@ pub struct IncomingMessage {
     pub(crate) arrived: bool,
     /// The end of the body reached the stream ([`arrive_end`]).
     pub(crate) ended: bool,
+    /// An HTTP/2 request that ended with its head. Its stream has ended before
+    /// the program hears of it.
+    pub(crate) bodyless: bool,
     /// The body decoded by `setEncoding()`, as UTF-16LE: `read(size)` counts
     /// its characters.
     text: Option<Vec<u8>>,
@@ -78,10 +81,15 @@ pub struct IncomingMessage {
     readable_listening: bool,
     need_readable: bool,
     emitted_readable: bool,
+    /// Nobody listened when the body ended: a later `'readable'` listener still
+    /// gets that event.
+    pub(crate) end_unseen: bool,
     resume_scheduled: bool,
     end_scheduled: bool,
     /// The server `Http2Stream` that reads this request, or zero.
     pub(crate) h2_stream: i64,
+    /// The compat request that reads this one, the copy of a stream, or zero.
+    pub(crate) feeds: i64,
     /// The response of an HTTP/2 request, which has the timer of
     /// `setTimeout()`, or zero.
     pub(crate) h2_response: i64,
@@ -150,6 +158,7 @@ impl IncomingMessage {
             data_emitted: false,
             arrived: true,
             ended: true,
+            bodyless: false,
             text: None,
             undecoded: Vec::new(),
             read_at: 0,
@@ -160,9 +169,11 @@ impl IncomingMessage {
             readable_listening: false,
             need_readable: false,
             emitted_readable: false,
+            end_unseen: false,
             resume_scheduled: false,
             end_scheduled: false,
             h2_stream: 0,
+            feeds: 0,
             h2_response: 0,
             end_emitted: false,
             encoding: None,
@@ -194,6 +205,7 @@ impl IncomingMessage {
         );
         copy.arrived = self.arrived;
         copy.ended = self.ended;
+        copy.bodyless = self.bodyless;
         copy
     }
 
@@ -683,8 +695,11 @@ pub extern "C" fn js_node_http_im_pause(handle: i64) {
         return;
     }
     if let Some(im) = message_mut(handle) {
-        im.flowing = Some(false);
+        let paused = im.flowing.replace(false) == Some(false);
         im.paused = true;
+        if let Some(source) = source_of(im).filter(|_| !paused) {
+            js_node_http_im_pause(source);
+        }
     }
 }
 
@@ -905,6 +920,9 @@ pub unsafe extern "C" fn js_node_http_im_on(
                 if im.unread() > 0 {
                     emit_readable(handle);
                 } else {
+                    if std::mem::take(&mut im.end_unseen) {
+                        emit_readable(handle);
+                    }
                     next_tick(handle, |handle| {
                         read(handle, 0.0);
                     });
@@ -1175,12 +1193,20 @@ fn read(handle: i64, size: f64) -> f64 {
     let Some(im) = message_mut(handle).filter(|im| !im.retired) else {
         return null;
     };
-    im.pulled = true;
-    for arrive in std::mem::take(&mut im.waiting) {
-        next_tick(handle, arrive);
+    if !im.ended && !std::mem::replace(&mut im.pulled, true) {
+        for arrive in std::mem::take(&mut im.waiting) {
+            next_tick(handle, arrive);
+        }
+        // Its `'data'` listener starts the stream.
+        if let Some(source) = source_of(im) {
+            if message(source).is_some_and(|im| im.flowing != Some(false)) {
+                js_node_http_im_resume(source);
+            }
+        }
     }
     if size != 0.0 {
         im.emitted_readable = false;
+        im.end_unseen = false;
     }
     let length = im.unread();
     if size == 0.0 && im.need_readable && im.ended && length > 0 {
@@ -1213,7 +1239,12 @@ fn read(handle: i64, size: f64) -> f64 {
             schedule_end(handle);
         }
     }
-    emit_event(handle, "data", || [chunk.get()]);
+    if let Some(im) = message(handle).filter(|im| im.h2_stream == 0 || !is_silent(im)) {
+        if message(im.feeds).is_some_and(|reader| reader.pulled) {
+            arrive_body(im.feeds);
+        }
+        emit_event(handle, "data", || [chunk.get()]);
+    }
     chunk.get()
 }
 
@@ -1266,20 +1297,64 @@ pub(crate) fn destroy_compat(handle: i64, error: Option<f64>) {
     });
 }
 
-/// The stream of a request was destroyed, which ends its body as in Node:
-/// `'end'` still comes when the body was flowing and nothing is left of it.
-pub(crate) fn end_destroyed(handle: i64, clean: bool) {
-    let Some(im) = message_mut(handle) else {
+/// Node's `push(null)`: nothing more comes. What arrived can still be read, and
+/// a body that did not arrive before is lost.
+pub(crate) fn push_end(handle: i64) {
+    let Some(im) = message_mut(handle).filter(|im| !im.ended && !im.retired) else {
         return;
     };
     im.ended = true;
-    let reads = im.end_scheduled || (im.flowing == Some(true) && im.pulled);
-    if clean && reads && im.unread() == 0 {
-        next_tick(handle, |handle| {
-            if message_mut(handle).is_some_and(|im| !im.end_emitted && !im.retired) {
-                emit_end(handle);
-            }
-        });
+    im.waiting.clear();
+    im.decode_end();
+    if im.pulled {
+        im.need_readable = false;
+        im.emitted_readable = true;
+        readable_turn(handle);
+    } else if im.flowing == Some(true) || im.need_readable {
+        emit_readable(handle);
+    } else {
+        im.end_unseen = true;
+    }
+}
+
+/// Emit `'aborted'` of a request, once, and return whether it has listeners.
+pub(crate) fn abort(handle: i64) -> bool {
+    let first = perry_ffi::get_handle_mut::<IncomingMessage>(handle)
+        .is_some_and(|im| !im.close_emitted && !std::mem::replace(&mut im.aborted, true));
+    first && emit_event(handle, "aborted", || [])
+}
+
+/// The transport closed the stream of `handle` without an error. Node lets the
+/// program read what arrived, and discards it when nobody asked for it.
+pub(crate) fn end_closed(handle: i64) {
+    push_end(handle);
+    let Some(im) = message_mut(handle) else {
+        return;
+    };
+    // From here on its end closes the stream.
+    im.bodyless = false;
+    if !im.pulled && im.flowing.is_none() {
+        js_node_http_im_resume(handle);
+    } else {
+        read(handle, 0.0);
+    }
+}
+
+/// The reader of the stream that a compat request gets its body from. The id of
+/// its response can name another one once the request is retired.
+fn source_of(im: &IncomingMessage) -> Option<i64> {
+    if im.retired {
+        return None;
+    }
+    let response = perry_ffi::get_handle::<super::response::ServerResponse>(im.h2_response)?;
+    crate::server::http2_server::server_stream::own_request(response.h2_stream)
+}
+
+/// Node's `errored || closeEmitted`: no `'data'` and no `'end'` come any more.
+fn is_silent(im: &IncomingMessage) -> bool {
+    match im.h2_stream {
+        0 => im.destroyed,
+        stream => crate::server::http2_server::server_stream::is_silent(stream),
     }
 }
 
@@ -1290,7 +1365,7 @@ pub(crate) fn end_destroyed(handle: i64, clean: bool) {
 /// The body of an HTTP/2 request reaches its stream, ahead of its end
 /// ([`arrive_end`]).
 pub(crate) fn arrive_body(handle: i64) {
-    let Some(im) = arriving(handle, arrive_body).filter(|im| !im.arrived) else {
+    let Some(im) = arriving(handle, arrive_body).filter(|im| !im.arrived && !im.ended) else {
         return;
     };
     im.arrived = true;
@@ -1298,7 +1373,8 @@ pub(crate) fn arrive_body(handle: i64) {
     if im.unread() == 0 {
         return;
     }
-    if im.flowing == Some(true) && im.has_listeners("data") {
+    let feeds = message(im.feeds).is_some_and(|reader| reader.pulled);
+    if im.flowing == Some(true) && (feeds || im.has_listeners("data")) {
         read(handle, f64::NAN);
     } else if im.need_readable {
         emit_readable(handle);
@@ -1307,7 +1383,7 @@ pub(crate) fn arrive_body(handle: i64) {
 
 /// The end of the body reaches the stream.
 pub(crate) fn arrive_end(handle: i64) {
-    let Some(im) = arriving(handle, arrive_end) else {
+    let Some(im) = arriving(handle, arrive_end).filter(|im| !im.ended) else {
         return;
     };
     im.ended = true;
@@ -1328,6 +1404,11 @@ fn arriving(handle: i64, arrive: fn(i64)) -> Option<&'static mut IncomingMessage
         return None;
     }
     let im = live(handle)?;
+    // Node's transport drops the body of a stream that closed before it came.
+    let closed = crate::server::http2_server::server_stream::is_closed(im.h2_stream);
+    if closed && !im.arrived && !im.body_bytes.is_empty() {
+        return None;
+    }
     if im.pulls() {
         im.waiting.push(arrive);
         return None;
@@ -1394,14 +1475,18 @@ fn resume_turn(handle: i64) {
     read(handle, 0.0);
     if let Some(im) = message_mut(handle) {
         im.resume_scheduled = false;
+        if let Some(source) = source_of(im) {
+            js_node_http_im_resume(source);
+        }
     }
     flow(handle);
 }
 
 /// Node's `flow`.
 fn flow(handle: i64) {
-    while live(handle).is_some_and(|im| im.flowing == Some(true))
-        && read(handle, f64::NAN).to_bits() != crate::server::types::TAG_NULL
+    while message(handle).is_some_and(|im| {
+        im.flowing == Some(true) && !im.retired && (im.h2_stream != 0 || !im.destroyed)
+    }) && read(handle, f64::NAN).to_bits() != crate::server::types::TAG_NULL
     {}
 }
 
@@ -1412,7 +1497,11 @@ fn schedule_end(handle: i64) {
     };
     if !std::mem::replace(&mut im.end_scheduled, true) {
         next_tick(handle, |handle| {
-            if live(handle).is_some_and(|im| !im.end_emitted) {
+            let Some(im) = message_mut(handle).filter(|im| !im.retired) else {
+                return;
+            };
+            im.end_scheduled = false;
+            if !im.end_emitted && im.unread() == 0 && !is_silent(im) {
                 emit_end(handle);
             }
         });
@@ -1425,9 +1514,12 @@ fn emit_end(handle: i64) {
     };
     im.end_emitted = true;
     im.complete = true;
-    let stream = im.h2_stream;
+    let (stream, bodyless) = (im.h2_stream, im.bodyless);
+    push_end(im.feeds);
     emit_event(handle, "end", || []);
-    crate::server::http2_server::server_stream::settle(stream);
+    if stream != 0 {
+        crate::server::http2_server::server_stream::read_ended(stream, bodyless);
+    }
 }
 
 /// The request was answered. Node discards a body nobody asked for, which ends
@@ -1488,6 +1580,12 @@ pub(crate) fn close_incoming_message(handle: i64) {
         im.close_emitted = true;
         crate::server::http2_server::server_stream::clear_timer(im.h2_response);
         abort_signal(im);
+        if im.http2_compat && im.h2_stream == 0 && !im.end_emitted && !im.destroyed {
+            push_end(handle);
+            if !im.pulled && !im.resume_scheduled {
+                js_node_http_im_resume(handle);
+            }
+        }
     } else {
         return;
     }

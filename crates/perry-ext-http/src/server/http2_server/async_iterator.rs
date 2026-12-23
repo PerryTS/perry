@@ -25,7 +25,7 @@ unsafe extern "C" {
     fn js_promise_resolve(promise: *mut Promise, value: f64);
     fn js_promise_reject(promise: *mut Promise, reason: f64);
     fn js_queue_microtask(callback: i64);
-    fn js_queue_next_tick(callback: i64);
+    fn js_queue_next_tick_args(callback: i64, args: *const f64, count: i32);
     fn js_symbol_well_known_async_iterator() -> f64;
     fn js_object_set_symbol_property(object: f64, symbol: f64, value: f64) -> f64;
 }
@@ -251,8 +251,11 @@ impl<'a> Iterator<'a> {
             self.listen("on", event, listener.get());
         }
         if over {
-            let report = self.closure(info, Event::Close);
-            unsafe { js_queue_next_tick(address(report.get())) };
+            // As the stream is now: a loop that starts after `close()` does not
+            // see it end.
+            let outcome = self.scope.root_nanbox(server_stream::outcome(self.owner()));
+            let report = self.closure(info, Event::Error);
+            unsafe { js_queue_next_tick_args(address(report.get()), &outcome.get(), 1) };
         }
     }
 

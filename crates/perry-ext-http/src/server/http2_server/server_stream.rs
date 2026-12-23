@@ -34,6 +34,10 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
     let reads = if copy != 0 { copy } else { request };
     if let Some(im) = get_handle_mut::<IncomingMessage>(reads) {
         im.h2_stream = stream_handle;
+        im.arrived = im.bodyless;
+        im.ended = im.bodyless;
+        im.end_unseen = im.bodyless;
+        im.feeds = if copy != 0 { request } else { 0 };
     }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
         stream.exchange = Some(StreamExchange {
@@ -57,7 +61,7 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
 }
 
 /// The copy of the request that only `stream_handle` reads.
-pub(super) fn own_request(stream_handle: i64) -> Option<i64> {
+pub(crate) fn own_request(stream_handle: i64) -> Option<i64> {
     let exchange = get_handle::<Http2StreamHandle>(stream_handle)?.exchange?;
     exchange.owns_request.then_some(exchange.request)
 }
@@ -94,7 +98,8 @@ pub(super) fn release_exchange(stream_handle: i64) {
     let Some(exchange) = exchange.filter(|exchange| exchange.request != 0) else {
         return;
     };
-    let answered = response_state(exchange.response).is_some_and(|state| state.writable_ended);
+    let answered = response_state(exchange.response).is_some_and(|state| state.writable_ended)
+        && !is_destroyed(stream_handle);
     if answered {
         crate::server::request::end_unread(exchange.request);
     }
@@ -136,6 +141,17 @@ pub(super) fn is_destroyed(handle: i64) -> bool {
     }
 }
 
+/// `closed` of a stream.
+pub(crate) fn is_closed(handle: i64) -> bool {
+    get_handle::<Http2StreamHandle>(handle).is_some_and(|stream| stream.closed)
+}
+
+/// Whether a stream has an error or emitted `'close'`.
+pub(crate) fn is_silent(handle: i64) -> bool {
+    state_of(handle).is_none_or(|state| state.life() == Life::Gone)
+        || !is_undefined(errored(handle))
+}
+
 /// Node's `errored` of a stream or a request, or `undefined`.
 pub(crate) fn errored(handle: i64) -> f64 {
     let request = || get_handle::<IncomingMessage>(handle).map(|im| im.error);
@@ -152,9 +168,12 @@ fn is_read_to_end(handle: i64) -> bool {
     }
 }
 
-/// Whether nothing more comes from a stream or a request.
+/// Whether node's `eos()` settles at once for a stream or a request.
 pub(super) fn is_over(handle: i64) -> bool {
-    is_destroyed(handle) || !is_undefined(errored(handle)) || is_read_to_end(handle)
+    is_closed(handle)
+        || is_destroyed(handle)
+        || !is_undefined(errored(handle))
+        || is_read_to_end(handle)
 }
 
 /// How a stream or a request that is over ended, as node's `eos()` tells it:
@@ -361,6 +380,7 @@ const ERROR_NAMES: [&str; 14] = [
 
 unsafe extern "C" {
     fn js_buffer_is_encoding(value: f64) -> i32;
+    fn js_queue_microtask(callback: i64);
     fn js_queue_next_tick_args(callback: i64, args: *const f64, count: i32);
     fn js_is_truthy(value: f64) -> i32;
     fn js_array_is_array(value: f64) -> f64;
@@ -585,6 +605,16 @@ pub(crate) fn end_writable(handle: i64, has_data: bool) {
     }
 }
 
+/// The request's body ended. Node destroys a closed stream then, except one
+/// that ended with its head, which its transport closes.
+pub(crate) fn read_ended(handle: i64, bodyless: bool) {
+    if bodyless {
+        tick(handle, Step::Later, None);
+    } else {
+        settle(handle);
+    }
+}
+
 /// What a stream does on a later tick. Each step asks the state again.
 #[derive(Clone, Copy)]
 enum Step {
@@ -595,20 +625,22 @@ enum Step {
     Error,
     /// Run the tail of an `end()` that had nothing to send.
     Finish,
-    /// [`settle`] after the ticks queued so far, as Node's transport acts once
-    /// they ran.
+    /// [`settle`] once the program's ticks and microtasks have run, when Node's
+    /// transport acts.
     Later,
+    Drained,
     Settle,
     /// Emit the `'error'` the stream owes and `'close'`.
     Close,
     Timeout,
 }
 
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step::Written,
     Step::Error,
     Step::Finish,
     Step::Later,
+    Step::Drained,
     Step::Settle,
     Step::Close,
     Step::Timeout,
@@ -768,9 +800,23 @@ unsafe extern "C" fn stream_turn(
         }
         Step::Finish => {
             finish(handle, response);
-            tick(handle, Step::Settle, None);
+            // Node's `kMaybeDestroy`.
+            let read =
+                get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.end_emitted);
+            let state = state_of(handle);
+            if read
+                && state.is_some_and(|state| {
+                    state.life() == Life::Closed && state.writable() == Writable::Finished
+                })
+            {
+                destroy(handle, None, None);
+            } else {
+                tick(handle, Step::Later, None);
+            }
         }
-        Step::Later => tick(handle, Step::Settle, None),
+        // A tick queued by a microtask runs once there are none left.
+        Step::Later => unsafe { js_queue_microtask(step_closure(handle, Step::Drained, None)) },
+        Step::Drained => tick(handle, Step::Settle, None),
         Step::Settle => settle(handle),
         Step::Close => emit_close(handle, error),
         // Of a response, which a server without streams has too.
@@ -814,8 +860,7 @@ pub(crate) fn settle(handle: i64) {
     }
     let code = get_handle::<Http2StreamHandle>(handle).map_or(0, |stream| stream.rst_code);
     // The request's body and its end come first.
-    let held = crate::server::response_end::tail_is_held(exchange.response);
-    if held && (code == 0 || state.writable() == Writable::Flushing) {
+    if crate::server::response_end::tail_is_held(exchange.response) {
         return;
     }
     match state.writable() {
@@ -825,15 +870,21 @@ pub(crate) fn settle(handle: i64) {
         Writable::Open => return,
         // The write that failed took the place of the tail.
         Writable::Flushing if state.errored() => {}
+        // The read side starts to end first, so that `'end'` can follow
+        // `'finish'` at once.
+        Writable::Flushing if code == 0 => {
+            crate::server::request::end_closed(exchange.request);
+            return tick(handle, Step::Finish, None);
+        }
         Writable::Flushing => finish(handle, exchange.response),
         Writable::Finished | Writable::Failed => {}
     }
-    if code == 0 {
-        crate::server::request::end_unread(exchange.request);
+    if code == 0 && !is_silent(handle) {
+        crate::server::request::end_closed(exchange.request);
         let unread = get_handle::<IncomingMessage>(exchange.request)
             .is_some_and(|im| !im.end_emitted && !im.destroyed);
         if unread {
-            // The end of a paused body settles the stream again.
+            // The end of the body settles the stream again.
             return;
         }
     }
@@ -1019,15 +1070,11 @@ pub(super) fn close(handle: i64, code: u32) {
         stream.rst_code = code as i32;
         stream.aborted |= close.aborts;
     }
-    // A closed stream emits no more of its request body, only its end.
-    if let Some(im) = exchange.and_then(|e| get_handle_mut::<IncomingMessage>(e.request)) {
-        im.data_emitted = true;
-    }
     if let Some(exchange) = exchange {
         clear_timer(exchange.response);
     }
     if close.aborts {
-        emit_own(handle, "aborted");
+        emit_aborted(handle);
         if let Some(exchange) = exchange {
             crate::server::response_end::abandon(exchange.response);
         }
@@ -1085,7 +1132,7 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
         im.destroyed = true;
     }
     if destroy.aborts {
-        emit_own(handle, "aborted");
+        emit_aborted(handle);
     }
     if error.is_none() && code != 0 && code != CANCEL {
         let name = ERROR_NAMES.get(code as usize).map(|name| name.to_string());
@@ -1097,7 +1144,7 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
         set_error(handle, error.as_ref().map(|error| error.get()));
     }
     if let Some(exchange) = exchange {
-        crate::server::request::end_destroyed(exchange.request, error.is_none());
+        crate::server::request::push_end(exchange.request);
     }
     if let Some(exchange) = exchange.filter(|_| destroy.fails) {
         crate::server::response_end::fail(exchange.response, error.as_ref().map(|e| e.get()));
@@ -1138,6 +1185,14 @@ pub(crate) fn emit_own(handle: i64, event: &str) {
         .and_then(|stream| stream.listeners.get(event).cloned())
         .unwrap_or_default();
     emit(handle_to_pointer_f64(handle), &listeners, || []);
+}
+
+/// The compat request hears of it first.
+fn emit_aborted(handle: i64) {
+    if let Some(im) = own_request(handle).and_then(get_handle::<IncomingMessage>) {
+        crate::server::request::abort(im.feeds);
+    }
+    emit_own(handle, "aborted");
 }
 
 /// Emit `'error'`, once, and return whether it was an uncaught exception:

@@ -69,6 +69,7 @@ impl Fixture {
             head_received: false,
             headers_sent: false,
             remote_end: false,
+            bodyless: false,
             local_end: false,
             dispatched: false,
             no_body: false,

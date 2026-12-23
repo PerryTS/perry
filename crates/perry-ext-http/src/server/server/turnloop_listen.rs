@@ -17,11 +17,7 @@ use super::{HttpPendingUpgrade, HttpServer, TURNLOOP_UPGRADES};
 pub(crate) fn drain_aborted_requests() -> i32 {
     let mut fired = 0;
     for request_handle in crate::server::turnloop_serve::take_aborted() {
-        use crate::server::request::{emit_event, IncomingMessage};
-        if let Some(im) = get_handle_mut::<IncomingMessage>(request_handle) {
-            im.aborted = true;
-            fired += i32::from(emit_event(request_handle, "aborted", || []));
-        }
+        fired += i32::from(crate::server::request::abort(request_handle));
     }
     fired
 }

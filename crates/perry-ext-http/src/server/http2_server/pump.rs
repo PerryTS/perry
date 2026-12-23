@@ -123,10 +123,9 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // and ahead of timers and immediates.
         let next_event = |deliver: fn(i64)| {
             unsafe { js_promise_run_microtasks_await_loop() };
-            if let Some(own) = super::server_stream::own_request(pending.h2_stream_handle) {
-                deliver(own);
-            }
-            deliver(pending.request_handle());
+            // The compat request of a stream gets its body from the stream.
+            let own = super::server_stream::own_request(pending.h2_stream_handle);
+            deliver(own.unwrap_or(pending.request_handle()));
         };
         next_event(crate::server::request::arrive_body);
         next_event(crate::server::request::arrive_end);
@@ -152,6 +151,8 @@ pub(crate) fn emit_session_close(session_handle: i64) {
     // The events it queued before the transport closed (its errors, its
     // streams' ends) precede its `'close'`.
     process_session_h2_events(session_handle);
+    // A stream whose body was left unread is still open.
+    super::session::destroy_streams(session_handle, None);
     emit_close_listeners(session_handle);
 }
 

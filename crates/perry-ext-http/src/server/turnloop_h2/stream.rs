@@ -103,6 +103,8 @@ pub(crate) struct H2Stream {
     pub(crate) head_received: bool,
     pub(crate) headers_sent: bool,
     pub(crate) remote_end: bool,
+    /// The head carried END_STREAM.
+    pub(crate) bodyless: bool,
     pub(crate) local_end: bool,
     /// Dispatched to the JS pump already (server), or `'response'` emitted
     /// (client).
@@ -133,6 +135,7 @@ impl H2Stream {
             head_received: false,
             headers_sent: false,
             remote_end: false,
+            bodyless: false,
             local_end: false,
             dispatched: false,
             no_body: false,
@@ -214,6 +217,7 @@ pub(crate) fn on_headers(
             }
         }
         conn.streams[i].head_received = true;
+        conn.streams[i].bodyless = end_stream;
         if conn.role == Role::Client {
             complete_client_head(conn, i);
         }
@@ -352,6 +356,7 @@ fn dispatch_request(conn: &mut H2Conn, i: usize) {
     im.http2_compat = true;
     im.arrived = false;
     im.ended = false;
+    im.bodyless = stream.bodyless;
     im.socket_value = crate::server::http2_server::socket_of_session(session_handle);
     let request_handle = crate::server::request::alloc_incoming_message(im);
     let response_handle = crate::server::response::alloc_server_response_for_turnloop(
