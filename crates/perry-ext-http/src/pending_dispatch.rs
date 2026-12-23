@@ -2,6 +2,7 @@ use super::*;
 use perry_ffi::TransientRootScope;
 
 unsafe extern "C" {
+    fn js_microtasks_pending() -> i32;
     fn js_promise_run_microtasks() -> i32;
 }
 
@@ -63,7 +64,9 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                 PendingHttpEvent::Socket { request_handle } => {
                     client_events::fire_request_socket_event(request_handle);
                     // What a listener did to the socket comes before the answer.
-                    js_promise_run_microtasks();
+                    if js_microtasks_pending() != 0 {
+                        js_promise_run_microtasks();
+                    }
                 }
                 PendingHttpEvent::SignalAbort { request_handle } => {
                     client_abort::handle_request_signal_abort(request_handle);
