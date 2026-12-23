@@ -1823,6 +1823,9 @@ pub(crate) unsafe fn get_module_name_from_namespace(namespace_obj: f64) -> Strin
 /// same list `Object.keys` returns) and resolve each to its live value through
 /// the authoritative `[[Get]]` path, handing `(key, value)` to `set`.
 ///
+/// A key `excluded` names is neither read nor copied (an object rest's
+/// destructured keys). `excluded` must not allocate.
+///
 /// Returns `true` when `src` is a native-module namespace with a known export
 /// set (the caller then skips its fallback walk); `false` otherwise, so a
 /// namespace with no key table degrades to the pre-existing behavior.
@@ -1835,6 +1838,7 @@ pub(crate) unsafe fn get_module_name_from_namespace(namespace_obj: f64) -> Strin
 /// `src` must point to a live `ObjectHeader`.
 pub(crate) unsafe fn copy_native_module_exports(
     src: *const ObjectHeader,
+    excluded: impl Fn(&str) -> bool,
     mut set: impl FnMut(*const crate::StringHeader, f64),
 ) -> bool {
     if (*src).class_id != NATIVE_MODULE_CLASS_ID {
@@ -1857,7 +1861,10 @@ pub(crate) unsafe fn copy_native_module_exports(
         // `set` can run a setter that deleted or hid this key since the listing.
         let copied = key_h.with_const_ptr(|key| {
             super::has_own_helpers::str_from_string_header(key).is_some_and(|name| {
-                src_h.with_const_ptr(|src| native_namespace_own_enumerable(src, &module_name, name))
+                !excluded(name)
+                    && src_h.with_const_ptr(|src| {
+                        native_namespace_own_enumerable(src, &module_name, name)
+                    })
             })
         });
         if !copied {
