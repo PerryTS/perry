@@ -463,8 +463,7 @@ pub extern "C" fn js_object_rest_get(obj: f64, key: f64) -> f64 {
 /// `value`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest_set(obj: f64, key: f64, value: f64, strict: i32) -> f64 {
-    crate::object::property_ops::put_value::js_put_value_set(obj, key, value, obj, strict);
-    value
+    crate::object::property_ops::put_value::js_put_value_set(obj, key, value, obj, strict)
 }
 
 /// The I32 lanes of a class born keyless (PR C): after its field definitions

@@ -122,12 +122,12 @@ pub extern "C" fn js_put_value_set(
         if unsafe { crate::object::shape_store::try_own_store(obj, key_ptr, value) } {
             return value;
         }
-    } else if dense_array::try_set(target, key, value, receiver) {
+    } else if let Some(stored) = dense_array::try_set(target, key, value, receiver) {
         // A Number index needs no observable ToPropertyKey. The array's
         // header and slot answer [[Set]] without constructing a String key.
         // The preceding arm's String key cannot hit this lane: named-field
         // misses continue straight to their key-add proof below.
-        return value;
+        return stored;
     } else if target_bits == receiver.to_bits() {
         if let Some(value) = crate::array::try_append(target, key, value) {
             return value;
@@ -315,10 +315,8 @@ pub extern "C" fn js_put_value_set(
             // value after `sub.length = 1`. Run the Array-exotic
             // `Set(O, "length", n, true)`, which deletes the truncated indices.
             if crate::array::is_array_subclass_value(target) {
-                crate::array::array_object_set_length(
-                    target,
-                    crate::builtins::js_number_coerce(value),
-                );
+                let number = crate::builtins::js_number_coerce(value);
+                crate::array::array_object_set_length(target_handle.get_nanbox_f64(), number);
                 return value_handle.get_nanbox_f64();
             }
             if let Some(arr) = array_ptr_from_value(target) {
@@ -702,13 +700,13 @@ fn set_dynamic_after(
             // before the ordinary-object steps below read the receiver as an
             // ObjectHeader. (A string or symbol key is never a Number key.)
             if (target.to_bits() & !POINTER_MASK) == POINTER_TAG
-                && crate::typedarray_props::typed_array_set_number_key(
+                && let Some(stored) = crate::typedarray_props::typed_array_store_number_key(
                     (target.to_bits() & POINTER_MASK) as usize,
                     key,
                     value,
                 )
             {
-                return value;
+                return stored;
             }
             match unsafe { store_minting_key(target, key, value) } {
                 Ok(stored) => return stored,
