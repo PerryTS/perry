@@ -91,9 +91,19 @@ pub unsafe extern "C" fn js_ext_http2_stream_dispatch_property(
                     .map(|s| s.headers_sent)
                     .unwrap_or(false),
             ),
-            "sentHeaders" => get_handle::<Http2StreamHandle>(handle)
-                .map(|s| pairs_to_js_object(&s.sent_headers))
-                .unwrap_or(undef),
+            "sentHeaders" => match get_handle::<Http2StreamHandle>(handle) {
+                Some(stream) if stream.exchange.is_none() => {
+                    pairs_to_js_object(&stream.sent_headers)
+                }
+                Some(stream) if stream.headers_sent => {
+                    let scope = perry_ffi::TransientRootScope::enter();
+                    let headers = scope.root_nanbox(pairs_to_js_object(&stream.sent_headers));
+                    let status = f64::from(stream.response_status);
+                    perry_ffi::runtime_set(headers.get(), b":status", status);
+                    headers.get()
+                }
+                _ => undef,
+            },
             "session" => get_handle::<Http2StreamHandle>(handle)
                 .map(|s| handle_to_pointer_f64(s.session_handle))
                 .unwrap_or(undef),

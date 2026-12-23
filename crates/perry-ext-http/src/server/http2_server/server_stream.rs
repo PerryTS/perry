@@ -210,7 +210,7 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         "read" | "pipe" | "@@asyncIterator" => on_request(),
         "respond" => {
             respond(handle, exchange.response, args);
-            this
+            undefined
         }
         "write" => write(handle, exchange.response, args),
         "end" => {
@@ -290,6 +290,7 @@ unsafe extern "C" {
     fn js_buffer_is_encoding(value: f64) -> i32;
     fn js_queue_next_tick_args(callback: i64, args: *const f64, count: i32);
     fn js_is_truthy(value: f64) -> i32;
+    fn js_array_is_array(value: f64) -> f64;
     fn js_util_inspect(value: f64, options: f64) -> f64;
     fn js_net_validate_socket_timeout(value: f64);
     fn js_perry_schedule_native_timeout(callback: i64, delay: f64) -> i64;
@@ -766,6 +767,92 @@ fn headers_sent(handle: i64, response: i64) -> bool {
         || response_state_mut(response).is_some_and(|response| response.headers_sent)
 }
 
+fn is_object(value: f64) -> bool {
+    JsValue::from_bits(value.to_bits()).is_pointer() && closure_arg(Some(value)) == 0
+}
+
+/// The status and the other headers of `respond()`, as an object or a flat
+/// array, by the checks of Node's `prepareResponseHeaders`.
+fn response_headers(headers: f64) -> (u16, Vec<(String, Vec<String>)>) {
+    use serde_json::Value;
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_string)
+    };
+    let json = perry_ffi::json_stringify(JsValue::from_bits(headers.to_bits()));
+    let entries: Vec<(String, Value)> = match json.and_then(|json| serde_json::from_str(&json).ok())
+    {
+        Some(Value::Object(fields)) => fields.into_iter().collect(),
+        Some(Value::Array(flat)) => flat
+            .chunks_exact(2)
+            .map(|field| (text(&field[0]), field[1].clone()))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut status = 0;
+    let mut headers = Vec::new();
+    for (name, value) in entries {
+        let name = name.to_ascii_lowercase();
+        let values: Vec<String> = match &value {
+            Value::Array(values) => values.iter().map(text).collect(),
+            value => vec![text(value)],
+        };
+        if name == ":status" {
+            // `value | 0`
+            status = match values.concat().as_str() {
+                "true" => 1,
+                value => value.trim().parse::<f64>().unwrap_or(0.0) as i64 as i32,
+            };
+        } else {
+            headers.push((name, values));
+        }
+    }
+    if status == 0 {
+        status = 200;
+    }
+    if !(200..=599).contains(&status) {
+        throw_with_code(
+            &format!("Invalid status code: {status}"),
+            "ERR_HTTP2_STATUS_INVALID",
+            ErrorKind::RangeError,
+        );
+    }
+    for (name, values) in &headers {
+        let (message, code) = if name.starts_with(':') {
+            (
+                format!("\"{name}\" is an invalid pseudoheader or is used incorrectly"),
+                "ERR_HTTP2_INVALID_PSEUDOHEADER",
+            )
+        } else if !crate::validation::is_valid_token(name) {
+            (
+                format!("Header name must be a valid HTTP token [\"{name}\"]"),
+                "ERR_INVALID_HTTP_TOKEN",
+            )
+        } else if CONNECTION_HEADERS.contains(&name.as_str())
+            || (name == "te" && *values != ["trailers"])
+        {
+            (
+                format!("HTTP/1 Connection specific headers are forbidden: \"{name}\""),
+                "ERR_HTTP2_INVALID_CONNECTION_HEADERS",
+            )
+        } else {
+            continue;
+        };
+        throw_with_code(&message, code, ErrorKind::TypeError);
+    }
+    (status as u16, headers)
+}
+
+const CONNECTION_HEADERS: [&str; 6] = [
+    "connection",
+    "upgrade",
+    "http2-settings",
+    "keep-alive",
+    "proxy-connection",
+    "transfer-encoding",
+];
+
 /// `stream.respond([headers[, options]])`: send the head now. Node ends the
 /// stream itself when the response has no body.
 fn respond(handle: i64, response: i64, args: &[f64]) {
@@ -784,17 +871,22 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
         );
     }
     let undefined = f64::from_bits(TAG_UNDEFINED);
+    let options = args.get(1).copied().unwrap_or(undefined);
+    let is_array = |value: f64| truthy(unsafe { js_array_is_array(value) });
+    if !is_undefined(options) && (!is_object(options) || is_array(options)) {
+        throw_invalid_type("options", "of type object", options);
+    }
+    let headers = args.first().copied().unwrap_or(undefined);
+    if !is_undefined(headers) && !is_object(headers) {
+        throw_invalid_type("headers", "an instance of Array or Object", headers);
+    }
     // Reading the option allocates, which can move the headers.
     let scope = perry_ffi::TransientRootScope::enter();
-    let headers = scope.root_nanbox(args.first().copied().unwrap_or(undefined));
-    let options = JsValue::from_bits(args.get(1).copied().unwrap_or(undefined).to_bits());
+    let headers = scope.root_nanbox(headers);
+    let options = JsValue::from_bits(options.to_bits());
     let end_stream = perry_ffi::object_field_by_name(options, "endStream");
     let end_stream = truthy(f64::from_bits(end_stream.bits()));
-    let headers = parse_headers_object(headers.get());
-    let status = headers
-        .get(":status")
-        .and_then(|status| status.parse::<u16>().ok())
-        .unwrap_or(200);
+    let (status, headers) = response_headers(headers.get());
 
     let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
         return;
@@ -803,16 +895,17 @@ fn respond(handle: i64, response: i64, args: &[f64]) {
     let bodyless = end_stream
         || matches!(status, 204 | 205 | 304)
         || stream.request_headers.get(":method").map(String::as_str) == Some("HEAD");
+    stream.response_status = status;
     stream.sent_headers = headers
         .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .map(|(name, values)| (name.clone(), values.join(", ")))
         .collect();
     if let Some(state) = response_state_mut(response) {
         state.status_code = status;
     }
-    for (name, value) in headers {
-        if !name.starts_with(':') {
-            crate::server::response::header_values::set(response, &name, string_value(&value));
+    for (name, values) in headers {
+        for value in values {
+            crate::server::response::header_values::append(response, &name, string_value(&value));
         }
     }
     restart_timer(response);
