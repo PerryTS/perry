@@ -54,6 +54,20 @@ db.pragma("journal_mode = WAL");
 const version = db.pragma("user_version", { simple: true });
 ```
 
+Values keep their type, as in `better-sqlite3`:
+
+| JavaScript | SQLite |
+| --- | --- |
+| number, also a whole one | `REAL` |
+| `BigInt` | `INTEGER` |
+| string | `TEXT` |
+| `Buffer`, typed array | `BLOB` |
+| `null`, `undefined` | `NULL` |
+
+The column's declared type then applies, so 5 is stored as an integer in an
+`INTEGER` column. A `BLOB` is read as a `Buffer`, and an `INTEGER` as a number,
+or as a `BigInt` after `stmt.safeIntegers()`.
+
 These methods are not implemented, and a call throws `TypeError`:
 `transaction`, `explain`, `backup`, `serialize`, `function`, `aggregate`,
 `table`, `loadExtension`, `defaultSafeIntegers` and `unsafeMode` on a database;

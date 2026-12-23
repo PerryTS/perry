@@ -28,7 +28,10 @@ use perry_ffi::{
     ArrayHeader, ErrorKind, Handle, JsString, JsValue, ObjectHeader, StringHeader,
     TransientRootScope, TransientRootedNanbox,
 };
-use rusqlite::{types::Value as SqliteValue, CachedStatement, Connection, Statement};
+use rusqlite::{
+    types::{Value as SqliteValue, ValueRef},
+    CachedStatement, Connection, Statement,
+};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -184,19 +187,7 @@ fn sqlite_value_to_jsvalue_with(value: &SqliteValue, safe_integers: bool) -> JsV
         }
         SqliteValue::Real(n) => JsValue::from_number(*n),
         SqliteValue::Text(s) => JsValue::from_string_ptr(alloc_string(s).as_raw()),
-        SqliteValue::Blob(b) => {
-            // Hex-encode blobs as a string (matches perry-stdlib's
-            // existing convention; avoids pulling in `hex`).
-            const HEX: &[u8; 16] = b"0123456789abcdef";
-            let mut out = Vec::with_capacity(b.len() * 2);
-            for &byte in b {
-                out.push(HEX[(byte >> 4) as usize]);
-                out.push(HEX[(byte & 0x0f) as usize]);
-            }
-            // SAFETY: HEX bytes are ASCII, output is valid UTF-8.
-            let s = unsafe { std::str::from_utf8_unchecked(&out) };
-            JsValue::from_string_ptr(alloc_string(s).as_raw())
-        }
+        SqliteValue::Blob(b) => perry_ffi::bytes::from_slice(perry_ffi::bytes::Brand::Buffer, b),
     }
 }
 
@@ -227,14 +218,8 @@ fn parameter_value(val: JsValue) -> Result<SqliteValue, Failure> {
         };
     }
     if val.is_number() {
-        // A whole number in range binds an INTEGER.
-        let n = val.to_number();
-        let whole = n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64;
-        return Ok(if whole {
-            SqliteValue::Integer(n as i64)
-        } else {
-            SqliteValue::Real(n)
-        });
+        // REAL even for a whole number: with INTEGER, `? / 2` divides as integers.
+        return Ok(SqliteValue::Real(val.to_number()));
     }
     let is_view = val.is_reference()
         && JsValue::from_bits(unsafe { js_util_types_is_array_buffer_view(bits(val)) }.to_bits())
@@ -332,7 +317,10 @@ pub unsafe extern "C" fn js_sqlite_prepare(
 
 fn prepare_handle(db_handle: Handle, sql: Option<String>) -> Result<Handle, Failure> {
     with_connection(db_handle, |conn| match &sql {
-        Some(sql) => Ok(drop(prepare_statement(conn, sql)?)),
+        Some(sql) => {
+            database::check_one_statement(conn, sql)?;
+            Ok(drop(prepare_statement(conn, sql)?))
+        }
         None => Err(Failure::Type(NOT_A_STRING)),
     })?;
     Ok(register_handle(SqliteStmtHandle {
@@ -554,12 +542,19 @@ unsafe fn row_value(
 /// five names and differ on their order, so each keeps its own.
 const COLUMN_KEYS: [&str; 5] = ["name", "column", "table", "database", "type"];
 
-/// Build better-sqlite3's `RunResult` — `{ changes, lastInsertRowid }`.
-unsafe fn run_result(changes: f64, last_id: i64) -> *mut ObjectHeader {
+/// Build better-sqlite3's `RunResult` — `{ changes, lastInsertRowid }`. Safe
+/// integers make the rowid a BigInt.
+unsafe fn run_result(changes: f64, last_id: i64, safe_ints: bool) -> *mut ObjectHeader {
     unsafe {
+        let scope = TransientRootScope::enter();
+        let last_id = scope.root_nanbox(if safe_ints {
+            bits(bigint_value(alloc_bigint_from_str(&last_id.to_string())))
+        } else {
+            last_id as f64
+        });
         let result = perry_ffi::runtime_layouts::RECORD_F0_0::alloc_record();
         js_object_set_field(result, 0, JsValue::from_number(changes));
-        js_object_set_field(result, 1, JsValue::from_number(last_id as f64));
+        js_object_set_field(result, 1, JsValue::from_bits(last_id.get().to_bits()));
         result
     }
 }
@@ -588,14 +583,16 @@ pub unsafe extern "C" fn js_sqlite_stmt_run(
     let result = unsafe { params_from_array(params_arr) }
         .and_then(|values| run_statement(stmt_handle, &values));
     match result {
-        Ok((changes, last_id)) => unsafe { run_result(changes as f64, last_id) },
+        Ok((changes, last_id, safe_ints)) => unsafe {
+            run_result(changes as f64, last_id, safe_ints)
+        },
         Err(failure) => failure.throw(),
     }
 }
 
-/// Step the statement to its end: the rows changed and the last rowid.
-fn run_statement(stmt_handle: Handle, values: &[SqliteValue]) -> Result<(u64, i64), Failure> {
-    let (sql, db_handle, _, _) =
+/// Step the statement to its end: the rows changed, the last rowid and safe integers.
+fn run_statement(stmt_handle: Handle, values: &[SqliteValue]) -> Result<(u64, i64, bool), Failure> {
+    let (sql, db_handle, _, safe_ints) =
         statement_snapshot(stmt_handle).ok_or(Failure::Type(DATABASE_NOT_OPEN))?;
     database::log_statement(db_handle, &sql, values)?;
     with_connection(db_handle, |conn| {
@@ -611,10 +608,14 @@ fn run_statement(stmt_handle: Handle, values: &[SqliteValue]) -> Result<(u64, i6
             // `INSERT ... RETURNING` can fail after the row count moved.
             while rows.next()?.is_some() {}
         }
-        Ok((
-            conn.total_changes().saturating_sub(before),
-            conn.last_insert_rowid(),
-        ))
+        // `changes()` leaves out the rows that triggers and foreign keys changed,
+        // and keeps the count of an earlier statement when this one wrote none.
+        let changes = if conn.total_changes() == before {
+            0
+        } else {
+            conn.changes()
+        };
+        Ok((changes, conn.last_insert_rowid(), safe_ints))
     })
 }
 
@@ -637,6 +638,16 @@ fn query_owned_rows(
     Ok((names, rows, raw, safe_ints))
 }
 
+/// SQLite does not check that TEXT is UTF-8. The invalid bytes read as U+FFFD.
+fn column_value(row: &rusqlite::Row<'_>, idx: usize) -> rusqlite::Result<SqliteValue> {
+    match row.get_ref(idx)? {
+        ValueRef::Text(text) => Ok(SqliteValue::Text(
+            String::from_utf8_lossy(text).into_owned(),
+        )),
+        _ => row.get(idx),
+    }
+}
+
 /// The column names and the rows of a prepared statement.
 fn owned_rows(
     prepared: &mut Statement<'_>,
@@ -650,8 +661,8 @@ fn owned_rows(
     while let Some(row) = rows.next()? {
         result.push(
             (0..row.as_ref().column_count())
-                .map(|idx| row.get(idx).unwrap_or(SqliteValue::Null))
-                .collect(),
+                .map(|idx| column_value(row, idx))
+                .collect::<rusqlite::Result<_>>()?,
         );
         if first_only {
             break;
