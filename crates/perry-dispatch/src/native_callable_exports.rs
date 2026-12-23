@@ -783,6 +783,7 @@ pub static CALLABLE_EXPORT_TABLE: &[(&str, &[&str])] = &[
             "getuid",
             "hasUncaughtExceptionCaptureCallback",
             "hrtime",
+            "hrtime.bigint",
             "initgroups",
             "kill",
             "listenerCount",

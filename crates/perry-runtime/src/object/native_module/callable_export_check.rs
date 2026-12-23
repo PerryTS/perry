@@ -325,6 +325,7 @@ pub(crate) fn is_native_module_callable_export_reference(module: &str, prop: &st
             | ("process", "resourceUsage")
             | ("process", "getActiveResourcesInfo")
             | ("process", "hrtime")
+            | ("process", "hrtime.bigint")
             | ("worker_threads", "getEnvironmentData")
             | ("worker_threads", "setEnvironmentData")
             | ("worker_threads", "markAsUntransferable")

@@ -13545,6 +13545,7 @@ ns	process.getActiveResourcesInfo	length
 ns	process.getActiveResourcesInfo	name
 ns	process.getBuiltinModule	length
 ns	process.getBuiltinModule	name
+ns	process.hrtime	bigint
 ns	process.hrtime	length
 ns	process.hrtime	name
 ns	process.kill	length
