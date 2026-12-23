@@ -1,0 +1,1 @@
+`console.table(response)` prints a table of the object's own keys, as Node does, for `Response`, `Blob` and the other values Perry keeps as native handles; it used to log them. `util.inspect` with `getters: true` prints such a value, or a function, after the `[Getter]` label, and a symbol inside it.
