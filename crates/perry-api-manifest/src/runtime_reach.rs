@@ -235,6 +235,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     ("js_run_stdlib_pump", Program),
     ("js_runtime_state_key_call", Program),
     ("js_runtime_state_key_get", Program),
+    ("js_runtime_state_key_get_for", Program),
     ("js_runtime_state_key_set", Program),
     ("js_state", Program),
     ("js_string_from_bytes", Handed(Nothing)),

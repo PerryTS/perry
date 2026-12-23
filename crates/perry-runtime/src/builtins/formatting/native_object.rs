@@ -5,7 +5,7 @@
 use super::{
     closure_ptr, format_inspect_property_key, format_jsvalue_for_json,
     inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
-    run_inspect_custom_hook, InspectCustomHook,
+    run_inspect_custom_hook, InspectCustomHook, InspectSettings, InspectSettingsGuard,
 };
 use crate::feature_hooks::Hook;
 
@@ -60,7 +60,17 @@ pub(super) fn run_own_hook(handle: f64, this: Option<f64>, depth: usize) -> Opti
     unsafe {
         let hook = InspectCustomHook::Own(closure_ptr(inherited_inspect_custom_closure(handle))?);
         let this = this.map(|this| this.get_nanbox_f64());
-        Some(run_inspect_custom_hook(hook, this, handle, depth))
+        let mut object = handle;
+        Some(
+            run_inspect_custom_hook(hook, this, &mut object, depth).unwrap_or_else(|| {
+                // The hook returned its context: show the object without it.
+                let _plain = InspectSettingsGuard::new(InspectSettings {
+                    custom_inspect: false,
+                    ..inspect_settings()
+                });
+                format_native_object(object, depth).unwrap_or_default()
+            }),
+        )
     }
 }
 
@@ -128,7 +138,6 @@ fn subclass_handle(value: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builtins::formatting::{InspectSettings, InspectSettingsGuard};
 
     fn describe_thing(value: f64) -> Option<NativeInspect> {
         (value == 1.0 || value == 2.0).then_some(NativeInspect {

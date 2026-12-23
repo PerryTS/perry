@@ -170,7 +170,10 @@ pub extern "C" fn js_object_define_property(obj: f64, key: f64, bag: f64) -> f64
         let key = scope.root_nanbox_f64(if super::super::property_key_coercion_is_inert(key) {
             key
         } else {
-            super::super::js_to_property_key(key)
+            // A key that is no string yet names nothing in the source.
+            let key = scope.root_nanbox_f64(super::super::js_to_property_key(key));
+            crate::builtin_write_guard::check_key(receiver.get_nanbox_f64(), key.get_nanbox_f64());
+            key.get_nanbox_f64()
         });
         let descriptor = decode_property_descriptor(&scope, &bag);
         if !define_own_property_decoded(&scope, &receiver, &key, &descriptor) {

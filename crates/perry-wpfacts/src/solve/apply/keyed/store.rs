@@ -179,6 +179,15 @@ impl Model {
                 o,
                 src,
                 site,
+                from: None,
+                copy: None,
+            } if self.enum_self_sites.contains(&site) && !self.enum_pair_of.contains_key(&o) => {
+                self.enum_pair_store(o, src, site, toks, prim)
+            }
+            Cons::EnumKeyStore {
+                o,
+                src,
+                site,
                 from,
                 copy: None,
             } => self.enum_key_store(o, src, site, from, toks, prim),

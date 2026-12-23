@@ -7,8 +7,6 @@ use std::collections::HashMap;
 use super::*;
 use crate::agent::AgentHandle;
 
-const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-
 unsafe extern "C" {
     fn js_native_module_property_by_name(
         module: *const u8,
@@ -20,15 +18,23 @@ unsafe extern "C" {
     fn js_jsvalue_to_string(value: f64) -> *mut StringHeader;
     fn js_native_this_alias(value: f64) -> f64;
     fn js_object_lookup_getter(this: f64, key: f64) -> f64;
+    fn js_object_get_prototype_of(value: f64) -> f64;
+    fn js_proxy_is_proxy(value: f64) -> i32;
 }
 
-fn option(options: f64, name: &str) -> f64 {
+unsafe extern "C-unwind" {
+    fn js_new_function_construct(function: f64, args: *const f64, args_len: usize) -> f64;
+}
+
+fn option(options: f64, name: &'static str) -> f64 {
     if is_string_value(options) {
         return f64::from_bits(TAG_UNDEFINED);
     }
-    f64::from_bits(
-        perry_ffi::object_field_by_name(JsValue::from_bits(options.to_bits()), name).bits(),
-    )
+    let value = JsValue::from_bits(options.to_bits());
+    if value.is_pointer() {
+        return unsafe { perry_ffi::runtime_get(options, name.as_bytes()) };
+    }
+    f64::from_bits(perry_ffi::object_field_by_name(value, name).bits())
 }
 
 unsafe fn global_agent(module: &str) -> f64 {
@@ -45,10 +51,15 @@ unsafe fn global_agent(module: &str) -> f64 {
 
 /// The value `req.agent` holds: `options.agent`, or the module's current
 /// `globalAgent` unless the request brings its own `createConnection`.
-/// `agent: false` stays `false` here; see [`property`].
+/// `agent: false` is a new Agent of the class `globalAgent` has, so what the
+/// program did to that class applies to it.
 unsafe fn resolve(options: &perry_ffi::TransientRootedNanbox, module: &str) -> f64 {
     unsafe {
         let agent = option(options.get(), "agent");
+        if agent.to_bits() == JsValue::FALSE.bits() {
+            let class = perry_ffi::runtime_get(global_agent(module), b"constructor");
+            return js_new_function_construct(class, std::ptr::null(), 0);
+        }
         if !is_nullish(agent) || agent::request_create_connection_from_options(options.get()) != 0 {
             return agent;
         }
@@ -56,18 +67,30 @@ unsafe fn resolve(options: &perry_ffi::TransientRootedNanbox, module: &str) -> f
     }
 }
 
+/// What [`settle`] decides for a request.
+pub(crate) struct Settled {
+    pub(crate) agent: f64,
+    /// The agent serves this request alone and keeps no socket.
+    pub(crate) single: bool,
+    pub(crate) url: String,
+}
+
 /// Resolve the request's agent, check that it speaks the target's protocol and
-/// settle the port. Returns the agent and the request's URL.
+/// settle the port. `scheme` is the [`default_scheme`] of `module`.
 pub(crate) unsafe fn settle(
     options: f64,
     target: &Target,
     module: &'static str,
+    scheme: &str,
     headers: &mut HashMap<String, String>,
-) -> (f64, String) {
+) -> Settled {
     let scope = perry_ffi::TransientRootScope::enter();
     let options = scope.root_nanbox(options);
     unsafe {
         let agent = scope.root_nanbox(resolve(&options, module));
+        let single = option(options.get(), "agent").to_bits() == JsValue::FALSE.bits()
+            && js_is_truthy(agent::connect::get(agent.get(), b"keepAlive")) == 0;
+        agent::connect::check_agent(agent.get());
         let speaks = agent_protocol(agent.get());
         let default = if speaks.as_deref() == Some("http:")
             && (module, target.scheme.as_str()) == ("https", "https")
@@ -76,18 +99,35 @@ pub(crate) unsafe fn settle(
             None
         } else {
             let own = !is_nullish(option(options.get(), "agent"));
-            check_protocol(speaks, target, own, default_scheme(module));
+            check_protocol(speaks, target, own, scheme);
             default_port(&agent, &options)
         };
         let url = settle_port(target, default, headers);
-        (agent.get(), url)
+        Settled {
+            agent: agent.get(),
+            single,
+            url,
+        }
     }
 }
 
-/// The native agent behind an agent value, 0 for none: the handle itself, or
-/// the one an instance of an Agent subclass forwards to. An embedder may box
-/// the id as a pointer.
-fn native(agent: f64) -> Handle {
+/// The native agent behind an agent value, 0 for none: its own, or that of the
+/// Agent it inherits from (`Object.create(agent)`).
+pub(crate) fn native(agent: f64) -> Handle {
+    let mut object = agent;
+    loop {
+        let handle = own_native(object);
+        let value = JsValue::from_bits(object.to_bits());
+        if handle != 0 || !value.is_pointer() || unsafe { js_proxy_is_proxy(object) } != 0 {
+            return handle;
+        }
+        object = unsafe { js_object_get_prototype_of(object) };
+    }
+}
+
+/// The handle itself, or the one an instance of an Agent subclass forwards to.
+/// An embedder may box the id as a pointer.
+fn own_native(agent: f64) -> Handle {
     let value = JsValue::from_bits(agent.to_bits());
     if !value.is_handle() && !value.is_pointer() {
         return 0;
@@ -124,7 +164,7 @@ pub(crate) unsafe fn pool(agent: f64, scheme: &str) -> Handle {
             && (native(agent.get()) != 0
                 || global_agent("https").to_bits() == agent.get().to_bits())
         {
-            let limit = perry_ffi::runtime_get(agent.get(), b"maxCachedSessions");
+            let limit = agent::connect::get(agent.get(), b"maxCachedSessions");
             agent::set_max_cached_sessions(handle, limit);
         }
     }
@@ -138,7 +178,7 @@ unsafe fn agent_protocol(agent: f64) -> Option<String> {
         return None;
     }
     unsafe {
-        let protocol = perry_ffi::runtime_get(agent, b"protocol");
+        let protocol = agent::connect::get(agent, b"protocol");
         if js_is_truthy(protocol) == 0 {
             return None;
         }
@@ -159,7 +199,7 @@ pub(crate) unsafe fn default_scheme(module: &'static str) -> &'static str {
 /// Whether the agent computes `protocol`, as `agent-base` does from Node's own
 /// stack frames. Those do not exist here, so its answer for an https request
 /// is wrong, and so is its `defaultPort`.
-unsafe fn derives_protocol(agent: &perry_ffi::TransientRootedNanbox) -> bool {
+pub(crate) unsafe fn derives_protocol(agent: &perry_ffi::TransientRootedNanbox) -> bool {
     if !JsValue::from_bits(agent.get().to_bits()).is_pointer() {
         return false;
     }
@@ -198,7 +238,7 @@ unsafe fn default_port(
         if !value.is_pointer() && !value.is_handle() {
             return None;
         }
-        port = unsafe { perry_ffi::runtime_get(agent.get(), b"defaultPort") };
+        port = unsafe { agent::connect::get(agent.get(), b"defaultPort") };
     }
     let port = JsValue::from_bits(port.to_bits());
     if port.is_number() {
@@ -237,10 +277,10 @@ fn settle_port(
 }
 
 /// Record `req.agent` on the new request.
-pub(crate) fn note(request: Handle, agent: f64) {
+pub(crate) fn note(request: Handle, agent: f64, single: bool) {
     with_handle_mut::<ClientRequestHandle, _, _>(request, |request| {
         request.agent_bits = agent.to_bits();
-        request.agent_false = agent.to_bits() == TAG_FALSE;
+        request.agent_false = single;
     });
 }
 
@@ -254,25 +294,10 @@ pub(crate) fn resumption(request: Handle, port: u16) -> rustls::client::Resumpti
         })
 }
 
-/// `req.agent`. Node gives an `agent: false` request a fresh default agent; it
-/// is born when the program first asks for it.
-pub(crate) unsafe fn property(request: Handle) -> Option<f64> {
-    let (bits, secure) = with_handle_mut::<ClientRequestHandle, _, _>(request, |request| {
-        (request.agent_bits, request.url.starts_with("https:"))
-    })?;
-    if bits != TAG_FALSE {
-        return Some(f64::from_bits(if bits == 0 { TAG_UNDEFINED } else { bits }));
-    }
-    let undefined = f64::from_bits(TAG_UNDEFINED);
-    let agent = client_payloads::handle_word(unsafe {
-        if secure {
-            agent::js_https_agent_new(undefined)
-        } else {
-            agent::js_http_agent_new(undefined)
-        }
-    });
-    with_handle_mut::<ClientRequestHandle, _, _>(request, |request| request.agent_bits = agent);
-    Some(f64::from_bits(agent))
+/// `req.agent`.
+pub(crate) fn property(request: Handle) -> Option<f64> {
+    let bits = perry_ffi::get_handle::<ClientRequestHandle>(request)?.agent_bits;
+    Some(f64::from_bits(if bits == 0 { TAG_UNDEFINED } else { bits }))
 }
 
 #[cfg(test)]

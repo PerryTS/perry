@@ -552,11 +552,12 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
                 "HasInstance" => "has_instance",
                 "OwnKeys" => "own_keys",
                 "ShallowInspect" => "shallow_inspect",
+                "Inspect" => "inspect",
                 "Clone" => "clone",
                 "Any" => return Err("coerce(.., Any) is not declarable: name the protocol".into()),
                 p => {
                     return Err(format!(
-                        "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect, Clone)"
+                        "unknown protocol `{p}` (ToPrimitive, Iterate, IterNext, IterResult, AsyncIterate, Json, HasInstance, OwnKeys, ShallowInspect, Inspect, Clone)"
                     ))
                 }
             };

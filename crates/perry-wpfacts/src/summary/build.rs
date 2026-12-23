@@ -278,6 +278,20 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
         lookup_own.insert(p, t);
         lookup_own.insert(s, t);
     }
+    // What `%Array.prototype.values%`, the own `@@iterator` of an
+    // `arguments` object (10.4.4.6 step 7), reads of it beside its indices:
+    // LengthOfArrayLike, made once per (receiver, method)
+    // (`Model::array_like_this`). It is the token's own in the same way: a
+    // born token's iteration makes it for that token.
+    let mut length_read: FxHashSet<NodeId> = FxHashSet::default();
+    if let Some(&values) = m.atom_index.get("values") {
+        for (&(t, a), &r) in &m.array_like_this {
+            if a == values && m.is_args(t) {
+                lookup_own.insert(r, t);
+                length_read.insert(r);
+            }
+        }
+    }
     let mut holders: FxHashMap<Tok, Vec<NodeId>> = FxHashMap::default();
     for (n, node) in m.nodes.iter().enumerate() {
         if node.pts.is_empty() {
@@ -395,6 +409,11 @@ fn literal_births(m: &Model, cand: &[bool]) -> FxHashMap<FnIdx, Vec<Birth>> {
                     Cons::HolderStep { pass, stop, .. } => mine(pass) && mine(stop),
                     _ => false,
                 })
+                || (length_read.contains(&n)
+                    && matches!(
+                        c,
+                        Cons::Load { .. } | Cons::Raise { .. } | Cons::HandRaise { .. }
+                    ))
                 || (mine(&n)
                     && matches!(c, Cons::VisitHolders { origin, .. } | Cons::VisitStop { origin, .. } if *origin == t))
         };

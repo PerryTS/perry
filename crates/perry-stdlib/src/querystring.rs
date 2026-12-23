@@ -40,46 +40,14 @@ use perry_runtime::{
 // Suppress unused — `Handle` is re-exported for symmetry with other modules.
 fn _unused(_: Handle) {}
 
-/// Decode the bytes behind a NaN-boxed string-ish value into a Rust
-/// `String`. Returns `None` if the value isn't a string-shaped pointer
-/// (used to detect optional-undefined args).
-unsafe fn nanboxed_to_string(value: f64) -> Option<String> {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    // SHORT_STRING_TAG (0x7FF9) inline form. Encoding (per
-    // `perry_runtime::value`): bits 40..47 carry the byte length (max 5),
-    // bits 0..39 carry the UTF-8 payload little-endian. The original PR
-    // checked 0x7FFA (BIGINT_TAG) with a 4-bit-at-offset-44 length field —
-    // both wrong; safe in practice today because codegen passes string
-    // literals as heap-allocated STRING_TAG (0x7FFF) pointers, so the bad
-    // branch never fired. Fixed at merge time (PR #1151 review).
-    if top16 == 0x7FF9 {
-        let len = ((bits >> 40) & 0xFF) as usize;
-        if len == 0 {
-            return Some(String::new());
-        }
-        if len > 5 {
-            return None;
-        }
-        let mut buf = [0u8; 5];
-        for (i, b) in buf.iter_mut().enumerate().take(len) {
-            *b = ((bits >> (i * 8)) & 0xFF) as u8;
-        }
-        return Some(String::from_utf8_lossy(&buf[..len]).into_owned());
+/// The text of a string value, or `None` for a value of any other kind.
+fn nanboxed_to_string(value: f64) -> Option<String> {
+    let mut short = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
+    let (data, len) = perry_runtime::string::str_bytes_from_jsvalue(value, &mut short)?;
+    if data.is_null() {
+        return Some(String::new());
     }
-    // STRING_TAG / POINTER_TAG / raw heap pointer — all keep the address
-    // in the low 48 bits, and the layout starts with `byte_len: u32`
-    // followed by `byte_len` bytes of UTF-8. Reject anything below the
-    // small-handle ceiling (0x10000) — matches the runtime's
-    // pointer-vs-handle guards in object.rs / value.rs.
-    let addr = (bits & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if addr < 0x10000 {
-        return None;
-    }
-    let hdr = addr as *const StringHeader;
-    let len = (*hdr).byte_len as usize;
-    let data = (hdr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data, len);
+    let bytes = unsafe { std::slice::from_raw_parts(data, len as usize) };
     Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
@@ -120,8 +88,7 @@ fn percent_encode(input: &str) -> String {
     out
 }
 
-fn percent_decode_bytes(input: &str, plus_as_space: bool) -> Vec<u8> {
-    let bytes = input.as_bytes();
+fn percent_decode_bytes(bytes: &[u8], plus_as_space: bool) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
@@ -156,7 +123,7 @@ fn percent_decode_bytes(input: &str, plus_as_space: bool) -> Vec<u8> {
 }
 
 fn percent_decode(input: &str, plus_as_space: bool) -> String {
-    let out = percent_decode_bytes(input, plus_as_space);
+    let out = percent_decode_bytes(input.as_bytes(), plus_as_space);
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -208,19 +175,46 @@ unsafe fn buffer_from_bytes(bytes: &[u8]) -> *mut BufferHeader {
     .cast_mut()
 }
 
+/// The `latin1` tag of `js_encoding_tag_from_value`.
+const LATIN1: i32 = 4;
+
 /// `querystring.unescapeBuffer(str, decodeSpaces?)` -> Buffer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_unescape_buffer(
     str_arg: f64,
     decode_spaces_arg: f64,
 ) -> *mut BufferHeader {
-    let s = match nanboxed_to_string(str_arg) {
-        Some(s) => s,
-        None => return buffer_from_bytes(&[]),
-    };
+    let argument = JSValue::from_bits(str_arg.to_bits());
+    if argument.is_undefined() || argument.is_null() {
+        let message = b"String.prototype.indexOf called on null or undefined";
+        let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
+        perry_runtime::exception::throw_core(perry_runtime::error::CoreError::type_error(msg))
+    }
     let decode_spaces = perry_runtime::value::js_is_truthy(decode_spaces_arg) != 0;
-    let bytes = percent_decode_bytes(&s, decode_spaces);
-    buffer_from_bytes(&bytes)
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let source = scope.root_nanbox_f64(str_arg);
+    let text = querystring_public_arg_to_string(str_arg);
+    let encoded = text.contains('%') || (decode_spaces && text.contains('+'));
+    // One byte per UTF-16 code unit, as node writes them.
+    let mut units: Vec<u8> = text.encode_utf16().map(|unit| unit as u8).collect();
+    if !JSValue::from_bits(source.get_nanbox_f64().to_bits()).is_any_string() {
+        let length = if encoded && argument.is_pointer() {
+            let (key, value) = source.across_nanbox(|| nanbox_string(intern_string("length")));
+            JSValue::from_bits(perry_runtime::proxy::js_reflect_get(value, key, value).to_bits())
+        } else {
+            JSValue::undefined()
+        };
+        if !length.is_number() {
+            // node hands the value itself to `Buffer.from`, which copies an
+            // array or a Buffer and rejects whatever has no bytes.
+            let value = source.get_nanbox_f64();
+            return perry_runtime::buffer::js_buffer_from_value(value.to_bits() as i64, LATIN1);
+        }
+        // Throws for a size no buffer can have, as node's allocation does.
+        let length = perry_runtime::buffer::js_buffer_validate_size(length.as_number());
+        units.resize(length as usize, 0);
+    }
+    buffer_from_bytes(&percent_decode_bytes(&units, decode_spaces))
 }
 
 /// Runtime bridge for captured native-module callables such as
@@ -632,7 +626,7 @@ fn querystring_scalar_to_string(value_bits: u64) -> String {
         if hdr.is_null() {
             return String::new();
         }
-        return unsafe { nanboxed_to_string(nanbox_string(hdr)) }.unwrap_or_default();
+        return nanboxed_to_string(nanbox_string(hdr)).unwrap_or_default();
     }
     if value.is_number() {
         let n = value.as_number();
@@ -645,7 +639,7 @@ fn querystring_scalar_to_string(value_bits: u64) -> String {
         return n.to_string();
     }
     if value.is_any_string() {
-        return unsafe { nanboxed_to_string(f64::from_bits(value_bits)) }.unwrap_or_default();
+        return nanboxed_to_string(f64::from_bits(value_bits)).unwrap_or_default();
     }
     String::new()
 }

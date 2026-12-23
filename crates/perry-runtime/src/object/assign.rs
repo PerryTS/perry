@@ -82,7 +82,13 @@ pub(super) unsafe fn object_assign_set_string_key(
             && !super::overflow::has_overflow(target)
             && (super::object_keys(target).count() as usize)
                 < super::object_inline_capacity(target) as usize;
-        if inline_room {
+        // The built-in-member guard asked the source's keys before the copy
+        // (`js_object_assign_one`), or the compiler read them: the complete
+        // `[[Set]]`, not the run-time-key entry that asks again.
+        if inline_room
+            || crate::builtin_write_guard::may_name(key_value)
+                && crate::builtin_write_guard::guards(target_value)
+        {
             crate::proxy::js_put_value_set(target_value, key_value, value_f64, target_value, 1);
         } else {
             crate::object::property_ops::put_value::js_put_value_set_dynamic(
@@ -756,11 +762,63 @@ unsafe fn copy_enumerated_source(
     }
 }
 
+/// `Object.assign(target, source)` for a native handle, which has no heap
+/// header: the source's own enumerable properties, each stored with [[Set]].
+unsafe fn object_assign_to_handle(target_f64: f64, source_f64: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target_f64);
+    let source = JSValue::from_bits(source_f64.to_bits());
+    if source.is_undefined() || source.is_null() {
+        return target_f64;
+    }
+    let source = scope.root_nanbox_f64(js_object_coerce(source_f64));
+    let keys = crate::proxy::js_reflect_own_keys(source.get_nanbox_f64());
+    let keys = scope.root_nanbox_f64(keys);
+    let array =
+        |keys: f64| JSValue::from_bits(keys.to_bits()).as_pointer::<crate::array::ArrayHeader>();
+    for index in 0..crate::array::js_array_length(array(keys.get_nanbox_f64())) {
+        let step = crate::gc::RuntimeHandleScope::new();
+        let key = crate::array::js_array_get(array(keys.get_nanbox_f64()), index);
+        let key = step.root_nanbox_u64(key.bits());
+        if !own_property_is_enumerable(source.get_nanbox_f64(), key.get_nanbox_f64()) {
+            continue;
+        }
+        let from = source.get_nanbox_f64();
+        let value = crate::proxy::js_reflect_get(from, key.get_nanbox_f64(), from);
+        let to = target.get_nanbox_f64();
+        crate::proxy::js_put_value_set(to, key.get_nanbox_f64(), value, to, 1);
+    }
+    target.get_nanbox_f64()
+}
+
 /// Per spec, undefined/null target throws TypeError. Non-object sources
 /// are skipped except string primitives, which expose enumerable index
 /// properties (`Object.assign({}, "ab") -> {0:"a",1:"b"}`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_assign_one(target_f64: f64, source_f64: f64) -> f64 {
+    #[cfg(perry_contract_checks)]
+    let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
+    if crate::builtin_write_guard::guards(target_f64) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let target = scope.root_nanbox_f64(target_f64);
+        // The copy stores what was checked: the source's keys and values are
+        // read once (`snapshot`), so no getter or proxy trap answers twice.
+        let read = scope.root_nanbox_f64(crate::builtin_write_guard::snapshot(source_f64));
+        crate::builtin_write_guard::check_copy(
+            target.get_nanbox_f64(),
+            read.get_nanbox_f64(),
+            true,
+        );
+        return object_assign_one(target.get_nanbox_f64(), read.get_nanbox_f64(), false);
+    }
+    object_assign_one(target_f64, source_f64, false)
+}
+
+/// [`js_object_assign_one`] for a source literal whose keys the compiler read
+/// (`Object.assign(Buffer, { from: f })`): the built-in-member guard does not
+/// apply (`builtin_write_guard`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_object_assign_one_named(target_f64: f64, source_f64: f64) -> f64 {
     #[cfg(perry_contract_checks)]
     let _writer = crate::contracts::RuntimeWriter::enter("Object.assign");
     object_assign_one(target_f64, source_f64, false)
@@ -836,6 +894,9 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             );
         }
         return target.get_nanbox_f64();
+    }
+    if target_value.is_handle() {
+        return object_assign_to_handle(target_f64, source_f64);
     }
     let tgt_raw = target_value.as_pointer::<u8>() as usize;
     // A real `ObjectHeader` is heap-allocated and #[repr(C)] with u64 /

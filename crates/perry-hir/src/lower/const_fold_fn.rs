@@ -328,6 +328,7 @@ pub(crate) fn try_const_fold_function_construct_kind(
     ctx.current_strict = false;
     // A Function constructor body has its own strict context; it does not
     // inherit the enclosing source's strict-mode stack or module default.
+    let outer_commonjs = std::mem::replace(&mut ctx.commonjs_locals, false);
     // Function constructors close over the global environment, never the
     // caller's lexical bindings. Preserve those bindings for the caller after
     // lowering; generated functions remain on the normal pending-functions list.
@@ -346,6 +347,7 @@ pub(crate) fn try_const_fold_function_construct_kind(
     ctx.functions_index = saved_functions_index;
     ctx.classes_index = saved_classes_index;
     ctx.exit_strict_mode();
+    ctx.commonjs_locals = outer_commonjs;
     ctx.current_strict = outer_strict;
     let lowered = match lowered_result {
         Ok(l) => l,

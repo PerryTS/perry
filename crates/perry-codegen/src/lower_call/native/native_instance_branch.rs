@@ -590,9 +590,16 @@
     // `e.indexOf`), but a genuinely nullish receiver returns the 0.0 sentinel
     // instead of hard-throwing (so app-page-turbo's top-level nullish-receiver
     // `.indexOf` doesn't abort the whole external module load → 500).
+    // That entry also answers a call without arguments as a member read, which
+    // an Agent's member never is (`is_native_dispatch_member`).
+    let entry_point = if class_name == Some("Agent") {
+        "js_native_call_method"
+    } else {
+        "js_native_call_method_nullsafe"
+    };
     let result = ctx.block().call(
         DOUBLE,
-        "js_native_call_method_nullsafe",
+        entry_point,
         &[
             (DOUBLE, &recv_box),
             (PTR, &bytes_global),

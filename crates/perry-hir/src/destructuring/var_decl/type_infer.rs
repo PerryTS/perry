@@ -8,10 +8,15 @@ use swc_ecma_ast as ast;
 use crate::lower::LoweringContext;
 use crate::lower_types::{extract_ts_type, extract_ts_type_with_ctx, infer_type_from_expr};
 
-fn is_unshadowed_global_map_construction(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
+/// `new Map()`, or `new X()` of a constructor the program replaces: the global's
+/// value constructs it, so no type is known.
+fn constructs_live_global(ctx: &LoweringContext, expr: &ast::Expr) -> bool {
     let ast::Expr::New(new_expr) = expr else {
         return false;
     };
+    if crate::lower::constructs_written_global(ctx, new_expr) {
+        return true;
+    }
     match new_expr.callee.as_ref() {
         ast::Expr::Ident(ident) if ident.sym.as_ref() == "Map" => {
             !ctx.shadows_unqualified_global("Map")
@@ -110,8 +115,8 @@ pub(crate) fn infer_decl_type(
                 if !matches!(inferred, Type::Any) {
                     return inferred;
                 }
-                // Fall back to tsgo resolved types if available
-                if !is_unshadowed_global_map_construction(ctx, init_expr.as_ref()) {
+                // Fall back to TypeScript's resolved types if available
+                if !constructs_live_global(ctx, init_expr.as_ref()) {
                     if let Some(resolved) = ctx.resolved_types.as_ref() {
                         if let Some(resolved_ty) = resolved.get(&(ident.id.span.lo.0)) {
                             return resolved_ty.clone();
@@ -167,7 +172,9 @@ pub(crate) fn infer_decl_type(
                         // guard: module-export names that legitimately arrive
                         // through local bindings (`Buffer`, the stream and
                         // event classes) keep their arms.
-                    } else if class_name == "Map" {
+                    } else if class_name == "Map"
+                        || crate::lower::constructs_written_global(ctx, new_expr)
+                    {
                         // #11869: the live global Map binding is the
                         // constructor, so its result has no Map brand proof.
                         // Keep the conservative Any inferred above instead

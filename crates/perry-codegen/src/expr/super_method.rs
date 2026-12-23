@@ -148,6 +148,9 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let key_value = group.reread(ctx, k)?;
                 let receiver = group.reread(ctx, r)?;
                 let value = group.reread(ctx, v)?;
+                // The store lands on `this`, which a borrowed method takes
+                // from its caller (`o.m.call(Buffer)`).
+                super::builtin_write_guard::check(ctx, key, &receiver, &key_value, Some(&value));
                 Ok(ctx.block().call(
                     DOUBLE,
                     "js_put_value_set",

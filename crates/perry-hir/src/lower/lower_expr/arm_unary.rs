@@ -98,6 +98,12 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                     callee_text: None,
                 };
                 let with_envs = ctx.active_with_envs_for_ident(n);
+                // The read of either folds to the module's path (`arm_ident`),
+                // in an ES module too; only CommonJS has the two bindings.
+                let bound = ctx.commonjs_locals && matches!(n, "__dirname" | "__filename");
+                if bound && with_envs.is_empty() {
+                    return Ok(Expr::String("string".to_string()));
+                }
                 return Ok(Expr::TypeOf(Box::new(super::helpers::wrap_with_gets(
                     n, global, with_envs,
                 ))));

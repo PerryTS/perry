@@ -56,6 +56,7 @@ mod laps;
 mod ledger;
 pub mod list_caps;
 mod member_ops;
+mod method_identity;
 mod method_sites;
 pub mod model;
 mod named_lengths;
@@ -90,6 +91,7 @@ mod trunc_locals;
 mod units;
 pub mod unknown_seeds;
 mod unksrc;
+mod value_kinds;
 mod zero_sign;
 
 pub use bindings::{
@@ -544,6 +546,9 @@ pub struct ProgramFacts {
     /// FRAMECL S0: the closure literals passed as arguments, judged by the
     /// whole-program parameter fates (`frame_closures`). Census only.
     pub frame_closures: frame_closures::FrameClosures,
+    /// The literal methods whose function object the program never reads, as
+    /// `(module, func_id)` (`method_identity`).
+    pub unread_methods: std::collections::BTreeSet<(u32, u32)>,
 }
 
 /// Run the analysis over every module (paths must be the keys the caller
@@ -669,6 +674,7 @@ fn generate<'a>(
     g.m.nb_truthy_sabotage = cfg.sabotage.as_deref() == Some("nbtruthy");
     g.m.px_iter_self_sabotage = cfg.sabotage.as_deref() == Some("px_iter_self");
     g.m.px_key_num_sabotage = cfg.sabotage.as_deref() == Some("px_key_num");
+    g.m.px_arm_sabotage = cfg.sabotage.as_deref() == Some("px_arm");
     g.m.px_native_this_sabotage = cfg.sabotage.as_deref() == Some("px_native_this");
     g.sitew_sabotage = cfg.sabotage.as_deref() == Some("sitew-accessor");
     g.exportskey_sabotage = cfg.sabotage.as_deref() == Some("exportskey-guard");
@@ -681,6 +687,13 @@ fn generate<'a>(
     }
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
+    g.m.guard_once_sabotage = match cfg.sabotage.as_deref() {
+        Some("guardonce-test") => crate::model::guard::GuardOnceSabotage::Test,
+        Some("guardonce-marker") => crate::model::guard::GuardOnceSabotage::Marker,
+        Some("guardonce-attach-fired") => crate::model::guard::GuardOnceSabotage::AttachFired,
+        Some("guardattach-stale") => crate::model::guard::GuardOnceSabotage::AttachStale,
+        _ => crate::model::guard::GuardOnceSabotage::None,
+    };
     g.m.eq_presence_sabotage = cfg.sabotage.as_deref() == Some("eqpresence");
     g.m.absent_key_sabotage = cfg.sabotage.as_deref() == Some("absentkey");
     g.m.prim_eq_sabotage = cfg.sabotage.as_deref() == Some("primeq");
@@ -694,6 +707,8 @@ fn generate<'a>(
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
+    g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
+    g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
     g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");
@@ -702,6 +717,11 @@ fn generate<'a>(
     g.m.elem_undef_sabotage = cfg.sabotage.as_deref() == Some("arrundef");
     g.m.copy_len_sabotage = cfg.sabotage.as_deref() == Some("copylen");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
+    g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
+        Some("fnprotoarrow") => 1,
+        Some("fnprotorecv") => 2,
+        _ => 0,
+    };
     g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
     g.m.ns_own_acc_sabotage = cfg.sabotage.as_deref() == Some("nsownacc");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
@@ -825,6 +845,7 @@ fn generate<'a>(
     g.m.no_absent_sabotage = cfg.sabotage.as_deref() == Some("noabsent");
     g.m.slice_hole_sabotage = cfg.sabotage.as_deref() == Some("slicehole");
     g.m.verify_named_delete = cfg.verify_facts;
+    g.verify_values = cfg.verify_facts;
     g.m.named_delete_sabotage = cfg.verify_facts && cfg.sabotage.as_deref() == Some("nameddelete");
     g.m.path_copy_sabotage = cfg.sabotage.as_deref() == Some("pathcopy");
     g.m.forin_own_get_sabotage = cfg.sabotage.as_deref() == Some("forinownget");
@@ -1755,6 +1776,9 @@ fn compute_act<'a>(
     if cfg.verify_facts {
         element_floors::collect(&g, &mut bindings);
         laps.lap("element-floors");
+        let sabotage = cfg.sabotage.as_deref() == Some("valuekinds");
+        value_kinds::collect(&g, &mut bindings, sabotage);
+        laps.lap("value-kinds");
         let (on_sites, flagged) = zero_absorbs::collect(&g, &mut bindings);
         laps.lap("zero-absorbs");
         if cfg.diagnostics && g.m.zero_sign {
@@ -2147,6 +2171,7 @@ fn compute_act<'a>(
         indexed_metadata_unwritten: !g.m.aborted && g.m.native_writes.is_empty(),
         module_digests: Vec::new(),
         frame_closures: Default::default(),
+        unread_methods: method_identity::unread(&g.m, &sorted),
     };
     derive::dispatch::certify(&mut pf, &g, cfg);
     pf.module_digests = dump::module_digests(&pf);

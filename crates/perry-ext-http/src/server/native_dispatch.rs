@@ -188,8 +188,16 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 super::server::object::install_prototype(arg(0), module == "https");
                 return arg(0);
             }
+            ("http", "#Agent.prototype") => {
+                crate::agent::install_http_prototype(arg(0));
+                return arg(0);
+            }
             ("https", "#Agent.prototype") => {
                 crate::agent::install_prototype(arg(0));
+                return arg(0);
+            }
+            ("http" | "https", "#Agent.listen") => {
+                crate::agent::connect::listen(arg(0));
                 return arg(0);
             }
             ("http" | "https", "#Server.call") => {
@@ -222,6 +230,9 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
             ("http" | "https", "get" | "request") => client_overload(module, method, args),
             ("http", "Agent") => crate::js_http_agent_new(arg(0)),
             ("https", "Agent") => crate::js_https_agent_new(arg(0)),
+            ("http" | "https", "#Agent.new") => {
+                crate::agent::js_agent_new_for_instance(arg(0), module == "https")
+            }
             ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
             ("http2", _) => create_server(module, method, args),
             _ => 0,

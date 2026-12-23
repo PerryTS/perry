@@ -55,6 +55,10 @@ pub(crate) fn set_handle_property(target: f64, key: f64, value: f64) -> Option<b
         }
         return Some(false);
     };
+    if name == "__proto__" {
+        legacy_dunder_proto_set(target.get_nanbox_f64(), value.get_nanbox_f64());
+        return Some(true);
+    }
     if let Some(dispatch) = crate::object::handle_property_set_dispatch() {
         unsafe { dispatch(handle, name.as_ptr(), name.len(), value.get_nanbox_f64()) };
     }
@@ -1580,6 +1584,15 @@ pub extern "C" fn js_super_put_value_set(
         }
         return js_put_value_set(dynamic_parent, key, value, receiver, strict);
     }
+    // Resolve the key once. Both conversion and an inherited setter can
+    // evacuate the receiver and the assignment result.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_root = scope.root_nanbox_f64(receiver);
+    let value_root = scope.root_nanbox_f64(value);
+    let key_root = scope.root_nanbox_f64(unsafe { crate::object::js_to_property_key(key) });
+    let receiver = receiver_root.get_nanbox_f64();
+    let value = value_root.get_nanbox_f64();
+    let key = key_root.get_nanbox_f64();
     let receiver_parent_class_id = receiver_super_parent_class_id(receiver);
     if let Some(ok) =
         class_super_accessor_set(parent_class_id, key, value, receiver).or_else(|| {
@@ -1589,10 +1602,11 @@ pub extern "C" fn js_super_put_value_set(
         })
     {
         if !ok && strict != 0 {
-            let key_name = key_to_rust_string(key).unwrap_or_else(|| "property".to_string());
+            let key_name = key_to_rust_string(key_root.get_nanbox_f64())
+                .unwrap_or_else(|| "property".to_string());
             crate::error::throw_immutable_write(0, &key_name);
         }
-        return value;
+        return value_root.get_nanbox_f64();
     }
 
     let effective_parent_class_id = if parent_class_id != 0 {
@@ -1601,6 +1615,9 @@ pub extern "C" fn js_super_put_value_set(
         receiver_parent_class_id.unwrap_or(0)
     };
     let proto = crate::object::class_prototype_object(effective_parent_class_id);
+    let receiver = receiver_root.get_nanbox_f64();
+    let key = key_root.get_nanbox_f64();
+    let value = value_root.get_nanbox_f64();
     if !proto.is_null() {
         let target = crate::value::js_nanbox_pointer(proto as i64);
         return js_put_value_set(target, key, value, receiver, strict);

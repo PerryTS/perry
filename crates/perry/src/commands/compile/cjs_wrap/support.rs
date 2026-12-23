@@ -125,8 +125,12 @@ function refresh(path, value, reloader) {{
         return value;
     }}
 }}
+// The loader's errors are Node's own: they keep the constructors of program
+// start, whatever the program stores on the global object later.
+const LoaderError = Error;
+const LoaderTypeError = TypeError;
 export function requireError(kind, code, message) {{
-    const err = kind === 'type' ? new TypeError(message) : new Error(message);
+    const err = kind === 'type' ? new LoaderTypeError(message) : new LoaderError(message);
     err.code = code;
     return err;
 }}

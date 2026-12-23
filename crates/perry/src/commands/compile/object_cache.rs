@@ -348,8 +348,13 @@ fn compute_object_cache_key_with_env(
         "worker_tls_globals",
         if opts.program_has_worker { "1" } else { "0" },
     );
-    // The entry module's `main` registers every worker entry of the program.
+    // The entry module's `main` registers every worker entry of the program
+    // and arms the built-in-member guard with the program's direct calls.
     if opts.is_entry_module {
+        h.field(
+            "direct_builtin_members",
+            &perry_hir::builtin_write_flag::direct_members(),
+        );
         h.field(
             "worker_entries",
             &format!("{:?}", perry_codegen::worker_entries()),
