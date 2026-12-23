@@ -154,12 +154,19 @@ pub fn build_async_step_driver_direct(
         } else {
             Some(normal_tail.remove(0))
         };
+        // `__val` is bound in the normal arm alone: an error resume holds
+        // the reason in the value parameter, and `__val` is the value of a
+        // normal completion (the next body's `__gen_sent = __val`, its one
+        // read).
+        assert!(!normal_tail
+            .iter()
+            .any(|s| crate::deforest::stmt_references_local(s, next_param_id)));
         let direct_dispatch = Stmt::If {
             condition: Expr::LocalGet(is_error_param_id),
             then_branch: throw_arm,
-            else_branch: normal_sent.map(|stmt| vec![stmt]),
+            else_branch: normal_sent.map(|stmt| vec![next_value_let, stmt]),
         };
-        let mut body = vec![next_value_let, direct_dispatch];
+        let mut body = vec![direct_dispatch];
         body.extend(normal_tail);
         body
     } else {
