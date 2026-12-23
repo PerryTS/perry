@@ -29,8 +29,10 @@ use crate::declaration_guard::*;
 /// (enumerable, configurable, and writable of a data property). The global
 /// object's own string keys are compared the same way in
 /// `live_namespaces_and_constructors_equal_the_realm_declaration`.
-/// NOT covered: symbol-keyed properties (no kind, identity or attribute
-/// comparison), and holders that are not prototypes other than the global
+/// The well-known symbols among the own keys are compared as a set, as the
+/// string keys are.
+/// NOT covered: other symbols, the kind, identity and attributes of a
+/// symbol-keyed property, and holders that are not prototypes other than the global
 /// object (a constructor's or namespace's own properties: their key sets
 /// are compared there, their accessor identities and attribute bits are
 /// not). The identity of a getter or setter a provider crate defines is not
@@ -465,6 +467,58 @@ fn live_namespaces_and_constructors_equal_the_realm_declaration() {
         mismatches.len(),
         checked.len(),
         mismatches.join("\n")
+    );
+}
+
+/// The comparison above sees a well-known symbol the declaration of
+/// `Worker.prototype` omits, and one it adds.
+#[test]
+fn a_symbol_key_on_one_side_only_is_a_mismatch() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm = realm();
+    let infos = declared_infos(&realm);
+    let name = "node:worker_threads.Worker.prototype";
+    let decl = realm["declarations"]
+        .as_array()
+        .expect("declarations")
+        .iter()
+        .find(|d| d["name"] == name)
+        .expect("declared");
+    let mismatches = |decl: &serde_json::Value| {
+        let mut found = Vec::new();
+        let mut compared = Compared::default();
+        assert!(compare_prototype(
+            name,
+            decl,
+            &infos,
+            false,
+            &mut compared,
+            &mut found
+        ));
+        found
+    };
+    assert_eq!(mismatches(decl), Vec::<String>::new());
+    let mut fewer = decl.clone();
+    fewer["properties"]
+        .as_array_mut()
+        .expect("properties")
+        .retain(|p| p["key"] != "@@asyncDispose");
+    assert_eq!(
+        mismatches(&fewer),
+        [format!(
+            "{name}: symbol keys: runtime-only [\"@@asyncDispose\"], declared-only []"
+        )]
+    );
+    let mut more = decl.clone();
+    more["properties"]
+        .as_array_mut()
+        .expect("properties")
+        .push(serde_json::json!({ "key": "@@iterator", "symbol": true }));
+    assert_eq!(
+        mismatches(&more),
+        [format!(
+            "{name}: symbol keys: runtime-only [], declared-only [\"@@iterator\"]"
+        )]
     );
 }
 
