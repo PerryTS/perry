@@ -22,4 +22,16 @@ for (const how of ["pop", "shift", "splice", "length", "none"]) {
 const items: any = [1, 2, 3];
 const popped = items.findIndex((v: any) => { items.pop(); return v === undefined; });
 console.log(popped, items.length);
+// Without `any`: the element type is known, so arithmetic on the absent value
+// and a property read of it depend on the same fact.
+const numbers = [1, 2, 3];
+let sums = "";
+numbers.find((v) => { numbers.length = 1; sums += v + 1; return false; });
+console.log(sums);
+const objects = [{ k: 1 }, { k: 2 }];
+try {
+  console.log(objects.find((v) => { objects.pop(); return v.k > 5; }));
+} catch (error) {
+  console.log((error as Error).name);
+}
 export {};
