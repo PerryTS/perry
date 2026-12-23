@@ -399,6 +399,18 @@ pub struct FactsResume {
     pub zero_tol: bool,
 }
 
+/// A call whose every receiver class names its method body
+/// (`ElisionFacts::class_method_calls`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ClassMethodCall {
+    /// What else may reach the receiver beside those instances:
+    /// `Some(false)` nothing, `Some(true)` `null` or `undefined`, `None`
+    /// another value (the record then answers per class only).
+    pub nullish: Option<bool>,
+    /// Class id -> the holder's method symbol and its ABI, by class id.
+    pub targets: Vec<(u32, String, DirectAbi)>,
+}
+
 /// The slice-2 elision inputs of one module.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ElisionFacts {
@@ -836,7 +848,7 @@ pub struct ElisionFacts {
     /// instance, with the body each receiver class resolves the key to
     /// (`SiteFacts::class_targets`): class id -> the holder's method symbol,
     /// sorted by class id. A proven class-id switch calls these directly.
-    pub class_method_calls: std::collections::BTreeMap<(u32, String), Vec<(u32, String)>>,
+    pub class_method_calls: std::collections::BTreeMap<(u32, String), ClassMethodCall>,
     /// FRAMECL: this module's closure literals passed as a call argument,
     /// by HIR id: `frame` (every target drops the argument, the literal has
     /// none of the exclusions) or `heap:<why>`, and the call's targets

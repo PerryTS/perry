@@ -1152,6 +1152,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_unshift_f64", I64, &[I64, DOUBLE]);
     // #2814: variadic unshift (insert N items at front, in order).
     module.declare_function("js_array_unshift_variadic", I64, &[I64, PTR, I32]);
+    module.declare_function("js_array_push_variadic", I64, &[I64, PTR, I32]);
+    module.declare_function("js_array_push_list", I64, &[I64, I64]);
     module.declare_function("js_array_entries", I64, &[I64]);
     module.declare_function("js_array_keys", I64, &[I64]);
     module.declare_function("js_array_values", I64, &[I64]);

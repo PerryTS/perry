@@ -69,3 +69,34 @@ fn a_global_name_called_on_a_namespace_keeps_the_namespace() {
     let number = hir("export const r = Number.parseInt(\"1\");");
     assert!(!number.contains("property: \"Number\""), "{number}");
 }
+
+/// So does a `push` of several arguments on a receiver typed as an array,
+/// which the array folds hand back as a member call.
+#[test]
+fn a_push_of_several_arguments_on_an_array_keeps_its_span() {
+    for call in ["v.push(1, 2)", "o.v.push(1, 2)"] {
+        let src = format!(
+            "export const f = (v: number[], o: {{ v: number[] }}) => {{ return {call}; }};"
+        );
+        let out = hir(&src);
+        let at = out.find("property: \"push\"").expect("a member callee");
+        let span = &out[at..at + 80];
+        assert!(!span.contains("byte_end: 0"), "{call}: {span}");
+    }
+}
+
+/// A spread or wrapped member call keeps its callee's span: the facts of the
+/// source call are found by it (`folded_call::named_callee`).
+#[test]
+fn a_spread_or_wrapped_member_callee_keeps_its_span() {
+    for call in ["o.push(...xs)", "(o.push)(1)", "o.push(1)"] {
+        let src = format!("export const f = (o: any, xs: any) => {call};");
+        let out = hir(&src);
+        let at = out.find("property: \"push\"").expect("a member callee");
+        let span = &out[at..at + 80];
+        assert!(
+            span.contains("byte_offset") && !span.contains("byte_end: 0"),
+            "{call}: {span}"
+        );
+    }
+}
