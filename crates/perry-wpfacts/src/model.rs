@@ -3359,6 +3359,14 @@ pub struct Model {
     pub(crate) strs_src_at: u32,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
     pub sets: crate::pts::SetTable,
+    /// Set by `add_tokens` when it leaves a delivered token out of the node
+    /// (a marker that crossed into the node's own marker, a member that is
+    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-MEMO)
+    /// clears it before its delivery.
+    pub(crate) left_out: bool,
+    /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
+    /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
+    pub submemo_marker_sabotage: bool,
     /// Scratch of `add_tokens`: the members new to the node, in arrival
     /// order, and their lookup set once the list is long.
     pub(crate) fresh: Vec<Tok>,

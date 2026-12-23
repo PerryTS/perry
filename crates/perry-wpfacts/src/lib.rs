@@ -698,6 +698,8 @@ fn generate<'a>(
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.protodef_sabotage = cfg.sabotage.as_deref() == Some("protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
+    g.m.sets.stale_id_sabotage = cfg.sabotage.as_deref() == Some("submemo-stale");
+    g.m.submemo_marker_sabotage = cfg.sabotage.as_deref() == Some("submemo-marker");
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
     g.m.proto_may_sabotage = cfg.sabotage.as_deref() == Some("protomay");
     g.m.assign_key_sabotage = cfg.sabotage.as_deref() == Some("assignkey");

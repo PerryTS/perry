@@ -142,9 +142,13 @@ impl Model {
     /// node and rebuilds each set that holds such a value, so the next one is
     /// due once the work since the last one ended reaches the node count and
     /// what that one cost: a solve's prunes cost at most its other work and
-    /// one prune more. A prune's own work counts toward no prune. Waiting
-    /// only leaves covered values listed longer. A dropped member leaves
-    /// the node's delta too. One that escapes between two prunes may still
+    /// one prune more. A prune's own work counts toward no prune. The work
+    /// counter so sets when a prune runs, and that is not neutral: until
+    /// its prune a covered value stays a member and the rules that read
+    /// the set still use it, so a later prune leaves weaker facts (more
+    /// writers and receivers listed), never false ones, and a change to
+    /// what work is charged moves the prunes. The solve ends without a
+    /// last prune. A dropped member leaves the node's delta too. One that escapes between two prunes may still
     /// be delivered: the node delivered ⊤ beside it, so the receiver holds
     /// ⊤ and drops it on arrival (`add_tokens_s`).
     pub(crate) fn prune_late_escaped(&mut self) {
@@ -423,6 +427,7 @@ impl Model {
                 } else {
                     self.copy_coverage(n, s, Tokens::Delivery(&delta, i as u32))
                 };
+                let covered = covered || self.subset_known(n, s);
                 let toks = if covered {
                     Tokens::Slice(&[])
                 } else {
@@ -445,7 +450,17 @@ impl Model {
                 if covered {
                     self.add_tokens_vd(s, toks, sprim, sstrs, sd, ssyms);
                 } else {
+                    // A delivery of the node's whole set that leaves no
+                    // token out makes a subset pair (rule SUBSET-MEMO).
+                    let whole = self.nodes[n as usize]
+                        .pts
+                        .set_id()
+                        .filter(|_| visits == self.nodes[n as usize].pts.len() as u64);
+                    self.left_out = false;
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
+                    if let Some(id) = whole {
+                        self.subset_learn(id, n, s);
+                    }
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[3] += extra;

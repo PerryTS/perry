@@ -1399,35 +1399,45 @@ fn ordered_batches_keep_prefixes_and_detach_later_appends() {
 #[test]
 fn small_observed_sets_preserve_superset_members_without_recopying_values() {
     use crate::model::{TokKind, TOP};
-    let mut m = copy_solver_model();
-    let src = m.node_l("small shared source");
-    let a = m.tok(TokKind::ModNs(1));
-    let b = m.tok(TokKind::ModNs(2));
-    m.add(src, &[a, b], 0);
-    let mut destinations = Vec::new();
-    let mut extras = Vec::new();
-    for i in 0..1000 {
-        let dst = m.node_l("small superset");
-        let extra = m.tok(TokKind::ModNs(1000 + i));
-        m.add_tok(dst, extra);
-        m.edge(src, dst);
-        destinations.push(dst);
-        extras.push(extra);
-    }
-    // The bound measures the solve's deliveries, not setup.
-    m.work.set(0);
-    m.max_work = 1500;
-    m.solve();
-    assert!(!m.aborted, "small supersets used {} work", m.work.get());
-    for (i, dst) in destinations.into_iter().enumerate() {
-        for t in [a, b, extras[i]] {
-            assert!(m.nodes[dst as usize].pts.contains_tok(t));
+    // The same shape at three sizes: the work is a fixed amount per
+    // destination, so it grows with the size and no faster.
+    for size in [1000u32, 2000, 4000] {
+        let mut m = copy_solver_model();
+        let src = m.node_l("small shared source");
+        let a = m.tok(TokKind::ModNs(1));
+        let b = m.tok(TokKind::ModNs(2));
+        m.add(src, &[a, b], 0);
+        let mut destinations = Vec::new();
+        let mut extras = Vec::new();
+        for i in 0..size {
+            let dst = m.node_l("small superset");
+            let extra = m.tok(TokKind::ModNs(1000 + i));
+            m.add_tok(dst, extra);
+            m.edge(src, dst);
+            destinations.push(dst);
+            extras.push(extra);
         }
+        // The bound measures the solve's deliveries, not setup. The source
+        // pops once and delivers along each edge: one coverage check, and
+        // one probe of the subset memo (rule SUBSET-MEMO: a probe is work;
+        // without the memo the edge costs the check alone). No member is
+        // copied a second time.
+        let per_edge = 2;
+        m.work.set(0);
+        m.max_work = per_edge * size as u64;
+        m.solve();
+        assert!(!m.aborted, "small supersets used {} work", m.work.get());
+        assert_eq!(m.work.get(), per_edge * size as u64);
+        for (i, dst) in destinations.into_iter().enumerate() {
+            for t in [a, b, extras[i]] {
+                assert!(m.nodes[dst as usize].pts.contains_tok(t));
+            }
+        }
+        assert!(!m.nodes[src as usize].pts.contains_tok(TOP));
+        assert!(extras
+            .into_iter()
+            .all(|t| !m.nodes[src as usize].pts.contains_tok(t)));
     }
-    assert!(!m.nodes[src as usize].pts.contains_tok(TOP));
-    assert!(extras
-        .into_iter()
-        .all(|t| !m.nodes[src as usize].pts.contains_tok(t)));
 }
 
 #[test]
@@ -2212,6 +2222,7 @@ mod spread_projections;
 mod spread_proto_define;
 mod static_field_self_new;
 mod static_species_accessor;
+mod subset_memo;
 mod substr1;
 mod super_ctor;
 mod switch_total;
