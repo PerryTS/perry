@@ -4,7 +4,8 @@ use perry_runtime::gc::{self, RuntimeHandleScope};
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Point {
+pub(crate) enum Point {
+    NativeReadable,
     PipeClosure,
     SecondHandler,
     Backpressure,
@@ -21,6 +22,15 @@ pub(super) fn collect_at(point: Point) {
         POINT.set(None);
         gc::gc_collect_minor();
     }
+}
+
+/// Collect the next time `point` is reached on this thread.
+pub(crate) fn arm(point: Point) {
+    POINT.set(Some(point));
+}
+
+pub(crate) fn armed() -> bool {
+    POINT.get().is_some()
 }
 
 fn moving_test(run: impl FnOnce(&RuntimeHandleScope)) {
