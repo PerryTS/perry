@@ -329,6 +329,11 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
         "aborted" => with_state_mut(handle, |state| state.aborted),
         "destroyed" => with_state_mut(handle, |state| state.destroyed),
         "finished" | "writableEnded" | "writableFinished" => ended,
+        "writableNeedDrain" => {
+            !ended
+                && !client_events::request_gone(handle)
+                && get_handle_mut::<ClientRequestHandle>(handle).is_some_and(|req| req.need_drain)
+        }
         "reusedSocket" => get_handle_mut::<ClientRequestHandle>(handle)
             .map(|request| request.reused_socket)
             .unwrap_or(false),
@@ -652,6 +657,8 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),
         "writableEnded" => js_http_client_request_writable_ended(handle),
         "writableFinished" => js_http_client_request_writable_finished(handle),
+        "writableHighWaterMark" => client_outgoing::DEFAULT_HIGH_WATER_MARK as f64,
+        "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
         "socket" | "connection" => js_http_client_request_socket(handle),
         _ => return None,
     })

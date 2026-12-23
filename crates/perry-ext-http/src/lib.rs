@@ -233,6 +233,9 @@ pub(crate) enum PendingHttpEvent {
     /// Drains the queued `write(chunk, cb)` callbacks, then `'finish'`,
     /// then the `end(..., cb)` callback — Node's flush ordering.
     Flushed { request_handle: Handle },
+    /// `write()` took chunks over from a producer that waits: their
+    /// callbacks, then `'drain'` if a `write()` returned `false`.
+    Written { request_handle: Handle },
     /// #5080 — the server answered an `Expect: 100-continue` request with
     /// an interim `100 Continue`. Drains to the request's `'continue'`
     /// listeners; the canonical handler then sends the withheld body.
@@ -423,10 +426,15 @@ pub struct ClientRequestHandle {
     /// the eventual `end()` still owes the write/finish/end callback
     /// ordering exactly once.
     flushed_early: bool,
-    /// #4909 — `write(chunk, cb)` callbacks queued until the body is
-    /// flushed at `end()` (Node fires them once the chunk hits the
-    /// transport; our buffered MVP flushes everything at `end()`).
+    /// #4909 — `write(chunk, cb)` callbacks, fired by the next
+    /// `PendingHttpEvent::Written`, or by the flush at `end()`.
     pending_write_callbacks: Vec<i64>,
+    /// Bytes written since the last `'drain'`.
+    undrained: usize,
+    /// A `write()` returned `false` and `'drain'` has not fired since.
+    need_drain: bool,
+    /// A `PendingHttpEvent::Written` is on its way.
+    written_queued: bool,
     /// #4909 — the `end(..., cb)` callback; fires after the queued write
     /// callbacks and the `'finish'` listeners.
     end_callback: i64,
@@ -687,6 +695,9 @@ fn make_request_handle(
         ended: false,
         flushed_early: false,
         pending_write_callbacks: Vec::new(),
+        undrained: 0,
+        need_drain: false,
+        written_queued: false,
         end_callback: 0,
         completed: false,
         timeout_fired: false,
@@ -804,6 +815,7 @@ fn pending_request_handle(event: &PendingHttpEvent) -> Handle {
         | PendingHttpEvent::Abort { request_handle }
         | PendingHttpEvent::ResponseDestroyed { request_handle }
         | PendingHttpEvent::Flushed { request_handle }
+        | PendingHttpEvent::Written { request_handle }
         | PendingHttpEvent::Continue { request_handle }
         | PendingHttpEvent::DeferredArmContinue { request_handle } => *request_handle,
     }
