@@ -186,3 +186,21 @@ fn the_shared_arguments_come_from_every_run() {
         pf.dump_text()
     );
 }
+
+/// A method that hands its receiver to no callback makes no relay for it.
+#[test]
+fn only_a_callback_method_relays_its_receiver() {
+    let relays = |body: &str| {
+        let m = solved(&format!("const a: any = [3, 1, 2]; console.log({body});"));
+        m.labels.iter().filter(|l| **l == "arr-recv").count()
+    };
+    for body in [
+        "a.toLocaleString()",
+        "a.pop()",
+        "a.at(0)",
+        "a.lastIndexOf(1)",
+    ] {
+        assert_eq!(relays(body), 0, "{body}");
+    }
+    assert!(relays("a.find((v: any, i: any, all: any) => all)") > 0);
+}

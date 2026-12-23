@@ -7,6 +7,7 @@ use super::iteration::{entry_pairs, iter_over, WK_ITERATOR, WK_PREFIX};
 use super::species::species_from;
 use crate::builtins::effects;
 use crate::builtins::*;
+use crate::model::NO_NODE;
 
 /// What iterating `t` yields: each index below the length, `undefined` at
 /// a hole (`Model::hole`), and at any index of an array-like (ArrayIterator
@@ -482,7 +483,22 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
     // [[Get]] and [[Set]] (ECMA-262 23.1.3), hand-modeled or declared: the
     // program's accessors under those keys run.
     m.native_index_access(t, elems);
-    let num = m.prim_src(prim::NUM, "num");
+    array_method_at(m, t, name, call, c, elems, put);
+}
+
+/// The node of receiver `t` that run `call` of array method `name` hands to
+/// program code: the last argument of the callback (ECMA-262 23.1.3.15 step
+/// 5.c.ii and its kin), or the receiver relay of a fused fill. `NO_NODE` for
+/// a method that does neither: nothing would read it.
+fn arr_recv(m: &mut Model, t: Tok, name: Option<&str>, call: CallId) -> NodeId {
+    let calls_back = match name {
+        Some("forEach" | "find" | "findIndex" | "findLast" | "findLastIndex" | "flatMap") => true,
+        Some("reduce" | "reduceRight") => true,
+        _ => false,
+    };
+    if !calls_back && !crate::rest_elems::fused_fill(m, call) {
+        return NO_NODE;
+    }
     let recv = m.node_l("arr-recv");
     // CreateArrayIterator (23.1.5.1) gives the receiver to no code.
     if !matches!(name, Some("keys" | "values" | "entries" | WK_ITERATOR)) {
@@ -492,6 +508,23 @@ pub(in crate::builtins) fn array_method(m: &mut Model, t: Tok, name: Option<&str
         // I32 at rest: the fused fill's own receiver relay (`rest_elems`).
         m.rest_fill_relays.push(recv);
     }
+    recv
+}
+
+/// What array method `name`, run at `call` (`c`) on `t`, does with the
+/// receiver's elements: `elems` is what it reads at the indices, `put` where
+/// it writes them.
+fn array_method_at(
+    m: &mut Model,
+    t: Tok,
+    name: Option<&str>,
+    call: CallId,
+    c: CallSite,
+    elems: NodeId,
+    put: NodeId,
+) {
+    let num = m.prim_src(prim::NUM, "num");
+    let recv = arr_recv(m, t, name, call);
     let this_arg = |m: &mut Model, i: usize| match c.arg(i) {
         Some(&n) => ThisArg::Node(maybe_absent(m, &c, n)),
         None => ThisArg::Undef,
