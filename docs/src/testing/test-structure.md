@@ -119,7 +119,7 @@ snapshot entry.
 Cases that bind ports, spawn processes or order timers share the machine like
 any other. When such a case gets a verdict other than the one its snapshot
 expects, it runs again alone after the others, and only that run counts. The
-summary names the cases that passed only alone.
+summary names the cases that passed only alone, with their first verdict.
 
 | Replaced | By |
 |---|---|

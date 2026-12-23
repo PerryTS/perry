@@ -775,6 +775,18 @@ class SerialLane(Repo):
         self.assertEqual(sorted(cid for cid, lane in runs if lane == "alone"),
                          ["test_fixed", "test_new"])
 
+    def test_the_summary_tells_a_disturbed_case_from_an_improvement(self):
+        self.case("test_fixed", "node-out: a", "perry-out: b")
+        self.assertEqual(self.run_cli("--unpinned-oracle", "--update")[0], 0)
+        for name in ("test_fixed", "test_disturbed"):
+            self.case(name, "node-out: a", "perry-out: a")
+        with mock.patch.object(parity, "print", create=True) as printed:
+            self.logged_run(disturbed=("test_disturbed",))
+        summary = next(c.args[0] for c in printed.call_args_list if "ran again alone" in c.args[0])
+        self.assertIn("2 cases ran again alone, 1 of them passed only then", summary)
+        self.assertIn("- test_disturbed: parity_fail beside other cases (neighbour)", summary)
+        self.assertNotIn("test_fixed", summary)
+
     def test_builds_beyond_the_bound_compile_again_before_any_case_runs_alone(self):
         names = [f"test_{n}" for n in range(6)]
         for name in names:

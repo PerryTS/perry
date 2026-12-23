@@ -384,15 +384,10 @@ def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
     return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
 
 
-def run_shared(ctx: dict, cid: str, path: Path, expected: str) -> tuple[tuple[str, str], tuple | None]:
-    """The verdict beside other cases, and the build when the case must run again alone."""
+def run_shared(ctx: dict, cid: str, path: Path) -> tuple[tuple[str, str], tuple | None]:
+    """The verdict beside other cases, and the build, which the caller owns."""
     built = precompile(ctx, cid, path)
-    verdict = run_case(ctx, cid, path, built, keep=True)
-    # A failed compile is repeated too: the machine may have run out of memory or time.
-    if built and (verdict[0] == expected or built[2][0] is None):
-        shutil.rmtree(built[0], ignore_errors=True)
-        built = None
-    return verdict, built
+    return run_case(ctx, cid, path, built, keep=True), built
 
 
 def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None,
@@ -684,7 +679,7 @@ def cmd_run(args, root: Path) -> int:
                  for subject in {subject_of(cid) for cid, _ in serial}}
     expected = {cid: snapshots[subject_of(cid)].get(cid, {}).get("status", "pass")
                 for cid, _ in serial}
-    disturbed, held = set(), {}
+    repeated, held = {}, {}
     # Batches bound the compiled binaries kept on disk while the lane drains.
     batch = 4 * max(1, args.jobs)
     results, done = {}, 0
@@ -705,15 +700,15 @@ def cmd_run(args, root: Path) -> int:
             futures = {pool.submit(run_case, ctx, cid, path): cid for cid, path in parallel}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
-            futures = {pool.submit(run_shared, ctx, cid, path, expected[cid]): cid
-                       for cid, path in serial}
+            futures = {pool.submit(run_shared, ctx, cid, path): cid for cid, path in serial}
             for future in as_completed(futures):
                 cid, ((status, detail), built) = futures[future], future.result()
                 if status in ("skipped", expected[cid]):
                     record(cid, status, detail)
-                    continue
-                disturbed.add(cid)
-                if built and len(held) < batch:
+                else:
+                    repeated[cid] = status, detail
+                # A failed compile is repeated too: the machine may have run out of memory or time.
+                if cid in repeated and built and built[2][0] and len(held) < batch:
                     held[cid] = built
                 elif built:
                     shutil.rmtree(built[0], ignore_errors=True)
@@ -742,10 +737,12 @@ def cmd_run(args, root: Path) -> int:
         for cid in crashes:
             print(f"  - {cid}", file=sys.stderr)
     counts = {s: sum(1 for v in results.values() if v == s) for s in STATUSES}
-    if disturbed:
-        rescued = sorted(cid for cid in disturbed if results[cid] == "pass")
-        print(f"\n{len(disturbed)} cases ran again alone, {len(rescued)} of them passed"
-              + "".join(f"\n  - {cid}" for cid in rescued))
+    if repeated:
+        rescued = [f"\n  - {cid}: {status} beside other cases ({detail})"
+                   for cid, (status, detail) in sorted(repeated.items())
+                   if status != "pass" and results[cid] == "pass"]
+        print(f"\n{len(repeated)} cases ran again alone, {len(rescued)} of them passed only then"
+              + "".join(rescued))
     print("\n" + ", ".join(f"{s}={n}" for s, n in counts.items() if n))
     code = gate(root, results, plat, args.mode, args.update)
     print("snapshot " + ("updated" if args.update else "matches" if code == 0 else "DIVERGES")
