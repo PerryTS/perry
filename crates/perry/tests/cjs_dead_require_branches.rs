@@ -68,7 +68,11 @@ fn compile(root: &Path, args: &[&str]) -> (PathBuf, Vec<&'static str>) {
     let audit = std::fs::read_to_string(root.join("cache/audit.json")).unwrap();
     let collected = ALL
         .into_iter()
-        .filter(|name| audit.contains(&format!("/{name}.js\"")))
+        .filter(|name| {
+            ["/", "\\"]
+                .iter()
+                .any(|sep| audit.contains(&format!("{sep}{name}.js\"")))
+        })
         .collect();
     (output, collected)
 }
@@ -98,6 +102,32 @@ fn defines_leave_one_target() {
     let native = output(&mut Command::new(binary), &env);
     assert_eq!(native, "prod\n");
     assert_eq!(native, node(dir.path(), &env));
+}
+
+/// The first `exports.value` stands in the dead branch; importers still see the
+/// one that runs.
+#[test]
+fn a_named_export_of_the_live_branch_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root, true);
+    let index = "if (process.env.FLAG) {\n  exports.value = require('./dev.js');\n} else {\n  exports.value = require('./prod.js');\n}\n";
+    std::fs::write(root.join("node_modules/dep/index.js"), index).unwrap();
+    std::fs::write(
+        root.join("main.js"),
+        "import { value } from 'dep';\nconsole.log(value.which);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("package.json"),
+        r#"{"name":"app","type":"module"}"#,
+    )
+    .unwrap();
+    let (binary, collected) = compile(root, &UNSET_FLAG);
+    assert_eq!(collected, ["prod"]);
+    let native = output(&mut Command::new(binary), &[]);
+    assert_eq!(native, "prod\n");
+    assert_eq!(native, node(root, &[]));
 }
 
 /// Without a define every target stays, and the program picks one at run time,

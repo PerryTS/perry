@@ -171,6 +171,10 @@ fn a_module_that_changes_what_the_test_reads_keeps_every_file() {
     for change in [
         "process.platform = 'win32';",
         "process.env = {};",
+        "delete process['platform'];",
+        "delete process.env;",
+        "class undefined {}",
+        "function undefined() {}",
         "globalThis.process = other;",
         "Object.defineProperty(process, 'platform', { value: 'win32' });",
         "var process = other;",
@@ -196,5 +200,23 @@ fn a_dead_call_throws_without_the_wrappers_require() {
     );
     assert!(
         !super::super::wrap_commonjs("require('a');", Path::new(USER)).contains("dead_require")
+    );
+}
+
+#[test]
+fn a_name_whose_first_require_is_dead_is_still_exported() {
+    let source = "if (process.platform === 'none') {\n  exports.value = require('./dev.js');\n} else {\n  exports.value = require('./prod.js');\n}\n";
+    let wrapped = super::super::wrap_commonjs(source, Path::new(USER));
+    assert!(wrapped.contains("__perry_cjs_dead_require(\"./dev.js\")"));
+    assert_eq!(wrapped.matches("_cjs.value;").count(), 1, "{wrapped}");
+}
+
+#[test]
+fn a_dead_call_keeps_its_line_count() {
+    let source = "if (process.platform === 'none') require(\n  'gone'\n);\n";
+    let wrapped = super::super::wrap_commonjs(source, Path::new(USER));
+    assert!(
+        wrapped.contains("__perry_cjs_dead_require(\"gone\"\n\n);"),
+        "{wrapped}"
     );
 }

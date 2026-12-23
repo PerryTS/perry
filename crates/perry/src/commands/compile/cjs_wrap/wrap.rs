@@ -1394,6 +1394,10 @@ fn wrap_form(
         named_reexport_requires
             .iter()
             .filter_map(|(name, spec)| {
+                if dead_specs.contains(spec) {
+                    // A branch that runs can still write the same name.
+                    return Some(export_snapshot(name));
+                }
                 let n = require_specs.iter().position(|s| s == spec)?;
                 if lazy_specs.contains(spec) {
                     // A conditional require's export is the actual CommonJS
@@ -1555,7 +1559,9 @@ fn wrap_form(
                 && body_for_iife.get(*start..*end) == source.get(*start..*end)
             {
                 let spec = serde_json::to_string(spec).expect("specifier is JSON encodable");
-                edits.push((*start, *end, format!("__perry_cjs_dead_require({spec})")));
+                let newlines = "\n".repeat(source[*start..*end].matches('\n').count());
+                let call = format!("__perry_cjs_dead_require({spec}{newlines})");
+                edits.push((*start, *end, call));
             }
         }
         for (start, end, local) in &builtin_rewrites {

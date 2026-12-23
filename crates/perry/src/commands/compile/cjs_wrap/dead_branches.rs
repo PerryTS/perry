@@ -115,6 +115,12 @@ fn is_process(expr: &ast::Expr) -> bool {
     matches!(expr, ast::Expr::Ident(name) if name.sym == *"process")
 }
 
+/// Whether a write to `target`, or its `delete`, changes what a test reads:
+/// `process.platform`, `process.env`.
+fn changes_a_test(target: &ast::MemberExpr) -> bool {
+    is_process(&target.obj) && matches!(property(target), None | Some("platform" | "env"))
+}
+
 fn property(member: &ast::MemberExpr) -> Option<&str> {
     match &member.prop {
         ast::MemberProp::Ident(name) => Some(name.sym.as_ref()),
@@ -218,7 +224,22 @@ impl Visit for LiveRequires<'_> {
         binding.visit_children_with(self);
     }
 
+    fn visit_class_decl(&mut self, decl: &ast::ClassDecl) {
+        self.opaque |= decl.ident.sym == *"undefined";
+        decl.visit_children_with(self);
+    }
+
+    fn visit_fn_decl(&mut self, decl: &ast::FnDecl) {
+        self.opaque |= decl.ident.sym == *"undefined";
+        decl.visit_children_with(self);
+    }
+
     fn visit_unary_expr(&mut self, unary: &ast::UnaryExpr) {
+        if unary.op == ast::UnaryOp::Delete {
+            if let ast::Expr::Member(target) = unary.arg.as_ref() {
+                self.opaque |= changes_a_test(target);
+            }
+        }
         if unary.op != ast::UnaryOp::TypeOf || !matches!(unary.arg.as_ref(), ast::Expr::Ident(_)) {
             unary.visit_children_with(self);
         }
@@ -240,10 +261,8 @@ impl Visit for LiveRequires<'_> {
     }
 
     fn visit_assign_expr(&mut self, assign: &ast::AssignExpr) {
-        // `process.platform = ...`, `process.env = ...`.
         if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(target)) = &assign.left {
-            self.opaque |= is_process(&target.obj)
-                && matches!(property(target), None | Some("platform" | "env"));
+            self.opaque |= changes_a_test(target);
         }
         assign.visit_children_with(self);
     }
