@@ -199,6 +199,15 @@ fn a_top_level_import_call_leaves_the_format_to_the_declaration() {
     let src = "import('./x');\nfunction f(module) { module.exports = 1; }\n";
     assert!(is_commonjs_file(src, std::path::Path::new("a.cjs")));
     assert!(!is_commonjs_file(src, std::path::Path::new("a.mjs")));
+    // Undeclared: Node takes a top-level `await` for ES module syntax.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("package.json"), "{}").unwrap();
+    let undeclared = dir.path().join("a.js");
+    assert!(is_commonjs_file(src, &undeclared));
+    let awaits = format!("{src}await 1;\n");
+    assert!(!is_commonjs_file(&awaits, &undeclared));
+    let nested = format!("{src}async function g() {{ await 1; }}\n");
+    assert!(is_commonjs_file(&nested, &undeclared));
 }
 
 #[test]

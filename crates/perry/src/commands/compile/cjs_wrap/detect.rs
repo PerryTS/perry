@@ -117,9 +117,11 @@ pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::p
     let stripped = strip_comments_and_strings(source);
     if is_commonjs(source) {
         // A bundled ES module can hold CommonJS bodies in functions and load
-        // the rest with `import(...)` alone: the declared format decides.
-        return !(has_top_level_esm_or(&stripped, true)
-            && declared_module_format_is_esm(path) == Some(true));
+        // the rest with `import(...)` alone: the declared format decides, and
+        // without one a top-level `await` does, as in Node.
+        return !has_top_level_esm_or(&stripped, true)
+            || !declared_module_format_is_esm(path)
+                .unwrap_or_else(|| has_top_level_await(source, path));
     }
     reads_free_wrapper_binding(&stripped)
         && !has_top_level_esm(&stripped)
