@@ -13,7 +13,7 @@
 use crate::value::JSValue;
 
 use super::{
-    cp_array_ptr, cp_box_ptr, cp_get_field, cp_object_ptr, cp_signal_is_valid, cp_stdio_stream_fd,
+    cp_array_ptr, cp_get_field, cp_object_ptr, cp_signal_is_valid, cp_stdio_stream_fd,
     cp_value_to_string,
 };
 

@@ -9,7 +9,6 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::get_raw_string_ptr;
 use crate::expr::{lower_expr, nanbox_pointer_inline, nanbox_string_inline, FnCtx};
 use crate::nanbox::double_literal;
 use crate::rooting::{any_operand_may_collect, with_rooted_group};
