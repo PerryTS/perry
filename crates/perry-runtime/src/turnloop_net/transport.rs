@@ -1151,6 +1151,24 @@ pub unsafe fn close(core: *mut TransportCore, link: OwnerLink) -> NetResult<bool
     .unwrap_or_else(|| Err(no_loop()))
 }
 
+/// A zero linger: the close discards unsent bytes and sends RST.
+///
+/// # Safety
+/// See [`bind`].
+pub unsafe fn reset_on_close(core: *mut TransportCore, link: OwnerLink) -> NetResult<()> {
+    let (c, _) = bind(core, link, "reset")?;
+    with_driver(|driver| match c.entry.as_ref() {
+        Some(entry) if !entry.closing => driver
+            .set_option(
+                entry.handle,
+                turnloop::SocketOption::Linger(Some(std::time::Duration::ZERO)),
+            )
+            .map_err(|e| map_error(e, "reset")),
+        _ => Err(not_found("reset")),
+    })
+    .unwrap_or_else(|| Err(no_loop()))
+}
+
 /// Node's `ref()`/`unref()`: remembered on the core, so a handle installed
 /// later inherits it.
 ///
