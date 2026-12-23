@@ -366,7 +366,11 @@ pub(super) fn emit_string_pool(
         let mut named: Vec<(u32, String)> = Vec::new();
         for &(cid, class) in &local_classes {
             let class_name = &class.name;
-            if !class_name.starts_with("__AnonShape_") {
+            // The layouts of an object literal and of a module's `exports` are
+            // no class of the program. The runtime takes a named id for one:
+            // `console.log` printed the name, and `assert.deepStrictEqual`
+            // held the prototypes different.
+            if !class_name.starts_with("__AnonShape_") && !class.is_declared_keys_record() {
                 // #5592: prefer the recorded JS name when the registration
                 // key was uniquified (e.g. a second `C = class {…}`).
                 let js_name = class_display_names
