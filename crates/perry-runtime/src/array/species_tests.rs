@@ -170,7 +170,7 @@ extern "C" fn constructor_getter(
 fn a_constructor_accessor_on_array_prototype_takes_the_full_resolution() {
     use crate::object::builtin_proto::{pristine, BuiltinProto};
     let _global = crate::gc::global_side_table_test_lock();
-    let body = || unsafe {
+    let body = |written_before: bool| unsafe {
         crate::gc::initialize_runtime_fixture();
         let _no_move = crate::gc::GcSuppressScope::new();
         crate::object::js_get_global_this();
@@ -179,9 +179,11 @@ fn a_constructor_accessor_on_array_prototype_takes_the_full_resolution() {
         assert!(pristine(BuiltinProto::Array));
         assert!(default_species_is_certain(boxed(arr)));
 
-        crate::object::js_object_set_field_by_name(proto as *mut _, key("speciesTestKey"), 1.0);
-        assert!(!pristine(BuiltinProto::Array));
-        assert!(default_species_is_certain(boxed(arr)));
+        if written_before {
+            crate::object::js_object_set_field_by_name(proto as *mut _, key("speciesTestKey"), 1.0);
+            assert!(!pristine(BuiltinProto::Array));
+            assert!(default_species_is_certain(boxed(arr)));
+        }
 
         let getter = crate::closure::js_closure_alloc(crate::fn_info!(constructor_getter, 0), 0);
         let bag = crate::object::js_object_alloc(0, 0);
@@ -195,6 +197,7 @@ fn a_constructor_accessor_on_array_prototype_takes_the_full_resolution() {
             f64::from_bits(JSValue::string_ptr(key("constructor").cast_mut()).bits()),
             boxed(bag as *const ArrayHeader),
         );
+        assert!(!pristine(BuiltinProto::Array));
         assert!(!default_species_is_certain(boxed(arr)));
         assert_eq!(CONSTRUCTOR_GETS.with(std::cell::Cell::get), 0);
 
@@ -206,10 +209,12 @@ fn a_constructor_accessor_on_array_prototype_takes_the_full_resolution() {
         assert_eq!(js_array_length(copy), 2);
         assert_eq!(CONSTRUCTOR_GETS.with(std::cell::Cell::get), 2);
     };
-    std::thread::Builder::new()
-        .stack_size(16 << 20)
-        .spawn(body)
-        .unwrap()
-        .join()
-        .unwrap();
+    for written_before in [true, false] {
+        std::thread::Builder::new()
+            .stack_size(16 << 20)
+            .spawn(move || body(written_before))
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }
