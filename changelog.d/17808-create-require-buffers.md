@@ -1,0 +1,1 @@
+- `String(buf)` of a Buffer that a `createRequire`d module returned (`createRequire(import.meta.url)("child_process").execSync(..)`) decodes its text again when the program never names `Buffer`; it printed the comma-joined bytes.
